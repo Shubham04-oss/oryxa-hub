@@ -1,0 +1,17 @@
+/** Every setting the deployed service needs. `scripts/check-env.ts` checks them before eve starts. */
+export const REQUIRED_ENV = [
+  "HUB_MODEL",
+  "HUB_AI_GATEWAY_URL",
+  "HUB_AI_GATEWAY_KEY",
+  "SLACK_BOT_TOKEN",
+  "SLACK_SIGNING_SECRET",
+  "SLACK_TEAM_ID",
+  "WORKFLOW_POSTGRES_URL",
+  "WORKFLOW_POSTGRES_ENCRYPTION_KEYS",
+] as const;
+
+export function requireEnv(name: (typeof REQUIRED_ENV)[number]): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
