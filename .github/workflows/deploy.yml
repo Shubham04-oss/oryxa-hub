@@ -1,0 +1,133 @@
+name: deploy
+
+# Off until the owner turns it on (docs/deploy.md): every job needs the repository variable
+# HUB_DEPLOY_ENABLED=true, so merging to main deploys nothing by itself.
+# Runs only after ci passes on a push to main, so a red main never migrates or rolls.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  # The cluster, the image repository's prefix and the task definitions' prefix (infra/envs/dev).
+  NAME: oryxa-hub-dev
+  # The commit ci tested; github.sha of a workflow_run is main's tip when it fired, maybe newer.
+  TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  gate:
+    if: >-
+      vars.HUB_DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.tip.outputs.go }}
+    steps:
+      # ci runs on main overlap, so an older commit can go green after a newer one; deploying it
+      # would roll the code back. The newer commit deploys when its own ci passes.
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$tip" = "$TAG" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$TAG is no longer main's tip ($tip); skipping its deploy"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    # The deploy role trusts this repository's `dev` environment only; add reviewers there if wanted.
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Build and push the image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.NAME }}/hub:${{ env.TAG }}
+        run: |
+          set -euo pipefail
+          # Tags are immutable, so a rerun of the same commit reuses what an earlier run pushed.
+          if aws ecr describe-images --repository-name "$NAME/hub" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "image for $TAG already pushed"
+            exit 0
+          fi
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      # Each task definition's latest revision (tofu's config, or the last deploy's) gets the new
+      # image, so infra changes ride along with the next deploy.
+      - name: Prepare the database, then roll the hub
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.NAME }}/hub:${{ env.TAG }}
+          NETWORK: ${{ vars.HUB_TASK_NETWORK }}
+        run: |
+          set -euo pipefail
+          render() {
+            aws ecs describe-task-definition --task-definition "$NAME-$1" --query taskDefinition \
+              | jq --arg image "$IMAGE" '.containerDefinitions[0].image = $image
+                  | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                        .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)' \
+              > "$RUNNER_TEMP/td.json"
+            aws ecs register-task-definition --cli-input-json "file://$RUNNER_TEMP/td.json" \
+              --query taskDefinition.taskDefinitionArn --output text
+          }
+
+          # Creates eve's role and database; safe to rerun. It takes seconds, so the CLI's
+          # 10-minute wait is enough.
+          td="$(render migrate)"
+          task="$(aws ecs run-task --cluster "$NAME" --launch-type FARGATE \
+            --task-definition "$td" --network-configuration "$NETWORK" \
+            --query 'tasks[0].taskArn' --output text)"
+          aws ecs wait tasks-stopped --cluster "$NAME" --tasks "$task"
+          code="$(aws ecs describe-tasks --cluster "$NAME" --tasks "$task" \
+            --query 'tasks[0].containers[0].exitCode' --output text)"
+          echo "migrate exited with $code"
+          test "$code" = 0
+
+          td="$(render hub)"
+          dep="$(aws ecs update-service --cluster "$NAME" --service hub --task-definition "$td" \
+            --query "service.deployments[?status=='PRIMARY'].id | [0]" --output text)"
+          # Follow this deployment by id: `services-stable` also ends stable after a circuit-breaker
+          # rollback, and the rollback becomes the new PRIMARY. 80 polls x 15 s = 20 minutes.
+          for _ in $(seq 80); do
+            state="$(aws ecs describe-services --cluster "$NAME" --services hub \
+              --query "services[0].deployments[?id=='$dep'].rolloutState | [0]" --output text)"
+            echo "hub $dep: $state"
+            case "$state" in
+              COMPLETED) echo "hub is on $td"; exit 0 ;;
+              IN_PROGRESS) sleep 15 ;;
+              *) echo "::error::hub did not roll out $td ($state): the circuit breaker rolls back"; exit 1 ;;
+            esac
+          done
+          echo "::error::hub did not finish rolling out $td in 20 minutes"
+          exit 1

@@ -1,0 +1,8 @@
+minimumReleaseAge: 0
+minimumReleaseAgeStrict: true
+# Every install script needs a yes or a no here: an undecided one fails the install.
+allowBuilds:
+  esbuild: true
+  sharp: false
+  # An optional native speed-up for the Postgres world's encoding; without it the pure JS path runs.
+  cbor-extract: false
