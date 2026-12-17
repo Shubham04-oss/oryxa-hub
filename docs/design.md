@@ -1,0 +1,124 @@
+# Oryxa Hub: design
+
+Date: 2026-12-17. Status: draft for the owner's review.
+
+Decisions and their history live in Linear, project **Oryxa Hub**, in the **Decisions** document.
+This page is the shape those decisions add up to. Where the two disagree, Linear is right and this
+page is stale.
+
+## 1. What it is
+
+Every person on a team gets a main agent. It is their front door: what is addressed to them
+reaches it first, it sends their daily brief, and later it routes work to specialist agents the
+person creates. Teammates' agents are linked, so questions and work move between real people.
+
+It is proactive and blunt. It speaks first when something needs a human, and stays silent
+otherwise. The exact behaviour is the agent's instructions, in
+[`agent/instructions.md`](../agent/instructions.md).
+
+This is a fresh build. Four earlier repositories (`mandate`, `agent-mesh`, `NetMesh`,
+`oryxa-app`) are reference only.
+
+## 2. How it is built
+
+```
+Slack (first), Telegram and email (later)
+   | signed webhooks
+Cloudflare    DNS, firewall, Tunnel: only the webhook and health paths reach eve
+   |
+AWS, Mumbai
+   eve (one Node service on ECS Fargate): the main agent, for every person
+      |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
+      |-- AgentCore Memory        what the agent remembers about each person
+      |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
+      |-- EventBridge bus         every state change, as an event
+      |       `-- SQS -> Lambda   the usage ledger and the audit log
+      `-- Secrets Manager         every secret
+
+   models: Cloudflare AI Gateway. The model name is configuration, never code.
+
+Later: a laptop worker (the second build), AgentCore Browser and Code Interpreter, app connections.
+```
+
+TypeScript only. Every dependency is pinned to an exact version.
+
+## 3. eve is file-first, and one build serves everyone
+
+An eve agent is a folder compiled at build time. We cannot create a folder per person. Instead,
+eve recomputes most of the agent before every model call, from who is talking: the model,
+instructions, tools, skills, connections, memory scope and which sub-agents are offered.
+
+```
+agent/
+├─ agent.ts               picks the model
+├─ instructions.md        the nature: fixed, the same for everyone
+├─ instructions/          per person: their profile, their roster (from the database)
+├─ channels/slack.ts      who may talk to it, and who they are
+├─ memory/                scoped to the person
+├─ schedules/             the brief, and timers set at run time
+├─ tools/ connections/    offered per person and permission level
+└─ subagents/
+    └─ specialist/        one generic specialist; its job is loaded from the database
+```
+
+A person's agents are **rows, not files**: a name, a job, instructions, allowed tools, a run mode
+and a permission level. The main agent is one of those rows. Every other row is run by the one
+generic specialist. Built-in specialist types can be added later as their own folders.
+
+Two simple controls per agent:
+
+- **Run mode:** `cloud`, `hybrid` or `local`. Only `cloud` executes until the laptop worker exists.
+- **Permission level:** `ask` (asks its owner before anything that changes something) or
+  `do_anything`. Reading never asks.
+
+## 4. Where each fact lives
+
+| Fact | Home |
+| --- | --- |
+| A conversation | eve's session, in eve's own database |
+| What the agent remembers about a person | AgentCore Memory, scoped to that person |
+| Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
+| Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
+| Usage and audit | Our database, written only by event consumers |
+| Secrets | AWS Secrets Manager |
+| A person's files, repos and local tools | Their laptop. Never copied up |
+
+The hub owns the conversation, memory and all context. The laptop worker, when it exists, receives
+one turn with its context, returns the reply, and keeps nothing.
+
+## 5. A turn
+
+1. Slack signs and sends a message. Cloudflare forwards only the webhook path.
+2. eve's Slack channel verifies the signature, maps the Slack user to a person, and attaches that
+   person's identity to the turn ([auth.md](auth.md)).
+3. eve recalls that person's memory, loads their profile, and runs the model through the gateway.
+4. A tool that changes something, on an agent set to `ask`, pauses for the person's approval. The
+   wait is durable and can last days.
+5. The reply is posted to the Slack thread. eve saves what is worth remembering.
+6. The turn's outcome is published as an event. Consumers write the usage ledger and audit log.
+
+## 6. Upgrades
+
+When self-hosted, only the eve version that started a session can continue it, and eve releases
+almost daily. So:
+
+- eve is pinned to an exact version and upgraded on purpose, in its own change.
+- Run data is retained and encrypted, so a fresh session can be given the earlier conversation.
+- Long-lived context lives in memory and the database, never only in a session.
+- An old build can keep running beside a new one until its conversations finish.
+
+The upgrade drill (ORY-366) proves this before the first build relies on it.
+
+## 7. Order of work
+
+0. **Spikes:** prove the risky joints (ORY-361 to ORY-366).
+1. **The main agent in Slack, on AWS:** one person in the owner's workspace.
+2. **The local eve:** the laptop worker and failover.
+3. **Agentic tools:** browser, code sandbox, app connections.
+4. **Teams and network:** teammates, agent to agent, more agents.
+5. **Buyers:** other teams installing it, sign-in, limits and billing.
+
+## 8. Deliberately not here
+
+A web dashboard, an app client, Go or Rust, a policy engine, Redis, a separate vector database,
+Durable Objects, and Vercel Connect. Each can be added the day something needs it.
