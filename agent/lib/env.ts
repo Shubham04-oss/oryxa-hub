@@ -1,6 +1,7 @@
 /** Every setting the deployed service needs. `scripts/check-env.ts` checks them before eve starts. */
 export const REQUIRED_ENV = [
   "HUB_MODEL",
+  "HUB_MODEL_CONTEXT_TOKENS",
   "HUB_AI_GATEWAY_URL",
   "HUB_AI_GATEWAY_KEY",
   "SLACK_BOT_TOKEN",

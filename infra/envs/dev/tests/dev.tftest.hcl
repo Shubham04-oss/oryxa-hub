@@ -57,6 +57,7 @@ variables {
   db_engine_version     = "18.1"
   ai_gateway_url        = "https://gateway.ai.cloudflare.com/v1/acct/gw/compat"
   model_default         = "dynamic/hub-default"
+  model_context_tokens  = 200000
   slack_team_id         = "T00000000"
 }
 
