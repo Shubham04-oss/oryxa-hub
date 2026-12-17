@@ -78,6 +78,16 @@ variable "model_default" {
   description = "HUB_MODEL as the gateway names it: a dynamic route or provider/model"
 }
 
+# No default: a wrong size silently breaks compaction, so it is stated next to the model it belongs to.
+variable "model_context_tokens" {
+  type        = number
+  description = "HUB_MODEL_CONTEXT_TOKENS: that model's context window in tokens, e.g. 200000"
+  validation {
+    condition     = var.model_context_tokens >= 1 && floor(var.model_context_tokens) == var.model_context_tokens
+    error_message = "A whole number of tokens."
+  }
+}
+
 variable "slack_team_id" {
   type        = string
   description = "The one Slack workspace the app serves (T...)"
