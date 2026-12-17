@@ -1,0 +1,33 @@
+{
+  "name": "oryxa-hub",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "imports": {
+    "#*": "./agent/*",
+    "#evals/*": "./evals/*"
+  },
+  "scripts": {
+    "build": "eve build",
+    "dev": "eve dev",
+    "eval": "eve eval",
+    "start": "eve start",
+    "lint": "biome check .",
+    "typecheck": "tsc",
+    "check": "biome check . && tsc"
+  },
+  "dependencies": {
+    "ai": "7.1.10",
+    "eve": "1.18.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": "26.x"
+  }
+}
