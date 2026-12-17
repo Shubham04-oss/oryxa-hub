@@ -1,0 +1,10 @@
+.git
+.github
+node_modules
+.eve
+.output
+.env*
+docs
+infra
+test
+slack

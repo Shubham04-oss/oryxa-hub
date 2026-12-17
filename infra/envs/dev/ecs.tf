@@ -1,0 +1,146 @@
+resource "aws_ecs_cluster" "main" {
+  name = local.name
+}
+
+resource "aws_ecs_cluster_capacity_providers" "main" {
+  cluster_name       = aws_ecs_cluster.main.name
+  capacity_providers = ["FARGATE", "FARGATE_SPOT"]
+}
+
+resource "aws_cloudwatch_log_group" "this" {
+  for_each          = toset(["hub", "migrate"])
+  name              = "/${local.name}/${each.key}"
+  retention_in_days = 30
+}
+
+locals {
+  # cloudflare/cloudflared:2026.10.7, multi-arch index; ECS picks the linux/amd64 image.
+  cloudflared_image = "docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba"
+  hub_image         = "${aws_ecr_repository.hub.repository_url}:${var.image_tag}"
+  hub_environment = {
+    PORT               = "3000"
+    HUB_AI_GATEWAY_URL = var.ai_gateway_url
+    HUB_MODEL          = var.model_default
+    SLACK_TEAM_ID      = var.slack_team_id
+    # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
+    WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
+    WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
+  }
+  logs = {
+    for stream in ["hub", "cloudflared", "migrate"] : stream => {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.this[stream == "migrate" ? "migrate" : "hub"].name
+        awslogs-region        = var.region
+        awslogs-stream-prefix = stream
+      }
+    }
+  }
+}
+
+resource "aws_ecs_task_definition" "hub" {
+  family                   = "${local.name}-hub"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 1024
+  execution_role_arn       = aws_iam_role.execution["hub"].arn
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+  # The hub stays first: the deploy workflow swaps the image of containerDefinitions[0].
+  container_definitions = jsonencode([{
+    name         = "hub"
+    essential    = true
+    image        = local.hub_image
+    portMappings = [{ containerPort = 3000, protocol = "tcp" }]
+    environment  = [for k, v in local.hub_environment : { name = k, value = v }]
+    secrets      = [for k, s in aws_secretsmanager_secret.hub : { name = local.secrets[k][1], valueFrom = s.arn }]
+    # eve's public health route on loopback; the image has no curl, so node fetches it.
+    healthCheck = {
+      command     = ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/eve/v1/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval    = 10
+      timeout     = 5
+      retries     = 3
+      startPeriod = 30
+    }
+    logConfiguration = local.logs["hub"]
+    }, {
+    name      = "cloudflared"
+    essential = true
+    image     = local.cloudflared_image
+    # The image's own nonroot user, stated so a retagged image cannot run as root.
+    user    = "65532:65532"
+    command = ["tunnel", "--no-autoupdate", "run"]
+    # Register with Cloudflare only once the hub answers, so the edge never routes to a cold hub.
+    dependsOn        = [{ containerName = "hub", condition = "HEALTHY" }]
+    secrets          = [{ name = "TUNNEL_TOKEN", valueFrom = aws_secretsmanager_secret.tunnel_token.arn }]
+    logConfiguration = local.logs["cloudflared"]
+  }])
+}
+
+# Run by the deploy workflow before the hub rolls: creates eve's role and database, and is safe to
+# rerun. It is the only task that holds the master password, read live from the RDS-managed secret.
+resource "aws_ecs_task_definition" "migrate" {
+  family                   = "${local.name}-migrate"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.execution["migrate"].arn
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+  container_definitions = jsonencode([{
+    name      = "migrate"
+    essential = true
+    image     = local.hub_image
+    command   = ["node", "scripts/db-bootstrap.ts"]
+    environment = [for k, v in {
+      PGHOST     = aws_db_instance.main.address
+      PGUSER     = aws_db_instance.main.username
+      PGDATABASE = aws_db_instance.main.db_name
+    } : { name = k, value = v }]
+    secrets = [
+      { name = "PGPASSWORD", valueFrom = "${local.db_master_secret_arn}:password::" },
+      { name = "EVE_DATABASE_URL", valueFrom = aws_secretsmanager_secret.hub["database-url"].arn },
+    ]
+    logConfiguration = local.logs["migrate"]
+  }])
+}
+
+resource "aws_ecs_service" "hub" {
+  name                   = "hub"
+  cluster                = aws_ecs_cluster.main.id
+  task_definition        = aws_ecs_task_definition.hub.arn
+  desired_count          = 1
+  enable_execute_command = false
+  # A Spot interruption only stops the task; the service starts a new one.
+  capacity_provider_strategy {
+    capacity_provider = var.use_fargate_spot ? "FARGATE_SPOT" : "FARGATE"
+    weight            = 1
+  }
+  # Public subnets and a public IP instead of a NAT gateway; the security group admits nothing.
+  network_configuration {
+    subnets          = aws_subnet.public[*].id
+    security_groups  = [aws_security_group.hub.id]
+    assign_public_ip = true
+  }
+  # Stop, then start: eve's Postgres world serves one eve version at a time, and the new task's
+  # migrations must run with the old one stopped.
+  deployment_minimum_healthy_percent = 0
+  deployment_maximum_percent         = 100
+  # AWS refuses a maximum of 100% while AZ rebalancing is on; with one task it rebalances nothing.
+  availability_zone_rebalancing = "DISABLED"
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+  # The deploy workflow rolls new revisions; tofu owns everything else.
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+  depends_on = [aws_ecs_cluster_capacity_providers.main]
+}

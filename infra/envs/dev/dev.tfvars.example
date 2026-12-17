@@ -1,0 +1,22 @@
+# Copy to dev.tfvars (ignored by git). Nothing here is a secret.
+
+domain                = "example.com" # your Cloudflare zone; the hub is served at hub.<domain>
+cloudflare_zone_id    = "..."
+cloudflare_account_id = "..." # the account that owns the zone
+
+# Check what is offered first:
+#   aws rds describe-db-engine-versions --engine postgres --query 'DBEngineVersions[].EngineVersion'
+db_engine_version = "18.x"
+
+ai_gateway_url = "https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>/compat"
+model_default  = "dynamic/<route>" # a gateway dynamic route, or provider/model
+
+slack_team_id = "T..." # the workspace the Slack app is installed in
+
+# The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
+# github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
+
+# The deploy role trusts this prefix of the workflow's token subject. Check it is what GitHub issues:
+#   gh api repos/Shubham04-oss/oryxa-hub/actions/oidc/customization/sub --jq .sub_claim_prefix
+# and set it here only if it differs from the default in variables.tf.
+# github_oidc_sub_prefix = "repo:..."

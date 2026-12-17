@@ -15,16 +15,21 @@
     "start": "eve start",
     "lint": "biome check .",
     "typecheck": "tsc",
-    "check": "biome check . && tsc"
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "biome check . && tsc && node --test \"test/*.test.ts\""
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.107",
+    "@workflow/world-postgres": "5.8.0",
     "ai": "7.1.10",
     "eve": "1.18.0",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
     "typescript": "7.0.2"
   },
   "engines": {
