@@ -1,6 +1,6 @@
 # Oryxa Hub: design
 
-Date: 2026-12-17. Status: draft for the owner's review.
+Date: 2026-12-17. Status: accepted by the owner as fine for now.
 
 Decisions and their history live in Linear, project **Oryxa Hub**, in the **Decisions** document.
 This page is the shape those decisions add up to. Where the two disagree, Linear is right and this
@@ -118,7 +118,17 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 4. **Teams and network:** teammates, agent to agent, more agents.
 5. **Buyers:** other teams installing it, sign-in, limits and billing.
 
-## 8. Deliberately not here
+## 8. The web app
 
-A web dashboard, an app client, Go or Rust, a policy engine, Redis, a separate vector database,
+People also use a web app of ours, beside Slack. It shows and sets: what is waiting on you, your
+agents, timers, memory, usage and activity. It also offers chat with the main agent, on eve's own
+conversation routes. The web app holds no access logic; the hub decides.
+
+The owner builds it. Its pages, and what each one needs from the hub, are a Notion database
+("Oryxa Hub: web app plan"). The hub's side, web sign-in and the data behind each page, is not
+designed yet.
+
+## 9. Deliberately not here
+
+A desktop or mobile app, Go or Rust, a policy engine, Redis, a separate vector database,
 Durable Objects, and Vercel Connect. Each can be added the day something needs it.

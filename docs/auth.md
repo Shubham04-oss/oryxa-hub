@@ -1,6 +1,6 @@
 # Authentication
 
-Date: 2026-12-17. Status: draft for the owner's review.
+Date: 2026-12-17. Status: accepted by the owner as fine for now.
 
 Who each caller is, and how each hop proves it. Lines marked **(call)** are the author's choices,
 made to keep the plan whole; the owner can overturn any of them.
@@ -172,7 +172,9 @@ The operator public key is configuration, not a secret.
 - With row-level security on, a query run as person A returns none of person B's rows.
 - An HTTP session request without an operator token is refused outside development.
 
-## 6. For the owner to confirm
+## 6. The calls in this plan
+
+The owner accepted these on 2026-12-17 as fine for now. Any of them can still be overturned.
 
 1. The first DM from a workspace member creates their person and main agent automatically.
 2. Guests from other organizations are refused for now.

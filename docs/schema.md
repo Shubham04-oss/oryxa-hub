@@ -1,6 +1,6 @@
 # Schema
 
-Date: 2026-12-17. Status: draft for the owner's review.
+Date: 2026-12-17. Status: accepted by the owner as fine for now.
 
 What our database holds, how one organization's rows are kept from another's, and the shape of
 events. Lines marked **(call)** are the author's choices; the owner can overturn any of them.
@@ -298,7 +298,9 @@ one.
 | A tools column on `agent`; team tables | Milestone 4 |
 | Per-workspace Slack secrets for many buyers; limits | Milestone 5 |
 
-## 8. For the owner to confirm
+## 8. The calls in this plan
+
+The owner accepted these on 2026-12-17 as fine for now. Any of them can still be overturned.
 
 1. A new agent starts at `ask`.
 2. No names or emails are stored in the first build.
