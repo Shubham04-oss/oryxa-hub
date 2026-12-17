@@ -1,0 +1,32 @@
+# Containers only: the owner sets each value with the AWS CLI (docs/deploy.md), so none of these
+# is in tofu state.
+locals {
+  # name => [what it holds, the environment variable the hub reads it as]
+  secrets = {
+    "database-url"          = ["Postgres URL as hub_eve, to the eve_world database", "WORKFLOW_POSTGRES_URL"]
+    "world-encryption-keys" = ["JSON list of root keys that encrypt stored conversations", "WORKFLOW_POSTGRES_ENCRYPTION_KEYS"]
+    "ai-gateway-key"        = ["Cloudflare AI Gateway token (AI Gateway Run)", "HUB_AI_GATEWAY_KEY"]
+    "slack-bot-token"       = ["Slack bot token (xoxb-...)", "SLACK_BOT_TOKEN"]
+    "slack-signing-secret"  = ["Slack signing secret: verifies Slack's webhooks", "SLACK_SIGNING_SECRET"]
+  }
+}
+
+resource "aws_secretsmanager_secret" "hub" {
+  for_each    = local.secrets
+  name        = "${local.name}/hub/${each.key}"
+  description = each.value[0]
+  kms_key_id  = aws_kms_key.main.arn
+}
+
+# The exception: tofu creates the tunnel, so its token is in state anyway (like the tunnel secret).
+# Only cloudflared reads it; the hub container never sees it.
+resource "aws_secretsmanager_secret" "tunnel_token" {
+  name        = "${local.name}/cloudflared/tunnel-token"
+  description = "Cloudflare Tunnel token for the cloudflared sidecar"
+  kms_key_id  = aws_kms_key.main.arn
+}
+
+resource "aws_secretsmanager_secret_version" "tunnel_token" {
+  secret_id     = aws_secretsmanager_secret.tunnel_token.id
+  secret_string = data.cloudflare_zero_trust_tunnel_cloudflared_token.hub.token
+}

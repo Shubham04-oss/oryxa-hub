@@ -25,12 +25,19 @@ Workspace: Oryxa AI Private Limited, team **Oryxa** (key `ORY`), project **Oryxa
 - **The owner decides features.** Propose concrete choices with your pick, and wait for a yes
   before building.
 - Ask before anything that costs money, changes production settings, or deletes data.
+- **Only the owner applies infrastructure** ([docs/deploy.md](docs/deploy.md)). Agents change
+  `infra/` and check it offline; they never run `tofu apply` or hold cloud credentials.
 
 ## Layout
 
 ```
 agent/    the eve agent: one build that serves every person
-docs/     design, authentication, schema
+scripts/  what the image runs besides eve: the settings check and the database bootstrap
+test/     tests (node --test)
+infra/    infrastructure as code (AWS, Cloudflare), OpenTofu
+slack/    the Slack app's manifest
+certs/    the RDS root CAs the database clients verify against
+docs/     design, authentication, schema, deploy
 ```
 
 Add a top-level folder only when something needs it.
@@ -61,8 +68,9 @@ Conventional, imperative subject (`agent: add the brief schedule`). End commit m
 ## Check before you push
 
 ```sh
-pnpm check   # lint and typecheck
+pnpm check       # lint, typecheck and tests
 pnpm build
+infra/check.sh   # when infra/ changed: format, validate and test offline (needs OpenTofu)
 ```
 
 # eve
