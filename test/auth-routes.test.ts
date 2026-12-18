@@ -55,10 +55,14 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     await db?.drop();
   });
 
+  // The limits count per caller, so each browser gets its own address: two that shared one by
+  // chance would spend each other's allowance, and a test would fail now and then.
+  let callers = 0;
+
   /** A browser's cookies for the hub: what Set-Cookie said, sent back on the next request. */
   class Browser {
     cookies = new Map<string, string>();
-    readonly ip = `198.51.100.${Math.floor(Math.random() * 250)}`;
+    readonly ip = `198.51.100.${++callers}`;
     header() {
       return [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     }
