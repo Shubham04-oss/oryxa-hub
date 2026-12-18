@@ -28,6 +28,7 @@ import {
   type Flow,
   type Mode,
   normalizeCode,
+  oneAtATime,
   start,
 } from "./pages/sign-in.tsx";
 import { TodayView } from "./pages/today.tsx";
@@ -243,6 +244,48 @@ describe("sign-in steps against the hub", () => {
     expect(await pick(refuse(403, "person_removed"))).toEqual({ ...start, step: "removed" });
     expect((await pick(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
     expect(await pick(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
+  });
+});
+
+describe("one request at a time", () => {
+  it("drops a second Create while the first is on its way, then allows the next", async () => {
+    const gate = oneAtATime();
+    const sent: string[] = [];
+    let finish = noop;
+    const first = gate(
+      () =>
+        new Promise<void>((resolve) => {
+          sent.push("team");
+          finish = resolve;
+        }),
+    );
+    // A double click, or Enter held down, before the first answer arrives.
+    await gate(async () => {
+      sent.push("team again");
+    });
+    await gate(async () => {
+      sent.push("team again");
+    });
+    finish();
+    await first;
+    await gate(async () => {
+      sent.push("next step");
+    });
+    expect(sent).toEqual(["team", "next step"]);
+  });
+
+  it("opens again after a request fails", async () => {
+    const gate = oneAtATime();
+    await expect(
+      gate(async () => {
+        throw new Error("down");
+      }),
+    ).rejects.toThrow();
+    let ran = false;
+    await gate(async () => {
+      ran = true;
+    });
+    expect(ran).toBe(true);
   });
 });
 

@@ -102,6 +102,23 @@ const errorLines: Record<FlowError, string> = {
   unreachable: "Cannot reach the hub.",
 };
 
+/**
+ * Lets one request run at a time and drops the rest. React's `busy` only disables the button after
+ * a render, so a double click or a held Enter could otherwise send `team` twice: two organizations.
+ */
+export function oneAtATime() {
+  let running = false;
+  return async (run: () => Promise<void>): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      await run();
+    } finally {
+      running = false;
+    }
+  };
+}
+
 export function SignInPage() {
   return <CodeFlowPage mode="sign-in" />;
 }
@@ -124,16 +141,18 @@ function CodeFlowPage({ mode }: { mode: Mode }) {
     if (session.status === "signed-in") void navigate({ to: returnTo, replace: true });
   }, [session.status, returnTo, navigate]);
 
-  const act = async (action: Action) => {
-    setBusy(true);
-    setLast(action);
-    const next = await advance(flow, action);
-    setBusy(false);
-    setFlow(next);
-    // What was typed is kept on an error; a finished step forgets it.
-    if (next.step !== flow.step) setTyped({ email: "", code: "", name: "" });
-    if (next.step === "done") session.reload();
-  };
+  const [gate] = useState(oneAtATime);
+  const act = (action: Action) =>
+    gate(async () => {
+      setBusy(true);
+      setLast(action);
+      const next = await advance(flow, action);
+      setBusy(false);
+      setFlow(next);
+      // What was typed is kept on an error; a finished step forgets it.
+      if (next.step !== flow.step) setTyped({ email: "", code: "", name: "" });
+      if (next.step === "done") session.reload();
+    });
 
   return (
     <CodeFlowView
