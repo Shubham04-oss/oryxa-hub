@@ -74,6 +74,7 @@ variables {
   model_context_tokens  = 200000
   slack_team_id         = "T00000000"
   workos_client_id      = "client_00000000000000000000000000"
+  web_origin            = "https://app.example.com"
 }
 
 run "edge_exposes_only_slack_and_health" {
@@ -183,5 +184,33 @@ run "hub_task_may_only_publish_to_its_bus" {
   assert {
     condition     = aws_ecs_task_definition.migrate.task_role_arn == null
     error_message = "Only the hub's task may publish events."
+  }
+}
+
+run "sign_in_secrets_reach_only_the_hub" {
+  override_resource {
+    target = aws_secretsmanager_secret.hub["workos-api-key"]
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/workos-api-key" }
+  }
+  override_resource {
+    target = aws_secretsmanager_secret.hub["session-secret"]
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/session-secret" }
+  }
+  assert {
+    condition = alltrue([
+      for name in ["WORKOS_API_KEY", "HUB_SESSION_SECRET"] :
+      contains([for s in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].secrets : s.name], name)
+    ])
+    error_message = "The hub reads the WorkOS API key and the session secret from Secrets Manager."
+  }
+  assert {
+    condition = !anytrue([
+      for arn in [
+        "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/workos-api-key",
+        "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/session-secret",
+      ] : contains(jsondecode(aws_iam_role_policy.execution["migrate"].policy).Statement[3].Resource, arn)
+      || strcontains(jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), arn)
+    ])
+    error_message = "Only the hub container may read the WorkOS API key and the session secret."
   }
 }

@@ -24,6 +24,7 @@ locals {
     HUB_MODEL_CONTEXT_TOKENS = tostring(var.model_context_tokens)
     SLACK_TEAM_ID            = var.slack_team_id
     WORKOS_CLIENT_ID         = var.workos_client_id
+    HUB_WEB_ORIGIN           = var.web_origin
     HUB_EVENT_BUS_ARN        = awscc_eventsv2_event_bus.main.event_bus_arn
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"

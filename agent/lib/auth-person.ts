@@ -9,12 +9,16 @@ class LostRace extends Error {}
 
 /**
  * The person a verified WorkOS user is, inside a WorkOS organization. The first sign-in creates
- * their person, identity, profile and main agent, and our organization too if it is new; the
- * person who creates an organization becomes its owner. Two first sign-ins at once create one of
+ * their person, identity, profile and main agent, and our organization too if it is new, named
+ * `orgName`; the person who creates an organization becomes its owner. Two first sign-ins at once create one of
  * each: the unique keys on workos_org and identity refuse the slower one, which retries and finds
  * the faster one's rows.
  */
-export async function personFor(workosOrgId: string, userId: string): Promise<Person> {
+export async function personFor(
+  workosOrgId: string,
+  userId: string,
+  orgName = "",
+): Promise<Person> {
   const issuer = `workos:${workosOrgId}`;
   for (let attempt = 1; ; attempt++) {
     // Ids for rows this request may create: the scope has to name them before they exist.
@@ -47,8 +51,8 @@ export async function personFor(workosOrgId: string, userId: string): Promise<Pe
     try {
       await transaction(person, async (query) => {
         if (!ids.org) {
-          // The org's name is not in the token, and the hub does not call WorkOS: unnamed for now.
-          await query("insert into org (id, name) values ($1, '')", [person.orgId]);
+          // The name comes from sign-up or from WorkOS; a request that only carries a token has none.
+          await query("insert into org (id, name) values ($1, $2)", [person.orgId, orgName]);
           const won = await query(
             `insert into workos_org (org_id, workos_org_id) values ($1, $2)
              on conflict (workos_org_id) do nothing returning org_id`,

@@ -9,6 +9,8 @@ locals {
     "ai-gateway-key"        = ["Cloudflare AI Gateway token (AI Gateway Run)", "HUB_AI_GATEWAY_KEY"]
     "slack-bot-token"       = ["Slack bot token (xoxb-...)", "SLACK_BOT_TOKEN"]
     "slack-signing-secret"  = ["Slack signing secret: verifies Slack's webhooks", "SLACK_SIGNING_SECRET"]
+    "workos-api-key"        = ["WorkOS API key: the hub signs people in through WorkOS's API", "WORKOS_API_KEY"]
+    "session-secret"        = ["Seals the web app's session cookies (32 characters or more)", "HUB_SESSION_SECRET"]
   }
 }
 
