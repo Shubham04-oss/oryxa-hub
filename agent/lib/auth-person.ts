@@ -1,5 +1,6 @@
 import { ForbiddenError } from "eve/channels/auth";
 import { transaction } from "#lib/db.ts";
+import { createdEvents, publishInOrder } from "#lib/events.ts";
 
 /** Who a verified caller is in the hub: every field comes from our own database. */
 export type Person = { orgId: string; personId: string; role: string };
@@ -49,7 +50,7 @@ export async function personFor(
       role: ids.org ? "member" : "owner",
     };
     try {
-      await transaction(person, async (query) => {
+      const agentId = await transaction(person, async (query) => {
         if (!ids.org) {
           // The name comes from sign-up or from WorkOS; a request that only carries a token has none.
           await query("insert into org (id, name) values ($1, $2)", [person.orgId, orgName]);
@@ -64,7 +65,7 @@ export async function personFor(
           person.personId,
           person.orgId,
           person.role,
-        ]); // emits: person.created
+        ]);
         const won = await query(
           `insert into identity (org_id, person_id, provider, issuer, subject)
            values ($1, $2, 'workos', $3, $4)
@@ -76,11 +77,17 @@ export async function personFor(
           person.personId,
           person.orgId,
         ]);
-        await query(
-          "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'main', 'Main')",
+        const [agent] = await query<{ id: string }>(
+          "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'main', 'Main') returning id",
           [person.orgId, person.personId],
-        ); // emits: agent.created
+        );
+        return agent.id;
       });
+      // Only after the commit, so a rolled-back or lost race publishes nothing. Not awaited: a slow
+      // or failed publish must not delay or fail sign-in, and `publish` never throws.
+      void publishInOrder(
+        createdEvents({ ...person, agentId, newOrg: !ids.org, via: "workos", now: new Date() }),
+      );
       return person;
     } catch (error) {
       // One retry finds the winner's rows; a third loss means something else is wrong.

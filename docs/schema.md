@@ -307,11 +307,12 @@ event id it has already handled.
   names may not contain spaces. An event with any other field or value is refused, not published,
   and logged by field name only.
 - **`org`, `person` and `agent` come from verified session auth** (the `org_id` and `person_id`
-  attributes, [auth.md](auth.md)), never from the model. They are absent when unknown: the local
-  stand-in caller of `eve dev` has none. `agent` is absent from every event for now: the turn's
-  auth carries the organization and the person, not their agent's row **(call)**.
-- **`id` is derived from what the event describes** (for a turn: its type, session and turn), a
-  name-based UUID (version 5), so publishing the same fact twice gives the same id. The bus drops a
+  attributes, [auth.md](auth.md)), or from the rows the event describes, never from the model.
+  They are absent when unknown: the local stand-in caller of `eve dev` has none. Turn events carry
+  no `agent` for now: the turn's auth carries the organization and the person, not their agent's
+  row **(call)**.
+- **`id` is derived from what the event describes** (for a turn: its type, session and turn; for
+  a row: its type and the row's id), a name-based UUID (version 5), so publishing the same fact twice gives the same id. The bus drops a
   repeat within five minutes; after that, the consumer does.
 - **Events for one person arrive in order.** The person's id is the event group (the
   organization's, or `oryxa.hub`, for an event about no one), and each subscriber is FIFO.
@@ -335,14 +336,32 @@ person. The hub's task role may call `events:PutEvents` on that one bus and noth
 seconds to answer, and on any failure logs the event's id, type, session and turn and the error's
 name, nothing more.
 
-Turn events come from a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+Where events come from:
+
+- **Turns:** a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+- **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
+  sign-in publishes `org.created` (when it created the organization), `person.created` and
+  `agent.created`, in that order, after its transaction commits. A request that rolls back or
+  loses a race to another publishes nothing, so each row's event is published once, by the request
+  that created the row. Sign-in does not wait for the publish **(call)**: a slow or failed publish
+  never delays or fails it, and the event is lost only as section "A known limit" describes.
+- **Signing in and out publish nothing.** They change no rows of ours: WorkOS holds the sessions
+  and keeps its own record of sign-ins.
+
+**CI holds the rule.** `test/writes.test.ts` finds every database write in `agent/` (`insert`,
+`update … set`, `delete`, `merge`, `truncate`) and fails unless each is listed with the event it
+publishes, or with the reason it needs none (`workos_org` is part of `org.created`; `identity` and
+`profile` are part of `person.created`). A new write fails CI until someone lists it; an entry
+whose write is gone fails it too.
 
 ### Types in the first build
 
 | Type | `data` | Consumers | Published |
 | --- | --- | --- | --- |
-| `person.created` | `via` | audit | Later |
-| `agent.created`, `agent.changed`, `agent.removed` | `kind`, changed field names | audit | Later |
+| `org.created` | nothing | audit | Yes |
+| `person.created` | `via` | audit | Yes |
+| `agent.created` | `kind` | audit | Yes |
+| `agent.changed`, `agent.removed` | `kind`, changed field names | audit | Later |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code` | audit | Yes |
 | `approval.requested`, `approval.decided` | `tool`, `decision` | audit | Later |
@@ -363,6 +382,14 @@ Turn events come from a hook on eve's `turn.settled` (`agent/hooks/turn-events.t
 person cancels publishes nothing. Its `code` is eve's (such as `MODEL_CALL_FAILED`), never the
 message, which can quote the request.
 
+The row events name their rows by id, never by name: an organization's name is the customer's.
+
+- `org.created` has no `data`. Its `person` is the person whose sign-up created the organization
+  **(call)**, so all three of a first sign-in's events share that person's event group and arrive
+  in order.
+- `person.created`: `via` is how the person arrived, `workos` today (`slack` is allowed for later).
+- `agent.created`: `kind` is `main` today; `agent` is the new agent's id.
+
 ### Subscribers
 
 Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/envs/dev/events.tf)):
@@ -370,7 +397,7 @@ Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/
 | Subscriber | Receives | Queue | Dead-letter queue |
 | --- | --- | --- | --- |
 | `usage` | `turn.completed` | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
-| `audit` | `turn.completed`, `turn.failed` | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+| `audit` | `turn.completed`, `turn.failed`, `org.created`, `person.created`, `agent.created` | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
 
 - A subscriber matches on the source and detail type that EventBridge itself records, so only the
   hub's own events of those types reach it.
@@ -387,25 +414,40 @@ issue.
 
 ### A known limit, and what closes it
 
-An event is published after the change it describes is saved. A crash between the two loses the
-event. The first build accepts this: the gateway's own log is the cross-check for usage. The code
-marks it with a `ponytail:` comment on `publish`.
+An event is published after the change it describes is saved. A crash, a restart or a lost
+connection to the bus between the two loses the event: the row exists, and no event says so. The
+first build accepts this (call 4 in section 8): the gateway's own log is the cross-check for usage.
+`publish` carries a `ponytail:` comment naming it.
 
-Closing it takes two pieces, one for each kind of state:
+**For the hub's own rows, an outbox would close it.** Now that the database exists, it would add:
 
-1. **The hub's own tables** (people, agents, schedules): an `outbox` table in `hub`, holding the
-   event's id, type, envelope and a `published_at`. The change and its outbox row are written in
-   the same transaction, so both exist or neither does. After the commit, the hub publishes and
-   sets `published_at`. A relay, run on one copy of the hub under an advisory lock, publishes every
-   row still unpublished after a minute. `hub_app` may insert outbox rows and mark them published,
-   nothing else.
-2. **Turns**, whose state is eve's, in `eve_world`, where the hub cannot write in the same
-   transaction: a sweep that reads recently settled turns from eve's session streams and publishes
-   them again.
+- **A table**, `outbox (event_id uuid primary key, envelope jsonb not null, created_at timestamptz
+  not null default now(), published_at timestamptz)`, with a partial index on the rows not yet
+  published.
+- **Writes with the change.** `personFor` would insert its events' envelopes into `outbox` in the
+  same transaction as the rows they describe, so the rows and their events commit together or not
+  at all. The CI guard would list each outbox insert with the event it carries.
+- **The same publish, then a mark.** After the commit the hub publishes as it does today, then
+  sets `published_at`.
+- **A relay** for what that misses. Every 30 seconds, on one copy of the hub (under an advisory
+  lock), it publishes the oldest unpublished rows older than 30 seconds, in order, and marks them.
+  Publishing a row twice is harmless: the id is the fact's, so the bus drops a repeat within five
+  minutes and each consumer ignores an id it already holds.
+- **A role for the relay.** It reads every organization's rows, which row-level security keeps
+  `hub_app` from doing, so it needs its own login role (`hub_relay`: read `outbox`, set
+  `published_at`, delete rows published a week ago) and its own secret. `hub_app` would only
+  insert.
 
-Both may publish an event twice. That is safe because the id is derived from the fact: the bus
-drops a repeat within five minutes, and each consumer ignores an id it already holds (the event id
-is the primary key of the usage ledger and the audit log).
+What that would cost:
+
+- **Code:** one migration, one role and its secret, a relay module and its tests.
+- **Per first sign-in:** three more inserts in a transaction that already exists, and one update.
+- **Load:** one indexed query every 30 seconds on the hub's database.
+- **AWS:** no new service.
+
+**For turns, an outbox cannot close it.** A turn's state is eve's, in `eve_world`, and the hub
+cannot write inside eve's transaction. Closing it there takes a sweep that reads recently settled
+turns from eve's session streams and publishes them again, which is harmless for the same reason.
 
 ## 6. Migrations
 
@@ -477,3 +519,9 @@ Made for events (2026-12-18, ORY-371), not yet confirmed by the owner:
     consumer failed five times.
 13. The bus keeps events for 7 days.
 14. Subscribers, queues and dead-letter queues are all FIFO, so one person's events stay in order.
+
+Made for events from rows (2026-12-18, ORY-375), not yet confirmed by the owner:
+
+15. Sign-in does not wait for its row events: a slow or failed publish never delays or fails it.
+16. `org.created` names the person whose sign-up created the organization, so a first sign-in's
+    three events share one event group and arrive in order.

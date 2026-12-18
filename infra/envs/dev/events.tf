@@ -6,7 +6,7 @@ locals {
   # Each subscriber, and the event types it wants.
   subscribers = {
     usage = ["turn.completed"]
-    audit = ["turn.completed", "turn.failed"]
+    audit = ["turn.completed", "turn.failed", "org.created", "person.created", "agent.created"]
   }
 }
 
