@@ -16,6 +16,7 @@ const TABLES = [
   "schedule",
   "slack_install",
   "usage_ledger",
+  "workos_org",
 ];
 
 /** Everything a migration could change, as sorted lines. */

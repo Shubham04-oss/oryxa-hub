@@ -67,6 +67,22 @@ create table slack_install (
 This is how an incoming request's organization is found, so the hub may read every row. It holds
 no secret values.
 
+### `workos_org`: which WorkOS organization is which organization
+
+```sql
+create table workos_org (
+  org_id        uuid primary key references org (id),
+  workos_org_id text not null unique,           -- 'org_01H…', the token's org_id claim
+  created_at    timestamptz not null default now()
+);
+```
+
+How a web request's organization is found ([auth.md](auth.md), section 3.2), so the hub may read
+every row, and add one for the organization it is acting for. One WorkOS organization is one of
+ours **(call)**. The first sign-in from a new WorkOS organization creates the `org` (unnamed: the
+token does not carry the name, and the hub does not call WorkOS) and this row together; the unique
+key makes two first sign-ins create one.
+
 ### `person`: someone who has an agent
 
 ```sql
@@ -89,8 +105,8 @@ create table identity (
   org_id     uuid not null references org (id),
   person_id  uuid not null,
   provider   text not null check (provider in ('slack', 'workos')),
-  issuer     text not null,                     -- 'slack:T0123'
-  subject    text not null,                     -- 'U0456'
+  issuer     text not null,                     -- 'slack:T0123', 'workos:org_01H…'
+  subject    text not null,                     -- 'U0456', 'user_01H…'
   created_at timestamptz not null default now(),
   unique (provider, issuer, subject),
   foreign key (person_id, org_id) references person (id, org_id)
@@ -98,7 +114,8 @@ create table identity (
 ```
 
 The unique constraint is what guarantees that two first messages arriving together create one
-person, not two.
+person, not two. A WorkOS identity's issuer names the WorkOS organization, so the same WorkOS user
+in two organizations is two people, one in each **(call)**.
 
 ### `profile`: the short page every turn reads
 
@@ -208,7 +225,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent` and `schedule`; select `slack_install`. Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent` and `schedule`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -238,6 +255,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | `org`, `person`, `identity` | its organization is `app.org_id` |
 | `profile`, `agent`, `schedule` | its organization is `app.org_id` and its person is `app.person_id` |
 | `slack_install` | always, for reading (see above) |
+| `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger`, `audit_log` | never, for `hub_app` |
 
 ```sql
@@ -356,3 +374,10 @@ Made while building it (2026-12-18, ORY-369), not yet confirmed by the owner:
    another organization.
 6. `hub_app` is never granted delete; `hub_events` may insert into its two tables and not read them.
 7. The consumers' database URL is its own secret, which the hub's task cannot read.
+
+Made for web sign-in (2026-12-18, ORY-370), not yet confirmed by the owner:
+
+8. One WorkOS organization is one of ours, through `workos_org`; a new one is created, unnamed, by
+   its first sign-in.
+9. A WorkOS identity is `('workos', 'workos:<WorkOS org id>', <WorkOS user id>)`, so a WorkOS user
+   in two organizations is two people.

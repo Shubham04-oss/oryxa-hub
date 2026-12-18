@@ -38,6 +38,8 @@ To stop the spend, see Tear down.
   Tunnel edit.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
 - Admin rights in the Slack workspace the app will live in.
+- The WorkOS application the web app signs in with: its client id (`client_...`) goes in
+  `dev.tfvars`. It is not a secret, and the hub needs no WorkOS API key.
 
 ```sh
 export AWS_PROFILE=<your profile> AWS_REGION=ap-south-1

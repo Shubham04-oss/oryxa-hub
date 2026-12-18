@@ -23,6 +23,7 @@ locals {
     HUB_MODEL                = var.model_default
     HUB_MODEL_CONTEXT_TOKENS = tostring(var.model_context_tokens)
     SLACK_TEAM_ID            = var.slack_team_id
+    WORKOS_CLIENT_ID         = var.workos_client_id
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
