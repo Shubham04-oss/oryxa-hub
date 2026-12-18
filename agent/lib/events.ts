@@ -1,0 +1,196 @@
+import { createHash } from "node:crypto";
+import { appendFile, mkdir } from "node:fs/promises";
+import type { EventBridgeV2Client } from "@aws-sdk/client-eventbridgev2";
+import type { ErrorInfo, RunObservation, TurnObservation } from "eve/events";
+import * as z from "zod";
+
+/** The `source` of every event the hub puts on the bus. */
+export const SOURCE = "oryxa.hub";
+
+// eve's ids (`ses_…`, `turn_0`): word characters and dashes only, so never prose.
+const eveId = z.string().regex(/^[\w-]{1,128}$/);
+const count = z.number().int().nonnegative();
+// Who an event is about comes from verified auth, never from what the model said.
+const envelope = {
+  id: z.uuid(),
+  version: z.literal(1),
+  time: z.iso.datetime(),
+  org: z.uuid().optional(),
+  person: z.uuid().optional(),
+  agent: z.uuid().optional(),
+  session: eveId.optional(),
+  turn: eveId.optional(),
+};
+
+/** Every event type, with the fixed list of fields its `data` may hold. Anything else is refused. */
+const HubEvent = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...envelope,
+    type: z.literal("turn.completed"),
+    data: z.strictObject({
+      body: z.enum(["cloud", "local"]),
+      // A model name from configuration or the gateway: no spaces, so it cannot carry prose.
+      model: z
+        .string()
+        .regex(/^[\w.:/@-]{1,128}$/)
+        .optional(),
+      input_tokens: count,
+      output_tokens: count,
+      cached_tokens: count,
+      cache_write_tokens: count,
+      duration_ms: count,
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    type: z.literal("turn.failed"),
+    data: z.strictObject({ code: z.string().regex(/^[\w.-]{1,64}$/) }),
+  }),
+]);
+export type HubEvent = z.infer<typeof HubEvent>;
+
+// Fixed, so the same fact always gets the same id: a name-based UUID (version 5, RFC 9562).
+const NAMESPACE = Buffer.from("1e3e3229e1854284a72f36c773cedec4", "hex");
+
+/** The id of the fact these parts name, such as a turn's type, session and turn. */
+export function eventId(...parts: string[]): string {
+  const b = createHash("sha1").update(NAMESPACE).update(parts.join("\n")).digest().subarray(0, 16);
+  b[6] = (b[6] & 0x0f) | 0x50;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** What a settled turn publishes: `turn.completed` with its spend, `turn.failed` with its code. */
+export function turnEvent(input: {
+  session: string;
+  turn: TurnObservation;
+  runs: readonly RunObservation[];
+  /** The turn's failure, or the session's when that ended the turn. */
+  failure: ErrorInfo | undefined;
+  attributes: Readonly<Record<string, string | readonly string[]>> | undefined;
+  now: Date;
+}): HubEvent | undefined {
+  const { turn, now } = input;
+  const one = (name: string) => {
+    const value = input.attributes?.[name];
+    return typeof value === "string" ? value : undefined;
+  };
+  const about = {
+    version: 1 as const,
+    time: now.toISOString(),
+    // Absent for the local stand-in caller, which has no organization or person.
+    org: one("org_id"),
+    person: one("person_id"),
+    session: input.session,
+    turn: turn.turnId,
+  };
+
+  // A session that fails ends its turn `cancelled`, with the error on the session.
+  if (turn.outcome !== "completed" && input.failure) {
+    const type = "turn.failed";
+    return {
+      ...about,
+      id: eventId(type, input.session, turn.turnId),
+      type,
+      data: { code: input.failure.code },
+    };
+  }
+  if (turn.outcome !== "completed") return undefined;
+
+  const used = (key: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens") =>
+    input.runs.reduce((sum, run) => sum + (run.usage?.[key] ?? 0), 0);
+  const last = input.runs.filter((run) => run.responseModelId ?? run.modelId).at(-1);
+  const type = "turn.completed";
+  return {
+    ...about,
+    id: eventId(type, input.session, turn.turnId),
+    type,
+    data: {
+      // ponytail: always `cloud` until the laptop worker exists and a turn can run there.
+      body: "cloud",
+      model: last?.responseModelId ?? last?.modelId,
+      input_tokens: used("inputTokens"),
+      output_tokens: used("outputTokens"),
+      cached_tokens: used("cacheReadTokens"),
+      cache_write_tokens: used("cacheWriteTokens"),
+      // Wall time, including any wait for the person to approve something.
+      duration_ms: Math.max(
+        0,
+        Date.parse(turn.endedAt ?? about.time) - Date.parse(turn.startedAt ?? about.time),
+      ),
+    },
+  };
+}
+
+/**
+ * Publishes one event: to the EventBridge bus that HUB_EVENT_BUS_ARN names, or else to a local
+ * log. Never throws: a failure is logged with ids only, so it can never fail the person's turn.
+ *
+ * ponytail: published after the change it describes is saved, so a crash between the two loses
+ * the event. An outbox written in the change's own transaction, and for turns a sweep of eve's
+ * session streams, closes that gap (docs/schema.md, section 5).
+ */
+export async function publish(event: HubEvent): Promise<boolean> {
+  const checked = HubEvent.safeParse(event);
+  if (!checked.success) {
+    // Field names only: a refused value may be the very content that must stay out.
+    const fields = checked.error.issues.map((issue) => issue.path.join("."));
+    console.error("event refused", { fields });
+    return false;
+  }
+  const { id, type, session, turn } = checked.data;
+  try {
+    const bus = process.env.HUB_EVENT_BUS_ARN;
+    await (bus ? putEvent(bus, checked.data) : appendLocal(checked.data));
+    return true;
+  } catch (error) {
+    console.error("event not published", { id, type, session, turn, error: errorName(error) });
+    return false;
+  }
+}
+
+const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+
+let client: EventBridgeV2Client | undefined;
+
+async function putEvent(bus: string, event: HubEvent): Promise<void> {
+  const { EventBridgeV2Client, PutEventsCommand } = await import("@aws-sdk/client-eventbridgev2");
+  // The bus's own region, from its ARN: arn:aws:events:<region>:<account>:event-busv2/<name>/<id>.
+  client ??= new EventBridgeV2Client({ region: bus.split(":")[3] });
+  const result = await client.send(
+    new PutEventsCommand({
+      EventBusArn: bus,
+      Entries: [
+        {
+          Source: SOURCE,
+          DetailType: event.type,
+          Detail: JSON.stringify(event),
+          Time: new Date(event.time),
+          SystemMetadata: {
+            // The bus drops a repeat of the same fact within five minutes.
+            DeduplicationId: event.id,
+            // One person's events stay in order; an event about no one still needs a group.
+            EventGroupId: event.person ?? event.org ?? SOURCE,
+          },
+        },
+      ],
+    }),
+    // The session waits for its hooks, so a slow bus must not hold it for long.
+    { abortSignal: AbortSignal.timeout(5000) },
+  );
+  if (result.FailedEntryCount) {
+    const code = result.Entries?.find((entry) => entry.ErrorCode)?.ErrorCode;
+    throw Object.assign(new Error("the bus refused the event"), {
+      name: code ?? "PutEventsFailed",
+    });
+  }
+}
+
+// `eve dev` keeps its own state under .eve/, which git and the image already ignore.
+export const LOCAL_LOG = ".eve/events.jsonl";
+
+async function appendLocal(event: HubEvent): Promise<void> {
+  await mkdir(".eve", { recursive: true });
+  await appendFile(LOCAL_LOG, `${JSON.stringify(event)}\n`);
+}

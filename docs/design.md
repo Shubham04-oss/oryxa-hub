@@ -31,8 +31,8 @@ AWS, Mumbai
       |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
       |-- AgentCore Memory        what the agent remembers about each person
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
-      |-- EventBridge bus         every state change, as an event
-      |       `-- SQS -> Lambda   the usage ledger and the audit log
+      |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
+      |       `-- SQS -> Lambda   the usage ledger and the audit log (the Lambdas come later)
       `-- Secrets Manager         every secret
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.
@@ -54,6 +54,7 @@ agent/
 ├─ instructions.md        the nature: fixed, the same for everyone
 ├─ instructions/          per person: their profile, their roster (from the database)
 ├─ channels/slack.ts      who may talk to it, and who they are
+├─ hooks/turn-events.ts   publishes each finished or failed turn as an event
 ├─ memory/                scoped to the person
 ├─ schedules/             the brief, and timers set at run time
 ├─ tools/ connections/    offered per person and permission level
@@ -95,7 +96,10 @@ one turn with its context, returns the reply, and keeps nothing.
 4. A tool that changes something, on an agent set to `ask`, pauses for the person's approval. The
    wait is durable and can last days.
 5. The reply is posted to the Slack thread. eve saves what is worth remembering.
-6. The turn's outcome is published as an event. Consumers write the usage ledger and audit log.
+6. The turn's outcome is published as an event, from a hook on eve's `turn.settled`, with ids and
+   numbers only ([schema.md](schema.md), section 5). On a developer's machine it goes to a local log
+   instead of the bus. Consumers write the usage ledger and audit log. A failed publish is logged and
+   never fails the turn.
 
 ## 6. Upgrades
 

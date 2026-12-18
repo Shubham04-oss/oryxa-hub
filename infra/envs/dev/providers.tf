@@ -6,4 +6,8 @@ provider "aws" {
   }
 }
 
+provider "awscc" {
+  region = var.region
+}
+
 provider "cloudflare" {}

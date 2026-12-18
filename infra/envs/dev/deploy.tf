@@ -76,9 +76,10 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:ecs:${var.region}:${local.account_id}:service/${local.name}/hub"
       },
       {
-        Effect    = "Allow"
-        Action    = "iam:PassRole"
-        Resource  = values(aws_iam_role.execution)[*].arn
+        Effect = "Allow"
+        Action = "iam:PassRole"
+        # Registering the hub's task definition passes its task role too.
+        Resource  = concat(values(aws_iam_role.execution)[*].arn, [aws_iam_role.hub_task.arn])
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
     ]
