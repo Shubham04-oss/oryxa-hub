@@ -1,0 +1,60 @@
+# web
+
+The hub's web app: a plain, working shell for the owner to redesign. React 19 on Vite, with
+TanStack Router, WorkOS AuthKit for sign-in, and `useEveAgent` from `eve/react` for chat.
+
+## Run it
+
+From the repository root, once: `pnpm install`. Then:
+
+```sh
+pnpm --filter @oryxa-hub/web dev
+```
+
+That one command starts the agent beside the app (`eveVite` from `eve/vite`) and proxies
+`/eve/v1/*` to it, so the browser talks to one address. The agent reads its own settings from the
+environment as usual (see `.env.example` at the root).
+
+Checks: `pnpm --filter @oryxa-hub/web check` (lint, types, tests) and `... build`.
+
+## Settings it reads
+
+| Name | What |
+| --- | --- |
+| `VITE_WORKOS_CLIENT_ID` | WorkOS client id. Configuration, not a secret, but never committed. Unset: a marked stand-in person is signed in, so every page can be built and tested. |
+
+Put it in `web/.env.local`. In WorkOS, register `<origin>/sign-in` as a redirect URI and the
+origin as an allowed origin.
+
+## Where to restyle
+
+`src/tokens.css` holds every colour, size and space, and the few rules that use them. Markup is
+plain and semantic; the shared pieces (approval card, agent-state marker, run-mode and permission
+controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
+
+## Layout
+
+```
+src/auth.tsx      who is signed in: WorkOS, or the stand-in person
+src/router.tsx    the routes; "/" opens a new conversation
+src/frame.tsx     navigation, inbox count, agent state, account
+src/pages/        one file per page; each exports a page and a view that takes its state
+src/data/         one module per page: today the stand-ins, later the hub's API
+```
+
+## Real and stand-in
+
+| What | Real or stand-in |
+| --- | --- |
+| Sign in and sign out | Real with WorkOS; stand-in person without a client id |
+| Who is signed in (email) | Real |
+| Bearer token on every agent request | Real with WorkOS; the agent under `eve dev` accepts the local stand-in caller until the hub verifies tokens |
+| Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
+| Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
+| List of older conversations | Stand-in: kept in this browser |
+| Your chosen name, organization name, inbox count, agent state | Stand-in |
+| Today, Inbox, Agents, Agent | Stand-in |
+| Settings: account and Sign out | Real |
+| Settings: profile, quiet hours, export, delete | Stand-in |
+
+Stand-in data is marked on screen. It lives in memory and resets on reload.
