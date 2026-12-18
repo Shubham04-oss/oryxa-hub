@@ -9,24 +9,24 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Piece | What |
 | --- | --- |
 | Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). The database sits in private subnets with no route out |
-| Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours, empty for now) and `eve_world` (eve's) |
-| Secrets | Five empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
-| Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), and a one-off `migrate` task that creates eve's database role |
+| Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
+| Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
+| Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Edge | A Cloudflare Tunnel. `hub.<domain>` reaches only `/eve/v1/slack` and `/eve/v1/health`; everything else is a 404 at Cloudflare |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue and a dead-letter queue. The hub's task role may publish to that bus and do nothing else. Nothing consumes the queues yet |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `hub`; it cannot change infrastructure |
 
 ## Cost
 
-About **$28 a month** while it runs, before model usage. An estimate from list prices for Mumbai,
-not checked against a bill:
+About **$29 a month** while it runs, before model usage and the event bus (not estimated yet).
+An estimate from list prices for Mumbai, not checked against a bill:
 
 | Item | Per month |
 | --- | --- |
 | RDS `db.t4g.micro` and 20 GB of storage | about $16 |
 | Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
 | The task's public IPv4 address | about $3.70 |
-| Seven secrets and one KMS key | about $3.80 |
+| Nine secrets and one KMS key | about $4.60 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | not estimated yet: billed per event published, delivered and retained |
 
@@ -40,6 +40,8 @@ To stop the spend, see Tear down.
   Tunnel edit.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
 - Admin rights in the Slack workspace the app will live in.
+- The WorkOS application the web app signs in with: its client id (`client_...`) goes in
+  `dev.tfvars`. It is not a secret, and the hub needs no WorkOS API key.
 
 ```sh
 export AWS_PROFILE=<your profile> AWS_REGION=ap-south-1
@@ -115,12 +117,15 @@ and out of your shell history.
 ```sh
 put() { aws secretsmanager put-secret-value --secret-id "oryxa-hub-dev/hub/$1" --secret-string "$2" >/dev/null; }
 
-# eve's database role. The migrate task (step 8) creates the role with the password in this URL.
+# The database roles. The migrate task (step 8) creates each role with the password in its URL.
 # Required: lowercase hex, 32 characters or more.
 HOST=$(tofu output -raw database_endpoint)
-EVE_PW=$(openssl rand -hex 24)
-put database-url "postgres://hub_eve:$EVE_PW@$HOST:5432/eve_world?sslmode=verify-full&sslrootcert=/app/certs/rds-ap-south-1-bundle.pem"
-unset EVE_PW
+TLS="sslmode=verify-full&sslrootcert=/app/certs/rds-ap-south-1-bundle.pem"
+put database-url "postgres://hub_eve:$(openssl rand -hex 24)@$HOST:5432/eve_world?$TLS"
+put hub-database-url "postgres://hub_app:$(openssl rand -hex 24)@$HOST:5432/hub?$TLS"
+# Not under hub/: the hub's task cannot read it. Event consumers will (docs/schema.md, section 4).
+aws secretsmanager put-secret-value --secret-id oryxa-hub-dev/events/database-url \
+  --secret-string "postgres://hub_events:$(openssl rand -hex 24)@$HOST:5432/hub?$TLS" >/dev/null
 
 # The root key that encrypts stored conversations. Keep a copy in your password manager: without
 # it the stored conversations cannot be read.
@@ -132,8 +137,8 @@ read -rs SLACK_SIGNING_SECRET && put slack-signing-secret "$SLACK_SIGNING_SECRET
 unset AI_GATEWAY_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET
 ```
 
-To rotate eve's database password: `put` a new URL, then deploy again. The migrate task resets
-the role's password to what the URL holds before the hub restarts.
+To rotate a database password: `put` a new URL, then deploy again. The migrate task resets the
+role's password to what the URL holds before the hub restarts.
 
 To rotate the encryption key, add an entry to the list with a later `from`; remove an old entry
 only when the conversations from its window are no longer needed.
@@ -177,7 +182,8 @@ gh run watch --repo "$REPO"
 ```
 
 It builds the image and pushes it (tagged with the commit), runs the `migrate` task (creates the
-role `hub_eve` and the database `eve_world`; safe to rerun), then rolls `hub`. The new task checks
+roles `hub_eve`, `hub_app` and `hub_events` and the database `eve_world`, then applies the hub's
+migrations from `db/migrations/`; safe to rerun), then rolls `hub`. The new task checks
 its settings, runs eve's own database migrations, and starts eve; `cloudflared` joins the tunnel
 only once eve is healthy. The job fails if `migrate` exits non-zero, or if the rollout fails or
 takes more than 20 minutes.

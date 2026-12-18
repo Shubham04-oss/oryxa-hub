@@ -88,6 +88,16 @@ variable "model_context_tokens" {
   }
 }
 
+# Public, not a secret: it is in every sign-in URL. The hub needs no WorkOS API key, only this.
+variable "workos_client_id" {
+  type        = string
+  description = "The WorkOS application the web app signs people in with (client_...)"
+  validation {
+    condition     = can(regex("^client_[0-9A-Za-z]+$", var.workos_client_id))
+    error_message = "A WorkOS client id: client_ followed by letters and digits."
+  }
+}
+
 variable "slack_team_id" {
   type        = string
   description = "The one Slack workspace the app serves (T...)"

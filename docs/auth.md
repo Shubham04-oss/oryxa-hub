@@ -1,6 +1,7 @@
 # Authentication
 
-Date: 2026-12-17. Status: accepted by the owner as fine for now.
+Date: 2026-12-17. Status: accepted by the owner as fine for now. Web sign-in (section 3.2) built on
+2026-12-18 (ORY-370), after the owner chose WorkOS.
 
 Who each caller is, and how each hop proves it. Lines marked **(call)** are the author's choices,
 made to keep the plan whole; the owner can overturn any of them.
@@ -22,15 +23,16 @@ made to keep the plan whole; the owner can overturn any of them.
 
 | Caller | How eve sees them | Notes |
 | --- | --- | --- |
-| A person | `principalType: "user"`, `principalId: "slack:<team>:<user>"`, authenticator `slack-webhook` | We add `org_id`, `person_id` and `role` as attributes |
+| A person in the web app | `principalType: "user"`, `principalId`: their person id, authenticator `workos` | Attributes `org_id`, `person_id` and `role`, from the verified token and our database (section 3.2) |
+| A person in Slack | `principalType: "user"`, `principalId: "slack:<team>:<user>"`, authenticator `slack-webhook` | We add `org_id`, `person_id` and `role` as attributes. Slack is postponed |
 | A scheduled run (the brief) | The person who created the schedule | Their access is checked again each time it fires |
 | An operator | `principalType: "service"`, from a short-lived signed token | For debugging only |
 | An event consumer | An AWS IAM role | Never talks to eve |
 | A laptop (second build) | `principalType: "service"`, tied to one person and one device | Outline in section 3.9 |
 
-A person has one identity inside the hub, whatever channel they arrive through. Their Slack
-identity is one row that points at it ([schema.md](schema.md), `identity`); Telegram or a sign-in
-later adds another row for the same person.
+A person has one identity inside the hub, whatever channel they arrive through. Their WorkOS
+sign-in is one row that points at it ([schema.md](schema.md), `identity`); Slack or Telegram later
+adds another row for the same person.
 
 ## 3. Hop by hop
 
@@ -61,19 +63,61 @@ later adds another row for the same person.
   person by what they tell it. Turning on name lookup puts names into prompts, history and traces,
   so it is a deliberate later step.
 
-### 3.2 eve's own HTTP routes
+### 3.2 The web app to eve (WorkOS)
 
-eve also exposes routes to create and continue sessions over HTTP. People do not use them in the
-first build.
+The browser holds the WorkOS session and sends it with every request; the hub checks it every time
+and keeps no session of its own.
 
-- The route policy is an ordered list. Outside development it holds one entry: an operator token.
-  With no valid token the request is refused. There is no anonymous access.
-- An operator token is an ES256-signed token valid for 15 minutes **(call)**. The private key
-  stays with the operator; the service holds only the public key.
-- These routes are not forwarded by Cloudflare at all. An operator reaches them through AWS, on
-  the private network.
-- eve's internal workflow route (`/.well-known/workflow/v1/flow`) accepts unauthenticated calls on
-  the Postgres world. It is never forwarded.
+1. **Sign-in, in the browser.** The web app (`web/`) sends the person to WorkOS AuthKit. WorkOS
+   signs them in and gives the web app an access token (a short-lived signed JWT) and a refresh
+   token. Keeping and refreshing them is the web app's job; the hub never sees the refresh token.
+2. **Every request.** The web app sends the access token as `Authorization: Bearer <token>` on
+   every call under `/eve/v1/`, the event streams included (eve's client takes dynamic `headers`).
+3. **The walk** (`agent/channels/eve.ts`): `[workosAuth(), localDev()]`.
+   - No bearer token: `workosAuth` skips. Deployed, nothing else accepts it: 401. Under `eve dev`,
+     `localDev()` lets the stand-in local caller in, so development needs no WorkOS at all.
+   - `WORKOS_CLIENT_ID` unset: `workosAuth` skips every request. A deployed hub refuses to start
+     without it (`scripts/check-env.ts`).
+4. **The token** (`agent/lib/auth.ts`), checked as WorkOS documents:
+   - The hub reads WorkOS's OpenID configuration for our client id,
+     `https://api.workos.com/user_management/<client id>/.well-known/openid-configuration`, and takes
+     the issuer and the signing keys' address from it. Keys are cached; a token naming a key the hub
+     has not seen makes it fetch them again, which covers key rotation.
+   - Signature: RS256 only, by one of those keys. Issuer: exactly the configuration's. Expiry:
+     required, and checked. `client_id`: ours (AuthKit access tokens carry no audience). `sub`: a
+     user id.
+   - Any failure is a 401 with `WWW-Authenticate: Bearer error="invalid_token"`. A presented but bad
+     token never falls through to the next entry.
+   - WorkOS cannot be reached: 503, not 401, so an outage does not sign anyone out.
+5. **The organization.** The token must carry `org_id`, the WorkOS organization chosen at sign-in.
+   Without one: 403. A person must belong to a WorkOS organization to get in **(call)**.
+6. **The person** (`agent/lib/auth-person.ts`), from our database only:
+   - The WorkOS organization maps to our `org` through `workos_org`; the identity
+     `(workos, workos:<org id>, <user id>)` maps to the `person` ([schema.md](schema.md)).
+   - A first sign-in creates what is missing, in one transaction: the organization if it is new,
+     the person, their identity, an empty profile and their main agent (at `ask`). Whoever creates
+     the organization is its owner; everyone after is a member **(call)**.
+   - Two first requests at once: the unique keys on `workos_org.workos_org_id` and on `identity`
+     let one transaction win. The other rolls back, retries, and finds the winner's rows.
+   - A person marked removed: 403. They are not created again.
+   - WorkOS's own `role` claim is not used. The role is ours, `person.role` **(call)**.
+7. **What eve gets.** `principalType: "user"`, `principalId` the person id, authenticator
+   `workos`, attributes `org_id`, `person_id` and `role`. The request body, any other header and
+   anything the model says cannot set them. eve serves a session only to its members, so one person
+   cannot read or continue another's.
+8. **The edge.** Cloudflare still forwards only `/eve/v1/slack` and `/eve/v1/health`. Opening the
+   session routes for a deployed web app is a later change to the tunnel rule and its test, for the
+   owner to decide.
+9. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin locally,
+   and through a proxy when deployed **(call)**.
+
+Each request costs two short database transactions (organization, then person), and a third on a
+first sign-in.
+
+Operators: the ES256 operator token planned here is not built. Until it is, no operator reaches
+eve's HTTP routes outside `eve dev`. eve's internal workflow route
+(`/.well-known/workflow/v1/flow`) accepts unauthenticated calls on the Postgres world and is never
+forwarded.
 
 ### 3.3 Identity inside a turn
 
@@ -152,6 +196,7 @@ Names only. Values live in AWS Secrets Manager.
 | Slack signing secret | eve, to verify Slack |
 | Cloudflare AI Gateway token | eve, for model calls |
 | Database credentials, one per role | eve, migrations, consumers |
+| WorkOS | Nothing: the hub checks tokens against WorkOS's public keys. Its client id is configuration, not a secret, and the hub holds no WorkOS API key |
 | Workflow world encryption key | eve, to encrypt stored conversations |
 | Cloudflare Tunnel token | The tunnel sidecar |
 
@@ -170,7 +215,16 @@ The operator public key is configuration, not a secret.
 - `requirePerson` throws for a turn with no user, and for a user with no organization.
 - One person's memory is never recalled into another person's turn.
 - With row-level security on, a query run as person A returns none of person B's rows.
-- An HTTP session request without an operator token is refused outside development.
+- A web request is refused with no token, an expired token, a token from another issuer, one
+  signed by another key, an unsigned one, one for another WorkOS application, one with no
+  organization, and one for a removed person. WorkOS being unreachable is a 503.
+- The first sign-in creates one organization, person, identity and main agent, even when requests
+  arrive together; the person who creates an organization is its owner, the next a member.
+- Nothing but the token decides who a web request is for.
+- `eve dev` without WorkOS still lets the local caller in.
+
+All of these are in `test/auth.test.ts`. The tokens are signed by a key made in the test and served
+locally; no test calls WorkOS.
 
 ## 6. The calls in this plan
 
@@ -180,3 +234,13 @@ The owner accepted these on 2026-12-17 as fine for now. Any of them can still be
 2. Guests from other organizations are refused for now.
 3. Names and emails are not pulled from Slack in the first build.
 4. Operators reach eve's HTTP routes only through AWS, never through the public edge.
+
+Made while building web sign-in (2026-12-18, ORY-370), not yet confirmed by the owner:
+
+5. A person must belong to a WorkOS organization to get in.
+6. Whoever creates an organization by signing in first is its owner; everyone after is a member.
+   WorkOS's own role claim is not used.
+7. A new organization is unnamed: the token does not carry its name, and the hub does not call
+   WorkOS.
+8. The web app reaches the hub from its own origin, so the hub sends no CORS headers.
+9. The edge stays closed to the session routes until a deployed web app needs them.
