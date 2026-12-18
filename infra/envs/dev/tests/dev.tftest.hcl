@@ -28,8 +28,16 @@ mock_provider "aws" {
   mock_resource "aws_cloudwatch_log_group" {
     defaults = { arn = "arn:aws:logs:ap-south-1:000000000000:log-group:/oryxa-hub-dev/mock" }
   }
+  mock_resource "aws_sqs_queue" {
+    defaults = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mock.fifo" }
+  }
   mock_resource "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/mock" }
+  }
+}
+mock_provider "awscc" {
+  mock_resource "awscc_eventsv2_event_bus" {
+    defaults = { event_bus_arn = "arn:aws:events:ap-south-1:000000000000:event-busv2/oryxa-hub-dev/mockmockmockmockmockmock0" }
   }
 }
 mock_provider "cloudflare" {
@@ -48,6 +56,12 @@ override_resource {
     address            = "oryxa-hub-dev.mock.ap-south-1.rds.amazonaws.com"
     master_user_secret = [{ secret_arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:rds!db-mock", kms_key_id = "arn:aws:kms:ap-south-1:000000000000:key/mock", secret_status = "active" }]
   }
+}
+
+# Every mocked role shares one ARN; the hub's task role gets its own, so the test can tell them apart.
+override_resource {
+  target = aws_iam_role.hub_task
+  values = { arn = "arn:aws:iam::000000000000:role/oryxa-hub-dev-hub-task" }
 }
 
 variables {
@@ -128,5 +142,24 @@ run "deploy_role_trusts_only_the_deploy_workflow_on_main" {
       "token.actions.githubusercontent.com:job_workflow_ref" = "Shubham04-oss/oryxa-hub/.github/workflows/deploy.yml@refs/heads/main"
     }
     error_message = "The deploy role must trust only deploy.yml on main, in the dev environment."
+  }
+}
+
+run "hub_task_may_only_publish_to_its_bus" {
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_task.policy).Statement == [{
+      Effect   = "Allow"
+      Action   = "events:PutEvents"
+      Resource = "arn:aws:events:ap-south-1:000000000000:event-busv2/oryxa-hub-dev/mockmockmockmockmockmock0"
+    }]
+    error_message = "The hub's task may publish to its one bus and do nothing else."
+  }
+  assert {
+    condition     = aws_ecs_task_definition.hub.task_role_arn == "arn:aws:iam::000000000000:role/oryxa-hub-dev-hub-task"
+    error_message = "The hub's task must run as that role."
+  }
+  assert {
+    condition     = aws_ecs_task_definition.migrate.task_role_arn == null
+    error_message = "Only the hub's task may publish events."
   }
 }

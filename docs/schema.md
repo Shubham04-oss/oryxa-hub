@@ -234,8 +234,9 @@ is visible. Forgetting to set it fails closed.
 
 ## 5. Events
 
-Every state change publishes one event to one EventBridge Custom Event Bus. Each consumer has its
-own queue and dead-letter queue, and ignores an event id it has already handled.
+Every state change publishes one event to one EventBridge Custom Event Bus (the new `eventsv2`
+bus, not the classic one). Each consumer has its own queue and dead-letter queue, and ignores an
+event id it has already handled.
 
 ### Envelope
 
@@ -244,7 +245,7 @@ own queue and dead-letter queue, and ignores an event id it has already handled.
   "id": "0193c5a2-…",
   "type": "turn.completed",
   "version": 1,
-  "time": "2026-12-17T09:00:00Z",
+  "time": "2026-12-17T09:00:00.000Z",
   "org": "0193…",
   "person": "0193…",
   "agent": "0193…",
@@ -255,32 +256,109 @@ own queue and dead-letter queue, and ignores an event id it has already handled.
 ```
 
 - **Ids and numbers only.** Never message text, prompts, memory content, names, emails or
-  credentials.
-- **`id` is derived from what the event describes** (for a turn: its session, turn and type), so
-  publishing the same fact twice gives the same id. The bus drops the repeat, and so does the
-  consumer.
-- **Events for one person arrive in order.** The person's id is the event group.
+  credentials. This is enforced in code, not by convention: `agent/lib/events.ts` holds each
+  type's fixed list of fields, ids must look like ids (UUIDs, or eve's `ses_…`-style ids) and
+  names may not contain spaces. An event with any other field or value is refused, not published,
+  and logged by field name only.
+- **`org`, `person` and `agent` come from verified session auth** (the `org_id` and `person_id`
+  attributes, [auth.md](auth.md)), never from the model. They are absent when unknown: the local
+  stand-in caller of `eve dev` has none, and `agent` waits for the database **(call)**.
+- **`id` is derived from what the event describes** (for a turn: its type, session and turn), a
+  name-based UUID (version 5), so publishing the same fact twice gives the same id. The bus drops a
+  repeat within five minutes; after that, the consumer does.
+- **Events for one person arrive in order.** The person's id is the event group (the
+  organization's, or `oryxa.hub`, for an event about no one), and each subscriber is FIFO.
 - **Types change additively.** A field is never removed or repurposed; a new meaning is a new
   `version`.
 
+### Publishing
+
+One function, `publish` in `agent/lib/events.ts`, is the only place that knows where events go.
+
+| Where | `HUB_EVENT_BUS_ARN` | Destination |
+| --- | --- | --- |
+| AWS | The bus's ARN (set by `infra/envs/dev/ecs.tf`; the service will not start without it) | `PutEvents` to the bus |
+| A developer's machine | Unset | One JSON line per event in `.eve/events.jsonl`; no AWS needed |
+
+On the bus, an entry's `Source` is `oryxa.hub`, its `DetailType` is the event's `type`, its
+`Detail` is the envelope, its `DeduplicationId` is the event's `id`, and its `EventGroupId` is the
+person. The hub's task role may call `events:PutEvents` on that one bus and nothing else.
+
+**A failed publish never fails the person's turn.** `publish` never throws. It gives the bus five
+seconds to answer, and on any failure logs the event's id, type, session and turn and the error's
+name, nothing more.
+
+Turn events come from a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+
 ### Types in the first build
 
-| Type | `data` | Consumers |
-| --- | --- | --- |
-| `person.created` | `via` | audit |
-| `agent.created`, `agent.changed`, `agent.removed` | `kind`, changed field names | audit |
-| `turn.completed` | `body`, `model`, token counts, `duration_ms` | usage, audit |
-| `turn.failed` | `code` | audit |
-| `approval.requested`, `approval.decided` | `tool`, `decision` | audit |
-| `memory.written`, `memory.removed` | `slot` | audit |
-| `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit |
-| `brief.sent` | `items` | audit |
+| Type | `data` | Consumers | Published |
+| --- | --- | --- | --- |
+| `person.created` | `via` | audit | Later |
+| `agent.created`, `agent.changed`, `agent.removed` | `kind`, changed field names | audit | Later |
+| `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
+| `turn.failed` | `code` | audit | Yes |
+| `approval.requested`, `approval.decided` | `tool`, `decision` | audit | Later |
+| `memory.written`, `memory.removed` | `slot` | audit | Later |
+| `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
+| `brief.sent` | `items` | audit | Later |
 
-### A known limit
+`turn.completed`:
+
+- `body` is `cloud` until the laptop worker exists.
+- `model` is the model that answered, as the gateway reports it. It is absent for a turn that
+  called no model.
+- Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;
+  `cache_write_tokens` are cache writes **(call)**, which the usage ledger above does not hold yet.
+- `duration_ms` is wall time from the turn's start to its end, including any wait for the person.
+
+`turn.failed` is published when a turn fails, and when a failing session ends its turn. A turn the
+person cancels publishes nothing. Its `code` is eve's (such as `MODEL_CALL_FAILED`), never the
+message, which can quote the request.
+
+### Subscribers
+
+Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/envs/dev/events.tf)):
+
+| Subscriber | Receives | Queue | Dead-letter queue |
+| --- | --- | --- | --- |
+| `usage` | `turn.completed` | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
+| `audit` | `turn.completed`, `turn.failed` | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+
+- A subscriber matches on the source and detail type that EventBridge itself records, so only the
+  hub's own events of those types reach it.
+- A queue message is EventBridge's envelope; the hub's event is its `detail`. The message group is
+  the event group, and the deduplication id is the event's id.
+- The dead-letter queue holds two kinds of message: EventBridge's failure record for an event it
+  could not deliver (it carries an `ERROR_CODE` attribute, and the event is replayed from the bus to
+  redrive it), and an event the consumer failed to handle five times **(call)**.
+- The bus keeps events for 7 days **(call)**, so a subscriber can be replayed from a point in the
+  past after an outage or a fix.
+
+The consumers themselves (the Lambdas that write the usage ledger and the audit log) are a later
+issue.
+
+### A known limit, and what closes it
 
 An event is published after the change it describes is saved. A crash between the two loses the
-event. The first build accepts this: the gateway's own log is the cross-check for usage. When that
-stops being acceptable, the fix is an outbox table written in the same transaction as the change.
+event. The first build accepts this: the gateway's own log is the cross-check for usage. The code
+marks it with a `ponytail:` comment on `publish`.
+
+Closing it takes two pieces, one for each kind of state:
+
+1. **The hub's own tables** (people, agents, schedules): an `outbox` table in `hub`, holding the
+   event's id, type, envelope and a `published_at`. The change and its outbox row are written in
+   the same transaction, so both exist or neither does. After the commit, the hub publishes and
+   sets `published_at`. A relay, run on one copy of the hub under an advisory lock, publishes every
+   row still unpublished after a minute. `hub_app` may insert outbox rows and mark them published,
+   nothing else.
+2. **Turns**, whose state is eve's, in `eve_world`, where the hub cannot write in the same
+   transaction: a sweep that reads recently settled turns from eve's session streams and publishes
+   them again.
+
+Both may publish an event twice. That is safe because the id is derived from the fact: the bus
+drops a repeat within five minutes, and each consumer ignores an id it already holds (the event id
+is the primary key of the usage ledger and the audit log).
 
 ## 6. Migrations
 

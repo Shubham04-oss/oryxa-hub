@@ -13,6 +13,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Secrets | Five empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), and a one-off `migrate` task that creates eve's database role |
 | Edge | A Cloudflare Tunnel. `hub.<domain>` reaches only `/eve/v1/slack` and `/eve/v1/health`; everything else is a 404 at Cloudflare |
+| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue and a dead-letter queue. The hub's task role may publish to that bus and do nothing else. Nothing consumes the queues yet |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `hub`; it cannot change infrastructure |
 
 ## Cost
@@ -27,6 +28,7 @@ not checked against a bill:
 | The task's public IPv4 address | about $3.70 |
 | Seven secrets and one KMS key | about $3.80 |
 | Logs and image storage | about $1 |
+| The event bus and four queues | not estimated yet: billed per event published, delivered and retained |
 
 Cloudflare Tunnel is free. Model calls are billed by the provider behind the AI Gateway.
 To stop the spend, see Tear down.

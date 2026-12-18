@@ -128,8 +128,8 @@ export function turnEvent(input: {
  * log. Never throws: a failure is logged with ids only, so it can never fail the person's turn.
  *
  * ponytail: published after the change it describes is saved, so a crash between the two loses
- * the event. An outbox table written in the change's own transaction closes that gap
- * (docs/schema.md, section 5).
+ * the event. An outbox written in the change's own transaction, and for turns a sweep of eve's
+ * session streams, closes that gap (docs/schema.md, section 5).
  */
 export async function publish(event: HubEvent): Promise<boolean> {
   const checked = HubEvent.safeParse(event);

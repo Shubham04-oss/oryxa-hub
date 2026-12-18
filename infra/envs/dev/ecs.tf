@@ -23,6 +23,7 @@ locals {
     HUB_MODEL                = var.model_default
     HUB_MODEL_CONTEXT_TOKENS = tostring(var.model_context_tokens)
     SLACK_TEAM_ID            = var.slack_team_id
+    HUB_EVENT_BUS_ARN        = awscc_eventsv2_event_bus.main.event_bus_arn
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
@@ -46,6 +47,7 @@ resource "aws_ecs_task_definition" "hub" {
   cpu                      = 256
   memory                   = 1024
   execution_role_arn       = aws_iam_role.execution["hub"].arn
+  task_role_arn            = aws_iam_role.hub_task.arn
   runtime_platform {
     operating_system_family = "LINUX"
     cpu_architecture        = "X86_64"
