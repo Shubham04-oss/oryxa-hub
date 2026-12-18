@@ -194,6 +194,9 @@ importers:
       '@workflow/world-postgres':
         specifier: 5.8.0
         version: 5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
+      '@workos-inc/node':
+        specifier: 12.6.0
+        version: 12.6.0
       ai:
         specifier: 7.1.10
         version: 7.1.10(zod@4.6.7)
@@ -1000,6 +1003,10 @@ packages:
 
   '@workflow/world@5.5.1':
     resolution: {integrity: sha512-K+PQAvdDmfaqG5GFxykXLK1W2/j40Smjl7+s3iX2p+hlXifSvcT5y0Amx56cRigTzFG4XQpEo1o1LZFibqJxMQ==}
+
+  '@workos-inc/node@12.6.0':
+    resolution: {integrity: sha512-XlNmNTa9B771FEw50KVO+Tc+ZL3u+v7qOLF28VbBpakNAYHW75ACKspMaQ0z1qlJ2sxIec4YwCUMJ+Cge3cEJg==}
+    engines: {node: '>=22.11.0'}
 
   ai@7.1.10:
     resolution: {integrity: sha512-jbWgVecrlALlgvVU5gU9tlk4+5uDnXozj8qyLbVgDHbLMrZRQjOFVHFC3Mg+AR8My3mBJ26+bih/xxVEJFVkOg==}
@@ -2800,6 +2807,8 @@ snapshots:
       '@workflow/utils': 5.2.1
       ulid: 3.0.2
       zod: 4.6.7
+
+  '@workos-inc/node@12.6.0': {}
 
   ai@7.1.10(zod@4.6.7):
     dependencies:

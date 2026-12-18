@@ -88,13 +88,24 @@ variable "model_context_tokens" {
   }
 }
 
-# Public, not a secret: it is in every sign-in URL. The hub needs no WorkOS API key, only this.
+# Public, not a secret: it is in every sign-in URL. The API key is a secret (secrets.tf).
 variable "workos_client_id" {
   type        = string
   description = "The WorkOS application the web app signs people in with (client_...)"
   validation {
     condition     = can(regex("^client_[0-9A-Za-z]+$", var.workos_client_id))
     error_message = "A WorkOS client id: client_ followed by letters and digits."
+  }
+}
+
+# The web app's origin. A state-changing request carrying the session cookie from anywhere else is
+# refused (docs/auth.md, section 3.2).
+variable "web_origin" {
+  type        = string
+  description = "The web app's origin, e.g. https://app.example.com: https, no path"
+  validation {
+    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.web_origin))
+    error_message = "An https origin with no path, such as https://app.example.com."
   }
 }
 

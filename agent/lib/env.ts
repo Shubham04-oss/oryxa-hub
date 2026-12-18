@@ -11,6 +11,9 @@ export const REQUIRED_ENV = [
   "WORKFLOW_POSTGRES_ENCRYPTION_KEYS",
   "HUB_DATABASE_URL",
   "WORKOS_CLIENT_ID",
+  "WORKOS_API_KEY",
+  "HUB_SESSION_SECRET",
+  "HUB_WEB_ORIGIN",
   // Deployed, every event goes to the bus; only `eve dev` falls back to a local log.
   "HUB_EVENT_BUS_ARN",
 ] as const;
