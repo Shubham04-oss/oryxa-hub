@@ -14,6 +14,11 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.73"
     }
+    # The new EventBridge Custom Event Bus (AWS::EventsV2) is in awscc only, from 1.104.
+    awscc = {
+      source  = "hashicorp/awscc"
+      version = "~> 1.111"
+    }
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 5.29"

@@ -11,6 +11,8 @@ export const REQUIRED_ENV = [
   "WORKFLOW_POSTGRES_ENCRYPTION_KEYS",
   "HUB_DATABASE_URL",
   "WORKOS_CLIENT_ID",
+  // Deployed, every event goes to the bus; only `eve dev` falls back to a local log.
+  "HUB_EVENT_BUS_ARN",
 ] as const;
 
 export function requireEnv(name: (typeof REQUIRED_ENV)[number]): string {

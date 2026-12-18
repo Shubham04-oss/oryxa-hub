@@ -1,0 +1,34 @@
+import { failure, runs, turn } from "eve/events";
+import { defineHook } from "eve/hooks";
+import { publish, turnEvent } from "#lib/events.ts";
+
+// Every settled turn becomes one event; what follows from it (usage, audit) subscribes to the bus.
+export default defineHook({
+  events: {
+    async "turn.settled"(event, ctx) {
+      const turnId = event.data.turnId;
+      try {
+        const observed = turn(ctx.view, turnId);
+        const built =
+          observed &&
+          turnEvent({
+            session: ctx.session.id,
+            turn: observed,
+            runs: runs(ctx.view, { turnId }),
+            failure: failure(ctx.view, turnId),
+            attributes: ctx.session.auth.current?.attributes,
+            now: ctx.now,
+          });
+        if (built) await publish(built);
+      } catch (error) {
+        // A hook that throws fails the turn; a lost event must not. Ids only.
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error("turn event not built", {
+          session: ctx.session.id,
+          turn: turnId,
+          error: name,
+        });
+      }
+    },
+  },
+});
