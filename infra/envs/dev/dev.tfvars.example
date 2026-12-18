@@ -14,6 +14,7 @@ model_context_tokens = 200000 # that model's context window, in tokens
 
 slack_team_id = "T..." # the workspace the Slack app is installed in
 workos_client_id = "client_..." # WorkOS dashboard, API Keys: the client id (public, not the API key)
+web_origin       = "https://..." # where the web app is served; the hub refuses changes from elsewhere
 
 # The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
 # github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"

@@ -23,6 +23,7 @@
     "@ai-sdk/openai-compatible": "3.0.107",
     "@aws-sdk/client-eventbridgev2": "3.1193.0",
     "@workflow/world-postgres": "5.8.0",
+    "@workos-inc/node": "12.6.0",
     "ai": "7.1.10",
     "eve": "1.18.0",
     "jose": "6.2.17",

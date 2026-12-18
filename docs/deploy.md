@@ -10,7 +10,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | --- | --- |
 | Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). The database sits in private subnets with no route out |
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
-| Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
+| Secrets | Nine empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Edge | A Cloudflare Tunnel. `hub.<domain>` reaches only `/eve/v1/slack` and `/eve/v1/health`; everything else is a 404 at Cloudflare |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue and a dead-letter queue. The hub's task role may publish to that bus and do nothing else. Nothing consumes the queues yet |
@@ -18,7 +18,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 
 ## Cost
 
-About **$29 a month** while it runs, before model usage and the event bus (not estimated yet).
+About **$30 a month** while it runs, before model usage and the event bus (not estimated yet).
 An estimate from list prices for Mumbai, not checked against a bill:
 
 | Item | Per month |
@@ -26,7 +26,7 @@ An estimate from list prices for Mumbai, not checked against a bill:
 | RDS `db.t4g.micro` and 20 GB of storage | about $16 |
 | Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
 | The task's public IPv4 address | about $3.70 |
-| Nine secrets and one KMS key | about $4.60 |
+| Eleven secrets and one KMS key | about $5.40 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | not estimated yet: billed per event published, delivered and retained |
 
@@ -40,8 +40,9 @@ To stop the spend, see Tear down.
   Tunnel edit.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
 - Admin rights in the Slack workspace the app will live in.
-- The WorkOS application the web app signs in with: its client id (`client_...`) goes in
-  `dev.tfvars`. It is not a secret, and the hub needs no WorkOS API key.
+- The WorkOS application the web app signs in with, with Magic Auth turned on (dashboard,
+  Authentication). Its client id (`client_...`) goes in `dev.tfvars` and is not a secret; its API
+  key is (step 5). Also in `dev.tfvars`: `web_origin`, where the web app is served.
 
 ```sh
 export AWS_PROFILE=<your profile> AWS_REGION=ap-south-1
@@ -134,7 +135,11 @@ put world-encryption-keys "[{\"id\":\"k1\",\"from\":\"2026-01-01T00:00:00Z\",\"k
 read -rs AI_GATEWAY_KEY && put ai-gateway-key "$AI_GATEWAY_KEY"                    # AI Gateway Run token
 read -rs SLACK_BOT_TOKEN && put slack-bot-token "$SLACK_BOT_TOKEN"                  # xoxb-...
 read -rs SLACK_SIGNING_SECRET && put slack-signing-secret "$SLACK_SIGNING_SECRET"
-unset AI_GATEWAY_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET
+read -rs WORKOS_API_KEY && put workos-api-key "$WORKOS_API_KEY"                    # sk_live_... or sk_test_...
+unset AI_GATEWAY_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET WORKOS_API_KEY
+
+# Seals the web app's session cookies. A new value signs everyone out.
+put session-secret "$(openssl rand -base64 48)"
 ```
 
 To rotate a database password: `put` a new URL, then deploy again. The migrate task resets the

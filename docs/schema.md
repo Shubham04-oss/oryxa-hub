@@ -79,9 +79,10 @@ create table workos_org (
 
 How a web request's organization is found ([auth.md](auth.md), section 3.2), so the hub may read
 every row, and add one for the organization it is acting for. One WorkOS organization is one of
-ours **(call)**. The first sign-in from a new WorkOS organization creates the `org` (unnamed: the
-token does not carry the name, and the hub does not call WorkOS) and this row together; the unique
-key makes two first sign-ins create one.
+ours **(call)**. The first sign-in from a new WorkOS organization creates the `org` and this row
+together; the unique key makes two first sign-ins create one. The `org` takes its name from
+sign-up, or from WorkOS when the person chose an existing organization; a request that only carries
+a token leaves it empty.
 
 ### `person`: someone who has an agent
 
@@ -461,10 +462,10 @@ Made while building it (2026-12-18, ORY-369), not yet confirmed by the owner:
 6. `hub_app` is never granted delete; `hub_events` may insert into its two tables and not read them.
 7. The consumers' database URL is its own secret, which the hub's task cannot read.
 
-Made for web sign-in (2026-12-18, ORY-370), not yet confirmed by the owner:
+Made for web sign-in (2026-12-18, ORY-370 and ORY-373), not yet confirmed by the owner:
 
-8. One WorkOS organization is one of ours, through `workos_org`; a new one is created, unnamed, by
-   its first sign-in.
+8. One WorkOS organization is one of ours, through `workos_org`, created by its first sign-in with
+   the organization's name. No email address is stored: `me` reads it from the sealed cookie.
 9. A WorkOS identity is `('workos', 'workos:<WorkOS org id>', <WorkOS user id>)`, so a WorkOS user
    in two organizations is two people.
 
