@@ -1,3 +1,7 @@
+packages:
+  - web
+# The web app's react and vite stay out of the hub's eve, so the image installs neither.
+dedupePeerDependents: false
 minimumReleaseAge: 0
 minimumReleaseAgeStrict: true
 # Every install script needs a yes or a no here: an undecided one fails the install.

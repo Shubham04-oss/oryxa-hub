@@ -1,0 +1,198 @@
+/* The one place to restyle: tokens first, then plain element and class rules that use only them. */
+:root {
+  --color-text: #1a1a1a;
+  --color-muted: #5c5c5c;
+  --color-bg: #ffffff;
+  --color-surface: #f4f4f4;
+  --color-border: #c9c9c9;
+  --color-accent: #1f4fd6;
+  --color-danger: #a01818;
+  --color-focus: #1f4fd6;
+
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2.5rem;
+
+  --radius: 4px;
+  --nav-width: 12rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: var(--text-md) / 1.5 var(--font-body);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+h1 {
+  font-size: var(--text-lg);
+  margin: 0 0 var(--space-3);
+}
+
+h2 {
+  font-size: var(--text-md);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+a {
+  color: var(--color-accent);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+input,
+textarea,
+select {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+ul.plain {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.muted {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.error {
+  color: var(--color-danger);
+}
+
+.stand-in {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  border: 1px dashed var(--color-border);
+  padding: 0 var(--space-1);
+}
+
+/* The app frame */
+.frame {
+  display: grid;
+  grid-template-columns: var(--nav-width) 1fr;
+  min-height: 100vh;
+}
+
+.frame-nav {
+  padding: var(--space-3);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.frame-nav a[aria-current="page"] {
+  font-weight: bold;
+}
+
+.frame-nav-toggle {
+  display: none;
+}
+
+.frame-main {
+  padding: var(--space-3) var(--space-4);
+  max-width: 50rem;
+}
+
+.banner {
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 40rem) {
+  .frame {
+    grid-template-columns: 1fr;
+  }
+
+  .frame-nav-toggle {
+    display: inline-block;
+  }
+
+  .frame-nav[data-open="false"] .frame-nav-items {
+    display: none;
+  }
+}
+
+/* Shared pieces */
+.card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+  margin: var(--space-2) 0;
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.choice {
+  display: block;
+  margin: var(--space-1) 0;
+}
+
+.message {
+  margin: var(--space-3) 0;
+}
+
+.message > p {
+  white-space: pre-wrap;
+}
+
+.composer {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.composer textarea {
+  flex: 1;
+}
+
+dialog {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  max-width: 30rem;
+}
