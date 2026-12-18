@@ -13,7 +13,7 @@ import { AgentsPage } from "./pages/agents.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { InboxPage } from "./pages/inbox.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
-import { SignInPage } from "./pages/sign-in.tsx";
+import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { TodayPage } from "./pages/today.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -23,18 +23,23 @@ const root = createRootRoute({
   notFoundComponent: () => <p>Not available.</p>,
 });
 
+// Both screens keep where the person was going, so signing in returns there.
+const returnSearch = (search: Record<string, unknown>): { returnTo?: string } => ({
+  returnTo: text(search.returnTo),
+});
+
 const signIn = createRoute({
   getParentRoute: () => root,
   path: "/sign-in",
-  // WorkOS returns with `code` on success and `error` when cancelled or refused.
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { returnTo?: string; code?: string; error?: string } => ({
-    returnTo: text(search.returnTo),
-    code: text(search.code),
-    error: text(search.error),
-  }),
+  validateSearch: returnSearch,
   component: SignInPage,
+});
+
+const signUp = createRoute({
+  getParentRoute: () => root,
+  path: "/sign-up",
+  validateSearch: returnSearch,
+  component: SignUpPage,
 });
 
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
@@ -54,7 +59,7 @@ const routes = [
 ] as const;
 
 export const router = createRouter({
-  routeTree: root.addChildren([signIn, app.addChildren(routes)]),
+  routeTree: root.addChildren([signIn, signUp, app.addChildren(routes)]),
 });
 
 declare module "@tanstack/react-router" {

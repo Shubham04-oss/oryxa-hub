@@ -231,9 +231,6 @@ importers:
       '@tanstack/react-router':
         specifier: 1.171.0
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@workos-inc/authkit-react':
-        specifier: 0.16.3
-        version: 0.16.3(react@19.3.1)
       eve:
         specifier: 1.18.0
         version: 1.18.0(@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12))
@@ -1006,14 +1003,6 @@ packages:
 
   '@workflow/world@5.5.1':
     resolution: {integrity: sha512-K+PQAvdDmfaqG5GFxykXLK1W2/j40Smjl7+s3iX2p+hlXifSvcT5y0Amx56cRigTzFG4XQpEo1o1LZFibqJxMQ==}
-
-  '@workos-inc/authkit-js@0.20.5':
-    resolution: {integrity: sha512-5e3C0xTMMlnDlaVAIOCk/G91W83lpb9ChPolCxTOQCkCuwn3w5qfuJze+5UNOIX1RRZv6rnzyb2FRfPdSThDkw==}
-
-  '@workos-inc/authkit-react@0.16.3':
-    resolution: {integrity: sha512-0dBvUp/ZEF/yrojfDHK9T/eMmNxMtH7HbWZvA8Aum5wRn874Yr0wraAFr/wAKBRJYoYLCcfYwSEDlYTjKTk2sQ==}
-    peerDependencies:
-      react: '>=17'
 
   '@workos-inc/node@12.6.0':
     resolution: {integrity: sha512-XlNmNTa9B771FEw50KVO+Tc+ZL3u+v7qOLF28VbBpakNAYHW75ACKspMaQ0z1qlJ2sxIec4YwCUMJ+Cge3cEJg==}
@@ -2818,13 +2807,6 @@ snapshots:
       '@workflow/utils': 5.2.1
       ulid: 3.0.2
       zod: 4.6.7
-
-  '@workos-inc/authkit-js@0.20.5': {}
-
-  '@workos-inc/authkit-react@0.16.3(react@19.3.1)':
-    dependencies:
-      '@workos-inc/authkit-js': 0.20.5
-      react: 19.3.1
 
   '@workos-inc/node@12.6.0': {}
 

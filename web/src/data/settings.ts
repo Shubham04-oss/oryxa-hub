@@ -13,7 +13,6 @@ export type QuietHours = { start: string; end: string };
 export type Settings = {
   profile: Profile;
   quietHours: QuietHours;
-  organizationName: string;
 };
 
 export const settingsAreStandIn = true;
@@ -26,7 +25,6 @@ let settings: Settings = {
     workEnd: "18:00",
   },
   quietHours: { start: "21:00", end: "08:00" },
-  organizationName: "Stand-in organization",
 };
 
 export async function loadSettings(): Promise<Settings> {

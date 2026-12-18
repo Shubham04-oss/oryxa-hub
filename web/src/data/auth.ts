@@ -1,0 +1,112 @@
+// The hub's sign-in routes, the one place that knows their shape. The session is a cookie the
+// browser's scripts cannot read; the web app holds no token, and never stores the email or code.
+
+export type Organization = { id: string; name: string };
+
+export type Person = {
+  /** Our person id; keys what this browser keeps for the person. */
+  id: string;
+  /** Null for the hub's stand-in person under `eve dev`. */
+  email: string | null;
+  organizationName: string;
+  role: string;
+  /** The hub's stand-in for WorkOS under `eve dev`; shown as such. */
+  standIn: boolean;
+};
+
+export type Next =
+  | { next: "done" }
+  | { next: "name_team" }
+  | { next: "choose_organization"; organizations: Organization[] };
+
+/** The hub answered with an error status; `code` is the body's top-level code (`{ ok: false, code, error }`). */
+export class HubError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(`${status} ${code}`);
+  }
+}
+
+async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`/eve/v1/auth/${path}`, {
+    method,
+    // Same origin, so the session cookie goes along on its own.
+    credentials: "same-origin",
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new HubError(response.status, typeof data.code === "string" ? data.code : "http_error");
+  }
+  return data as T;
+}
+
+const signedOut = (error: unknown) => error instanceof HubError && error.status === 401;
+const isCode = (error: unknown, code: string) => error instanceof HubError && error.code === code;
+
+export const authApi = {
+  startCode: (email: string) => call<{ ok: true }>("POST", "code/start", { email }),
+  verifyCode: (email: string, code: string) => call<Next>("POST", "code/verify", { email, code }),
+  nameTeam: (name: string) => call<Next>("POST", "team", { name }),
+  chooseOrganization: (organizationId: string) =>
+    call<Next>("POST", "organization", { organizationId }),
+  /** Who is signed in, or null when nobody is. Throws the hub's other answers. */
+  me: async (): Promise<Person | null> => {
+    try {
+      const me = await call<{
+        person: string;
+        email: string | null;
+        organization: { name: string };
+        role: string;
+        standIn?: boolean;
+      }>("GET", "me");
+      return {
+        id: me.person,
+        email: me.email,
+        organizationName: me.organization.name,
+        role: me.role,
+        standIn: me.standIn === true,
+      };
+    } catch (error) {
+      // invalid_token means the session needs renewing, which the caller does; it is not "signed out".
+      if (signedOut(error) && !isCode(error, "invalid_token")) return null;
+      throw error;
+    }
+  },
+  /** Renews the session; false when the hub says to sign in again. */
+  refresh: async (): Promise<boolean> => {
+    try {
+      await call("POST", "refresh");
+      return true;
+    } catch (error) {
+      if (signedOut(error)) return false;
+      throw error;
+    }
+  },
+  signOut: () => call<{ ok: true }>("POST", "sign-out"),
+};
+
+export type AuthApi = typeof authApi;
+
+export type Who =
+  { status: "signed-in"; person: Person } | { status: "signed-out" } | { status: "removed" };
+
+/**
+ * Who is signed in, renewing the session once when `me` says it needs it. Only a sign-in refusal
+ * (or a refused renewal) means signed out; the hub being unreachable throws.
+ */
+export async function whoIsSignedIn(api: Pick<AuthApi, "me" | "refresh"> = authApi): Promise<Who> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const person = await api.me();
+      return person ? { status: "signed-in", person } : { status: "signed-out" };
+    } catch (error) {
+      if (isCode(error, "person_removed")) return { status: "removed" };
+      if (!isCode(error, "invalid_token")) throw error;
+      if (attempt > 0 || !(await api.refresh())) return { status: "signed-out" };
+    }
+  }
+}
