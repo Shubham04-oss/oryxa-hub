@@ -9,8 +9,9 @@ import {
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authMode, NotConfigured, safeReturnTo } from "./auth.tsx";
+import { endSession, safeReturnTo } from "./auth.tsx";
 import type { Agent } from "./data/agents.ts";
+import { type AuthApi, authApi, HubError } from "./data/auth.ts";
 import { forgetChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
@@ -21,7 +22,14 @@ import { AgentsView } from "./pages/agents.tsx";
 import { ChatView, classify, retryOnExpired } from "./pages/chat.tsx";
 import { InboxView } from "./pages/inbox.tsx";
 import { SettingsView } from "./pages/settings.tsx";
-import { SignInView } from "./pages/sign-in.tsx";
+import {
+  advance,
+  CodeFlowView,
+  type Flow,
+  type Mode,
+  normalizeCode,
+  start,
+} from "./pages/sign-in.tsx";
 import { TodayView } from "./pages/today.tsx";
 import type { Load } from "./ui.tsx";
 import { ConfirmDialog, waited } from "./ui.tsx";
@@ -65,23 +73,7 @@ const item: OpenItem = {
   freeform: false,
 };
 
-describe("sign in", () => {
-  const view = (state: Parameters<typeof SignInView>[0]["state"]) =>
-    render(<SignInView state={state} onSignIn={noop} onRetry={noop} />);
-
-  it("renders each state", async () => {
-    expect(await view("default")).toContain("Use your work account.");
-    expect(await view("returning")).toContain("Signing you in");
-    expect(await view("failed")).toContain("Sign-in did not finish.");
-    expect(await view("failed")).toContain("Sign in");
-    expect(await view("no-organization")).toContain("not part of an organization yet");
-    expect(await view("unreachable")).toContain("Try again");
-  });
-
-  it("has no password or code field of its own", async () => {
-    expect(await view("default")).not.toContain("<input");
-  });
-
+describe("returning after sign-in", () => {
   it("returns only to a place on this origin", () => {
     const here = "https://app.example";
     const back = (value: unknown) => safeReturnTo(value, here);
@@ -103,17 +95,365 @@ describe("sign in", () => {
   });
 });
 
-describe("sign-in configuration", () => {
-  it("uses WorkOS when configured, the stand-in only in development, otherwise nothing", () => {
-    expect(authMode("client_1", false)).toBe("workos");
-    expect(authMode("client_1", true)).toBe("workos");
-    expect(authMode(undefined, true)).toBe("stand-in");
-    expect(authMode(undefined, false)).toBe("not-configured");
-    expect(authMode("", false)).toBe("not-configured");
+/** A hub that answers each route as told, and records what it was asked. */
+function fakeHub(answers: Partial<Record<keyof AuthApi, () => unknown>> = {}) {
+  const calls: string[] = [];
+  const answer = (name: keyof AuthApi, args: unknown[], fallback: unknown) => {
+    calls.push(`${name}(${args.map((a) => JSON.stringify(a)).join(", ")})`);
+    const given = answers[name];
+    return Promise.resolve().then(() => (given ? given() : fallback));
+  };
+  const api = {
+    startCode: (...a: unknown[]) => answer("startCode", a, { ok: true }),
+    verifyCode: (...a: unknown[]) => answer("verifyCode", a, { ok: true, next: "done" }),
+    nameTeam: (...a: unknown[]) => answer("nameTeam", a, { ok: true, next: "done" }),
+    chooseOrganization: (...a: unknown[]) =>
+      answer("chooseOrganization", a, { ok: true, next: "done" }),
+    me: (...a: unknown[]) => answer("me", a, null),
+    refresh: (...a: unknown[]) => answer("refresh", a, true),
+    signOut: (...a: unknown[]) => answer("signOut", a, { ok: true }),
+  } as unknown as AuthApi;
+  return { api, calls };
+}
+
+const refuse = (status: number, code: string) => () => {
+  throw new HubError(status, code);
+};
+
+describe("sign-in steps against the hub", () => {
+  const onCode: Flow = { ...start, step: "code", email: "a@example.com" };
+
+  it("email: a sent code moves to the code step; the hub's refusals stay on the email step", async () => {
+    const { api, calls } = fakeHub();
+    expect(await advance(start, { type: "send", email: " a@example.com " }, api)).toEqual(onCode);
+    expect(calls).toEqual(['startCode("a@example.com")']);
+    const refused = async (status: number, code: string) =>
+      advance(
+        start,
+        { type: "send", email: "x" },
+        fakeHub({ startCode: refuse(status, code) }).api,
+      );
+    expect((await refused(400, "invalid_email")).error).toBe("invalid_email");
+    expect((await refused(429, "slow_down")).error).toBe("slow_down");
+    expect((await refused(503, "auth_unavailable")).error).toBe("unreachable");
+    const down = await advance(
+      start,
+      { type: "send", email: "x" },
+      fakeHub({
+        startCode: () => {
+          throw new TypeError("Failed to fetch");
+        },
+      }).api,
+    );
+    expect(down).toEqual({ ...start, error: "unreachable", resent: false });
   });
 
-  it("renders only the not-configured line", () => {
-    expect(renderToStaticMarkup(<NotConfigured />)).toBe("<p>Sign-in is not configured.</p>");
+  it("code: each answer of code/verify", async () => {
+    const verify = (answer: () => unknown) =>
+      advance(onCode, { type: "verify", code: "123456" }, fakeHub({ verifyCode: answer }).api);
+    expect((await verify(() => ({ ok: true, next: "done" }))).step).toBe("done");
+    expect((await verify(() => ({ ok: true, next: "name_team" }))).step).toBe("team");
+    const orgs = [
+      { id: "o1", name: "Acme" },
+      { id: "o2", name: "Globex" },
+    ];
+    const choose = await verify(() => ({
+      ok: true,
+      next: "choose_organization",
+      organizations: orgs,
+    }));
+    expect(choose.step).toBe("organization");
+    expect(choose.organizations).toEqual(orgs);
+    const wrong = await verify(refuse(400, "invalid_code"));
+    expect(wrong).toMatchObject({ step: "code", email: "a@example.com", error: "invalid_code" });
+    expect(await verify(refuse(403, "person_removed"))).toEqual({ ...start, step: "removed" });
+    expect((await verify(refuse(429, "slow_down"))).error).toBe("slow_down");
+    expect((await verify(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
+  });
+
+  it("code: a pasted code with spaces works, and the done step forgets the email", async () => {
+    const { api, calls } = fakeHub();
+    const done = await advance(onCode, { type: "verify", code: " 123 456\n" }, api);
+    expect(calls).toEqual(['verifyCode("a@example.com", "123456")']);
+    expect(done.email).toBe("");
+    expect(normalizeCode("12 34\t56")).toBe("123456");
+  });
+
+  it("code: send a new code, and use a different email", async () => {
+    const { api, calls } = fakeHub();
+    const again = await advance({ ...onCode, error: "invalid_code" }, { type: "resend" }, api);
+    expect(again).toMatchObject({ step: "code", resent: true, error: undefined });
+    expect(calls).toEqual(['startCode("a@example.com")']);
+    expect(await advance(onCode, { type: "different-email" }, api)).toEqual(start);
+  });
+
+  it("team: each answer of team, and a missing name never reaches the hub", async () => {
+    const onTeam: Flow = { ...onCode, step: "team" };
+    const { api, calls } = fakeHub();
+    expect((await advance(onTeam, { type: "team", name: "  " }, api)).error).toBe("missing_name");
+    expect(calls).toEqual([]);
+    expect((await advance(onTeam, { type: "team", name: " Acme " }, api)).step).toBe("done");
+    expect(calls).toEqual(['nameTeam("Acme")']);
+    const team = (answer: () => unknown) =>
+      advance(onTeam, { type: "team", name: "x" }, fakeHub({ nameTeam: answer }).api);
+    expect((await team(refuse(400, "invalid_name"))).error).toBe("invalid_name");
+    expect(await team(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
+  });
+
+  it("organization: each answer of organization", async () => {
+    const onOrg: Flow = {
+      ...onCode,
+      step: "organization",
+      organizations: [{ id: "o1", name: "A" }],
+    };
+    const pick = (answer: () => unknown) =>
+      advance(
+        onOrg,
+        { type: "organization", id: "o1" },
+        fakeHub({ chooseOrganization: answer }).api,
+      );
+    expect((await pick(() => ({ ok: true, next: "done" }))).step).toBe("done");
+    expect((await pick(refuse(400, "invalid_organization"))).error).toBe("invalid_organization");
+    expect(await pick(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
+  });
+});
+
+describe("sign-in and sign-up screens", () => {
+  const typed = { email: "", code: "", name: "" };
+  const screen = (
+    mode: Mode,
+    flow: Partial<Flow>,
+    extra: { busy?: boolean; typed?: typeof typed } = {},
+  ) =>
+    render(
+      <CodeFlowView
+        mode={mode}
+        flow={{ ...start, ...flow }}
+        busy={extra.busy ?? false}
+        typed={extra.typed ?? typed}
+        onType={noop}
+        onAction={noop}
+        onRetry={noop}
+      />,
+    );
+
+  it("email step: one field, Send code, and the way to the other screen", async () => {
+    const signIn = await screen("sign-in", {});
+    expect(signIn).toContain("Oryxa");
+    expect(signIn).toContain("Send code");
+    expect(signIn).toContain("New here? Sign up.");
+    expect(signIn).toContain('href="/sign-up"');
+    const signUp = await screen("sign-up", {});
+    expect(signUp).toContain("Already have an account? Sign in.");
+    expect(signUp).toContain('href="/sign-in"');
+  });
+
+  it("code step: says where the code went; Sign in or Continue; new code; different email", async () => {
+    const code = { step: "code" as const, email: "a@example.com" };
+    const signIn = await screen("sign-in", code);
+    expect(signIn).toContain("We sent a 6-digit code to a@example.com.");
+    expect(signIn).toContain(">Sign in</button>");
+    expect(signIn).toContain("Send a new code");
+    expect(signIn).toContain("Use a different email");
+    expect(signIn).toContain('autoComplete="one-time-code"');
+    expect(await screen("sign-up", code)).toContain(">Continue</button>");
+    expect(await screen("sign-in", { ...code, resent: true })).toContain("We sent a new code.");
+  });
+
+  it("team step: Name your team, Create, and who owns it", async () => {
+    const html = await screen("sign-up", { step: "team" });
+    expect(html).toContain("Name your team");
+    expect(html).toContain(">Create</button>");
+    expect(html).toContain("You will be its owner. You can invite people later.");
+    // A new email on Sign in continues the same way.
+    expect(await screen("sign-in", { step: "team" })).toContain("Name your team");
+  });
+
+  it("organization step: the names, one to pick", async () => {
+    const html = await screen("sign-in", {
+      step: "organization",
+      organizations: [
+        { id: "o1", name: "Acme" },
+        { id: "o2", name: "Globex" },
+      ],
+    });
+    expect(html).toContain("Choose an organization");
+    expect(html).toContain(">Acme</button>");
+    expect(html).toContain(">Globex</button>");
+  });
+
+  it("removed: Not available, and nothing else", async () => {
+    const html = await screen("sign-in", { step: "removed" });
+    expect(html).toContain("Not available.");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("Oryxa");
+  });
+
+  it("busy: the button is off while sending, checking or creating", async () => {
+    expect(await screen("sign-in", {}, { busy: true })).toMatch(
+      /disabled="" aria-busy="true">Send code/,
+    );
+    expect(await screen("sign-in", { step: "code" }, { busy: true })).toContain("Checking");
+    expect(await screen("sign-up", { step: "team" }, { busy: true })).toContain("Creating");
+  });
+
+  it("each error is one line, and what was typed is kept", async () => {
+    const kept = { email: "a@example.com", code: "999999", name: "Acme" };
+    const wrong = await screen(
+      "sign-in",
+      { step: "code", email: "a@example.com", error: "invalid_code" },
+      { typed: kept },
+    );
+    expect(wrong).toContain("That code is not right, or it has expired.");
+    expect(wrong).toContain('value="999999"');
+    expect(wrong).toContain("Send a new code");
+    expect(await screen("sign-in", { error: "slow_down" })).toContain(
+      "Too many tries. Wait a minute, then try again.",
+    );
+    const down = await screen("sign-up", { error: "unreachable" }, { typed: kept });
+    expect(down).toContain("Cannot reach the hub.");
+    expect(down).toContain("Try again");
+    expect(down).toContain('value="a@example.com"');
+    expect(await screen("sign-up", { step: "team", error: "missing_name" })).toContain(
+      "Enter your team",
+    );
+    expect(await screen("sign-up", { step: "team", error: "invalid_name" })).toContain("too long");
+    expect(await screen("sign-in", { error: "restart" })).toContain("Start again");
+  });
+
+  it("never shows a password field", async () => {
+    for (const step of ["email", "code", "team", "organization"] as const)
+      for (const mode of ["sign-in", "sign-up"] as const)
+        expect(await screen(mode, { step }), `${mode} ${step}`).not.toContain('type="password"');
+  });
+});
+
+describe("the hub's sign-in routes", () => {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const answer = (status: number, body: unknown) =>
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return new Response(JSON.stringify(body), { status });
+    });
+  beforeEach(() => {
+    requests.length = 0;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the right route, same-origin with the cookie, and sends no token", async () => {
+    answer(200, { ok: true, next: "name_team" });
+    expect(await authApi.verifyCode("a@example.com", "123456")).toEqual({
+      ok: true,
+      next: "name_team",
+    });
+    const [{ url, init }] = requests;
+    expect(url).toBe("/eve/v1/auth/code/verify");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("same-origin");
+    expect(JSON.parse(String(init.body))).toEqual({ email: "a@example.com", code: "123456" });
+    expect(JSON.stringify(init.headers ?? {})).not.toMatch(/authorization/i);
+  });
+
+  it("turns an error answer into its code", async () => {
+    answer(429, { code: "slow_down" });
+    await expect(authApi.startCode("a@example.com")).rejects.toMatchObject({
+      status: 429,
+      code: "slow_down",
+    });
+  });
+
+  it("me: who is signed in, nobody on 401, and the hub being down is not 'signed out'", async () => {
+    answer(200, {
+      person: "p1",
+      email: "a@example.com",
+      organization: { name: "Acme" },
+      role: "owner",
+      standIn: true,
+    });
+    expect(await authApi.me()).toEqual({
+      id: "p1",
+      email: "a@example.com",
+      organizationName: "Acme",
+      role: "owner",
+      standIn: true,
+    });
+    expect(requests[0].url).toBe("/eve/v1/auth/me");
+    answer(401, { code: "sign_in_required" });
+    expect(await authApi.me()).toBeNull();
+    answer(503, { code: "auth_unavailable" });
+    await expect(authApi.me()).rejects.toBeInstanceOf(HubError);
+  });
+
+  it("refresh: true when renewed, false when the person must sign in again", async () => {
+    answer(200, { ok: true });
+    expect(await authApi.refresh()).toBe(true);
+    answer(401, { code: "sign_in_required" });
+    expect(await authApi.refresh()).toBe(false);
+  });
+
+  it("sign-out posts to the hub", async () => {
+    answer(200, { ok: true });
+    await authApi.signOut();
+    expect(requests[0]).toMatchObject({ url: "/eve/v1/auth/sign-out", init: { method: "POST" } });
+  });
+});
+
+describe("nothing secret in browser storage", () => {
+  const written: string[] = [];
+  const storage = () => {
+    const store = new Map<string, string>();
+    return {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        written.push(`${k}=${v}`);
+        store.set(k, v);
+      },
+      removeItem: (k: string) => store.delete(k),
+      clear: () => store.clear(),
+    };
+  };
+  beforeEach(() => {
+    written.length = 0;
+    vi.stubGlobal("localStorage", storage());
+    vi.stubGlobal("sessionStorage", storage());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("a whole sign-up writes no email, code or token to localStorage or sessionStorage", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const next = url.endsWith("code/verify") ? "name_team" : "done";
+      return new Response(JSON.stringify({ ok: true, next, token: "secret-token" }), {
+        status: 200,
+      });
+    });
+    let flow = await advance(start, { type: "send", email: "a@example.com" });
+    flow = await advance(flow, { type: "verify", code: "123456" });
+    flow = await advance(flow, { type: "team", name: "Acme" });
+    expect(flow.step).toBe("done");
+    expect(written).toEqual([]);
+  });
+
+  it("sign-out forgets the person's conversations, even when the hub cannot be reached", async () => {
+    touchChat("p1", "c1", "Plans");
+    saveChat("p1", "c1", { events: [] });
+    const { api, calls } = fakeHub();
+    await endSession("p1", api);
+    expect(calls).toEqual(["signOut()"]);
+    expect(listChats("p1")).toEqual([]);
+    expect(localStorage.length).toBe(0);
+    touchChat("p1", "c2", "More plans");
+    const down = fakeHub({
+      signOut: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await expect(endSession("p1", down.api)).rejects.toThrow();
+    expect(listChats("p1")).toEqual([]);
   });
 });
 
@@ -204,7 +544,13 @@ describe("agent replies", () => {
 });
 
 describe("app frame", () => {
-  const person = { id: "u1", email: "a@example.com", organizationId: "org", standIn: false };
+  const person = {
+    id: "u1",
+    email: "a@example.com",
+    organizationName: "Acme",
+    role: "member",
+    standIn: false,
+  };
   const frame = (load: Parameters<typeof FrameView>[0]["frame"], reachable = true) =>
     render(
       <FrameView person={person} frame={load} reachable={reachable} onRetry={noop} onSignOut={noop}>
@@ -213,7 +559,6 @@ describe("app frame", () => {
     );
   const data = {
     displayName: null,
-    organizationName: "Acme",
     inboxCount: 0,
     agentState: "idle",
   } as const;
@@ -223,6 +568,24 @@ describe("app frame", () => {
     for (const label of ["Chat", "Today", "Inbox", "Agents", "Settings", "Sign out", "Acme"])
       expect(html).toContain(label);
     expect(html).toContain("a@example.com");
+  });
+
+  it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {
+    expect(await frame(ready(data))).not.toContain("Stand-in person");
+    const standIn = await render(
+      <FrameView
+        person={{ ...person, standIn: true }}
+        frame={ready(data)}
+        reachable
+        onRetry={noop}
+        onSignOut={noop}
+        signOutFailed
+      >
+        <p>page</p>
+      </FrameView>,
+    );
+    expect(standIn).toContain("Stand-in person");
+    expect(standIn).toContain("Sign-out did not reach the hub.");
   });
 
   it("hides the inbox count at zero and shows it otherwise", async () => {
@@ -409,11 +772,31 @@ describe("the hub's sign-in answers", () => {
       },
       async () => {
         calls.push("refresh");
+        return true;
       },
       () => calls.push("sign-in"),
     );
     expect(result).toBe("ok");
     expect(calls).toEqual(["run", "refresh", "run"]);
+  });
+
+  it("401 invalid_token and a refused refresh: sends the person to sign in, no retry", async () => {
+    const expired = await hub(401, "invalid_token");
+    const calls: string[] = [];
+    await expect(
+      retryOnExpired(
+        async () => {
+          calls.push("run");
+          throw expired;
+        },
+        async () => {
+          calls.push("refresh");
+          return false;
+        },
+        () => calls.push("sign-in"),
+      ),
+    ).rejects.toBe(expired);
+    expect(calls).toEqual(["run", "refresh", "sign-in"]);
   });
 
   it("401 invalid_token twice: sends the person to sign in", async () => {
@@ -427,6 +810,7 @@ describe("the hub's sign-in answers", () => {
         },
         async () => {
           calls.push("refresh");
+          return true;
         },
         () => calls.push("sign-in"),
       ),
@@ -450,6 +834,7 @@ describe("the hub's sign-in answers", () => {
           },
           async () => {
             calls.push("refresh");
+            return true;
           },
           () => calls.push("sign-in"),
         ),
@@ -643,11 +1028,16 @@ describe("agent", () => {
 });
 
 describe("settings", () => {
-  const person = { id: "u1", email: "a@example.com", organizationId: "org", standIn: false };
+  const person = {
+    id: "u1",
+    email: "a@example.com",
+    organizationName: "Acme",
+    role: "member",
+    standIn: false,
+  };
   const settings: Settings = {
     profile: { name: "", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
     quietHours: { start: "21:00", end: "08:00" },
-    organizationName: "Acme",
   };
   const view = (
     load: Parameters<typeof SettingsView>[0]["load"],

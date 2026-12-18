@@ -6,7 +6,6 @@ import { pause } from "./stand-in.ts";
 export type Frame = {
   /** The name the person chose; null until they choose one, and the frame shows their email. */
   displayName: string | null;
-  organizationName: string;
   inboxCount: number;
   agentState: "working" | "idle";
 };
@@ -17,7 +16,6 @@ export async function loadFrame(): Promise<Frame> {
   await pause();
   return {
     displayName: chosenName(),
-    organizationName: "Stand-in organization",
     inboxCount: open().length,
     agentState: "idle",
   };

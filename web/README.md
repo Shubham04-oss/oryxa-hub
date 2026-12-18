@@ -1,7 +1,7 @@
 # web
 
 The hub's web app: a plain, working shell for the owner to redesign. React 19 on Vite, with
-TanStack Router, WorkOS AuthKit for sign-in, and `useEveAgent` from `eve/react` for chat.
+TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from `eve/react` for chat.
 
 ## Run it
 
@@ -17,26 +17,37 @@ environment as usual (see `.env.example` at the root).
 
 Checks: `pnpm --filter @oryxa-hub/web check` (lint, types, tests) and `... build`.
 
-## Settings it reads
+## Sign-in
 
-| Name | What |
+Our own screens, `/sign-in` and `/sign-up`: an email, then a one-time code, then naming a team or
+choosing an organization when the hub asks. No password. The hub talks to WorkOS and keeps the
+session in a cookie the browser's scripts cannot read, so the web app holds no token and reads no
+setting. Requests are same-origin and carry the cookie on their own.
+
+The hub's routes live behind one module, `src/data/auth.ts`:
+
+| Route | Used for |
 | --- | --- |
-| `VITE_WORKOS_CLIENT_ID` | WorkOS client id. Configuration, not a secret, but never committed. Unset in development (`vite`): a marked stand-in person is signed in, so every page can be built and tested. Unset in a production build: the app shows only "Sign-in is not configured." |
+| `POST /eve/v1/auth/code/start` | Send code, Send a new code |
+| `POST /eve/v1/auth/code/verify` | Sign in / Continue; answers `done`, `name_team` or `choose_organization` |
+| `POST /eve/v1/auth/team` | Name your team |
+| `POST /eve/v1/auth/organization` | Choose an organization |
+| `GET /eve/v1/auth/me` | Who is signed in: drives the frame and keys the conversations kept here |
+| `POST /eve/v1/auth/refresh` | Renewing the session after the agent answers `401 invalid_token` |
+| `POST /eve/v1/auth/sign-out` | Sign out |
 
-Put it in `web/.env.local`. In WorkOS, register `<origin>/sign-in` as a redirect URI and the
-origin as an allowed origin.
-
-Real sign-in end to end is not verified yet. It needs the hub to verify the WorkOS token
-(ORY-370, in progress) and the owner to set up the WorkOS application.
+Under `eve dev` with no WorkOS, the hub answers `me` with its stand-in person (`standIn: true`),
+and the frame marks it. The web app never invents a person: in every build it shows only what `me`
+answers. The email and code are kept only in the page's memory, never in browser storage.
 
 ## What the hub answers, and what the app does
 
-Every `/eve/v1` call carries `Authorization: Bearer <WorkOS access token>`, fetched fresh for each
-request. eve's `ClientError` gives the HTTP status and the top-level `code` of the JSON body.
+Every `/eve/v1` call carries the hub's session cookie. eve's `ClientError` gives the HTTP status
+and the top-level `code` of the JSON body.
 
 | Answer | What the app does |
 | --- | --- |
-| `401 invalid_token` | Refreshes the token once and retries; refused again, signs in again and comes back |
+| `401 invalid_token` | Calls `refresh` once and retries; refused again, goes to Sign in and comes back |
 | `403 organization_required` | "Your account is not part of an organization yet. Ask your admin to add you." |
 | `403 person_removed` | "Not available." and only Sign out; no retry |
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
@@ -48,11 +59,10 @@ their data modules call the hub.
 
 Until the hub can list conversations, this browser keeps each conversation's text and its eve
 session cursor in `localStorage`, keyed by the signed-in person. Signing out removes that person's
-conversations, so the next person on the same browser sees none of them.
+conversations (before telling the hub), so the next person on the same browser sees none of them.
 
 ## Dependencies beyond React and the router
 
-- `@workos-inc/authkit-react`: sign-in.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
 
@@ -65,24 +75,23 @@ controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/
 ## Layout
 
 ```
-src/auth.tsx      who is signed in: WorkOS, or the stand-in person
+src/auth.tsx      who is signed in, as the hub's `me` answers
 src/router.tsx    the routes; "/" opens a new conversation
 src/frame.tsx     navigation, inbox count, agent state, account
 src/pages/        one file per page; each exports a page and a view that takes its state
-src/data/         one module per page: today the stand-ins, later the hub's API
+src/data/         one module per page (stand-ins until the hub serves them), and auth.ts
 ```
 
 ## Real and stand-in
 
 | What | Real or stand-in |
 | --- | --- |
-| Sign in and sign out | Real with WorkOS; stand-in person without a client id |
-| Who is signed in (email) | Real |
-| Bearer token on every agent request | Real with WorkOS; the agent under `eve dev` accepts the local stand-in caller until the hub verifies tokens |
+| Sign in, sign up, sign out | Real: the hub's routes (WorkOS behind them, or the hub's stand-in under `eve dev`) |
+| Who is signed in: email, organization name | Real (`me`) |
 | Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | List of older conversations | Stand-in: kept in this browser, per person, cleared on sign-out |
-| Your chosen name, organization name, inbox count, agent state | Stand-in |
+| Your chosen name, inbox count, agent state | Stand-in |
 | Today, Inbox, Agents, Agent | Stand-in |
 | Settings: account and Sign out | Real |
 | Settings: profile, quiet hours, export, delete | Stand-in |

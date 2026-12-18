@@ -121,7 +121,7 @@ export function SettingsView(props: {
           <dt>Email</dt>
           <dd>{props.person?.email}</dd>
           <dt>Organization</dt>
-          <dd>{props.load.state === "ready" ? props.load.data.organizationName : "…"}</dd>
+          <dd>{props.person?.organizationName}</dd>
         </dl>
         <button type="button" onClick={props.onSignOut}>
           Sign out

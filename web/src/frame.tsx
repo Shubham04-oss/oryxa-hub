@@ -3,28 +3,37 @@ import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Person, useSession } from "./auth.tsx";
 import { type Frame, frameIsStandIn, hubReachable, loadFrame } from "./data/frame.ts";
-import { AgentStateMarker, type Load, StandIn, useLoad } from "./ui.tsx";
+import { AgentStateMarker, type Load, StandIn, Unreachable, useLoad } from "./ui.tsx";
 
 export function AppFrame() {
   const session = useSession();
   const navigate = useNavigate();
-  const signedIn = Boolean(session.person?.organizationId);
   useEffect(() => {
-    // Signed out, or WorkOS says no organization: the sign-in page explains, then returns here.
-    if (session.status !== "loading" && !signedIn) {
+    // Signed out: the sign-in page, which returns here afterwards.
+    if (session.status === "signed-out") {
       const { pathname, search } = window.location;
       void navigate({ to: "/sign-in", search: { returnTo: pathname + search }, replace: true });
     }
-  }, [session.status, signedIn, navigate]);
-  if (!session.person?.organizationId) return <p className="muted">Loading</p>;
+  }, [session.status, navigate]);
+  if (session.status === "unreachable") return <Unreachable onRetry={session.reload} />;
+  if (!session.person) return <p className="muted">Loading</p>;
   return (
-    <SignedInFrame person={session.person} onSignOut={session.signOut}>
+    <SignedInFrame
+      person={session.person}
+      onSignOut={session.signOut}
+      signOutFailed={session.signOutFailed}
+    >
       <Outlet />
     </SignedInFrame>
   );
 }
 
-function SignedInFrame(props: { person: Person; onSignOut: () => void; children: ReactNode }) {
+function SignedInFrame(props: {
+  person: Person;
+  onSignOut: () => void;
+  signOutFailed: boolean;
+  children: ReactNode;
+}) {
   const [frame, retryFrame] = useLoad(loadFrame);
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
@@ -42,6 +51,7 @@ function SignedInFrame(props: { person: Person; onSignOut: () => void; children:
         retryFrame();
       }}
       onSignOut={props.onSignOut}
+      signOutFailed={props.signOutFailed}
     >
       {props.children}
     </FrameView>
@@ -61,6 +71,7 @@ export function FrameView(props: {
   reachable: boolean;
   onRetry: () => void;
   onSignOut: () => void;
+  signOutFailed?: boolean;
   children: ReactNode;
 }) {
   const [navOpen, setNavOpen] = useState(false);
@@ -120,7 +131,7 @@ export function FrameView(props: {
               {frame?.displayName ?? props.person.email}
               {props.person.standIn && <span className="stand-in"> Stand-in person</span>}
               <br />
-              <span className="muted">{frame?.organizationName}</span>
+              <span className="muted">{props.person.organizationName}</span>
             </p>
             {frameIsStandIn && <StandIn />}
             <p>
@@ -128,6 +139,11 @@ export function FrameView(props: {
                 Sign out
               </button>
             </p>
+            {props.signOutFailed && (
+              <p role="alert" className="error">
+                Sign-out did not reach the hub. Try again.
+              </p>
+            )}
           </section>
         </div>
       </nav>

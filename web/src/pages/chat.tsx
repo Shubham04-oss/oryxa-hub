@@ -39,20 +39,23 @@ export function classify(error: unknown): Failure {
 }
 
 /**
- * Runs a hub call; when the token is refused as invalid, refreshes it once and tries again. A second
- * refusal sends the person to sign in again. Nothing else is retried.
+ * Runs a hub call; when the session is refused as invalid, renews it once and tries again. A refused
+ * renewal, or a second refusal, sends the person to sign in again. Nothing else is retried.
  */
 export async function retryOnExpired<T>(
   run: () => Promise<T>,
-  refresh: () => Promise<void>,
+  refresh: () => Promise<boolean>,
   signInAgain: () => void,
 ): Promise<T> {
   try {
     return await run();
   } catch (error) {
     if (classify(error) !== "expired") throw error;
+    if (!(await refresh())) {
+      signInAgain();
+      throw error;
+    }
   }
-  await refresh();
   try {
     return await run();
   } catch (error) {
@@ -85,7 +88,6 @@ export function ChatPage() {
 function Conversation(props: { id: string; person: string; onActivity: () => void }) {
   const { id, person, onActivity } = props;
   const session = useSession();
-  const { bearer } = session;
   const navigate = useNavigate();
   const [saved] = useState(() => loadChat(person, id));
   const agent = useEveAgent({
@@ -93,7 +95,6 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
     initialSession: saved.session,
     // A reload mid-reply reconnects and carries on.
     resume: saved.session !== undefined,
-    auth: bearer ? { bearer } : undefined,
   });
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<FilePart[]>([]);
@@ -121,8 +122,7 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
   }
 
   function authed<T>(run: () => Promise<T>): Promise<T> {
-    const here = window.location.pathname + window.location.search;
-    return retryOnExpired(run, session.refresh ?? (async () => {}), () => session.signIn(here));
+    return retryOnExpired(run, session.refresh, session.expire);
   }
 
   // A stream or catch-up refused for an expired token: refresh once and catch up again; refused
@@ -135,10 +135,13 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
     seen.current = agent.error;
     refusals.current += 1;
     if (refusals.current > 1) {
-      session.signIn(window.location.pathname + window.location.search);
+      session.expire();
       return;
     }
-    void (session.refresh?.() ?? Promise.resolve()).then(() => agent.resume()).catch(() => {});
+    void session
+      .refresh()
+      .then((renewed) => (renewed ? agent.resume() : session.expire()))
+      .catch(() => {});
   });
 
   const prompts = openInteractions(agent.view).filter(
