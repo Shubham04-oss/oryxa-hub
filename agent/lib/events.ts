@@ -46,6 +46,29 @@ const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("turn.failed"),
     data: z.strictObject({ code: z.string().regex(/^[\w.-]{1,64}$/) }),
   }),
+  // A row's event always names whose row it is. Never its name: the org's name is the customer's.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("org.created"),
+    data: z.strictObject({}),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("person.created"),
+    data: z.strictObject({ via: z.enum(["slack", "workos"]) }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    agent: z.uuid(),
+    type: z.literal("agent.created"),
+    data: z.strictObject({ kind: z.enum(["main", "specialist"]) }),
+  }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;
 
@@ -121,6 +144,56 @@ export function turnEvent(input: {
       ),
     },
   };
+}
+
+/**
+ * What a first sign-in publishes, in this order: the organization if it created one, then the
+ * person and their main agent. Each event's id comes from its row's id, so a repeat is one fact.
+ */
+export function createdEvents(input: {
+  orgId: string;
+  personId: string;
+  agentId: string;
+  newOrg: boolean;
+  via: "slack" | "workos";
+  now: Date;
+}): HubEvent[] {
+  // `person` is on all three, so they share the person's event group and arrive in order.
+  const about = {
+    version: 1 as const,
+    time: input.now.toISOString(),
+    org: input.orgId,
+    person: input.personId,
+  };
+  const person: HubEvent = {
+    ...about,
+    id: eventId("person.created", input.personId),
+    type: "person.created",
+    data: { via: input.via },
+  };
+  const agent: HubEvent = {
+    ...about,
+    agent: input.agentId,
+    id: eventId("agent.created", input.agentId),
+    type: "agent.created",
+    data: { kind: "main" },
+  };
+  if (!input.newOrg) return [person, agent];
+  const org: HubEvent = {
+    ...about,
+    id: eventId("org.created", input.orgId),
+    type: "org.created",
+    data: {},
+  };
+  return [org, person, agent];
+}
+
+/**
+ * Publishes events one after another, so the bus receives them in order. Like `publish`, it
+ * never throws, so a caller may start it and not wait.
+ */
+export async function publishInOrder(events: readonly HubEvent[]): Promise<void> {
+  for (const event of events) await publish(event);
 }
 
 /**

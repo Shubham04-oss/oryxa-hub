@@ -1,0 +1,88 @@
+// The event-driven rule, held by CI: every database write in the hub's code publishes its event, or
+// says why it needs none (docs/schema.md, section 5). A new write fails here until it is listed.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+/** Each write, as `file: statement table`, with the event it publishes or why it needs none. */
+const WRITES: [write: string, publishes: string][] = [
+  ["agent/lib/auth-person.ts: insert into org", "org.created"],
+  ["agent/lib/auth-person.ts: insert into workos_org", "part of org.created: its WorkOS twin"],
+  ["agent/lib/auth-person.ts: insert into person", "person.created"],
+  ["agent/lib/auth-person.ts: insert into identity", "part of person.created: how they arrive"],
+  ["agent/lib/auth-person.ts: insert into profile", "part of person.created: their empty page"],
+  ["agent/lib/auth-person.ts: insert into agent", "agent.created"],
+];
+
+// A statement that changes rows, and its table. `update` must have its `set`, so a hash's
+// `.update(` or an upsert's `do update set` is not one. A table built at run time (`${…}`) still
+// counts, and must be listed.
+const SQL_WRITE =
+  /\b(insert\s+into|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+([\w."${}]+)|\bupdate\s+([\w."${}]+)\s+set\b/gi;
+
+function writesIn(file: string, source: string): string[] {
+  return [...source.matchAll(SQL_WRITE)].map(([, statement, table, updated]) =>
+    updated
+      ? `${file}: update ${updated}`
+      : `${file}: ${statement?.toLowerCase().replace(/\s+/g, " ")} ${table}`,
+  );
+}
+
+function hubWrites(): string[] {
+  return readdirSync("agent", { recursive: true, encoding: "utf8" })
+    .filter((path) => path.endsWith(".ts"))
+    .sort()
+    .flatMap((path) => writesIn(`agent/${path}`, readFileSync(`agent/${path}`, "utf8")));
+}
+
+/** Writes found but not listed, and entries whose write is gone. Two writes need two entries. */
+function difference(found: readonly string[], listed: readonly string[]) {
+  const left = [...listed];
+  const unlisted = found.filter((write) => {
+    const i = left.indexOf(write);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+  return { unlisted, stale: left };
+}
+
+test("every database write in the hub publishes its event, or says why it needs none", () => {
+  assert.deepEqual(
+    difference(
+      hubWrites(),
+      WRITES.map(([write]) => write),
+    ),
+    { unlisted: [], stale: [] },
+    "list each write in WRITES with the event it publishes, or with why it needs none",
+  );
+});
+
+test("the guard finds every kind of write, and nothing that only looks like one", () => {
+  const source = `
+    await query("insert into agent (id) values ($1)");
+    await query(\`UPDATE person
+      SET removed_at = now() where id = $1\`);
+    await query("delete from schedule where id = $1");
+    await query(\`insert into \${table} values ($1)\`);
+    await query("insert into org (id) values ($1) on conflict (id) do update set name = excluded.name");
+    createHash("sha256").update(address);
+    hits.delete(key);
+  `;
+  assert.deepEqual(writesIn("x.ts", source), [
+    "x.ts: insert into agent",
+    "x.ts: update person",
+    "x.ts: delete from schedule",
+    `x.ts: insert into \${table}`,
+    "x.ts: insert into org",
+  ]);
+});
+
+test("a write that is not listed fails the guard, and so does an entry whose write is gone", () => {
+  const listed = WRITES.map(([write]) => write);
+  const added = "agent/lib/agents.ts: update agent";
+  assert.deepEqual(difference([...hubWrites(), added], listed), { unlisted: [added], stale: [] });
+  assert.deepEqual(difference(hubWrites().slice(1), listed).stale, listed.slice(0, 1));
+  // A second insert into the same table, in the same file, is a second write to list.
+  const twice = [...hubWrites(), listed[0] as string];
+  assert.deepEqual(difference(twice, listed).unlisted, listed.slice(0, 1));
+});
