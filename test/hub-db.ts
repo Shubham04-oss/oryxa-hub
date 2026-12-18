@@ -20,6 +20,8 @@ export type HubDatabase = {
   name: string;
   url: (role: "hub_migrate" | keyof typeof ROLES) => string;
   migrator: pg.Client;
+  /** Reads past row-level security, to count what was really written. */
+  superuser: <Row extends pg.QueryResultRow>(sql: string) => Promise<Row[]>;
   drop: () => Promise<void>;
 };
 
@@ -63,6 +65,11 @@ export async function freshHubDatabase(): Promise<HubDatabase> {
     name,
     url,
     migrator,
+    async superuser(sql) {
+      const superuserUrl = new URL(ADMIN_URL as string);
+      superuserUrl.pathname = `/${name}`;
+      return as(superuserUrl.href, async (client) => (await client.query(sql)).rows);
+    },
     async drop() {
       await migrator.end();
       await admin.query(`drop database ${name} with (force)`);

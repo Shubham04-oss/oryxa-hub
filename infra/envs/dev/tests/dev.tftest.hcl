@@ -59,6 +59,7 @@ variables {
   model_default         = "dynamic/hub-default"
   model_context_tokens  = 200000
   slack_team_id         = "T00000000"
+  workos_client_id      = "client_00000000000000000000000000"
 }
 
 run "edge_exposes_only_slack_and_health" {

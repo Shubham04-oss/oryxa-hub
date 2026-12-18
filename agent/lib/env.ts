@@ -10,6 +10,7 @@ export const REQUIRED_ENV = [
   "WORKFLOW_POSTGRES_URL",
   "WORKFLOW_POSTGRES_ENCRYPTION_KEYS",
   "HUB_DATABASE_URL",
+  "WORKOS_CLIENT_ID",
 ] as const;
 
 export function requireEnv(name: (typeof REQUIRED_ENV)[number]): string {

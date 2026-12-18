@@ -1,5 +1,7 @@
 import { localDev } from "eve/channels/auth";
 import { eveChannel } from "eve/channels/eve";
+import { workosAuth } from "#lib/auth.ts";
 
-// Fails closed: outside `eve dev` nobody reaches the session routes until operator auth exists.
-export default eveChannel({ auth: [localDev()] });
+// The web app's signed-in people first. localDev() stays last, so `eve dev` works without WorkOS;
+// everywhere else it skips, and a request no entry accepts is refused.
+export default eveChannel({ auth: [workosAuth(), localDev()] });
