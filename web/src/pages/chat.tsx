@@ -18,7 +18,7 @@ import { AgentText } from "../markdown.tsx";
 import { type Answer, type AnswerState, ApprovalCard, Empty, StandIn } from "../ui.tsx";
 
 export type Failure =
-  "failed" | "stranded" | "unreachable" | "expired" | "no-organization" | "removed";
+  "failed" | "stranded" | "unreachable" | "expired" | "signed-out" | "no-organization" | "removed";
 
 /**
  * What went wrong, from the hub's answer. eve's ClientError carries the HTTP status and the body's
@@ -28,6 +28,10 @@ export function classify(error: unknown): Failure {
   if (ClientError.is(error)) {
     const { status, code } = error;
     if (status === 401 && code === "invalid_token") return "expired";
+    // No session cookie at all: eve's own refusal.
+    if (status === 401 && code === "unauthorized") return "signed-out";
+    // A same-origin browser always sends Origin, so this means something in between broke it.
+    if (status === 403 && code === "cross_site_request") return "unreachable";
     if (status === 403 && code === "organization_required") return "no-organization";
     if (status === 403 && code === "person_removed") return "removed";
     if (status === 503 && code === "auth_unavailable") return "unreachable";
@@ -50,6 +54,7 @@ export async function retryOnExpired<T>(
   try {
     return await run();
   } catch (error) {
+    if (classify(error) === "signed-out") signInAgain();
     if (classify(error) !== "expired") throw error;
     if (!(await refresh())) {
       signInAgain();
@@ -59,7 +64,8 @@ export async function retryOnExpired<T>(
   try {
     return await run();
   } catch (error) {
-    if (classify(error) === "expired") signInAgain();
+    const again = classify(error);
+    if (again === "expired" || again === "signed-out") signInAgain();
     throw error;
   }
 }
@@ -131,6 +137,7 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
   const seen = useRef<unknown>(undefined);
   const refusals = useRef(0);
   useEffect(() => {
+    if (streamFailure === "signed-out") return session.expire();
     if (streamFailure !== "expired" || seen.current === agent.error) return;
     seen.current = agent.error;
     refusals.current += 1;

@@ -9,13 +9,13 @@ import {
   useMemo,
   useState,
 } from "react";
-import { type AuthApi, authApi, type Person } from "./data/auth.ts";
+import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
 
 export type { Person };
 
 export type Session = {
-  status: "loading" | "signed-out" | "signed-in" | "unreachable";
+  status: "loading" | "signed-out" | "signed-in" | "removed" | "unreachable";
   person?: Person;
   /** Asks the hub again who is signed in: after signing in, or on "Try again". */
   reload: () => void;
@@ -65,10 +65,10 @@ export function Auth({ children }: { children: ReactNode }) {
 
   const reload = useCallback(() => {
     setStatus("loading");
-    authApi.me().then(
-      (me) => {
-        setPerson(me ?? undefined);
-        setStatus(me ? "signed-in" : "signed-out");
+    whoIsSignedIn().then(
+      (who) => {
+        setPerson(who.status === "signed-in" ? who.person : undefined);
+        setStatus(who.status);
       },
       () => setStatus("unreachable"),
     );
@@ -88,9 +88,8 @@ export function Auth({ children }: { children: ReactNode }) {
       refresh: () => authApi.refresh(),
       signOutFailed,
       signOut: () => {
-        if (!person) return;
         setSignOutFailed(false);
-        endSession(person.id).then(
+        endSession(person?.id ?? "").then(
           () => {
             setPerson(undefined);
             setStatus("signed-out");

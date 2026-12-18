@@ -36,9 +36,17 @@ The hub's routes live behind one module, `src/data/auth.ts`:
 | `POST /eve/v1/auth/refresh` | Renewing the session after the agent answers `401 invalid_token` |
 | `POST /eve/v1/auth/sign-out` | Sign out |
 
-Under `eve dev` with no WorkOS, the hub answers `me` with its stand-in person (`standIn: true`),
-and the frame marks it. The web app never invents a person: in every build it shows only what `me`
+Under `eve dev` with no WorkOS, the hub answers `me` with its stand-in person (`standIn: true`,
+no email), and the frame marks it; every other sign-in route then answers `404 not_configured`.
+When `me` answers `401 invalid_token`, the app calls `refresh` once and asks again; only
+`sign_in_required`, or a refused refresh, means signed out. `403 person_removed` shows "Not
+available." with only Sign out. The web app never invents a person: in every build it shows only what `me`
 answers. The email and code are kept only in the page's memory, never in browser storage.
+
+The hub sets two cookies; the app never touches them: `__Host-hub_session` (30 days) and
+`__Host-hub_pending` (10 minutes, between the code and the team or organization step). Both are
+HttpOnly, Secure, `SameSite=Strict`, host-only and encrypted. Every error body is
+`{ ok: false, code, error }`, and the app branches on `code` only.
 
 ## What the hub answers, and what the app does
 
@@ -51,6 +59,8 @@ and the top-level `code` of the JSON body.
 | `403 organization_required` | "Your account is not part of an organization yet. Ask your admin to add you." |
 | `403 person_removed` | "Not available." and only Sign out; no retry |
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
+| `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
+| `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
 Only Chat calls the hub today, so these are handled there. Pages move to the same handling when
 their data modules call the hub.

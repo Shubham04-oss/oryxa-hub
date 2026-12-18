@@ -16,6 +16,7 @@ export type FlowError =
   | "invalid_name"
   | "invalid_organization"
   | "restart"
+  | "unsupported"
   | "unreachable";
 
 export type Flow = {
@@ -59,6 +60,9 @@ function after(flow: Flow, next: Next): Flow {
 export async function advance(flow: Flow, action: Action, api: AuthApi = authApi): Promise<Flow> {
   if (action.type === "different-email") return start;
   if (action.type === "team" && !action.name.trim()) return { ...flow, error: "missing_name" };
+  // The hub's limit, checked here too so a long name gets its line without a round trip.
+  if (action.type === "team" && action.name.trim().length > 100)
+    return { ...flow, error: "invalid_name" };
   try {
     switch (action.type) {
       case "send":
@@ -79,6 +83,8 @@ export async function advance(flow: Flow, action: Action, api: AuthApi = authApi
     if (error.code === "person_removed") return { ...start, step: "removed" };
     // The code step's sign-in lapsed before the team or organization was chosen.
     if (error.code === "sign_in_required") return { ...start, error: "restart" };
+    // WorkOS wants a step this cut lacks (two-step codes, company login).
+    if (error.code === "sign_in_method_unsupported") return { ...flow, error: "unsupported" };
     const code = known.has(error.code as FlowError) ? (error.code as FlowError) : "unreachable";
     return { ...flow, error: code, resent: false };
   }
@@ -92,6 +98,7 @@ const errorLines: Record<FlowError, string> = {
   invalid_name: "That name is too long. Try a shorter one.",
   invalid_organization: "Choose one of these organizations.",
   restart: "That took too long. Start again with your email.",
+  unsupported: "This account needs a sign-in step we do not support yet.",
   unreachable: "Cannot reach the hub.",
 };
 
@@ -215,7 +222,16 @@ export function CodeFlowView(props: {
         </form>
       )}
 
-      {flow.step === "code" && (
+      {flow.step === "code" && flow.error === "unsupported" && (
+        <>
+          {error}
+          <button type="button" onClick={() => props.onAction({ type: "different-email" })}>
+            Use a different email
+          </button>
+        </>
+      )}
+
+      {flow.step === "code" && flow.error !== "unsupported" && (
         <form onSubmit={submit({ type: "verify", code: typed.code })}>
           <p>We sent a 6-digit code to {flow.email}.</p>
           <label htmlFor={fieldId}>Code</label>{" "}

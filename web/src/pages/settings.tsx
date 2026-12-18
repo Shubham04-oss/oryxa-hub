@@ -119,7 +119,7 @@ export function SettingsView(props: {
         <h2 id="account-heading">Account</h2>
         <dl>
           <dt>Email</dt>
-          <dd>{props.person?.email}</dd>
+          <dd>{props.person?.email ?? "Stand-in person"}</dd>
           <dt>Organization</dt>
           <dd>{props.person?.organizationName}</dd>
         </dl>

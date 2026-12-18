@@ -6,7 +6,8 @@ export type Organization = { id: string; name: string };
 export type Person = {
   /** Our person id; keys what this browser keeps for the person. */
   id: string;
-  email: string;
+  /** Null for the hub's stand-in person under `eve dev`. */
+  email: string | null;
   organizationName: string;
   role: string;
   /** The hub's stand-in for WorkOS under `eve dev`; shown as such. */
@@ -18,7 +19,7 @@ export type Next =
   | { next: "name_team" }
   | { next: "choose_organization"; organizations: Organization[] };
 
-/** The hub answered with an error status; `code` is the body's top-level code. */
+/** The hub answered with an error status; `code` is the body's top-level code (`{ ok: false, code, error }`). */
 export class HubError extends Error {
   constructor(
     readonly status: number,
@@ -44,6 +45,7 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Pr
 }
 
 const signedOut = (error: unknown) => error instanceof HubError && error.status === 401;
+const isCode = (error: unknown, code: string) => error instanceof HubError && error.code === code;
 
 export const authApi = {
   startCode: (email: string) => call<{ ok: true }>("POST", "code/start", { email }),
@@ -51,12 +53,12 @@ export const authApi = {
   nameTeam: (name: string) => call<Next>("POST", "team", { name }),
   chooseOrganization: (organizationId: string) =>
     call<Next>("POST", "organization", { organizationId }),
-  /** Who is signed in, or null when nobody is. */
+  /** Who is signed in, or null when nobody is. Throws the hub's other answers. */
   me: async (): Promise<Person | null> => {
     try {
       const me = await call<{
         person: string;
-        email: string;
+        email: string | null;
         organization: { name: string };
         role: string;
         standIn?: boolean;
@@ -69,7 +71,8 @@ export const authApi = {
         standIn: me.standIn === true,
       };
     } catch (error) {
-      if (signedOut(error)) return null;
+      // invalid_token means the session needs renewing, which the caller does; it is not "signed out".
+      if (signedOut(error) && !isCode(error, "invalid_token")) return null;
       throw error;
     }
   },
@@ -87,3 +90,23 @@ export const authApi = {
 };
 
 export type AuthApi = typeof authApi;
+
+export type Who =
+  { status: "signed-in"; person: Person } | { status: "signed-out" } | { status: "removed" };
+
+/**
+ * Who is signed in, renewing the session once when `me` says it needs it. Only a sign-in refusal
+ * (or a refused renewal) means signed out; the hub being unreachable throws.
+ */
+export async function whoIsSignedIn(api: Pick<AuthApi, "me" | "refresh"> = authApi): Promise<Who> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const person = await api.me();
+      return person ? { status: "signed-in", person } : { status: "signed-out" };
+    } catch (error) {
+      if (isCode(error, "person_removed")) return { status: "removed" };
+      if (!isCode(error, "invalid_token")) throw error;
+      if (attempt > 0 || !(await api.refresh())) return { status: "signed-out" };
+    }
+  }
+}

@@ -16,6 +16,7 @@ export function AppFrame() {
     }
   }, [session.status, navigate]);
   if (session.status === "unreachable") return <Unreachable onRetry={session.reload} />;
+  if (session.status === "removed") return <Removed onSignOut={session.signOut} />;
   if (!session.person) return <p className="muted">Loading</p>;
   return (
     <SignedInFrame
@@ -25,6 +26,18 @@ export function AppFrame() {
     >
       <Outlet />
     </SignedInFrame>
+  );
+}
+
+/** Removed from the organization: nothing here works any more, so only the way out is offered. */
+export function Removed({ onSignOut }: { onSignOut: () => void }) {
+  return (
+    <main className="frame-main">
+      <p role="alert">Not available.</p>
+      <button type="button" onClick={onSignOut}>
+        Sign out
+      </button>
+    </main>
   );
 }
 
@@ -129,7 +142,7 @@ export function FrameView(props: {
           <section aria-label="Account">
             <p>
               {frame?.displayName ?? props.person.email}
-              {props.person.standIn && <span className="stand-in"> Stand-in person</span>}
+              {props.person.standIn && <span className="stand-in">Stand-in person</span>}
               <br />
               <span className="muted">{props.person.organizationName}</span>
             </p>

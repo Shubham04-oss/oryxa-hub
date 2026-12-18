@@ -11,11 +11,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endSession, safeReturnTo } from "./auth.tsx";
 import type { Agent } from "./data/agents.ts";
-import { type AuthApi, authApi, HubError } from "./data/auth.ts";
+import { type AuthApi, authApi, HubError, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
-import { FrameView } from "./frame.tsx";
+import { FrameView, Removed } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { AgentView } from "./pages/agent.tsx";
 import { AgentsView } from "./pages/agents.tsx";
@@ -169,6 +169,23 @@ describe("sign-in steps against the hub", () => {
     expect(await verify(refuse(403, "person_removed"))).toEqual({ ...start, step: "removed" });
     expect((await verify(refuse(429, "slow_down"))).error).toBe("slow_down");
     expect((await verify(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
+    const unsupported = await verify(refuse(403, "sign_in_method_unsupported"));
+    expect(unsupported).toMatchObject({ step: "code", error: "unsupported" });
+  });
+
+  it("answers that should never reach a real browser read as the hub being unreachable", async () => {
+    for (const [status, code] of [
+      [403, "cross_site_request"],
+      [404, "not_configured"],
+      [418, "something_new"],
+    ] as const) {
+      const flow = await advance(
+        start,
+        { type: "send", email: "x" },
+        fakeHub({ startCode: refuse(status, code) }).api,
+      );
+      expect(flow.error, code).toBe("unreachable");
+    }
   });
 
   it("code: a pasted code with spaces works, and the done step forgets the email", async () => {
@@ -197,6 +214,15 @@ describe("sign-in steps against the hub", () => {
     const team = (answer: () => unknown) =>
       advance(onTeam, { type: "team", name: "x" }, fakeHub({ nameTeam: answer }).api);
     expect((await team(refuse(400, "invalid_name"))).error).toBe("invalid_name");
+    expect((await team(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
+    const long = fakeHub();
+    expect((await advance(onTeam, { type: "team", name: "x".repeat(101) }, long.api)).error).toBe(
+      "invalid_name",
+    );
+    expect(long.calls).toEqual([]);
+    expect(
+      (await advance(onTeam, { type: "team", name: ` ${"x".repeat(100)} ` }, long.api)).step,
+    ).toBe("done");
     expect(await team(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
   });
 
@@ -214,6 +240,8 @@ describe("sign-in steps against the hub", () => {
       );
     expect((await pick(() => ({ ok: true, next: "done" }))).step).toBe("done");
     expect((await pick(refuse(400, "invalid_organization"))).error).toBe("invalid_organization");
+    expect(await pick(refuse(403, "person_removed"))).toEqual({ ...start, step: "removed" });
+    expect((await pick(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
     expect(await pick(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
   });
 });
@@ -322,6 +350,18 @@ describe("sign-in and sign-up screens", () => {
     expect(await screen("sign-in", { error: "restart" })).toContain("Start again");
   });
 
+  it("an unsupported sign-in step: one line and Use a different email", async () => {
+    const html = await screen("sign-in", {
+      step: "code",
+      email: "a@example.com",
+      error: "unsupported",
+    });
+    expect(html).toContain("This account needs a sign-in step we do not support yet.");
+    expect(html).toContain("Use a different email");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("Send a new code");
+  });
+
   it("never shows a password field", async () => {
     for (const step of ["email", "code", "team", "organization"] as const)
       for (const mode of ["sign-in", "sign-up"] as const)
@@ -356,7 +396,7 @@ describe("the hub's sign-in routes", () => {
   });
 
   it("turns an error answer into its code", async () => {
-    answer(429, { code: "slow_down" });
+    answer(429, { ok: false, code: "slow_down", error: "Too many tries." });
     await expect(authApi.startCode("a@example.com")).rejects.toMatchObject({
       status: 429,
       code: "slow_down",
@@ -379,17 +419,74 @@ describe("the hub's sign-in routes", () => {
       standIn: true,
     });
     expect(requests[0].url).toBe("/eve/v1/auth/me");
-    answer(401, { code: "sign_in_required" });
+    answer(401, { ok: false, code: "sign_in_required", error: "Sign in." });
     expect(await authApi.me()).toBeNull();
-    answer(503, { code: "auth_unavailable" });
+    answer(503, { ok: false, code: "auth_unavailable", error: "Down." });
     await expect(authApi.me()).rejects.toBeInstanceOf(HubError);
+    // A session that needs renewing is not "signed out": whoIsSignedIn renews it.
+    answer(401, { ok: false, code: "invalid_token", error: "Renew." });
+    await expect(authApi.me()).rejects.toMatchObject({ code: "invalid_token" });
+  });
+
+  it("me: the hub's stand-in person under eve dev has no email", async () => {
+    answer(200, {
+      person: "local-dev",
+      email: null,
+      organization: { name: "Local" },
+      role: "owner",
+      standIn: true,
+    });
+    expect(await authApi.me()).toEqual({
+      id: "local-dev",
+      email: null,
+      organizationName: "Local",
+      role: "owner",
+      standIn: true,
+    });
   });
 
   it("refresh: true when renewed, false when the person must sign in again", async () => {
     answer(200, { ok: true });
     expect(await authApi.refresh()).toBe(true);
-    answer(401, { code: "sign_in_required" });
+    answer(401, { ok: false, code: "sign_in_required", error: "Sign in." });
     expect(await authApi.refresh()).toBe(false);
+    // Never signs the person out for a 503.
+    answer(503, { ok: false, code: "auth_unavailable", error: "Down." });
+    await expect(authApi.refresh()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("who is signed in: renews once on invalid_token, and only a refusal means signed out", async () => {
+    const person = {
+      id: "p1",
+      email: "a@example.com",
+      organizationName: "A",
+      role: "owner",
+      standIn: false,
+    };
+    const who = (me: (() => unknown)[], refreshed = true) => {
+      const calls: string[] = [];
+      let n = 0;
+      const api = {
+        me: async () => {
+          calls.push("me");
+          return me[n++]();
+        },
+        refresh: async () => {
+          calls.push("refresh");
+          return refreshed;
+        },
+      } as unknown as AuthApi;
+      return whoIsSignedIn(api).then((w) => ({ w, calls }));
+    };
+    expect((await who([() => person])).w).toEqual({ status: "signed-in", person });
+    expect((await who([() => null])).w).toEqual({ status: "signed-out" });
+    const renewed = await who([refuse(401, "invalid_token"), () => person]);
+    expect(renewed).toEqual({ w: { status: "signed-in", person }, calls: ["me", "refresh", "me"] });
+    expect((await who([refuse(401, "invalid_token")], false)).w).toEqual({ status: "signed-out" });
+    const twice = await who([refuse(401, "invalid_token"), refuse(401, "invalid_token")]);
+    expect(twice).toEqual({ w: { status: "signed-out" }, calls: ["me", "refresh", "me"] });
+    expect((await who([refuse(403, "person_removed")])).w).toEqual({ status: "removed" });
+    await expect(who([refuse(503, "auth_unavailable")])).rejects.toMatchObject({ status: 503 });
   });
 
   it("sign-out posts to the hub", async () => {
@@ -585,6 +682,22 @@ describe("app frame", () => {
       </FrameView>,
     );
     expect(standIn).toContain("Stand-in person");
+    const local = await render(
+      <FrameView
+        person={{ ...person, email: null, standIn: true }}
+        frame={ready(data)}
+        reachable
+        onRetry={noop}
+        onSignOut={noop}
+      >
+        <p>page</p>
+      </FrameView>,
+    );
+    expect(local).toContain("Stand-in person");
+    const removed = renderToStaticMarkup(<Removed onSignOut={noop} />);
+    expect(removed).toContain("Not available.");
+    expect(removed).toContain("Sign out");
+    expect(removed).not.toContain("<nav");
     expect(standIn).toContain("Sign-out did not reach the hub.");
   });
 
@@ -755,6 +868,8 @@ describe("the hub's sign-in answers", () => {
     expect(classify(await hub(403, "organization_required"))).toBe("no-organization");
     expect(classify(await hub(403, "person_removed"))).toBe("removed");
     expect(classify(await hub(503, "auth_unavailable"))).toBe("unreachable");
+    expect(classify(await hub(401, "unauthorized"))).toBe("signed-out");
+    expect(classify(await hub(403, "cross_site_request"))).toBe("unreachable");
   });
 
   it("401 invalid_token: refreshes once and retries", async () => {
@@ -778,6 +893,25 @@ describe("the hub's sign-in answers", () => {
     );
     expect(result).toBe("ok");
     expect(calls).toEqual(["run", "refresh", "run"]);
+  });
+
+  it("401 unauthorized (no session at all): straight to sign in, no refresh", async () => {
+    const none = await hub(401, "unauthorized");
+    const calls: string[] = [];
+    await expect(
+      retryOnExpired(
+        async () => {
+          calls.push("run");
+          throw none;
+        },
+        async () => {
+          calls.push("refresh");
+          return true;
+        },
+        () => calls.push("sign-in"),
+      ),
+    ).rejects.toBe(none);
+    expect(calls).toEqual(["run", "sign-in"]);
   });
 
   it("401 invalid_token and a refused refresh: sends the person to sign in, no retry", async () => {
