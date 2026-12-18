@@ -382,9 +382,9 @@ describe("chat", () => {
 describe("the hub's sign-in answers", () => {
   const hub = async (status: number, code: string) => {
     const { ClientError } = await import("eve/client");
-    return new ClientError(status, JSON.stringify({ code }), {
-      "content-type": "application/json",
-    });
+    // The body exactly as the hub sends it (seen from agent/lib/auth.ts under eve dev).
+    const body = JSON.stringify({ code, error: "message", ok: false });
+    return new ClientError(status, body, { "content-type": "application/json" });
   };
 
   it("classifies each answer", async () => {
