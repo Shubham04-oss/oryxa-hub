@@ -13,6 +13,7 @@
     "dev": "eve dev",
     "eval": "eve eval",
     "start": "eve start",
+    "db:setup": "node scripts/db-bootstrap.ts && node scripts/db-migrate.ts",
     "lint": "biome check .",
     "typecheck": "tsc",
     "test": "node --test \"test/*.test.ts\"",
@@ -23,6 +24,7 @@
     "@workflow/world-postgres": "5.8.0",
     "ai": "7.1.10",
     "eve": "1.18.0",
+    "jose": "6.2.17",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },

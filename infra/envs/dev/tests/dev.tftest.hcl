@@ -59,6 +59,7 @@ variables {
   model_default         = "dynamic/hub-default"
   model_context_tokens  = 200000
   slack_team_id         = "T00000000"
+  workos_client_id      = "client_00000000000000000000000000"
 }
 
 run "edge_exposes_only_slack_and_health" {
@@ -117,6 +118,27 @@ run "hub_never_holds_the_master_password" {
       "arn:aws:secretsmanager:ap-south-1:000000000000:secret:rds!db-mock",
     )
     error_message = "The hub's execution role must not be able to read the RDS master password."
+  }
+}
+
+run "hub_never_holds_the_consumers_database_role" {
+  override_resource {
+    target = aws_secretsmanager_secret.events_database_url
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url" }
+  }
+  assert {
+    condition = !strcontains(aws_ecs_task_definition.hub.container_definitions, "events/database-url") && !contains(
+      jsondecode(aws_iam_role_policy.execution["hub"].policy).Statement[3].Resource,
+      "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url",
+    )
+    error_message = "Only the migrate task and the consumers may read hub_events' database URL."
+  }
+  assert {
+    condition = contains(
+      jsondecode(aws_iam_role_policy.execution["migrate"].policy).Statement[3].Resource,
+      "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url",
+    )
+    error_message = "The migrate task sets hub_events' password, so it must read its URL."
   }
 }
 

@@ -32,7 +32,8 @@ Workspace: Oryxa AI Private Limited, team **Oryxa** (key `ORY`), project **Oryxa
 
 ```
 agent/    the eve agent: one build that serves every person
-scripts/  what the image runs besides eve: the settings check and the database bootstrap
+scripts/  what the image runs besides eve: the settings check, the database bootstrap and migrations
+db/       the hub database's SQL migrations
 test/     tests (node --test)
 infra/    infrastructure as code (AWS, Cloudflare), OpenTofu
 slack/    the Slack app's manifest
