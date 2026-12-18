@@ -21,10 +21,25 @@ Checks: `pnpm --filter @oryxa-hub/web check` (lint, types, tests) and `... build
 
 | Name | What |
 | --- | --- |
-| `VITE_WORKOS_CLIENT_ID` | WorkOS client id. Configuration, not a secret, but never committed. Unset: a marked stand-in person is signed in, so every page can be built and tested. |
+| `VITE_WORKOS_CLIENT_ID` | WorkOS client id. Configuration, not a secret, but never committed. Unset in development (`vite`): a marked stand-in person is signed in, so every page can be built and tested. Unset in a production build: the app shows only "Sign-in is not configured." |
 
 Put it in `web/.env.local`. In WorkOS, register `<origin>/sign-in` as a redirect URI and the
 origin as an allowed origin.
+
+Real sign-in end to end is not verified yet. It needs the hub to verify the WorkOS token
+(ORY-370, in progress) and the owner to set up the WorkOS application.
+
+## Conversations in the browser
+
+Until the hub can list conversations, this browser keeps each conversation's text and its eve
+session cursor in `localStorage`, keyed by the signed-in person. Signing out removes that person's
+conversations, so the next person on the same browser sees none of them.
+
+## Dependencies beyond React and the router
+
+- `@workos-inc/authkit-react`: sign-in.
+- `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
+  They never render raw HTML, and links are limited to http and https.
 
 ## Where to restyle
 
@@ -51,7 +66,7 @@ src/data/         one module per page: today the stand-ins, later the hub's API
 | Bearer token on every agent request | Real with WorkOS; the agent under `eve dev` accepts the local stand-in caller until the hub verifies tokens |
 | Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
-| List of older conversations | Stand-in: kept in this browser |
+| List of older conversations | Stand-in: kept in this browser, per person, cleared on sign-out |
 | Your chosen name, organization name, inbox count, agent state | Stand-in |
 | Today, Inbox, Agents, Agent | Stand-in |
 | Settings: account and Sign out | Real |

@@ -14,6 +14,7 @@ import {
   saveChat,
   touchChat,
 } from "../data/chats.ts";
+import { AgentText } from "../markdown.tsx";
 import { type Answer, type AnswerState, ApprovalCard, Empty, StandIn } from "../ui.tsx";
 
 export type Failure = "failed" | "stranded" | "unreachable";
@@ -31,19 +32,27 @@ type FilePart = { type: "file"; data: string; mediaType: string; filename: strin
 
 export function ChatPage() {
   const { id } = useParams({ from: "/app/chat/$id" });
-  const [chats, setChats] = useState(listChats);
+  // The frame renders pages only for a signed-in person.
+  const person = useSession().person?.id ?? "";
+  const [chats, setChats] = useState(() => listChats(person));
   return (
     <>
-      <Conversation key={id} id={id} onActivity={() => setChats(listChats())} />
+      <Conversation
+        key={id}
+        id={id}
+        person={person}
+        onActivity={() => setChats(listChats(person))}
+      />
       <ConversationList chats={chats} currentId={id} />
     </>
   );
 }
 
-function Conversation({ id, onActivity }: { id: string; onActivity: () => void }) {
+function Conversation(props: { id: string; person: string; onActivity: () => void }) {
+  const { id, person, onActivity } = props;
   const { bearer } = useSession();
   const navigate = useNavigate();
-  const [saved] = useState(() => loadChat(id));
+  const [saved] = useState(() => loadChat(person, id));
   const agent = useEveAgent({
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
@@ -57,14 +66,14 @@ function Conversation({ id, onActivity }: { id: string; onActivity: () => void }
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
 
   useEffect(() => {
-    if (agent.session && isKnownChat(id))
-      saveChat(id, { session: agent.session, events: agent.events });
-  }, [id, agent.session, agent.events]);
+    if (agent.session && isKnownChat(person, id))
+      saveChat(person, id, { session: agent.session, events: agent.events });
+  }, [person, id, agent.session, agent.events]);
 
   async function send(text: string, attached: FilePart[]) {
     setSendFailure(undefined);
     // The list entry exists before send(), so a reload right after still finds this conversation.
-    touchChat(id, text || attached[0]?.filename || "Attachment");
+    touchChat(person, id, text || attached[0]?.filename || "Attachment");
     onActivity();
     try {
       await agent.send(attached.length ? [{ type: "text", text }, ...attached] : text);
@@ -269,7 +278,12 @@ function Message({ message, live }: { message: EveMessage; live: boolean }) {
           </details>
         ))}
       {message.parts.map((part, index) => {
-        if (part.type === "text") return <p key={part.id ?? index}>{part.text}</p>;
+        if (part.type === "text")
+          return message.role === "assistant" ? (
+            <AgentText key={part.id ?? index} text={part.text} />
+          ) : (
+            <p key={part.id ?? index}>{part.text}</p>
+          );
         if (part.type === "file")
           return (
             <p key={part.filename ?? index} className="muted">

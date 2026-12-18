@@ -2,8 +2,11 @@
 // The web app only shows this; the hub decides access from the verified token.
 import { AuthKitProvider, useAuth } from "@workos-inc/authkit-react";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { forgetChats } from "./data/chats.ts";
 
 export type Person = {
+  /** WorkOS's user id; keys what this browser keeps for the person. */
+  id: string;
   email: string;
   organizationId: string | null;
   standIn: boolean;
@@ -29,17 +32,34 @@ export function useSession(): Session {
 
 export const SessionProvider = SessionContext.Provider;
 
-/** Only a path on this origin; anything else (another host, a scheme, "//") falls back to "/". */
-export function safeReturnTo(value: unknown): string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/";
-  if (value.includes("\\")) return "/";
-  return value;
+/**
+ * Only a place on this origin. The value is parsed the way the browser will parse it (which strips
+ * tabs and newlines, so "/\t/evil.example" means another host), and kept only if it stays here.
+ */
+export function safeReturnTo(value: unknown, origin = window.location.origin): string {
+  if (typeof value !== "string") return "/";
+  try {
+    const url = new URL(value, origin);
+    return url.origin === origin ? url.pathname + url.search + url.hash : "/";
+  } catch {
+    return "/";
+  }
 }
+
+/** WorkOS when configured; the stand-in person only in development; otherwise nothing runs. */
+export function authMode(clientId: string | undefined, dev: boolean) {
+  if (clientId) return "workos";
+  return dev ? "stand-in" : "not-configured";
+}
+
+export const standInId = "stand-in";
 
 const clientId = import.meta.env.VITE_WORKOS_CLIENT_ID as string | undefined;
 
 export function Auth({ children }: { children: ReactNode }) {
-  if (!clientId) return <StandInAuth>{children}</StandInAuth>;
+  const mode = authMode(clientId, import.meta.env.DEV);
+  if (mode === "not-configured") return <NotConfigured />;
+  if (mode === "stand-in" || !clientId) return <StandInAuth>{children}</StandInAuth>;
   return (
     <AuthKitProvider
       clientId={clientId}
@@ -58,16 +78,28 @@ export function Auth({ children }: { children: ReactNode }) {
   );
 }
 
+export function NotConfigured() {
+  return <p>Sign-in is not configured.</p>;
+}
+
 function WorkOSSession({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const session = useMemo<Session>(
     () => ({
       status: auth.isLoading ? "loading" : auth.user ? "signed-in" : "signed-out",
       person: auth.user
-        ? { email: auth.user.email, organizationId: auth.organizationId, standIn: false }
+        ? {
+            id: auth.user.id,
+            email: auth.user.email,
+            organizationId: auth.organizationId,
+            standIn: false,
+          }
         : undefined,
       signIn: (returnTo) => void auth.signIn({ state: { returnTo: safeReturnTo(returnTo) } }),
-      signOut: () => auth.signOut({ returnTo: `${window.location.origin}/sign-in` }),
+      signOut: () => {
+        if (auth.user) forgetChats(auth.user.id);
+        auth.signOut({ returnTo: `${window.location.origin}/sign-in` });
+      },
       bearer: () => auth.getAccessToken(),
     }),
     [auth],
@@ -85,13 +117,19 @@ function StandInAuth({ children }: { children: ReactNode }) {
       status: signedOut ? "signed-out" : "signed-in",
       person: signedOut
         ? undefined
-        : { email: "stand-in@example.com", organizationId: "stand-in", standIn: true },
+        : {
+            id: standInId,
+            email: "stand-in@example.com",
+            organizationId: "stand-in",
+            standIn: true,
+          },
       // The sign-in page then sends the person on to where they were going.
       signIn: () => {
         sessionStorage.removeItem(standInKey);
         setSignedOut(false);
       },
       signOut: () => {
+        forgetChats(standInId);
         sessionStorage.setItem(standInKey, "1");
         setSignedOut(true);
       },

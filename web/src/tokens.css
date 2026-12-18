@@ -175,6 +175,9 @@ ul.plain {
 
 .message {
   margin: var(--space-3) 0;
+}
+
+.message > p {
   white-space: pre-wrap;
 }
 

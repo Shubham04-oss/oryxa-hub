@@ -8,12 +8,14 @@ import {
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { safeReturnTo } from "./auth.tsx";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authMode, NotConfigured, safeReturnTo } from "./auth.tsx";
 import type { Agent } from "./data/agents.ts";
+import { forgetChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
 import { FrameView } from "./frame.tsx";
+import { AgentText } from "./markdown.tsx";
 import { AgentView } from "./pages/agent.tsx";
 import { AgentsView } from "./pages/agents.tsx";
 import { ChatView, classify } from "./pages/chat.tsx";
@@ -80,19 +82,129 @@ describe("sign in", () => {
     expect(await view("default")).not.toContain("<input");
   });
 
-  it("returns only to a path on this origin", () => {
-    expect(safeReturnTo("/today")).toBe("/today");
-    expect(safeReturnTo("/chat/abc?x=1")).toBe("/chat/abc?x=1");
-    expect(safeReturnTo("//evil.example")).toBe("/");
-    expect(safeReturnTo("/\\evil.example")).toBe("/");
-    expect(safeReturnTo("https://evil.example")).toBe("/");
-    expect(safeReturnTo("javascript:alert(1)")).toBe("/");
-    expect(safeReturnTo(undefined)).toBe("/");
+  it("returns only to a place on this origin", () => {
+    const here = "https://app.example";
+    const back = (value: unknown) => safeReturnTo(value, here);
+    expect(back("/today")).toBe("/today");
+    expect(back("/chat/abc?x=1#m2")).toBe("/chat/abc?x=1#m2");
+    for (const evil of [
+      "//evil.example",
+      "/\\evil.example",
+      "/\t/evil.example",
+      "/\n/evil.example",
+      "/\r/evil.example",
+      " //evil.example",
+      "\t//evil.example",
+      "https://evil.example",
+      "javascript:alert(1)",
+    ])
+      expect(back(evil), JSON.stringify(evil)).toBe("/");
+    expect(back(undefined)).toBe("/");
+  });
+});
+
+describe("sign-in configuration", () => {
+  it("uses WorkOS when configured, the stand-in only in development, otherwise nothing", () => {
+    expect(authMode("client_1", false)).toBe("workos");
+    expect(authMode("client_1", true)).toBe("workos");
+    expect(authMode(undefined, true)).toBe("stand-in");
+    expect(authMode(undefined, false)).toBe("not-configured");
+    expect(authMode("", false)).toBe("not-configured");
+  });
+
+  it("renders only the not-configured line", () => {
+    expect(renderToStaticMarkup(<NotConfigured />)).toBe("<p>Sign-in is not configured.</p>");
+  });
+});
+
+describe("conversations kept in this browser", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps one person's conversations from another", () => {
+    touchChat("alice", "c1", "Alice's secret plan");
+    saveChat("alice", "c1", { events: [] });
+    expect(listChats("alice").map((c) => c.title)).toEqual(["Alice's secret plan"]);
+    expect(listChats("bob")).toEqual([]);
+    expect(loadChat("bob", "c1")).toEqual({});
+    expect(loadChat("alice", "c1")).toEqual({ events: [] });
+    // One id can never be the start of another's.
+    touchChat("alice:x", "c2", "Other");
+    expect(listChats("alice").map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("forgets a person's conversations on sign-out, and only theirs", () => {
+    touchChat("alice", "c1", "Alice");
+    saveChat("alice", "c1", { events: [] });
+    touchChat("alice:x", "c2", "Someone else");
+    forgetChats("alice");
+    expect(listChats("alice")).toEqual([]);
+    expect(loadChat("alice", "c1")).toEqual({});
+    expect(localStorage.length).toBe(1);
+    expect(listChats("alice:x").map((c) => c.id)).toEqual(["c2"]);
+  });
+});
+
+describe("agent replies", () => {
+  const md = (text: string) => renderToStaticMarkup(<AgentText text={text} />);
+
+  it("renders lists, links, tables and code", () => {
+    const html = md(
+      "- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n`x`\n\n[site](https://example.com)",
+    );
+    expect(html).toContain("<li>one</li>");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<code>x</code>");
+    expect(html).toContain(
+      '<a href="https://example.com" target="_blank" rel="noopener noreferrer">site</a>',
+    );
+  });
+
+  it("never renders raw HTML", () => {
+    const html = md('Hi <script>alert(1)</script> <img src=x onerror="alert(1)"> <b>bold</b>');
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<b>");
+    expect(html).not.toContain("onerror");
+  });
+
+  it("keeps only http and https links", () => {
+    for (const bad of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "vbscript:x",
+      "/relative",
+      "mailto:a@b.c",
+    ]) {
+      const html = md(`[go](${bad})`);
+      expect(html, bad).not.toContain("href");
+      expect(html).toContain("go");
+    }
+    expect(md("[go](http://example.com)")).toContain('href="http://example.com"');
+    expect(md("![tracker](https://example.com/p.png)")).not.toContain("<img");
+  });
+
+  it("copes with a reply that is still streaming", () => {
+    expect(md("Steps:\n\n- one\n- tw")).toContain("<li>tw</li>");
+    expect(md("```js\nconst a = 1;\nconst")).toContain("const a = 1;");
+    expect(md("| a | b |\n| - |")).toBeTruthy();
+    expect(md("[half a link](https://exa")).toContain("half a link");
   });
 });
 
 describe("app frame", () => {
-  const person = { email: "a@example.com", organizationId: "org", standIn: false };
+  const person = { id: "u1", email: "a@example.com", organizationId: "org", standIn: false };
   const frame = (load: Parameters<typeof FrameView>[0]["frame"], reachable = true) =>
     render(
       <FrameView person={person} frame={load} reachable={reachable} onRetry={noop} onSignOut={noop}>
@@ -427,7 +539,7 @@ describe("agent", () => {
 });
 
 describe("settings", () => {
-  const person = { email: "a@example.com", organizationId: "org", standIn: false };
+  const person = { id: "u1", email: "a@example.com", organizationId: "org", standIn: false };
   const settings: Settings = {
     profile: { name: "", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
     quietHours: { start: "21:00", end: "08:00" },
