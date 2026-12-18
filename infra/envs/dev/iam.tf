@@ -3,11 +3,16 @@ data "aws_caller_identity" "current" {}
 locals {
   account_id           = data.aws_caller_identity.current.account_id
   db_master_secret_arn = one(aws_db_instance.main.master_user_secret[*].secret_arn)
-  # What each task's execution role may inject. The hub never sees the master password; migrate
-  # sees only that and the one URL whose password it sets.
+  # What each task's execution role may inject. The hub never sees the master password or the
+  # consumers' URL; migrate sees only that password and the URLs whose passwords it sets.
   execution_secrets = {
-    hub     = concat(values(aws_secretsmanager_secret.hub)[*].arn, [aws_secretsmanager_secret.tunnel_token.arn])
-    migrate = [local.db_master_secret_arn, aws_secretsmanager_secret.hub["database-url"].arn]
+    hub = concat(values(aws_secretsmanager_secret.hub)[*].arn, [aws_secretsmanager_secret.tunnel_token.arn])
+    migrate = [
+      local.db_master_secret_arn,
+      aws_secretsmanager_secret.hub["database-url"].arn,
+      aws_secretsmanager_secret.hub["hub-database-url"].arn,
+      aws_secretsmanager_secret.events_database_url.arn,
+    ]
   }
 }
 
