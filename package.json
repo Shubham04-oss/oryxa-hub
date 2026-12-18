@@ -13,6 +13,7 @@
     "dev": "eve dev",
     "eval": "eve eval",
     "start": "eve start",
+    "db:setup": "node scripts/db-bootstrap.ts && node scripts/db-migrate.ts",
     "lint": "biome check .",
     "typecheck": "tsc",
     "test": "node --test \"test/*.test.ts\"",

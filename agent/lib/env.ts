@@ -9,6 +9,7 @@ export const REQUIRED_ENV = [
   "SLACK_TEAM_ID",
   "WORKFLOW_POSTGRES_URL",
   "WORKFLOW_POSTGRES_ENCRYPTION_KEYS",
+  "HUB_DATABASE_URL",
 ] as const;
 
 export function requireEnv(name: (typeof REQUIRED_ENV)[number]): string {

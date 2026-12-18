@@ -81,8 +81,9 @@ resource "aws_ecs_task_definition" "hub" {
   }])
 }
 
-# Run by the deploy workflow before the hub rolls: creates eve's role and database, and is safe to
-# rerun. It is the only task that holds the master password, read live from the RDS-managed secret.
+# Run by the deploy workflow before the hub rolls: creates the database roles and eve's database,
+# then applies the hub's migrations. Safe to rerun. It is the only task that holds the master
+# password, read live from the RDS-managed secret.
 resource "aws_ecs_task_definition" "migrate" {
   family                   = "${local.name}-migrate"
   requires_compatibilities = ["FARGATE"]
@@ -98,7 +99,7 @@ resource "aws_ecs_task_definition" "migrate" {
     name      = "migrate"
     essential = true
     image     = local.hub_image
-    command   = ["node", "scripts/db-bootstrap.ts"]
+    command   = ["sh", "-c", "node scripts/db-bootstrap.ts && node scripts/db-migrate.ts"]
     environment = [for k, v in {
       PGHOST     = aws_db_instance.main.address
       PGUSER     = aws_db_instance.main.username
@@ -107,6 +108,8 @@ resource "aws_ecs_task_definition" "migrate" {
     secrets = [
       { name = "PGPASSWORD", valueFrom = "${local.db_master_secret_arn}:password::" },
       { name = "EVE_DATABASE_URL", valueFrom = aws_secretsmanager_secret.hub["database-url"].arn },
+      { name = "HUB_DATABASE_URL", valueFrom = aws_secretsmanager_secret.hub["hub-database-url"].arn },
+      { name = "EVENTS_DATABASE_URL", valueFrom = aws_secretsmanager_secret.events_database_url.arn },
     ]
     logConfiguration = local.logs["migrate"]
   }])
