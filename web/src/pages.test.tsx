@@ -18,7 +18,7 @@ import { FrameView } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { AgentView } from "./pages/agent.tsx";
 import { AgentsView } from "./pages/agents.tsx";
-import { ChatView, classify } from "./pages/chat.tsx";
+import { ChatView, classify, retryOnExpired } from "./pages/chat.tsx";
 import { InboxView } from "./pages/inbox.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import { SignInView } from "./pages/sign-in.tsx";
@@ -263,6 +263,7 @@ describe("chat", () => {
         onSend={noop}
         onRetry={noop}
         onStop={noop}
+        onSignOut={noop}
         onNew={noop}
         onAnswer={noop}
         {...props}
@@ -342,6 +343,29 @@ describe("chat", () => {
     expect(down).toContain("kept");
   });
 
+  it("403 organization_required: says so, and the box is off", async () => {
+    const html = await chat({ failure: "no-organization" });
+    expect(html).toContain("not part of an organization yet");
+    expect(html).toMatch(/<textarea[^>]*disabled/);
+  });
+
+  it("403 person_removed: Not available, and only Sign out", async () => {
+    const html = await chat({ failure: "removed", messages: [sent] });
+    expect(html).toContain("Not available.");
+    expect(html).toContain("Sign out");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain("Try again");
+    expect(html).not.toContain("Hello");
+  });
+
+  it("503 auth_unavailable: the one line with Try again, what was typed kept", async () => {
+    const html = await chat({ failure: "unreachable", draft: "kept" });
+    expect(html).toContain("Cannot reach your agent.");
+    expect(html).toContain("Try again");
+    expect(html).toContain("kept");
+    expect(html).not.toContain("Sign out");
+  });
+
   it("disables sending while it catches up after a reload", async () => {
     expect(await chat({ resuming: true })).toMatch(/<textarea[^>]*disabled/);
   });
@@ -352,6 +376,86 @@ describe("chat", () => {
     expect(classify(stranded)).toBe("stranded");
     expect(classify(new ClientError(500, "{}"))).toBe("failed");
     expect(classify(new TypeError("Failed to fetch"))).toBe("unreachable");
+  });
+});
+
+describe("the hub's sign-in answers", () => {
+  const hub = async (status: number, code: string) => {
+    const { ClientError } = await import("eve/client");
+    return new ClientError(status, JSON.stringify({ code }), {
+      "content-type": "application/json",
+    });
+  };
+
+  it("classifies each answer", async () => {
+    expect(classify(await hub(401, "invalid_token"))).toBe("expired");
+    expect(classify(await hub(403, "organization_required"))).toBe("no-organization");
+    expect(classify(await hub(403, "person_removed"))).toBe("removed");
+    expect(classify(await hub(503, "auth_unavailable"))).toBe("unreachable");
+  });
+
+  it("401 invalid_token: refreshes once and retries", async () => {
+    const expired = await hub(401, "invalid_token");
+    const calls: string[] = [];
+    let first = true;
+    const result = await retryOnExpired(
+      async () => {
+        calls.push("run");
+        if (first) {
+          first = false;
+          throw expired;
+        }
+        return "ok";
+      },
+      async () => {
+        calls.push("refresh");
+      },
+      () => calls.push("sign-in"),
+    );
+    expect(result).toBe("ok");
+    expect(calls).toEqual(["run", "refresh", "run"]);
+  });
+
+  it("401 invalid_token twice: sends the person to sign in", async () => {
+    const expired = await hub(401, "invalid_token");
+    const calls: string[] = [];
+    await expect(
+      retryOnExpired(
+        async () => {
+          calls.push("run");
+          throw expired;
+        },
+        async () => {
+          calls.push("refresh");
+        },
+        () => calls.push("sign-in"),
+      ),
+    ).rejects.toBe(expired);
+    expect(calls).toEqual(["run", "refresh", "run", "sign-in"]);
+  });
+
+  it("403 and 503 are never retried and never sign the person out", async () => {
+    for (const [status, code] of [
+      [403, "organization_required"],
+      [403, "person_removed"],
+      [503, "auth_unavailable"],
+    ] as const) {
+      const error = await hub(status, code);
+      const calls: string[] = [];
+      await expect(
+        retryOnExpired(
+          async () => {
+            calls.push("run");
+            throw error;
+          },
+          async () => {
+            calls.push("refresh");
+          },
+          () => calls.push("sign-in"),
+        ),
+      ).rejects.toBe(error);
+      expect(calls, code).toEqual(["run"]);
+    }
   });
 });
 

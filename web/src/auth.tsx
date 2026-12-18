@@ -20,6 +20,8 @@ export type Session = {
   signOut: () => void;
   /** Fetches the bearer token for the agent; absent for the stand-in, which `eve dev` admits. */
   bearer?: () => Promise<string>;
+  /** Forces a fresh access token, after the hub refused one as invalid or expired. */
+  refresh?: () => Promise<void>;
 };
 
 const SessionContext = createContext<Session | undefined>(undefined);
@@ -101,6 +103,9 @@ function WorkOSSession({ children }: { children: ReactNode }) {
         auth.signOut({ returnTo: `${window.location.origin}/sign-in` });
       },
       bearer: () => auth.getAccessToken(),
+      refresh: async () => {
+        await auth.getAccessToken({ forceRefresh: true });
+      },
     }),
     [auth],
   );

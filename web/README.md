@@ -29,6 +29,21 @@ origin as an allowed origin.
 Real sign-in end to end is not verified yet. It needs the hub to verify the WorkOS token
 (ORY-370, in progress) and the owner to set up the WorkOS application.
 
+## What the hub answers, and what the app does
+
+Every `/eve/v1` call carries `Authorization: Bearer <WorkOS access token>`, fetched fresh for each
+request. eve's `ClientError` gives the HTTP status and the top-level `code` of the JSON body.
+
+| Answer | What the app does |
+| --- | --- |
+| `401 invalid_token` | Refreshes the token once and retries; refused again, signs in again and comes back |
+| `403 organization_required` | "Your account is not part of an organization yet. Ask your admin to add you." |
+| `403 person_removed` | "Not available." and only Sign out; no retry |
+| `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
+
+Only Chat calls the hub today, so these are handled there. Pages move to the same handling when
+their data modules call the hub.
+
 ## Conversations in the browser
 
 Until the hub can list conversations, this browser keeps each conversation's text and its eve

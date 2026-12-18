@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, openInteractions } from "eve/events";
 import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import {
   type ChatSummary,
@@ -17,14 +17,48 @@ import {
 import { AgentText } from "../markdown.tsx";
 import { type Answer, type AnswerState, ApprovalCard, Empty, StandIn } from "../ui.tsx";
 
-export type Failure = "failed" | "stranded" | "unreachable";
+export type Failure =
+  "failed" | "stranded" | "unreachable" | "expired" | "no-organization" | "removed";
 
-/** A stranded session cannot continue after an eve upgrade; no response at all is the hub being down. */
+/**
+ * What went wrong, from the hub's answer. eve's ClientError carries the HTTP status and the body's
+ * top-level `code`; no response at all, or the hub unable to check sign-in (503), is "unreachable".
+ */
 export function classify(error: unknown): Failure {
-  if (ClientError.is(error) && error.code === "session_stranded") return "stranded";
-  if (ClientError.is(error) || TurnFailedError.is(error) || SessionFailedError.is(error))
+  if (ClientError.is(error)) {
+    const { status, code } = error;
+    if (status === 401 && code === "invalid_token") return "expired";
+    if (status === 403 && code === "organization_required") return "no-organization";
+    if (status === 403 && code === "person_removed") return "removed";
+    if (status === 503 && code === "auth_unavailable") return "unreachable";
+    if (code === "session_stranded") return "stranded";
     return "failed";
+  }
+  if (TurnFailedError.is(error) || SessionFailedError.is(error)) return "failed";
   return "unreachable";
+}
+
+/**
+ * Runs a hub call; when the token is refused as invalid, refreshes it once and tries again. A second
+ * refusal sends the person to sign in again. Nothing else is retried.
+ */
+export async function retryOnExpired<T>(
+  run: () => Promise<T>,
+  refresh: () => Promise<void>,
+  signInAgain: () => void,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (classify(error) !== "expired") throw error;
+  }
+  await refresh();
+  try {
+    return await run();
+  } catch (error) {
+    if (classify(error) === "expired") signInAgain();
+    throw error;
+  }
 }
 
 type Prompt = ReturnType<typeof openInteractions>[number];
@@ -50,7 +84,8 @@ export function ChatPage() {
 
 function Conversation(props: { id: string; person: string; onActivity: () => void }) {
   const { id, person, onActivity } = props;
-  const { bearer } = useSession();
+  const session = useSession();
+  const { bearer } = session;
   const navigate = useNavigate();
   const [saved] = useState(() => loadChat(person, id));
   const agent = useEveAgent({
@@ -76,12 +111,35 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
     touchChat(person, id, text || attached[0]?.filename || "Attachment");
     onActivity();
     try {
-      await agent.send(attached.length ? [{ type: "text", text }, ...attached] : text);
+      await authed(() =>
+        agent.send(attached.length ? [{ type: "text", text }, ...attached] : text),
+      );
     } catch (error) {
       setSendFailure(classify(error));
       throw error;
     }
   }
+
+  function authed<T>(run: () => Promise<T>): Promise<T> {
+    const here = window.location.pathname + window.location.search;
+    return retryOnExpired(run, session.refresh ?? (async () => {}), () => session.signIn(here));
+  }
+
+  // A stream or catch-up refused for an expired token: refresh once and catch up again; refused
+  // a second time, sign in again.
+  const streamFailure = agent.error ? classify(agent.error) : undefined;
+  const seen = useRef<unknown>(undefined);
+  const refusals = useRef(0);
+  useEffect(() => {
+    if (streamFailure !== "expired" || seen.current === agent.error) return;
+    seen.current = agent.error;
+    refusals.current += 1;
+    if (refusals.current > 1) {
+      session.signIn(window.location.pathname + window.location.search);
+      return;
+    }
+    void (session.refresh?.() ?? Promise.resolve()).then(() => agent.resume()).catch(() => {});
+  });
 
   const prompts = openInteractions(agent.view).filter(
     (p) => p.request.kind !== "sign-in" && p.answer === undefined,
@@ -95,7 +153,7 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
       resuming={agent.status === "resuming"}
       prompts={prompts}
       answers={answers}
-      failure={sendFailure ?? (agent.error ? classify(agent.error) : undefined)}
+      failure={sendFailure ?? streamFailure}
       draft={draft}
       onDraft={setDraft}
       files={files}
@@ -117,10 +175,11 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
         if (last) void send(last, []).catch(() => {});
       }}
       onStop={() => void agent.cancel().catch(() => {})}
+      onSignOut={session.signOut}
       onNew={() => void navigate({ to: "/chat/$id", params: { id: newChatId() } })}
       onAnswer={(interactionId, answer) => {
         setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
-        agent.respond([{ interactionId, ...answer }]).then(
+        authed(() => agent.respond([{ interactionId, ...answer }])).then(
           () => setAnswers((a) => ({ ...a, [interactionId]: "idle" })),
           () => setAnswers((a) => ({ ...a, [interactionId]: "failed" })),
         );
@@ -149,12 +208,25 @@ export function ChatView(props: {
   onSend: () => void;
   onRetry: () => void;
   onStop: () => void;
+  onSignOut: () => void;
   onNew: () => void;
   onAnswer: (interactionId: string, answer: Answer) => void;
 }) {
   const boxId = useId();
   const fileId = useId();
   const last = props.messages.at(-1);
+  // Removed from the organization: nothing here works any more, and retrying will not help.
+  if (props.failure === "removed")
+    return (
+      <section>
+        <p role="alert">Not available.</p>
+        <button type="button" onClick={props.onSignOut}>
+          Sign out
+        </button>
+      </section>
+    );
+  const blocked =
+    props.resuming || props.failure === "stranded" || props.failure === "no-organization";
   return (
     <section aria-labelledby="chat-heading">
       <h1 id="chat-heading">Chat</h1>
@@ -194,7 +266,20 @@ export function ChatView(props: {
           </button>
         </p>
       )}
-      {props.failure === "unreachable" && <p role="alert">Cannot reach your agent.</p>}
+      {props.failure === "unreachable" && (
+        <p role="alert">
+          Cannot reach your agent.{" "}
+          <button type="button" onClick={props.onSend}>
+            Try again
+          </button>
+        </p>
+      )}
+      {props.failure === "no-organization" && (
+        <p role="alert">
+          Your account is not part of an organization yet. Ask your admin to add you.
+        </p>
+      )}
+      {props.failure === "expired" && <p role="alert">Your sign-in ended. Signing you in again.</p>}
       <form
         className="composer"
         onSubmit={(event) => {
@@ -209,7 +294,7 @@ export function ChatView(props: {
           id={boxId}
           rows={2}
           value={props.draft}
-          disabled={props.resuming || props.failure === "stranded"}
+          disabled={blocked}
           onChange={(e) => props.onDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -227,7 +312,7 @@ export function ChatView(props: {
           multiple
           onChange={(e) => void readFiles(e.target.files).then(props.onFiles)}
         />
-        <button type="submit" disabled={props.resuming || props.failure === "stranded"}>
+        <button type="submit" disabled={blocked}>
           Send
         </button>
         {props.canStop && (
