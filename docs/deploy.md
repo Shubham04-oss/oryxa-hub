@@ -11,14 +11,14 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). The database sits in private subnets with no route out |
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
 | Secrets | Nine empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
-| Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
+| Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Edge | A Cloudflare Tunnel. `hub.<domain>` reaches only `/eve/v1/slack` and `/eve/v1/health`; everything else is a 404 at Cloudflare |
-| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue and a dead-letter queue. The hub's task role may publish to that bus and do nothing else. Nothing consumes the queues yet |
+| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `hub`; it cannot change infrastructure |
 
 ## Cost
 
-About **$30 a month** while it runs, before model usage and the event bus (not estimated yet).
+About **$37 a month** while it runs, before model usage and the event bus (not estimated yet).
 An estimate from list prices for Mumbai, not checked against a bill:
 
 | Item | Per month |
@@ -26,6 +26,8 @@ An estimate from list prices for Mumbai, not checked against a bill:
 | RDS `db.t4g.micro` and 20 GB of storage | about $16 |
 | Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
 | The task's public IPv4 address | about $3.70 |
+| The `events` task: Fargate Spot, 0.25 vCPU and 0.5 GB, always on, and its public IPv4 address | about $6.50 |
+| Two alarms and their topic | about $0.20 |
 | Eleven secrets and one KMS key | about $5.40 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | not estimated yet: billed per event published, delivered and retained |
@@ -188,7 +190,7 @@ gh run watch --repo "$REPO"
 
 It builds the image and pushes it (tagged with the commit), runs the `migrate` task (creates the
 roles `hub_eve`, `hub_app` and `hub_events` and the database `eve_world`, then applies the hub's
-migrations from `db/migrations/`; safe to rerun), then rolls `hub`. The new task checks
+migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and then `hub`. The new hub task checks
 its settings, runs eve's own database migrations, and starts eve; `cloudflared` joins the tunnel
 only once eve is healthy. The job fails if `migrate` exits non-zero, or if the rollout fails or
 takes more than 20 minutes.
@@ -218,9 +220,35 @@ If something fails, the logs say why:
 ```sh
 aws logs tail /oryxa-hub-dev/hub --since 30m       # eve and cloudflared
 aws logs tail /oryxa-hub-dev/migrate --since 30m
+aws logs tail /oryxa-hub-dev/events --since 30m    # the event subscribers
 ```
 
 A hub that stops at once with `... is not set` is missing a value from step 5.
+
+## Events
+
+The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
+a subscriber cannot write is retried, and after five tries it moves to that subscriber's
+dead-letter queue, which alarms. Subscribe to the alarms once, and confirm the email AWS sends:
+
+```sh
+aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol email \
+  --notification-endpoint <your email address>
+```
+
+When one alarms, look before moving anything (`usage` or `audit`):
+
+```sh
+DEAD=$(aws sqs get-queue-url --queue-name oryxa-hub-dev-usage-dead.fifo --query QueueUrl --output text)
+aws sqs receive-message --queue-url "$DEAD" --attribute-names All --message-attribute-names All
+aws logs tail /oryxa-hub-dev/events --since 2h --filter-pattern '"event not handled"'
+```
+
+- A message with an `ERROR_CODE` attribute is the bus's record of an event it could not deliver.
+  Replay that event from the bus.
+- Any other message is an event its subscriber failed five times; the log names why, by field.
+  Once the cause is fixed, move them back (a repeat is harmless):
+  `aws sqs start-message-move-task --source-arn <dead-letter queue ARN> --destination-arn <its queue's ARN>`.
 
 ## Upgrading eve
 

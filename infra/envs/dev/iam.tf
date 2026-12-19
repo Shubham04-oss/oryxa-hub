@@ -4,7 +4,8 @@ locals {
   account_id           = data.aws_caller_identity.current.account_id
   db_master_secret_arn = one(aws_db_instance.main.master_user_secret[*].secret_arn)
   # What each task's execution role may inject. The hub never sees the master password or the
-  # consumers' URL; migrate sees only that password and the URLs whose passwords it sets.
+  # consumers' URL; migrate sees only that password and the URLs whose passwords it sets; the event
+  # subscribers see only their own URL.
   execution_secrets = {
     hub = concat(values(aws_secretsmanager_secret.hub)[*].arn, [aws_secretsmanager_secret.tunnel_token.arn])
     migrate = [
@@ -13,11 +14,12 @@ locals {
       aws_secretsmanager_secret.hub["hub-database-url"].arn,
       aws_secretsmanager_secret.events_database_url.arn,
     ]
+    events = [aws_secretsmanager_secret.events_database_url.arn]
   }
 }
 
 resource "aws_iam_role" "execution" {
-  for_each = toset(["hub", "migrate"])
+  for_each = toset(["hub", "migrate", "events"])
   name     = "${local.name}-${each.key}-execution"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -32,7 +34,7 @@ resource "aws_iam_role" "execution" {
 
 # Pull the one image, write one log group, read the task's own secrets; nothing else.
 resource "aws_iam_role_policy" "execution" {
-  for_each = toset(["hub", "migrate"])
+  for_each = toset(["hub", "migrate", "events"])
   name     = "execution"
   role     = aws_iam_role.execution[each.key].name
   policy = jsonencode({

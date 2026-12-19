@@ -1,6 +1,6 @@
 # The event backbone (docs/schema.md, section 5): one EventBridge Custom Event Bus (the new
-# `eventsv2` bus), and for each subscriber a FIFO queue and a dead-letter queue. The hub's task may
-# publish to the bus and do nothing else; the subscribers' Lambdas are a later issue.
+# `eventsv2` bus), and for each subscriber a FIFO queue, a dead-letter queue and its alarm. The hub's
+# task may publish to the bus and do nothing else; the events task (ecs.tf) consumes the queues.
 
 locals {
   # Each subscriber, and the event types it wants.
@@ -122,4 +122,56 @@ resource "aws_iam_role_policy" "hub_task" {
       Resource = awscc_eventsv2_event_bus.main.event_bus_arn
     }]
   })
+}
+
+# The subscribers' identity at run time (the events task): take events off their own queues, and
+# nothing else. Not the dead-letter queues: what lands there waits for a person.
+resource "aws_iam_role" "events_task" {
+  name = "${local.name}-events-task"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "ecs-tasks.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "events_task" {
+  name = "consume-subscriber-queues"
+  role = aws_iam_role.events_task.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+      Resource = values(aws_sqs_queue.events)[*].arn
+    }]
+  })
+}
+
+# Where alarms go. Its subscribers are set by the owner (docs/deploy.md), so no address is in git.
+resource "aws_sns_topic" "alarms" {
+  name = "${local.name}-alarms"
+}
+
+# Anything in a dead-letter queue needs a person: an event the bus could not deliver, or one its
+# subscriber failed to write five times.
+resource "aws_cloudwatch_metric_alarm" "events_dead" {
+  for_each            = local.subscribers
+  alarm_name          = "${local.name}-${each.key}-dead"
+  alarm_description   = "Events wait in ${aws_sqs_queue.events_dead[each.key].name} (docs/deploy.md, Events)"
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.events_dead[each.key].name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  # SQS stops reporting a queue that has seen nothing for hours: an empty queue, not an alarm.
+  treat_missing_data = "notBreaching"
+  alarm_actions      = [aws_sns_topic.alarms.arn]
 }

@@ -1,5 +1,5 @@
 # The deploy workflow's role: GitHub OIDC, no long-lived keys. It pushes the image, runs the migrate
-# task and rolls the hub; it cannot change infrastructure.
+# task and rolls the events task and the hub; it cannot change infrastructure.
 # An account has one GitHub OIDC provider; when another stack already made it, reuse it by ARN so
 # this stack never owns, retags or destroys it.
 resource "aws_iam_openid_connect_provider" "github" {
@@ -73,13 +73,13 @@ resource "aws_iam_role_policy" "deploy" {
       {
         Effect   = "Allow"
         Action   = ["ecs:DescribeServices", "ecs:UpdateService"]
-        Resource = "arn:aws:ecs:${var.region}:${local.account_id}:service/${local.name}/hub"
+        Resource = [for s in ["hub", "events"] : "arn:aws:ecs:${var.region}:${local.account_id}:service/${local.name}/${s}"]
       },
       {
         Effect = "Allow"
         Action = "iam:PassRole"
-        # Registering the hub's task definition passes its task role too.
-        Resource  = concat(values(aws_iam_role.execution)[*].arn, [aws_iam_role.hub_task.arn])
+        # Registering the hub's and the events task's definitions passes their task roles too.
+        Resource  = concat(values(aws_iam_role.execution)[*].arn, [aws_iam_role.hub_task.arn, aws_iam_role.events_task.arn])
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
     ]

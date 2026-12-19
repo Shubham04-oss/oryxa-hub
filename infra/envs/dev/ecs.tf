@@ -8,7 +8,7 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "this" {
-  for_each          = toset(["hub", "migrate"])
+  for_each          = toset(["hub", "migrate", "events"])
   name              = "/${local.name}/${each.key}"
   retention_in_days = 30
 }
@@ -31,10 +31,10 @@ locals {
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
   }
   logs = {
-    for stream in ["hub", "cloudflared", "migrate"] : stream => {
+    for stream in ["hub", "cloudflared", "migrate", "events"] : stream => {
       logDriver = "awslogs"
       options = {
-        awslogs-group         = aws_cloudwatch_log_group.this[stream == "migrate" ? "migrate" : "hub"].name
+        awslogs-group         = aws_cloudwatch_log_group.this[stream == "cloudflared" ? "hub" : stream].name
         awslogs-region        = var.region
         awslogs-stream-prefix = stream
       }
@@ -117,6 +117,64 @@ resource "aws_ecs_task_definition" "migrate" {
     ]
     logConfiguration = local.logs["migrate"]
   }])
+}
+
+# The event subscribers (scripts/subscribers.ts, docs/schema.md section 5): one small task, from the
+# hub's image, that takes events off the usage and audit queues and writes them as hub_events. It
+# never holds the hub's secrets, and the hub never holds its database role.
+resource "aws_ecs_task_definition" "events" {
+  family                   = "${local.name}-events"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.execution["events"].arn
+  task_role_arn            = aws_iam_role.events_task.arn
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+  container_definitions = jsonencode([{
+    name      = "events"
+    essential = true
+    image     = local.hub_image
+    command   = ["node", "scripts/subscribers.ts"]
+    environment = [for k, v in {
+      AWS_REGION          = var.region
+      HUB_USAGE_QUEUE_URL = aws_sqs_queue.events["usage"].url
+      HUB_AUDIT_QUEUE_URL = aws_sqs_queue.events["audit"].url
+    } : { name = k, value = v }]
+    secrets          = [{ name = "EVENTS_DATABASE_URL", valueFrom = aws_secretsmanager_secret.events_database_url.arn }]
+    logConfiguration = local.logs["events"]
+  }])
+}
+
+resource "aws_ecs_service" "events" {
+  name                   = "events"
+  cluster                = aws_ecs_cluster.main.id
+  task_definition        = aws_ecs_task_definition.events.arn
+  desired_count          = 1
+  enable_execute_command = false
+  capacity_provider_strategy {
+    capacity_provider = var.use_fargate_spot ? "FARGATE_SPOT" : "FARGATE"
+    weight            = 1
+  }
+  # As the hub: a public IP instead of a NAT gateway, and the hub's group, which admits nothing and
+  # may reach the database. Two copies overlap during a deploy; FIFO keeps each person's order.
+  network_configuration {
+    subnets          = aws_subnet.public[*].id
+    security_groups  = [aws_security_group.hub.id]
+    assign_public_ip = true
+  }
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+  # The deploy workflow rolls new revisions; tofu owns everything else.
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+  depends_on = [aws_ecs_cluster_capacity_providers.main]
 }
 
 resource "aws_ecs_service" "hub" {

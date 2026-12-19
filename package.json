@@ -14,6 +14,7 @@
     "eval": "eve eval",
     "start": "eve start",
     "db:setup": "node scripts/db-bootstrap.ts && node scripts/db-migrate.ts",
+    "events:local": "node --env-file-if-exists=.env.local scripts/subscribers.ts local",
     "lint": "biome check .",
     "typecheck": "tsc",
     "test": "node --test \"test/*.test.ts\"",
@@ -22,6 +23,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.107",
     "@aws-sdk/client-eventbridgev2": "3.1193.0",
+    "@aws-sdk/client-sqs": "3.1193.0",
     "@workflow/world-postgres": "5.8.0",
     "@workos-inc/node": "12.6.0",
     "ai": "7.1.10",

@@ -19,6 +19,8 @@ export default defineHook({
             attributes: ctx.session.auth.current?.attributes,
             now: ctx.now,
           });
+        // ponytail: eve has saved the turn by now, so a crash before this publish loses its usage;
+        // only a sweep of eve's session streams closes that (docs/schema.md, section 5).
         if (built) await publish(built);
       } catch (error) {
         // A hook that throws fails the turn; a lost event must not. Ids only.

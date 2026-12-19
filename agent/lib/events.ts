@@ -22,8 +22,11 @@ const envelope = {
   turn: eveId.optional(),
 };
 
-/** Every event type, with the fixed list of fields its `data` may hold. Anything else is refused. */
-const HubEvent = z.discriminatedUnion("type", [
+/**
+ * Every event type, with the fixed list of fields its `data` may hold. Anything else is refused,
+ * by `publish` on the way out and by the subscribers (scripts/subscribers.ts) on the way in.
+ */
+export const HubEvent = z.discriminatedUnion("type", [
   z.strictObject({
     ...envelope,
     type: z.literal("turn.completed"),
