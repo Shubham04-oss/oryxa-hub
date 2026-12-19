@@ -1,0 +1,381 @@
+import { HttpError } from "eve/channels/auth";
+import {
+  crossSite,
+  fromWebApp,
+  readCookie,
+  type SessionData,
+  sessions,
+  type WorkosSettings,
+} from "#lib/auth.ts";
+import type { Person } from "#lib/auth-person.ts";
+import { answer, body } from "#lib/auth-routes.ts";
+import { transaction } from "#lib/db.ts";
+import { AGENT_FIELDS, eventId, PROFILE_FIELDS, publish } from "#lib/events.ts";
+
+/** What a route handler gets from eve that these use. */
+type Context = {
+  params: Readonly<Record<string, string>>;
+  waitUntil: (task: Promise<unknown>) => void;
+};
+export type HubHandler = (request: Request, context: Context) => Promise<Response>;
+
+const refuse = (status: number, code: string, message: string) =>
+  new HttpError(status, { code, message });
+const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+const CONTROL = /[\u0000-\u001f\u007f]/;
+// Longer text may hold line breaks and tabs; never NUL, which Postgres refuses, or other controls.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+const CONTROL_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+// An IANA name such as Asia/Kolkata or UTC; never an offset, which Postgres reads backwards.
+const ZONE = /^[A-Za-z][\w+-]*(\/[\w+-]+)*$/;
+// When a row last changed, to the microsecond: with the row's id, it names one change's event.
+const CHANGED_AT = "(extract(epoch from updated_at) * 1000000)::bigint::text as changed_at";
+
+type AgentRow = {
+  id: string;
+  kind: "main" | "specialist";
+  name: string;
+  job: string;
+  instructions: string;
+  permission: "ask" | "do_anything";
+  run_mode: "cloud" | "hybrid" | "local";
+  paused: boolean;
+};
+const AGENT_COLUMNS =
+  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused";
+
+type ProfileRow = { name: string; time_zone: string; work_start: string; work_end: string };
+// Unset is '', as the web app's form holds it.
+const PROFILE_COLUMNS = `pr.name, coalesce(p.time_zone, '') as time_zone,
+  coalesce(to_char(pr.work_start, 'HH24:MI'), '') as work_start,
+  coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end`;
+
+// ponytail: no laptop can be paired until the second build adds devices, so only cloud is offered.
+const laptopPaired = false;
+
+/** An agent row as the web app reads it (web/src/data/agents.ts). */
+const agentOut = (row: AgentRow) => ({
+  id: row.id,
+  kind: row.kind,
+  name: row.name,
+  job: row.job,
+  instructions: row.instructions,
+  permission: row.permission,
+  runMode: row.run_mode,
+  // ponytail: "working" means a turn is running, which eve knows and the hub does not read yet.
+  state: row.paused ? "paused" : "idle",
+});
+
+const agentId = (param: string | undefined): string => {
+  // Anything but one of our ids is no agent, rather than a database error.
+  if (!param || !UUID.test(param)) throw agentNotFound();
+  return param;
+};
+
+const strictKeys = (input: Record<string, unknown>, allowed: readonly string[]) =>
+  Object.keys(input).length > 0 && Object.keys(input).every((key) => allowed.includes(key));
+
+/** What a person asked to change on one agent, checked, as the columns it sets. */
+function agentChange(input: Record<string, unknown>): Partial<Omit<AgentRow, "id" | "kind">> {
+  const bad = (message = "The hub does not take that change.") =>
+    refuse(400, "invalid_change", message);
+  // A key the hub does not know is refused, so a typo is never a silent no-op.
+  if (!strictKeys(input, ["name", "job", "instructions", "permission", "runMode", "state"])) {
+    throw bad();
+  }
+  const change: Partial<Omit<AgentRow, "id" | "kind">> = {};
+  if ("name" in input) {
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!name || name.length > 100 || CONTROL.test(name))
+      throw bad("A name is 1 to 100 characters.");
+    change.name = name;
+  }
+  for (const [key, max] of [
+    ["job", 500],
+    ["instructions", 20_000],
+  ] as const) {
+    if (!(key in input)) continue;
+    const text = input[key];
+    if (typeof text !== "string" || text.length > max || CONTROL_IN_TEXT.test(text)) {
+      throw bad(`The ${key} is at most ${max} characters.`);
+    }
+    change[key] = text;
+  }
+  if ("permission" in input) {
+    const { permission } = input;
+    if (permission !== "ask" && permission !== "do_anything") throw bad();
+    change.permission = permission;
+  }
+  if ("runMode" in input) {
+    if (input.runMode === "hybrid" || input.runMode === "local") {
+      throw refuse(409, "laptop_not_paired", "Hybrid and local need a paired laptop.");
+    }
+    if (input.runMode !== "cloud") throw bad();
+    change.run_mode = "cloud";
+  }
+  if ("state" in input) {
+    // "working" is not something a person sets: a turn sets it.
+    if (input.state !== "paused" && input.state !== "idle") throw bad();
+    change.paused = input.state === "paused";
+  }
+  return change;
+}
+
+const isTimeZone = (zone: string) => {
+  if (zone.length > 64 || !ZONE.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** The whole profile, as the Settings page saves it, checked. */
+function profileIn(input: Record<string, unknown>): ProfileRow {
+  const bad = (message: string) => refuse(400, "invalid_profile", message);
+  if (!strictKeys(input, ["name", "timeZone", "workStart", "workEnd"])) {
+    throw bad("A profile is a name, a time zone and working hours.");
+  }
+  const text = (key: string) => {
+    const value = input[key];
+    if (typeof value !== "string") throw bad("A profile is a name, a time zone and working hours.");
+    return value.trim();
+  };
+  const profile = {
+    name: text("name"),
+    time_zone: text("timeZone"),
+    work_start: text("workStart"),
+    work_end: text("workEnd"),
+  };
+  if (profile.name.length > 100 || CONTROL.test(profile.name)) {
+    throw bad("What to call you is at most 100 characters.");
+  }
+  if (profile.time_zone && !isTimeZone(profile.time_zone)) {
+    throw bad("That is not a time zone, such as Asia/Kolkata.");
+  }
+  for (const time of [profile.work_start, profile.work_end]) {
+    if (time && !TIME.test(time)) throw bad("Working hours are times, such as 09:00.");
+  }
+  return profile;
+}
+
+/** A pg error from the unique index that keeps one live agent per name, per person. */
+const nameTaken = (error: unknown): never => {
+  if ((error as { constraint?: string } | null)?.constraint === "agent_name") {
+    throw refuse(409, "name_taken", "Another of your agents has that name.");
+  }
+  throw error;
+};
+
+const now = () => new Date().toISOString();
+
+/**
+ * The data behind the web app's pages (docs/design.md, section 8), under /eve/v1/hub/. Who is
+ * asking comes only from the session cookie; every query runs scoped to that person, and every
+ * change publishes its event once its transaction has committed.
+ */
+export function hubHandlers(settings: WorkosSettings | null) {
+  const hub = settings && sessions(settings);
+
+  /** Checks the request came from the web app and who sent it, and turns refusals into answers. */
+  const route =
+    (
+      handle: (request: Request, person: Person, context: Context) => Promise<Response>,
+    ): HubHandler =>
+    async (request, context) => {
+      // Under `eve dev` without WorkOS there is no person to serve, only the local stand-in caller.
+      if (!settings || !hub) {
+        return answer(404, {
+          ok: false,
+          code: "not_configured",
+          error: "Sign-in is not configured.",
+        });
+      }
+      try {
+        if (!fromWebApp(request, settings)) throw crossSite();
+        const sealed = readCookie(request, "session");
+        const session = await hub.cookies.open<SessionData>("session", sealed);
+        if (!session) throw refuse(401, "sign_in_required", "Sign in to continue.");
+        return await handle(request, await hub.personOf(session), context);
+      } catch (error) {
+        if (HttpError.is(error)) return error.response;
+        throw error;
+      }
+    };
+
+  return {
+    frame: route(async (_request, person) => {
+      // Row-level security shows only this person's profile and agents.
+      const [row] = await transaction(person, (query) =>
+        query<{ name: string | null; paused: boolean | null }>(
+          `select (select name from profile) as name,
+                  (select paused_at is not null from agent
+                   where kind = 'main' and removed_at is null) as paused`,
+        ),
+      );
+      return answer(200, {
+        displayName: row?.name || null,
+        // ponytail: no inbox yet. Open items are approvals and questions waiting in the person's
+        // eve sessions; this counts them once the Inbox route reads them.
+        inboxCount: 0,
+        agentState: row?.paused ? "paused" : "idle",
+      });
+    }),
+
+    agents: route(async (_request, person) => {
+      const rows = await transaction(person, (query) =>
+        query<AgentRow>(
+          `select ${AGENT_COLUMNS} from agent where removed_at is null
+           order by kind = 'main' desc, created_at, id`,
+        ),
+      );
+      return answer(200, { agents: rows.map(agentOut), laptopPaired });
+    }),
+
+    agent: route(async (_request, person, { params }) => {
+      const id = agentId(params.id);
+      const [row] = await transaction(person, (query) =>
+        query<AgentRow>(`select ${AGENT_COLUMNS} from agent where id = $1 and removed_at is null`, [
+          id,
+        ]),
+      );
+      if (!row) throw agentNotFound();
+      return answer(200, { agent: agentOut(row), laptopPaired });
+    }),
+
+    changeAgent: route(async (request, person, { params, waitUntil }) => {
+      const id = agentId(params.id);
+      const change = agentChange(await body(request));
+      const saved = await transaction(person, async (query) => {
+        const [current] = await query<AgentRow>(
+          `select ${AGENT_COLUMNS} from agent where id = $1 and removed_at is null for update`,
+          [id],
+        );
+        if (!current) throw agentNotFound();
+        const next = { ...current, ...change };
+        const fields = AGENT_FIELDS.filter((field) => {
+          const key = field === "paused_at" ? "paused" : field;
+          return next[key] !== current[key];
+        });
+        // Nothing changed: nothing written, nothing published.
+        if (fields.length === 0) return { row: current, fields, changedAt: "" };
+        const [row] = await query<AgentRow & { changed_at: string }>(
+          `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
+             paused_at = case when $7::boolean then coalesce(paused_at, now()) end,
+             updated_at = now()
+           where id = $1
+           returning ${AGENT_COLUMNS}, ${CHANGED_AT}`,
+          [id, next.name, next.job, next.instructions, next.permission, next.run_mode, next.paused],
+        );
+        return { row: row as AgentRow, fields, changedAt: row?.changed_at ?? "" };
+      }).catch(nameTaken);
+      if (saved.fields.length > 0) {
+        waitUntil(
+          publish({
+            id: eventId("agent.changed", id, saved.changedAt),
+            version: 1,
+            time: now(),
+            org: person.orgId,
+            person: person.personId,
+            agent: id,
+            type: "agent.changed",
+            data: { kind: saved.row.kind, fields: saved.fields },
+          }),
+        );
+      }
+      return answer(200, { ok: true, agent: agentOut(saved.row) });
+    }),
+
+    removeAgent: route(async (_request, person, { params, waitUntil }) => {
+      const id = agentId(params.id);
+      const kind = await transaction(person, async (query) => {
+        const [row] = await query<Pick<AgentRow, "kind">>(
+          "select kind from agent where id = $1 and removed_at is null for update",
+          [id],
+        );
+        if (!row) throw agentNotFound();
+        if (row.kind === "main")
+          throw refuse(409, "main_agent", "The main agent cannot be removed.");
+        // Marked removed, never deleted (docs/schema.md, section 3).
+        await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
+        return row.kind;
+      });
+      waitUntil(
+        publish({
+          id: eventId("agent.removed", id),
+          version: 1,
+          time: now(),
+          org: person.orgId,
+          person: person.personId,
+          agent: id,
+          type: "agent.removed",
+          data: { kind },
+        }),
+      );
+      return answer(200, { ok: true });
+    }),
+
+    profile: route(async (_request, person) => {
+      const [row] = await transaction(person, (query) =>
+        query<ProfileRow>(
+          `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id`,
+        ),
+      );
+      return answer(200, {
+        profile: {
+          name: row?.name ?? "",
+          timeZone: row?.time_zone ?? "",
+          workStart: row?.work_start ?? "",
+          workEnd: row?.work_end ?? "",
+        },
+      });
+    }),
+
+    saveProfile: route(async (request, person, { waitUntil }) => {
+      const next = profileIn(await body(request));
+      const saved = await transaction(person, async (query) => {
+        const [current] = await query<ProfileRow>(
+          `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id
+           for update of pr`,
+        );
+        if (!current) throw new Error("the person has no profile row");
+        const fields = PROFILE_FIELDS.filter((field) => next[field] !== current[field]);
+        if (fields.length === 0) return { fields, changedAt: "" };
+        const [row] = await query<{ changed_at: string }>(
+          `update profile set name = $2, work_start = nullif($3, '')::time,
+             work_end = nullif($4, '')::time, updated_at = now()
+           where person_id = $1
+           returning ${CHANGED_AT}`,
+          [person.personId, next.name, next.work_start, next.work_end],
+        );
+        // person's policy shows the whole organization, so the id picks this person's row.
+        if (fields.includes("time_zone")) {
+          await query("update person set time_zone = nullif($2, '') where id = $1", [
+            person.personId,
+            next.time_zone,
+          ]);
+        }
+        return { fields, changedAt: row?.changed_at ?? "" };
+      });
+      if (saved.fields.length > 0) {
+        waitUntil(
+          publish({
+            id: eventId("profile.changed", person.personId, saved.changedAt),
+            version: 1,
+            time: now(),
+            org: person.orgId,
+            person: person.personId,
+            type: "profile.changed",
+            data: { fields: saved.fields },
+          }),
+        );
+      }
+      return answer(200, { ok: true });
+    }),
+  };
+}

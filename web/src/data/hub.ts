@@ -1,0 +1,37 @@
+// The hub's data routes (/eve/v1/hub/), the one place every page's module calls them through.
+// Who is asking comes from the session cookie alone; nothing here names a person.
+import { NotAvailable } from "../ui.tsx";
+import { authApi, hubFetch, isCode } from "./auth.ts";
+
+let renewing: Promise<boolean> | undefined;
+// One renewal at a time: the frame and the page load together, and WorkOS may rotate the refresh
+// token, so a second renewal with the old one could end the session.
+const renew = () => {
+  renewing ??= authApi.refresh().finally(() => {
+    renewing = undefined;
+  });
+  return renewing;
+};
+
+/**
+ * One call to a data route. A session WorkOS says needs renewing is renewed once and the call
+ * tried again; any other refusal throws its HubError. Under `eve dev` without WorkOS the hub has
+ * no person to serve, so the page says "Not available".
+ */
+export async function hub<T>(
+  method: "GET" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const send = () => hubFetch<T>(method, `/eve/v1/hub/${path}`, body);
+  try {
+    try {
+      return await send();
+    } catch (error) {
+      if (!isCode(error, "invalid_token") || !(await renew())) throw error;
+      return await send();
+    }
+  } catch (error) {
+    throw isCode(error, "not_configured") ? new NotAvailable() : error;
+  }
+}

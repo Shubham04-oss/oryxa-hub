@@ -29,8 +29,13 @@ export class HubError extends Error {
   }
 }
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/eve/v1/auth/${path}`, {
+/** One JSON request to the hub, on this origin; an error status throws its HubError. */
+export async function hubFetch<T>(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  url: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(url, {
     method,
     // Same origin, so the session cookie goes along on its own.
     credentials: "same-origin",
@@ -44,8 +49,12 @@ async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Pr
   return data as T;
 }
 
+const call = <T>(method: "GET" | "POST", path: string, body?: unknown) =>
+  hubFetch<T>(method, `/eve/v1/auth/${path}`, body);
+
 const signedOut = (error: unknown) => error instanceof HubError && error.status === 401;
-const isCode = (error: unknown, code: string) => error instanceof HubError && error.code === code;
+export const isCode = (error: unknown, code: string) =>
+  error instanceof HubError && error.code === code;
 
 export const authApi = {
   startCode: (email: string) => call<{ ok: true }>("POST", "code/start", { email }),

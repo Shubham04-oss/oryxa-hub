@@ -12,6 +12,10 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/auth-person.ts: insert into identity", "part of person.created: how they arrive"],
   ["agent/lib/auth-person.ts: insert into profile", "part of person.created: their empty page"],
   ["agent/lib/auth-person.ts: insert into agent", "agent.created"],
+  ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
+  ["agent/lib/hub-routes.ts: update agent", "agent.removed"],
+  ["agent/lib/hub-routes.ts: update profile", "profile.changed"],
+  ["agent/lib/hub-routes.ts: update person", "part of profile.changed: the time zone"],
 ];
 
 // A statement that changes rows, and its table. `update` must have its `set`, so a hash's

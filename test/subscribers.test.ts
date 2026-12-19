@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import pg from "pg";
-import { createdEvents, eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import { createdEvents, eventId, HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { drainLog, handle, Refused, type Subscriber } from "../scripts/subscribers.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -43,6 +50,25 @@ const failed = (session: string, turn: string): HubEvent => ({
   session,
   turn,
   data: { code: "MODEL_CALL_FAILED" },
+});
+
+const changed: HubEvent = {
+  id: eventId("agent.changed", AGENT, "1"),
+  type: "agent.changed",
+  version: 1,
+  time: TIME,
+  org: ORG,
+  person: PERSON,
+  agent: AGENT,
+  data: { kind: "main", fields: ["name", "paused_at"] },
+};
+
+test("the audit subscriber's rule in infra lists every event type the hub publishes", () => {
+  const tf = readFileSync(new URL("../infra/envs/dev/events.tf", import.meta.url), "utf8");
+  const audit = /audit = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
+  const listed = [...audit.matchAll(/"([a-z.]+)"/g)].map((match) => match[1]).sort();
+  const types = HubEvent.options.map((option) => option.shape.type.value).sort();
+  assert.deepEqual(listed, types);
 });
 
 describe("the event subscribers", needsDatabase, () => {
@@ -131,6 +157,7 @@ describe("the event subscribers", needsDatabase, () => {
         now: new Date(TIME),
       }),
       failed("ses_abc", "turn_4"),
+      changed,
     ];
     for (const event of all) {
       assert.equal(await handle("usage", events, event), "ignored", event.type);
@@ -144,6 +171,13 @@ describe("the event subscribers", needsDatabase, () => {
           where event_id in (${ids.map((id) => `'${id}'`).join(", ")}) order by type`,
       ),
       [
+        {
+          type: "agent.changed",
+          person_id: PERSON,
+          agent_id: AGENT,
+          session_id: null,
+          data: { kind: "main", fields: ["name", "paused_at"] },
+        },
         {
           type: "agent.created",
           person_id: PERSON,

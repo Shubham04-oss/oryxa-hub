@@ -84,7 +84,8 @@ under `/eve/v1/auth/`, JSON in and out:
 | `POST sign-out` | | `200 { ok: true }`; both cookies cleared and the WorkOS session revoked |
 
 Every error body is `{ ok: false, code, error }`. Every `POST`, here and on the agent's routes,
-must carry the web app's `Origin`, or it is `403 cross_site_request`.
+and every change on the data routes (`/eve/v1/hub/`, [design.md](design.md), section 8), must carry
+the web app's `Origin`, or it is `403 cross_site_request`.
 
 Hop by hop:
 

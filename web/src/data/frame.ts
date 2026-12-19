@@ -1,25 +1,18 @@
 // What the app frame shows around every page.
-import { open } from "./inbox.ts";
-import { chosenName } from "./settings.ts";
-import { pause } from "./stand-in.ts";
+import { hub } from "./hub.ts";
 
 export type Frame = {
   /** The name the person chose; null until they choose one, and the frame shows their email. */
   displayName: string | null;
+  /** Always 0 until the hub serves the inbox. */
   inboxCount: number;
-  agentState: "working" | "idle";
+  /** The main agent's; "working" once the hub reads whether a turn is running. */
+  agentState: "working" | "idle" | "paused";
 };
 
-export const frameIsStandIn = true;
+export const frameIsStandIn = false;
 
-export async function loadFrame(): Promise<Frame> {
-  await pause();
-  return {
-    displayName: chosenName(),
-    inboxCount: open().length,
-    agentState: "idle",
-  };
-}
+export const loadFrame = () => hub<Frame>("GET", "frame");
 
 /** Real: the agent's own health route, through the same origin as every other agent call. */
 export async function hubReachable(): Promise<boolean> {
