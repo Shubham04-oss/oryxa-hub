@@ -6,7 +6,17 @@ locals {
   # Each subscriber, and the event types it wants.
   subscribers = {
     usage = ["turn.completed"]
-    audit = ["turn.completed", "turn.failed", "org.created", "person.created", "agent.created"]
+    # Every type in agent/lib/events.ts; test/subscribers.test.ts fails on one left out.
+    audit = [
+      "turn.completed",
+      "turn.failed",
+      "org.created",
+      "person.created",
+      "agent.created",
+      "agent.changed",
+      "agent.removed",
+      "profile.changed",
+    ]
   }
 }
 
