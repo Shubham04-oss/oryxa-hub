@@ -1,8 +1,11 @@
 # Deploy: AWS dev (ap-south-1)
 
-The owner's runbook for the dev environment. Every step here is run by the owner, by hand, with
-their own credentials. `infra/` is only ever checked offline in CI, and the deploy workflow does
-nothing until step 7 turns it on.
+The owner's runbook for the dev environment. Every step here is run by the owner, by hand, from
+their own machine, with their own credentials. `infra/` is only ever checked offline in CI, and the
+deploy workflow does nothing until step 7 turns it on.
+
+People reach the hub through the web app, at `https://hub.<domain>`. Slack is postponed (see
+Slack, at the end).
 
 What it builds (`infra/envs/dev`, OpenTofu):
 
@@ -10,45 +13,75 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | --- | --- |
 | Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). The database sits in private subnets with no route out |
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
-| Secrets | Nine empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
+| Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
-| Edge | A Cloudflare Tunnel. `hub.<domain>` reaches only `/eve/v1/slack` and `/eve/v1/health`; everything else is a 404 at Cloudflare |
+| Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
+| Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule counts sign-in requests per address |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
-| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `hub`; it cannot change infrastructure |
+| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
+
+The routes the tunnel lets in, and nothing else:
+
+| Path | What |
+| --- | --- |
+| `/eve/v1/health` | Is the hub up (public) |
+| `/eve/v1/session` and `/eve/v1/session/...` | eve's conversation routes: start, send, stream, cancel (session cookie) |
+| `/eve/v1/auth/...` | Sign-in and sign-up (docs/auth.md, section 3.2) |
+| `/eve/v1/hub/...` | The pages' data (docs/design.md, section 8; session cookie) |
+
+Each segment after those may hold only letters, digits, `_` and `-`, so no `..`, plain or encoded,
+reaches another route. Never forwarded: eve's agent info, its callbacks, Slack's webhook, and eve's
+workflow route (`/.well-known/workflow/v1/flow`), which accepts unauthenticated calls.
+
+The web app and the hub share one address on purpose: the session cookie is host-only and
+`SameSite=Strict`, and the hub refuses a change from any origin but `https://hub.<domain>`
+(`HUB_WEB_ORIGIN`, set by tofu).
 
 ## Cost
 
-About **$37 a month** while it runs, before model usage and the event bus (not estimated yet).
-An estimate from list prices for Mumbai, not checked against a bill:
+About **$36 a month** while it runs, before model usage. An estimate from list prices for Mumbai,
+not checked against a bill:
 
 | Item | Per month |
 | --- | --- |
 | RDS `db.t4g.micro` and 20 GB of storage | about $16 |
-| Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
-| The task's public IPv4 address | about $3.70 |
+| The `hub` task: Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
+| The `hub` task's public IPv4 address | about $3.70 |
 | The `events` task: Fargate Spot, 0.25 vCPU and 0.5 GB, always on, and its public IPv4 address | about $6.50 |
 | Two alarms and their topic | about $0.20 |
-| Eleven secrets and one KMS key | about $5.40 |
+| Nine secrets (seven of ours, the tunnel token, RDS's master password) and one KMS key | about $4.60 |
 | Logs and image storage | about $1 |
-| The event bus and four queues | not estimated yet: billed per event published, delivered and retained |
+| The event bus and four queues | under $0.25 (below) |
+| Cloudflare: the tunnel, the web app's Worker and one rate rule | $0 on the Free plan (below) |
 
-Cloudflare Tunnel is free. Model calls are billed by the provider behind the AI Gateway.
-To stop the spend, see Tear down.
+- **The event bus** charges for data, not events: $0.18 a GB in, $0.05 a GB out to each of the two
+  subscribers, and $0.08 a GB for retention past the first day. An event is about 1 KB, so 1,000
+  turns a day is about 0.03 GB a month: under a cent.
+- **The queues:** the `events` task long-polls both queues (one request per queue every 20
+  seconds, about 260,000 a month). That is inside SQS's million free requests a month; past it,
+  FIFO requests are about $0.50 a million, so about $0.13.
+- **Cloudflare:** the tunnel is free. Static files from a Worker are free and unlimited; the
+  Worker's own code runs only when a page is opened at a path that is not a file (`/agents`, say),
+  which counts toward the Free plan's 100,000 a day. The Free plan includes one rate-limiting rule.
+  If the zone already uses it, the apply fails (step 4).
+
+Model calls are billed by the provider behind the AI Gateway. To stop the spend, see Tear down.
 
 ## 0. You need
 
-- AWS CLI with an admin profile on the dev account, OpenTofu 1.10 or later, `jq`, `openssl`, `gh`.
-- A Cloudflare zone for the domain, and an API token with Zone DNS edit and Account Cloudflare
-  Tunnel edit.
+- AWS CLI with an admin profile on the dev account, OpenTofu 1.10 or later (CI uses 1.13.11),
+  Node 26 and pnpm 12 (to build the web app), `jq`, `openssl`, `gh`.
+- A Cloudflare zone for the domain, and an API token with these permissions: Account, Cloudflare
+  Tunnel, Edit; Account, Workers Scripts, Edit; Zone, DNS, Edit; Zone, Workers Routes, Edit; Zone,
+  Zone WAF, Edit (for the rate rule). Limit it to that account and zone.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
-- Admin rights in the Slack workspace the app will live in.
 - The WorkOS application the web app signs in with, with Magic Auth turned on (dashboard,
   Authentication). Its client id (`client_...`) goes in `dev.tfvars` and is not a secret; its API
-  key is (step 5). Also in `dev.tfvars`: `web_origin`, where the web app is served.
+  key is (step 5).
 
 ```sh
 export AWS_PROFILE=<your profile> AWS_REGION=ap-south-1
-export CLOUDFLARE_API_TOKEN=...   # from your password manager; never commit it
+read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN   # from your password manager
 ```
 
 ## 1. State bucket (once)
@@ -66,24 +99,25 @@ aws s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-conf
 
 Locking uses S3's own lock file; no DynamoDB table.
 
-## 2. Slack app
+## 2. Values
 
-1. At api.slack.com/apps choose **Create New App**, **From a manifest**, pick the workspace, and
-   paste `slack/manifest.json` with `HUB_HOST` replaced by `hub.<your domain>`.
-2. **Install to Workspace.** Keep three values for step 5 and step 3: the **Bot User OAuth Token**
-   (`xoxb-...`), the **Signing Secret** (Basic Information), and the workspace's **team id**
-   (`T...`; it is in the workspace URL `app.slack.com/client/T...`).
-
-Slack cannot verify the request URL yet, because nothing answers there until step 8.
-
-## 3. Values
+From the repository root, on `main`:
 
 ```sh
 cd infra/envs/dev
 cp dev.tfvars.example dev.tfvars   # ignored by git; nothing in it is secret
 ```
 
-Fill it in. Check which PostgreSQL 18 version Mumbai offers and use the newest:
+Fill it in:
+
+- `domain`, `cloudflare_zone_id`, `cloudflare_account_id`: the zone. The web app and the hub are
+  served at `hub.<domain>`; nothing else in the zone changes.
+- `ai_gateway_url`, `model_default`, `model_context_tokens`: the gateway and the model.
+- `workos_client_id`: the WorkOS client id.
+- `signup_allow`: who may create a team (ORY-378). Comma-separated addresses and domains, such as
+  `you@oryxa.in, oryxa.in`. Empty means nobody may sign up; put your own address in, or you cannot
+  make the first team.
+- `db_engine_version`: check which PostgreSQL 18 version Mumbai offers and use the newest:
 
 ```sh
 aws rds describe-db-engine-versions --engine postgres \
@@ -101,6 +135,14 @@ first deploy fails at the AWS sign-in step):
 gh api repos/Shubham04-oss/oryxa-hub/actions/oidc/customization/sub --jq .sub_claim_prefix
 ```
 
+## 3. Build the web app
+
+tofu uploads `web/dist`, so build it first, from the repository root:
+
+```sh
+(cd ../../.. && pnpm install --frozen-lockfile && pnpm --filter @oryxa-hub/web build)
+```
+
 ## 4. Apply
 
 ```sh
@@ -110,7 +152,11 @@ tofu apply dev.tfplan
 ```
 
 The service starts on the image tag `bootstrap`, which does not exist, so ECS fails that first
-deployment and stops. The first deploy (step 8) brings it up.
+deployment and stops. The first deploy (step 8) brings it up. Until then the web app loads and
+says it cannot reach the hub.
+
+If the apply fails on `cloudflare_ruleset.rate_limit` because the zone already has a rate-limiting
+ruleset, the zone's one Free-plan rule is taken: stop there and decide which rule keeps it.
 
 ## 5. Secrets
 
@@ -126,7 +172,7 @@ HOST=$(tofu output -raw database_endpoint)
 TLS="sslmode=verify-full&sslrootcert=/app/certs/rds-ap-south-1-bundle.pem"
 put database-url "postgres://hub_eve:$(openssl rand -hex 24)@$HOST:5432/eve_world?$TLS"
 put hub-database-url "postgres://hub_app:$(openssl rand -hex 24)@$HOST:5432/hub?$TLS"
-# Not under hub/: the hub's task cannot read it. Event consumers will (docs/schema.md, section 4).
+# Not under hub/: the hub's task cannot read it. Only migrate and the events task do.
 aws secretsmanager put-secret-value --secret-id oryxa-hub-dev/events/database-url \
   --secret-string "postgres://hub_events:$(openssl rand -hex 24)@$HOST:5432/hub?$TLS" >/dev/null
 
@@ -134,15 +180,30 @@ aws secretsmanager put-secret-value --secret-id oryxa-hub-dev/events/database-ur
 # it the stored conversations cannot be read.
 put world-encryption-keys "[{\"id\":\"k1\",\"from\":\"2026-01-01T00:00:00Z\",\"key\":\"$(openssl rand -base64 32)\"}]"
 
-read -rs AI_GATEWAY_KEY && put ai-gateway-key "$AI_GATEWAY_KEY"                    # AI Gateway Run token
-read -rs SLACK_BOT_TOKEN && put slack-bot-token "$SLACK_BOT_TOKEN"                  # xoxb-...
-read -rs SLACK_SIGNING_SECRET && put slack-signing-secret "$SLACK_SIGNING_SECRET"
-read -rs WORKOS_API_KEY && put workos-api-key "$WORKOS_API_KEY"                    # sk_live_... or sk_test_...
-unset AI_GATEWAY_KEY SLACK_BOT_TOKEN SLACK_SIGNING_SECRET WORKOS_API_KEY
+read -rs AI_GATEWAY_KEY && put ai-gateway-key "$AI_GATEWAY_KEY"        # AI Gateway Run token
+read -rs WORKOS_API_KEY && put workos-api-key "$WORKOS_API_KEY"        # sk_live_... or sk_test_...
+unset AI_GATEWAY_KEY WORKOS_API_KEY
 
 # Seals the web app's session cookies. A new value signs everyone out.
 put session-secret "$(openssl rand -base64 48)"
 ```
+
+Where each setting lives, by name (values never leave Secrets Manager or `dev.tfvars`):
+
+| The hub reads | From |
+| --- | --- |
+| `WORKFLOW_POSTGRES_URL` | Secret `oryxa-hub-dev/hub/database-url` |
+| `HUB_DATABASE_URL` | Secret `oryxa-hub-dev/hub/hub-database-url` |
+| `WORKFLOW_POSTGRES_ENCRYPTION_KEYS` | Secret `oryxa-hub-dev/hub/world-encryption-keys` |
+| `HUB_AI_GATEWAY_KEY` | Secret `oryxa-hub-dev/hub/ai-gateway-key` |
+| `WORKOS_API_KEY` | Secret `oryxa-hub-dev/hub/workos-api-key` |
+| `HUB_SESSION_SECRET` | Secret `oryxa-hub-dev/hub/session-secret` |
+| `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
+| `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
+| `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
+
+The `events` task reads only `EVENTS_DATABASE_URL`, from secret `oryxa-hub-dev/events/database-url`.
+The `migrate` task reads the RDS master password from RDS's own secret, and the three database URLs.
 
 To rotate a database password: `put` a new URL, then deploy again. The migrate task resets the
 role's password to what the URL holds before the hub restarts.
@@ -176,8 +237,9 @@ reviewers to the environment if you want a manual gate.
 gh variable set HUB_DEPLOY_ENABLED --repo "$REPO" --body true   # a repository variable
 ```
 
-From then on every push to `main` deploys once `ci` passes on it. A red `main` deploys nothing.
-Set it to `false`, or delete it, to stop.
+From then on every push to `main` deploys the hub once `ci` passes on it. A red `main` deploys
+nothing. Set it to `false`, or delete it, to stop; to deploy only when you choose, set it back to
+`false` after each run of step 8.
 
 ## 8. First deploy
 
@@ -190,40 +252,76 @@ gh run watch --repo "$REPO"
 
 It builds the image and pushes it (tagged with the commit), runs the `migrate` task (creates the
 roles `hub_eve`, `hub_app` and `hub_events` and the database `eve_world`, then applies the hub's
-migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and then `hub`. The new hub task checks
-its settings, runs eve's own database migrations, and starts eve; `cloudflared` joins the tunnel
-only once eve is healthy. The job fails if `migrate` exits non-zero, or if the rollout fails or
-takes more than 20 minutes.
+migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and
+then `hub`. The new hub task checks its settings, runs eve's own database migrations, and starts
+eve; `cloudflared` joins the tunnel only once eve is healthy. The job fails if `migrate` exits
+non-zero, or if a rollout fails or takes more than 20 minutes.
 
-Check the edge:
+Check the edge (every line should print what its comment says):
 
 ```sh
 HUB=$(tofu output -raw hub_url)
-curl -s -o /dev/null -w '%{http_code}\n' "$HUB/eve/v1/health"                    # 200
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "$HUB/eve/v1/session"           # 404
-curl -s -o /dev/null -w '%{http_code}\n' "$HUB/.well-known/workflow/v1/flow"     # 404
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "$HUB/eve/v1/slack"             # 401: no signature
+code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
+code "$HUB/eve/v1/health"                   # 200: the hub
+code "$HUB/"                                # 200: the web app
+code "$HUB/agents"                          # 200: the web app's page, from its index.html
+code "$HUB/eve/v1/auth/me"                  # 401: not signed in
+code -X POST "$HUB/eve/v1/session"          # 401: no session
+code "$HUB/eve/v1/info"                     # 404: never forwarded
+code -X POST "$HUB/eve/v1/slack"            # 404: never forwarded
+curl -s -X POST "$HUB/.well-known/workflow/v1/flow" | head -c 15; echo   # <!doctype html>: the web app, never eve
+code --path-as-is "$HUB/eve/v1/hub/../../../.well-known/workflow/v1/flow"   # 404, or 200 with the web app's page
+for i in $(seq 20); do code "$HUB/eve/v1/auth/me"; done | sort | uniq -c   # about ten 401, then 429s
 ```
 
-Then in the Slack app's settings open **Event Subscriptions** and press **Retry** next to the
-request URL (and save **Interactivity** again if it asks), so Slack verifies it.
+The last line is the rate rule: Cloudflare counts roughly, so the first 429 may come a request or
+two late. It blocks that address for 10 seconds; wait before step 9.
 
-## 9. The spike's check (ORY-361)
+## 9. The check
 
-1. Send the app a direct message in Slack. It replies.
-2. Restart the service: `aws ecs update-service --cluster oryxa-hub-dev --service hub --force-new-deployment`.
-   Wait until `aws ecs wait services-stable --cluster oryxa-hub-dev --services hub` returns.
-3. Reply in the same thread. It answers with the earlier messages still in mind.
+1. **Sign up.** Open `https://hub.<domain>/sign-up` in a browser. Enter an address `signup_allow`
+   allows, then the code WorkOS emails you, then a team name. You land in the web app, signed in.
+2. **Chat.** Start a conversation and tell the agent something to remember for the next message,
+   such as a word. It replies.
+3. **Restart the service.** The hub is away for about a minute:
+
+   ```sh
+   aws ecs update-service --cluster oryxa-hub-dev --service hub --force-new-deployment >/dev/null
+   aws ecs wait services-stable --cluster oryxa-hub-dev --services hub
+   ```
+
+4. **The conversation continues.** Reload the page: you are still signed in. In the same
+   conversation, ask for the word. It answers from the earlier messages.
+
+Then check the events reached the database: the events log shows no `event not handled`.
+
+```sh
+aws logs tail /oryxa-hub-dev/events --since 30m
+```
 
 If something fails, the logs say why:
 
 ```sh
 aws logs tail /oryxa-hub-dev/hub --since 30m       # eve and cloudflared
 aws logs tail /oryxa-hub-dev/migrate --since 30m
-aws logs tail /oryxa-hub-dev/events --since 30m    # the event subscribers
 ```
 
-A hub that stops at once with `... is not set` is missing a value from step 5.
+A hub that stops at once with `Missing settings: ...` is missing a value from step 5, or has some
+of Slack's settings and not all.
+
+## Updating the web app
+
+The deploy workflow ships the hub, not the web app. After a change to `web/` is on `main`:
+
+```sh
+git pull
+(cd ../../.. && pnpm install --frozen-lockfile && pnpm --filter @oryxa-hub/web build)
+tofu plan -var-file=dev.tfvars -out=dev.tfplan   # only the web app's Worker should change
+tofu apply dev.tfplan
+```
+
+When a change needs both, deploy the hub first: the web app then never calls a route the hub
+does not serve yet.
 
 ## Events
 
@@ -263,16 +361,24 @@ tofu creates the tunnel, so the tunnel's secret and token are in the state file.
 is private, versioned and encrypted; treat read access to it as access to the tunnel. Nothing
 else that is secret is in state: `infra/check.sh` fails if a secret value is added to tofu.
 
+## Slack
+
+Postponed. The channel's code stays (`agent/channels/slack.ts`) and is off: with no Slack settings
+it refuses every request, and the edge does not forward `/eve/v1/slack`. The hub refuses to start
+with some of Slack's settings and not all. Turning it on is its own change: the two secrets back in
+`secrets.tf`, `SLACK_TEAM_ID` in `ecs.tf`, the path in the tunnel rule and its test in `edge.tf`,
+and the Slack app from `slack/manifest.json`.
+
 ## Tear down
 
 Not exercised yet. Before `tofu destroy -var-file=dev.tfvars`: apply `db_deletion_protection =
 false` (the database refuses deletion otherwise; the destroy keeps a final snapshot), and delete
 the images, because ECR refuses to delete a repository that holds any. Secrets Manager keeps a
 deleted secret's name for 30 days, so applying again inside that window needs the secrets restored
-or force-deleted first.
+or force-deleted first. The destroy also removes the web app's Worker, its routes and the rate rule.
 
-To pause the spend without destroying: set the service's desired count to 0
-(`aws ecs update-service --cluster oryxa-hub-dev --service hub --desired-count 0`; the next
-`tofu apply` sets it back to 1) and stop the database
+To pause the spend without destroying: set the services' desired count to 0
+(`aws ecs update-service --cluster oryxa-hub-dev --service hub --desired-count 0`, and the same for
+`--service events`; the next `tofu apply` sets them back to 1) and stop the database
 (`aws rds stop-db-instance --db-instance-identifier oryxa-hub-dev`; AWS starts it again after
 seven days).
