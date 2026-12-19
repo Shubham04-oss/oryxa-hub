@@ -12,7 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endSession, safeReturnTo } from "./auth.tsx";
 import type { Agent } from "./data/agents.ts";
 import { type AuthApi, authApi, HubError, whoIsSignedIn } from "./data/auth.ts";
-import { forgetChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
+import {
+  forgetChats,
+  listChats,
+  loadChat,
+  onChatsChange,
+  saveChat,
+  touchChat,
+} from "./data/chats.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
 import { FrameView, Removed } from "./frame.tsx";
@@ -642,6 +649,17 @@ describe("conversations kept in this browser", () => {
     expect(localStorage.length).toBe(1);
     expect(listChats("alice:x").map((c) => c.id)).toEqual(["c2"]);
   });
+
+  it("tells the frame when the list changes, until it stops listening", () => {
+    let changes = 0;
+    const stop = onChatsChange(() => changes++);
+    touchChat("alice", "c1", "Plans");
+    forgetChats("alice");
+    expect(changes).toBe(2);
+    stop();
+    touchChat("alice", "c2", "More");
+    expect(changes).toBe(2);
+  });
 });
 
 describe("agent replies", () => {
@@ -770,6 +788,29 @@ describe("app frame", () => {
 
   it("renders while loading", async () => {
     expect(await frame(loading)).toContain("page");
+  });
+
+  it("lists this browser's conversations as stand-in, or says there are none", async () => {
+    expect(await frame(ready(data))).toContain("No conversations yet.");
+    const chats = [
+      { id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() },
+      { id: "c1", title: "Board update", lastActive: new Date(0).toISOString() },
+    ];
+    const html = await render(
+      <FrameView
+        person={person}
+        frame={ready(data)}
+        reachable
+        chats={chats}
+        onRetry={noop}
+        onSignOut={noop}
+      >
+        <p>page</p>
+      </FrameView>,
+    );
+    expect(html.indexOf("Acme renewal")).toBeLessThan(html.indexOf("Board update"));
+    expect(html).toContain("Stand-in data");
+    expect(html).not.toContain("No conversations yet.");
   });
 });
 
@@ -1070,6 +1111,15 @@ describe("today", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain("See all");
   });
+
+  it("shows the newest waiting item in front and how many wait", async () => {
+    const older = { ...item, id: "i0", what: "Rename the folder." };
+    const html = await today(ready({ ...data, waiting: [item, older] }));
+    expect(html).toContain("Delete the old draft.");
+    expect(html).not.toContain("Rename the folder.");
+    expect(html).toContain("1 of 2");
+    expect(html).toContain("Next");
+  });
 });
 
 describe("inbox", () => {
@@ -1255,7 +1305,7 @@ describe("settings", () => {
       html.indexOf(t),
     );
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain("Slack: later");
+    expect(html).toMatch(/Slack<\/span><span class="caption">later</);
     expect(html).toContain("Acme");
   });
 

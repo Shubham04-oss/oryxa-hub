@@ -191,7 +191,7 @@ export function CodeFlowView(props: {
     <p id={errorId} role="alert" className="error">
       {errorLines[flow.error]}{" "}
       {flow.error === "unreachable" && (
-        <button type="button" onClick={props.onRetry}>
+        <button type="button" className="button small" onClick={props.onRetry}>
           Try again
         </button>
       )}
@@ -202,138 +202,179 @@ export function CodeFlowView(props: {
     event.preventDefault();
     if (!busy) props.onAction(action);
   };
+  const title = mode === "sign-in" ? "Sign in" : "Sign up";
 
   if (flow.step === "removed")
     return (
-      <main className="frame-main">
-        <p role="alert">Not available.</p>
+      <main className="auth">
+        <p className="notice" role="alert">
+          Not available.
+        </p>
       </main>
     );
 
   return (
-    <main className="frame-main">
-      <h1>Oryxa</h1>
-      <p>Your own AI agent, linked to your team's.</p>
+    <main className="auth">
+      <div className="drag-strip" aria-hidden="true" />
+      <div className="auth-window">
+        <div className="auth-art" aria-hidden="true">
+          <span className="orbit">
+            <img src="/agent-specialist.svg" alt="" width="40" height="40" />
+          </span>
+          <img className="mascot bob" src="/agent-main.svg" alt="" width="150" height="150" />
+        </div>
+        <div className="auth-side">
+          <header className="auth-brand">
+            <img src="/comet.svg" alt="Oryxa" width="52" height="52" />
+            <span className="wordmark" aria-hidden="true">
+              oryxa
+            </span>
+            <p className="caption">Your own AI agent, linked to your team's.</p>
+          </header>
 
-      {flow.step === "email" && (
-        <form onSubmit={submit({ type: "send", email: typed.email })}>
-          <h2>{mode === "sign-in" ? "Sign in" : "Sign up"}</h2>
-          <label htmlFor={fieldId}>Work email</label>{" "}
-          <input
-            id={fieldId}
-            type="email"
-            autoComplete="email"
-            required
-            value={typed.email}
-            aria-describedby={described}
-            onChange={(e) => props.onType("email", e.target.value)}
-          />{" "}
-          <button type="submit" disabled={busy} aria-busy={busy}>
-            Send code
-          </button>
-          {busy && <span className="muted"> Sending</span>}
-          {error}
-          <p>
-            {mode === "sign-in" ? (
-              <Link to="/sign-up">New here? Sign up.</Link>
-            ) : (
-              <Link to="/sign-in" search={{ returnTo: props.returnTo }}>
-                Already have an account? Sign in.
-              </Link>
-            )}
-          </p>
-        </form>
-      )}
+          {flow.step === "email" && (
+            <form className="auth-step" onSubmit={submit({ type: "send", email: typed.email })}>
+              <h1>{title}</h1>
+              <label htmlFor={fieldId}>Work email</label>
+              <input
+                id={fieldId}
+                className="field"
+                type="email"
+                autoComplete="email"
+                spellCheck={false}
+                placeholder="you@company.com"
+                required
+                value={typed.email}
+                aria-describedby={described}
+                onChange={(e) => props.onType("email", e.target.value)}
+              />
+              <button type="submit" className="button solid" disabled={busy} aria-busy={busy}>
+                Send code
+              </button>
+              {busy && <span className="caption">Sending</span>}
+              {error}
+              <p className="auth-swap">
+                {mode === "sign-in" ? (
+                  <Link to="/sign-up">New here? Sign up.</Link>
+                ) : (
+                  <Link to="/sign-in" search={{ returnTo: props.returnTo }}>
+                    Already have an account? Sign in.
+                  </Link>
+                )}
+              </p>
+            </form>
+          )}
 
-      {flow.step === "code" && flow.error === "unsupported" && (
-        <>
-          {error}
-          <button type="button" onClick={() => props.onAction({ type: "different-email" })}>
-            Use a different email
-          </button>
-        </>
-      )}
+          {flow.step === "code" && flow.error === "unsupported" && (
+            <div className="auth-step">
+              <h1>{title}</h1>
+              {error}
+              <button
+                type="button"
+                className="button"
+                onClick={() => props.onAction({ type: "different-email" })}
+              >
+                Use a different email
+              </button>
+            </div>
+          )}
 
-      {flow.step === "code" && flow.error !== "unsupported" && (
-        <form onSubmit={submit({ type: "verify", code: typed.code })}>
-          <p>We sent a 6-digit code to {flow.email}.</p>
-          <label htmlFor={fieldId}>Code</label>{" "}
-          <input
-            id={fieldId}
-            autoComplete="one-time-code"
-            inputMode="numeric"
-            required
-            value={typed.code}
-            aria-describedby={described}
-            onChange={(e) => props.onType("code", e.target.value)}
-          />{" "}
-          <button type="submit" disabled={busy} aria-busy={busy}>
-            {mode === "sign-in" ? "Sign in" : "Continue"}
-          </button>
-          {busy && <span className="muted"> Checking</span>}
-          {error}
-          {flow.resent && <p role="status">We sent a new code.</p>}
-          <p className="card-actions">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => props.onAction({ type: "resend" })}
-            >
-              Send a new code
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => props.onAction({ type: "different-email" })}
-            >
-              Use a different email
-            </button>
-          </p>
-        </form>
-      )}
-
-      {flow.step === "team" && (
-        <form onSubmit={submit({ type: "team", name: typed.name })}>
-          <h2>Name your team</h2>
-          <label htmlFor={fieldId}>Team or company name</label>{" "}
-          <input
-            id={fieldId}
-            autoComplete="organization"
-            value={typed.name}
-            aria-describedby={described}
-            onChange={(e) => props.onType("name", e.target.value)}
-          />{" "}
-          <button type="submit" disabled={busy} aria-busy={busy}>
-            Create
-          </button>
-          {busy && <span className="muted"> Creating</span>}
-          {error}
-          <p className="muted">You will be its owner. You can invite people later.</p>
-        </form>
-      )}
-
-      {flow.step === "organization" && (
-        <section aria-labelledby={`${fieldId}-org`}>
-          <h2 id={`${fieldId}-org`}>Choose an organization</h2>
-          <ul className="plain">
-            {flow.organizations.map((org) => (
-              <li key={org.id}>
+          {flow.step === "code" && flow.error !== "unsupported" && (
+            <form className="auth-step" onSubmit={submit({ type: "verify", code: typed.code })}>
+              <h1>{title}</h1>
+              <p>We sent a 6-digit code to {flow.email}.</p>
+              <label htmlFor={fieldId}>Code</label>
+              <input
+                id={fieldId}
+                className="field code"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                required
+                value={typed.code}
+                aria-describedby={described}
+                onChange={(e) => props.onType("code", e.target.value)}
+              />
+              <button type="submit" className="button solid" disabled={busy} aria-busy={busy}>
+                {mode === "sign-in" ? "Sign in" : "Continue"}
+              </button>
+              {busy && <span className="caption">Checking</span>}
+              {error}
+              {flow.resent && (
+                <p role="status" className="caption">
+                  We sent a new code.
+                </p>
+              )}
+              <p className="auth-links">
                 <button
                   type="button"
+                  className="link-button"
                   disabled={busy}
-                  onClick={() => props.onAction({ type: "organization", id: org.id })}
+                  onClick={() => props.onAction({ type: "resend" })}
                 >
-                  {org.name}
+                  Send a new code
                 </button>
-              </li>
-            ))}
-          </ul>
-          {busy && <p className="muted">Signing you in</p>}
-          {error}
-        </section>
-      )}
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={busy}
+                  onClick={() => props.onAction({ type: "different-email" })}
+                >
+                  Use a different email
+                </button>
+              </p>
+            </form>
+          )}
 
-      {flow.step === "done" && <p role="status">Signing you in</p>}
+          {flow.step === "team" && (
+            <form className="auth-step" onSubmit={submit({ type: "team", name: typed.name })}>
+              <h1>Name your team</h1>
+              <label htmlFor={fieldId}>Team or company name</label>
+              <input
+                id={fieldId}
+                className="field"
+                autoComplete="organization"
+                value={typed.name}
+                aria-describedby={described}
+                onChange={(e) => props.onType("name", e.target.value)}
+              />
+              <button type="submit" className="button solid" disabled={busy} aria-busy={busy}>
+                Create
+              </button>
+              {busy && <span className="caption">Creating</span>}
+              {error}
+              <p className="caption">You will be its owner. You can invite people later.</p>
+            </form>
+          )}
+
+          {flow.step === "organization" && (
+            <section className="auth-step" aria-labelledby={`${fieldId}-org`}>
+              <h1 id={`${fieldId}-org`}>Choose an organization</h1>
+              <ul className="org-list">
+                {flow.organizations.map((org) => (
+                  <li key={org.id}>
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={busy}
+                      onClick={() => props.onAction({ type: "organization", id: org.id })}
+                    >
+                      {org.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {busy && <p className="caption">Signing you in</p>}
+              {error}
+            </section>
+          )}
+
+          {flow.step === "done" && (
+            <p role="status" className="auth-step">
+              Signing you in
+            </p>
+          )}
+        </div>
+      </div>
     </main>
   );
 }

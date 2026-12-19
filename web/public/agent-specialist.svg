@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <path id="asteroid-shape" d="M 250.9 80.0 C 268.1 80.6, 283.6 91.3, 299.3 95.1 C 315.1 98.9, 334.0 97.4, 349.0 104.8 C 364.0 112.2, 372.3 127.5, 383.0 138.5 C 393.7 149.4, 411.0 156.1, 421.2 168.5 C 431.5 180.8, 429.0 198.2, 434.5 212.1 C 440.1 226.0, 459.6 239.4, 461.8 255.8 C 464.1 272.1, 446.2 286.4, 442.1 301.3 C 437.9 316.2, 445.0 336.5, 433.0 349.1 C 420.9 361.7, 396.1 364.1, 384.1 374.1 C 372.2 384.1, 366.0 402.1, 350.2 408.5 C 334.4 415.0, 314.3 410.6, 298.9 414.8 C 283.4 419.1, 268.2 432.0, 250.9 432.0 C 233.5 432.1, 218.5 417.9, 203.3 413.5 C 188.0 409.0, 166.9 415.9, 150.7 409.8 C 134.5 403.7, 129.3 384.4, 117.2 374.4 C 105.2 364.4, 81.3 361.3, 71.1 347.9 C 61.0 334.5, 66.7 315.2, 63.3 300.4 C 59.8 285.6, 48.6 271.3, 50.1 255.8 C 51.6 240.2, 63.1 226.4, 66.8 212.0 C 70.5 197.6, 68.7 180.4, 76.7 166.5 C 84.7 152.6, 101.2 144.4, 112.5 133.0 C 123.8 121.6, 132.0 104.8, 148.3 98.1 C 164.5 91.3, 185.4 95.9, 201.7 92.9 C 218.0 89.9, 233.6 79.3, 250.9 80.0 Z"></path>
+    <radialGradient id="asteroid-body-grad" cx="0.36" cy="0.3" r="0.72" fx="0.34" fy="0.28">
+      <stop offset="0%" stop-color="#DEDBF5"></stop>
+      <stop offset="52%" stop-color="#ADA8D8"></stop>
+      <stop offset="100%" stop-color="#827DAE"></stop>
+    </radialGradient>
+    <radialGradient id="asteroid-shade-grad" cx="0.8" cy="0.82" r="0.64">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.15"></stop>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.06"></stop>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"></stop>
+    </radialGradient>
+    <linearGradient id="asteroid-crater-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#77739F"></stop>
+      <stop offset="100%" stop-color="#BAB6E0"></stop>
+    </linearGradient>
+    <linearGradient id="asteroid-crater-rim-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"></stop>
+      <stop offset="58%" stop-color="#FFFFFF" stop-opacity="0"></stop>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.42"></stop>
+    </linearGradient>
+    <filter id="asteroid-highlight-blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4"></feGaussianBlur>
+    </filter>
+    <clipPath id="asteroid-clip">
+      <use href="#asteroid-shape" xlink:href="#asteroid-shape"></use>
+    </clipPath>
+  </defs>
+  <use href="#asteroid-shape" xlink:href="#asteroid-shape" fill="url(#asteroid-body-grad)"></use>
+  <use href="#asteroid-shape" xlink:href="#asteroid-shape" fill="url(#asteroid-shade-grad)"></use>
+  <g>
+    <ellipse cx="344" cy="172" rx="28" ry="22" transform="rotate(18 344 172)" fill="url(#asteroid-crater-grad)" stroke="url(#asteroid-crater-rim-grad)" stroke-width="2.4"></ellipse>
+    <ellipse cx="152" cy="336" rx="24" ry="19" transform="rotate(20 152 336)" fill="url(#asteroid-crater-grad)" stroke="url(#asteroid-crater-rim-grad)" stroke-width="2.4"></ellipse>
+    <ellipse cx="326" cy="348" rx="19" ry="15" transform="rotate(-14 326 348)" fill="url(#asteroid-crater-grad)" stroke="url(#asteroid-crater-rim-grad)" stroke-width="2.2"></ellipse>
+  </g>
+  <g clip-path="url(#asteroid-clip)">
+    <ellipse cx="164" cy="156" rx="44" ry="19" transform="rotate(-30 164 156)" fill="#FFFFFF" opacity="0.64" filter="url(#asteroid-highlight-blur)"></ellipse>
+    <ellipse cx="118" cy="202" rx="13" ry="8" transform="rotate(-48 118 202)" fill="#FFFFFF" opacity="0.56" filter="url(#asteroid-highlight-blur)"></ellipse>
+  </g>
+  <g>
+    <circle cx="222" cy="248" r="15" fill="#1F1D2B"></circle>
+    <circle cx="290" cy="248" r="15" fill="#1F1D2B"></circle>
+    <path d="M 194 225 C 182 237, 182 259, 194 271" fill="none" stroke="#1F1D2B" stroke-width="5.2" stroke-linecap="round"></path>
+    <path d="M 318 225 C 330 237, 330 259, 318 271" fill="none" stroke="#1F1D2B" stroke-width="5.2" stroke-linecap="round"></path>
+  </g>
+</svg>
