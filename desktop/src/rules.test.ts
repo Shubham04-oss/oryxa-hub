@@ -6,10 +6,12 @@ import {
   minSize,
   pages,
   permits,
+  popup,
   restoreBounds,
   route,
   userAgent,
   webOrigin,
+  windowMode,
 } from "./rules.ts";
 
 const hub = "https://hub.example.com";
@@ -189,5 +191,28 @@ describe("the window's saved place", () => {
     ])
       assert.equal(restoreBounds(saved, [main]), undefined, JSON.stringify(saved));
     assert.equal(restoreBounds({ x: 0, y: 0, width: 800, height: 600 }, []), undefined);
+  });
+});
+
+describe("which window a page shows in", () => {
+  test("sign in and sign up are the pop-up, at the design's size", () => {
+    for (const path of ["/sign-in", "/sign-up", "/sign-in?returnTo=%2Fchat%2Fx"]) {
+      assert.equal(windowMode(`${devOrigin}${path}`, devOrigin), "popup", path);
+    }
+    assert.deepEqual(popup, { width: 920, height: 680 });
+  });
+
+  test("every other page, another site and junk are the app's window", () => {
+    for (const url of [
+      `${devOrigin}/`,
+      `${devOrigin}/settings`,
+      `${devOrigin}/sign-ins`,
+      `${devOrigin}/chat/sign-in`,
+      "https://evil.test/sign-in",
+      "http://localhost:5174/sign-in",
+      "not a url",
+    ]) {
+      assert.equal(windowMode(url, devOrigin), "app", url);
+    }
   });
 });

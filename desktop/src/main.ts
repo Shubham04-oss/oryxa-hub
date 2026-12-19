@@ -11,7 +11,18 @@ import {
   session,
   shell,
 } from "electron";
-import { minSize, pages, permits, restoreBounds, route, userAgent, webOrigin } from "./rules.ts";
+import {
+  minSize,
+  pages,
+  permits,
+  popup,
+  type Rect,
+  restoreBounds,
+  route,
+  userAgent,
+  webOrigin,
+  windowMode,
+} from "./rules.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere.
@@ -82,9 +93,45 @@ function createWindow(url = origin) {
     if (event.isMainFrame) open(event, event.url);
   });
 
+  // Sign in and sign up show as the design's pop-up; once in, the window becomes the app again,
+  // where it was. `appPlace` is the app's place, kept while the pop-up shows.
+  let mode: "popup" | "app" = "app";
+  let appPlace: Rect | undefined = savedPlace();
+  const fit = (url: string) => {
+    const next = windowMode(url, origin);
+    if (next === mode) return;
+    mode = next;
+    if (mode === "popup") {
+      if (win.isFullScreen()) win.setFullScreen(false);
+      appPlace = win.getNormalBounds();
+      win.setMinimumSize(popup.width, popup.height);
+      win.setResizable(false);
+      win.setMaximizable(false);
+      win.setFullScreenable(false);
+      win.setSize(popup.width, popup.height, true);
+      win.center();
+    } else {
+      win.setResizable(true);
+      win.setMaximizable(true);
+      win.setFullScreenable(true);
+      win.setMinimumSize(minSize.width, minSize.height);
+      if (appPlace) win.setBounds(appPlace, true);
+      else {
+        win.setSize(1280, 820, true);
+        win.center();
+      }
+    }
+  };
+  page.on("did-navigate", (_event, url) => fit(url));
+  page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (isMainFrame) fit(url);
+  });
+
   win.on("close", () => {
     try {
-      writeFileSync(placeFile, JSON.stringify(win.getNormalBounds()));
+      // the pop-up's size is not the app's place
+      const place = mode === "app" ? win.getNormalBounds() : appPlace;
+      if (place) writeFileSync(placeFile, JSON.stringify(place));
     } catch {
       // a window that can't remember its place still closes
     }

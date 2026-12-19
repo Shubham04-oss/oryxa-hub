@@ -69,6 +69,19 @@ export type Rect = { x: number; y: number; width: number; height: number };
 /** The smallest window that keeps the sidebar beside the page: the web app folds it below 768px. */
 export const minSize = { width: 800, height: 600 } as const;
 
+/** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
+export const popup = { width: 920, height: 680 } as const;
+
+/** Which window a page of the web app shows in: the sign-in pop-up, or the app's own window. */
+export function windowMode(url: string, origin: string): "popup" | "app" {
+  try {
+    const { origin: at, pathname } = new URL(url);
+    return at === origin && (pathname === "/sign-in" || pathname === "/sign-up") ? "popup" : "app";
+  } catch {
+    return "app";
+  }
+}
+
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 
 function overlap(a: Rect, b: Rect): number {

@@ -1616,8 +1616,20 @@ dialog.settings[open] {
   background: color-mix(in srgb, var(--surface-200) 55%, transparent);
 }
 
+/* Sign in and sign up are their own pop-up window in the Mac app (desktop/src/rules.ts): the card
+   is the window, so it fills it, and the window's frost is its ground. */
 .mac-app .auth {
+  padding: 0;
   background: transparent;
+}
+
+.mac-app .auth-window {
+  width: 100%;
+  min-height: 100dvh;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* Room for the window buttons, and the header drags the window. */
