@@ -75,27 +75,42 @@ variables {
   ai_gateway_url        = "https://gateway.ai.cloudflare.com/v1/acct/gw/compat"
   model_default         = "dynamic/hub-default"
   model_context_tokens  = 200000
-  slack_team_id         = "T00000000"
   workos_client_id      = "client_00000000000000000000000000"
-  web_origin            = "https://app.example.com"
+  signup_allow          = "someone@example.com, example.com"
 }
 
-run "edge_exposes_only_slack_and_health" {
+# The edge is the hub's only way in. Changed on purpose by ORY-380: the web app's routes are public,
+# Slack's webhook is not (postponed), and eve's workflow route never is.
+run "edge_forwards_only_the_web_apps_routes" {
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].hostname == "hub.example.com"
+    error_message = "The tunnel must answer only for the hub's address."
+  }
   assert {
     condition = alltrue([
-      for path in ["/eve/v1/slack", "/eve/v1/health"] :
-      can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
+      for path in [
+        "/eve/v1/health",
+        "/eve/v1/session", "/eve/v1/session/ses_0abc", "/eve/v1/session/ses_0abc/stream",
+        "/eve/v1/session/ses_0abc/cancel", "/eve/v1/session/ses_0abc/descendants/stream",
+        "/eve/v1/auth/code/start", "/eve/v1/auth/code/verify", "/eve/v1/auth/me", "/eve/v1/auth/sign-out",
+        "/eve/v1/hub/frame", "/eve/v1/hub/agents/0193c5a2-0000-7000-8000-000000000001", "/eve/v1/hub/profile",
+      ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
-    error_message = "Slack's webhook and the health check must reach the hub."
+    error_message = "The web app's routes must reach the hub: health, conversations, sign-in and data."
   }
   assert {
     condition = !anytrue([
       for path in [
-        "/eve/v1/session", "/eve/v1/info", "/eve/v1/slack/x", "/x/eve/v1/slack",
-        "/.well-known/workflow/v1/flow", "/",
+        "/", "/index.html", "/eve/v1/info", "/eve/v1/slack", "/eve/v1/callback/x",
+        "/eve/v1/connections/x/callback/y", "/.well-known/workflow/v1/flow",
+        "/.well-known/workflow/v1/webhook/x", "/x/eve/v1/health", "/eve/v1/health/x",
+        "/eve/v1/sessions", "/eve/v1/auth", "/eve/v1/auth/", "/eve/v1/hub", "/eve/v1/hub/",
+        "/eve/v1/hub/../../../.well-known/workflow/v1/flow",
+        "/eve/v1/hub/%2e%2e/%2e%2e/%2e%2e/.well-known/workflow/v1/flow",
+        "/eve/v1/session/ses_0/../../info", "/eve/v1/auth/%2E%2E/info",
       ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
-    error_message = "eve's session routes and its unauthenticated workflow route must stay private."
+    error_message = "eve's info, callback and unauthenticated workflow routes, and Slack's webhook, must stay private, even through a dot segment."
   }
   assert {
     condition     = cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[1].service == "http_status:404"
@@ -104,6 +119,64 @@ run "edge_exposes_only_slack_and_health" {
   assert {
     condition     = length(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress) == 2
     error_message = "A new ingress rule is a new public route: add it to this test on purpose."
+  }
+}
+
+# The session cookie is host-only and SameSite=Strict, and the hub refuses changes from any other
+# origin: the web app must be served from the hub's own address.
+run "web_app_and_hub_share_one_address" {
+  assert {
+    condition = (
+      cloudflare_workers_route.web.pattern == "hub.example.com/*" &&
+      cloudflare_workers_route.web.script == cloudflare_workers_script.web.script_name
+    )
+    error_message = "The web app's Worker must serve the hub's address."
+  }
+  assert {
+    condition     = cloudflare_workers_route.hub.pattern == "hub.example.com/eve/v1/*" && cloudflare_workers_route.hub.script == null
+    error_message = "/eve/v1/* must bypass the web app's Worker and go on to the tunnel."
+  }
+  assert {
+    condition = one([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_WEB_ORIGIN"
+    ]) == "https://hub.example.com"
+    error_message = "The hub must accept changes only from the web app's own origin."
+  }
+}
+
+run "sign_in_is_rate_limited_at_the_edge" {
+  assert {
+    condition = (
+      cloudflare_ruleset.rate_limit.phase == "http_ratelimit" &&
+      length(cloudflare_ruleset.rate_limit.rules) == 1 &&
+      cloudflare_ruleset.rate_limit.rules[0].expression == "starts_with(http.request.uri.path, \"/eve/v1/auth/\")" &&
+      cloudflare_ruleset.rate_limit.rules[0].action == "block" &&
+      cloudflare_ruleset.rate_limit.rules[0].ratelimit.characteristics == tolist(["cf.colo.id", "ip.src"]) &&
+      cloudflare_ruleset.rate_limit.rules[0].ratelimit.period == 10 &&
+      cloudflare_ruleset.rate_limit.rules[0].ratelimit.requests_per_period == 10 &&
+      cloudflare_ruleset.rate_limit.rules[0].ratelimit.mitigation_timeout == 10
+    )
+    error_message = "Every sign-in route must be counted per address at the edge, and blocked past the limit."
+  }
+}
+
+# ECS refuses to start a task whose secret holds no value, and Slack's are never set while it is
+# postponed; HUB_SIGNUP_ALLOW is the owner's list (ORY-378), not a secret.
+run "hub_starts_without_slack" {
+  assert {
+    condition = !anytrue([
+      for s in concat(
+        jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].secrets,
+        jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment,
+      ) : startswith(s.name, "SLACK_")
+    ])
+    error_message = "The hub must start without any Slack setting."
+  }
+  assert {
+    condition = one([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SIGNUP_ALLOW"
+    ]) == "someone@example.com, example.com"
+    error_message = "The hub must get the sign-up list from signup_allow."
   }
 }
 

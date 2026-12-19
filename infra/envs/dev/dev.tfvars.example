@@ -1,6 +1,6 @@
 # Copy to dev.tfvars (ignored by git). Nothing here is a secret.
 
-domain                = "example.com" # your Cloudflare zone; the hub is served at hub.<domain>
+domain                = "example.com" # your Cloudflare zone; the web app and the hub are at hub.<domain>
 cloudflare_zone_id    = "..."
 cloudflare_account_id = "..." # the account that owns the zone
 
@@ -12,9 +12,8 @@ ai_gateway_url = "https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>
 model_default  = "dynamic/<route>" # a gateway dynamic route, or provider/model
 model_context_tokens = 200000 # that model's context window, in tokens
 
-slack_team_id = "T..." # the workspace the Slack app is installed in
 workos_client_id = "client_..." # WorkOS dashboard, API Keys: the client id (public, not the API key)
-web_origin       = "https://..." # where the web app is served; the hub refuses changes from elsewhere
+signup_allow     = "you@example.com, example.com" # who may sign up: addresses and domains; "" for nobody
 
 # The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
 # github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
