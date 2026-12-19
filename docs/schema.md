@@ -25,7 +25,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 | Conversations | `eve_world`, through eve |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
-| A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1) |
+| A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
 
 ## 3. Tables
 
@@ -125,10 +125,17 @@ create table profile (
   person_id  uuid primary key,
   org_id     uuid not null references org (id),
   content    text not null default '',
+  name       text not null default '',          -- what to call them, as they typed it; '' until then
+  work_start time,                              -- their working hours, once they give them
+  work_end   time,
   updated_at timestamptz not null default now(),
   foreign key (person_id, org_id) references person (id, org_id)
 );
 ```
+
+`name`, `work_start` and `work_end` are what the person sets on the web app's Settings page
+(ORY-377, `0003_profile_fields.sql`); their time zone is `person.time_zone`. The name stays here,
+private to the person, rather than on `person`, which their whole organization can read **(call)**.
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -339,6 +346,10 @@ name, nothing more.
 Where events come from:
 
 - **Turns:** a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+- **Changes from the web app:** the data routes (`agent/lib/hub-routes.ts`) publish `agent.changed`,
+  `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
+  `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
+  nothing. A change's id comes from its row's id and the row's new `updated_at`, to the microsecond.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
   sign-in publishes `org.created` (when it created the organization), `person.created` and
   `agent.created`, in that order, after its transaction commits. A request that rolls back or
@@ -351,7 +362,7 @@ Where events come from:
 **CI holds the rule.** `test/writes.test.ts` finds every database write in `agent/` (`insert`,
 `update … set`, `delete`, `merge`, `truncate`) and fails unless each is listed with the event it
 publishes, or with the reason it needs none (`workos_org` is part of `org.created`; `identity` and
-`profile` are part of `person.created`). A new write fails CI until someone lists it; an entry
+`profile` are part of `person.created`; a new time zone on `person` is part of `profile.changed`). A new write fails CI until someone lists it; an entry
 whose write is gone fails it too.
 
 ### Types in the first build
@@ -361,7 +372,9 @@ whose write is gone fails it too.
 | `org.created` | nothing | audit | Yes |
 | `person.created` | `via` | audit | Yes |
 | `agent.created` | `kind` | audit | Yes |
-| `agent.changed`, `agent.removed` | `kind`, changed field names | audit | Later |
+| `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
+| `agent.removed` | `kind` | audit | Yes |
+| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`) | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code` | audit | Yes |
 | `approval.requested`, `approval.decided` | `tool`, `decision` | audit | Later |
@@ -389,6 +402,10 @@ The row events name their rows by id, never by name: an organization's name is t
   in order.
 - `person.created`: `via` is how the person arrived, `workos` today (`slack` is allowed for later).
 - `agent.created`: `kind` is `main` today; `agent` is the new agent's id.
+- `agent.changed`: `fields` names the columns that changed (`name`, `job`, `instructions`,
+  `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
+- `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.
+- `profile.changed`: `fields` as above; a change of time zone writes `person.time_zone` too.
 
 ### Subscribers
 
@@ -398,6 +415,9 @@ Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/
 | --- | --- | --- | --- |
 | `usage` | `turn.completed` | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
 | `audit` | `turn.completed`, `turn.failed`, `org.created`, `person.created`, `agent.created` | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+
+`agent.changed`, `agent.removed` and `profile.changed` reach the bus but no subscriber yet: adding
+them to the audit rule in `infra/envs/dev/events.tf` is the owner's change to apply.
 
 - A subscriber matches on the source and detail type that EventBridge itself records, so only the
   hub's own events of those types reach it.
@@ -525,3 +545,11 @@ Made for events from rows (2026-12-18, ORY-375), not yet confirmed by the owner:
 15. Sign-in does not wait for its row events: a slow or failed publish never delays or fails it.
 16. `org.created` names the person whose sign-up created the organization, so a first sign-in's
     three events share one event group and arrive in order.
+
+Made for the web app's data (2026-12-19, ORY-377), not yet confirmed by the owner:
+
+17. The name a person types on the Settings page is stored, in `profile.name`, private to them. It
+    narrows call 2: nothing is pulled from Slack or WorkOS, but what they ask to be called is kept.
+18. Working hours are `profile.work_start` and `profile.work_end`; unset is null.
+19. Quiet hours have no column until the owner confirms them; the web app keeps them as a stand-in.
+20. A change publishes the names of the columns it changed, never their values.

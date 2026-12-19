@@ -1,4 +1,6 @@
 // The person's own profile, reach, quiet hours and data.
+import { NotAvailable } from "../ui.tsx";
+import { hub } from "./hub.ts";
 import { pause } from "./stand-in.ts";
 
 export type Profile = {
@@ -15,42 +17,47 @@ export type Settings = {
   quietHours: QuietHours;
 };
 
-export const settingsAreStandIn = true;
+export const settingsAreStandIn = false;
 
-let settings: Settings = {
-  profile: {
-    name: "",
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    workStart: "09:00",
-    workEnd: "18:00",
-  },
-  quietHours: { start: "21:00", end: "08:00" },
-};
+// ponytail: quiet hours stay in this module's memory: the hub has no home for them until the owner
+// confirms them. Export and delete are not designed yet (ORY-377).
+let quietHours: QuietHours = { start: "21:00", end: "08:00" };
+let lastName: string | null = null;
 
 export async function loadSettings(): Promise<Settings> {
-  await pause();
-  return structuredClone(settings);
+  const { profile } = await hub<{ profile: Profile }>("GET", "profile");
+  lastName = profile.name || null;
+  return {
+    // A suggestion until saved: the hub holds no time zone until the person gives one.
+    profile: { ...profile, timeZone: profile.timeZone || browserTimeZone() },
+    quietHours: { ...quietHours },
+  };
 }
+
+const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export async function saveProfile(profile: Profile): Promise<void> {
-  await pause();
-  settings = { ...settings, profile };
+  await hub("PUT", "profile", profile);
+  lastName = profile.name.trim() || null;
 }
 
-export async function saveQuietHours(quietHours: QuietHours): Promise<void> {
+export async function saveQuietHours(next: QuietHours): Promise<void> {
   await pause();
-  settings = { ...settings, quietHours };
+  quietHours = next;
 }
 
-/** The person's data as one file. */
+/** The settings on this page as one file: not yet all of the person's data. */
 export async function exportData(): Promise<Blob> {
-  await pause();
-  return new Blob([JSON.stringify(settings, null, 2)], { type: "application/json" });
+  return new Blob([JSON.stringify(await loadSettings(), null, 2)], { type: "application/json" });
 }
 
+/** Refused until the hub can delete: the page must never say data is gone when it is not. */
 export async function deleteData(): Promise<void> {
-  await pause();
+  throw new NotAvailable();
 }
 
-/** The name the person chose, for the frame; null until they choose one. */
-export const chosenName = () => settings.profile.name || null;
+/**
+ * The name the person chose, as last loaded or saved here; null until they choose one.
+ * @deprecated The frame reads it from the hub (`loadFrame`).
+ */
+export const chosenName = () => lastName;

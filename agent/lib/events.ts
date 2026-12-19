@@ -22,6 +22,18 @@ const envelope = {
   turn: eveId.optional(),
 };
 
+/** The columns of an agent row a person may change, as `agent.changed` names them. */
+export const AGENT_FIELDS = [
+  "name",
+  "job",
+  "instructions",
+  "permission",
+  "run_mode",
+  "paused_at",
+] as const;
+/** What a person may change on their profile, as `profile.changed` names it. */
+export const PROFILE_FIELDS = ["name", "time_zone", "work_start", "work_end"] as const;
+
 /** Every event type, with the fixed list of fields its `data` may hold. Anything else is refused. */
 const HubEvent = z.discriminatedUnion("type", [
   z.strictObject({
@@ -68,6 +80,33 @@ const HubEvent = z.discriminatedUnion("type", [
     agent: z.uuid(),
     type: z.literal("agent.created"),
     data: z.strictObject({ kind: z.enum(["main", "specialist"]) }),
+  }),
+  // A change names the columns it changed, never their values: a name or instructions are content.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    agent: z.uuid(),
+    type: z.literal("agent.changed"),
+    data: z.strictObject({
+      kind: z.enum(["main", "specialist"]),
+      fields: z.array(z.enum(AGENT_FIELDS)).min(1),
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    agent: z.uuid(),
+    type: z.literal("agent.removed"),
+    data: z.strictObject({ kind: z.enum(["main", "specialist"]) }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("profile.changed"),
+    data: z.strictObject({ fields: z.array(z.enum(PROFILE_FIELDS)).min(1) }),
   }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;

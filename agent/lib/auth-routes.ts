@@ -18,7 +18,7 @@ import { transaction } from "#lib/db.ts";
 type Context = { requestIp: string | null; waitUntil: (task: Promise<unknown>) => void };
 export type Handler = (request: Request, context: Context) => Promise<Response>;
 
-function answer(status: number, body: object, cookies: string[] = []): Response {
+export function answer(status: number, body: object, cookies: string[] = []): Response {
   const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
   for (const cookie of cookies) headers.append("set-cookie", cookie);
   return new Response(JSON.stringify(body), { status, headers });
@@ -43,7 +43,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const email = (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase() : "");
 const isEmail = (value: string) => value.length <= 254 && EMAIL.test(value);
 
-async function body(request: Request): Promise<Record<string, unknown>> {
+export async function body(request: Request): Promise<Record<string, unknown>> {
   const parsed: unknown = await request.json().catch(() => null);
   return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
 }

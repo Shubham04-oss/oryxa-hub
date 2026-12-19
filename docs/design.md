@@ -129,8 +129,32 @@ agents, timers, memory, usage and activity. It also offers chat with the main ag
 conversation routes. The web app holds no access logic; the hub decides.
 
 The owner builds it. Its pages, and what each one needs from the hub, are a Notion database
-("Oryxa Hub: web app plan"). The hub's side, web sign-in and the data behind each page, is not
-designed yet.
+("Oryxa Hub: web app plan"). Web sign-in is in [auth.md](auth.md), section 3.2.
+
+The data behind the pages is served by the same eve service, as a custom channel
+(`agent/channels/hub.ts`, `agent/lib/hub-routes.ts`) under `/eve/v1/hub/`, JSON in and out. Each
+page reads it through one module in `web/src/data/`. Every route takes the person only from the
+session cookie, as the agent's routes do, and queries through `transaction`, scoped to that
+organization and person. A change must carry the web app's `Origin`, and publishes its event
+([schema.md](schema.md), section 5). Errors are `{ ok: false, code, error }`.
+
+| Route | Answers | Event |
+| --- | --- | --- |
+| `GET frame` | `{ displayName, inboxCount, agentState }` | |
+| `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
+| `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
+| `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
+| `DELETE agents/:id` | `{ ok }`; marked removed. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
+| `GET profile` | `{ profile: { name, timeZone, workStart, workEnd } }`, unset as `""` | |
+| `PUT profile` | The whole profile: `{ ok }`. `400 invalid_profile` | `profile.changed` |
+
+Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
+`403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
+`404 not_configured` without WorkOS.
+
+Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
+`paused`, never `working`), an agent's tools, timers and recent activity, quiet hours, export and
+delete. The agent's turns do not read its row yet, so a change or a pause is kept but not acted on.
 
 ## 9. Deliberately not here
 
