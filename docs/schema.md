@@ -191,18 +191,19 @@ A sketch. The timer spike (ORY-364) fixes the exact columns to eve's schedule pr
 
 ```sql
 create table usage_ledger (
-  event_id      uuid primary key,               -- the event's id, so a repeat is ignored
-  occurred_at   timestamptz not null,
-  org_id        uuid not null,
-  person_id     uuid not null,
-  agent_id      uuid not null,
-  session_id    text not null,
-  turn_id       text not null,
-  body          text not null check (body in ('cloud', 'local')),
-  model         text not null,
-  input_tokens  integer not null,
-  output_tokens integer not null,
-  cached_tokens integer not null default 0
+  event_id           uuid primary key,          -- the event's id, so a repeat is ignored
+  occurred_at        timestamptz not null,
+  org_id             uuid not null,
+  person_id          uuid not null,
+  agent_id           uuid,                      -- turn events carry no agent yet
+  session_id         text not null,
+  turn_id            text not null,
+  body               text not null check (body in ('cloud', 'local')),
+  model              text,                      -- absent for a turn that called no model
+  input_tokens       integer not null,
+  output_tokens      integer not null,
+  cached_tokens      integer not null default 0,
+  cache_write_tokens integer not null default 0
 );
 
 create table audit_log (
@@ -211,20 +212,17 @@ create table audit_log (
   org_id      uuid not null,
   person_id   uuid,
   agent_id    uuid,
+  session_id  text,                             -- the conversation and turn, for turn events
+  turn_id     text,
   type        text not null,
-  data        jsonb not null default '{}'       -- ids and numbers only
+  data        jsonb not null default '{}'       -- the event's data: ids and numbers only
 );
 ```
 
 Both are append-only: the consumers' role may insert and nothing else. Cost is worked out from
-tokens when it is needed; it is not stored.
-
-The usage subscriber's issue has to change `usage_ledger` before it writes a row:
-
-- **Add `cache_write_tokens integer not null default 0`.** `turn.completed` carries cache writes
-  (section 5), which are billed, and this table has no column for them.
-- **Allow a missing `agent_id`.** Turn events do not carry `agent` yet (section 5), so
-  `agent_id uuid not null` would refuse every one.
+tokens when it is needed; it is not stored. Each row is one event, written by its subscriber
+(section 5). `db/migrations/0003_event_subscribers.sql` (ORY-379) added `cache_write_tokens`, let
+`agent_id` and `model` be empty, and gave the audit log the session and turn **(call)**.
 
 ## 4. Keeping organizations and people apart
 
@@ -375,7 +373,7 @@ whose write is gone fails it too.
 - `model` is the model that answered, as the gateway reports it. It is absent for a turn that
   called no model.
 - Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;
-  `cache_write_tokens` are cache writes **(call)**, which the usage ledger above does not hold yet.
+  `cache_write_tokens` are cache writes **(call)**, which the usage ledger holds in its own column.
 - `duration_ms` is wall time from the turn's start to its end, including any wait for the person.
 
 `turn.failed` is published when a turn fails, and when a failing session ends its turn. A turn the
@@ -392,32 +390,55 @@ The row events name their rows by id, never by name: an organization's name is t
 
 ### Subscribers
 
-Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/envs/dev/events.tf)):
+Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/envs/dev/events.tf))
+with its own queue. Both run in one small ECS task, `events`, from the hub's own image
+([`scripts/subscribers.ts`](../scripts/subscribers.ts)), not as Lambdas **(call)**: a Lambda in the
+database's subnets could not reach Secrets Manager without a paid VPC endpoint, and would need its
+own build and deploy.
 
-| Subscriber | Receives | Queue | Dead-letter queue |
-| --- | --- | --- | --- |
-| `usage` | `turn.completed` | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
-| `audit` | `turn.completed`, `turn.failed`, `org.created`, `person.created`, `agent.created` | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+| Subscriber | Receives | Writes | Queue | Dead-letter queue |
+| --- | --- | --- | --- | --- |
+| `usage` | `turn.completed` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
+| `audit` | `turn.completed`, `turn.failed`, `org.created`, `person.created`, `agent.created` | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
 
 - A subscriber matches on the source and detail type that EventBridge itself records, so only the
   hub's own events of those types reach it.
 - A queue message is EventBridge's envelope; the hub's event is its `detail`. The message group is
-  the event group, and the deduplication id is the event's id.
+  the event group, and the deduplication id is the event's id. This shape has not been seen from a
+  real bus yet (ORY-365); a wrong one is refused, so it lands in the dead-letter queue and alarms.
+- **Ids and numbers in, ids and numbers out.** A subscriber checks each event against the schema
+  `publish` uses (`HubEvent` in `agent/lib/events.ts`) before it writes. A malformed event is
+  refused and logged by field name only; a valid event's `data` is written as it is.
+- **A repeat writes nothing.** A row's key is its event's id and the insert ignores a conflict.
+  `hub_events` cannot read the tables, so the key, not a lookup, is what turns a repeat away.
+- **An event about no one is refused** **(call)**: both tables are kept by organization, and the
+  ledger by person, session and turn too. Only `eve dev`'s stand-in caller publishes such events.
+- **Five tries, then the dead-letter queue.** A subscriber takes one message at a time **(call)**,
+  so a failing event is retried alone and never takes its group's next events with it. An event it
+  cannot write returns to the queue after the visibility timeout; its fifth failure moves it on.
 - The dead-letter queue holds two kinds of message: EventBridge's failure record for an event it
   could not deliver (it carries an `ERROR_CODE` attribute, and the event is replayed from the bus to
   redrive it), and an event the consumer failed to handle five times **(call)**.
+- **Each dead-letter queue has an alarm.** One message in it alarms within five minutes, to the
+  `oryxa-hub-dev-alarms` topic, which the owner subscribes to ([deploy.md](deploy.md), Events)
+  **(call)**.
 - The bus keeps events for 7 days **(call)**, so a subscriber can be replayed from a point in the
   past after an outage or a fix.
+- **The events task holds only its own.** Its execution role reads `events/database-url` and no
+  other secret, so it connects as `hub_events`; its task role may receive and delete on its two
+  queues, not their dead-letter queues, and nothing else. The hub's task can read neither.
 
-The consumers themselves (the Lambdas that write the usage ledger and the audit log) are a later
-issue.
+**Locally, `pnpm events:local`** runs both subscribers on `.eve/events.jsonl` with
+`EVENTS_DATABASE_URL`: the whole log first, then each new line as `eve dev` appends it. A line about
+no one (the stand-in caller) is refused and passed over. Running it again is harmless.
 
 ### A known limit, and what closes it
 
 An event is published after the change it describes is saved. A crash, a restart or a lost
 connection to the bus between the two loses the event: the row exists, and no event says so. The
 first build accepts this (call 4 in section 8): the gateway's own log is the cross-check for usage.
-`publish` carries a `ponytail:` comment naming it.
+`publish`, `personFor` and the turn hook each carry a `ponytail:` comment naming it. Whether to
+build the outbox below is the owner's decision (ORY-379).
 
 **For the hub's own rows, an outbox would close it.** Now that the database exists, it would add:
 
@@ -473,6 +494,7 @@ export EVE_DATABASE_URL=postgres://hub_eve:$(openssl rand -hex 24)@localhost:543
 export HUB_DATABASE_URL=postgres://hub_app:$(openssl rand -hex 24)@localhost:5432/hub
 export EVENTS_DATABASE_URL=postgres://hub_events:$(openssl rand -hex 24)@localhost:5432/hub
 pnpm db:setup
+pnpm events:local   # then: the usage ledger and the audit log, from .eve/events.jsonl
 ```
 
 The tests (`test/db.test.ts`) do the same on a fresh database for each run, as a `hub_migrate` that
@@ -525,3 +547,13 @@ Made for events from rows (2026-12-18, ORY-375), not yet confirmed by the owner:
 15. Sign-in does not wait for its row events: a slow or failed publish never delays or fails it.
 16. `org.created` names the person whose sign-up created the organization, so a first sign-in's
     three events share one event group and arrive in order.
+
+Made for the subscribers (2026-12-19, ORY-379), not yet confirmed by the owner:
+
+17. Both subscribers run in one small ECS task from the hub's image, not as Lambdas.
+18. A subscriber takes one message at a time, so a failing event never drags its group's next
+    events to the dead-letter queue.
+19. An event about no organization is refused; only the local stand-in caller publishes one.
+20. `usage_ledger.model` may be empty, for a turn that called no model; `audit_log` keeps the
+    session and turn an event is about.
+21. Both dead-letter queues alarm on one message, to an SNS topic the owner subscribes to by hand.

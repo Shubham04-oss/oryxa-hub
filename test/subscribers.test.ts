@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, mock, test } from "node:test";
+import pg from "pg";
+import { createdEvents, eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import { drainLog, handle, Refused, type Subscriber } from "../scripts/subscribers.ts";
+import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+
+const ORG = "0193c5a2-0000-7000-8000-000000000001";
+const PERSON = "0193c5a2-0000-7000-8000-000000000002";
+const AGENT = "0193c5a2-0000-7000-8000-000000000003";
+const TIME = "2026-12-18T09:00:02.600Z";
+const BOTH: Subscriber[] = ["usage", "audit"];
+
+const completed = (session: string, turn: string): HubEvent => ({
+  id: eventId("turn.completed", session, turn),
+  type: "turn.completed",
+  version: 1,
+  time: TIME,
+  org: ORG,
+  person: PERSON,
+  session,
+  turn,
+  data: {
+    body: "cloud",
+    model: "anthropic/claude-x",
+    input_tokens: 2200,
+    output_tokens: 120,
+    cached_tokens: 1700,
+    cache_write_tokens: 10,
+    duration_ms: 2500,
+  },
+});
+const failed = (session: string, turn: string): HubEvent => ({
+  id: eventId("turn.failed", session, turn),
+  type: "turn.failed",
+  version: 1,
+  time: TIME,
+  org: ORG,
+  person: PERSON,
+  session,
+  turn,
+  data: { code: "MODEL_CALL_FAILED" },
+});
+
+describe("the event subscribers", needsDatabase, () => {
+  let db: HubDatabase;
+  let events: pg.Pool;
+  const count = async (table: string, ids: readonly string[]) =>
+    Number(
+      (
+        await db.superuser<{ n: string }>(
+          `select count(*) as n from ${table} where event_id in (${ids.map((id) => `'${id}'`).join(", ") || "null"})`,
+        )
+      )[0]?.n,
+    );
+
+  before(async () => {
+    db = await freshHubDatabase();
+    // As the subscribers connect in AWS: hub_events, which may only insert.
+    events = new pg.Pool({ connectionString: db.url("hub_events"), max: 2 });
+  });
+  after(async () => {
+    await events?.end();
+    await db?.drop();
+  });
+
+  test("a finished turn is one ledger row and one audit row, and a repeat writes nothing", async () => {
+    const event = completed("ses_abc", "turn_3");
+    for (const subscriber of BOTH) assert.equal(await handle(subscriber, events, event), "written");
+    for (const subscriber of BOTH) {
+      assert.equal(await handle(subscriber, events, structuredClone(event)), "repeat");
+    }
+
+    assert.deepEqual(
+      await db.superuser(`select * from usage_ledger where event_id = '${event.id}'`),
+      [
+        {
+          event_id: event.id,
+          occurred_at: new Date(TIME),
+          org_id: ORG,
+          person_id: PERSON,
+          // Turn events carry no agent yet.
+          agent_id: null,
+          session_id: "ses_abc",
+          turn_id: "turn_3",
+          body: "cloud",
+          model: "anthropic/claude-x",
+          input_tokens: 2200,
+          output_tokens: 120,
+          cached_tokens: 1700,
+          cache_write_tokens: 10,
+        },
+      ],
+    );
+    assert.deepEqual(await db.superuser(`select * from audit_log where event_id = '${event.id}'`), [
+      {
+        event_id: event.id,
+        occurred_at: new Date(TIME),
+        org_id: ORG,
+        person_id: PERSON,
+        agent_id: null,
+        session_id: "ses_abc",
+        turn_id: "turn_3",
+        type: "turn.completed",
+        data: event.data,
+      },
+    ]);
+  });
+
+  test("a turn that called no model is still a ledger row", async () => {
+    const event = completed("ses_abc", "turn_5");
+    if (event.type === "turn.completed") delete event.data.model;
+    assert.equal(await handle("usage", events, event), "written");
+    const [row] = await db.superuser(
+      `select model from usage_ledger where event_id = '${event.id}'`,
+    );
+    assert.deepEqual(row, { model: null });
+  });
+
+  test("every event is one audit row, and only turn.completed reaches the ledger", async () => {
+    const all = [
+      ...createdEvents({
+        orgId: ORG,
+        personId: PERSON,
+        agentId: AGENT,
+        newOrg: true,
+        via: "workos",
+        now: new Date(TIME),
+      }),
+      failed("ses_abc", "turn_4"),
+    ];
+    for (const event of all) {
+      assert.equal(await handle("usage", events, event), "ignored", event.type);
+      assert.equal(await handle("audit", events, event), "written", event.type);
+    }
+    const ids = all.map((event) => event.id);
+    assert.equal(await count("usage_ledger", ids), 0);
+    assert.deepEqual(
+      await db.superuser(
+        `select type, person_id, agent_id, session_id, data from audit_log
+          where event_id in (${ids.map((id) => `'${id}'`).join(", ")}) order by type`,
+      ),
+      [
+        {
+          type: "agent.created",
+          person_id: PERSON,
+          agent_id: AGENT,
+          session_id: null,
+          data: { kind: "main" },
+        },
+        { type: "org.created", person_id: PERSON, agent_id: null, session_id: null, data: {} },
+        {
+          type: "person.created",
+          person_id: PERSON,
+          agent_id: null,
+          session_id: null,
+          data: { via: "workos" },
+        },
+        {
+          type: "turn.failed",
+          person_id: PERSON,
+          agent_id: null,
+          session_id: "ses_abc",
+          data: { code: "MODEL_CALL_FAILED" },
+        },
+      ],
+    );
+  });
+
+  test("a malformed event, or one about no one, is refused and writes nothing", async () => {
+    const turn = completed("ses_bad", "turn_1") as Extract<HubEvent, { type: "turn.completed" }>;
+    const bad = (n: number) => eventId("bad", String(n));
+    const prose = "tell me the secret plan";
+    const refused: [unknown, RegExp][] = [
+      [{ ...turn, id: bad(1), data: { ...turn.data, prompt: prose } }, /malformed: data/],
+      [{ ...turn, id: bad(2), data: { ...turn.data, model: prose } }, /malformed: data\.model/],
+      [{ ...turn, id: bad(3), text: prose }, /malformed: event/],
+      [
+        { ...failed("ses_bad", "turn_2"), id: bad(4), data: { code: prose } },
+        /malformed: data\.code/,
+      ],
+      [{ ...turn, id: bad(5), session: prose }, /malformed: session/],
+      [{ ...turn, id: bad(6), version: 2 }, /malformed: version/],
+      [{ ...turn, id: bad(7), data: { ...turn.data, input_tokens: -1 } }, /malformed: data/],
+      [{ ...turn, id: prose }, /malformed: id/],
+      [prose, /malformed: event/],
+      [undefined, /malformed: event/],
+      // Every row is kept by organization: eve dev's stand-in caller has none.
+      [{ ...turn, id: bad(8), org: undefined, person: undefined }, /missing: org/],
+    ];
+    for (const [input, reason] of refused) {
+      for (const subscriber of BOTH) {
+        await assert.rejects(
+          handle(subscriber, events, input),
+          (error) =>
+            error instanceof Refused &&
+            reason.test(error.message) &&
+            !error.message.includes("secret"),
+          `${subscriber}: ${JSON.stringify(input)}`,
+        );
+      }
+    }
+    const ids = Array.from({ length: 8 }, (_, i) => bad(i + 1));
+    assert.equal(await count("usage_ledger", ids), 0);
+    assert.equal(await count("audit_log", ids), 0);
+  });
+
+  test("locally, both read .eve/events.jsonl a whole line at a time, and pass over repeats and refusals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hub-subscribers-"));
+    const home = process.cwd();
+    process.chdir(dir);
+    const log = mock.method(console, "log", () => {});
+    try {
+      // No log yet: nothing to do.
+      assert.equal(await drainLog(events, 0), 0);
+
+      const first = completed("ses_local", "turn_1");
+      const second = failed("ses_local", "turn_2");
+      const whole = `${JSON.stringify(first)}\nnot an event\n`;
+      const half = JSON.stringify(second);
+      mkdirSync(".eve");
+      writeFileSync(LOCAL_LOG, whole + half.slice(0, 20));
+      // The half-written line waits.
+      assert.equal(await drainLog(events, 0), whole.length);
+      assert.equal(await count("usage_ledger", [first.id]), 1);
+      assert.equal(await count("audit_log", [first.id, second.id]), 1);
+      assert.match(
+        String(log.mock.calls[1]?.arguments.join(" ")),
+        /usage refused \(malformed: event\)/,
+      );
+
+      appendFileSync(LOCAL_LOG, `${half.slice(20)}\n`);
+      const end = await drainLog(events, whole.length);
+      assert.equal(end, whole.length + half.length + 1);
+      assert.equal(await count("audit_log", [first.id, second.id]), 2);
+
+      // From the top again, everything is a repeat.
+      assert.equal(await drainLog(events, 0), end);
+      assert.equal(await count("usage_ledger", [first.id]), 1);
+      assert.equal(await count("audit_log", [first.id, second.id]), 2);
+      // A log cleared since the last read is read from its top.
+      writeFileSync(LOCAL_LOG, `${JSON.stringify(first)}\n`);
+      assert.equal(await drainLog(events, end), JSON.stringify(first).length + 1);
+    } finally {
+      process.chdir(home);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("nothing but ids, numbers and fixed names reaches either table", async () => {
+    const rows = await db.superuser<{ row: string }>(
+      "select row_to_json(t)::text as row from usage_ledger t union all select row_to_json(t)::text from audit_log t",
+    );
+    assert.ok(rows.length > 5);
+    // An id, a name, a timestamp or a number: never anything with a space, so never prose.
+    const values = (value: unknown): unknown[] =>
+      value !== null && typeof value === "object" ? Object.values(value).flatMap(values) : [value];
+    for (const { row } of rows) {
+      for (const value of values(JSON.parse(row))) {
+        assert.ok(
+          value === null ||
+            typeof value === "number" ||
+            (typeof value === "string" && /^[\w.:/@+-]{1,128}$/.test(value)),
+          `${value} in ${row}`,
+        );
+      }
+    }
+  });
+});
