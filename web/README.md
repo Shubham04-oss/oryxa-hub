@@ -102,6 +102,12 @@ The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides i
 for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
 Sign up, which have no header, get a thin strip along the top to drag by.
 
+Signed in, the page's background is see-through there, so the window's own translucent material
+shows through the sidebar and the header; the page (`.app-main`) stays solid. The frame sets the Dock
+badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
+checks it), and opens or closes the sidebar on the app's View → Toggle Sidebar, which sends an
+`oryxa-hub:toggle-sidebar` event. See `desktop/README.md`.
+
 ## Layout
 
 ```

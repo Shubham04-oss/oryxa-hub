@@ -20,6 +20,7 @@ import {
   saveChat,
   touchChat,
 } from "./data/chats.ts";
+import { dockBadge } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
 import { FrameView, Removed } from "./frame.tsx";
@@ -706,6 +707,17 @@ describe("agent replies", () => {
     expect(md("```js\nconst a = 1;\nconst")).toContain("const a = 1;");
     expect(md("| a | b |\n| - |")).toBeTruthy();
     expect(md("[half a link](https://exa")).toContain("half a link");
+  });
+});
+
+describe("the Mac app's Dock badge", () => {
+  it("takes a whole number from 0 to 999", () => {
+    for (const n of [0, 1, 4, 999]) expect(dockBadge(n)).toBe(n);
+  });
+
+  it("refuses anything else", () => {
+    for (const v of [-1, 1000, 2.5, Number.NaN, Number.POSITIVE_INFINITY, "4", null, undefined, {}])
+      expect(dockBadge(v)).toBeUndefined();
   });
 });
 

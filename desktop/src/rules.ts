@@ -54,3 +54,55 @@ export function permits(permission: string, requestingUrl: string, origin: strin
 export function userAgent(base: string, version: string): string {
   return `${base} OryxaHubMac/${version}`;
 }
+
+/** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
+export const pages = {
+  newChat: "/",
+  settings: "/settings",
+  today: "/today",
+  inbox: "/inbox",
+  agents: "/agents",
+} as const;
+
+export type Rect = { x: number; y: number; width: number; height: number };
+
+/** The smallest window that keeps the sidebar beside the page: the web app folds it below 768px. */
+export const minSize = { width: 800, height: 600 } as const;
+
+const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
+
+function overlap(a: Rect, b: Rect): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function isRect(value: unknown): value is Rect {
+  if (typeof value !== "object" || value === null) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    ["x", "y", "width", "height"].every((k) => Number.isFinite(r[k])) &&
+    (r.width as number) > 0 &&
+    (r.height as number) > 0
+  );
+}
+
+/**
+ * Where the window opens, from the place it was saved at: on the screen it overlaps most, or on
+ * the first screen (the main one) when none is left under it, and shrunk to fit that screen.
+ * Anything that isn't a saved place gives none, and the window opens at its default size.
+ */
+export function restoreBounds(saved: unknown, screens: readonly Rect[]): Rect | undefined {
+  if (!isRect(saved) || screens.length === 0) return undefined;
+  const screen = screens.reduce((best, s) => (overlap(s, saved) > overlap(best, saved) ? s : best));
+  const width = Math.round(clamp(saved.width, Math.min(minSize.width, screen.width), screen.width));
+  const height = Math.round(
+    clamp(saved.height, Math.min(minSize.height, screen.height), screen.height),
+  );
+  return {
+    x: Math.round(clamp(saved.x, screen.x, screen.x + screen.width - width)),
+    y: Math.round(clamp(saved.y, screen.y, screen.y + screen.height - height)),
+    width,
+    height,
+  };
+}

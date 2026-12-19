@@ -1651,7 +1651,13 @@ dialog.settings[open] {
   display: none;
 }
 
-/* Inside the Mac app: room for the window buttons, and the header drags the window. */
+/* Inside the Mac app: the window's own translucent material shows through the sidebar and the
+   header, as the design's .vib does. The page (.app-main) stays solid. */
+.mac-app body:has(.app) {
+  background: color-mix(in srgb, var(--surface-200) 55%, transparent);
+}
+
+/* Room for the window buttons, and the header drags the window. */
 .mac-app .app-header {
   padding-left: var(--mac-buttons);
   -webkit-app-region: drag;

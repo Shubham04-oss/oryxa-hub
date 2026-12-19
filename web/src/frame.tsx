@@ -9,7 +9,7 @@ import {
   newChatId,
   onChatsChange,
 } from "./data/chats.ts";
-import { type Frame, frameIsStandIn, hubReachable, loadFrame } from "./data/frame.ts";
+import { dockBadge, type Frame, frameIsStandIn, hubReachable, loadFrame } from "./data/frame.ts";
 import {
   AgentStateMarker,
   Empty,
@@ -151,6 +151,20 @@ export function FrameView(props: {
   useEffect(() => {
     if (narrow()) setSideOpen(false);
   }, [pathname]);
+  // The Mac app's View → Toggle Sidebar sends this (desktop/src/main.ts).
+  useEffect(() => {
+    const toggle = () => setSideOpen((isOpen) => !isOpen);
+    addEventListener("oryxa-hub:toggle-sidebar", toggle);
+    return () => removeEventListener("oryxa-hub:toggle-sidebar", toggle);
+  }, []);
+  // In the Mac app the Dock shows the open count, through the web's own Badging API; 0 and
+  // signing out clear it.
+  useEffect(() => {
+    const badge = dockBadge(open);
+    if (badge === undefined || !document.documentElement.classList.contains("mac-app")) return;
+    void navigator.setAppBadge(badge);
+    return () => void navigator.clearAppBadge();
+  }, [open]);
   return (
     <div className="app" data-side={sideOpen ? "open" : "closed"}>
       <header className="app-header">

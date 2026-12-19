@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { devOrigin, permits, route, userAgent, webOrigin } from "./rules.ts";
+import {
+  devOrigin,
+  minSize,
+  pages,
+  permits,
+  restoreBounds,
+  route,
+  userAgent,
+  webOrigin,
+} from "./rules.ts";
 
 const hub = "https://hub.example.com";
 
@@ -104,4 +114,80 @@ test("adds the Mac app's token to the user agent", () => {
     userAgent("Mozilla/5.0 (Macintosh)", "0.1.0"),
     "Mozilla/5.0 (Macintosh) OryxaHubMac/0.1.0",
   );
+});
+
+describe("the menu's pages", () => {
+  test("every one opens in the window, on the web app's own origin", () => {
+    for (const origin of [hub, devOrigin])
+      for (const path of Object.values(pages))
+        assert.equal(route(new URL(path, origin).href, origin), "window", path);
+  });
+
+  test("every one is a route the web app has", () => {
+    const router = readFileSync(new URL("../../web/src/router.tsx", import.meta.url), "utf8");
+    for (const path of Object.values(pages))
+      assert.match(router, new RegExp(`path: "${path}"`), path);
+  });
+
+  test("map to the design's items", () => {
+    assert.deepEqual(pages, {
+      newChat: "/",
+      settings: "/settings",
+      today: "/today",
+      inbox: "/inbox",
+      agents: "/agents",
+    });
+  });
+});
+
+describe("the window's saved place", () => {
+  const main = { x: 0, y: 25, width: 1728, height: 1092 };
+  const right = { x: 1728, y: 0, width: 2560, height: 1440 };
+
+  test("is kept when it still fits its screen", () => {
+    const place = { x: 200, y: 100, width: 1280, height: 820 };
+    assert.deepEqual(restoreBounds(place, [main, right]), place);
+    const there = { x: 2000, y: 200, width: 1600, height: 1000 };
+    assert.deepEqual(restoreBounds(there, [main, right]), there);
+  });
+
+  test("is moved back onto its screen when it hangs off an edge", () => {
+    assert.deepEqual(restoreBounds({ x: 1200, y: -40, width: 1000, height: 700 }, [main]), {
+      x: 728,
+      y: 25,
+      width: 1000,
+      height: 700,
+    });
+  });
+
+  test("moves to the main screen when its screen is gone, and shrinks to fit it", () => {
+    assert.deepEqual(restoreBounds({ x: 2400, y: 200, width: 2000, height: 1300 }, [main]), {
+      x: 0,
+      y: 25,
+      width: 1728,
+      height: 1092,
+    });
+  });
+
+  test("is never smaller than the window's minimum", () => {
+    assert.deepEqual(restoreBounds({ x: 10, y: 30, width: 300, height: 200 }, [main]), {
+      x: 10,
+      y: 30,
+      ...minSize,
+    });
+  });
+
+  test("is ignored when it isn't a place", () => {
+    for (const saved of [
+      undefined,
+      null,
+      "x",
+      {},
+      { x: 0, y: 0, width: 0, height: 600 },
+      { x: 0, y: 0, width: Number.NaN, height: 600 },
+      { x: "0", y: 0, width: 800, height: 600 },
+    ])
+      assert.equal(restoreBounds(saved, [main]), undefined, JSON.stringify(saved));
+    assert.equal(restoreBounds({ x: 0, y: 0, width: 800, height: 600 }, []), undefined);
+  });
 });

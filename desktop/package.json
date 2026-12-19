@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/*.test.ts\"",
     "check": "biome check . && tsc --noEmit && node --test \"src/*.test.ts\"",
-    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-http://localhost:5173}"
+    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-http://localhost:5173}",
+    "icon": "electron build/icon.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

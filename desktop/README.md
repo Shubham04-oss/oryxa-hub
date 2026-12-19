@@ -6,10 +6,29 @@ app's own origin, the address that also serves the hub's routes, so the session 
 bundled, and the Mac keeps only what a browser profile keeps (cookies and cache, in
 `~/Library/Application Support/Oryxa Hub`). Every web deploy reaches the app without an app update.
 
-What it adds over a browser tab: its own Dock icon and window, the Mac menus, and the window
-buttons inset over the web app's header. The page knows it is in the app by ` OryxaHubMac/<version>`
-at the end of its user agent. When it sees that, the web app leaves room for the buttons and lets
-its header drag the window (ORY-382).
+What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
+
+- **The window.** Dark always (`nativeTheme.themeSource`). The Mac's own translucent material
+  (`vibrancy: "sidebar"`) shows through the web app's sidebar and header; the page itself stays
+  solid. The window buttons sit in the web app's 44px header, centred on it, 16px from the left;
+  the header leaves them 78px. The window opens where it was last, moved back onto a screen that
+  still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
+  800×600, below which the web app folds its sidebar away.
+- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
+  Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents (Today ⌘1, Inbox ⌘2,
+  Agents ⌘3), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
+  reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
+  `src/rules.ts`), the way a link inside it does, so nothing reloads. Toggle Sidebar sends the page
+  an `oryxa-hub:toggle-sidebar` event, which the web app's frame listens for.
+- **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
+  sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
+  the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
+  in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number. The
+  count is 0 until the hub serves the inbox, so the badge stays empty for now.
+
+The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
+sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
+window's material show through (ORY-382, ORY-384).
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
@@ -22,8 +41,11 @@ its header drag the window (ORY-382).
 - **Permissions.** Only notifications, copying to the clipboard (`clipboard-sanitized-write`) and
   full screen are granted, and only to the web app's origin. Camera, microphone, location,
   clipboard reading, screen capture, devices and everything else are refused.
+- **The menu.** Every page item opens a route the web app has, on its origin; tested against
+  `web/src/router.tsx`.
 - **The page.** No Node integration, context isolation on, sandboxed renderer, and no preload: the
-  page needs nothing from the Mac. In the built app, Electron's fuses turn off running as Node,
+  page needs nothing from the Mac. Main sends it two fixed scripts, for the menu's page items and
+  Toggle Sidebar. The page reaches the Mac only through the web's Badging API, for the Dock count. In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
 ## The web app's origin
@@ -68,6 +90,10 @@ The app has no runtime dependencies, and `files` excludes every `node_modules`. 
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
+The icon is `build/icon.icns`, made from the design's comet (`web/public/comet.svg`) on a dark tile
+in the Mac's icon shape by `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`, with Electron,
+`sips` and `iconutil`). Run it again if the comet changes.
+
 ## Signing and notarisation (the owner, later)
 
 These need the owner's Apple Developer account, which no agent holds.
@@ -88,6 +114,7 @@ These need the owner's Apple Developer account, which no agent holds.
 
 - Signing and notarisation (above), auto-update and a tray icon.
 - Running chats on the person's own Claude or Codex (milestone 2, "Local eve").
-- An app icon: the build uses Electron's default.
+- ⌘K search: the design draws it, but there is no screen for it yet.
+- Native notifications: the web app sends none yet.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
   tries again.
