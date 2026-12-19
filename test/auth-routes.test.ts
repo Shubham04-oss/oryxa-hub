@@ -9,7 +9,7 @@ import {
   type WorkosSettings,
   workosAuth,
 } from "#lib/auth.ts";
-import { authHandlers, type Handler, STAND_IN } from "#lib/auth-routes.ts";
+import { authHandlers, type Handler, maySignUp, STAND_IN } from "#lib/auth-routes.ts";
 import { transaction } from "#lib/db.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -47,6 +47,7 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
       apiUrl: standIn.url,
       sessionSecret: "a test secret that is long enough to use",
       webOrigin: WEB,
+      signUpAllow: ["example.com"],
     };
     auth = authHandlers(settings);
   });
@@ -155,6 +156,43 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     assert.ok(!(caller instanceof Response));
     assert.equal(caller.principalId, me.body.person);
     assert.equal(caller.attributes.role, "owner");
+  });
+
+  test("only a listed address or domain creates a team, checked at the code and at the name", async () => {
+    const allow = settings.signUpAllow;
+    try {
+      // Off the list: the right code, then no pending sign-in and nothing to name.
+      const stranger = new Browser();
+      const refused = await stranger.signIn("eve@elsewhere.test");
+      assert.equal(refused.status, 403);
+      assert.equal(refused.body.code, "sign_up_closed");
+      assert.ok(!stranger.cookies.has(PENDING_COOKIE));
+      assert.equal((await stranger.call("team", { name: "Uninvited" })).status, 401);
+
+      // Listed by address, then taken off the list before the team is named.
+      settings.signUpAllow = [...allow, "eve@elsewhere.test"];
+      const listed = new Browser();
+      assert.equal((await listed.signIn("eve@elsewhere.test")).body.next, "name_team");
+      settings.signUpAllow = allow;
+      const late = await listed.call("team", { name: "Uninvited" });
+      assert.equal(late.status, 403);
+      assert.equal(late.body.code, "sign_up_closed");
+      assert.ok(!listed.cookies.has(PENDING_COOKIE));
+      assert.deepEqual(await superuser("select 1 from org where name = 'Uninvited'"), []);
+
+      // A person already in a team signs in whatever the list says.
+      settings.signUpAllow = ["joined.test"];
+      const founder = new Browser();
+      assert.equal((await founder.signIn("mo@joined.test")).body.next, "name_team");
+      assert.equal((await founder.call("team", { name: "Joined" })).body.next, "done");
+      settings.signUpAllow = [];
+      assert.deepEqual((await new Browser().signIn("mo@joined.test")).body, {
+        ok: true,
+        next: "done",
+      });
+    } finally {
+      settings.signUpAllow = allow;
+    }
   });
 
   test("sign out, then sign in again as the same person", async () => {
@@ -488,6 +526,16 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
         assert.ok(!String(row).includes("@example.com"), `${tablename}: ${row}`);
     }
   });
+});
+
+test("a listed address may sign up, or any address at exactly a listed domain", () => {
+  const allow = ["owner@oryxa.in", "example.com"];
+  assert.ok(maySignUp(allow, "owner@oryxa.in"));
+  assert.ok(maySignUp(allow, "ada@example.com"));
+  for (const address of ["other@oryxa.in", "ada@sub.example.com", "ada@notexample.com"]) {
+    assert.ok(!maySignUp(allow, address), address);
+  }
+  assert.ok(!maySignUp([], "ada@example.com"), "an empty list lets nobody in");
 });
 
 describe("without WorkOS", () => {

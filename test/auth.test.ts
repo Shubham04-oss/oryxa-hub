@@ -26,6 +26,7 @@ before(async () => {
     apiUrl: standIn.url,
     sessionSecret: "a test secret that is long enough to use",
     webOrigin: WEB,
+    signUpAllow: [],
   };
 });
 after(() => standIn?.close());
@@ -196,7 +197,12 @@ describe("the settings", () => {
       apiUrl: "https://api.workos.com",
       sessionSecret: "x".repeat(32),
       webOrigin: "https://app.example.com",
+      signUpAllow: [],
     });
+    assert.deepEqual(
+      workosFromEnv({ ...complete, HUB_SIGNUP_ALLOW: " Owner@Oryxa.in, oryxa.in ," })?.signUpAllow,
+      ["owner@oryxa.in", "oryxa.in"],
+    );
     assert.equal(
       workosFromEnv({ ...complete, WORKOS_API_URL: "http://127.0.0.1:4100" })?.apiUrl,
       "http://127.0.0.1:4100",
@@ -214,6 +220,9 @@ describe("the settings", () => {
       ["WORKOS_CLIENT_ID", "client_x/../../evil", /WORKOS_CLIENT_ID/],
       ["WORKOS_API_URL", "http://workos.evil.test", /WORKOS_API_URL must be https/],
       ["WORKOS_API_URL", "not a url", /WORKOS_API_URL is not a URL/],
+      ["HUB_SIGNUP_ALLOW", "*.oryxa.in", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "oryxa", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "a b@oryxa.in", /HUB_SIGNUP_ALLOW/],
     ] as const) {
       assert.throws(
         () => workosFromEnv({ ...complete, [name]: value }),

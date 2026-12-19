@@ -29,6 +29,9 @@ const signInRequired = (cookies?: string[]) =>
   fail(401, "sign_in_required", "Sign in to continue.", cookies);
 const slowDown = () => fail(429, "slow_down", "Too many tries. Wait a few minutes.");
 const invalidCode = () => fail(400, "invalid_code", "That code is not right, or it has expired.");
+// Only after a verified code, so it tells nothing to anyone but the address's owner.
+const signUpClosed = () =>
+  fail(403, "sign_up_closed", "Sign-up is not open to this address.", [setCookie("pending", "")]);
 
 /** What `me` says under `eve dev` with no WorkOS: the stand-in local caller. */
 export const STAND_IN = {
@@ -42,6 +45,10 @@ export const STAND_IN = {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const email = (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase() : "");
 const isEmail = (value: string) => value.length <= 254 && EMAIL.test(value);
+
+/** Whether this address may create a team: listed itself, or its exact domain is (ORY-378). */
+export const maySignUp = (allow: string[], address: string) =>
+  allow.some((entry) => (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)));
 
 async function body(request: Request): Promise<Record<string, unknown>> {
   const parsed: unknown = await request.json().catch(() => null);
@@ -266,8 +273,9 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
         }
         throw new WorkosFailed(reason);
       }
-      // Verified, in no organization yet: sign-up names one.
+      // Verified, in no organization yet: sign-up names one, if this address may.
       if (!signedIn.organizationId) {
+        if (!maySignUp(settings.signUpAllow, address)) return signUpClosed();
         const sealed = await hub.cookies.seal("pending", {
           em: address,
           uid: signedIn.user.id,
@@ -282,6 +290,8 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     team: route(signInRequired, async (request, context) => {
       const pending = await pendingOf(request);
       if (!pending?.rt || !pending.uid) return signInRequired();
+      // Again here: the list may have changed while the pending sign-in waited.
+      if (!maySignUp(settings.signUpAllow, pending.em)) return signUpClosed();
       const raw = (await body(request)).name;
       const name = typeof raw === "string" ? raw.trim() : "";
       // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
