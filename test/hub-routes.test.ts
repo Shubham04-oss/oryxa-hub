@@ -71,6 +71,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       apiUrl: standIn.url,
       sessionSecret: "a test secret that is long enough to use",
       webOrigin: WEB,
+      signUpAllow: ["example.com"],
     };
     hub = hubHandlers(settings);
     // The local event log is relative to the working directory: keep it out of the repository.

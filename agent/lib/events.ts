@@ -34,8 +34,11 @@ export const AGENT_FIELDS = [
 /** What a person may change on their profile, as `profile.changed` names it. */
 export const PROFILE_FIELDS = ["name", "time_zone", "work_start", "work_end"] as const;
 
-/** Every event type, with the fixed list of fields its `data` may hold. Anything else is refused. */
-const HubEvent = z.discriminatedUnion("type", [
+/**
+ * Every event type, with the fixed list of fields its `data` may hold. Anything else is refused,
+ * by `publish` on the way out and by the subscribers (scripts/subscribers.ts) on the way in.
+ */
+export const HubEvent = z.discriminatedUnion("type", [
   z.strictObject({
     ...envelope,
     type: z.literal("turn.completed"),

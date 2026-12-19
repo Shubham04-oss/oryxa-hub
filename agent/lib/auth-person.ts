@@ -85,6 +85,8 @@ export async function personFor(
       });
       // Only after the commit, so a rolled-back or lost race publishes nothing. Not awaited: a slow
       // or failed publish must not delay or fail sign-in, and `publish` never throws.
+      // ponytail: a crash between the commit and this publish loses these events, so the rows exist
+      // and no audit row says so; an outbox in the same transaction closes it (docs/schema.md, 5).
       void publishInOrder(
         createdEvents({ ...person, agentId, newOrg: !ids.org, via: "workos", now: new Date() }),
       );

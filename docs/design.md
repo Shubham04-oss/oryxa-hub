@@ -32,7 +32,7 @@ AWS, Mumbai
       |-- AgentCore Memory        what the agent remembers about each person
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
-      |       `-- SQS -> Lambda   the usage ledger and the audit log (the Lambdas come later)
+      |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)
       `-- Secrets Manager         every secret
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.

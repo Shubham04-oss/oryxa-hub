@@ -86,7 +86,7 @@ jobs:
 
       # Each task definition's latest revision (tofu's config, or the last deploy's) gets the new
       # image, so infra changes ride along with the next deploy.
-      - name: Prepare the database, then roll the hub
+      - name: Prepare the database, then roll the subscribers and the hub
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.NAME }}/hub:${{ env.TAG }}
           NETWORK: ${{ vars.HUB_TASK_NETWORK }}
@@ -114,20 +114,28 @@ jobs:
           echo "migrate exited with $code"
           test "$code" = 0
 
-          td="$(render hub)"
-          dep="$(aws ecs update-service --cluster "$NAME" --service hub --task-definition "$td" \
-            --query "service.deployments[?status=='PRIMARY'].id | [0]" --output text)"
-          # Follow this deployment by id: `services-stable` also ends stable after a circuit-breaker
-          # rollback, and the rollback becomes the new PRIMARY. 80 polls x 15 s = 20 minutes.
-          for _ in $(seq 80); do
-            state="$(aws ecs describe-services --cluster "$NAME" --services hub \
-              --query "services[0].deployments[?id=='$dep'].rolloutState | [0]" --output text)"
-            echo "hub $dep: $state"
-            case "$state" in
-              COMPLETED) echo "hub is on $td"; exit 0 ;;
-              IN_PROGRESS) sleep 15 ;;
-              *) echo "::error::hub did not roll out $td ($state): the circuit breaker rolls back"; exit 1 ;;
-            esac
-          done
-          echo "::error::hub did not finish rolling out $td in 20 minutes"
-          exit 1
+          # Rolls one service and follows that deployment by id: `services-stable` also ends stable
+          # after a circuit-breaker rollback, and the rollback becomes the new PRIMARY.
+          # 80 polls x 15 s = 20 minutes.
+          roll() {
+            local td dep state
+            td="$(render "$1")"
+            dep="$(aws ecs update-service --cluster "$NAME" --service "$1" --task-definition "$td" \
+              --query "service.deployments[?status=='PRIMARY'].id | [0]" --output text)"
+            for _ in $(seq 80); do
+              state="$(aws ecs describe-services --cluster "$NAME" --services "$1" \
+                --query "services[0].deployments[?id=='$dep'].rolloutState | [0]" --output text)"
+              echo "$1 $dep: $state"
+              case "$state" in
+                COMPLETED) echo "$1 is on $td"; return 0 ;;
+                IN_PROGRESS) sleep 15 ;;
+                *) echo "::error::$1 did not roll out $td ($state): the circuit breaker rolls back"; return 1 ;;
+              esac
+            done
+            echo "::error::$1 did not finish rolling out $td in 20 minutes"
+            return 1
+          }
+
+          # The subscribers first, so they know an event type before the hub publishes it.
+          roll events
+          roll hub

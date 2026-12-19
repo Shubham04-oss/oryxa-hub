@@ -31,6 +31,9 @@ mock_provider "aws" {
   mock_resource "aws_sqs_queue" {
     defaults = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mock.fifo" }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:ap-south-1:000000000000:oryxa-hub-dev-alarms" }
+  }
   mock_resource "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/mock" }
   }
@@ -182,8 +185,66 @@ run "hub_task_may_only_publish_to_its_bus" {
     error_message = "The hub's task must run as that role."
   }
   assert {
-    condition     = aws_ecs_task_definition.migrate.task_role_arn == null
+    condition = aws_ecs_task_definition.migrate.task_role_arn == null && (
+      aws_ecs_task_definition.events.task_role_arn != aws_ecs_task_definition.hub.task_role_arn
+    )
     error_message = "Only the hub's task may publish events."
+  }
+}
+
+run "events_task_holds_only_its_own_database_role" {
+  override_resource {
+    target = aws_secretsmanager_secret.events_database_url
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url" }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.execution["events"].policy).Statement[3].Resource == [
+      "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url",
+    ]
+    error_message = "The events task's execution role may read hub_events' database URL and no other secret."
+  }
+  assert {
+    condition = jsondecode(aws_ecs_task_definition.events.container_definitions)[0].secrets == [{
+      name      = "EVENTS_DATABASE_URL"
+      valueFrom = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/events/database-url"
+    }]
+    error_message = "The events task gets its database URL and no other secret."
+  }
+}
+
+run "events_task_may_only_take_from_its_own_queues" {
+  override_resource {
+    target = aws_sqs_queue.events["usage"]
+    values = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-usage.fifo" }
+  }
+  override_resource {
+    target = aws_sqs_queue.events["audit"]
+    values = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-audit.fifo" }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.events_task.policy).Statement == [{
+      Effect = "Allow"
+      Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+      Resource = [
+        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-audit.fifo",
+        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-usage.fifo",
+      ]
+    }]
+    error_message = "The events task may take events off its two queues and do nothing else."
+  }
+}
+
+run "every_dead_letter_queue_raises_an_alarm" {
+  assert {
+    condition = keys(aws_cloudwatch_metric_alarm.events_dead) == keys(aws_sqs_queue.events_dead) && alltrue([
+      for k, q in aws_sqs_queue.events_dead : (
+        aws_cloudwatch_metric_alarm.events_dead[k].dimensions.QueueName == q.name &&
+        aws_cloudwatch_metric_alarm.events_dead[k].threshold == 0 &&
+        aws_cloudwatch_metric_alarm.events_dead[k].comparison_operator == "GreaterThanThreshold" &&
+        aws_cloudwatch_metric_alarm.events_dead[k].alarm_actions == toset([aws_sns_topic.alarms.arn])
+      )
+    ])
+    error_message = "One event in any dead-letter queue must raise its alarm, sent to the alarms topic."
   }
 }
 
