@@ -172,6 +172,10 @@ describe("sign-in steps against the hub", () => {
     expect((await verify(refuse(503, "auth_unavailable"))).error).toBe("unreachable");
     const unsupported = await verify(refuse(403, "sign_in_method_unsupported"));
     expect(unsupported).toMatchObject({ step: "code", error: "unsupported" });
+    expect(await verify(refuse(403, "sign_up_closed"))).toEqual({
+      ...start,
+      error: "sign_up_closed",
+    });
   });
 
   it("answers that should never reach a real browser read as the hub being unreachable", async () => {
@@ -225,6 +229,10 @@ describe("sign-in steps against the hub", () => {
       (await advance(onTeam, { type: "team", name: ` ${"x".repeat(100)} ` }, long.api)).step,
     ).toBe("done");
     expect(await team(refuse(401, "sign_in_required"))).toEqual({ ...start, error: "restart" });
+    expect(await team(refuse(403, "sign_up_closed"))).toEqual({
+      ...start,
+      error: "sign_up_closed",
+    });
   });
 
   it("organization: each answer of organization", async () => {

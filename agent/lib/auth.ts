@@ -13,6 +13,8 @@ export type WorkosSettings = {
   sessionSecret: string;
   /** The web app's origin; a state-changing request from anywhere else is refused. */
   webOrigin: string;
+  /** Who may create a team: full addresses and domains, lowercase. Empty means nobody. */
+  signUpAllow: string[];
 };
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -57,7 +59,22 @@ export function workosFromEnv(env: NodeJS.ProcessEnv = process.env): WorkosSetti
     apiUrl: urlSetting("WORKOS_API_URL", env.WORKOS_API_URL || "https://api.workos.com").origin,
     sessionSecret,
     webOrigin,
+    signUpAllow: signUpAllowFrom(env.HUB_SIGNUP_ALLOW ?? ""),
   };
+}
+
+/** `HUB_SIGNUP_ALLOW`: comma-separated addresses (`someone@oryxa.in`) and domains (`oryxa.in`). */
+function signUpAllowFrom(value: string): string[] {
+  const entries = value
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (!/^([^\s@,]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(entry)) {
+      throw new Error("HUB_SIGNUP_ALLOW has an entry that is not an address or a domain");
+    }
+  }
+  return entries;
 }
 
 // jose's codes for a token that is wrong, as opposed to keys that could not be fetched.

@@ -17,6 +17,7 @@ export type FlowError =
   | "invalid_organization"
   | "restart"
   | "unsupported"
+  | "sign_up_closed"
   | "unreachable";
 
 export type Flow = {
@@ -85,6 +86,8 @@ export async function advance(flow: Flow, action: Action, api: AuthApi = authApi
     if (error.code === "sign_in_required") return { ...start, error: "restart" };
     // WorkOS wants a step this cut lacks (two-step codes, company login).
     if (error.code === "sign_in_method_unsupported") return { ...flow, error: "unsupported" };
+    // The address is not on the hub's sign-up list: back to the email, for another address.
+    if (error.code === "sign_up_closed") return { ...start, error: "sign_up_closed" };
     const code = known.has(error.code as FlowError) ? (error.code as FlowError) : "unreachable";
     return { ...flow, error: code, resent: false };
   }
@@ -99,6 +102,7 @@ const errorLines: Record<FlowError, string> = {
   invalid_organization: "Choose one of these organizations.",
   restart: "That took too long. Start again with your email.",
   unsupported: "This account needs a sign-in step we do not support yet.",
+  sign_up_closed: "This address cannot sign up yet.",
   unreachable: "Cannot reach the hub.",
 };
 

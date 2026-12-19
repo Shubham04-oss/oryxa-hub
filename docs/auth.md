@@ -76,8 +76,8 @@ under `/eve/v1/auth/`, JSON in and out:
 | Route | Body | Answers |
 | --- | --- | --- |
 | `POST code/start` | `{ email }` | `200 { ok: true }` always. `400 invalid_email`, `429 slow_down` |
-| `POST code/verify` | `{ email, code }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 person_removed`, `403 sign_in_method_unsupported`, `429 slow_down`, `503 auth_unavailable` |
-| `POST team` | `{ name }` | Needs the pending cookie. `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `503 auth_unavailable` |
+| `POST code/verify` | `{ email, code }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `429 slow_down`, `503 auth_unavailable` |
+| `POST team` | `{ name }` | Needs the pending cookie. `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `403 sign_up_closed`, `503 auth_unavailable` |
 | `POST organization` | `{ organizationId }` | Needs the pending cookie. `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_organization`, `401 sign_in_required`, `403 person_removed`, `503 auth_unavailable` |
 | `GET me` | | `200 { person, email, organization: { name }, role, standIn: false }`. `401 sign_in_required`, `401 invalid_token` (refresh, then retry), `403 person_removed`, `503 auth_unavailable` |
 | `POST refresh` | | `200 { ok: true }` and a renewed session cookie. `401 sign_in_required`, `503 auth_unavailable` |
@@ -95,7 +95,8 @@ Hop by hop:
 2. **Checking the code.** `code/verify` authenticates with WorkOS (Magic Auth: sign-in or sign-up).
    What comes back decides the next step:
    - in one organization: the session starts (step 5);
-   - in none, a new person: a pending sign-in, and the web app asks for a team name;
+   - in none, a new person: a pending sign-in, and the web app asks for a team name, but only if
+     the address may sign up (step 3); otherwise `403 sign_up_closed` and no pending sign-in;
    - in several: WorkOS answers `organization_selection_required` with the organizations; a pending
      sign-in, and the web app shows them.
    A wrong or expired code is `400 invalid_code` (codes last 10 minutes). If WorkOS asks for a step
@@ -104,6 +105,15 @@ Hop by hop:
    person a member, and refreshes the WorkOS session into that organization. The person is the
    owner of our new `org`, which takes the name **(call)**. Joining an existing organization is by
    invitation, built with the team pages.
+
+   **Who may sign up** (ORY-378, the owner's decision of 2026-12-19): only an address listed in
+   `HUB_SIGNUP_ALLOW`, or any address at exactly a listed domain. The setting is comma-separated
+   addresses and domains (`someone@oryxa.in, oryxa.in`); a subdomain is not its parent's. Empty or
+   unset, nobody may sign up. The hub checks it in `code/verify` before asking for a team name, and
+   again in `team`, since the list may change while a pending sign-in waits. A refused person has
+   already proved they own the address, so `403 sign_up_closed` tells nothing to anyone else; the
+   web app goes back to the email step with "This address cannot sign up yet." No team, person or
+   agent is created. Signing in to a team the person already belongs to is not checked.
 4. **Choosing an organization.** `organization` accepts only one of the organizations offered, and
    completes the pending WorkOS sign-in with it.
 5. **The session.** The hub checks WorkOS's access token as in step 7 below, finds or creates the
