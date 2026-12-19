@@ -1,7 +1,8 @@
 # web
 
-The hub's web app: a plain, working shell for the owner to redesign. React 19 on Vite, with
-TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from `eve/react` for chat.
+The hub's web app, in the owner's design (the claude.ai design artifact "Oryxa Hub home"). React 19
+on Vite, with TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from
+`eve/react` for chat.
 
 ## Run it
 
@@ -78,18 +79,38 @@ conversations (before telling the hub), so the next person on the same browser s
 
 ## Where to restyle
 
-`src/tokens.css` holds every colour, size and space, and the few rules that use them. Markup is
-plain and semantic; the shared pieces (approval card, agent-state marker, run-mode and permission
+`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only;
+gold only for what needs you), then the rules that use them. Motion runs only when the person has not
+asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
 controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
+
+Type is Inter when it is installed and the system face otherwise (San Francisco on a Mac). No web
+font is loaded, so no third party sees a visit.
+
+The pictures in `public/` are the design's own, copied byte for byte from the artifact's assets:
+
+| File | What | Artifact asset |
+| --- | --- | --- |
+| `agent-main.svg` | The main agent (the planet) | `ef9ae6f58622fe1d6c6345bd68811d86` |
+| `agent-specialist.svg` | A specialist (the moon) | `86b61e9ce563d041c405b49c06a4260a` |
+| `comet.svg` | The comet mark | `881e4b9750859dbdaf3debfe2ccba94a` |
+
+## Inside the Mac app
+
+The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides its title bar.
+`src/main.tsx` then marks `<html class="mac-app">`, and `tokens.css` leaves 78px at the header's left
+for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
+Sign up, which have no header, get a thin strip along the top to drag by.
 
 ## Layout
 
 ```
 src/auth.tsx      who is signed in, as the hub's `me` answers
 src/router.tsx    the routes; "/" opens a new conversation
-src/frame.tsx     navigation, inbox count, agent state, account
+src/frame.tsx     header and sidebar: navigation, the main agent, its chats, inbox count, account
 src/pages/        one file per page; each exports a page and a view that takes its state
 src/data/         one module per page (stand-ins until the hub serves them), and auth.ts
+public/           the design's pictures (see "Where to restyle")
 ```
 
 ## Real and stand-in

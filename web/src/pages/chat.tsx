@@ -329,7 +329,7 @@ export function ChatView(props: {
             }}
           />
           {props.canStop && (
-            <button type="button" className="icon-button" onClick={props.onStop}>
+            <button type="button" className="icon-button stop" onClick={props.onStop}>
               <Icon name="stop" />
               <span className="sr-only">Stop</span>
             </button>

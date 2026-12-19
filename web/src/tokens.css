@@ -146,6 +146,11 @@ textarea {
   color: var(--ink-faint);
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-300) transparent;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1002,6 +1007,10 @@ dialog.confirm[open] {
   gap: var(--space-3);
 }
 
+.section .section {
+  margin-top: var(--space-3);
+}
+
 .section-head {
   display: flex;
   align-items: center;
@@ -1135,6 +1144,11 @@ button.list-row:hover {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.list-row-top .caption {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Agents */
@@ -1473,6 +1487,11 @@ dialog.settings[open] {
   height: 36px;
 }
 
+.composer .stop {
+  color: var(--ink);
+  background: var(--wash-strong);
+}
+
 .file-input:focus-visible + :where(label) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -1676,7 +1695,8 @@ dialog.settings[open] {
     box-shadow: var(--shadow-pop);
   }
 
-  .account-label {
+  .account-label,
+  .app-title {
     display: none;
   }
 

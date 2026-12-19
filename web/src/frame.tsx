@@ -171,6 +171,8 @@ export function FrameView(props: {
           <Icon name="plus" />
           New chat
         </Link>
+        {/* The hub's stand-in under eve dev, marked where it is always seen. */}
+        {props.person.standIn && <span className="stand-in">Stand-in person</span>}
         <button type="button" className="account-button" popoverTarget={menuId}>
           <span className="avatar" aria-hidden="true">
             {name.slice(0, 1).toUpperCase()}
@@ -180,10 +182,7 @@ export function FrameView(props: {
           <Icon name="chevron" />
         </button>
         <div id={menuId} popover="auto" className="menu">
-          <p className="menu-name">
-            {name}
-            {props.person.standIn && <span className="stand-in">Stand-in person</span>}
-          </p>
+          <p className="menu-name">{name}</p>
           <p className="caption">{props.person.organizationName}</p>
           {frameIsStandIn && <StandIn />}
           <button type="button" className="menu-item" onClick={props.onSignOut}>

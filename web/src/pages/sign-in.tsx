@@ -2,7 +2,7 @@
 // organization when the hub asks. Our own screens; WorkOS works behind the hub. No password.
 // The email and code live only in this component's memory, never in browser storage.
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { safeReturnTo, useSession } from "../auth.tsx";
 import { type AuthApi, authApi, HubError, type Next, type Organization } from "../data/auth.ts";
 
@@ -187,6 +187,13 @@ export function CodeFlowView(props: {
   const { flow, typed, busy, mode } = props;
   const fieldId = useId();
   const errorId = useId();
+  const side = useRef<HTMLDivElement>(null);
+  const unsupported = flow.error === "unsupported";
+  // A new step replaces the field that had focus, so focus moves to the new step's first control.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per step shown.
+  useEffect(() => {
+    side.current?.querySelector<HTMLElement>(".auth-step :is(input, button)")?.focus();
+  }, [flow.step, unsupported]);
   const error = flow.error && (
     <p id={errorId} role="alert" className="error">
       {errorLines[flow.error]}{" "}
@@ -223,7 +230,7 @@ export function CodeFlowView(props: {
           </span>
           <img className="mascot bob" src="/agent-main.svg" alt="" width="150" height="150" />
         </div>
-        <div className="auth-side">
+        <div className="auth-side" ref={side}>
           <header className="auth-brand">
             <img src="/comet.svg" alt="Oryxa" width="52" height="52" />
             <span className="wordmark" aria-hidden="true">

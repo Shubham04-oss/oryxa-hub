@@ -243,6 +243,7 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
   const id = useId();
   return (
     <form
+      className="section"
       aria-labelledby={`${id}-heading`}
       onSubmit={(event) => {
         event.preventDefault();
