@@ -1,31 +1,30 @@
 /* The one home for design values: the Oryxa Hub design system's tokens (dark only), then the
    element and class rules that use only them. Source: the design system "Oryxa Hub",
-   ds/oryxahub/tokens.json in the claude.ai artifact "Oryxa Hub home". */
+   ds/oryxahub/tokens.json in the claude.ai artifact "Oryxa Hub home". Colours are neutral greys and
+   black, never blue: the owner's call, 19 Dec. */
 :root {
   color-scheme: dark;
 
   /* Colour */
-  --ground: #030308;
-  --surface-100: #0a0a14;
-  --surface-200: #11111f;
-  --surface-300: #1c1c2e;
-  --ink: #eef0fa;
-  --ink-muted: #aeb4d0;
-  --ink-faint: #8f96b8;
-  --ink-on-accent: #030308;
+  --ground: #000000;
+  --surface-100: #0b0b0b;
+  --surface-200: #141414;
+  --surface-300: #262626;
+  --ink: #f2f2f2;
+  --ink-muted: #ababab;
+  --ink-faint: #8c8c8c;
+  --ink-on-accent: #000000;
   /* Needs you, and nothing else. */
   --gold: #d98e62;
   --gold-soft: #2a1a12;
-  --agent-periwinkle: #9aa6e0;
   --agent-sage: #8cc2a8;
   --agent-wheat: #dcc48a;
   --agent-blush: #d897ab;
   --agent-mauve: #c3a6d6;
-  --agent-mist: #8fb8d6;
-  --status-working: #9aa6e0;
+  --status-working: #f2f2f2;
   --status-done: #8cc2a8;
   --status-refused: #e08a8a;
-  --focus: #eef0fa;
+  --focus: #f2f2f2;
   /* From the drawn screens: the translucent fill of quiet buttons and hovered rows. */
   --wash: #ffffff12;
   --wash-strong: #ffffff1f;
@@ -577,7 +576,7 @@ dialog {
 
 /* ::backdrop does not see custom properties everywhere: the ground at 65%. */
 dialog::backdrop {
-  background: rgb(3 3 8 / 65%);
+  background: rgb(0 0 0 / 65%);
 }
 
 dialog.confirm {

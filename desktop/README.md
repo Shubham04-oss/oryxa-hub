@@ -90,7 +90,7 @@ The app has no runtime dependencies, and `files` excludes every `node_modules`. 
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
-The icon is `build/icon.icns`, made from the design's comet (`web/public/comet.svg`) on a dark tile
+The icon is `build/icon.icns`, made from the design's comet (`web/public/comet.svg`) on a graphite tile
 in the Mac's icon shape by `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`, with Electron,
 `sips` and `iconutil`). Run it again if the comet changes.
 

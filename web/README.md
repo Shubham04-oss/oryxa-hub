@@ -79,8 +79,9 @@ conversations (before telling the hub), so the next person on the same browser s
 
 ## Where to restyle
 
-`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only;
-gold only for what needs you), then the rules that use them. Motion runs only when the person has not
+`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
+in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
+then the rules that use them. Motion runs only when the person has not
 asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
 controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
 

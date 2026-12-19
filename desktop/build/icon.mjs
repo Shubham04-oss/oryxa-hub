@@ -1,6 +1,6 @@
 // Builds build/icon.icns from the design's comet (web/public/comet.svg): `pnpm icon`, on a Mac.
-// The comet sits on a dark tile in the Mac's icon shape (824px of 1024, a superellipse), coloured
-// like the design's window backdrop. Electron draws it; sips and iconutil make the .icns.
+// The comet sits on a graphite tile in the Mac's icon shape (824px of 1024, a superellipse): grey
+// and black, never blue (the owner's call). Electron draws it; sips and iconutil make the .icns.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,9 +17,8 @@ const tile = Array.from({ length: 360 }, (_, i) => {
 }).join(" ");
 const html = `<body style="margin:0;background:transparent"><svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
 <defs><clipPath id="tile"><polygon points="${tile}"/></clipPath>
-<radialGradient id="violet" cx="30%" cy="28%" r="60%"><stop offset="0" stop-color="#3b2a6b"/><stop offset="1" stop-color="#3b2a6b" stop-opacity="0"/></radialGradient>
-<radialGradient id="blue" cx="78%" cy="82%" r="55%"><stop offset="0" stop-color="#1d3466"/><stop offset="1" stop-color="#1d3466" stop-opacity="0"/></radialGradient></defs>
-<g clip-path="url(#tile)"><rect width="1024" height="1024" fill="#05050c"/><rect width="1024" height="1024" fill="url(#violet)"/><rect width="1024" height="1024" fill="url(#blue)"/>
+<radialGradient id="light" cx="30%" cy="24%" r="75%"><stop offset="0" stop-color="#3a3a3a"/><stop offset="1" stop-color="#3a3a3a" stop-opacity="0"/></radialGradient></defs>
+<g clip-path="url(#tile)"><rect width="1024" height="1024" fill="#0a0a0a"/><rect width="1024" height="1024" fill="url(#light)"/>
 <image href="data:image/svg+xml;base64,${comet}" x="222" y="222" width="580" height="580"/></g>
 <polygon points="${tile}" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3"/></svg></body>`;
 
