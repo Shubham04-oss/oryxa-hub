@@ -1,4 +1,4 @@
-// Shared pieces, built once. Every page uses these; restyle them in tokens.css.
+// Shared pieces, built once. Every page uses these; their look lives in tokens.css.
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 /** The hub refused this page for this person. Only the data layer throws it. */
@@ -39,6 +39,15 @@ export function useLoad<T>(
   return [load, retry, update];
 }
 
+/** The quiet "Loading" line; it shimmers unless the person asked for less motion. */
+export function Loading() {
+  return (
+    <p className="loading" data-text="Loading">
+      Loading
+    </p>
+  );
+}
+
 /** Renders the loading, unreachable and not-available states, or the page itself. */
 export function Loaded<T>(props: {
   load: Load<T>;
@@ -46,9 +55,9 @@ export function Loaded<T>(props: {
   children: (data: T) => ReactNode;
 }) {
   const { load } = props;
-  if (load.state === "loading") return <p className="muted">Loading</p>;
+  if (load.state === "loading") return <Loading />;
   if (load.state === "unreachable") return <Unreachable onRetry={props.retry} />;
-  if (load.state === "not-available") return <p>Not available.</p>;
+  if (load.state === "not-available") return <p className="notice">Not available.</p>;
   return props.children(load.data);
 }
 
@@ -70,8 +79,8 @@ export function useSave(): [SaveState, (write: () => Promise<unknown>) => Promis
 }
 
 export function SaveStatus({ state }: { state: SaveState }) {
-  if (state === "saving") return <span className="muted">Saving</span>;
-  if (state === "saved") return <span className="muted">Saved</span>;
+  if (state === "saving") return <span className="caption">Saving</span>;
+  if (state === "saved") return <span className="caption">Saved</span>;
   if (state === "failed")
     return (
       <span className="error" role="alert">
@@ -83,7 +92,7 @@ export function SaveStatus({ state }: { state: SaveState }) {
 
 /** One line when a section has nothing to show. */
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="muted">{children}</p>;
+  return <p className="empty">{children}</p>;
 }
 
 /** Marks what the hub cannot serve yet, so nobody mistakes it for real data. */
@@ -93,9 +102,9 @@ export function StandIn() {
 
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
-    <p role="alert">
+    <p className="notice" role="alert">
       Cannot reach the hub.{" "}
-      <button type="button" onClick={onRetry}>
+      <button type="button" className="button small" onClick={onRetry}>
         Try again
       </button>
     </p>
@@ -117,6 +126,85 @@ export function AgentStateMarker({ state }: { state: AgentState }) {
     <span className="agent-state" data-state={state}>
       {agentStateWords[state]}
     </span>
+  );
+}
+
+/** An agent's picture: the planet for the main agent, a moon for a specialist. */
+export function Mascot(props: { kind?: "main" | "specialist"; size: number; className?: string }) {
+  const src = props.kind === "specialist" ? "/agent-specialist.svg" : "/agent-main.svg";
+  return (
+    <img
+      className={props.className ?? "mascot"}
+      src={src}
+      alt=""
+      width={props.size}
+      height={props.size}
+    />
+  );
+}
+
+const icons = {
+  sidebar: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="4" />
+      <path d="M9.5 4v16" />
+    </>
+  ),
+  today: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </>
+  ),
+  chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />,
+  inbox: (
+    <>
+      <path d="M3 13h4.4c.4 0 .8.3 1 .7l.5 1.1c.2.4.6.7 1 .7h4.2c.4 0 .8-.3 1-.7l.5-1.1c.2-.4.6-.7 1-.7H21" />
+      <path d="M3 13.5c0-2 0-3 .4-3.8l1.4-3.1C5.5 5 6.9 4 8.5 4h7c1.6 0 3 1 3.7 2.6l1.4 3.1c.4.8.4 1.8.4 3.8V15c0 2.8 0 4.2-.9 5.1-.9.9-2.3.9-5.1.9H9c-2.8 0-4.2 0-5.1-.9C3 19.2 3 17.8 3 15z" />
+    </>
+  ),
+  agents: (
+    <>
+      <circle cx="12" cy="12" r="3.5" />
+      <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-20 12 12)" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </>
+  ),
+  chevron: <path d="M6 9l6 6 6-6" />,
+  back: <path d="M15 6l-6 6 6 6" />,
+  forward: <path d="M9 6l6 6-6 6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  attach: (
+    <path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" />
+  ),
+  send: <path d="M12 19V5M5 12l7-7 7 7" />,
+  stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />,
+};
+
+/** A line icon, always beside words (visible or for screen readers), never alone. */
+export function Icon({ name }: { name: keyof typeof icons }) {
+  return (
+    <svg
+      className="icon"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {icons[name]}
+    </svg>
   );
 }
 
@@ -143,22 +231,29 @@ export function ApprovalCard(props: {
   const state = props.state ?? "idle";
   const busy = state === "sending";
   return (
-    <article className="card" aria-busy={busy}>
-      <p>
-        <strong>{props.who}</strong>: {props.what}
-      </p>
-      {props.why && <p>Why: {props.why}</p>}
-      {props.waited && <p className="muted">Waiting {props.waited}</p>}
+    <article className="approval" aria-busy={busy}>
+      <header className="approval-head">
+        <Mascot size={26} />
+        <span className="approval-who">
+          <strong>{props.who}</strong>
+          {props.waited && <span className="caption">Waiting {props.waited}</span>}
+        </span>
+        <span className="needs-you">Needs you</span>
+      </header>
+      <p className="approval-what">{props.what}</p>
+      {props.why && <p className="approval-why">Why: {props.why}</p>}
       {props.detail}
       {state === "already" ? (
-        <p>Already answered.</p>
+        <p className="notice">Already answered.</p>
       ) : (
         <>
-          <div className="card-actions">
-            {props.options.map((option) => (
+          <div className="actions">
+            {props.options.map((option, index) => (
               <button
                 key={option.id}
                 type="button"
+                // Gold is the one primary action on something that needs the person.
+                className={index === 0 ? "button gold" : "button"}
                 disabled={busy}
                 onClick={() => props.onAnswer({ optionId: option.id })}
               >
@@ -168,20 +263,28 @@ export function ApprovalCard(props: {
           </div>
           {props.freeform && (
             <form
-              className="card-actions"
+              className="answer"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (text.trim()) props.onAnswer({ text: text.trim() });
               }}
             >
-              <label htmlFor={textId}>Your answer</label>
-              <input id={textId} value={text} onChange={(e) => setText(e.target.value)} />
-              <button type="submit" disabled={busy}>
+              <label htmlFor={textId} className="sr-only">
+                Your answer
+              </label>
+              <input
+                id={textId}
+                className="field"
+                placeholder="Your answer"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+              <button type="submit" className="button" disabled={busy}>
                 Answer
               </button>
             </form>
           )}
-          {busy && <p className="muted">Sending your answer</p>}
+          {busy && <p className="caption">Sending your answer</p>}
           {state === "failed" && (
             <p className="error" role="alert">
               Your answer did not go through. Try again.
@@ -213,16 +316,22 @@ export function ConfirmDialog(props: {
   }, []);
   const ready = props.word === undefined || typed === props.word;
   return (
-    <dialog ref={ref} aria-labelledby={titleId} onCancel={props.onCancel}>
+    <dialog ref={ref} className="confirm" aria-labelledby={titleId} onCancel={props.onCancel}>
       <h2 id={titleId}>{props.title}</h2>
       {props.children}
       {props.word !== undefined && (
-        <p>
-          <label htmlFor={wordId}>Type "{props.word}" to confirm</label>{" "}
-          <input id={wordId} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <p className="confirm-word">
+          <label htmlFor={wordId}>Type "{props.word}" to confirm</label>
+          <input
+            id={wordId}
+            className="field"
+            autoComplete="off"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
         </p>
       )}
-      <div className="card-actions">
+      <div className="confirm-actions">
         <button type="button" onClick={props.onCancel}>
           Cancel
         </button>
@@ -249,22 +358,26 @@ export function PermissionControl(props: {
   const [confirming, setConfirming] = useState(false);
   const name = useId();
   return (
-    <fieldset>
+    <fieldset className="choices">
       <legend>Permission</legend>
-      {permissions.map((p) => (
-        <label key={p.value} className="choice">
-          <input
-            type="radio"
-            name={name}
-            checked={props.value === p.value}
-            onChange={() =>
-              p.value === "do_anything" ? setConfirming(true) : props.onChange(p.value)
-            }
-          />{" "}
-          {p.label}
-          <span className="muted"> {p.line}</span>
-        </label>
-      ))}
+      <div className="choice-grid">
+        {permissions.map((p) => (
+          <label key={p.value} className="choice">
+            <input
+              type="radio"
+              name={name}
+              checked={props.value === p.value}
+              onChange={() =>
+                p.value === "do_anything" ? setConfirming(true) : props.onChange(p.value)
+              }
+            />
+            <span className="choice-text">
+              <span className="choice-label">{p.label}</span>
+              <span className="choice-line">{p.line}</span>
+            </span>
+          </label>
+        ))}
+      </div>
       {confirming && (
         <ConfirmDialog
           title="Do anything?"
@@ -302,25 +415,29 @@ export function RunModeControl(props: {
 }) {
   const name = useId();
   return (
-    <fieldset>
+    <fieldset className="choices">
       <legend>Run mode</legend>
-      {runModes.map((m) => {
-        const off = m.value !== "cloud" && !props.laptopPaired;
-        return (
-          <label key={m.value} className="choice">
-            <input
-              type="radio"
-              name={name}
-              disabled={off}
-              checked={props.value === m.value}
-              onChange={() => props.onChange(m.value)}
-            />{" "}
-            {m.label}
-            <span className="muted"> {m.line}</span>
-            {off && <span className="muted"> Pair a laptop first.</span>}
-          </label>
-        );
-      })}
+      <div className="choice-grid">
+        {runModes.map((m) => {
+          const off = m.value !== "cloud" && !props.laptopPaired;
+          return (
+            <label key={m.value} className="choice">
+              <input
+                type="radio"
+                name={name}
+                disabled={off}
+                checked={props.value === m.value}
+                onChange={() => props.onChange(m.value)}
+              />
+              <span className="choice-text">
+                <span className="choice-label">{m.label}</span>
+                <span className="choice-line">{m.line}</span>
+                {off && <span className="choice-line">Pair a laptop first.</span>}
+              </span>
+            </label>
+          );
+        })}
+      </div>
     </fieldset>
   );
 }

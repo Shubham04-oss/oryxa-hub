@@ -1,9 +1,27 @@
 // The frame around every signed-in page: navigation, whether something needs you, and the way out.
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { type Person, useSession } from "./auth.tsx";
+import {
+  type ChatSummary,
+  chatsAreStandIn,
+  listChats,
+  newChatId,
+  onChatsChange,
+} from "./data/chats.ts";
 import { type Frame, frameIsStandIn, hubReachable, loadFrame } from "./data/frame.ts";
-import { AgentStateMarker, type Load, StandIn, Unreachable, useLoad } from "./ui.tsx";
+import {
+  AgentStateMarker,
+  Empty,
+  Icon,
+  type Load,
+  Loading,
+  Mascot,
+  StandIn,
+  Unreachable,
+  useLoad,
+  waited,
+} from "./ui.tsx";
 
 export function AppFrame() {
   const session = useSession();
@@ -15,9 +33,19 @@ export function AppFrame() {
       void navigate({ to: "/sign-in", search: { returnTo: pathname + search }, replace: true });
     }
   }, [session.status, navigate]);
-  if (session.status === "unreachable") return <Unreachable onRetry={session.reload} />;
+  if (session.status === "unreachable")
+    return (
+      <main className="bare">
+        <Unreachable onRetry={session.reload} />
+      </main>
+    );
   if (session.status === "removed") return <Removed onSignOut={session.signOut} />;
-  if (!session.person) return <p className="muted">Loading</p>;
+  if (!session.person)
+    return (
+      <main className="bare">
+        <Loading />
+      </main>
+    );
   return (
     <SignedInFrame
       person={session.person}
@@ -32,9 +60,11 @@ export function AppFrame() {
 /** Removed from the organization: nothing here works any more, so only the way out is offered. */
 export function Removed({ onSignOut }: { onSignOut: () => void }) {
   return (
-    <main className="frame-main">
-      <p role="alert">Not available.</p>
-      <button type="button" onClick={onSignOut}>
+    <main className="bare">
+      <p className="notice" role="alert">
+        Not available.
+      </p>
+      <button type="button" className="button" onClick={onSignOut}>
         Sign out
       </button>
     </main>
@@ -50,6 +80,9 @@ function SignedInFrame(props: {
   const [frame, retryFrame] = useLoad(loadFrame);
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
+  const person = props.person.id;
+  const [chats, setChats] = useState(() => listChats(person));
+  useEffect(() => onChatsChange(() => setChats(listChats(person))), [person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
   useEffect(() => {
     void hubReachable().then(setReachable);
@@ -59,6 +92,7 @@ function SignedInFrame(props: {
       person={props.person}
       frame={frame}
       reachable={reachable}
+      chats={chats}
       onRetry={() => {
         setCheck((n) => n + 1);
         retryFrame();
@@ -71,96 +105,186 @@ function SignedInFrame(props: {
   );
 }
 
-const pages = [
-  { to: "/today", label: "Today" },
-  { to: "/inbox", label: "Inbox" },
-  { to: "/agents", label: "Agents" },
-  { to: "/settings", label: "Settings" },
+const titles = [
+  ["/today", "Today"],
+  ["/inbox", "Inbox"],
+  ["/agents", "Agents"],
+  ["/settings", "Settings"],
 ] as const;
+
+// The sidebar sits over the page on a narrow screen, so it starts closed there.
+const narrow = () =>
+  typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
 
 export function FrameView(props: {
   person: Person;
   frame: Load<Frame>;
   reachable: boolean;
+  /** This browser's conversations, newest first. */
+  chats?: readonly ChatSummary[];
   onRetry: () => void;
   onSignOut: () => void;
   signOutFailed?: boolean;
   children: ReactNode;
 }) {
-  const [navOpen, setNavOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(() => !narrow());
+  const sideId = useId();
+  const menuId = useId();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  const onChat = pathname === "/" || pathname.startsWith("/chat");
+  const chats = props.chats ?? [];
+  const onChat = pathname === "/" || pathname.startsWith("/chat/");
+  const chatId = onChat ? pathname.slice("/chat/".length) : undefined;
+  const title = onChat
+    ? (chats.find((c) => c.id === chatId)?.title ?? "New conversation")
+    : titles.find(([path]) => pathname.startsWith(path))?.[1];
+  const name = frame?.displayName ?? props.person.email ?? "You";
+  const open = frame?.inboxCount ?? 0;
+  const count = open > 0 && (
+    <span className="count">
+      <span aria-hidden="true">{open}</span>
+      <span className="sr-only"> ({open} open)</span>
+    </span>
+  );
+  // On a narrow screen the sidebar covers the page, so following a link closes it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
+  useEffect(() => {
+    if (narrow()) setSideOpen(false);
+  }, [pathname]);
   return (
-    <div className="frame">
-      {!props.reachable && (
-        // The page underneath stays as it was.
-        <p className="banner" role="alert">
-          Cannot reach the hub.{" "}
-          <button type="button" onClick={props.onRetry}>
-            Try again
-          </button>
-        </p>
-      )}
-      <nav className="frame-nav" aria-label="Main" data-open={navOpen}>
+    <div className="app" data-side={sideOpen ? "open" : "closed"}>
+      <header className="app-header">
         <button
           type="button"
-          className="frame-nav-toggle"
-          aria-expanded={navOpen}
-          onClick={() => setNavOpen(!navOpen)}
+          className="icon-button"
+          aria-expanded={sideOpen}
+          aria-controls={sideId}
+          onClick={() => setSideOpen(!sideOpen)}
         >
-          Menu
+          <Icon name="sidebar" />
+          <span className="sr-only">Navigation</span>
+          {/* What needs you stays in sight when the navigation is hidden. */}
+          {!sideOpen && count}
         </button>
-        <div className="frame-nav-items">
-          <ul className="plain">
+        {title && <span className="app-title">{title}</span>}
+        <Link to="/chat/$id" params={{ id: newChatId() }} className="button pill new-chat">
+          <Icon name="plus" />
+          New chat
+        </Link>
+        {/* The hub's stand-in under eve dev, marked where it is always seen. */}
+        {props.person.standIn && <span className="stand-in">Stand-in person</span>}
+        <button type="button" className="account-button" popoverTarget={menuId}>
+          <span className="avatar" aria-hidden="true">
+            {name.slice(0, 1).toUpperCase()}
+          </span>
+          <span className="account-label">{name}</span>
+          <span className="sr-only">, account</span>
+          <Icon name="chevron" />
+        </button>
+        <div id={menuId} popover="auto" className="menu">
+          <p className="menu-name">{name}</p>
+          <p className="caption">{props.person.organizationName}</p>
+          {frameIsStandIn && <StandIn />}
+          <button type="button" className="menu-item" onClick={props.onSignOut}>
+            Sign out
+          </button>
+        </div>
+      </header>
+      <nav id={sideId} className="app-side" aria-label="Main" hidden={!sideOpen}>
+        <div className="side-inner">
+          <Link to="/agents/$id" params={{ id: "main" }} className="agent-tile">
+            <Mascot size={72} className="mascot agent-tile-mascot" />
+            <span className="agent-tile-name">Your agent</span>
+            <span className="agent-tile-state">
+              Main agent ·{" "}
+              <AgentStateMarker
+                state={props.reachable ? (frame?.agentState ?? "idle") : "unreachable"}
+              />
+            </span>
+          </Link>
+          <ul className="nav-list">
+            <li>
+              <Link to="/today" className="nav-item">
+                <Icon name="today" />
+                Today
+              </Link>
+            </li>
             <li>
               <Link
                 to="/"
+                className="nav-item"
                 aria-current={onChat ? "page" : undefined}
                 activeOptions={{ exact: true }}
               >
+                <Icon name="chat" />
                 Chat
               </Link>
             </li>
-            {pages.map((page) => (
-              <li key={page.to}>
-                <Link to={page.to} activeOptions={{ exact: page.to !== "/agents" }}>
-                  {page.label}
-                </Link>
-                {page.to === "/inbox" && frame && frame.inboxCount > 0 && (
-                  <span> ({frame.inboxCount} open)</span>
-                )}
-              </li>
-            ))}
+            <li>
+              <Link to="/inbox" className="nav-item">
+                <Icon name="inbox" />
+                Inbox
+                {count}
+              </Link>
+            </li>
+            <li>
+              <Link to="/agents" className="nav-item" activeOptions={{ exact: false }}>
+                <Icon name="agents" />
+                Agents
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings" className="nav-item">
+                <Icon name="settings" />
+                Settings
+              </Link>
+            </li>
           </ul>
-          <p>
-            Agent:{" "}
-            <AgentStateMarker
-              state={props.reachable ? (frame?.agentState ?? "idle") : "unreachable"}
-            />
-          </p>
-          <section aria-label="Account">
-            <p>
-              {frame?.displayName ?? props.person.email}
-              {props.person.standIn && <span className="stand-in">Stand-in person</span>}
-              <br />
-              <span className="muted">{props.person.organizationName}</span>
-            </p>
-            {frameIsStandIn && <StandIn />}
-            <p>
-              <button type="button" onClick={props.onSignOut}>
-                Sign out
-              </button>
-            </p>
-            {props.signOutFailed && (
-              <p role="alert" className="error">
-                Sign-out did not reach the hub. Try again.
-              </p>
+          <section className="side-chats" aria-labelledby={`${sideId}-chats`}>
+            <h2 id={`${sideId}-chats`} className="side-heading">
+              Chats with your agent {chatsAreStandIn && <StandIn />}
+            </h2>
+            {chats.length === 0 ? (
+              <Empty>No conversations yet.</Empty>
+            ) : (
+              <ul className="chat-list">
+                {chats.map((chat) => (
+                  <li key={chat.id}>
+                    <Link
+                      to="/chat/$id"
+                      params={{ id: chat.id }}
+                      className="chat-row"
+                      aria-current={chat.id === chatId ? "page" : undefined}
+                    >
+                      <span className="trunc">{chat.title}</span>
+                      <span className="caption" title={new Date(chat.lastActive).toLocaleString()}>
+                        {waited(chat.lastActive)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
         </div>
       </nav>
-      <main className="frame-main">{props.children}</main>
+      <main className="app-main">
+        {!props.reachable && (
+          // The page underneath stays as it was.
+          <p className="banner" role="alert">
+            Cannot reach the hub.{" "}
+            <button type="button" className="button small" onClick={props.onRetry}>
+              Try again
+            </button>
+          </p>
+        )}
+        {props.signOutFailed && (
+          <p className="banner" role="alert">
+            Sign-out did not reach the hub. Try again.
+          </p>
+        )}
+        {props.children}
+      </main>
     </div>
   );
 }

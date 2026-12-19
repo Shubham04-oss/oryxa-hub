@@ -10,6 +10,18 @@ export type SavedChat = { session?: ClientSessionState; events?: readonly Sessio
 
 export const chatsAreStandIn = true;
 
+const listeners = new Set<() => void>();
+
+/** Calls back whenever this browser's list changes; returns the way to stop listening. */
+export function onChatsChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+const changed = () => {
+  for (const listener of listeners) listener();
+};
+
 // Encoded, so no person's id can be the start of another's ("a" and "a:b" stay apart).
 const prefix = (person: string) => `oryxa.chats:${encodeURIComponent(person)}:`;
 const indexKey = (person: string) => `${prefix(person)}index`;
@@ -51,6 +63,7 @@ export function touchChat(person: string, id: string, firstLine: string): void {
   };
   const rest = chats.filter((c) => c.id !== id);
   localStorage.setItem(indexKey(person), JSON.stringify([entry, ...rest]));
+  changed();
 }
 
 export function saveChat(person: string, id: string, chat: SavedChat): void {
@@ -66,4 +79,5 @@ export function forgetChats(person: string): void {
   const mine = prefix(person);
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
   for (const key of keys) if (key?.startsWith(mine)) localStorage.removeItem(key);
+  changed();
 }

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="planet-body-grad" cx="0.36" cy="0.3" r="0.72" fx="0.34" fy="0.28">
+      <stop offset="0%" stop-color="#FFCDBE"></stop>
+      <stop offset="52%" stop-color="#FF9A86"></stop>
+      <stop offset="100%" stop-color="#E0604F"></stop>
+    </radialGradient>
+    <radialGradient id="planet-shade-grad" cx="0.8" cy="0.82" r="0.64">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.16"></stop>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.06"></stop>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"></stop>
+    </radialGradient>
+    <linearGradient id="planet-ring-grad" gradientUnits="userSpaceOnUse" x1="256" y1="264" x2="256" y2="328">
+      <stop offset="0%" stop-color="#A8F5DC"></stop>
+      <stop offset="48%" stop-color="#5FE0B8"></stop>
+      <stop offset="100%" stop-color="#36B890"></stop>
+    </linearGradient>
+    <filter id="planet-highlight-blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4"></feGaussianBlur>
+    </filter>
+    <filter id="planet-ring-blur" x="-30%" y="-100%" width="160%" height="300%">
+      <feGaussianBlur stdDeviation="3.5"></feGaussianBlur>
+    </filter>
+    <clipPath id="planet-clip">
+      <circle cx="256" cy="256" r="160"></circle>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-14 256 256)">
+    <path d="M 56 262 C 56 238.8, 145.5 220, 256 220 C 366.5 220, 456 238.8, 456 262" fill="none" stroke="#3FBF98" stroke-width="50" stroke-linecap="round"></path>
+  </g>
+  <g>
+    <circle cx="256" cy="256" r="160" fill="url(#planet-body-grad)"></circle>
+    <g clip-path="url(#planet-clip)">
+      <g transform="rotate(-14 256 256)" fill="#FFD3C5" opacity="0.45">
+        <path d="M 76 144 C 140 132, 196 156, 256 144 C 316 132, 372 154, 436 142 L 436 162 C 372 174, 316 152, 256 164 C 196 176, 140 152, 76 164 Z"></path>
+        <path d="M 76 202 C 142 214, 198 190, 256 202 C 314 214, 370 192, 436 204 L 436 228 C 370 216, 314 238, 256 226 C 198 214, 142 238, 76 226 Z"></path>
+        <path d="M 76 262 C 138 250, 198 274, 256 262 C 314 250, 374 272, 436 260 L 436 282 C 374 294, 314 272, 256 284 C 198 296, 138 272, 76 284 Z"></path>
+        <path d="M 76 342 C 140 354, 196 332, 256 344 C 316 356, 372 334, 436 346 L 436 368 C 372 356, 316 378, 256 366 C 196 354, 140 376, 76 364 Z"></path>
+      </g>
+    </g>
+    <circle cx="256" cy="256" r="160" fill="url(#planet-shade-grad)"></circle>
+    <g clip-path="url(#planet-clip)">
+      <ellipse cx="182" cy="162" rx="44" ry="20" transform="rotate(-36 182 162)" fill="#FFFFFF" opacity="0.68" filter="url(#planet-highlight-blur)"></ellipse>
+      <ellipse cx="136" cy="206" rx="13" ry="8" transform="rotate(-52 136 206)" fill="#FFFFFF" opacity="0.58" filter="url(#planet-highlight-blur)"></ellipse>
+    </g>
+  </g>
+  <g>
+    <ellipse cx="233" cy="212" rx="6.5" ry="10" fill="#2A1A17"></ellipse>
+    <ellipse cx="279" cy="212" rx="6.5" ry="10" fill="#2A1A17"></ellipse>
+  </g>
+  <g transform="rotate(-14 256 256)">
+    <path d="M 56 262 C 56 285.2, 145.5 304, 256 304 C 366.5 304, 456 285.2, 456 262" fill="none" stroke="url(#planet-ring-grad)" stroke-width="50" stroke-linecap="round"></path>
+    <path d="M 88 272 C 132 292, 192 296, 256 296 C 320 296, 380 292, 424 272" fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.65" filter="url(#planet-ring-blur)"></path>
+  </g>
+</svg>

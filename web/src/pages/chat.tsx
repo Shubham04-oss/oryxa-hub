@@ -5,17 +5,9 @@ import { activeTurn, openInteractions } from "eve/events";
 import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
-import {
-  type ChatSummary,
-  isKnownChat,
-  listChats,
-  loadChat,
-  newChatId,
-  saveChat,
-  touchChat,
-} from "../data/chats.ts";
+import { isKnownChat, loadChat, newChatId, saveChat, touchChat } from "../data/chats.ts";
 import { AgentText } from "../markdown.tsx";
-import { type Answer, type AnswerState, ApprovalCard, Empty, StandIn } from "../ui.tsx";
+import { type Answer, type AnswerState, ApprovalCard, Empty, Icon, Mascot } from "../ui.tsx";
 
 export type Failure =
   "failed" | "stranded" | "unreachable" | "expired" | "signed-out" | "no-organization" | "removed";
@@ -73,26 +65,16 @@ export async function retryOnExpired<T>(
 type Prompt = ReturnType<typeof openInteractions>[number];
 type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 
+// The list of conversations lives in the frame's sidebar, beside every page.
 export function ChatPage() {
   const { id } = useParams({ from: "/app/chat/$id" });
   // The frame renders pages only for a signed-in person.
   const person = useSession().person?.id ?? "";
-  const [chats, setChats] = useState(() => listChats(person));
-  return (
-    <>
-      <Conversation
-        key={id}
-        id={id}
-        person={person}
-        onActivity={() => setChats(listChats(person))}
-      />
-      <ConversationList chats={chats} currentId={id} />
-    </>
-  );
+  return <Conversation key={id} id={id} person={person} />;
 }
 
-function Conversation(props: { id: string; person: string; onActivity: () => void }) {
-  const { id, person, onActivity } = props;
+function Conversation(props: { id: string; person: string }) {
+  const { id, person } = props;
   const session = useSession();
   const navigate = useNavigate();
   const [saved] = useState(() => loadChat(person, id));
@@ -116,7 +98,6 @@ function Conversation(props: { id: string; person: string; onActivity: () => voi
     setSendFailure(undefined);
     // The list entry exists before send(), so a reload right after still finds this conversation.
     touchChat(person, id, text || attached[0]?.filename || "Attachment");
-    onActivity();
     try {
       await authed(() =>
         agent.send(attached.length ? [{ type: "text", text }, ...attached] : text),
@@ -228,9 +209,11 @@ export function ChatView(props: {
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
     return (
-      <section>
-        <p role="alert">Not available.</p>
-        <button type="button" onClick={props.onSignOut}>
+      <section className="page">
+        <p className="notice" role="alert">
+          Not available.
+        </p>
+        <button type="button" className="button" onClick={props.onSignOut}>
           Sign out
         </button>
       </section>
@@ -238,102 +221,128 @@ export function ChatView(props: {
   const blocked =
     props.resuming || props.failure === "stranded" || props.failure === "no-organization";
   return (
-    <section aria-labelledby="chat-heading">
-      <h1 id="chat-heading">Chat</h1>
-      <div aria-live="polite">
-        {props.messages.length === 0 && <Empty>No messages yet. Say what you need.</Empty>}
-        {props.messages.map((message) => (
-          <Message key={message.id} message={message} live={props.working && message === last} />
-        ))}
+    <section className="chat" aria-labelledby="chat-heading">
+      <h1 id="chat-heading" className="sr-only">
+        Chat
+      </h1>
+      {/* Reversed, so the newest line stays in view as a reply streams in. */}
+      <div className="thread" aria-live="polite">
+        <div className="thread-lines">
+          {props.messages.length === 0 && (
+            <div className="chat-empty">
+              <Mascot size={160} className="mascot bob" />
+              <Empty>No messages yet. Say what you need.</Empty>
+            </div>
+          )}
+          {props.messages.map((message) => (
+            <Message key={message.id} message={message} live={props.working && message === last} />
+          ))}
+          {props.working && (
+            <p className="loading" data-text="Working">
+              Working
+            </p>
+          )}
+        </div>
       </div>
-      {props.prompts.map((prompt) => (
-        <ApprovalCard
-          key={prompt.interactionId}
-          who="Your agent"
-          what={prompt.request.title ?? prompt.request.prompt}
-          why={prompt.request.title ? prompt.request.prompt : undefined}
-          detail={prompt.call && <p className="muted">Action: {prompt.call.name}</p>}
-          options={prompt.request.options ?? []}
-          freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
-          state={props.answers[prompt.interactionId]}
-          onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
-        />
-      ))}
-      {props.failure === "failed" && (
-        <p role="alert">
-          That did not work.{" "}
-          <button type="button" onClick={props.onRetry}>
-            Try again
-          </button>
-        </p>
-      )}
-      {props.failure === "stranded" && (
-        <p role="alert">
-          This conversation can't continue after an update. Start a new one; your agent still
-          remembers what matters.{" "}
-          <button type="button" onClick={props.onNew}>
-            New conversation
-          </button>
-        </p>
-      )}
-      {props.failure === "unreachable" && (
-        <p role="alert">
-          Cannot reach your agent.{" "}
-          <button type="button" onClick={props.onSend}>
-            Try again
-          </button>
-        </p>
-      )}
-      {props.failure === "no-organization" && (
-        <p role="alert">
-          Your account is not part of an organization yet. Ask your admin to add you.
-        </p>
-      )}
-      {props.failure === "expired" && <p role="alert">Your sign-in ended. Signing you in again.</p>}
-      <form
-        className="composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          props.onSend();
-        }}
-      >
-        <label htmlFor={boxId} className="muted">
-          Message
-        </label>
-        <textarea
-          id={boxId}
-          rows={2}
-          value={props.draft}
-          disabled={blocked}
-          onChange={(e) => props.onDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              props.onSend();
-            }
-          }}
-        />
-        <label htmlFor={fileId} className="muted">
-          Attach
-        </label>
-        <input
-          id={fileId}
-          type="file"
-          multiple
-          onChange={(e) => void readFiles(e.target.files).then(props.onFiles)}
-        />
-        <button type="submit" disabled={blocked}>
-          Send
-        </button>
-        {props.canStop && (
-          <button type="button" onClick={props.onStop}>
-            Stop
-          </button>
+      <div className="chat-foot">
+        {props.prompts.map((prompt) => (
+          <ApprovalCard
+            key={prompt.interactionId}
+            who="Your agent"
+            what={prompt.request.title ?? prompt.request.prompt}
+            why={prompt.request.title ? prompt.request.prompt : undefined}
+            detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
+            options={prompt.request.options ?? []}
+            freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
+            state={props.answers[prompt.interactionId]}
+            onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
+          />
+        ))}
+        {props.failure === "failed" && (
+          <p className="notice" role="alert">
+            That did not work.{" "}
+            <button type="button" className="button small" onClick={props.onRetry}>
+              Try again
+            </button>
+          </p>
         )}
-      </form>
-      {props.files.length > 0 && (
-        <p className="muted">Attached: {props.files.map((f) => f.filename).join(", ")}</p>
-      )}
+        {props.failure === "stranded" && (
+          <p className="notice" role="alert">
+            This conversation can't continue after an update. Start a new one; your agent still
+            remembers what matters.{" "}
+            <button type="button" className="button small" onClick={props.onNew}>
+              New conversation
+            </button>
+          </p>
+        )}
+        {props.failure === "unreachable" && (
+          <p className="notice" role="alert">
+            Cannot reach your agent.{" "}
+            <button type="button" className="button small" onClick={props.onSend}>
+              Try again
+            </button>
+          </p>
+        )}
+        {props.failure === "no-organization" && (
+          <p className="notice" role="alert">
+            Your account is not part of an organization yet. Ask your admin to add you.
+          </p>
+        )}
+        {props.failure === "expired" && (
+          <p className="notice" role="alert">
+            Your sign-in ended. Signing you in again.
+          </p>
+        )}
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            props.onSend();
+          }}
+        >
+          <input
+            id={fileId}
+            className="sr-only file-input"
+            type="file"
+            multiple
+            onChange={(e) => void readFiles(e.target.files).then(props.onFiles)}
+          />
+          <label htmlFor={fileId} className="icon-button" title="Attach a file">
+            <Icon name="attach" />
+            <span className="sr-only">Attach a file</span>
+          </label>
+          <label htmlFor={boxId} className="sr-only">
+            Message
+          </label>
+          <textarea
+            id={boxId}
+            rows={1}
+            placeholder="Message your agent"
+            value={props.draft}
+            disabled={blocked}
+            onChange={(e) => props.onDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                props.onSend();
+              }
+            }}
+          />
+          {props.canStop && (
+            <button type="button" className="icon-button stop" onClick={props.onStop}>
+              <Icon name="stop" />
+              <span className="sr-only">Stop</span>
+            </button>
+          )}
+          <button type="submit" className="send" disabled={blocked}>
+            <Icon name="send" />
+            <span className="sr-only">Send</span>
+          </button>
+        </form>
+        {props.files.length > 0 && (
+          <p className="caption">Attached: {props.files.map((f) => f.filename).join(", ")}</p>
+        )}
+      </div>
     </section>
   );
 }
@@ -343,24 +352,26 @@ function Message({ message, live }: { message: EveMessage; live: boolean }) {
     (p): p is EveToolPart => p.type === "tool" && !p.hidden && p.kind !== "control",
   );
   const stepList = (
-    <ol>
+    <ol className="steps">
       {steps.map((step) => (
         <li key={step.callId}>{step.label}</li>
       ))}
     </ol>
   );
+  const mine = message.role === "user";
   return (
-    <article className="message">
-      <header>
-        <strong>
-          {message.role === "user" ? (
-            "You"
-          ) : (
-            <Link to="/agents/$id" params={{ id: "main" }}>
+    <article className="message" data-role={mine ? "user" : "agent"}>
+      <header className="message-head">
+        {mine ? (
+          <span className="sr-only">You</span>
+        ) : (
+          <>
+            <Mascot size={22} />
+            <Link to="/agents/$id" params={{ id: "main" }} className="message-who">
               Your agent
             </Link>
-          )}
-        </strong>
+          </>
+        )}
         {message.metadata?.status === "failed" && <span className="error"> Not sent</span>}
       </header>
       {steps.length > 0 &&
@@ -372,55 +383,24 @@ function Message({ message, live }: { message: EveMessage; live: boolean }) {
             {stepList}
           </details>
         ))}
-      {message.parts.map((part, index) => {
-        if (part.type === "text")
-          return message.role === "assistant" ? (
-            <AgentText key={part.id ?? index} text={part.text} />
-          ) : (
-            <p key={part.id ?? index}>{part.text}</p>
-          );
-        if (part.type === "file")
-          return (
-            <p key={part.filename ?? index} className="muted">
-              File: {part.filename ?? part.mediaType}
-            </p>
-          );
-        return null;
-      })}
+      <div className="message-body">
+        {message.parts.map((part, index) => {
+          if (part.type === "text")
+            return mine ? (
+              <p key={part.id ?? index}>{part.text}</p>
+            ) : (
+              <AgentText key={part.id ?? index} text={part.text} />
+            );
+          if (part.type === "file")
+            return (
+              <p key={part.filename ?? index} className="file">
+                File: {part.filename ?? part.mediaType}
+              </p>
+            );
+          return null;
+        })}
+      </div>
     </article>
-  );
-}
-
-function ConversationList({ chats, currentId }: { chats: ChatSummary[]; currentId: string }) {
-  return (
-    <nav aria-labelledby="conversations-heading">
-      <h2 id="conversations-heading">
-        Your conversations <StandIn />
-      </h2>
-      <p>
-        <Link to="/chat/$id" params={{ id: newChatId() }}>
-          New conversation
-        </Link>
-      </p>
-      {chats.length === 0 ? (
-        <Empty>No conversations yet.</Empty>
-      ) : (
-        <ul className="plain">
-          {chats.map((chat) => (
-            <li key={chat.id}>
-              <Link
-                to="/chat/$id"
-                params={{ id: chat.id }}
-                aria-current={chat.id === currentId ? "page" : undefined}
-              >
-                {chat.title}
-              </Link>{" "}
-              <span className="muted">{new Date(chat.lastActive).toLocaleString()}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </nav>
   );
 }
 

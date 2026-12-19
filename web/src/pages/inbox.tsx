@@ -44,7 +44,7 @@ export function OpenItemCard(props: {
       why={item.why}
       waited={waited(item.since)}
       detail={
-        <dl>
+        <dl className="detail">
           <dt>Exact action</dt>
           <dd>{item.action}</dd>
           <dt>What it touches</dt>
@@ -57,7 +57,7 @@ export function OpenItemCard(props: {
       onAnswer={props.onAnswer}
     >
       {item.conversationId && (
-        <Link to="/chat/$id" params={{ id: item.conversationId }}>
+        <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
           Open the conversation
         </Link>
       )}
@@ -77,45 +77,91 @@ export function InboxView(props: {
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
+  const [picked, setPicked] = useState<string>();
   return (
-    <>
-      <h1>Inbox {inboxIsStandIn && <StandIn />}</h1>
+    <div className="page wide">
+      <div className="page-head">
+        <h1>Inbox</h1>
+        {inboxIsStandIn && <StandIn />}
+      </div>
       <Loaded load={props.load} retry={props.retry}>
-        {(inbox) => (
-          <>
-            <section aria-labelledby="open-heading">
-              <h2 id="open-heading">Open</h2>
-              {inbox.open.length === 0 ? (
-                <Empty>Nothing is waiting.</Empty>
-              ) : (
-                inbox.open.map((item) => (
+        {(inbox) => {
+          // The picked item, or the newest one once it is answered or before any is picked.
+          const item = inbox.open.find((i) => i.id === picked) ?? inbox.open[0];
+          return (
+            <div className="split">
+              <div className="split-list">
+                <section aria-labelledby="open-heading">
+                  <h2 id="open-heading" className="list-heading">
+                    Open{" "}
+                    {inbox.open.length > 0 && (
+                      <span className="needs-count">{inbox.open.length}</span>
+                    )}
+                  </h2>
+                  {inbox.open.length === 0 ? (
+                    <Empty>Nothing is waiting.</Empty>
+                  ) : (
+                    <ul className="list">
+                      {inbox.open.map((open) => (
+                        <li key={open.id}>
+                          <button
+                            type="button"
+                            className="list-row"
+                            aria-pressed={open.id === item?.id}
+                            onClick={() => setPicked(open.id)}
+                          >
+                            <span className="dot" aria-hidden="true" />
+                            <span className="list-row-text">
+                              <span className="list-row-top">
+                                <strong className="trunc">{open.who}</strong>
+                                <span className="caption">{waited(open.since)}</span>
+                              </span>
+                              <span className="trunc">{open.what}</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+                <section aria-labelledby="decided-heading">
+                  <h2 id="decided-heading" className="list-heading">
+                    Decided
+                  </h2>
+                  {inbox.decided.length === 0 ? (
+                    <Empty>Nothing decided yet.</Empty>
+                  ) : (
+                    <ul className="list">
+                      {inbox.decided.map((done) => (
+                        <li key={done.id} className="list-row decided">
+                          <span className="list-row-text">
+                            <span className="list-row-top">
+                              <span className="trunc">{done.what}</span>
+                              <span className="caption" title={new Date(done.at).toLocaleString()}>
+                                {waited(done.at)} ago
+                              </span>
+                            </span>
+                            <span className="caption">You chose: {done.choice}.</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+              {item && (
+                <div className="split-detail">
                   <OpenItemCard
-                    key={item.id}
                     item={item}
                     state={props.states[item.id]}
                     onAnswer={(a) => props.onAnswer(item.id, a)}
                   />
-                ))
+                </div>
               )}
-            </section>
-            <section aria-labelledby="decided-heading">
-              <h2 id="decided-heading">Decided</h2>
-              {inbox.decided.length === 0 ? (
-                <Empty>Nothing decided yet.</Empty>
-              ) : (
-                <ul className="plain">
-                  {inbox.decided.map((item) => (
-                    <li key={item.id}>
-                      {item.what} You chose: {item.choice}.{" "}
-                      <span className="muted">{new Date(item.at).toLocaleString()}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </>
-        )}
+            </div>
+          );
+        }}
       </Loaded>
-    </>
+    </div>
   );
 }
