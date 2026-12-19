@@ -25,6 +25,22 @@ export type HubDatabase = {
   drop: () => Promise<void>;
 };
 
+// Held on the admin database, so every test file's bootstrap waits on the same lock.
+const BOOTSTRAP_LOCK = 7357;
+
+/** Runs the bootstrap again under the lock: it resets passwords on roles every test file shares. */
+export async function rebootstrap(): Promise<void> {
+  const admin = new pg.Client(ADMIN_URL);
+  await admin.connect();
+  await admin.query("select pg_advisory_lock($1)", [BOOTSTRAP_LOCK]);
+  try {
+    await bootstrap();
+  } finally {
+    await admin.query("select pg_advisory_unlock($1)", [BOOTSTRAP_LOCK]);
+    await admin.end();
+  }
+}
+
 export async function freshHubDatabase(): Promise<HubDatabase> {
   const admin = new pg.Client(ADMIN_URL);
   await admin.connect();
@@ -34,7 +50,7 @@ export async function freshHubDatabase(): Promise<HubDatabase> {
     `postgres://${role}:${PASSWORD}@${hostname}:${port || 5432}/${name}`;
 
   // Test files run in parallel, and roles are shared: one bootstrap at a time.
-  await admin.query("select pg_advisory_lock(7357)");
+  await admin.query("select pg_advisory_lock($1)", [BOOTSTRAP_LOCK]);
   try {
     const exists = await admin.query("select 1 from pg_roles where rolname = 'hub_migrate'");
     // As on RDS: the master user creates roles and databases, and is not a superuser.
@@ -55,7 +71,7 @@ export async function freshHubDatabase(): Promise<HubDatabase> {
     });
     await bootstrap();
   } finally {
-    await admin.query("select pg_advisory_unlock(7357)");
+    await admin.query("select pg_advisory_unlock($1)", [BOOTSTRAP_LOCK]);
   }
 
   const migrator = new pg.Client(url("hub_migrate"));

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { type Scope, transaction } from "#lib/db.ts";
-import { bootstrap } from "../scripts/db-bootstrap.ts";
 import { migrate } from "../scripts/db-migrate.ts";
-import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { as, freshHubDatabase, type HubDatabase, needsDatabase, rebootstrap } from "./hub-db.ts";
 
 const nobody: Scope = { orgId: null, personId: null };
 const TABLES = [
@@ -93,7 +92,7 @@ describe("the hub's database", needsDatabase, () => {
       [...TABLES, "schema_migrations"].sort(),
     );
     const before = await catalog(db);
-    await bootstrap();
+    await rebootstrap();
     assert.deepEqual(await migrate(db.migrator), []);
     assert.deepEqual(await catalog(db), before);
   });
