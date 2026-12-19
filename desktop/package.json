@@ -1,0 +1,61 @@
+{
+  "name": "@oryxa-hub/desktop",
+  "productName": "Oryxa Hub",
+  "version": "0.1.0",
+  "description": "Oryxa Hub for Mac: a window onto the hub's web app",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "tsc && electron .",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/*.test.ts\"",
+    "check": "biome check . && tsc --noEmit && node --test \"src/*.test.ts\"",
+    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-http://localhost:5173}"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.12",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "typescript": "7.0.2"
+  },
+  "build": {
+    "appId": "in.oryxa.hub",
+    "productName": "Oryxa Hub",
+    "copyright": "Oryxa AI Private Limited",
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.test.js",
+      "package.json",
+      "!**/node_modules/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "darkModeSupport": true
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableCookieEncryption": true,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    }
+  }
+}
