@@ -144,6 +144,18 @@ run "web_app_and_hub_share_one_address" {
   }
 }
 
+# EC2 refuses a security group whose description has any other character (an apostrophe failed the
+# first apply), and only at apply time: a mocked plan would not notice.
+run "security_group_descriptions_are_ones_ec2_accepts" {
+  assert {
+    condition = alltrue([
+      for d in [aws_security_group.db.description, aws_security_group.hub.description] :
+      can(regex("^[a-zA-Z0-9. _:/()#,@\\[\\]+=&;{}!$*-]{0,255}$", d))
+    ])
+    error_message = "A security group description may use only EC2's allowed characters, under 256."
+  }
+}
+
 # The zone's one rate-limit ruleset may be another stack's, so the edge rule is off unless asked for.
 run "no_edge_rate_rule_by_default" {
   assert {
