@@ -6,7 +6,7 @@ resource "aws_db_subnet_group" "main" {
 # Ingress rules name the task security group that may connect (security_groups.tf); no CIDRs.
 resource "aws_security_group" "db" {
   name        = "${local.name}-db"
-  description = "RDS: Postgres from the hub's tasks only"
+  description = "RDS: Postgres from the hub tasks only"
   vpc_id      = aws_vpc.main.id
 }
 
