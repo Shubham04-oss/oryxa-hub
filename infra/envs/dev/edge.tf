@@ -1,5 +1,8 @@
 locals {
-  hub_host = "hub.${var.domain}"
+  # One address for the web app and the hub's routes: the session cookie is host-only and
+  # SameSite=Strict, and the hub refuses changes from any other origin (docs/auth.md, 3.2).
+  hub_host   = "hub.${var.domain}"
+  web_origin = "https://${local.hub_host}"
 }
 
 # A remotely managed tunnel: cloudflared in the hub's task dials out to Cloudflare, so nothing
@@ -20,15 +23,21 @@ data "cloudflare_zero_trust_tunnel_cloudflared_token" "hub" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.hub.id
 }
 
-# Only Slack's webhook and the health check are public. Everything else is a 404 at Cloudflare:
-# eve's session routes (docs/auth.md 3.2) and its workflow route, which accepts unauthenticated
-# calls on the Postgres world. Anchored: cloudflared's Go regexp matches anywhere otherwise.
+# Only the web app's routes reach the hub: the health check, eve's conversation routes, sign-in and
+# the data routes. Everything else is a 404 at Cloudflare: Slack's webhook (postponed), eve's agent
+# info, callbacks and its workflow route, which accepts unauthenticated calls on the Postgres world.
+# Anchored, since cloudflared's Go regexp matches anywhere otherwise. Segments allow no dot or
+# percent sign, so no `..` (plain or encoded) can climb out to another route.
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "hub" {
   account_id = var.cloudflare_account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.hub.id
   config = {
     ingress = [
-      { hostname = local.hub_host, path = "^/eve/v1/(slack|health)$", service = "http://localhost:3000" },
+      {
+        hostname = local.hub_host
+        path     = "^/eve/v1/(health|session(/[A-Za-z0-9_-]+)*|(auth|hub)(/[A-Za-z0-9_-]+)+)$"
+        service  = "http://localhost:3000"
+      },
       { service = "http_status:404" },
     ]
   }
@@ -41,4 +50,53 @@ resource "cloudflare_dns_record" "hub" {
   content = "${cloudflare_zero_trust_tunnel_cloudflared.hub.id}.cfargotunnel.com"
   ttl     = 1
   proxied = true
+}
+
+# The web app (web/, built to web/dist before plan): Cloudflare serves its files. A path that is not
+# a file is one of the app's own pages, so it gets index.html and the app's router takes over.
+resource "cloudflare_workers_script" "web" {
+  account_id         = var.cloudflare_account_id
+  script_name        = "${local.name}-web"
+  main_module        = "web.js"
+  content            = "export default { fetch: (request, env) => env.ASSETS.fetch(new URL(\"/\", request.url)) };"
+  compatibility_date = "2026-12-01"
+  bindings           = [{ type = "assets", name = "ASSETS" }]
+  assets = {
+    directory = "${path.module}/../../../web/dist"
+  }
+}
+
+# Every path on the hub's address is the web app's, except /eve/v1/*: a route with no Worker, which
+# Cloudflare sends on through the tunnel. The more specific pattern wins.
+resource "cloudflare_workers_route" "web" {
+  zone_id = var.cloudflare_zone_id
+  pattern = "${local.hub_host}/*"
+  script  = cloudflare_workers_script.web.script_name
+}
+
+resource "cloudflare_workers_route" "hub" {
+  zone_id = var.cloudflare_zone_id
+  pattern = "${local.hub_host}/eve/v1/*"
+}
+
+# The hub counts sign-in attempts in one process's memory (agent/lib/auth-routes.ts), so a restart
+# forgets them. This counts at the edge too, per address: within the Free plan's one rule (10-second
+# window and block). A person signing in, or a page loading, sends a handful at most.
+resource "cloudflare_ruleset" "rate_limit" {
+  zone_id = var.cloudflare_zone_id
+  name    = "${local.name} rate limits"
+  kind    = "zone"
+  phase   = "http_ratelimit"
+  rules = [{
+    ref         = "hub_auth"
+    description = "Sign-in on the hub: 10 requests per 10 seconds per address"
+    expression  = "starts_with(http.request.uri.path, \"/eve/v1/auth/\")"
+    action      = "block"
+    ratelimit = {
+      characteristics     = ["cf.colo.id", "ip.src"]
+      period              = 10
+      requests_per_period = 10
+      mitigation_timeout  = 10
+    }
+  }]
 }

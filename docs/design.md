@@ -22,10 +22,10 @@ This is a fresh build. Four earlier repositories (`mandate`, `agent-mesh`, `NetM
 ## 2. How it is built
 
 ```
-Slack (first), Telegram and email (later)
-   | signed webhooks
-Cloudflare    DNS, firewall, Tunnel: only the webhook and health paths reach eve
-   |
+The web app (first), Slack, Telegram and email (later)
+   | https://hub.<domain>: the session cookie, or signed webhooks
+Cloudflare    DNS, the web app's files, a rate rule on sign-in, and a Tunnel: only the web
+   |          app's routes reach eve (docs/deploy.md)
 AWS, Mumbai
    eve (one Node service on ECS Fargate): the main agent, for every person
       |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
@@ -89,13 +89,15 @@ one turn with its context, returns the reply, and keeps nothing.
 
 ## 5. A turn
 
-1. Slack signs and sends a message. Cloudflare forwards only the webhook path.
-2. eve's Slack channel verifies the signature, maps the Slack user to a person, and attaches that
-   person's identity to the turn ([auth.md](auth.md)).
+1. The web app sends the message to eve's session route with the session cookie; Cloudflare
+   forwards only the web app's routes. (From Slack, once it is on: Slack signs the webhook.)
+2. eve checks the session cookie (or Slack's signature), maps the caller to a person, and attaches
+   that person's identity to the turn ([auth.md](auth.md)).
 3. eve recalls that person's memory, loads their profile, and runs the model through the gateway.
 4. A tool that changes something, on an agent set to `ask`, pauses for the person's approval. The
    wait is durable and can last days.
-5. The reply is posted to the Slack thread. eve saves what is worth remembering.
+5. The reply streams to the web app (or is posted to the Slack thread). eve saves what is worth
+   remembering.
 6. The turn's outcome is published as an event, from a hook on eve's `turn.settled`, with ids and
    numbers only ([schema.md](schema.md), section 5). On a developer's machine it goes to a local log
    instead of the bus. Consumers write the usage ledger and audit log. A failed publish is logged and

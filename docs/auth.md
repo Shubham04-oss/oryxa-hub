@@ -152,19 +152,23 @@ Hop by hop:
 10. **Limits.** Per address and per caller, over ten minutes: 3 code requests per address and 10
     per caller; 5 code checks per address and 30 per caller. Then `429 slow_down`. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
-    reports. These are counted in the process's memory, so a restart resets them. Before the auth
-    routes are public, the edge needs its own rate rule on `/eve/v1/auth/*`.
+    reports. These are counted in the process's memory, so a restart resets them. The edge counts
+    too: a Cloudflare rate rule on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address,
+    then blocks that address for 10 seconds (`infra/envs/dev/edge.tf`; the Free plan's limits)
+    **(call)**.
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
     by its kind and status only. The database holds no email address: `me` reads it from the
     sealed cookie. The organization's name is stored (`org.name`): it is not personal data.
 12. **Without WorkOS.** `WORKOS_CLIENT_ID` unset: the agent's routes take the local caller under
     `eve dev`, `me` answers `200` with `standIn: true` there, and the other auth routes answer
     `404 not_configured`. Deployed, the hub refuses to start without the WorkOS settings.
-13. **The edge.** Cloudflare still forwards only `/eve/v1/slack` and `/eve/v1/health`. Opening the
-    auth and session routes for a deployed web app is a later change to the tunnel rule and its
-    test, for the owner to decide.
+13. **The edge** (ORY-380). The web app and the hub share one address, `hub.<domain>`: Cloudflare
+    serves the web app's files, and sends `/eve/v1/*` through the tunnel, which lets in only
+    `/eve/v1/health`, `/eve/v1/session...`, `/eve/v1/auth/...` and `/eve/v1/hub/...`
+    ([deploy.md](deploy.md)). Slack's webhook is not forwarded while Slack is postponed.
 14. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin
-    locally (it passes the browser's `Origin` through), and through a proxy when deployed.
+    locally (it passes the browser's `Origin` through), and on the same address when deployed, so
+    `HUB_WEB_ORIGIN` is `https://hub.<domain>`.
 
 Each request to the agent costs two short database transactions (organization, then person), and a
 third on a first sign-in.

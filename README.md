@@ -1,8 +1,8 @@
 # Oryxa Hub
 
 A blunt, proactive main agent for every person on a team, with teammates' agents linked. It runs
-on [eve](https://eve.dev), self-hosted on AWS, and people reach it in Slack. A person's laptop can
-later join as a worker on their own Claude or Codex.
+on [eve](https://eve.dev), self-hosted on AWS, and people reach it in our web app (Slack later). A
+person's laptop can later join as a worker on their own Claude or Codex.
 
 "Oryxa Hub" is a working name.
 

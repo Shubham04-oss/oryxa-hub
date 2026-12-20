@@ -50,7 +50,7 @@ variable "db_skip_final_snapshot" {
 
 variable "domain" {
   type        = string
-  description = "The Cloudflare zone, e.g. example.com; the hub is served at hub.<domain>"
+  description = "The Cloudflare zone, e.g. example.com; the web app and the hub are served at hub.<domain>"
 }
 
 variable "cloudflare_zone_id" {
@@ -98,20 +98,10 @@ variable "workos_client_id" {
   }
 }
 
-# The web app's origin. A state-changing request carrying the session cookie from anywhere else is
-# refused (docs/auth.md, section 3.2).
-variable "web_origin" {
+# Not a secret (the owner's call, ORY-378). No default, so an empty list is a choice, not an accident.
+variable "signup_allow" {
   type        = string
-  description = "The web app's origin, e.g. https://app.example.com: https, no path"
-  validation {
-    condition     = can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.web_origin))
-    error_message = "An https origin with no path, such as https://app.example.com."
-  }
-}
-
-variable "slack_team_id" {
-  type        = string
-  description = "The one Slack workspace the app serves (T...)"
+  description = "HUB_SIGNUP_ALLOW: comma-separated addresses and domains that may sign up; empty means nobody"
 }
 
 # The first apply has no image yet: the service fails to start until the first deploy.

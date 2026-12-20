@@ -1,14 +1,13 @@
 # Containers only: the owner sets each value with the AWS CLI (docs/deploy.md), so none of these
 # is in tofu state.
 locals {
-  # name => [what it holds, the environment variable the hub reads it as]
+  # name => [what it holds, the environment variable the hub reads it as]. Slack is postponed: its
+  # two secrets come back here, with SLACK_TEAM_ID in ecs.tf, when it is turned on.
   secrets = {
     "database-url"          = ["Postgres URL as hub_eve, to the eve_world database", "WORKFLOW_POSTGRES_URL"]
     "hub-database-url"      = ["Postgres URL as hub_app, to the hub database", "HUB_DATABASE_URL"]
     "world-encryption-keys" = ["JSON list of root keys that encrypt stored conversations", "WORKFLOW_POSTGRES_ENCRYPTION_KEYS"]
     "ai-gateway-key"        = ["Cloudflare AI Gateway token (AI Gateway Run)", "HUB_AI_GATEWAY_KEY"]
-    "slack-bot-token"       = ["Slack bot token (xoxb-...)", "SLACK_BOT_TOKEN"]
-    "slack-signing-secret"  = ["Slack signing secret: verifies Slack's webhooks", "SLACK_SIGNING_SECRET"]
     "workos-api-key"        = ["WorkOS API key: the hub signs people in through WorkOS's API", "WORKOS_API_KEY"]
     "session-secret"        = ["Seals the web app's session cookies (32 characters or more)", "HUB_SESSION_SECRET"]
   }

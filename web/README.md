@@ -18,6 +18,9 @@ environment as usual (see `.env.example` at the root).
 
 Checks: `pnpm --filter @oryxa-hub/web check` (lint, types, tests) and `... build`.
 
+Deployed, Cloudflare serves the built files (`web/dist`) at the hub's own address,
+`https://hub.<domain>`, and sends `/eve/v1/*` on to the hub ([docs/deploy.md](../docs/deploy.md)).
+
 ## Sign-in
 
 Our own screens, `/sign-in` and `/sign-up`: an email, then a one-time code, then naming a team or
