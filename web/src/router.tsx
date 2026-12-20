@@ -62,6 +62,10 @@ export const router = createRouter({
   routeTree: root.addChildren([signIn, signUp, app.addChildren(routes)]),
 });
 
+/** A page of this app that the Mac app's menu may open: a path on this site, nothing else. */
+export const isAppPath = (to: unknown): to is string =>
+  typeof to === "string" && /^\/(?![/\\])/.test(to);
+
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;

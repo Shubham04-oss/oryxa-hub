@@ -1,37 +1,30 @@
 /* The one home for design values: the Oryxa Hub design system's tokens (dark only), then the
    element and class rules that use only them. Source: the design system "Oryxa Hub",
-   ds/oryxahub/tokens.json in the claude.ai artifact "Oryxa Hub home". */
+   ds/oryxahub/tokens.json in the claude.ai artifact "Oryxa Hub home". Colours are neutral greys and
+   black, never blue: the owner's call, 19 Dec. */
 :root {
   color-scheme: dark;
 
   /* Colour */
-  --ground: #030308;
-  --surface-100: #0a0a14;
-  --surface-200: #11111f;
-  --surface-300: #1c1c2e;
-  --ink: #eef0fa;
-  --ink-muted: #aeb4d0;
-  --ink-faint: #8f96b8;
-  --ink-on-accent: #030308;
+  --ground: #000000;
+  --surface-100: #0b0b0b;
+  --surface-200: #141414;
+  --surface-300: #262626;
+  --ink: #f2f2f2;
+  --ink-muted: #ababab;
+  --ink-faint: #8c8c8c;
+  --ink-on-accent: #000000;
   /* Needs you, and nothing else. */
   --gold: #d98e62;
   --gold-soft: #2a1a12;
-  --agent-periwinkle: #9aa6e0;
   --agent-sage: #8cc2a8;
   --agent-wheat: #dcc48a;
   --agent-blush: #d897ab;
   --agent-mauve: #c3a6d6;
-  --agent-mist: #8fb8d6;
-  --status-working: #9aa6e0;
+  --status-working: #f2f2f2;
   --status-done: #8cc2a8;
   --status-refused: #e08a8a;
-  --focus: #eef0fa;
-  /* Pictures only: the sign-in backdrop. Never a UI surface. */
-  --nebula-deep: #161228;
-  --nebula-violet: #6c5682;
-  --nebula-rose: #8a668b;
-  --nebula-lift: #8d688e;
-  --nebula-amber: #bf795c;
+  --focus: #f2f2f2;
   /* From the drawn screens: the translucent fill of quiet buttons and hovered rows. */
   --wash: #ffffff12;
   --wash-strong: #ffffff1f;
@@ -583,7 +576,7 @@ dialog {
 
 /* ::backdrop does not see custom properties everywhere: the ground at 65%. */
 dialog::backdrop {
-  background: rgb(3 3 8 / 65%);
+  background: rgb(0 0 0 / 65%);
 }
 
 dialog.confirm {
@@ -1497,44 +1490,15 @@ dialog.settings[open] {
   outline-offset: 2px;
 }
 
-/* Sign in and Sign up */
+/* Sign in and Sign up. The drawn purple and stars were the Mac's wallpaper behind the window,
+   not the app: the app is black and grays, and frosted inside the Mac app. */
 .auth {
   position: relative;
   display: grid;
   place-items: center;
   min-height: 100%;
   padding: var(--space-6);
-  background:
-    radial-gradient(
-      38% 46% at 14% 38%,
-      color-mix(in srgb, var(--nebula-violet) 45%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      30% 40% at 30% 85%,
-      color-mix(in srgb, var(--nebula-amber) 25%, transparent),
-      transparent
-    ),
-    radial-gradient(
-      45% 55% at 82% 20%,
-      color-mix(in srgb, var(--nebula-rose) 30%, transparent),
-      transparent
-    ),
-    var(--ground);
-}
-
-/* A few stars, drawn once and tiled. */
-.auth::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(1px 1px at 23px 41px, #ffffffcc, transparent),
-    radial-gradient(1px 1px at 131px 97px, #ffffff80, transparent),
-    radial-gradient(1.2px 1.2px at 77px 163px, #ffffffb3, transparent),
-    radial-gradient(0.8px 0.8px at 191px 19px, #ffffff66, transparent);
-  background-size: 233px 233px;
-  pointer-events: none;
+  background: var(--ground);
 }
 
 .auth-window {
@@ -1556,13 +1520,7 @@ dialog.settings[open] {
   flex-shrink: 0;
   width: 420px;
   margin: 6px;
-  background:
-    radial-gradient(
-      60% 50% at 50% 42%,
-      color-mix(in srgb, var(--nebula-violet) 40%, transparent),
-      transparent
-    ),
-    var(--nebula-deep);
+  background: var(--surface-200);
   border-radius: calc(var(--radius-xl) - 6px);
 }
 
@@ -1651,7 +1609,29 @@ dialog.settings[open] {
   display: none;
 }
 
-/* Inside the Mac app: room for the window buttons, and the header drags the window. */
+/* Inside the Mac app: the window's own translucent material shows through the sidebar and the
+   header, as the design's .vib does. The page (.app-main) stays solid. */
+.mac-app body {
+  background: color-mix(in srgb, var(--surface-200) 55%, transparent);
+}
+
+/* Sign in and sign up are their own pop-up window in the Mac app (desktop/src/rules.ts): the card
+   is the window, so it fills it, and the window's frost is its ground. */
+.mac-app .auth {
+  padding: 0;
+  background: transparent;
+}
+
+.mac-app .auth-window {
+  width: 100%;
+  min-height: 100dvh;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Room for the window buttons, and the header drags the window. */
 .mac-app .app-header {
   padding-left: var(--mac-buttons);
   -webkit-app-region: drag;

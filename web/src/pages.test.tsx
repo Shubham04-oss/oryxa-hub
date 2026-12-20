@@ -20,6 +20,7 @@ import {
   saveChat,
   touchChat,
 } from "./data/chats.ts";
+import { dockBadge } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
 import { FrameView, Removed } from "./frame.tsx";
@@ -39,6 +40,7 @@ import {
   start,
 } from "./pages/sign-in.tsx";
 import { TodayView } from "./pages/today.tsx";
+import { isAppPath } from "./router.tsx";
 import type { Load } from "./ui.tsx";
 import { ConfirmDialog, waited } from "./ui.tsx";
 
@@ -709,6 +711,17 @@ describe("agent replies", () => {
   });
 });
 
+describe("the Mac app's Dock badge", () => {
+  it("takes a whole number from 0 to 999", () => {
+    for (const n of [0, 1, 4, 999]) expect(dockBadge(n)).toBe(n);
+  });
+
+  it("refuses anything else", () => {
+    for (const v of [-1, 1000, 2.5, Number.NaN, Number.POSITIVE_INFINITY, "4", null, undefined, {}])
+      expect(dockBadge(v)).toBeUndefined();
+  });
+});
+
 describe("app frame", () => {
   const person = {
     id: "u1",
@@ -1341,4 +1354,11 @@ describe("confirm dialog", () => {
     expect(html).toContain("Type &quot;delete&quot; to confirm");
     expect(html).toMatch(/<button type="button" disabled="">Delete<\/button>/);
   });
+});
+
+it("the Mac app's menu may open only a page of this site", () => {
+  for (const to of ["/", "/today", "/settings", "/chat/abc"]) expect(isAppPath(to), to).toBe(true);
+  for (const to of ["//evil.test", "/\\evil.test", "https://evil.test", "today", "", 7, null]) {
+    expect(isAppPath(to), String(to)).toBe(false);
+  }
 });

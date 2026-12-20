@@ -1,7 +1,28 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { app, BrowserWindow, type Event, Menu, session, shell } from "electron";
-import { permits, route, userAgent, webOrigin } from "./rules.ts";
+import {
+  app,
+  BrowserWindow,
+  type Event,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeTheme,
+  screen,
+  session,
+  shell,
+} from "electron";
+import {
+  minSize,
+  pages,
+  permits,
+  popup,
+  type Rect,
+  restoreBounds,
+  route,
+  userAgent,
+  webOrigin,
+  windowMode,
+} from "./rules.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere.
@@ -9,6 +30,8 @@ const built: { hubWebOrigin?: string } = JSON.parse(
   readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
 );
 const origin = webOrigin(app.isPackaged ? built.hubWebOrigin : process.env.HUB_WEB_ORIGIN);
+// Where the window was last, so it opens there again.
+const placeFile = join(app.getPath("userData"), "window.json");
 
 /** Follows `route`: the web app's pages load here, other web pages open in the default browser. */
 function open(event: Event, url: string) {
@@ -19,18 +42,41 @@ function open(event: Event, url: string) {
   if (to === "browser") void shell.openExternal(url);
 }
 
-function createWindow() {
+/** Every screen's usable area, the main screen first. */
+function screens() {
+  const main = screen.getPrimaryDisplay();
+  return [main, ...screen.getAllDisplays().filter((d) => d.id !== main.id)].map((d) => d.workArea);
+}
+
+function savedPlace() {
+  try {
+    return restoreBounds(JSON.parse(readFileSync(placeFile, "utf8")), screens());
+  } catch {
+    // none saved yet, or unreadable: the default size, centred
+    return undefined;
+  }
+}
+
+function createWindow(url = origin) {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
-    minWidth: 800,
-    minHeight: 600,
+    ...savedPlace(),
+    minWidth: minSize.width,
+    minHeight: minSize.height,
     show: false,
     title: "Oryxa Hub",
-    // The window buttons sit over the web app's header; it makes room for them when it sees
-    // OryxaHubMac/ in the user agent (rules.ts).
+    // The window buttons in the web app's 44px header, as the design places them: 16px in and
+    // centred on it (measured: 14px circles from x 16 to 76). The header leaves them 78px when it
+    // sees OryxaHubMac/ in the user agent (rules.ts).
     titleBarStyle: "hiddenInset",
-    // No preload: the page is the web app and needs nothing from the Mac.
+    trafficLightPosition: { x: 16, y: 15 },
+    // The Mac's own translucent material, showing where the web app's Mac mode leaves the page
+    // see-through: the sidebar and the header, never the page itself.
+    vibrancy: "sidebar",
+    visualEffectState: "followWindow",
+    backgroundColor: "#00000000",
+    // No preload: the page needs nothing from the Mac. The Dock badge is the web's own Badging API.
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
   });
   const page = win.webContents;
@@ -47,8 +93,131 @@ function createWindow() {
     if (event.isMainFrame) open(event, event.url);
   });
 
+  // Sign in and sign up show as the design's pop-up; once in, the window becomes the app again,
+  // where it was. `appPlace` is the app's place, kept while the pop-up shows.
+  let mode: "popup" | "app" = "app";
+  let appPlace: Rect | undefined = savedPlace();
+  const fit = (url: string) => {
+    const next = windowMode(url, origin);
+    if (next === mode) return;
+    mode = next;
+    if (mode === "popup") {
+      if (win.isFullScreen()) win.setFullScreen(false);
+      appPlace = win.getNormalBounds();
+      win.setMinimumSize(popup.width, popup.height);
+      win.setResizable(false);
+      win.setMaximizable(false);
+      win.setFullScreenable(false);
+      win.setSize(popup.width, popup.height, true);
+      win.center();
+    } else {
+      win.setResizable(true);
+      win.setMaximizable(true);
+      win.setFullScreenable(true);
+      win.setMinimumSize(minSize.width, minSize.height);
+      if (appPlace) win.setBounds(appPlace, true);
+      else {
+        win.setSize(1280, 820, true);
+        win.center();
+      }
+    }
+  };
+  page.on("did-navigate", (_event, url) => fit(url));
+  page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (isMainFrame) fit(url);
+  });
+
+  win.on("close", () => {
+    try {
+      // the pop-up's size is not the app's place
+      const place = mode === "app" ? win.getNormalBounds() : appPlace;
+      if (place) writeFileSync(placeFile, JSON.stringify(place));
+    } catch {
+      // a window that can't remember its place still closes
+    }
+  });
   win.once("ready-to-show", () => win.show());
-  void win.loadURL(origin);
+  void win.loadURL(url);
+  return win;
+}
+
+/** Opens one of the web app's pages from the menu, through the web app's own router. */
+function go(path: string) {
+  const url = new URL(path, origin).href;
+  if (route(url, origin) !== "window") return;
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) return void createWindow(url);
+  win.show();
+  // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
+  // and Back and closing Settings know the page the person came from. A page that isn't the web
+  // app's yet (still loading, or failed) loads the address instead.
+  win.webContents
+    .executeJavaScript(
+      `dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: ${JSON.stringify(path)} }))`,
+    )
+    .catch(() => win.loadURL(url));
+}
+
+/** The web app's sidebar button, from the menu: the web app listens for this event (frame.tsx). */
+function toggleSidebar() {
+  void BrowserWindow.getAllWindows()[0]
+    ?.webContents.executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
+    // no web app in the window to toggle
+    .catch(() => undefined);
+}
+
+/** The design's menu bar. Every page item opens a route the web app has; the rest are roles. */
+function menu() {
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => go(pages.settings) },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "quit" },
+      ],
+    },
+    {
+      label: "File",
+      submenu: [
+        { label: "New Chat", accelerator: "CmdOrCtrl+N", click: () => go(pages.newChat) },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        // the page's code is the web app's; inspecting it is for building the app
+        ...(app.isPackaged ? [] : [{ role: "toggleDevTools" } as const]),
+        { type: "separator" },
+        { label: "Toggle Sidebar", accelerator: "Ctrl+Cmd+S", click: toggleSidebar },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "Agents",
+      submenu: [
+        { label: "Today", accelerator: "CmdOrCtrl+1", click: () => go(pages.today) },
+        { label: "Inbox", accelerator: "CmdOrCtrl+2", click: () => go(pages.inbox) },
+        { label: "Agents", accelerator: "CmdOrCtrl+3", click: () => go(pages.agents) },
+      ],
+    },
+    { role: "windowMenu" },
+    // Help keeps only the search field macOS adds to it.
+    { role: "help", submenu: [] },
+  ];
+  return Menu.buildFromTemplate(template);
 }
 
 // A Mac app stays open with its window closed; clicking it in the Dock opens a new one.
@@ -60,6 +229,8 @@ app.on("activate", () => {
 });
 
 void app.whenReady().then(() => {
+  // The design is dark only.
+  nativeTheme.themeSource = "dark";
   const s = session.defaultSession;
   s.setUserAgent(userAgent(s.getUserAgent(), app.getVersion()));
   s.setPermissionRequestHandler((_page, permission, grant, details) =>
@@ -68,15 +239,6 @@ void app.whenReady().then(() => {
   s.setPermissionCheckHandler((_page, permission, requestingOrigin) =>
     permits(permission, requestingOrigin, origin),
   );
-  // Help keeps only the search field macOS adds to it.
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      { role: "appMenu" },
-      { role: "editMenu" },
-      { role: "viewMenu" },
-      { role: "windowMenu" },
-      { role: "help", submenu: [] },
-    ]),
-  );
+  Menu.setApplicationMenu(menu());
   createWindow();
 });

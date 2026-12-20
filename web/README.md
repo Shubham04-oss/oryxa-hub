@@ -79,8 +79,9 @@ conversations (before telling the hub), so the next person on the same browser s
 
 ## Where to restyle
 
-`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only;
-gold only for what needs you), then the rules that use them. Motion runs only when the person has not
+`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
+in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
+then the rules that use them. Motion runs only when the person has not
 asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
 controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
 
@@ -101,6 +102,12 @@ The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides i
 `src/main.tsx` then marks `<html class="mac-app">`, and `tokens.css` leaves 78px at the header's left
 for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
 Sign up, which have no header, get a thin strip along the top to drag by.
+
+Signed in, the page's background is see-through there, so the window's own translucent material
+shows through the sidebar and the header; the page (`.app-main`) stays solid. The frame sets the Dock
+badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
+checks it), and opens or closes the sidebar on the app's View → Toggle Sidebar, which sends an
+`oryxa-hub:toggle-sidebar` event. See `desktop/README.md`.
 
 ## Layout
 

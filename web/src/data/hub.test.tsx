@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotAvailable } from "../ui.tsx";
 import { loadAgent, loadRoster, removeAgent, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
-import { loadFrame } from "./frame.ts";
+import { frameChanges, loadFrame } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
 
@@ -105,7 +105,11 @@ describe("the hub's data routes", () => {
         [200, { ok: true }],
       ],
     });
+    let changed = 0;
+    const count = () => changed++;
+    frameChanges.addEventListener("change", count);
     expect(await loadAgent("nope")).toEqual({ agent: null, laptopPaired: false });
+    expect(changed).toBe(0);
     expect(await saveAgent("a1", { state: "paused" })).toEqual({
       ...row,
       state: "paused",
@@ -114,6 +118,8 @@ describe("the hub's data routes", () => {
       lately: [],
     });
     await removeAgent("a1");
+    expect(changed).toBe(2);
+    frameChanges.removeEventListener("change", count);
     expect(calls.slice(1).map(({ method, body }) => [method, body])).toEqual([
       ["PATCH", { state: "paused" }],
       ["DELETE", undefined],
@@ -133,8 +139,13 @@ describe("the hub's data routes", () => {
       ...profile,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
+    let changed = 0;
+    const count = () => changed++;
+    frameChanges.addEventListener("change", count);
     await saveProfile({ ...profile, name: "Ada" });
     expect(calls[1]).toMatchObject({ method: "PUT", body: { ...profile, name: "Ada" } });
+    expect(changed).toBe(1);
+    frameChanges.removeEventListener("change", count);
   });
 
   it("deleting data is refused until the hub can do it, so nobody is told it is gone", async () => {
