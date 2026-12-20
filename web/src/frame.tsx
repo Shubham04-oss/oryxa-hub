@@ -9,7 +9,14 @@ import {
   newChatId,
   onChatsChange,
 } from "./data/chats.ts";
-import { dockBadge, type Frame, frameIsStandIn, hubReachable, loadFrame } from "./data/frame.ts";
+import {
+  dockBadge,
+  type Frame,
+  frameChanges,
+  frameIsStandIn,
+  hubReachable,
+  loadFrame,
+} from "./data/frame.ts";
 import {
   AgentStateMarker,
   Empty,
@@ -77,7 +84,18 @@ function SignedInFrame(props: {
   signOutFailed: boolean;
   children: ReactNode;
 }) {
-  const [frame, retryFrame] = useLoad(loadFrame);
+  const [frame, retryFrame, updateFrame] = useLoad(loadFrame);
+  // A change saved on another page shows here at once, without "Loading" or a reload.
+  useEffect(() => {
+    const refresh = () =>
+      void loadFrame().then(
+        (fresh) => updateFrame(() => fresh),
+        // the next page load shows it
+        () => undefined,
+      );
+    frameChanges.addEventListener("change", refresh);
+    return () => frameChanges.removeEventListener("change", refresh);
+  }, [updateFrame]);
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
   const person = props.person.id;

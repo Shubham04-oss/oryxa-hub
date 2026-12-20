@@ -148,11 +148,12 @@ function go(path: string) {
   const win = BrowserWindow.getAllWindows()[0];
   if (!win) return void createWindow(url);
   win.show();
-  // A same-page move, as a link inside the web app makes: no reload. A page that isn't the web
+  // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
+  // and Back and closing Settings know the page the person came from. A page that isn't the web
   // app's yet (still loading, or failed) loads the address instead.
   win.webContents
     .executeJavaScript(
-      `history.pushState(null, "", ${JSON.stringify(path)}); dispatchEvent(new PopStateEvent("popstate"))`,
+      `dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: ${JSON.stringify(path)} }))`,
     )
     .catch(() => win.loadURL(url));
 }

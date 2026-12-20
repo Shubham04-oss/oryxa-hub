@@ -40,6 +40,7 @@ import {
   start,
 } from "./pages/sign-in.tsx";
 import { TodayView } from "./pages/today.tsx";
+import { isAppPath } from "./router.tsx";
 import type { Load } from "./ui.tsx";
 import { ConfirmDialog, waited } from "./ui.tsx";
 
@@ -1353,4 +1354,11 @@ describe("confirm dialog", () => {
     expect(html).toContain("Type &quot;delete&quot; to confirm");
     expect(html).toMatch(/<button type="button" disabled="">Delete<\/button>/);
   });
+});
+
+it("the Mac app's menu may open only a page of this site", () => {
+  for (const to of ["/", "/today", "/settings", "/chat/abc"]) expect(isAppPath(to), to).toBe(true);
+  for (const to of ["//evil.test", "/\\evil.test", "https://evil.test", "today", "", 7, null]) {
+    expect(isAppPath(to), String(to)).toBe(false);
+  }
 });

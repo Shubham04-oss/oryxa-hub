@@ -1,6 +1,7 @@
 // The person's roster: the main agent first, then specialists.
 import type { Permission, RunMode } from "../ui.tsx";
 import { isCode } from "./auth.ts";
+import { frameChanged } from "./frame.ts";
 import { hub } from "./hub.ts";
 
 export type Agent = {
@@ -60,10 +61,12 @@ export type AgentChange = Partial<
  */
 export async function saveAgent(id: string, change: AgentChange): Promise<Agent> {
   const { agent } = await hub<{ agent: Row }>("PATCH", path(id), change);
+  frameChanged();
   return withNothingYet(agent);
 }
 
 /** Specialists only: the hub refuses to remove the main agent. */
 export async function removeAgent(id: string): Promise<void> {
   await hub("DELETE", path(id));
+  frameChanged();
 }

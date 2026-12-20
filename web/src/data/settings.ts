@@ -1,5 +1,6 @@
 // The person's own profile, reach, quiet hours and data.
 import { NotAvailable } from "../ui.tsx";
+import { frameChanged } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { pause } from "./stand-in.ts";
 
@@ -39,6 +40,7 @@ const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 export async function saveProfile(profile: Profile): Promise<void> {
   await hub("PUT", "profile", profile);
   lastName = profile.name.trim() || null;
+  frameChanged();
 }
 
 export async function saveQuietHours(next: QuietHours): Promise<void> {
