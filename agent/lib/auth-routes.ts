@@ -62,7 +62,9 @@ const LIMITS = { start: { email: 3, caller: 10 }, verify: { email: 5, caller: 30
 /**
  * How often codes may be asked for and tried.
  * ponytail: counted in this process's memory, so a restart or a second task starts afresh. The edge's
- * rate rule on /eve/v1/auth/* (infra/envs/dev/edge.tf) still holds then; a shared store would not reset.
+ * rate rule on /eve/v1/auth/* (infra/envs/dev/edge.tf) is off while oryxa.in's one ruleset is
+ * mandate's (edge_rate_limit): turn it on, or keep the count in a shared store, before sign-up is
+ * open wider than the listed domains.
  */
 export function limiter(now = Date.now) {
   const hits = new Map<string, number[]>();

@@ -144,17 +144,28 @@ run "web_app_and_hub_share_one_address" {
   }
 }
 
+# The zone's one rate-limit ruleset may be another stack's, so the edge rule is off unless asked for.
+run "no_edge_rate_rule_by_default" {
+  assert {
+    condition     = length(cloudflare_ruleset.rate_limit) == 0
+    error_message = "The edge rate rule must stay off unless edge_rate_limit is set."
+  }
+}
+
 run "sign_in_is_rate_limited_at_the_edge" {
+  variables {
+    edge_rate_limit = true
+  }
   assert {
     condition = (
-      cloudflare_ruleset.rate_limit.phase == "http_ratelimit" &&
-      length(cloudflare_ruleset.rate_limit.rules) == 1 &&
-      cloudflare_ruleset.rate_limit.rules[0].expression == "starts_with(http.request.uri.path, \"/eve/v1/auth/\")" &&
-      cloudflare_ruleset.rate_limit.rules[0].action == "block" &&
-      cloudflare_ruleset.rate_limit.rules[0].ratelimit.characteristics == tolist(["cf.colo.id", "ip.src"]) &&
-      cloudflare_ruleset.rate_limit.rules[0].ratelimit.period == 10 &&
-      cloudflare_ruleset.rate_limit.rules[0].ratelimit.requests_per_period == 10 &&
-      cloudflare_ruleset.rate_limit.rules[0].ratelimit.mitigation_timeout == 10
+      cloudflare_ruleset.rate_limit[0].phase == "http_ratelimit" &&
+      length(cloudflare_ruleset.rate_limit[0].rules) == 1 &&
+      cloudflare_ruleset.rate_limit[0].rules[0].expression == "starts_with(http.request.uri.path, \"/eve/v1/auth/\")" &&
+      cloudflare_ruleset.rate_limit[0].rules[0].action == "block" &&
+      cloudflare_ruleset.rate_limit[0].rules[0].ratelimit.characteristics == tolist(["cf.colo.id", "ip.src"]) &&
+      cloudflare_ruleset.rate_limit[0].rules[0].ratelimit.period == 10 &&
+      cloudflare_ruleset.rate_limit[0].rules[0].ratelimit.requests_per_period == 10 &&
+      cloudflare_ruleset.rate_limit[0].rules[0].ratelimit.mitigation_timeout == 10
     )
     error_message = "Every sign-in route must be counted per address at the edge, and blocked past the limit."
   }

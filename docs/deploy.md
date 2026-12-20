@@ -16,7 +16,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
-| Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule counts sign-in requests per address |
+| Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
 
@@ -52,7 +52,7 @@ not checked against a bill:
 | Nine secrets (seven of ours, the tunnel token, RDS's master password) and one KMS key | about $4.60 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | under $0.25 (below) |
-| Cloudflare: the tunnel, the web app's Worker and one rate rule | $0 on the Free plan (below) |
+| Cloudflare: the tunnel, the web app's Worker, and the rate rule if it is on | $0 on the Free plan (below) |
 
 - **The event bus** charges for data, not events: $0.18 a GB in, $0.05 a GB out to each of the two
   subscribers, and $0.08 a GB for retention past the first day. An event is about 1 KB, so 1,000
@@ -73,7 +73,8 @@ Model calls are billed by the provider behind the AI Gateway. To stop the spend,
   Node 26 and pnpm 12 (to build the web app), `jq`, `openssl`, `gh`.
 - A Cloudflare zone for the domain, and an API token with these permissions: Account, Cloudflare
   Tunnel, Edit; Account, Workers Scripts, Edit; Zone, DNS, Edit; Zone, Workers Routes, Edit; Zone,
-  Zone WAF, Edit (for the rate rule). Limit it to that account and zone.
+  and Zone WAF, Edit only if `edge_rate_limit` is on (the rate rule). Limit it to that account and
+  zone.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
 - The WorkOS application the web app signs in with, with Magic Auth turned on (dashboard,
   Authentication). Its client id (`client_...`) goes in `dev.tfvars` and is not a secret; its API
@@ -155,8 +156,10 @@ The service starts on the image tag `bootstrap`, which does not exist, so ECS fa
 deployment and stops. The first deploy (step 8) brings it up. Until then the web app loads and
 says it cannot reach the hub.
 
-If the apply fails on `cloudflare_ruleset.rate_limit` because the zone already has a rate-limiting
-ruleset, the zone's one Free-plan rule is taken: stop there and decide which rule keeps it.
+The edge rate rule is off by default (`edge_rate_limit = false`): a zone holds one rate-limit
+ruleset, and oryxa.in's is mandate's (owner, 20 Dec). Sign-in is then limited only by the hub's own
+count, in one process's memory. To turn it on, set `edge_rate_limit = true` once the zone can hold
+it; if the apply then fails on `cloudflare_ruleset.rate_limit`, another stack holds the ruleset.
 
 ## 5. Secrets
 
@@ -271,11 +274,16 @@ code "$HUB/eve/v1/info"                     # 404: never forwarded
 code -X POST "$HUB/eve/v1/slack"            # 404: never forwarded
 curl -s -X POST "$HUB/.well-known/workflow/v1/flow" | head -c 15; echo   # <!doctype html>: the web app, never eve
 code --path-as-is "$HUB/eve/v1/hub/../../../.well-known/workflow/v1/flow"   # 404, or 200 with the web app's page
+```
+
+With `edge_rate_limit` on, also check the rate rule:
+
+```sh
 for i in $(seq 20); do code "$HUB/eve/v1/auth/me"; done | sort | uniq -c   # about ten 401, then 429s
 ```
 
-The last line is the rate rule: Cloudflare counts roughly, so the first 429 may come a request or
-two late. It blocks that address for 10 seconds; wait before step 9.
+Cloudflare counts roughly, so the first 429 may come a request or two late. It blocks that address
+for 10 seconds; wait before step 9.
 
 ## 9. The check
 

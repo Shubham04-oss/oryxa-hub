@@ -89,6 +89,12 @@ variable "model_context_tokens" {
 }
 
 # Public, not a secret: it is in every sign-in URL. The API key is a secret (secrets.tf).
+variable "edge_rate_limit" {
+  description = "Count sign-in requests per address at Cloudflare's edge. Off while the zone's one rate-limit ruleset is another stack's."
+  type        = bool
+  default     = false
+}
+
 variable "workos_client_id" {
   type        = string
   description = "The WorkOS application the web app signs people in with (client_...)"

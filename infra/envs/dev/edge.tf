@@ -82,7 +82,11 @@ resource "cloudflare_workers_route" "hub" {
 # The hub counts sign-in attempts in one process's memory (agent/lib/auth-routes.ts), so a restart
 # forgets them. This counts at the edge too, per address: within the Free plan's one rule (10-second
 # window and block). A person signing in, or a page loading, sends a handful at most.
+# ponytail: off by default (edge_rate_limit). oryxa.in's one rate-limit ruleset is mandate's, and a
+# zone holds only one per phase; turn this on once the zone can hold it (a paid plan, or one shared
+# ruleset).
 resource "cloudflare_ruleset" "rate_limit" {
+  count   = var.edge_rate_limit ? 1 : 0
   zone_id = var.cloudflare_zone_id
   name    = "${local.name} rate limits"
   kind    = "zone"
