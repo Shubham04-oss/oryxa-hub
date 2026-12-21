@@ -11,13 +11,13 @@ What it builds (`infra/envs/dev`, OpenTofu):
 
 | Piece | What |
 | --- | --- |
-| Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). The database sits in private subnets with no route out |
+| Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). Out, it may reach the web on ports 80 and 443 (`read_page` refuses any address that is not public itself) and Cloudflare's tunnel on 7844. The database sits in private subnets with no route out |
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
 | Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
-| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
+| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
 
 The routes the tunnel lets in, and nothing else:
@@ -203,6 +203,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_SESSION_SECRET` | Secret `oryxa-hub-dev/hub/session-secret` |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
+| `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
 The `events` task reads only `EVENTS_DATABASE_URL`, from secret `oryxa-hub-dev/events/database-url`.

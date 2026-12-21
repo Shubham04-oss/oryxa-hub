@@ -26,6 +26,7 @@ locals {
     HUB_WEB_ORIGIN           = local.web_origin
     HUB_SIGNUP_ALLOW         = var.signup_allow
     HUB_EVENT_BUS_ARN        = awscc_eventsv2_event_bus.main.event_bus_arn
+    HUB_WEB_SEARCH_REGION    = var.web_search_region
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"

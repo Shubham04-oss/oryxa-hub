@@ -30,6 +30,7 @@ AWS, Mumbai
    eve (one Node service on ECS Fargate): the main agent, for every person
       |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
       |-- AgentCore Memory        what the agent remembers about each person
+      |-- AgentCore Web Search    web_search, in Tokyo (not offered in Mumbai); no key
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
       |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)

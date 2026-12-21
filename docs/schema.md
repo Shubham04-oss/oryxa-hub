@@ -365,7 +365,8 @@ One function, `publish` in `agent/lib/events.ts`, is the only place that knows w
 
 On the bus, an entry's `Source` is `oryxa.hub`, its `DetailType` is the event's `type`, its
 `Detail` is the envelope, its `DeduplicationId` is the event's `id`, and its `EventGroupId` is the
-person. The hub's task role may call `events:PutEvents` on that one bus and nothing else.
+person. The hub's task role may call `events:PutEvents` on that one bus, and
+`bedrock-agentcore:InvokeWebSearch` for `web_search`, and nothing else.
 
 **A failed publish never fails the person's turn.** `publish` never throws. It gives the bus five
 seconds to answer, and on any failure logs the event's id, type, session and turn and the error's
@@ -377,7 +378,8 @@ Where events come from:
 - **Approvals:** a hook on eve's `interaction.opened` and `interaction.settled`
   (`agent/hooks/approval-events.ts`), for approvals only.
 - **The agent's tools:** `change_profile` saves through the same code as `PUT profile`, and
-  publishes its `profile.changed` once committed.
+  publishes its `profile.changed` once committed. `web_search` and `read_page` publish one
+  `tool.used` per call, however it ends (`counted`, `agent/lib/events.ts`). They change no rows.
 - **Changes from the web app:** the data routes (`agent/lib/hub-routes.ts`) publish `agent.changed`,
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
@@ -417,6 +419,7 @@ whose write is gone fails it too.
 | `turn.failed` | `code` | audit | Yes |
 | `approval.requested` | `tool` | audit | Yes |
 | `approval.decided` | `tool`, `decision` | audit | Yes |
+| `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
 | `memory.written`, `memory.removed` | `slot` | audit | Later |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
 | `brief.sent` | `items` | audit | Later |
@@ -453,6 +456,13 @@ The row events name their rows by id, never by name: an organization's name is t
   action that ran on `do_anything` asked nobody, so it publishes neither.
 - `conversation.started` and `conversation.changed`: the conversation by its id, never its title,
   which is the person's own words.
+- `tool.used`: one web search or page read. `tool` is `web_search` or `read_page`; `outcome` is
+  `ok`, `refused` (an address `read_page` may not reach, or a page that is not text), `failed`, or
+  `unavailable` (search is not set up). `results` counts a search's results and `bytes` a page's
+  body as read, once decompressed; `duration_ms` is the call's wall time. Never the query, the
+  address or the text, which are content. Its id comes from the session and eve's call id. Only
+  the audit log takes it for now **(call)**: what a search costs is a number to add to the usage
+  ledger once usage feeds billing.
 
 ### Subscribers
 

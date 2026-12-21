@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import type { EventBridgeV2Client } from "@aws-sdk/client-eventbridgev2";
 import type { ErrorInfo, InteractionOutcome, RunObservation, TurnObservation } from "eve/events";
+import type { ToolContext } from "eve/tools";
 import * as z from "zod";
+import { PageRefused } from "#lib/read-page.ts";
+import { SearchUnavailable } from "#lib/web-search.ts";
 
 /** The `source` of every event the hub puts on the bus. */
 export const SOURCE = "oryxa.hub";
@@ -46,6 +49,10 @@ const DECISIONS = [
 ] as const;
 // A tool's name (`change_profile`, a connection's `linear__create_issue`): never prose.
 const toolName = z.string().regex(/^[\w.-]{1,128}$/);
+/** The tools that read the outside world, as `tool.used` names them. */
+export const WEB_TOOLS = ["web_search", "read_page"] as const;
+/** How a call ended: done, refused (an address it may not reach), failed, or not set up here. */
+const OUTCOMES = ["ok", "refused", "failed", "unavailable"] as const;
 
 /**
  * Every event type, with the fixed list of fields its `data` may hold. Anything else is refused,
@@ -134,6 +141,19 @@ export const HubEvent = z.discriminatedUnion("type", [
     ...envelope,
     type: z.literal("approval.decided"),
     data: z.strictObject({ tool: toolName, decision: z.enum(DECISIONS) }),
+  }),
+  // A search or a page read: which tool, how it ended and its size. Never the query, the address or
+  // the text, which are content.
+  z.strictObject({
+    ...envelope,
+    type: z.literal("tool.used"),
+    data: z.strictObject({
+      tool: z.enum(WEB_TOOLS),
+      outcome: z.enum(OUTCOMES),
+      results: count.optional(),
+      bytes: count.optional(),
+      duration_ms: count,
+    }),
   }),
   // A conversation in the person's list, by its id: never its title, which is their own words.
   z.strictObject({
@@ -276,6 +296,81 @@ export function approvalEvent(input: {
     type,
     data: { tool, decision },
   };
+}
+
+type Sizes = { results?: number; bytes?: number };
+
+/** What one search or page read publishes: `tool.used`, its id from the session and the call. */
+export function toolEvent(input: {
+  session: string;
+  turn: string;
+  callId: string;
+  tool: (typeof WEB_TOOLS)[number];
+  outcome: (typeof OUTCOMES)[number];
+  sizes: Sizes;
+  durationMs: number;
+  attributes: Readonly<Record<string, string | readonly string[]>> | undefined;
+  now: Date;
+}): HubEvent {
+  const one = (name: string) => {
+    const value = input.attributes?.[name];
+    return typeof value === "string" ? value : undefined;
+  };
+  const type = "tool.used";
+  return {
+    id: eventId(type, input.session, input.callId),
+    version: 1,
+    time: input.now.toISOString(),
+    org: one("org_id"),
+    person: one("person_id"),
+    session: input.session,
+    turn: input.turn,
+    type,
+    data: {
+      tool: input.tool,
+      outcome: input.outcome,
+      ...input.sizes,
+      duration_ms: Math.max(0, Math.round(input.durationMs)),
+    },
+  };
+}
+
+/** Runs one search or page read, and publishes its `tool.used` however it ends. */
+export async function counted<T>(
+  ctx: Pick<ToolContext, "session" | "callId">,
+  tool: (typeof WEB_TOOLS)[number],
+  run: () => Promise<T>,
+  size: (result: T) => Sizes,
+): Promise<T> {
+  const started = performance.now();
+  const used = (outcome: (typeof OUTCOMES)[number], sizes: Sizes = {}) =>
+    publish(
+      toolEvent({
+        session: ctx.session.id,
+        turn: ctx.session.turn.id,
+        callId: ctx.callId,
+        tool,
+        outcome,
+        sizes,
+        durationMs: performance.now() - started,
+        attributes: ctx.session.auth.current?.attributes,
+        now: new Date(),
+      }),
+    );
+  try {
+    const result = await run();
+    await used("ok", size(result));
+    return result;
+  } catch (error) {
+    await used(
+      error instanceof PageRefused
+        ? "refused"
+        : error instanceof SearchUnavailable
+          ? "unavailable"
+          : "failed",
+    );
+    throw error;
+  }
 }
 
 /**
