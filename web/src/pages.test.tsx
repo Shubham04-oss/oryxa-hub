@@ -956,6 +956,25 @@ describe("chat", () => {
     expect(html).not.toContain('data-text="Working"');
   });
 
+  it("keeps a reply's running call live while its turn runs, even after the person writes again", async () => {
+    const reading = {
+      id: "m5",
+      role: "assistant",
+      metadata: { turnId: "t5" },
+      parts: [{ ...reply.parts[0], label: "Reading ovhcloud.com", state: "running" }],
+    } as const;
+    const steer = {
+      id: "m6",
+      role: "user",
+      parts: [{ type: "text", text: "Only EU, please." }],
+    } as const;
+    const html = await chat({ messages: [sent, reading, steer], working: true, liveTurn: "t5" });
+    expect(html).toContain('data-text="Reading ovhcloud.com"');
+    expect(html).not.toContain("Stopped");
+    // The same call after its turn ended for good was stopped.
+    expect(await chat({ messages: [sent, reading, steer] })).toContain("Stopped");
+  });
+
   it("places an approval card in the conversation, under the row of the call it is about", async () => {
     const asking = {
       id: "m4",
@@ -1175,6 +1194,13 @@ describe("tool row", () => {
       text: "Couldn't read scaleway.com",
       meta: "didn't load",
     });
+  });
+
+  it("names a page it couldn't read, or says a page when its address isn't one", () => {
+    const failed = (url: string) =>
+      toolRow([page("c", url, "failed", "Reading a page")], false)?.calls[0]?.text;
+    expect(failed("https://www.scaleway.com/en")).toBe("Couldn't read scaleway.com");
+    expect(failed("hetzner.com/cloud")).toBe("Couldn't read a page");
   });
 
   it("ends with Stopped when a call never finished", () => {

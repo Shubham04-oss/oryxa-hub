@@ -44,7 +44,11 @@ const times = (n: number) => (n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`)
 function line(call: EveToolPart): CallLine {
   const id = call.callId;
   if (call.state === "failed" && call.name === "read_page")
-    return { id, text: `Couldn't read ${site(field(call.input, "url"))}`, meta: "didn't load" };
+    return {
+      id,
+      text: `Couldn't read ${site(field(call.input, "url")) || "a page"}`,
+      meta: "didn't load",
+    };
   if (call.state === "failed") return { id, text: call.label, meta: "failed" };
   const found = field(call.output, "results");
   if (call.name === "web_search" && Array.isArray(found)) {

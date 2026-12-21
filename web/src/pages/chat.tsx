@@ -167,6 +167,7 @@ function Conversation(props: { id: string; saved: SavedChat }) {
       messages={agent.messages}
       working={agent.status === "busy"}
       canStop={activeTurn(agent.view) !== undefined}
+      liveTurn={activeTurn(agent.view)?.turnId}
       resuming={agent.status === "resuming"}
       prompts={prompts}
       answers={answers}
@@ -227,6 +228,8 @@ export function ChatView(props: {
   messages: readonly EveMessage[];
   working: boolean;
   canStop: boolean;
+  /** The turn still running, if any: its replies stay live after the person writes again. */
+  liveTurn?: string;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -287,9 +290,17 @@ export function ChatView(props: {
     return () => observer.disconnect();
   }, [inlineIds]);
   const awayPrompt = inline.find((p) => p.interactionId === away);
+  // A reply is live while its turn runs, though the person may have written since (eve steers).
+  const isLive = (message: EveMessage) =>
+    (props.working || props.resuming) &&
+    (message.metadata?.turnId === undefined
+      ? message === last
+      : message.metadata.turnId === props.liveTurn);
   // The row's own words replace "Working" once a call is running or waits for the person.
-  const lastGlyph = last && toolRow(last.parts, props.working)?.glyph;
-  const quiet = lastGlyph === "running" || lastGlyph === "waiting";
+  const quiet = props.messages.some((message) => {
+    const glyph = isLive(message) && toolRow(message.parts, true)?.glyph;
+    return glyph === "running" || glyph === "waiting";
+  });
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
     return (
@@ -324,7 +335,7 @@ export function ChatView(props: {
               <Message
                 key={message.id}
                 message={message}
-                live={props.working && message === last}
+                live={isLive(message)}
                 cards={inline
                   .filter((p) => p.call && calls.has(p.call.callId))
                   .map((p) => (
