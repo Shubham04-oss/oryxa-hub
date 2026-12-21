@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/*.test.ts\"",
     "check": "biome check . && tsc --noEmit && node --test \"src/*.test.ts\"",
-    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-http://localhost:5173}",
+    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-https://hub.oryxa.in}",
     "icon": "electron build/icon.mjs"
   },
   "devDependencies": {
@@ -44,10 +44,19 @@
           "arch": [
             "universal"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
         }
       ],
+      "artifactName": "Oryxa-Hub-${version}-${arch}.${ext}",
       "identity": "-",
       "hardenedRuntime": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "darkModeSupport": true
     },
     "electronFuses": {

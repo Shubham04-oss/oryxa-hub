@@ -53,11 +53,11 @@ window's material show through (ORY-382, ORY-384).
 | Run | Origin |
 | --- | --- |
 | `pnpm start` | `HUB_WEB_ORIGIN` from the environment, else `http://localhost:5173` |
-| A built app | The `HUB_WEB_ORIGIN` the build was given, else `http://localhost:5173`. The environment is ignored, so nothing on the Mac can point a built app elsewhere |
+| A built app | The `HUB_WEB_ORIGIN` the build was given, else `https://hub.oryxa.in`. The environment is ignored, so nothing on the Mac can point a built app elsewhere |
 
 It must be an https address, or http on `localhost` or `127.0.0.1`. Use the same value as the hub's
 own `HUB_WEB_ORIGIN` (`.env.example`): the hub refuses state-changing requests from any other
-origin. The deployed one is `https://hub.<domain>` (ORY-380).
+origin. The deployed one is `https://hub.oryxa.in` (ORY-380).
 
 ## Develop
 
@@ -76,14 +76,14 @@ binary when it first runs. `check` never runs it, so CI downloads none.
 ## Build
 
 ```sh
-pnpm --filter @oryxa-hub/desktop dist:mac                                    # onto localhost:5173
-HUB_WEB_ORIGIN=https://hub.<domain> pnpm --filter @oryxa-hub/desktop dist:mac  # onto the deployed web app
+pnpm --filter @oryxa-hub/desktop dist:mac                                     # onto https://hub.oryxa.in
+HUB_WEB_ORIGIN=http://localhost:5173 pnpm --filter @oryxa-hub/desktop dist:mac  # onto the local web app
 ```
 
-This builds `desktop/release/Oryxa Hub-<version>-universal.dmg`, for Apple silicon and Intel. The
-origin is written into the built app's `package.json` as `hubWebOrigin`.
+This builds `desktop/release/Oryxa-Hub-<version>-universal.dmg` and `.zip`, for Apple silicon and
+Intel. The origin is written into the built app's `package.json` as `hubWebOrigin`.
 
-The app is ad-hoc signed only, so macOS refuses to open it the first time. Open it from System
+A local build is ad-hoc signed, so macOS refuses to open it the first time. Open it from System
 Settings → Privacy & Security → Open Anyway.
 
 The app has no runtime dependencies, and `files` excludes every `node_modules`. electron-builder
@@ -94,25 +94,18 @@ The icon is `build/icon.icns`, made from the design's comet (`web/public/comet.s
 in the Mac's icon shape by `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`, with Electron,
 `sips` and `iconutil`). Run it again if the comet changes.
 
-## Signing and notarisation (the owner, later)
+## Releases, signing and updates
 
-These need the owner's Apple Developer account, which no agent holds.
-
-1. Put a "Developer ID Application" certificate in the login keychain, or give it to the build as
-   `CSC_LINK` and `CSC_KEY_PASSWORD`.
-2. In `package.json`, under `build.mac`, remove `"identity": "-"` (electron-builder then finds the
-   Developer ID) and set `"hardenedRuntime": true`.
-3. Give the build notarisation credentials in the environment: preferably an App Store Connect API
-   key (`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`), or `APPLE_ID`,
-   `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. electron-builder notarises whenever they are
-   set. Keep them out of the repository and Linear.
-4. Build with the production origin, as above, then check it:
-   `spctl -a -vvv -t install "desktop/release/mac-universal/Oryxa Hub.app"` should answer
-   `source=Notarized Developer ID`.
+A `desktop-v<version>` tag releases the app from `.github/workflows/desktop-release.yml`. With the
+owner's Developer ID it signs under the hardened runtime (`build/entitlements.mac.plist`, V8's JIT
+only), notarises, and gives the app a feed. A signed app then updates itself from the latest GitHub
+release with Electron's own updater (`selfUpdate` in `src/main.ts`). `package.json`'s defaults stay
+ad-hoc, for builds without a Developer ID. The owner's runbook, from the Apple account to
+installing, is [docs/mac-release.md](../docs/mac-release.md).
 
 ## Not now
 
-- Signing and notarisation (above), auto-update and a tray icon.
+- A tray icon, and a menu item to check for updates or restart into one now.
 - Running chats on the person's own Claude or Codex (milestone 2, "Local eve").
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - Native notifications: the web app sends none yet.
