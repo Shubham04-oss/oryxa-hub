@@ -20,6 +20,7 @@ locals {
       "approval.decided",
       "conversation.started",
       "conversation.changed",
+      "tool.used",
     ]
   }
 }
@@ -109,8 +110,9 @@ resource "awscc_eventsv2_subscriber" "main" {
   depends_on               = [aws_iam_role_policy.events_delivery]
 }
 
-# The hub's own identity at run time. It may publish to the bus, and nothing else: a new grant is a
-# deliberate change to this policy and to its test.
+# The hub's own identity at run time. It may publish to the bus and search the web (web_search, by
+# AgentCore Web Search), and nothing else: a new grant is a deliberate change to this policy and to
+# its test.
 resource "aws_iam_role" "hub_task" {
   name = "${local.name}-hub-task"
   assume_role_policy = jsonencode({
@@ -129,12 +131,20 @@ resource "aws_iam_role_policy" "hub_task" {
   role = aws_iam_role.hub_task.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      # The new bus keeps the classic bus's `events:` IAM namespace; `eventsv2:` grants nothing.
-      Action   = "events:PutEvents"
-      Resource = awscc_eventsv2_event_bus.main.event_bus_arn
-    }]
+    Statement = [
+      {
+        Effect = "Allow"
+        # The new bus keeps the classic bus's `events:` IAM namespace; `eventsv2:` grants nothing.
+        Action   = "events:PutEvents"
+        Resource = awscc_eventsv2_event_bus.main.event_bus_arn
+      },
+      {
+        Effect = "Allow"
+        Action = "bedrock-agentcore:InvokeWebSearch"
+        # AWS's own search tool: the account in its ARN is the literal `aws`.
+        Resource = "arn:aws:bedrock-agentcore:${var.web_search_region}:aws:tool/web-search.v1"
+      },
+    ]
   })
 }
 

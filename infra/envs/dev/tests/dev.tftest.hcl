@@ -267,14 +267,27 @@ run "deploy_role_trusts_only_the_deploy_workflow_on_main" {
   }
 }
 
-run "hub_task_may_only_publish_to_its_bus" {
+run "hub_task_may_only_publish_to_its_bus_and_search_the_web" {
   assert {
-    condition = jsondecode(aws_iam_role_policy.hub_task.policy).Statement == [{
-      Effect   = "Allow"
-      Action   = "events:PutEvents"
-      Resource = "arn:aws:events:ap-south-1:000000000000:event-busv2/oryxa-hub-dev/mockmockmockmockmockmock0"
-    }]
-    error_message = "The hub's task may publish to its one bus and do nothing else."
+    condition = jsondecode(aws_iam_role_policy.hub_task.policy).Statement == [
+      {
+        Effect   = "Allow"
+        Action   = "events:PutEvents"
+        Resource = "arn:aws:events:ap-south-1:000000000000:event-busv2/oryxa-hub-dev/mockmockmockmockmockmock0"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "bedrock-agentcore:InvokeWebSearch"
+        Resource = "arn:aws:bedrock-agentcore:ap-northeast-1:aws:tool/web-search.v1"
+      },
+    ]
+    error_message = "The hub's task may publish to its one bus and call AWS's web search, and do nothing else."
+  }
+  assert {
+    condition = one([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_WEB_SEARCH_REGION"
+    ]) == "ap-northeast-1"
+    error_message = "The hub must call web search in the region its grant names."
   }
   assert {
     condition     = aws_ecs_task_definition.hub.task_role_arn == "arn:aws:iam::000000000000:role/oryxa-hub-dev-hub-task"
@@ -369,5 +382,27 @@ run "sign_in_secrets_reach_only_the_hub" {
       || strcontains(jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), arn)
     ])
     error_message = "Only the hub container may read the WorkOS API key and the session secret."
+  }
+}
+
+# read_page reads public pages over http and https; which addresses it may reach is the hub's own
+# check. Nothing else leaves for the internet but the tunnel's port.
+run "hub_reaches_the_internet_only_on_web_ports_and_the_tunnel" {
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.hub_http.from_port == 80 &&
+      aws_vpc_security_group_egress_rule.hub_http.to_port == 80 &&
+      aws_vpc_security_group_egress_rule.hub_http.ip_protocol == "tcp" &&
+      aws_vpc_security_group_egress_rule.hub_https.from_port == 443 &&
+      aws_vpc_security_group_egress_rule.hub_https.to_port == 443 &&
+      aws_vpc_security_group_egress_rule.hub_https.ip_protocol == "tcp"
+    )
+    error_message = "The hub may reach the web on 80 and 443 only."
+  }
+  assert {
+    condition = alltrue([
+      for r in aws_vpc_security_group_egress_rule.hub_to_tunnel : r.from_port == 7844 && r.to_port == 7844
+    ])
+    error_message = "The tunnel's rule must stay on cloudflared's port."
   }
 }

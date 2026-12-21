@@ -9,6 +9,12 @@ variable "env" {
 }
 
 # Apart from mandate's 10.40.0.0/16, so the two can be peered if that is ever wanted.
+# AgentCore Web Search is not in Mumbai; the hub calls it in this region with its task role.
+variable "web_search_region" {
+  type    = string
+  default = "ap-northeast-1"
+}
+
 variable "vpc_cidr" {
   type    = string
   default = "10.50.0.0/16"
