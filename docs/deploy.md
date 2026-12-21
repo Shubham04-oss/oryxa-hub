@@ -122,7 +122,7 @@ Fill it in:
 
 ```sh
 aws rds describe-db-engine-versions --engine postgres \
-  --query 'DBEngineVersions[?starts_with(EngineVersion, `18`)].EngineVersion'
+  --query "DBEngineVersions[?starts_with(EngineVersion, '18.')].EngineVersion"
 ```
 
 If the account already has GitHub's OIDC provider (another stack made it), set
