@@ -240,3 +240,23 @@ test("web_search hands the model its results as JSON, where read_page finds thei
     value: results,
   });
 });
+
+test("the labels say what was searched and which page was read", () => {
+  type Label<I, O> = { start: (input: I) => string; complete: (input: I, output: O) => string };
+  const search = webSearch.label as Label<{ query: string }, unknown>;
+  const asked = { query: "hetzner cloud pricing" };
+  assert.equal(search.start(asked), "Searching the web for “hetzner cloud pricing”");
+  assert.equal(
+    search.complete(asked, { results: [] }),
+    "Searched the web for “hetzner cloud pricing”",
+  );
+  const page = readPage.label as Label<{ url: string }, { url: string; title: string }>;
+  const url = "https://www.hetzner.com/cloud";
+  assert.equal(page.start({ url }), "Reading hetzner.com");
+  assert.equal(page.start({ url: "not an address" }), "Reading a page");
+  assert.equal(
+    page.complete({ url }, { url, title: "Hetzner Cloud prices" }),
+    "Read Hetzner Cloud prices",
+  );
+  assert.equal(page.complete({ url }, { url, title: "" }), "Read hetzner.com");
+});

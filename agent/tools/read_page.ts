@@ -1,7 +1,16 @@
 import { defineTool } from "eve/tools";
 import * as z from "zod";
 import { counted } from "#lib/events.ts";
-import { MAX_CHARS, PageRefused, readPage, seenAddress } from "#lib/read-page.ts";
+import { MAX_CHARS, type Page, PageRefused, readPage, seenAddress } from "#lib/read-page.ts";
+
+/** The page's site for Chat's tool row: its host without "www.", or nothing. */
+function site(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
 
 // Reading only, so it sets no approval and never asks (agent/lib/permission.ts).
 export default defineTool({
@@ -18,7 +27,11 @@ export default defineTool({
       .max(2048)
       .describe("The page's full address, starting with https:// or http://."),
   }),
-  label: { start: () => "Reading a page" },
+  label: {
+    start: ({ url }) => `Reading ${site(url) || "a page"}`,
+    complete: ({ url }, page: Page) =>
+      `Read ${page.title || site(page.url) || site(url) || "a page"}`,
+  },
   execute: ({ url }, ctx) =>
     counted(
       ctx,

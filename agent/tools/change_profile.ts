@@ -39,7 +39,7 @@ export default defineTool({
         ctx.addIssue({ code: "custom", message: error.message });
       }
     }),
-  label: { start: () => "Changing your profile" },
+  label: { start: () => "Changing your profile", complete: () => "Changed your profile" },
   approval: {
     request: askFirst,
     response: onlyTheRequester,

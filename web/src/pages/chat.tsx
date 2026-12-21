@@ -2,11 +2,12 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, openInteractions } from "eve/events";
-import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type EveMessage, useEveAgent } from "eve/react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { loadChat, newChatId, type SavedChat, saveChat, touchChat } from "../data/chats.ts";
 import { AgentText } from "../markdown.tsx";
+import { ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -166,6 +167,7 @@ function Conversation(props: { id: string; saved: SavedChat }) {
       messages={agent.messages}
       working={agent.status === "busy"}
       canStop={activeTurn(agent.view) !== undefined}
+      liveTurn={activeTurn(agent.view)?.turnId}
       resuming={agent.status === "resuming"}
       prompts={prompts}
       answers={answers}
@@ -204,6 +206,19 @@ function Conversation(props: { id: string; saved: SavedChat }) {
   );
 }
 
+/** A card waiting in the conversation, out of view: one quiet line, its gold dot, and Show. */
+export function WaitingLine(props: { what: string; onShow: () => void }) {
+  return (
+    <p className="waiting-line" role="status">
+      <span className="dot" aria-hidden="true" />
+      <span className="waiting-line-text">Waiting for your yes: {props.what}</span>
+      <button type="button" className="waiting-show" onClick={props.onShow}>
+        Show
+      </button>
+    </p>
+  );
+}
+
 function lastUserText(messages: readonly EveMessage[]): string | undefined {
   const message = messages.findLast((m) => m.role === "user");
   return message?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -213,6 +228,8 @@ export function ChatView(props: {
   messages: readonly EveMessage[];
   working: boolean;
   canStop: boolean;
+  /** The turn still running, if any: its replies stay live after the person writes again. */
+  liveTurn?: string;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -231,6 +248,59 @@ export function ChatView(props: {
   const boxId = useId();
   const fileId = useId();
   const last = props.messages.at(-1);
+  const callsIn = (message: EveMessage) =>
+    new Set(message.parts.flatMap((part) => (part.type === "tool" ? [part.callId] : [])));
+  const placed = new Set(props.messages.flatMap((message) => [...callsIn(message)]));
+  const card = (prompt: Prompt) => (
+    <ApprovalCard
+      key={prompt.interactionId}
+      who="Your agent"
+      what={prompt.request.title ?? prompt.request.prompt}
+      why={prompt.request.title ? prompt.request.prompt : undefined}
+      detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
+      options={prompt.request.options ?? []}
+      freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
+      state={props.answers[prompt.interactionId]}
+      onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
+    />
+  );
+  // A card in the conversation that scrolls out of view leaves one quiet line above the box.
+  const thread = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState<string>();
+  const inline = props.prompts.filter((p) => p.call && placed.has(p.call.callId));
+  const inlineIds = inline.map((p) => p.interactionId).join(" ");
+  useEffect(() => {
+    const root = thread.current;
+    setAway(undefined);
+    if (!root || !inlineIds) return;
+    const out = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.interaction ?? "";
+          if (entry.isIntersecting) out.delete(id);
+          else out.add(id);
+        }
+        setAway([...out][0]);
+      },
+      { root },
+    );
+    for (const card of root.querySelectorAll<HTMLElement>("[data-interaction]"))
+      observer.observe(card);
+    return () => observer.disconnect();
+  }, [inlineIds]);
+  const awayPrompt = inline.find((p) => p.interactionId === away);
+  // A reply is live while its turn runs, though the person may have written since (eve steers).
+  const isLive = (message: EveMessage) =>
+    (props.working || props.resuming) &&
+    (message.metadata?.turnId === undefined
+      ? message === last
+      : message.metadata.turnId === props.liveTurn);
+  // The row's own words replace "Working" once a call is running or waits for the person.
+  const quiet = props.messages.some((message) => {
+    const glyph = isLive(message) && toolRow(message.parts, true)?.glyph;
+    return glyph === "running" || glyph === "waiting";
+  });
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
     return (
@@ -251,7 +321,7 @@ export function ChatView(props: {
         Chat
       </h1>
       {/* Reversed, so the newest line stays in view as a reply streams in. */}
-      <div className="thread" aria-live="polite">
+      <div className="thread" aria-live="polite" ref={thread}>
         <div className="thread-lines">
           {props.messages.length === 0 && (
             <div className="chat-empty">
@@ -259,10 +329,24 @@ export function ChatView(props: {
               <Empty>No messages yet. Say what you need.</Empty>
             </div>
           )}
-          {props.messages.map((message) => (
-            <Message key={message.id} message={message} live={props.working && message === last} />
-          ))}
-          {props.working && (
+          {props.messages.map((message) => {
+            const calls = callsIn(message);
+            return (
+              <Message
+                key={message.id}
+                message={message}
+                live={isLive(message)}
+                cards={inline
+                  .filter((p) => p.call && calls.has(p.call.callId))
+                  .map((p) => (
+                    <div key={p.interactionId} data-interaction={p.interactionId}>
+                      {card(p)}
+                    </div>
+                  ))}
+              />
+            );
+          })}
+          {props.working && !quiet && (
             <p className="loading" data-text="Working">
               Working
             </p>
@@ -270,19 +354,8 @@ export function ChatView(props: {
         </div>
       </div>
       <div className="chat-foot">
-        {props.prompts.map((prompt) => (
-          <ApprovalCard
-            key={prompt.interactionId}
-            who="Your agent"
-            what={prompt.request.title ?? prompt.request.prompt}
-            why={prompt.request.title ? prompt.request.prompt : undefined}
-            detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
-            options={prompt.request.options ?? []}
-            freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
-            state={props.answers[prompt.interactionId]}
-            onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
-          />
-        ))}
+        {/* A card about no call in the conversation waits here, above the box. */}
+        {props.prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
         {props.failure === "failed" && (
           <p className="notice" role="alert">
             That did not work.{" "}
@@ -317,6 +390,16 @@ export function ChatView(props: {
           <p className="notice" role="alert">
             Your sign-in ended. Signing you in again.
           </p>
+        )}
+        {awayPrompt && (
+          <WaitingLine
+            what={awayPrompt.request.title ?? awayPrompt.request.prompt}
+            onShow={() =>
+              thread.current
+                ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)
+                ?.scrollIntoView({ block: "nearest" })
+            }
+          />
         )}
         <form
           className="composer"
@@ -372,17 +455,9 @@ export function ChatView(props: {
   );
 }
 
-function Message({ message, live }: { message: EveMessage; live: boolean }) {
-  const steps = message.parts.filter(
-    (p): p is EveToolPart => p.type === "tool" && !p.hidden && p.kind !== "control",
-  );
-  const stepList = (
-    <ol className="steps">
-      {steps.map((step) => (
-        <li key={step.callId}>{step.label}</li>
-      ))}
-    </ol>
-  );
+function Message(props: { message: EveMessage; live: boolean; cards: ReactNode[] }) {
+  const { message } = props;
+  const row = toolRow(message.parts, props.live);
   const mine = message.role === "user";
   return (
     <article className="message" data-role={mine ? "user" : "agent"}>
@@ -399,15 +474,12 @@ function Message({ message, live }: { message: EveMessage; live: boolean }) {
         )}
         {message.metadata?.status === "failed" && <span className="error"> Not sent</span>}
       </header>
-      {steps.length > 0 &&
-        (live ? (
-          stepList
-        ) : (
-          <details>
-            <summary>{steps.length === 1 ? "1 step" : `${steps.length} steps`}</summary>
-            {stepList}
-          </details>
-        ))}
+      {row && (
+        <div className="tools">
+          <ToolRow row={row} />
+        </div>
+      )}
+      {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
       <div className="message-body">
         {message.parts.map((part, index) => {
           if (part.type === "text")

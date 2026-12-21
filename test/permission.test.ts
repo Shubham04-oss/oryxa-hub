@@ -74,6 +74,12 @@ test("the change_profile tool is guarded by the rule, and answered only by its r
   assert.equal(approval.response, onlyTheRequester);
 });
 
+test("the change_profile row says the change is under way, then done", () => {
+  const label = changeProfile.label as { start: () => string; complete: () => string };
+  assert.equal(label.start(), "Changing your profile");
+  assert.equal(label.complete(), "Changed your profile");
+});
+
 test("only the person who asked can answer, yes or no", () => {
   const ada = caller({ orgId: crypto.randomUUID(), personId: crypto.randomUUID(), role: "owner" });
   const grace = caller({
