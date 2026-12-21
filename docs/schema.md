@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations | `eve_world`, through eve |
+| Conversations | `eve_world`, through eve. Only the person's list of them is ours (`conversation`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -194,6 +194,36 @@ create table schedule (
 
 A sketch. The timer spike (ORY-364) fixes the exact columns to eve's schedule provider contract.
 
+### `conversation`: the person's list of conversations
+
+```sql
+create table conversation (
+  org_id         uuid not null references org (id),
+  person_id      uuid not null,                  -- with org_id, a key into person
+  id             uuid not null,                  -- the web app's, as in /chat/:id
+  session_id     text,                           -- eve's, once the first message is accepted
+  title          text not null,                  -- its first line, 1 to 80 characters
+  created_at     timestamptz not null default now(),
+  last_active_at timestamptz not null default now(),
+  primary key (person_id, id)
+);
+
+create index conversation_recent on conversation (person_id, last_active_at desc);
+```
+
+What the web app's list of conversations shows, and the eve session that reopens each one, so the
+list follows the person to any browser and the Mac app (ORY-377, `0005_conversations.sql`). eve
+keeps the conversation itself; this row never holds a message. A conversation is one eve session
+for life: once recorded, its session never changes **(call)**.
+
+The web app picks the id before the first message, so the key is the person and the id together:
+two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
+first line of the first message and never changes; nothing renames or removes a conversation yet,
+as the Chat page offers neither **(call)**.
+
+Earlier versions of the web app kept the list in the browser. The first load after the update lists
+that person's own old copy here once, then clears it (call 26).
+
 ### `usage_ledger` and `audit_log`: written only by event consumers
 
 ```sql
@@ -238,7 +268,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent` and `schedule`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent`, `schedule` and `conversation`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -266,7 +296,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `conversation` | its organization is `app.org_id` and its person is `app.person_id` |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger`, `audit_log` | never, for `hub_app` |
@@ -352,6 +382,9 @@ Where events come from:
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
   nothing. A change's id comes from its row's id and the row's new `updated_at`, to the microsecond.
+  They publish `conversation.started` when a conversation is first listed and
+  `conversation.changed` when its eve session is recorded; both ids name the person too, since the
+  web app picks the conversation's id.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
   sign-in publishes `org.created` (when it created the organization), `person.created` and
   `agent.created`, in that order, after its transaction commits. A request that rolls back or
@@ -364,7 +397,8 @@ Where events come from:
 **CI holds the rule.** `test/writes.test.ts` finds every database write in `agent/` (`insert`,
 `update … set`, `delete`, `merge`, `truncate`) and fails unless each is listed with the event it
 publishes, or with the reason it needs none (`workos_org` is part of `org.created`; `identity` and
-`profile` are part of `person.created`; a new time zone on `person` is part of `profile.changed`). A new write fails CI until someone lists it; an entry
+`profile` are part of `person.created`; a new time zone on `person` is part of `profile.changed`;
+marking a conversation active needs none, as each message's turn events record it). A new write fails CI until someone lists it; an entry
 whose write is gone fails it too.
 
 ### Types in the first build
@@ -377,6 +411,8 @@ whose write is gone fails it too.
 | `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
 | `agent.removed` | `kind` | audit | Yes |
 | `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`) | audit | Yes |
+| `conversation.started` | `conversation`: its id | audit | Yes |
+| `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code` | audit | Yes |
 | `approval.requested` | `tool` | audit | Yes |
@@ -415,6 +451,8 @@ The row events name their rows by id, never by name: an organization's name is t
   eve's word when it ended without one (`withdrawn` when a new message replaced it, `interrupted`
   when the turn was stopped, and `expired`, `abandoned`, `invalid` or `failed`) **(call)**. An
   action that ran on `do_anything` asked nobody, so it publishes neither.
+- `conversation.started` and `conversation.changed`: the conversation by its id, never its title,
+  which is the person's own words.
 
 ### Subscribers
 
@@ -596,3 +634,14 @@ Made for the web app's data (2026-12-19, ORY-377), not yet confirmed by the owne
 23. Working hours are `profile.work_start` and `profile.work_end`; unset is null.
 24. Quiet hours have no column until the owner confirms them; the web app keeps them as a stand-in.
 25. A change publishes the names of the columns it changed, never their values.
+
+Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by the owner:
+
+26. The hub keeps the list of conversations, and the browser keeps nothing about them. The owner
+    chose (2026-12-21) to carry over what an earlier version listed only in a browser: on the first
+    load after the update, the signed-in person's own old copy is listed on the hub, through the
+    same routes as a new message, oldest first, and then cleared. Their times become the import's.
+    Another person's copy in the same browser is never read; sign-out clears it.
+27. A conversation's key is the person and the web app's id together.
+28. A conversation is one eve session for life, and its title is its first line, for good.
+29. The list shows the newest 100; there is no paging yet.

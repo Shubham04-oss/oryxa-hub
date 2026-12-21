@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotAvailable } from "../ui.tsx";
 import { loadAgent, loadRoster, removeAgent, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
+import { listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
 import { frameChanges, loadFrame } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
@@ -146,6 +147,56 @@ describe("the hub's data routes", () => {
     expect(calls[1]).toMatchObject({ method: "PUT", body: { ...profile, name: "Ada" } });
     expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);
+  });
+
+  it("conversations: listed, opened from eve's session, started and recorded on the hub", async () => {
+    const list = [{ id: "c2", title: "Hire", lastActive: new Date(0).toISOString() }];
+    const conversation = { id: "c2", title: "Hire", lastActive: list[0]?.lastActive };
+    const calls = fakeHub({
+      "/eve/v1/hub/conversations": [[200, { conversations: list }]],
+      "/eve/v1/hub/conversations/c1": [
+        [404, { ok: false, code: "conversation_not_found", error: "No." }],
+        [200, { ok: true }],
+        [200, { ok: true }],
+      ],
+      "/eve/v1/hub/conversations/c2": [
+        [200, { conversation: { ...conversation, session: null } }],
+        [200, { conversation: { ...conversation, session: "ses_2" } }],
+      ],
+    });
+    expect(await listChats()).toEqual(list);
+    // Not in this person's list, or not started yet: it opens empty.
+    expect(await loadChat("c1")).toEqual({});
+    expect(await loadChat("c2")).toEqual({});
+    expect(await loadChat("c2")).toEqual({ session: { sessionId: "ses_2", streamIndex: 0 } });
+
+    let changes = 0;
+    const stop = onChatsChange(() => changes++);
+    await touchChat("c1", `  A\tlong\u0001 first line ${"x".repeat(90)}\nand a second`);
+    await saveChat("c1", { session: { sessionId: "ses_1", streamIndex: 7 } });
+    expect(changes).toBe(1);
+    stop();
+    expect(calls.slice(4).map(({ method, body }) => [method, body])).toEqual([
+      ["PUT", { title: `A long first line ${"x".repeat(62)}` }],
+      ["PATCH", { session: "ses_1" }],
+    ]);
+  });
+
+  it("without WorkOS a conversation still opens and sends, unlisted", async () => {
+    const notConfigured = [404, { ok: false, code: "not_configured", error: "No." }] as [
+      number,
+      unknown,
+    ];
+    fakeHub({ "/eve/v1/hub/conversations/c1": [notConfigured, notConfigured, notConfigured] });
+    expect(await loadChat("c1")).toEqual({});
+    await touchChat("c1", "Plans");
+    await saveChat("c1", { session: { sessionId: "ses_1", streamIndex: 0 } });
+  });
+
+  it("a conversation the hub cannot reach throws, so the page says so", async () => {
+    fakeHub({});
+    await expect(loadChat("c1")).rejects.toBeInstanceOf(HubError);
+    await expect(touchChat("c1", "Plans")).rejects.toBeInstanceOf(HubError);
   });
 
   it("deleting data is refused until the hub can do it, so nobody is told it is gone", async () => {

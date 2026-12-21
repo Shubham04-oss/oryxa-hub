@@ -5,9 +5,18 @@ import { activeTurn, openInteractions } from "eve/events";
 import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
-import { isKnownChat, loadChat, newChatId, saveChat, touchChat } from "../data/chats.ts";
+import { loadChat, newChatId, type SavedChat, saveChat, touchChat } from "../data/chats.ts";
 import { AgentText } from "../markdown.tsx";
-import { type Answer, type AnswerState, ApprovalCard, Empty, Icon, Mascot } from "../ui.tsx";
+import {
+  type Answer,
+  type AnswerState,
+  ApprovalCard,
+  Empty,
+  Icon,
+  Loaded,
+  Mascot,
+  useLoad,
+} from "../ui.tsx";
 
 export type Failure =
   "failed" | "stranded" | "unreachable" | "expired" | "signed-out" | "no-organization" | "removed";
@@ -68,16 +77,23 @@ type FilePart = { type: "file"; data: string; mediaType: string; filename: strin
 // The list of conversations lives in the frame's sidebar, beside every page.
 export function ChatPage() {
   const { id } = useParams({ from: "/app/chat/$id" });
-  // The frame renders pages only for a signed-in person.
-  const person = useSession().person?.id ?? "";
-  return <Conversation key={id} id={id} person={person} />;
+  return <OpenChat key={id} id={id} />;
 }
 
-function Conversation(props: { id: string; person: string }) {
-  const { id, person } = props;
+/** Asks the hub which eve session the conversation is, if any, before opening it. */
+function OpenChat({ id }: { id: string }) {
+  const [load, retry] = useLoad(() => loadChat(id));
+  return (
+    <Loaded load={load} retry={retry}>
+      {(saved) => <Conversation id={id} saved={saved} />}
+    </Loaded>
+  );
+}
+
+function Conversation(props: { id: string; saved: SavedChat }) {
+  const { id, saved } = props;
   const session = useSession();
   const navigate = useNavigate();
-  const [saved] = useState(() => loadChat(person, id));
   const agent = useEveAgent({
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
@@ -89,19 +105,28 @@ function Conversation(props: { id: string; person: string }) {
   const [sendFailure, setSendFailure] = useState<Failure>();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
 
-  useEffect(() => {
-    if (agent.session && isKnownChat(person, id))
-      saveChat(person, id, { session: agent.session, events: agent.events });
-  }, [person, id, agent.session, agent.events]);
+  // eve's session, recorded on the hub so the conversation reopens anywhere. A record that fails
+  // is tried again with the next message.
+  const recorded = useRef(saved.session?.sessionId);
+  const record = (sessionId: string) => {
+    if (recorded.current === sessionId) return;
+    saveChat(id, { session: { sessionId, streamIndex: 0 } }).then(
+      () => {
+        recorded.current = sessionId;
+      },
+      () => undefined,
+    );
+  };
 
   async function send(text: string, attached: FilePart[]) {
     setSendFailure(undefined);
-    // The list entry exists before send(), so a reload right after still finds this conversation.
-    touchChat(person, id, text || attached[0]?.filename || "Attachment");
     try {
-      await authed(() =>
+      // The list entry exists before send(), so a reload right after still finds this conversation.
+      await touchChat(id, text || attached[0]?.filename || "Attachment");
+      const delivery = await authed(() =>
         agent.send(attached.length ? [{ type: "text", text }, ...attached] : text),
       );
+      record(delivery.sessionId);
     } catch (error) {
       setSendFailure(classify(error));
       throw error;

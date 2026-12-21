@@ -54,6 +54,20 @@ const PROFILE_COLUMNS = `pr.name, coalesce(p.time_zone, '') as time_zone,
   coalesce(to_char(pr.work_start, 'HH24:MI'), '') as work_start,
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end`;
 
+type ConversationRow = {
+  id: string;
+  title: string;
+  last_active_at: Date;
+  session_id: string | null;
+};
+const CONVERSATION_COLUMNS = "id, title, last_active_at, session_id";
+// eve's session ids (`ses_…`): word characters and dashes only, as the table's check holds them.
+const EVE_ID = /^[\w-]{1,128}$/;
+// ponytail: the newest 100 only; page through older ones once someone has more.
+const LISTED = 100;
+const conversationNotFound = () =>
+  refuse(404, "conversation_not_found", "You have no such conversation.");
+
 // ponytail: no laptop can be paired until the second build adds devices, so only cloud is offered.
 const laptopPaired = false;
 
@@ -73,6 +87,19 @@ const agentOut = (row: AgentRow) => ({
 const agentId = (param: string | undefined): string => {
   // Anything but one of our ids is no agent, rather than a database error.
   if (!param || !UUID.test(param)) throw agentNotFound();
+  return param;
+};
+
+/** A conversation as the web app's list reads it (web/src/data/chats.ts). */
+const conversationOut = (row: ConversationRow) => ({
+  id: row.id,
+  title: row.title,
+  lastActive: row.last_active_at.toISOString(),
+});
+
+const conversationId = (param: string | undefined): string => {
+  // The web app's ids are lowercase uuids; anything else is no conversation.
+  if (!param || !UUID.test(param)) throw conversationNotFound();
   return param;
 };
 
@@ -228,6 +255,25 @@ export function profileIn(input: Record<string, unknown>): ProfileRow {
     if (time && !TIME.test(time)) throw bad("Working hours are times, such as 09:00.");
   }
   return profile;
+}
+
+/** A new conversation's title: its first line, as the web app cuts it. */
+function titleIn(input: Record<string, unknown>): string {
+  const title =
+    strictKeys(input, ["title"]) && typeof input.title === "string" ? input.title.trim() : "";
+  if (!title || title.length > 80 || CONTROL.test(title)) {
+    throw refuse(400, "invalid_conversation", "A title is 1 to 80 characters on one line.");
+  }
+  return title;
+}
+
+/** The eve session that a conversation's first message started. */
+function sessionIn(input: Record<string, unknown>): string {
+  const { session } = input;
+  if (!strictKeys(input, ["session"]) || typeof session !== "string" || !EVE_ID.test(session)) {
+    throw refuse(400, "invalid_conversation", "That is not an eve session.");
+  }
+  return session;
 }
 
 /** A pg error from the unique index that keeps one live agent per name, per person. */
@@ -393,6 +439,98 @@ export function hubHandlers(settings: WorkosSettings | null) {
       const whole = await body(request);
       const event = await saveProfile(person, () => whole);
       if (event) waitUntil(publish(event));
+      return answer(200, { ok: true });
+    }),
+
+    conversations: route(async (_request, person) => {
+      // Row-level security shows only this person's conversations.
+      const rows = await transaction(person, (query) =>
+        query<ConversationRow>(
+          `select ${CONVERSATION_COLUMNS} from conversation
+           order by last_active_at desc, id limit ${LISTED}`,
+        ),
+      );
+      return answer(200, { conversations: rows.map(conversationOut) });
+    }),
+
+    conversation: route(async (_request, person, { params }) => {
+      const id = conversationId(params.id);
+      const [row] = await transaction(person, (query) =>
+        query<ConversationRow>(`select ${CONVERSATION_COLUMNS} from conversation where id = $1`, [
+          id,
+        ]),
+      );
+      if (!row) throw conversationNotFound();
+      return answer(200, { conversation: { ...conversationOut(row), session: row.session_id } });
+    }),
+
+    /** Before each message: starts the conversation with its first line, or marks it active. */
+    touchConversation: route(async (request, person, { params, waitUntil }) => {
+      const id = conversationId(params.id);
+      const title = titleIn(await body(request));
+      const started = await transaction(person, async (query) => {
+        const touched = await query(
+          "update conversation set last_active_at = now() where id = $1 returning id",
+          [id],
+        );
+        if (touched.length > 0) return false;
+        // Two first messages at once start it once; the one that lost changes nothing.
+        const inserted = await query(
+          `insert into conversation (org_id, person_id, id, title) values ($1, $2, $3, $4)
+           on conflict (person_id, id) do nothing returning id`,
+          [person.orgId, person.personId, id, title],
+        );
+        return inserted.length > 0;
+      });
+      if (started) {
+        waitUntil(
+          publish({
+            // The person is part of the fact: the web app picks the id, and two people may pick one.
+            id: eventId("conversation.started", person.personId, id),
+            version: 1,
+            time: now(),
+            org: person.orgId,
+            person: person.personId,
+            type: "conversation.started",
+            data: { conversation: id },
+          }),
+        );
+      }
+      return answer(200, { ok: true });
+    }),
+
+    /** Once its first message is accepted: the eve session that reopens it anywhere. */
+    recordSession: route(async (request, person, { params, waitUntil }) => {
+      const id = conversationId(params.id);
+      const session = sessionIn(await body(request));
+      const recorded = await transaction(person, async (query) => {
+        const [row] = await query<Pick<ConversationRow, "session_id">>(
+          "select session_id from conversation where id = $1 for update",
+          [id],
+        );
+        if (!row) throw conversationNotFound();
+        if (row.session_id === session) return false;
+        // One conversation is one eve session for life; another session is another conversation.
+        if (row.session_id) {
+          throw refuse(409, "session_recorded", "This conversation already has its session.");
+        }
+        await query("update conversation set session_id = $2 where id = $1", [id, session]);
+        return true;
+      });
+      if (recorded) {
+        waitUntil(
+          publish({
+            id: eventId("conversation.changed", person.personId, id, session),
+            version: 1,
+            time: now(),
+            org: person.orgId,
+            person: person.personId,
+            session,
+            type: "conversation.changed",
+            data: { conversation: id, fields: ["session_id"] },
+          }),
+        );
+      }
       return answer(200, { ok: true });
     }),
   };

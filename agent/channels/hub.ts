@@ -14,5 +14,9 @@ export default defineChannel({
     DELETE("/eve/v1/hub/agents/:id", hub.removeAgent),
     GET("/eve/v1/hub/profile", hub.profile),
     PUT("/eve/v1/hub/profile", hub.saveProfile),
+    GET("/eve/v1/hub/conversations", hub.conversations),
+    GET("/eve/v1/hub/conversations/:id", hub.conversation),
+    PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
+    PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
   ],
 });

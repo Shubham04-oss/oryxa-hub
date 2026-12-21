@@ -1,18 +1,19 @@
-// The list of conversations and what each needs to resume, kept in this browser until the hub
-// can list them. Everything is keyed by the signed-in person, and removed when they sign out, so
-// the next person on the same browser sees none of it.
-// ponytail: localStorage holds every event of every conversation; trim or move to the hub when
-// conversations grow long.
+// The person's list of conversations, kept by the hub, and what each needs to reopen: eve's session,
+// which replays it. This browser keeps nothing about a conversation, so the list follows the person
+// to any browser or the Mac app, and signing out leaves none of it behind.
 import type { ClientSessionState, SessionStreamEvent } from "eve/client";
+import { NotAvailable } from "../ui.tsx";
+import { isCode } from "./auth.ts";
+import { hub } from "./hub.ts";
 
 export type ChatSummary = { id: string; title: string; lastActive: string };
 export type SavedChat = { session?: ClientSessionState; events?: readonly SessionStreamEvent[] };
 
-export const chatsAreStandIn = true;
+export const chatsAreStandIn = false;
 
 const listeners = new Set<() => void>();
 
-/** Calls back whenever this browser's list changes; returns the way to stop listening. */
+/** Calls back whenever this browser changes the list; returns the way to stop listening. */
 export function onChatsChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -22,25 +23,19 @@ const changed = () => {
   for (const listener of listeners) listener();
 };
 
-// Encoded, so no person's id can be the start of another's ("a" and "a:b" stay apart).
-const prefix = (person: string) => `oryxa.chats:${encodeURIComponent(person)}:`;
-const indexKey = (person: string) => `${prefix(person)}index`;
-const chatKey = (person: string, id: string) => `${prefix(person)}chat:${id}`;
+const path = (id: string) => `conversations/${encodeURIComponent(id)}`;
 
-function read<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
+/** Under `eve dev` without WorkOS the hub keeps no list: conversations still work, unlisted. */
+const unlisted =
+  <T>(value: T) =>
+  (error: unknown): T => {
+    if (error instanceof NotAvailable) return value;
+    throw error;
+  };
 
 /** Newest first. */
-export function listChats(person: string): ChatSummary[] {
-  return read<ChatSummary[]>(indexKey(person), []).sort((a, b) =>
-    b.lastActive.localeCompare(a.lastActive),
-  );
+export async function listChats(): Promise<ChatSummary[]> {
+  return (await hub<{ conversations: ChatSummary[] }>("GET", "conversations")).conversations;
 }
 
 export function newChatId(): string {
@@ -48,36 +43,103 @@ export function newChatId(): string {
 }
 
 /** Only a conversation in this person's own list; anything else starts empty. */
-export function loadChat(person: string, id: string): SavedChat {
-  return isKnownChat(person, id) ? read<SavedChat>(chatKey(person, id), {}) : {};
+export async function loadChat(id: string): Promise<SavedChat> {
+  try {
+    const { conversation } = await hub<{ conversation: { session: string | null } }>(
+      "GET",
+      path(id),
+    );
+    // From the start: eve replays the whole conversation.
+    return conversation.session
+      ? { session: { sessionId: conversation.session, streamIndex: 0 } }
+      : {};
+  } catch (error) {
+    if (isCode(error, "conversation_not_found")) return {};
+    return unlisted({})(error);
+  }
 }
 
-/** Creates or refreshes the list entry; the title stays the conversation's first line. */
-export function touchChat(person: string, id: string, firstLine: string): void {
-  const chats = listChats(person);
-  const existing = chats.find((c) => c.id === id);
-  const entry = {
-    id,
-    title: existing?.title || firstLine.split("\n")[0].slice(0, 80),
-    lastActive: new Date().toISOString(),
-  };
-  const rest = chats.filter((c) => c.id !== id);
-  localStorage.setItem(indexKey(person), JSON.stringify([entry, ...rest]));
+// Runs of spaces and control characters, which a title holds as one space, as the hub takes it.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it removes
+const SPACING = /[\s\u0000-\u001f\u007f]+/g;
+
+/** A title as the hub takes it: the first line, on one line, at most 80 characters. */
+const titleOf = (firstLine: string) =>
+  firstLine.split("\n")[0].replace(SPACING, " ").trim().slice(0, 80).trim() || "New conversation";
+
+/** Before each message: creates the list entry or marks it active; the title stays the first line. */
+export async function touchChat(id: string, firstLine: string): Promise<void> {
+  await hub("PUT", path(id), { title: titleOf(firstLine) }).catch(unlisted(undefined));
   changed();
 }
 
-export function saveChat(person: string, id: string, chat: SavedChat): void {
-  localStorage.setItem(chatKey(person, id), JSON.stringify(chat));
+/** Records eve's session for the conversation, once its first message is accepted. */
+export async function saveChat(id: string, chat: SavedChat): Promise<void> {
+  if (!chat.session) return;
+  await hub("PATCH", path(id), { session: chat.session.sessionId }).catch(unlisted(undefined));
 }
 
-export function isKnownChat(person: string, id: string): boolean {
-  return listChats(person).some((c) => c.id === id);
+// What earlier versions of this app kept in the browser: `oryxa.chats:<person>:index`, the list,
+// and `oryxa.chats:<person>:chat:<id>`, each conversation's session and events.
+const OLD = "oryxa.chats:";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const EVE_ID = /^[\w-]{1,128}$/;
+
+function readOld(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
 }
 
-/** Removes everything this browser holds for the person. Called on sign-out. */
-export function forgetChats(person: string): void {
-  const mine = prefix(person);
+const removeOld = (prefix: string) => {
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
-  for (const key of keys) if (key?.startsWith(mine)) localStorage.removeItem(key);
-  changed();
+  for (const key of keys) if (key?.startsWith(prefix)) localStorage.removeItem(key);
+};
+
+let importing: Promise<void> | undefined;
+
+/**
+ * Once, on the first load after the list moved to the hub: lists on the hub, through the same
+ * routes as a new message, the conversations an earlier version kept in this browser for this
+ * person, oldest first so their order holds, then removes that copy. Another person's copy is never
+ * read; sign-out removes it. A failure keeps the copy, to try again on the next load.
+ */
+export function importOldChats(person: string): Promise<void> {
+  importing ??= (async () => {
+    // Encoded as the earlier version keyed it, so one person's prefix is never the start of another's.
+    const mine = `${OLD}${encodeURIComponent(person)}:`;
+    const index = readOld(`${mine}index`);
+    const chats = (Array.isArray(index) ? index : [])
+      .filter(
+        (chat): chat is ChatSummary =>
+          typeof chat?.id === "string" &&
+          UUID.test(chat.id) &&
+          typeof chat.title === "string" &&
+          typeof chat.lastActive === "string",
+      )
+      .sort((a, b) => a.lastActive.localeCompare(b.lastActive));
+    for (const chat of chats) {
+      // Signed out meanwhile: sign-out removed the copy, and the next request would be someone else's.
+      if (localStorage.getItem(`${mine}index`) === null) return;
+      await hub("PUT", path(chat.id), { title: titleOf(chat.title) });
+      const session = (readOld(`${mine}chat:${chat.id}`) as SavedChat | null)?.session?.sessionId;
+      if (typeof session === "string" && EVE_ID.test(session)) {
+        await hub("PATCH", path(chat.id), { session });
+      }
+    }
+    removeOld(mine);
+  })().finally(() => {
+    importing = undefined;
+  });
+  return importing;
+}
+
+/**
+ * Called on sign-out. Removes the copy of the list and its conversations that earlier versions of
+ * this app kept in the browser, for every person, so none outlives a sign-out.
+ */
+export function forgetChats(): void {
+  removeOld(OLD);
 }

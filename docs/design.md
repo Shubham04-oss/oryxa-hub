@@ -149,6 +149,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE agents/:id` | `{ ok }`; marked removed. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
 | `GET profile` | `{ profile: { name, timeZone, workStart, workEnd } }`, unset as `""` | |
 | `PUT profile` | The whole profile: `{ ok }`. `400 invalid_profile` | `profile.changed` |
+| `GET conversations` | `{ conversations: [{ id, title, lastActive }] }`, newest first, at most 100 | |
+| `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
+| `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
+| `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
@@ -156,8 +160,9 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, quiet hours, export and
-delete. Each turn reads the person's profile and the main agent's permission (ORY-381); its pause,
-name, job and instructions are kept but not acted on yet.
+delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
+person's profile and the main agent's permission (ORY-381); its pause, name, job and instructions are
+kept but not acted on yet.
 
 ## 9. Deliberately not here
 
