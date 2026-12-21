@@ -928,19 +928,63 @@ describe("chat", () => {
     expect(html).toContain("<textarea");
   });
 
-  it("streams with steps showing and Stop available while working", async () => {
+  it("streams with the tool row showing and Stop available while working", async () => {
     const html = await chat({ messages: [sent, reply], working: true, canStop: true });
     expect(html).toContain("Hello");
     expect(html).toContain("Here it is.");
-    expect(html).toContain("<li>Reading a page</li>");
+    expect(html).toContain('class="tool-row"');
+    expect(html).toContain("Reading a page");
     expect(html).not.toContain("<details>");
     expect(html).toContain("Stop");
   });
 
-  it("collapses the steps once the reply is done", async () => {
+  it("keeps the tool row once the reply is done", async () => {
     const html = await chat({ messages: [sent, reply] });
-    expect(html).toContain("<details><summary>1 step</summary>");
+    expect(html).toContain('class="tool-row"');
     expect(html).not.toContain("Stop");
+  });
+
+  it("says Working only until a call's own words take over", async () => {
+    expect(await chat({ messages: [sent], working: true })).toContain('data-text="Working"');
+    const reading = {
+      id: "m3",
+      role: "assistant",
+      parts: [{ ...reply.parts[0], label: "Reading ovhcloud.com", state: "running" }],
+    } as const;
+    const html = await chat({ messages: [sent, reading], working: true });
+    expect(html).toContain('data-text="Reading ovhcloud.com"');
+    expect(html).not.toContain('data-text="Working"');
+  });
+
+  it("places an approval card in the conversation, under the row of the call it is about", async () => {
+    const asking = {
+      id: "m4",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool",
+          callId: "c4",
+          stepIndex: 0,
+          kind: "tool",
+          name: "change_profile",
+          label: "Changing your profile",
+          state: "approval",
+        },
+      ],
+    } as const;
+    const prompt = {
+      interactionId: "q4",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      request: { kind: "approval", prompt: "Change your profile? Name: Shubham." },
+      call: { callId: "c4", name: "change_profile", input: {} },
+    } as const;
+    const html = await chat({ messages: [sent, asking], prompts: [prompt], working: true });
+    const card = html.indexOf("Change your profile? Name: Shubham.");
+    expect(card).toBeGreaterThan(html.indexOf("Waiting for your yes"));
+    expect(card).toBeLessThan(html.indexOf('class="chat-foot"'));
+    expect(html).not.toContain('data-text="Working"');
   });
 
   it("shows an approval as a card with its buttons, and keeps the box usable", async () => {
@@ -960,6 +1004,10 @@ describe("chat", () => {
     } as const;
     const html = await chat({ prompts: [prompt] });
     expect(html).toContain("Post the update to #team");
+    // About no call in the conversation, so it waits above the typing box, as before.
+    expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
+      html.indexOf('class="chat-foot"'),
+    );
     expect(html).toContain("Approve");
     expect(html).toContain("Deny");
     expect(html).not.toMatch(/<textarea[^>]*disabled/);

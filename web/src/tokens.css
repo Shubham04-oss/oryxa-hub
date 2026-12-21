@@ -1487,6 +1487,13 @@ dialog.settings[open] {
   margin-left: 30px;
 }
 
+.message[data-role="agent"] > .message-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: 30px;
+}
+
 /* Less the row's own padding, so its glyph lines up with the reply's text. */
 .message[data-role="agent"] > .tools {
   margin-left: 22px;

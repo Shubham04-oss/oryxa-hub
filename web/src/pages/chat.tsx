@@ -2,11 +2,12 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, openInteractions } from "eve/events";
-import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { type EveMessage, useEveAgent } from "eve/react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { loadChat, newChatId, type SavedChat, saveChat, touchChat } from "../data/chats.ts";
 import { AgentText } from "../markdown.tsx";
+import { ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -231,6 +232,25 @@ export function ChatView(props: {
   const boxId = useId();
   const fileId = useId();
   const last = props.messages.at(-1);
+  const callsIn = (message: EveMessage) =>
+    new Set(message.parts.flatMap((part) => (part.type === "tool" ? [part.callId] : [])));
+  const placed = new Set(props.messages.flatMap((message) => [...callsIn(message)]));
+  const card = (prompt: Prompt) => (
+    <ApprovalCard
+      key={prompt.interactionId}
+      who="Your agent"
+      what={prompt.request.title ?? prompt.request.prompt}
+      why={prompt.request.title ? prompt.request.prompt : undefined}
+      detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
+      options={prompt.request.options ?? []}
+      freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
+      state={props.answers[prompt.interactionId]}
+      onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
+    />
+  );
+  // The row's own words replace "Working" once a call is running or waits for the person.
+  const lastGlyph = last && toolRow(last.parts, props.working)?.glyph;
+  const quiet = lastGlyph === "running" || lastGlyph === "waiting";
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
     return (
@@ -259,10 +279,18 @@ export function ChatView(props: {
               <Empty>No messages yet. Say what you need.</Empty>
             </div>
           )}
-          {props.messages.map((message) => (
-            <Message key={message.id} message={message} live={props.working && message === last} />
-          ))}
-          {props.working && (
+          {props.messages.map((message) => {
+            const calls = callsIn(message);
+            return (
+              <Message
+                key={message.id}
+                message={message}
+                live={props.working && message === last}
+                cards={props.prompts.filter((p) => p.call && calls.has(p.call.callId)).map(card)}
+              />
+            );
+          })}
+          {props.working && !quiet && (
             <p className="loading" data-text="Working">
               Working
             </p>
@@ -270,19 +298,8 @@ export function ChatView(props: {
         </div>
       </div>
       <div className="chat-foot">
-        {props.prompts.map((prompt) => (
-          <ApprovalCard
-            key={prompt.interactionId}
-            who="Your agent"
-            what={prompt.request.title ?? prompt.request.prompt}
-            why={prompt.request.title ? prompt.request.prompt : undefined}
-            detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
-            options={prompt.request.options ?? []}
-            freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
-            state={props.answers[prompt.interactionId]}
-            onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
-          />
-        ))}
+        {/* A card about no call in the conversation waits here, above the box. */}
+        {props.prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
         {props.failure === "failed" && (
           <p className="notice" role="alert">
             That did not work.{" "}
@@ -372,17 +389,9 @@ export function ChatView(props: {
   );
 }
 
-function Message({ message, live }: { message: EveMessage; live: boolean }) {
-  const steps = message.parts.filter(
-    (p): p is EveToolPart => p.type === "tool" && !p.hidden && p.kind !== "control",
-  );
-  const stepList = (
-    <ol className="steps">
-      {steps.map((step) => (
-        <li key={step.callId}>{step.label}</li>
-      ))}
-    </ol>
-  );
+function Message(props: { message: EveMessage; live: boolean; cards: ReactNode[] }) {
+  const { message } = props;
+  const row = toolRow(message.parts, props.live);
   const mine = message.role === "user";
   return (
     <article className="message" data-role={mine ? "user" : "agent"}>
@@ -399,15 +408,12 @@ function Message({ message, live }: { message: EveMessage; live: boolean }) {
         )}
         {message.metadata?.status === "failed" && <span className="error"> Not sent</span>}
       </header>
-      {steps.length > 0 &&
-        (live ? (
-          stepList
-        ) : (
-          <details>
-            <summary>{steps.length === 1 ? "1 step" : `${steps.length} steps`}</summary>
-            {stepList}
-          </details>
-        ))}
+      {row && (
+        <div className="tools">
+          <ToolRow row={row} />
+        </div>
+      )}
+      {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
       <div className="message-body">
         {message.parts.map((part, index) => {
           if (part.type === "text")
