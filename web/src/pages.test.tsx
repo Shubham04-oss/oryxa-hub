@@ -20,7 +20,7 @@ import { FrameView, Removed } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { AgentView } from "./pages/agent.tsx";
 import { AgentsView } from "./pages/agents.tsx";
-import { ChatView, classify, retryOnExpired } from "./pages/chat.tsx";
+import { ChatView, classify, retryOnExpired, WaitingLine } from "./pages/chat.tsx";
 import { InboxView } from "./pages/inbox.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import {
@@ -985,6 +985,17 @@ describe("chat", () => {
     expect(card).toBeGreaterThan(html.indexOf("Waiting for your yes"));
     expect(card).toBeLessThan(html.indexOf('class="chat-foot"'));
     expect(html).not.toContain('data-text="Working"');
+    // Marked, so the thread can tell when it scrolls out of view.
+    expect(html).toContain('data-interaction="q4"');
+  });
+
+  it("says a card waits out of view in one quiet line, with Show", async () => {
+    const html = await render(<WaitingLine what="Change your profile?" onShow={noop} />);
+    expect(html).toContain("Waiting for your yes: Change your profile?");
+    expect(html).toContain(">Show</button>");
+    expect(html).toContain('class="dot"');
+    // Quiet: no gold card around it.
+    expect(html).not.toContain("approval");
   });
 
   it("shows an approval as a card with its buttons, and keeps the box usable", async () => {

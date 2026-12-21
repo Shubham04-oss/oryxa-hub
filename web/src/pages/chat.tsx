@@ -205,6 +205,19 @@ function Conversation(props: { id: string; saved: SavedChat }) {
   );
 }
 
+/** A card waiting in the conversation, out of view: one quiet line, its gold dot, and Show. */
+export function WaitingLine(props: { what: string; onShow: () => void }) {
+  return (
+    <p className="waiting-line" role="status">
+      <span className="dot" aria-hidden="true" />
+      <span className="waiting-line-text">Waiting for your yes: {props.what}</span>
+      <button type="button" className="waiting-show" onClick={props.onShow}>
+        Show
+      </button>
+    </p>
+  );
+}
+
 function lastUserText(messages: readonly EveMessage[]): string | undefined {
   const message = messages.findLast((m) => m.role === "user");
   return message?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -248,6 +261,32 @@ export function ChatView(props: {
       onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
     />
   );
+  // A card in the conversation that scrolls out of view leaves one quiet line above the box.
+  const thread = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState<string>();
+  const inline = props.prompts.filter((p) => p.call && placed.has(p.call.callId));
+  const inlineIds = inline.map((p) => p.interactionId).join(" ");
+  useEffect(() => {
+    const root = thread.current;
+    setAway(undefined);
+    if (!root || !inlineIds) return;
+    const out = new Set<string>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.interaction ?? "";
+          if (entry.isIntersecting) out.delete(id);
+          else out.add(id);
+        }
+        setAway([...out][0]);
+      },
+      { root },
+    );
+    for (const card of root.querySelectorAll<HTMLElement>("[data-interaction]"))
+      observer.observe(card);
+    return () => observer.disconnect();
+  }, [inlineIds]);
+  const awayPrompt = inline.find((p) => p.interactionId === away);
   // The row's own words replace "Working" once a call is running or waits for the person.
   const lastGlyph = last && toolRow(last.parts, props.working)?.glyph;
   const quiet = lastGlyph === "running" || lastGlyph === "waiting";
@@ -271,7 +310,7 @@ export function ChatView(props: {
         Chat
       </h1>
       {/* Reversed, so the newest line stays in view as a reply streams in. */}
-      <div className="thread" aria-live="polite">
+      <div className="thread" aria-live="polite" ref={thread}>
         <div className="thread-lines">
           {props.messages.length === 0 && (
             <div className="chat-empty">
@@ -286,7 +325,13 @@ export function ChatView(props: {
                 key={message.id}
                 message={message}
                 live={props.working && message === last}
-                cards={props.prompts.filter((p) => p.call && calls.has(p.call.callId)).map(card)}
+                cards={inline
+                  .filter((p) => p.call && calls.has(p.call.callId))
+                  .map((p) => (
+                    <div key={p.interactionId} data-interaction={p.interactionId}>
+                      {card(p)}
+                    </div>
+                  ))}
               />
             );
           })}
@@ -334,6 +379,16 @@ export function ChatView(props: {
           <p className="notice" role="alert">
             Your sign-in ended. Signing you in again.
           </p>
+        )}
+        {awayPrompt && (
+          <WaitingLine
+            what={awayPrompt.request.title ?? awayPrompt.request.prompt}
+            onShow={() =>
+              thread.current
+                ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)
+                ?.scrollIntoView({ block: "nearest" })
+            }
+          />
         )}
         <form
           className="composer"

@@ -1550,6 +1550,46 @@ dialog.settings[open] {
   gap: 10px;
 }
 
+/* A card waiting out of view: one quiet line, gold only in its dot. */
+.waiting-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin: 0;
+  padding-left: 10px;
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.waiting-line .dot {
+  margin: 0;
+}
+
+.waiting-line-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waiting-show {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.waiting-show:hover {
+  background: var(--wash);
+}
+
 .composer {
   display: flex;
   align-items: flex-end;
