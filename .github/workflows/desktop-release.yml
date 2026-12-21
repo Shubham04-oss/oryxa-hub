@@ -1,0 +1,113 @@
+name: desktop-release
+
+# Cuts a release of the Mac app from a desktop-v<version> tag (docs/mac-release.md). With the
+# Developer ID in the mac-release environment it signs, notarises and staples, and the app updates
+# itself from the release. Until the owner adds one, the release is unsigned and doesn't update.
+on:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    # The signing secrets live in this environment, which only desktop-v* tags may use.
+    environment: mac-release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: npm install --global pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile
+
+      - name: The tag names the app's version
+        run: |
+          version="$(node -p 'require("./desktop/package.json").version')"
+          if [ "$TAG" != "desktop-v$version" ]; then
+            echo "::error::$TAG does not match desktop/package.json's version, $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: pnpm --filter @oryxa-hub/desktop check
+
+      - name: Build, signed and notarised when the Developer ID is set
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CSC_LINK" ]; then
+            echo "::warning::No Developer ID in the mac-release environment: this release is unsigned and won't update itself"
+            unset CSC_LINK CSC_KEY_PASSWORD
+            pnpm dist:mac
+            exit 0
+          fi
+          for name in CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is missing from the mac-release environment"
+              exit 1
+            fi
+          done
+          # electron-builder 26.18 and notarytool take the key as a file.
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY")
+
+          # package.json's defaults are ad-hoc, for builds without a Developer ID. This one signs with
+          # it under the hardened runtime; with APPLE_API_* set, electron-builder notarises and
+          # staples the app before it makes the .dmg and the .zip.
+          pnpm dist:mac -c.mac.identity="Developer ID Application" -c.mac.hardenedRuntime=true \
+            -c.dmg.sign=true \
+            -c.extraMetadata.updateFeed="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/releases.json"
+          spctl -a -vvv -t exec "release/mac-universal/Oryxa Hub.app" 2>&1 | tee /dev/stderr \
+            | grep -q "source=Notarized Developer ID"
+
+          dmg="release/Oryxa-Hub-$VERSION-universal.dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+          spctl -a -vvv -t open --context context:primary-signature "$dmg"
+
+          # Squirrel.Mac's static feed: the installed app reads it and downloads the .zip when the
+          # version differs from its own.
+          node -e '
+            const [version, url] = process.argv.slice(1);
+            const release = { version, name: version, pub_date: new Date().toISOString(), url };
+            console.log(JSON.stringify({ currentRelease: version, releases: [{ version, updateTo: release }] }));
+          ' "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Oryxa-Hub-$VERSION-universal.zip" \
+            > release/releases.json
+
+      - name: Publish the release
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=(release/*.dmg)
+          if [ -f release/releases.json ]; then
+            assets+=(release/*.zip release/releases.json)
+            notes="Signed and notarised. Open the .dmg and drag Oryxa Hub to Applications. From then on it updates itself."
+          else
+            notes="Unsigned: there is no Developer ID yet. Open the .dmg, drag Oryxa Hub to Applications and open it. macOS refuses it the first time; then choose System Settings → Privacy & Security → Open Anyway. It doesn't update itself."
+          fi
+          # ponytail: the app's feed is this repository's latest release, so a release of anything
+          # else here would hide the app's; give the app a feed of its own if that ever happens.
+          gh release create "$TAG" --verify-tag --latest --title "Oryxa Hub for Mac $VERSION" \
+            --notes "$notes" "${assets[@]}"

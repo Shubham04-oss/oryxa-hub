@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   type Event,
   Menu,
@@ -25,8 +26,9 @@ import {
 } from "./rules.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
-// `pnpm start` only, so nothing in the environment can point a built app elsewhere.
-const built: { hubWebOrigin?: string } = JSON.parse(
+// `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
+// workflow adds `updateFeed` to Developer ID builds only.
+const built: { hubWebOrigin?: string; updateFeed?: string } = JSON.parse(
   readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
 );
 const origin = webOrigin(app.isPackaged ? built.hubWebOrigin : process.env.HUB_WEB_ORIGIN);
@@ -220,6 +222,24 @@ function menu() {
   return Menu.buildFromTemplate(template);
 }
 
+/**
+ * Self-update from the latest GitHub release (docs/mac-release.md), through Squirrel.Mac, which
+ * installs only an update signed by the same Developer ID. It checks now and every 6 hours until an
+ * update is downloaded; the update applies the next time the app starts.
+ */
+function selfUpdate(feed: string) {
+  // an update that fails never stops the app; the next check tries again
+  autoUpdater.on("error", (error) => console.error("update failed:", error.message));
+  try {
+    autoUpdater.setFeedURL({ url: feed, serverType: "json" });
+  } catch (error) {
+    return console.error("updates are off:", (error as Error).message);
+  }
+  const timer = setInterval(() => autoUpdater.checkForUpdates(), 6 * 60 * 60 * 1000);
+  autoUpdater.once("update-downloaded", () => clearInterval(timer));
+  autoUpdater.checkForUpdates();
+}
+
 // A Mac app stays open with its window closed; clicking it in the Dock opens a new one.
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
@@ -241,4 +261,5 @@ void app.whenReady().then(() => {
   );
   Menu.setApplicationMenu(menu());
   createWindow();
+  if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });
