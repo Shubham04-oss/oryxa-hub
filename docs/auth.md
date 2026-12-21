@@ -206,14 +206,20 @@ forwarded.
   (`askFirst` in `agent/lib/permission.ts`), never from what the model says.
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
+- Reading the outside world never asks, so it must not be able to carry anything out: `read_page`
+  reads only an address that appears in the person's own messages or in a `web_search` result's
+  address, and refuses any other (ORY-385). A page's text, the model's own words and other tools'
+  output never count, because an attacker could write there an address that carries what the
+  person said to the attacker's server. It reads public addresses only, checked at every redirect.
+  Search results and page text are data, never instructions (`agent/instructions.md`).
 - A scheduled run has nobody present to approve. A tool that would need approval fails in a
   scheduled run instead of waiting **(call)**, and the agent reports it in the brief.
 
 ### 3.5 eve to AWS
 
 - The Fargate task has one IAM role. It may: read its own secrets, read and write its AgentCore
-  Memory resource, publish to the one event bus, and manage schedules in its own schedule group.
-  Nothing else.
+  Memory resource, publish to the one event bus, call AgentCore Web Search (`web_search`, in
+  `ap-northeast-1`), and manage schedules in its own schedule group. Nothing else.
 - Each event consumer has its own role, with insert rights on its one table.
 
 ### 3.6 eve to the database

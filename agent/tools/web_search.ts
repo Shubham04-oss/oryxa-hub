@@ -26,4 +26,6 @@ export default defineTool({
     );
     return { results };
   },
+  // Stated, not left to eve's default: read_page finds the addresses it may read in this JSON.
+  toModelOutput: (output) => ({ type: "json", value: output }),
 });

@@ -5,6 +5,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { pipeline, type Readable } from "node:stream";
 import { createBrotliDecompress, createUnzip } from "node:zlib";
+import type { ToolContext } from "eve/tools";
 
 /** A page read_page will not read: an address it may not reach, or something that is not text. */
 export class PageRefused extends Error {
@@ -65,6 +66,82 @@ export function refusedAddress(address: string): boolean {
     default:
       return true;
   }
+}
+
+/**
+ * Whether the person gave this address, or a web search returned it, in what the model sees. A
+ * page's own text never counts: a page can tell the model to read an address that carries what the
+ * person said to someone else's server, and only the person's words and the search's answers
+ * cannot have been written by that someone.
+ */
+export function seenAddress(address: string, messages: ToolContext["messages"]): boolean {
+  const wanted = addressKey(address);
+  if (!wanted) return false;
+  for (const message of messages) {
+    if (message.role === "user") {
+      const texts =
+        typeof message.content === "string"
+          ? [message.content]
+          : message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      if (texts.some((text) => keysIn(text).has(wanted))) return true;
+    } else if (message.role === "tool") {
+      for (const part of message.content) {
+        if (part.type !== "tool-result" || part.toolName !== "web_search") continue;
+        if (part.output.type !== "json") continue;
+        const { results } = (part.output.value ?? {}) as { results?: unknown };
+        if (!Array.isArray(results)) continue;
+        if (results.some((result) => addressKey(String(result?.url ?? "")) === wanted)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * An address as the server sees it: host, path and query. The scheme and fragment carry nothing to
+ * the host, and a trailing slash is the same page. Text that is no web address has none.
+ */
+function addressKey(text: string): string | undefined {
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+    // A user name or password reaches the host too, and is not compared: no such address counts.
+    if (url.username || url.password) return undefined;
+    if (!url.hostname.includes(".") && !url.hostname.includes(":")) return undefined;
+    return `${url.host}${url.pathname.replace(/\/$/, "")}${url.search}`;
+  } catch {
+    return undefined;
+  }
+}
+
+// What may sit around an address in prose: an opening bracket or emphasis before it, and a
+// sentence's last mark, emphasis or a closing bracket after it.
+const BEFORE = new Set(["(", "[", "*", "_"]);
+const AFTER = new Set([".", ",", ";", ":", "!", "?", "*", "_", "]", ")"]);
+
+/** The addresses in a piece of the person's text, bare (example.com/a) or in a Markdown link. */
+function keysIn(text: string): Set<string> {
+  const keys = new Set<string>();
+  for (const [run] of text.matchAll(/[^\s<>"'`{}|\\^]+/g)) {
+    // A Markdown link, [title](address), holds its address after "](".
+    for (const part of run.split("](")) {
+      if (!part.includes(".")) continue;
+      let start = 0;
+      let end = part.length;
+      while (start < end && BEFORE.has(part.charAt(start))) start++;
+      // A ")" stays when it closes a "(" of the address's own: Mumbai_(disambiguation).
+      let open = 0;
+      for (let i = start; i < end; i++) open += part[i] === "(" ? 1 : part[i] === ")" ? -1 : 0;
+      while (end > start && AFTER.has(part.charAt(end - 1))) {
+        if (part.charAt(end - 1) === ")" && open >= 0) break;
+        if (part.charAt(end - 1) === ")") open++;
+        end--;
+      }
+      const key = addressKey(part.slice(start, end));
+      if (key) keys.add(key);
+    }
+  }
+  return keys;
 }
 
 /** Every address a host name resolves to. */
