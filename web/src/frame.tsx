@@ -5,6 +5,7 @@ import { type Person, useSession } from "./auth.tsx";
 import {
   type ChatSummary,
   chatsAreStandIn,
+  importOldChats,
   listChats,
   newChatId,
   onChatsChange,
@@ -102,6 +103,7 @@ function SignedInFrame(props: {
   const [check, setCheck] = useState(0);
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
   const [chats, setChats] = useState<readonly ChatSummary[]>();
+  const person = props.person.id;
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -109,13 +111,17 @@ function SignedInFrame(props: {
         (list) => live && setChats(list),
         () => undefined,
       );
-    load();
+    // First, the conversations an earlier version kept in this browser; one that fails waits for
+    // the next load.
+    void importOldChats(person)
+      .catch(() => undefined)
+      .then(load);
     const stop = onChatsChange(load);
     return () => {
       live = false;
       stop();
     };
-  }, []);
+  }, [person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
   useEffect(() => {
     void hubReachable().then(setReachable);

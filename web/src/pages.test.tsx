@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endSession, safeReturnTo } from "./auth.tsx";
 import type { Agent } from "./data/agents.ts";
 import { type AuthApi, authApi, HubError, whoIsSignedIn } from "./data/auth.ts";
-import { listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
+import { importOldChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
 import { dockBadge } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Settings } from "./data/settings.ts";
@@ -608,6 +608,77 @@ describe("nothing secret in browser storage", () => {
     expect(await listChats()).toHaveLength(1);
     expect(await loadChat("c1")).toEqual({ session: { sessionId: "ses_1", streamIndex: 0 } });
     expect(written).toEqual([]);
+  });
+
+  it("imports a person's own conversations an earlier version kept, once, then clears that copy", async () => {
+    const [older, newer, bobs] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const keep = (key: string, value: unknown) => localStorage.setItem(key, JSON.stringify(value));
+    keep("oryxa.chats:alice:index", [
+      { id: newer, title: "Newer", lastActive: "2026-12-20T10:00:00.000Z" },
+      { id: older, title: "Plan\tthe offsite\nin March", lastActive: "2026-12-19T10:00:00.000Z" },
+      { id: "c1", title: "Not one of ours", lastActive: "2026-12-18T10:00:00.000Z" },
+    ]);
+    keep(`oryxa.chats:alice:chat:${older}`, {
+      session: { sessionId: "ses_old", streamIndex: 9 },
+      events: [],
+    });
+    keep(`oryxa.chats:alice:chat:${newer}`, { events: [] });
+    // Someone else who used this browser, including one whose id starts with Alice's.
+    keep("oryxa.chats:bob:index", [
+      { id: bobs, title: "Bob's secret", lastActive: "2026-12-20T10:00:00.000Z" },
+    ]);
+    keep(`oryxa.chats:bob:chat:${bobs}`, { session: { sessionId: "ses_bob", streamIndex: 1 } });
+    keep("oryxa.chats:alice%3Ax:index", [
+      { id: bobs, title: "Not Alice's", lastActive: "2026-12-20T10:00:00.000Z" },
+    ]);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push(`${init.method} ${url} ${init.body}`);
+      return new Response(JSON.stringify({ ok: true }));
+    });
+
+    await importOldChats("alice");
+    // Oldest first, through the routes a new message uses; never another person's.
+    expect(calls).toEqual([
+      `PUT /eve/v1/hub/conversations/${older} {"title":"Plan the offsite"}`,
+      `PATCH /eve/v1/hub/conversations/${older} {"session":"ses_old"}`,
+      `PUT /eve/v1/hub/conversations/${newer} {"title":"Newer"}`,
+    ]);
+    expect([...Array(localStorage.length).keys()].map((i) => localStorage.key(i)).sort()).toEqual([
+      "oryxa.chats:alice%3Ax:index",
+      "oryxa.chats:bob:chat:" + bobs,
+      "oryxa.chats:bob:index",
+    ]);
+    await importOldChats("alice");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("an import that fails keeps the copy for the next load, and one that outlives a sign-out stops", async () => {
+    const id = crypto.randomUUID();
+    const index = JSON.stringify([{ id, title: "Plans", lastActive: "2026-12-19T10:00:00.000Z" }]);
+    localStorage.setItem("oryxa.chats:alice:index", index);
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(importOldChats("alice")).rejects.toThrow();
+    expect(localStorage.getItem("oryxa.chats:alice:index")).toBe(index);
+
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return new Response(JSON.stringify({ ok: true }));
+    });
+    localStorage.setItem(
+      "oryxa.chats:alice:index",
+      JSON.stringify([
+        { id, title: "Plans", lastActive: "2026-12-19T10:00:00.000Z" },
+        { id: crypto.randomUUID(), title: "More", lastActive: "2026-12-20T10:00:00.000Z" },
+      ]),
+    );
+    const running = importOldChats("alice");
+    await endSession(fakeHub().api);
+    await running;
+    expect(calls).toEqual([`/eve/v1/hub/conversations/${id}`]);
   });
 
   it("sign-out clears conversations an earlier version kept, even when the hub cannot be reached", async () => {

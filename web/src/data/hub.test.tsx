@@ -182,6 +182,17 @@ describe("the hub's data routes", () => {
     ]);
   });
 
+  it("without WorkOS a conversation still opens and sends, unlisted", async () => {
+    const notConfigured = [404, { ok: false, code: "not_configured", error: "No." }] as [
+      number,
+      unknown,
+    ];
+    fakeHub({ "/eve/v1/hub/conversations/c1": [notConfigured, notConfigured, notConfigured] });
+    expect(await loadChat("c1")).toEqual({});
+    await touchChat("c1", "Plans");
+    await saveChat("c1", { session: { sessionId: "ses_1", streamIndex: 0 } });
+  });
+
   it("a conversation the hub cannot reach throws, so the page says so", async () => {
     fakeHub({});
     await expect(loadChat("c1")).rejects.toBeInstanceOf(HubError);

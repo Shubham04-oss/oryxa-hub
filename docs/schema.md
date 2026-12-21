@@ -221,6 +221,9 @@ two people's ids never collide, and nobody can claim or probe another's **(call)
 first line of the first message and never changes; nothing renames or removes a conversation yet,
 as the Chat page offers neither **(call)**.
 
+Earlier versions of the web app kept the list in the browser. The first load after the update lists
+that person's own old copy here once, then clears it (call 26).
+
 ### `usage_ledger` and `audit_log`: written only by event consumers
 
 ```sql
@@ -634,9 +637,11 @@ Made for the web app's data (2026-12-19, ORY-377), not yet confirmed by the owne
 
 Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by the owner:
 
-26. The hub keeps the list of conversations, and the browser keeps nothing about them. Conversations
-    an earlier version listed only in a browser are not carried over: they stay in eve, unlisted,
-    and sign-out clears that browser's old copy.
+26. The hub keeps the list of conversations, and the browser keeps nothing about them. The owner
+    chose (2026-12-21) to carry over what an earlier version listed only in a browser: on the first
+    load after the update, the signed-in person's own old copy is listed on the hub, through the
+    same routes as a new message, oldest first, and then cleared. Their times become the import's.
+    Another person's copy in the same browser is never read; sign-out clears it.
 27. A conversation's key is the person and the web app's id together.
 28. A conversation is one eve session for life, and its title is its first line, for good.
 29. The list shows the newest 100; there is no paging yet.
