@@ -10,7 +10,7 @@ import {
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body } from "#lib/auth-routes.ts";
 import { transaction } from "#lib/db.ts";
-import { AGENT_FIELDS, eventId, PROFILE_FIELDS, publish } from "#lib/events.ts";
+import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -135,8 +135,74 @@ const isTimeZone = (zone: string) => {
   }
 };
 
+/** A profile as the web app and the agent read it; unset is "". */
+export type Profile = { name: string; timeZone: string; workStart: string; workEnd: string };
+
+const profileOut = (row: ProfileRow | undefined): Profile => ({
+  name: row?.name ?? "",
+  timeZone: row?.time_zone ?? "",
+  workStart: row?.work_start ?? "",
+  workEnd: row?.work_end ?? "",
+});
+
+/** The verified person's own profile. */
+export async function profileOf(person: Person): Promise<Profile> {
+  const [row] = await transaction(person, (query) =>
+    query<ProfileRow>(
+      `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id`,
+    ),
+  );
+  return profileOut(row);
+}
+
+/**
+ * Saves the person's profile as `next` makes it from the current one: the Settings page sends a
+ * whole profile, their agent changes part of one. Checked whole either way. Returns the event to
+ * publish once committed, or null when nothing changed.
+ */
+export async function saveProfile(
+  person: Person,
+  next: (current: Profile) => Record<string, unknown>,
+): Promise<Extract<HubEvent, { type: "profile.changed" }> | null> {
+  const saved = await transaction(person, async (query) => {
+    const [current] = await query<ProfileRow>(
+      `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id
+       for update of pr`,
+    );
+    if (!current) throw new Error("the person has no profile row");
+    const profile = profileIn(next(profileOut(current)));
+    const fields = PROFILE_FIELDS.filter((field) => profile[field] !== current[field]);
+    if (fields.length === 0) return { fields, changedAt: "" };
+    const [row] = await query<{ changed_at: string }>(
+      `update profile set name = $2, work_start = nullif($3, '')::time,
+         work_end = nullif($4, '')::time, updated_at = now()
+       where person_id = $1
+       returning ${CHANGED_AT}`,
+      [person.personId, profile.name, profile.work_start, profile.work_end],
+    );
+    // person's policy shows the whole organization, so the id picks this person's row.
+    if (fields.includes("time_zone")) {
+      await query("update person set time_zone = nullif($2, '') where id = $1", [
+        person.personId,
+        profile.time_zone,
+      ]);
+    }
+    return { fields, changedAt: row?.changed_at ?? "" };
+  });
+  if (saved.fields.length === 0) return null;
+  return {
+    id: eventId("profile.changed", person.personId, saved.changedAt),
+    version: 1,
+    time: now(),
+    org: person.orgId,
+    person: person.personId,
+    type: "profile.changed",
+    data: { fields: saved.fields },
+  };
+}
+
 /** The whole profile, as the Settings page saves it, checked. */
-function profileIn(input: Record<string, unknown>): ProfileRow {
+export function profileIn(input: Record<string, unknown>): ProfileRow {
   const bad = (message: string) => refuse(400, "invalid_profile", message);
   if (!strictKeys(input, ["name", "timeZone", "workStart", "workEnd"])) {
     throw bad("A profile is a name, a time zone and working hours.");
@@ -320,61 +386,13 @@ export function hubHandlers(settings: WorkosSettings | null) {
       return answer(200, { ok: true });
     }),
 
-    profile: route(async (_request, person) => {
-      const [row] = await transaction(person, (query) =>
-        query<ProfileRow>(
-          `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id`,
-        ),
-      );
-      return answer(200, {
-        profile: {
-          name: row?.name ?? "",
-          timeZone: row?.time_zone ?? "",
-          workStart: row?.work_start ?? "",
-          workEnd: row?.work_end ?? "",
-        },
-      });
-    }),
+    profile: route(async (_request, person) => answer(200, { profile: await profileOf(person) })),
 
     saveProfile: route(async (request, person, { waitUntil }) => {
-      const next = profileIn(await body(request));
-      const saved = await transaction(person, async (query) => {
-        const [current] = await query<ProfileRow>(
-          `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id
-           for update of pr`,
-        );
-        if (!current) throw new Error("the person has no profile row");
-        const fields = PROFILE_FIELDS.filter((field) => next[field] !== current[field]);
-        if (fields.length === 0) return { fields, changedAt: "" };
-        const [row] = await query<{ changed_at: string }>(
-          `update profile set name = $2, work_start = nullif($3, '')::time,
-             work_end = nullif($4, '')::time, updated_at = now()
-           where person_id = $1
-           returning ${CHANGED_AT}`,
-          [person.personId, next.name, next.work_start, next.work_end],
-        );
-        // person's policy shows the whole organization, so the id picks this person's row.
-        if (fields.includes("time_zone")) {
-          await query("update person set time_zone = nullif($2, '') where id = $1", [
-            person.personId,
-            next.time_zone,
-          ]);
-        }
-        return { fields, changedAt: row?.changed_at ?? "" };
-      });
-      if (saved.fields.length > 0) {
-        waitUntil(
-          publish({
-            id: eventId("profile.changed", person.personId, saved.changedAt),
-            version: 1,
-            time: now(),
-            org: person.orgId,
-            person: person.personId,
-            type: "profile.changed",
-            data: { fields: saved.fields },
-          }),
-        );
-      }
+      // The body is the whole profile: nothing of the current one carries over.
+      const whole = await body(request);
+      const event = await saveProfile(person, () => whole);
+      if (event) waitUntil(publish(event));
       return answer(200, { ok: true });
     }),
   };

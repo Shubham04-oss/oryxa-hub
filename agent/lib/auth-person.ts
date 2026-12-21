@@ -1,9 +1,22 @@
 import { ForbiddenError } from "eve/channels/auth";
+import type { SessionAuthContext } from "eve/context";
 import { transaction } from "#lib/db.ts";
 import { createdEvents, publishInOrder } from "#lib/events.ts";
 
 /** Who a verified caller is in the hub: every field comes from our own database. */
 export type Person = { orgId: string; personId: string; role: string };
+
+/**
+ * The person a turn's verified caller is, from the attributes `workosAuth` set on it; null for any
+ * other caller (the local stand-in under `eve dev`, a schedule, a service). Never from the model.
+ */
+export function personOf(auth: SessionAuthContext | null | undefined): Person | null {
+  const { org_id, person_id, role } = auth?.attributes ?? {};
+  if (auth?.principalType !== "user" || typeof org_id !== "string") return null;
+  // workosAuth makes the principal the person; anything else did not come from it.
+  if (typeof person_id !== "string" || auth.principalId !== person_id) return null;
+  return { orgId: org_id, personId: person_id, role: typeof role === "string" ? role : "member" };
+}
 
 /** Another request created the same organization or person first; this one rolls back and retries. */
 class LostRace extends Error {}

@@ -1,0 +1,233 @@
+// Ask or do anything (docs/auth.md, section 3.4): an action that changes something waits for the
+// person's yes on `ask` and runs on `do_anything`; reading never asks; only they can answer.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, describe, test } from "node:test";
+import type { SessionAuthContext } from "eve/context";
+import type { ToolContext } from "eve/tools";
+import type {
+  ApprovalConfiguration,
+  ApprovalContext,
+  ApprovalResponseContext,
+  ApprovalResponseDecision,
+} from "eve/tools/approval";
+import { profileText } from "#instructions/profile.ts";
+import { type Person, personFor, personOf } from "#lib/auth-person.ts";
+import { LOCAL_LOG } from "#lib/events.ts";
+import { type Profile, profileOf } from "#lib/hub-routes.ts";
+import { askFirst, onlyTheRequester, permissionOf } from "#lib/permission.ts";
+import changeProfile from "#tools/change_profile.ts";
+import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+
+/** A turn's caller as workosAuth makes it (agent/lib/auth.ts). */
+const caller = (person: Person): SessionAuthContext => ({
+  principalType: "user",
+  principalId: person.personId,
+  authenticator: "workos",
+  attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+});
+// eve dev's local stand-in caller: a user with no organization or person of ours.
+const standIn: SessionAuthContext = {
+  principalType: "user",
+  principalId: "local",
+  authenticator: "local-dev",
+  attributes: {},
+};
+
+const approval = changeProfile.approval as ApprovalConfiguration<Partial<Profile>>;
+/** What eve asks before a call of the tool runs: the request policy, with this caller. */
+const asks = (who: SessionAuthContext) =>
+  approval.request({ session: { auth: { current: who } } } as unknown as ApprovalContext<
+    Partial<Profile>
+  >);
+/** What eve asks when someone answers: may this responder answer what the requester asked? */
+const mayAnswer = (
+  asked: SessionAuthContext | null,
+  answered: SessionAuthContext,
+  decision: "approve" | "deny" = "approve",
+) =>
+  approval.response?.({
+    request: { principal: asked },
+    response: { decision, principal: answered },
+  } as unknown as ApprovalResponseContext<Partial<Profile>>) as ApprovalResponseDecision;
+/** The call itself, which eve runs only once the request policy clears it. */
+const run = (who: SessionAuthContext, change: Partial<Profile>) =>
+  changeProfile.execute(change, {
+    session: { auth: { current: who } },
+  } as unknown as ToolContext) as Promise<{ changed: string[] }>;
+
+test("a turn's person comes only from the attributes workosAuth set", () => {
+  const ada: Person = { orgId: crypto.randomUUID(), personId: crypto.randomUUID(), role: "owner" };
+  assert.deepEqual(personOf(caller(ada)), ada);
+  assert.equal(personOf(undefined), null);
+  assert.equal(personOf(standIn), null);
+  assert.equal(personOf({ ...caller(ada), principalType: "service" }), null);
+  // Attributes that do not name the principal did not come from workosAuth.
+  assert.equal(personOf({ ...caller(ada), principalId: crypto.randomUUID() }), null);
+  assert.equal(personOf({ ...caller(ada), attributes: { person_id: ada.personId } }), null);
+});
+
+test("the change_profile tool is guarded by the rule, and answered only by its requester", () => {
+  assert.equal(approval.request, askFirst);
+  assert.equal(approval.response, onlyTheRequester);
+});
+
+test("only the person who asked can answer, yes or no", () => {
+  const ada = caller({ orgId: crypto.randomUUID(), personId: crypto.randomUUID(), role: "owner" });
+  const grace = caller({
+    orgId: ada.attributes.org_id as string,
+    personId: crypto.randomUUID(),
+    role: "member",
+  });
+  assert.deepEqual(mayAnswer(ada, ada), { status: "allowed" });
+  assert.deepEqual(mayAnswer(ada, ada, "deny"), { status: "allowed" });
+  assert.equal(mayAnswer(ada, grace).status, "rejected");
+  // Grace cannot deny it for her either.
+  assert.equal(mayAnswer(ada, grace, "deny").status, "rejected");
+  // The same id from another authenticator is someone else.
+  assert.equal(mayAnswer(ada, { ...ada, authenticator: "slack-webhook" }).status, "rejected");
+  // A request nobody verified can be answered by nobody.
+  assert.equal(mayAnswer(null, ada).status, "rejected");
+  assert.equal(mayAnswer(standIn, standIn).status, "rejected");
+});
+
+test("the approval card says every change in full, and a change that would fail asks nobody", () => {
+  const prompt = approval.prompt?.({
+    callId: "call_1",
+    toolName: "change_profile",
+    input: { timeZone: "Asia/Kolkata", workEnd: "" },
+  });
+  assert.equal(prompt, "Change your profile? Time zone: Asia/Kolkata; Work ends: cleared.");
+  const schema = changeProfile.inputSchema as unknown as {
+    safeParse: (input: unknown) => { success: boolean };
+  };
+  assert.equal(schema.safeParse({ timeZone: "Asia/Kolkata" }).success, true);
+  for (const wrong of [
+    {},
+    { timeZone: "Mars/Olympus" },
+    { workStart: "9am" },
+    { name: "x".repeat(101) },
+    { role: "owner" },
+  ]) {
+    assert.equal(schema.safeParse(wrong).success, false, JSON.stringify(wrong));
+  }
+});
+
+test("the profile reaches the model as short lines; an empty one adds nothing", () => {
+  const blank: Profile = { name: "", timeZone: "", workStart: "", workEnd: "" };
+  assert.equal(profileText(blank), null);
+  assert.equal(
+    profileText({ name: "Ada", timeZone: "Asia/Kolkata", workStart: "09:30", workEnd: "18:00" }),
+    [
+      "# The person you work for",
+      "",
+      "- Call them Ada.",
+      "- Their time zone is Asia/Kolkata. Give times in it.",
+      "- They work 09:30 to 18:00, their time.",
+    ].join("\n"),
+  );
+  // Half a working day is not one.
+  assert.equal(profileText({ ...blank, workStart: "09:30" }), null);
+});
+
+describe("ask or do anything, against the database", needsDatabase, () => {
+  let db: HubDatabase;
+  let dir: string;
+  let ada: Person;
+  let grace: Person;
+
+  before(async () => {
+    db = await freshHubDatabase();
+    // The local event log is relative to the working directory: keep it out of the repository.
+    dir = mkdtempSync(join(tmpdir(), "permission-"));
+    process.chdir(dir);
+    // Two people in one organization: each has their own main agent at `ask`.
+    ada = await personFor("org_01PERMISSION", "user_ada");
+    grace = await personFor("org_01PERMISSION", "user_grace");
+  });
+  after(async () => {
+    await db?.drop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  beforeEach(async () => {
+    await db.superuser("update agent set permission = 'ask'");
+    await db.superuser("update profile set name = ''");
+    await db.superuser("update person set time_zone = null");
+    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+  });
+
+  const permit = (person: Person, permission: "ask" | "do_anything") =>
+    db.superuser(
+      `update agent set permission = '${permission}' where person_id = '${person.personId}'`,
+    );
+  const published = (): { type: string; person?: string; data: unknown }[] => {
+    try {
+      return readFileSync(LOCAL_LOG, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    } catch {
+      return [];
+    }
+  };
+
+  test("with ask, the call waits for the person's yes, and nothing changes before it", async () => {
+    assert.equal(await permissionOf(ada), "ask");
+    assert.equal(await asks(caller(ada)), "user-approval");
+    // eve runs nothing that waits: the profile is as it was, and no change was published.
+    assert.equal((await profileOf(ada)).timeZone, "");
+    assert.deepEqual(
+      published().filter((event) => event.type === "profile.changed"),
+      [],
+    );
+    // Ada says yes; on its recheck the policy still asks, and eve runs the approved call.
+    assert.deepEqual(mayAnswer(caller(ada), caller(ada)), { status: "allowed" });
+    assert.equal(await asks(caller(ada)), "user-approval");
+    assert.deepEqual(await run(caller(ada), { timeZone: "Asia/Kolkata" }), {
+      changed: ["time_zone"],
+    });
+    assert.equal((await profileOf(ada)).timeZone, "Asia/Kolkata");
+  });
+
+  test("with do_anything, it runs without asking, through the Settings page's code and event", async () => {
+    await permit(ada, "do_anything");
+    assert.equal(await asks(caller(ada)), "approved");
+    assert.deepEqual(await run(caller(ada), { name: "Ada", workStart: "09:30" }), {
+      changed: ["name", "work_start"],
+    });
+    // Half a working day is kept as the person gave it; nothing else of the profile moved.
+    assert.deepEqual(await profileOf(ada), {
+      name: "Ada",
+      timeZone: "",
+      workStart: "09:30",
+      workEnd: "",
+    });
+    const changed = published().filter((event) => event.type === "profile.changed");
+    assert.deepEqual(
+      changed.map((event) => [event.person, event.data]),
+      [[ada.personId, { fields: ["name", "work_start"] }]],
+    );
+    // The same change again changes nothing, and publishes nothing.
+    assert.deepEqual(await run(caller(ada), { name: "Ada" }), { changed: [] });
+  });
+
+  test("the permission is the verified person's own: another's do_anything never lets theirs run", async () => {
+    await permit(grace, "do_anything");
+    assert.equal(await asks(caller(grace)), "approved");
+    assert.equal(await asks(caller(ada)), "user-approval");
+    // Grace's call changes Grace's profile, never Ada's.
+    await run(caller(grace), { name: "Grace" });
+    assert.equal((await profileOf(ada)).name, "");
+    assert.equal((await profileOf(grace)).name, "Grace");
+  });
+
+  test("a caller who is no signed-in person is denied, and the tool changes nothing for them", async () => {
+    assert.deepEqual(await asks(standIn), {
+      type: "denied",
+      reason: "Only a signed-in person's agent can change this.",
+    });
+    await assert.rejects(run(standIn, { name: "Evil" }), /signed-in person/);
+  });
+});
