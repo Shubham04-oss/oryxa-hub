@@ -186,6 +186,26 @@ const icons = {
   ),
   send: <path d="M12 19V5M5 12l7-7 7 7" />,
   stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="M20 20l-4.5-4.5" />
+    </>
+  ),
+  page: (
+    <>
+      <path d="M7 3h7l5 5v13H7z" />
+      <path d="M14 3v5h5" />
+    </>
+  ),
+  external: <path d="M13 5h6v6M19 5l-9 9M17 14v5H5V7h5" />,
+  spinner: (
+    <g className="spin">
+      <circle cx="12" cy="12" r="8" opacity="0.3" />
+      <path d="M12 4a8 8 0 0 1 8 8" />
+    </g>
+  ),
 };
 
 /** A line icon, always beside words (visible or for screen readers), never alone. */

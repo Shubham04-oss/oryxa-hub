@@ -1313,26 +1313,130 @@ dialog.settings[open] {
   text-align: center;
 }
 
-.steps {
+/* The tool row: every call a reply made, folded into one quiet line that opens to one line per
+   call. Gold only when it waits for the person; red never, as a turn's failure says itself. */
+.tools {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-1);
+  gap: 2px;
+  min-width: 0;
+}
+
+.tool-row,
+.tool-call,
+.tool-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
   margin: 0;
+  padding: 0 var(--space-2);
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+  text-align: start;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.tool-row {
+  display: inline-flex;
+  padding-right: 10px;
+  border-radius: var(--radius-pill);
+}
+
+:is(button, a):is(.tool-row, .tool-call, .tool-result) {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+:is(button, a):is(.tool-row, .tool-call, .tool-result):hover {
+  background: var(--wash);
+}
+
+:is(.tool-row, .tool-call) .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-faint);
+}
+
+.tool-row .dot {
+  margin: 0 3px;
+}
+
+.tool-row .needs-you {
+  font: inherit;
+}
+
+.tool-row-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tool-row-dot {
+  color: var(--ink-faint);
+}
+
+/* The chevron after the words turns down when open. */
+[aria-expanded] > .icon:last-child {
+  width: 12px;
+  height: 12px;
+  transition: rotate 0.15s ease;
+}
+
+[aria-expanded="true"] > .icon:last-child {
+  rotate: 90deg;
+}
+
+.tool-calls,
+.tool-results {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  max-width: 660px;
+  margin: 0 0 var(--space-1);
   padding: 0;
   list-style: none;
 }
 
-.steps > li {
-  padding: 4px var(--space-3);
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-pill);
+.tool-call {
+  width: 100%;
+  gap: var(--space-2);
 }
 
-.message details .steps {
-  margin-top: 6px;
+.tool-results {
+  padding-left: 22px;
+}
+
+.tool-result {
+  gap: 10px;
+  min-height: 26px;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--ink);
+}
+
+.tool-call-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-call .tool-call-text {
+  color: var(--ink);
+}
+
+.tool-call-meta {
+  flex-shrink: 0;
+  font: var(--type-caption);
+  color: var(--ink-faint);
 }
 
 .message {
@@ -1379,10 +1483,13 @@ dialog.settings[open] {
   white-space: pre-wrap;
 }
 
-.message[data-role="agent"] .message-body,
-.message[data-role="agent"] details,
-.message[data-role="agent"] > .steps {
+.message[data-role="agent"] .message-body {
   margin-left: 30px;
+}
+
+/* Less the row's own padding, so its glyph lines up with the reply's text. */
+.message[data-role="agent"] > .tools {
+  margin-left: 22px;
 }
 
 .message-body > * + * {
@@ -1427,13 +1534,6 @@ dialog.settings[open] {
 .message-body .file {
   font: var(--type-caption);
   color: var(--ink-muted);
-}
-
-.message summary {
-  width: fit-content;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  cursor: pointer;
 }
 
 .chat-foot {
@@ -1732,6 +1832,12 @@ dialog.settings[open] {
     animation: bob 4.8s ease-in-out infinite;
   }
 
+  .spin {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spin 1s linear infinite;
+  }
+
   .orbit {
     animation: orbit 18s linear infinite;
   }
@@ -1772,6 +1878,12 @@ dialog.settings[open] {
   @keyframes bob {
     50% {
       translate: 0 -12px;
+    }
+  }
+
+  @keyframes spin {
+    to {
+      rotate: 360deg;
     }
   }
 
