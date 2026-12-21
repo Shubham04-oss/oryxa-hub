@@ -16,6 +16,8 @@ locals {
       "agent.changed",
       "agent.removed",
       "profile.changed",
+      "conversation.started",
+      "conversation.changed",
     ]
   }
 }

@@ -54,7 +54,9 @@ export function AppFrame() {
       </main>
     );
   return (
+    // One frame per person, so nothing one person loaded is ever shown to the next.
     <SignedInFrame
+      key={session.person.id}
       person={session.person}
       onSignOut={session.signOut}
       signOutFailed={session.signOutFailed}
@@ -98,9 +100,22 @@ function SignedInFrame(props: {
   }, [updateFrame]);
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
-  const person = props.person.id;
-  const [chats, setChats] = useState(() => listChats(person));
-  useEffect(() => onChatsChange(() => setChats(listChats(person))), [person]);
+  // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
+  const [chats, setChats] = useState<readonly ChatSummary[]>();
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void listChats().then(
+        (list) => live && setChats(list),
+        () => undefined,
+      );
+    load();
+    const stop = onChatsChange(load);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
   useEffect(() => {
     void hubReachable().then(setReachable);
@@ -138,7 +153,7 @@ export function FrameView(props: {
   person: Person;
   frame: Load<Frame>;
   reachable: boolean;
-  /** This browser's conversations, newest first. */
+  /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
   onRetry: () => void;
   onSignOut: () => void;
@@ -276,7 +291,7 @@ export function FrameView(props: {
             <h2 id={`${sideId}-chats`} className="side-heading">
               Chats with your agent {chatsAreStandIn && <StandIn />}
             </h2>
-            {chats.length === 0 ? (
+            {props.chats === undefined ? null : chats.length === 0 ? (
               <Empty>No conversations yet.</Empty>
             ) : (
               <ul className="chat-list">

@@ -8,6 +8,7 @@ const nobody: Scope = { orgId: null, personId: null };
 const TABLES = [
   "agent",
   "audit_log",
+  "conversation",
   "identity",
   "org",
   "person",
@@ -62,6 +63,10 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
          payload, creator, clock_name)
        values ($1, $2, 'brief', 'brief', 'morning', '0 9 * * *', 'Asia/Kolkata', '{}', '{}', $3)`,
       [orgId, personId, `clock-${personId}`],
+    );
+    await query(
+      "insert into conversation (org_id, person_id, id, title) values ($1, $2, uuidv7(), 'Plans')",
+      [orgId, personId],
     );
   });
 }
@@ -153,9 +158,9 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents or schedules", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules or conversations", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
-      for (const table of ["profile", "agent", "schedule"]) {
+      for (const table of ["profile", "agent", "schedule", "conversation"]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
           [a1],
@@ -172,11 +177,24 @@ describe("the hub's database", needsDatabase, () => {
         ]),
         [],
       );
+      assert.deepEqual(
+        await query("update conversation set title = 'x' where person_id = $1 returning id", [a2]),
+        [],
+      );
     });
     await assert.rejects(
       transaction({ orgId: orgA, personId: a1 }, (query) =>
         query(
           "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'specialist', 'x')",
+          [orgA, a2],
+        ),
+      ),
+      /row-level security/,
+    );
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          "insert into conversation (org_id, person_id, id, title) values ($1, $2, uuidv7(), 'x')",
           [orgA, a2],
         ),
       ),
@@ -190,7 +208,15 @@ describe("the hub's database", needsDatabase, () => {
 
   test("with nobody set, no organization's or person's rows are visible", async () => {
     await transaction(nobody, async (query) => {
-      for (const table of ["org", "person", "identity", "profile", "agent", "schedule"]) {
+      for (const table of [
+        "org",
+        "person",
+        "identity",
+        "profile",
+        "agent",
+        "schedule",
+        "conversation",
+      ]) {
         assert.deepEqual(await query(`select 1 from ${table}`), [], table);
       }
     });
@@ -212,6 +238,7 @@ describe("the hub's database", needsDatabase, () => {
     for (const sql of [
       "delete from agent",
       "delete from person",
+      "delete from conversation",
       "select 1 from usage_ledger",
       "select 1 from audit_log",
       "insert into audit_log (event_id, occurred_at, org_id, type) values (uuidv7(), now(), uuidv7(), 'x')",

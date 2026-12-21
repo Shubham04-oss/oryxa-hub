@@ -52,9 +52,9 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
   }
 }
 
-/** Ends the session: this browser forgets the person's conversations first, then the hub's cookie. */
-export async function endSession(person: string, api: Pick<AuthApi, "signOut"> = authApi) {
-  forgetChats(person);
+/** Ends the session: this browser forgets any conversations it kept first, then the hub's cookie. */
+export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
+  forgetChats();
   await api.signOut();
 }
 
@@ -89,7 +89,7 @@ export function Auth({ children }: { children: ReactNode }) {
       signOutFailed,
       signOut: () => {
         setSignOutFailed(false);
-        endSession(person?.id ?? "").then(
+        endSession().then(
           () => {
             setPerson(undefined);
             setStatus("signed-out");

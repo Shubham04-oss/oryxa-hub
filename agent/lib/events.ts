@@ -111,6 +111,25 @@ export const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("profile.changed"),
     data: z.strictObject({ fields: z.array(z.enum(PROFILE_FIELDS)).min(1) }),
   }),
+  // A conversation in the person's list, by its id: never its title, which is their own words.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("conversation.started"),
+    data: z.strictObject({ conversation: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    session: eveId,
+    type: z.literal("conversation.changed"),
+    data: z.strictObject({
+      conversation: z.uuid(),
+      fields: z.array(z.enum(["session_id"])).min(1),
+    }),
+  }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;
 

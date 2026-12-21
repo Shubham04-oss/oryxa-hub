@@ -4,7 +4,7 @@
 export type Organization = { id: string; name: string };
 
 export type Person = {
-  /** Our person id; keys what this browser keeps for the person. */
+  /** Our person id. */
   id: string;
   /** Null for the hub's stand-in person under `eve dev`. */
   email: string | null;

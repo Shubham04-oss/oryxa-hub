@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,11 +33,14 @@ type Answer = {
   agent?: Agent;
   laptopPaired?: boolean;
   profile?: { name: string; timeZone: string; workStart: string; workEnd: string };
+  conversations?: Conversation[];
+  conversation?: Conversation & { session: string | null };
 };
+type Conversation = { id: string; title: string; lastActive: string };
 
 type Hub = ReturnType<typeof hubHandlers>;
 
-/** The channel's route table (agent/channels/hub.ts), as `METHOD path` with `:id` for the agent. */
+/** The channel's route table (agent/channels/hub.ts), as `METHOD path` with `:id` for the row. */
 function handlerFor(hub: Hub, method: string, path: string) {
   const [first, id] = path.split("/");
   const routes: Record<string, keyof Hub> = {
@@ -47,6 +51,10 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "DELETE agents/:id": "removeAgent",
     "GET profile": "profile",
     "PUT profile": "saveProfile",
+    "GET conversations": "conversations",
+    "GET conversations/:id": "conversation",
+    "PUT conversations/:id": "touchConversation",
+    "PATCH conversations/:id": "recordSession",
   };
   const name = routes[`${method} ${id === undefined ? first : `${first}/:id`}`];
   assert.ok(name, `${method} ${path}`);
@@ -396,6 +404,187 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(published(), []);
   });
 
+  test("conversations: listed newest first, each started once, its eve session kept once", async () => {
+    const ada = await newPerson();
+    assert.deepEqual((await ada.call("GET", "conversations")).body, { conversations: [] });
+    const [first, second] = [randomUUID(), randomUUID()];
+
+    assert.deepEqual(
+      (await ada.call("PUT", `conversations/${first}`, { title: " Plan the offsite " })).body,
+      {
+        ok: true,
+      },
+    );
+    await ada.call("PUT", `conversations/${second}`, { title: "Hire a designer" });
+    // A later message marks it active again; its title stays its first line.
+    await ada.call("PUT", `conversations/${first}`, { title: "Book the venue" });
+
+    const listed = (await ada.call("GET", "conversations")).body.conversations ?? [];
+    assert.deepEqual(
+      listed.map(({ id, title }) => [id, title]),
+      [
+        [first, "Plan the offsite"],
+        [second, "Hire a designer"],
+      ],
+    );
+    for (const { lastActive } of listed)
+      assert.equal(new Date(lastActive).toISOString(), lastActive);
+    assert.deepEqual((await ada.call("GET", `conversations/${first}`)).body, {
+      conversation: { ...listed[0], session: null },
+    });
+
+    // eve's session, once its first message is accepted; the same again changes nothing.
+    assert.deepEqual(
+      (await ada.call("PATCH", `conversations/${first}`, { session: "ses_01abc-9" })).body,
+      {
+        ok: true,
+      },
+    );
+    await ada.call("PATCH", `conversations/${first}`, { session: "ses_01abc-9" });
+    assert.equal(
+      (await ada.call("GET", `conversations/${first}`)).body.conversation?.session,
+      "ses_01abc-9",
+    );
+    // One conversation is one eve session for life.
+    const other = await ada.call("PATCH", `conversations/${first}`, { session: "ses_other" });
+    assert.deepEqual([other.status, other.body.code], [409, "session_recorded"]);
+
+    const events = published();
+    const who = { version: 1, org: ada.org, person: ada.person };
+    assert.deepEqual(events, [
+      {
+        ...who,
+        id: eventId("conversation.started", ada.person, first),
+        time: events[0]?.time,
+        type: "conversation.started",
+        data: { conversation: first },
+      },
+      {
+        ...who,
+        id: eventId("conversation.started", ada.person, second),
+        time: events[1]?.time,
+        type: "conversation.started",
+        data: { conversation: second },
+      },
+      {
+        ...who,
+        id: eventId("conversation.changed", ada.person, first, "ses_01abc-9"),
+        time: events[2]?.time,
+        session: "ses_01abc-9",
+        type: "conversation.changed",
+        data: { conversation: first, fields: ["session_id"] },
+      },
+    ]);
+    // Ids only: never a title, which is the person's own words.
+    assert.doesNotMatch(JSON.stringify(events), /offsite|designer|venue/);
+  });
+
+  test("a conversation the hub does not take is refused, and changes nothing", async () => {
+    const ada = await newPerson();
+    const id = randomUUID();
+    for (const wrong of [
+      {},
+      { title: "" },
+      { title: "   " },
+      { title: "x".repeat(81) },
+      { title: "Tab\there" },
+      { title: 7 },
+      { title: "Fine", session: "ses_1" },
+    ]) {
+      const refused = await ada.call("PUT", `conversations/${id}`, wrong);
+      assert.deepEqual(
+        [refused.status, refused.body.code],
+        [400, "invalid_conversation"],
+        JSON.stringify(wrong),
+      );
+    }
+    assert.deepEqual((await ada.call("GET", "conversations")).body.conversations, []);
+
+    await ada.call("PUT", `conversations/${id}`, { title: "Plans" });
+    published();
+    for (const wrong of [
+      {},
+      { session: "" },
+      { session: "ses 1" },
+      { session: "ses_1; drop table conversation" },
+      { session: "x".repeat(129) },
+      { session: 7 },
+      { session: "ses_1", title: "Renamed" },
+    ]) {
+      const refused = await ada.call("PATCH", `conversations/${id}`, wrong);
+      assert.deepEqual(
+        [refused.status, refused.body.code],
+        [400, "invalid_conversation"],
+        JSON.stringify(wrong),
+      );
+    }
+    // Anything but one of the web app's ids is no conversation, rather than a database error.
+    for (const missing of [randomUUID(), "c1", "' or 1=1 --", id.toUpperCase()]) {
+      const path = `conversations/${encodeURIComponent(missing)}`;
+      for (const [method, body] of [
+        ["GET", undefined],
+        ["PATCH", { session: "ses_1" }],
+      ] as const) {
+        const refused = await ada.call(method, path, body);
+        assert.deepEqual(
+          [refused.status, refused.body.code],
+          [404, "conversation_not_found"],
+          missing,
+        );
+      }
+    }
+    assert.deepEqual(
+      (await ada.call("PUT", `conversations/${encodeURIComponent("c1")}`, { title: "x" })).body
+        .code,
+      "conversation_not_found",
+    );
+    assert.equal((await ada.call("GET", `conversations/${id}`)).body.conversation?.session, null);
+    assert.deepEqual(published(), []);
+  });
+
+  test("one person never reads or changes another's conversations, in their organization or another", async () => {
+    const ada = await newPerson("org_01TALKS");
+    const grace = await newPerson("org_01TALKS");
+    const linus = await newPerson();
+    const id = randomUUID();
+    await ada.call("PUT", `conversations/${id}`, { title: "Ada's plan" });
+    await ada.call("PATCH", `conversations/${id}`, { session: "ses_ada" });
+    const before = await superuser(`select * from conversation where person_id = '${ada.person}'`);
+    published();
+
+    for (const other of [grace, linus]) {
+      assert.deepEqual((await other.call("GET", "conversations")).body.conversations, []);
+      assert.equal((await other.call("GET", `conversations/${id}`)).status, 404);
+      assert.equal(
+        (await other.call("PATCH", `conversations/${id}`, { session: "ses_mine" })).status,
+        404,
+      );
+      // The same id from someone else is their own conversation, never Ada's.
+      assert.deepEqual((await other.call("PUT", `conversations/${id}`, { title: "Mine" })).body, {
+        ok: true,
+      });
+      assert.deepEqual(
+        (await other.call("GET", "conversations")).body.conversations?.map(({ title }) => title),
+        ["Mine"],
+      );
+    }
+    assert.deepEqual(
+      await superuser(`select * from conversation where person_id = '${ada.person}'`),
+      before,
+    );
+    assert.deepEqual(
+      (await ada.call("GET", "conversations")).body.conversations?.map(({ title }) => title),
+      ["Ada's plan"],
+    );
+    assert.deepEqual(
+      published().map(({ type, person }) => [type, person]),
+      [
+        ["conversation.started", grace.person],
+        ["conversation.started", linus.person],
+      ],
+    );
+  });
+
   test("one person never reads or changes another's rows, in their organization or another", async () => {
     const ada = await newPerson("org_01SHARED");
     const grace = await newPerson("org_01SHARED");
@@ -454,6 +643,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PATCH", `agents/${ada.main}`, { name: "Evil" }],
       ["DELETE", `agents/${ada.main}`, {}],
       ["PUT", "profile", { name: "Evil", timeZone: "", workStart: "", workEnd: "" }],
+      ["PUT", `conversations/${randomUUID()}`, { title: "Evil" }],
+      ["PATCH", `conversations/${randomUUID()}`, { session: "ses_evil" }],
     ];
     for (const [method, path, body] of changes) {
       for (const origin of ["https://evil.example", null]) {
@@ -463,6 +654,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     }
     assert.equal((await ada.call("GET", "agents", undefined, null)).status, 200, "reads need none");
     assert.equal((await ada.call("GET", "agents")).body.agents?.[0]?.name, "Main");
+    assert.deepEqual((await ada.call("GET", "conversations")).body.conversations, []);
     assert.deepEqual(published(), []);
   });
 
@@ -476,11 +668,19 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["DELETE", `agents/${ada.main}`],
       ["GET", "profile"],
       ["PUT", "profile"],
+      ["GET", "conversations"],
+      ["GET", `conversations/${randomUUID()}`],
+      ["PUT", `conversations/${randomUUID()}`],
+      ["PATCH", `conversations/${randomUUID()}`],
     ];
     const answers = async (cookie: string) => {
       const codes = [];
       for (const [method, path] of routes) {
-        const { status, body } = await request(cookie, method, path, { name: "X" });
+        const { status, body } = await request(cookie, method, path, {
+          name: "X",
+          title: "X",
+          session: "ses_x",
+        });
         codes.push(`${status} ${body.code}`);
       }
       return [...new Set(codes)];
