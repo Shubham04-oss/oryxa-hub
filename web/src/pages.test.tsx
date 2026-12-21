@@ -1277,7 +1277,7 @@ describe("tool row", () => {
   it("draws each call: results and pages as links to the browser, an odd address as text", async () => {
     const row = toolRow(
       [
-        search("a", "x", [
+        search("s1", "x", [
           { title: "Hetzner Cloud prices", url: "https://www.hetzner.com/cloud" },
           { title: "Odd", url: "javascript:alert(1)" },
         ]),

@@ -169,7 +169,10 @@ export function ToolRow({ row }: { row: Row }) {
 
 /** One line per call. The first search starts open on its results; pages open in the browser. */
 export function ToolCalls({ calls }: { calls: readonly CallLine[] }) {
-  const [open, setOpen] = useState(() => new Set(calls.find((c) => c.results)?.id ?? []));
+  const [open, setOpen] = useState(() => {
+    const first = calls.find((c) => c.results)?.id;
+    return new Set(first ? [first] : []);
+  });
   const toggle = (id: string) =>
     setOpen((was) => {
       const next = new Set(was);
