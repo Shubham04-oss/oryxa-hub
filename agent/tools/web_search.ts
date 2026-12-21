@@ -16,7 +16,11 @@ export default defineTool({
       .max(400)
       .describe("What to search for, as a person would type it into a search engine."),
   }),
-  label: { start: () => "Searching the web" },
+  // The query is the person's own words, shown back to them in Chat's tool row (ORY-387).
+  label: {
+    start: ({ query }) => `Searching the web for “${query}”`,
+    complete: ({ query }) => `Searched the web for “${query}”`,
+  },
   async execute({ query }, ctx) {
     const results = await counted(
       ctx,
