@@ -54,10 +54,10 @@ agent/
 ├─ instructions.md        the nature: fixed, the same for everyone
 ├─ instructions/          per person: their profile, their roster (from the database)
 ├─ channels/slack.ts      who may talk to it, and who they are
-├─ hooks/turn-events.ts   publishes each finished or failed turn as an event
+├─ hooks/                 publishes each settled turn and each approval as an event
 ├─ memory/                scoped to the person
 ├─ schedules/             the brief, and timers set at run time
-├─ tools/ connections/    offered per person and permission level
+├─ tools/ connections/    a tool that changes something follows the permission level
 └─ subagents/
     └─ specialist/        one generic specialist; its job is loaded from the database
 ```
@@ -160,8 +160,9 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, quiet hours, export and
-delete, and renaming or removing a conversation (the Chat page offers neither). The agent's turns
-do not read its row yet, so a change or a pause is kept but not acted on.
+delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
+person's profile and the main agent's permission (ORY-381); its pause, name, job and instructions are
+kept but not acted on yet.
 
 ## 9. Deliberately not here
 

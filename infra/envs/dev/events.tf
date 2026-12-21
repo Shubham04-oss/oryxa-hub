@@ -16,6 +16,8 @@ locals {
       "agent.changed",
       "agent.removed",
       "profile.changed",
+      "approval.requested",
+      "approval.decided",
       "conversation.started",
       "conversation.changed",
     ]

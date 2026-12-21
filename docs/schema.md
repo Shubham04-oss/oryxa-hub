@@ -371,6 +371,10 @@ name, nothing more.
 Where events come from:
 
 - **Turns:** a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+- **Approvals:** a hook on eve's `interaction.opened` and `interaction.settled`
+  (`agent/hooks/approval-events.ts`), for approvals only.
+- **The agent's tools:** `change_profile` saves through the same code as `PUT profile`, and
+  publishes its `profile.changed` once committed.
 - **Changes from the web app:** the data routes (`agent/lib/hub-routes.ts`) publish `agent.changed`,
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
@@ -408,7 +412,8 @@ whose write is gone fails it too.
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code` | audit | Yes |
-| `approval.requested`, `approval.decided` | `tool`, `decision` | audit | Later |
+| `approval.requested` | `tool` | audit | Yes |
+| `approval.decided` | `tool`, `decision` | audit | Yes |
 | `memory.written`, `memory.removed` | `slot` | audit | Later |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
 | `brief.sent` | `items` | audit | Later |
@@ -437,6 +442,12 @@ The row events name their rows by id, never by name: an organization's name is t
   `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
 - `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.
 - `profile.changed`: `fields` as above; a change of time zone writes `person.time_zone` too.
+- `approval.requested`: an action waits for the person's yes. `tool` is the tool's name, never its
+  input, which can be content. Its id comes from the session and eve's interaction id.
+- `approval.decided`: how it ended. `decision` is `approved` or `denied` for the person's answer, or
+  eve's word when it ended without one (`withdrawn` when a new message replaced it, `interrupted`
+  when the turn was stopped, and `expired`, `abandoned`, `invalid` or `failed`) **(call)**. An
+  action that ran on `do_anything` asked nobody, so it publishes neither.
 - `conversation.started` and `conversation.changed`: the conversation by its id, never its title,
   which is the person's own words.
 
@@ -451,10 +462,10 @@ own build and deploy.
 | Subscriber | Receives | Writes | Queue | Dead-letter queue |
 | --- | --- | --- | --- | --- |
 | `usage` | `turn.completed` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
-| `audit` | every type above that is published | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+| `audit` | Every type above | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
 
-A type added to the audit rule in `infra/envs/dev/events.tf` reaches the audit log once the owner
-applies `infra/`; until then it reaches the bus and no subscriber.
+The audit rule in `infra/envs/dev/events.tf` lists every type, and `test/subscribers.test.ts` fails on one
+left out. A type added to it reaches the audit log once the owner applies infra ([deploy.md](deploy.md)).
 
 - A subscriber matches on the source and detail type that EventBridge itself records, so only the
   hub's own events of those types reach it.

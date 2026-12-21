@@ -191,7 +191,8 @@ forwarded.
 ### 3.3 Identity inside a turn
 
 - eve hands every tool, memory slot and connection the turn's caller as `ctx.session.auth.current`.
-- One helper, `requirePerson(ctx)`, turns that into `{ orgId, personId, role }` or throws. Every
+- One helper, `personOf(auth)` (`agent/lib/auth-person.ts`), turns that into `{ orgId, personId,
+  role }`, or null for a caller who is no signed-in person (the local stand-in, a schedule). Every
   piece of our code that touches a person's data calls it. Nothing else reads identity.
 - Memory is scoped by `[orgId, personId]` from that helper. If the scope cannot be resolved, eve
   turns memory off for the turn; it never falls back to a shared scope.
@@ -200,7 +201,11 @@ forwarded.
 
 - Each agent row carries `ask` or `do_anything`.
 - A tool that only reads never asks. A tool that changes something follows the level: on `ask` the
-  turn pauses and the person gets an approval in their DM; on `do_anything` it runs.
+  turn pauses and the person gets an approval card in Chat (in their DM, once Slack is on); on
+  `do_anything` it runs. The level is read from the verified person's main agent row on every call
+  (`askFirst` in `agent/lib/permission.ts`), never from what the model says.
+- Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
+  is eve's own, durable for days.
 - A scheduled run has nobody present to approve. A tool that would need approval fails in a
   scheduled run instead of waiting **(call)**, and the agent reports it in the brief.
 
@@ -282,7 +287,10 @@ The operator public key is configuration, not a secret.
   messages arrive together.
 - A repeated Slack delivery does not start a second turn.
 - An approval clicked by anyone other than the turn's person is refused.
-- `requirePerson` throws for a turn with no user, and for a user with no organization.
+- `personOf` gives no person for a turn with no user, a user with no organization, or attributes
+  that do not name the principal.
+- On `ask`, a change waits and nothing is written before a yes; on `do_anything`, it runs; another
+  person's level never applies (`test/permission.test.ts`).
 - One person's memory is never recalled into another person's turn.
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another
