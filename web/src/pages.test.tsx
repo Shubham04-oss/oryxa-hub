@@ -914,6 +914,35 @@ describe("chat", () => {
     );
   });
 
+  it("shows the agent's change in full before Approve, and says when an answer did not go through", async () => {
+    const prompt = {
+      interactionId: "q2",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      // As eve opens it for agent/tools/change_profile.ts on an agent set to ask.
+      request: {
+        kind: "approval",
+        prompt: "Change your profile? Time zone: Asia/Kolkata; Work ends: cleared.",
+        options: [
+          { id: "approve", label: "Approve" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+      call: { callId: "c2", name: "change_profile", input: { timeZone: "Asia/Kolkata" } },
+    } as const;
+    const html = await chat({ prompts: [prompt] });
+    expect(html.indexOf("Time zone: Asia/Kolkata; Work ends: cleared.")).toBeLessThan(
+      html.indexOf("Approve"),
+    );
+    expect(html).toContain("Action: change_profile");
+    expect(html).toContain("Needs you");
+    const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
+    expect(failed).toContain("Your answer did not go through. Try again.");
+    // The buttons stay, so the person can answer again.
+    expect(failed).toContain("Approve");
+  });
+
   it("renders each failure", async () => {
     expect(await chat({ failure: "failed" })).toContain("Try again");
     expect(await chat({ failure: "stranded" })).toContain(

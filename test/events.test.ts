@@ -4,7 +4,15 @@ import { createServer, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, mock, test } from "node:test";
-import { eventId, type HubEvent, LOCAL_LOG, publish, turnEvent } from "#lib/events.ts";
+import type { InteractionOutcome } from "eve/events";
+import {
+  approvalEvent,
+  eventId,
+  type HubEvent,
+  LOCAL_LOG,
+  publish,
+  turnEvent,
+} from "#lib/events.ts";
 
 const ORG = "0193c5a2-0000-7000-8000-000000000001";
 const PERSON = "0193c5a2-0000-7000-8000-000000000002";
@@ -160,6 +168,57 @@ test("the hook publishes nothing it cannot build, and never throws", async () =>
   await handler({ type: "turn.settled", data: { turnId: "turn_3" } }, broken);
   assert.equal(log.mock.callCount(), 1);
   assert.equal(log.mock.calls[0]?.arguments[0], "turn event not built");
+});
+
+test("an approval is approval.requested when it opens and approval.decided when it settles", async () => {
+  const about = {
+    session: "ses_abc",
+    turn: "turn_3",
+    interactionId: "int_1",
+    tool: "change_profile",
+    attributes: { org_id: ORG, person_id: PERSON },
+    now: new Date(settled.endedAt),
+  };
+  const asked = approvalEvent(about);
+  assert.deepEqual(asked, {
+    id: eventId("approval.requested", "ses_abc", "int_1"),
+    type: "approval.requested",
+    version: 1,
+    time: settled.endedAt,
+    org: ORG,
+    person: PERSON,
+    session: "ses_abc",
+    turn: "turn_3",
+    data: { tool: "change_profile" },
+  });
+  const decided = (outcome: InteractionOutcome) => approvalEvent({ ...about, outcome });
+  assert.deepEqual(decided("accepted").data, { tool: "change_profile", decision: "approved" });
+  assert.deepEqual(decided("declined").data, { tool: "change_profile", decision: "denied" });
+  assert.deepEqual(decided("withdrawn").data, { tool: "change_profile", decision: "withdrawn" });
+  // One fact each: the decision's id does not depend on which decision it was.
+  assert.equal(decided("accepted").id, eventId("approval.decided", "ses_abc", "int_1"));
+  assert.notEqual(asked.id, decided("accepted").id);
+  for (const event of [asked, decided("declined")]) assert.equal(await publish(event), true);
+  // Never the action's input: a tool name that is prose is refused.
+  const log = errors();
+  assert.equal(
+    await publish(approvalEvent({ ...about, tool: "change it to Asia/Kolkata" })),
+    false,
+  );
+  assert.equal(log.mock.callCount(), 1);
+});
+
+test("the approval hook never throws, whatever it is handed", async () => {
+  const { default: hook } = await import("#hooks/approval-events.ts");
+  const log = errors();
+  const broken = { session: { id: "ses_abc", auth: {} }, view: undefined, now: new Date() };
+  for (const type of ["interaction.opened", "interaction.settled"] as const) {
+    const handler = hook.events?.[type] as (event: unknown, ctx: unknown) => Promise<void>;
+    await handler({ type, data: { interactionId: "int_1", outcome: "accepted" } }, broken);
+  }
+  assert.equal(log.mock.callCount(), 2);
+  assert.equal(log.mock.calls[0]?.arguments[0], "approval event not built");
+  assert.throws(() => readFileSync(LOCAL_LOG), /ENOENT/, "nothing was published");
 });
 
 // The real SDK builds and signs the request; only its endpoint is a local stand-in for AWS.

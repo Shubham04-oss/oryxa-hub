@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import type { EventBridgeV2Client } from "@aws-sdk/client-eventbridgev2";
-import type { ErrorInfo, RunObservation, TurnObservation } from "eve/events";
+import type { ErrorInfo, InteractionOutcome, RunObservation, TurnObservation } from "eve/events";
 import * as z from "zod";
 
 /** The `source` of every event the hub puts on the bus. */
@@ -33,6 +33,19 @@ export const AGENT_FIELDS = [
 ] as const;
 /** What a person may change on their profile, as `profile.changed` names it. */
 export const PROFILE_FIELDS = ["name", "time_zone", "work_start", "work_end"] as const;
+/** How an approval ended: the person's yes or no, or eve's word for why it ended without one. */
+const DECISIONS = [
+  "approved",
+  "denied",
+  "withdrawn",
+  "interrupted",
+  "expired",
+  "abandoned",
+  "invalid",
+  "failed",
+] as const;
+// A tool's name (`change_profile`, a connection's `linear__create_issue`): never prose.
+const toolName = z.string().regex(/^[\w.-]{1,128}$/);
 
 /**
  * Every event type, with the fixed list of fields its `data` may hold. Anything else is refused,
@@ -111,6 +124,17 @@ export const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("profile.changed"),
     data: z.strictObject({ fields: z.array(z.enum(PROFILE_FIELDS)).min(1) }),
   }),
+  // An action waiting for the person's yes: which tool, never its input, which can be content.
+  z.strictObject({
+    ...envelope,
+    type: z.literal("approval.requested"),
+    data: z.strictObject({ tool: toolName }),
+  }),
+  z.strictObject({
+    ...envelope,
+    type: z.literal("approval.decided"),
+    data: z.strictObject({ tool: toolName, decision: z.enum(DECISIONS) }),
+  }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;
 
@@ -185,6 +209,53 @@ export function turnEvent(input: {
         Date.parse(turn.endedAt ?? about.time) - Date.parse(turn.startedAt ?? about.time),
       ),
     },
+  };
+}
+
+/**
+ * What an approval publishes: `approval.requested` when it opens, `approval.decided` when it
+ * settles. Its id comes from the session and the interaction, so a repeat is one fact.
+ */
+export function approvalEvent(input: {
+  session: string;
+  turn: string | undefined;
+  interactionId: string;
+  tool: string;
+  /** eve's outcome once it settled; absent while it opens. */
+  outcome?: InteractionOutcome;
+  attributes: Readonly<Record<string, string | readonly string[]>> | undefined;
+  now: Date;
+}): HubEvent {
+  const one = (name: string) => {
+    const value = input.attributes?.[name];
+    return typeof value === "string" ? value : undefined;
+  };
+  const about = {
+    version: 1 as const,
+    time: input.now.toISOString(),
+    org: one("org_id"),
+    person: one("person_id"),
+    session: input.session,
+    turn: input.turn,
+  };
+  const { outcome, tool } = input;
+  if (outcome === undefined) {
+    const type = "approval.requested";
+    return {
+      ...about,
+      id: eventId(type, input.session, input.interactionId),
+      type,
+      data: { tool },
+    };
+  }
+  const type = "approval.decided";
+  const decision =
+    outcome === "accepted" ? "approved" : outcome === "declined" ? "denied" : outcome;
+  return {
+    ...about,
+    id: eventId(type, input.session, input.interactionId),
+    type,
+    data: { tool, decision },
   };
 }
 
