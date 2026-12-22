@@ -7,12 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./data/settings.ts";
 import type { App, Check, ThisMac } from "./data/this-mac.ts";
 import { SettingsView } from "./pages/settings.tsx";
+import { loading, noop, ready, render, unreachable } from "./test-kit.tsx";
 import type { Load } from "./ui.tsx";
 
 // React's own switch for tests that act outside a test library.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const noop = () => {};
 const person = {
   id: "u1",
   email: "a@example.com",
@@ -329,5 +329,64 @@ describe("this Mac", () => {
     await thisMac(bridge());
     const keys = [...page.querySelectorAll("dl.shortcuts > div")].map((row) => row.textContent);
     expect(keys).toEqual(["New chat⌘N", "Settings⌘,", "Show or hide the panel⌃⌘S"]);
+  });
+});
+
+describe("settings", () => {
+  const person = {
+    id: "u1",
+    email: "a@example.com",
+    organizationName: "Acme",
+    role: "member",
+    standIn: false,
+  };
+  const settings: Settings = {
+    profile: { name: "", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
+    quietHours: { start: "21:00", end: "08:00" },
+  };
+  const view = (
+    load: Parameters<typeof SettingsView>[0]["load"],
+    deleting: Parameters<typeof SettingsView>[0]["deleting"] = "idle",
+    tab: Parameters<typeof SettingsView>[0]["tab"] = "account",
+  ) =>
+    render(
+      <SettingsView
+        tab={tab}
+        load={load}
+        retry={noop}
+        person={person}
+        deleting={deleting}
+        onSignOut={noop}
+        onExport={noop}
+        onDelete={noop}
+      />,
+    );
+
+  it("renders loading and unreachable, keeping the account and Sign out", async () => {
+    for (const load of [loading, unreachable]) {
+      const html = await view(load);
+      expect(html).toContain("a@example.com");
+      expect(html).toContain("Sign out");
+    }
+    expect(await view(unreachable)).toContain("Cannot reach the hub.");
+  });
+
+  it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
+    const html = await view(ready(settings), "idle", "you");
+    expect(html).toContain("What to call you");
+    expect(html).toContain("Quiet hours");
+    expect(html).not.toContain("Slack");
+    expect(html).not.toContain("later");
+  });
+
+  it("renders who you are to your team, and your data", async () => {
+    const html = await view(ready({ ...settings, profile: { ...settings.profile, name: "Asha" } }));
+    for (const what of ["Asha", "a@example.com", "Acme", "member", "Your data"])
+      expect(html).toContain(what);
+  });
+
+  it("renders deleting and a failed delete", async () => {
+    expect(await view(ready(settings), "deleting")).toContain("Deleting your data");
+    expect(await view(ready(settings), "failed")).toContain("Your data was not deleted.");
   });
 });

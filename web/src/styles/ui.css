@@ -1,0 +1,569 @@
+/* Shared pieces: words, buttons, fields, cards, the approval card, the dialog, the switch. */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.trunc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.caption {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.error {
+  font: var(--type-label);
+  color: var(--status-refused);
+}
+
+.empty {
+  color: var(--ink-muted);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stand-in {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  font: var(--type-caption);
+  letter-spacing: 0;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  vertical-align: middle;
+  border: 1px dashed var(--ink-faint);
+  border-radius: var(--radius-pill);
+}
+
+.loading {
+  position: relative;
+  width: fit-content;
+  color: var(--ink-faint);
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
+.mascot {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Buttons */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  font: var(--type-label);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--wash);
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.button:where(:hover:not(:disabled)) {
+  background: var(--wash-strong);
+}
+
+.button.solid {
+  color: var(--ink-on-accent);
+  background: var(--ink);
+}
+
+.button.gold {
+  font-weight: 600;
+  color: var(--ink-on-accent);
+  background: var(--gold);
+}
+
+.button:where(.solid, .gold):where(:hover:not(:disabled)) {
+  filter: brightness(1.08);
+}
+
+/* Refused stays out of fills: an outline and its words. */
+.button.danger {
+  color: var(--status-refused);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.button.small,
+.button.pill {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+}
+
+.button.small {
+  font: var(--type-caption);
+}
+
+.icon-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.icon-button:where(:hover:not(:disabled)) {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.link-button {
+  padding: 0;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.see-all {
+  width: fit-content;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.link-button:where(:hover:not(:disabled)),
+.see-all:hover {
+  color: var(--ink);
+}
+
+.send {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  color: var(--ink-on-accent);
+  background: var(--ink);
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.button:disabled,
+.icon-button:disabled,
+.send:disabled,
+.link-button:disabled,
+.button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Fields */
+.field {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  font: var(--type-body);
+  color: var(--ink);
+  background: var(--surface-100);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-sm);
+}
+
+textarea.field {
+  resize: vertical;
+}
+
+.field.code {
+  font: var(--type-code);
+  font-size: 20px;
+  letter-spacing: 0.3em;
+}
+
+/* Needs you: the dot and the label are gold, and always come with words. */
+.needs-count,
+.needs-you {
+  color: var(--gold);
+}
+
+.needs-you {
+  font: var(--type-caption);
+  white-space: nowrap;
+}
+
+.dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  background: var(--gold);
+  border-radius: 50%;
+}
+
+/* The agent state marker: a dot and its word. */
+.agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.agent-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--ink-faint);
+  border-radius: 50%;
+}
+
+.agent-state[data-state="working"]::before {
+  background: var(--status-working);
+}
+
+.agent-state[data-state="paused"]::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+}
+
+.agent-state[data-state="unreachable"] {
+  color: var(--status-refused);
+}
+
+.agent-state[data-state="unreachable"]::before {
+  background: var(--status-refused);
+}
+
+/* Cards and rows */
+.card {
+  padding: var(--space-4);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+}
+
+.card.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card.rows {
+  padding: 0;
+  overflow: hidden;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-4);
+}
+
+.row + .row {
+  border-top: 1px solid var(--surface-300);
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.row .field {
+  width: min(16rem, 55%);
+}
+
+.rows dd {
+  margin: 0;
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.fields label {
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.fields label:where(:not(:first-child)) {
+  margin-top: var(--space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chip {
+  padding: 2px var(--space-2);
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  font: var(--type-label);
+  background: var(--ground);
+  border-radius: var(--radius-sm);
+}
+
+.detail dt {
+  color: var(--ink-muted);
+}
+
+.detail dd {
+  margin: 0;
+}
+
+/* The approval card: whatever an agent waits on you for, in Chat, Today and Inbox. */
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-lg);
+}
+
+.approval-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.approval-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font: var(--type-label);
+}
+
+.approval-what {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.approval-why {
+  color: var(--ink-muted);
+}
+
+.answer {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* The confirm dialog, the typed-word version included. */
+dialog {
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+/* ::backdrop does not see custom properties everywhere: the ground at 65%. */
+dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+dialog.confirm {
+  width: min(28rem, calc(100vw - 32px));
+  padding: var(--space-6);
+}
+
+dialog.confirm[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.confirm-word {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.confirm-actions button {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  font: var(--type-label);
+  background: var(--wash);
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.confirm-actions button:last-child {
+  color: var(--ink-on-accent);
+  background: var(--ink);
+}
+
+.confirm-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* An on/off setting. */
+.switch {
+  display: flex;
+  flex-shrink: 0;
+  width: 36px;
+  height: 22px;
+  padding: 2px;
+  background: var(--wash-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.switch[data-checked] {
+  background: var(--ink);
+}
+
+.switch-knob {
+  width: 18px;
+  height: 18px;
+  background: var(--ink-muted);
+  border-radius: 50%;
+}
+
+.switch-knob[data-checked] {
+  background: var(--surface-200);
+  translate: 14px 0;
+}
+
+/* Motion, only for those who have not asked for less. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading::before {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    color: transparent;
+    background-image: linear-gradient(90deg, transparent 40%, var(--ink) 50%, transparent 60%);
+    background-size: 400% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: shimmer 2s linear infinite;
+  }
+
+  .bob {
+    animation: bob 4.8s ease-in-out infinite;
+  }
+
+  .spin {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spin 1s linear infinite;
+  }
+
+  .agent-state[data-state="working"]::before {
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+
+  .switch,
+  .switch-knob {
+    transition:
+      background-color 0.15s ease,
+      translate 0.15s ease;
+  }
+
+  dialog[open] {
+    animation: rise 0.22s var(--ease-out) both;
+  }
+
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+
+  @keyframes bob {
+    50% {
+      translate: 0 -12px;
+    }
+  }
+
+  @keyframes spin {
+    to {
+      rotate: 360deg;
+    }
+  }
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+}

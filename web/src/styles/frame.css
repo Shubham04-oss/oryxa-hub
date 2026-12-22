@@ -1,0 +1,668 @@
+/* Permission and run mode: one choice, each with its line. */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--space-3);
+  padding: 0;
+  font: var(--type-h2);
+  letter-spacing: var(--track-h2);
+}
+
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-2);
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  background: var(--surface-300);
+  border-color: var(--ink-muted);
+}
+
+.choice:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.choice:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choice input {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+}
+
+.choice input:focus-visible {
+  outline: none;
+}
+
+.choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.choice-label {
+  font: var(--type-label);
+  font-weight: 600;
+}
+
+.choice-line {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+/* The app frame: header, sidebar, and the page in a panel. */
+.bare {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-height: 100%;
+  padding: var(--space-6);
+}
+
+.app {
+  display: grid;
+  grid-template-columns: var(--side-width) minmax(0, 1fr);
+  grid-template-rows: var(--header-height) minmax(0, 1fr);
+  height: 100%;
+}
+
+.app[data-side="closed"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.app-header {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+
+.app-title {
+  overflow: hidden;
+  margin-left: var(--space-1);
+  font: var(--type-label);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.new-chat {
+  margin-left: auto;
+}
+
+.account-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px 0 4px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.account-button:hover {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  font: var(--type-caption);
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface-300);
+  border-radius: 50%;
+}
+
+.account-label {
+  overflow: hidden;
+  max-width: 12rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu {
+  inset: auto;
+  top: calc(var(--header-height) - 2px);
+  right: var(--space-2);
+  min-width: 15rem;
+  margin: 0;
+  padding: 6px;
+  color: var(--ink);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+}
+
+.menu-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px var(--space-2) 0;
+  font: var(--type-label);
+  font-weight: 600;
+}
+
+.menu .caption {
+  margin: 2px var(--space-2) var(--space-2);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: var(--space-2);
+  font: var(--type-label);
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--wash);
+}
+
+.app-side {
+  grid-column: 1;
+  grid-row: 2;
+  overflow-y: auto;
+}
+
+.app-side[hidden] {
+  display: none;
+}
+
+.side-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 6px 10px var(--space-3);
+}
+
+.agent-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-3) var(--space-2) 10px;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--radius-lg);
+  transition: background-color 0.15s ease;
+}
+
+.agent-tile-name {
+  margin-top: var(--space-1);
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.agent-tile-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.nav-list,
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav-item,
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+
+.chat-row .caption {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.agent-tile:hover,
+.nav-item:hover,
+.chat-row:hover {
+  background: var(--wash);
+}
+
+.agent-tile[aria-current="page"],
+.nav-item[aria-current="page"],
+.chat-row[aria-current="page"] {
+  color: var(--ink);
+  background: var(--surface-300);
+}
+
+.side-chats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.side-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  padding: 0 10px;
+  font: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.side-chats .empty {
+  padding: 0 10px;
+  font: var(--type-label);
+}
+
+.app-main {
+  display: flex;
+  flex-direction: column;
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  margin: 0 6px 6px 0;
+  overflow-y: auto;
+  background: var(--surface-100);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+}
+
+.app[data-side="closed"] .app-main {
+  margin-left: 6px;
+}
+
+/* The agent's browser, beside the page (web/src/browser-pane.tsx). The chat keeps its room. */
+.app:has(> .browser) {
+  grid-template-columns: var(--side-width) minmax(22rem, 1fr) minmax(0, 500px);
+}
+
+.app[data-side="closed"]:has(> .browser) {
+  grid-template-columns: 0 minmax(22rem, 1fr) minmax(0, 500px);
+}
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  grid-column: 3;
+  grid-row: 2;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  margin: 0 6px 6px 0;
+}
+
+.browser-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-left: var(--space-2);
+  font: var(--type-label);
+}
+
+.browser-head .icon-button {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+}
+
+.browser-site {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.browser-path {
+  min-width: 0;
+  color: var(--ink-faint);
+}
+
+.browser-page {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  overflow: hidden;
+  min-height: 0;
+  background: var(--surface-100);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--surface-300);
+}
+
+/* Live, it is the picture's shape, so no band is left under the page. */
+.browser-page[data-control] {
+  flex: 0 1 auto;
+  aspect-ratio: 800 / 1080;
+}
+
+.browser-page[data-control="person"] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.browser-page > :is(.empty, .notice) {
+  max-width: 18rem;
+  text-align: center;
+}
+
+.browser-picture {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+.browser-picture > div {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  transform-origin: top center;
+}
+
+.browser-foot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding-left: var(--space-2);
+}
+
+.browser-now {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.browser-now::before {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: var(--ink-faint);
+  border-radius: 50%;
+}
+
+.browser-now[data-now="using"]::before {
+  background: var(--ink);
+}
+
+.browser-now:is([data-now="mine"], [data-now="asking"])::before {
+  background: var(--gold);
+}
+
+.banner {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-sm);
+}
+
+/* Agents */
+.agent-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+  transition: background-color 0.15s ease;
+}
+
+.agent-card:hover {
+  background: var(--surface-300);
+}
+
+.agent-card:has(.agent-card-name:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.agent-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.agent-card-name {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.agent-card-name:focus-visible {
+  outline: none;
+}
+
+/* The whole card opens the agent. */
+.agent-card-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.agent-card-job {
+  color: var(--ink-muted);
+}
+
+.agent-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.agent-hero-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 14rem;
+}
+
+.agent-hero-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.agent-hero-job {
+  max-width: 30rem;
+  margin-top: var(--space-1);
+}
+
+.agent-hero-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  align-self: flex-start;
+  gap: var(--space-1);
+}
+
+/* Inside the Mac app: the window's own translucent material shows through the sidebar and the
+   header, as the design's .vib does. The page (.app-main) stays solid. */
+.mac-app body {
+  background: color-mix(in srgb, var(--surface-200) 55%, transparent);
+}
+
+/* Room for the window buttons, and the header drags the window. */
+.mac-app .app-header {
+  padding-left: var(--mac-buttons);
+  -webkit-app-region: drag;
+}
+
+.mac-app .app-header :is(a, button),
+.mac-app :is(dialog, .settings, .settings-backdrop),
+.mac-app [popover] {
+  -webkit-app-region: no-drag;
+}
+
+/* No room for three: with the navigation open, the browser takes the page's place until hidden. */
+@media (min-width: 48rem) and (max-width: 61.99rem) {
+  .app[data-side="open"]:has(> .browser) {
+    grid-template-columns: var(--side-width) minmax(0, 1fr);
+  }
+
+  .app[data-side="open"] > .browser {
+    grid-column: 2;
+  }
+
+  .app[data-side="open"]:has(> .browser) .app-main {
+    display: none;
+  }
+}
+
+/* Narrow screens: the sidebar sits over the page, behind the navigation button. */
+@media (max-width: 47.99rem) {
+  .app,
+  .app[data-side="closed"],
+  .app:has(> .browser),
+  .app[data-side="closed"]:has(> .browser) {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+
+  /* No room beside the page: the browser takes its place until it is hidden. */
+  .browser {
+    grid-column: 2;
+    margin-left: 6px;
+  }
+
+  .app-main {
+    margin-left: 6px;
+  }
+
+  .app:has(> .browser) .app-main {
+    display: none;
+  }
+
+  .app-side {
+    position: fixed;
+    top: var(--header-height);
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(var(--side-width), 85vw);
+    background: var(--surface-200);
+    border-right: 1px solid var(--surface-300);
+    box-shadow: var(--shadow-pop);
+  }
+
+  .account-label,
+  .app-title {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .browser-now[data-now="using"]::before {
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+
+  .agent-tile-mascot {
+    transition:
+      scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1),
+      rotate 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .agent-tile:hover .agent-tile-mascot {
+    scale: 1.06;
+    rotate: -5deg;
+  }
+
+  .menu:popover-open {
+    animation: rise 0.22s var(--ease-out) both;
+  }
+}

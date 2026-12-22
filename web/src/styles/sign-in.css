@@ -1,0 +1,169 @@
+/* Sign in and Sign up. The drawn purple and stars were the Mac's wallpaper behind the window,
+   not the app: the app is black and grays, and frosted inside the Mac app. */
+.auth {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: var(--space-6);
+  background: var(--ground);
+}
+
+.auth-window {
+  position: relative;
+  display: flex;
+  width: min(920px, 100%);
+  min-height: min(640px, calc(100dvh - 48px));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface-100) 88%, transparent);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pop);
+}
+
+.auth-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 420px;
+  margin: 6px;
+  background: var(--surface-200);
+  border-radius: calc(var(--radius-xl) - 6px);
+}
+
+.auth-art > * {
+  grid-area: 1 / 1;
+}
+
+.orbit {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  border: 1px solid var(--wash-strong);
+  border-radius: 50%;
+}
+
+.orbit > img {
+  position: absolute;
+  top: -20px;
+  left: 110px;
+}
+
+.auth-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-12) 64px;
+}
+
+.auth-brand {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.wordmark {
+  font: var(--type-wordmark);
+  letter-spacing: var(--track-wordmark);
+}
+
+.auth-brand .caption {
+  grid-column: 1 / -1;
+  margin-top: var(--space-2);
+}
+
+.auth-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 340px;
+}
+
+.auth-step label {
+  margin-top: var(--space-2);
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.auth-swap,
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.org-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-list .button {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.drag-strip {
+  display: none;
+}
+
+/* Sign in and sign up are their own pop-up window in the Mac app (desktop/src/rules.ts): the card
+   is the window, so it fills it, and the window's frost is its ground. */
+.mac-app .auth {
+  padding: 0;
+  background: transparent;
+}
+
+.mac-app .auth-window {
+  width: 100%;
+  min-height: 100dvh;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.mac-app .drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: block;
+  height: 28px;
+  -webkit-app-region: drag;
+}
+
+@media (max-width: 52rem) {
+  .auth-art {
+    display: none;
+  }
+
+  .auth-side {
+    padding: var(--space-8) var(--space-6);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orbit {
+    animation: orbit 18s linear infinite;
+  }
+
+  .orbit > img {
+    animation: orbit 18s linear infinite reverse;
+  }
+
+  @keyframes orbit {
+    to {
+      rotate: 360deg;
+    }
+  }
+}

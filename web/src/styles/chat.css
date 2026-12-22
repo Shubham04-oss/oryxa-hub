@@ -1,0 +1,377 @@
+/* Chat: the thread, then what waits on you and the box you type in. */
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  max-width: calc(var(--column) + 2 * var(--space-8));
+  margin: 0 auto;
+  padding: 0 var(--space-8) var(--space-6);
+}
+
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.thread-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: var(--space-6) 0;
+}
+
+.chat-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8vh 0;
+  text-align: center;
+}
+
+/* The tool row: every call a reply made, folded into one quiet line that opens to one line per
+   call. Gold only when it waits for the person; red never, as a turn's failure says itself. */
+.tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tool-row,
+.tool-call,
+.tool-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+  text-align: start;
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.tool-row {
+  display: inline-flex;
+  padding-right: 10px;
+  border-radius: var(--radius-pill);
+}
+
+:is(button, a):is(.tool-row, .tool-call, .tool-result) {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+:is(button, a):is(.tool-row, .tool-call, .tool-result):hover {
+  background: var(--wash);
+}
+
+:is(.tool-row, .tool-call) .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-faint);
+}
+
+.tool-row .dot {
+  margin: 0 3px;
+}
+
+.tool-row .needs-you {
+  font: inherit;
+}
+
+.tool-row-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Short of room, the earlier parts give way: the last says how it stands. */
+.tool-row-text > span:not(.tool-row-dot) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.tool-row-text > span:last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.tool-row-dot {
+  color: var(--ink-faint);
+}
+
+/* The chevron after the words turns down when open. */
+[aria-expanded] > .icon:last-child {
+  width: 12px;
+  height: 12px;
+  transition: rotate 0.15s ease;
+}
+
+[aria-expanded="true"] > .icon:last-child {
+  rotate: 90deg;
+}
+
+.tool-calls,
+.tool-results {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  max-width: 660px;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  list-style: none;
+}
+
+.tool-call {
+  width: 100%;
+  gap: var(--space-2);
+}
+
+.tool-results {
+  padding-left: 22px;
+}
+
+.tool-result {
+  gap: 10px;
+  min-height: 26px;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--ink);
+}
+
+.tool-call-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-call .tool-call-text {
+  color: var(--ink);
+}
+
+.tool-call-meta {
+  flex-shrink: 0;
+  font: var(--type-caption);
+  color: var(--ink-faint);
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message[data-role="user"] {
+  align-items: flex-end;
+}
+
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--type-caption);
+}
+
+.message-who {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.message-who:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.message-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.message[data-role="user"] .message-body {
+  max-width: 78%;
+  padding: 10px 14px;
+  background: var(--wash);
+  border: 1px solid var(--surface-300);
+  border-radius: 18px 18px 6px 18px;
+}
+
+.message[data-role="user"] .message-body p {
+  white-space: pre-wrap;
+}
+
+.message[data-role="agent"] .message-body {
+  margin-left: 30px;
+}
+
+.message[data-role="agent"] > .message-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-left: 30px;
+}
+
+/* Less the row's own padding, so its glyph lines up with the reply's text. */
+.message[data-role="agent"] > .tools {
+  margin-left: 22px;
+}
+
+.message-body > * + * {
+  margin-top: 0.75em;
+}
+
+.message-body ul,
+.message-body ol {
+  padding-left: 1.25em;
+}
+
+.message-body code {
+  padding: 1px 4px;
+  font: var(--type-code);
+  background: var(--surface-200);
+  border-radius: 4px;
+}
+
+.message-body pre {
+  overflow-x: auto;
+  padding: var(--space-3);
+  background: var(--ground);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-sm);
+}
+
+.message-body pre code {
+  padding: 0;
+  background: none;
+}
+
+.message-body table {
+  border-collapse: collapse;
+}
+
+.message-body th,
+.message-body td {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--surface-300);
+}
+
+.message-body .file {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.chat-foot {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+/* A card waiting out of view: one quiet line, gold only in its dot. */
+.waiting-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin: 0;
+  padding-left: 10px;
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.waiting-line .dot {
+  margin: 0;
+}
+
+.waiting-line-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waiting-show {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.waiting-show:hover {
+  background: var(--wash);
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  padding: 6px;
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+}
+
+.composer:has(textarea:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 12rem;
+  padding: 7px var(--space-1);
+  font: var(--type-body);
+  resize: none;
+  background: transparent;
+  border: 0;
+  field-sizing: content;
+}
+
+.composer textarea:focus-visible {
+  outline: none;
+}
+
+.composer .icon-button {
+  width: 36px;
+  height: 36px;
+}
+
+.composer .stop {
+  color: var(--ink);
+  background: var(--wash-strong);
+}
+
+.file-input:focus-visible + :where(label) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 47.99rem) {
+  .chat {
+    padding: 0 var(--space-3) var(--space-3);
+  }
+}

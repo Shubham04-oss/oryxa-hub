@@ -1,0 +1,284 @@
+/* Settings: one window over the frame, its tabs on the left. */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgb(0 0 0 / 65%);
+}
+
+.settings {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: min(620px, calc(100vw - 32px));
+  height: min(480px, calc(100dvh - 2 * var(--header-height)));
+  margin: auto;
+  overflow: hidden;
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+/* The window takes the focus when it opens; its tab shows it. */
+.settings:focus {
+  outline: none;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  height: 100%;
+}
+
+.settings-nav {
+  padding: 22px var(--space-2) var(--space-2);
+  background: rgb(0 0 0 / 22%);
+}
+
+.settings-nav h1 {
+  padding: 0 var(--space-3);
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 10px;
+}
+
+.settings-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  font: var(--type-label);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  background: var(--wash);
+}
+
+.settings-tab[data-active] {
+  color: var(--ink);
+  background: var(--wash-strong);
+}
+
+.settings-close {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  width: 28px;
+  height: 28px;
+  background: var(--wash);
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 20px;
+  overflow-y: auto;
+  font: var(--type-label);
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+.settings-panel > header {
+  padding-right: 40px;
+  margin-bottom: var(--space-1);
+}
+
+.settings-panel h2 {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.settings-panel h3 {
+  padding-left: var(--space-1);
+  margin-top: var(--space-1);
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.settings-panel strong {
+  font-weight: 600;
+}
+
+.settings-line {
+  min-height: 18px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+
+.settings-note {
+  padding-left: var(--space-1);
+  margin-top: calc(-1 * var(--space-1));
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-form > .caption {
+  padding-left: var(--space-1);
+}
+
+.settings-box {
+  flex-shrink: 0;
+  margin: 0;
+  background: var(--wash-soft);
+  border-radius: var(--radius-md);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px var(--space-2) 6px 14px;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--wash);
+}
+
+.settings-row :is(dt, label) {
+  color: var(--ink-muted);
+}
+
+.settings-row dd {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0;
+  padding-right: 6px;
+}
+
+.settings-row .field {
+  width: min(12rem, 55%);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  font: var(--type-label);
+  background: var(--wash);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.settings-role {
+  text-transform: capitalize;
+}
+
+.settings-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-card {
+  gap: var(--space-3);
+  min-height: 58px;
+  padding: 10px 13px;
+}
+
+.settings-card strong {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-card .settings-what {
+  gap: 0;
+}
+
+.settings-face {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  font: var(--type-h3);
+  background: var(--wash);
+  border-radius: 50%;
+}
+
+.settings-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.logo-claude {
+  fill: var(--claude);
+}
+
+.logo-codex {
+  fill: var(--ink);
+}
+
+.shortcuts .settings-row {
+  min-height: 34px;
+  padding-block: var(--space-1);
+}
+
+.shortcuts dd {
+  padding-right: 0;
+}
+
+.shortcuts kbd {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  font: var(--type-label);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+@media (max-width: 47.99rem) {
+  .settings-tabs {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    padding-top: var(--space-4);
+  }
+
+  .settings-list {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .settings-row .field {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings {
+    animation: rise 0.22s var(--ease-out) both;
+  }
+}

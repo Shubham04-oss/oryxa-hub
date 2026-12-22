@@ -1,4 +1,4 @@
-// Shared pieces, built once. Every page uses these; their look lives in tokens.css, and Base UI gives
+// Shared pieces, built once. Every page uses these; their look lives in styles/ui.css, and Base UI gives
 // the harder controls their keyboard and screen-reader behaviour.
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";

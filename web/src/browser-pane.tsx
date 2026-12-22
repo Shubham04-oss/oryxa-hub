@@ -59,7 +59,7 @@ export function AgentBrowser(props: {
   const app = useContext(AppElement);
   const { id, url } = props.at;
   const [open, setOpen] = useState(
-    // With the navigation open there is room for all three only on a wide window (tokens.css).
+    // With the navigation open there is room for all three only on a wide window (styles/frame.css).
     () => !narrow(app?.dataset.side === "open" ? "61.99rem" : undefined),
   );
   const [attempt, setAttempt] = useState(0);

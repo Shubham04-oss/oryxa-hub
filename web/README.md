@@ -78,14 +78,14 @@ conversations (before telling the hub), so the next person on the same browser s
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, tabs, switches): keyboard, focus and screen
-  readers. It ships no styles, so every look stays in `src/tokens.css`. The owner's choice, 22 Dec;
+  readers. It ships no styles, so every look stays in `src/styles/`. The owner's choice, 22 Dec;
   no second component library beside it.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
 
 ## Where to restyle
 
-`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
+`src/styles/` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
 in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
 then the rules that use them. Motion runs only when the person has not
 asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
@@ -105,7 +105,7 @@ The pictures in `public/` are the design's own, copied byte for byte from the ar
 ## Inside the Mac app
 
 The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides its title bar.
-`src/main.tsx` then marks `<html class="mac-app">`, and `tokens.css` leaves 78px at the header's left
+`src/main.tsx` then marks `<html class="mac-app">`, and `src/styles/frame.css` leaves 78px at the header's left
 for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
 Sign up, which have no header, get a thin strip along the top to drag by.
 

@@ -1,0 +1,188 @@
+/* Pages */
+.page {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--space-8);
+  width: 100%;
+  max-width: calc(var(--column) + 2 * var(--space-8));
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-8) var(--space-12);
+}
+
+.page.wide {
+  max-width: 1080px;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.section .section {
+  margin-top: var(--space-3);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.deck-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.deck-nav .caption {
+  margin-right: var(--space-1);
+}
+
+/* Today's waiting items as a stack: one card in front, the rest edged behind it. */
+.deck {
+  position: relative;
+}
+
+.deck > .approval {
+  position: relative;
+  z-index: 1;
+}
+
+.deck:not([data-more="0"]) {
+  padding-bottom: 10px;
+}
+
+.deck:not([data-more="0"])::after,
+.deck[data-more="2"]::before {
+  content: "";
+  position: absolute;
+  height: 40px;
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-lg);
+}
+
+.deck:not([data-more="0"])::after {
+  right: 8px;
+  bottom: 5px;
+  left: 8px;
+}
+
+.deck[data-more="2"]::before {
+  right: 16px;
+  bottom: 0;
+  left: 16px;
+  background: var(--surface-100);
+}
+
+/* Inbox: the list beside the open item. */
+.split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-6);
+}
+
+.split-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.split-detail {
+  position: sticky;
+  top: var(--space-4);
+}
+
+.list-heading {
+  margin: 0 0 6px;
+  padding: 0 10px;
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.split-list .empty {
+  padding: 0 10px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+button.list-row {
+  cursor: pointer;
+}
+
+button.list-row:hover {
+  background: var(--wash);
+}
+
+.list-row[aria-pressed="true"] {
+  background: var(--surface-300);
+}
+
+.list-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font: var(--type-label);
+}
+
+.list-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.list-row-top .caption {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 47.99rem) {
+  .page {
+    padding: var(--space-6) var(--space-4) var(--space-12);
+  }
+}
+
+@media (max-width: 60rem) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split-detail {
+    position: static;
+  }
+}
