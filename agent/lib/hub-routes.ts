@@ -9,6 +9,7 @@ import {
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body } from "#lib/auth-routes.ts";
+import { BrowserUnavailable, type Control, handOver, liveView } from "#lib/browser.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 
@@ -67,6 +68,13 @@ const EVE_ID = /^[\w-]{1,128}$/;
 const LISTED = 100;
 const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
+
+const browserNotFound = () =>
+  refuse(404, "browser_not_found", "That browser has closed, or is not yours.");
+/** A hub without a browser has none to show. */
+const noBrowser = (error: unknown): undefined => {
+  if (!(error instanceof BrowserUnavailable)) throw error;
+};
 
 // ponytail: no laptop can be paired until the second build adds devices, so only cloud is offered.
 const laptopPaired = false;
@@ -274,6 +282,15 @@ function sessionIn(input: Record<string, unknown>): string {
     throw refuse(400, "invalid_conversation", "That is not an eve session.");
   }
   return session;
+}
+
+/** Who gets the browser's page: the person, or their agent. */
+function controlIn(input: Record<string, unknown>): Control {
+  const { control } = input;
+  if (!strictKeys(input, ["control"]) || (control !== "agent" && control !== "person")) {
+    throw refuse(400, "invalid_control", "The page goes to the person or to the agent.");
+  }
+  return control;
 }
 
 /** A pg error from the unique index that keeps one live agent per name, per person. */
@@ -528,6 +545,36 @@ export function hubHandlers(settings: WorkosSettings | null) {
             session,
             type: "conversation.changed",
             data: { conversation: id, fields: ["session_id"] },
+          }),
+        );
+      }
+      return answer(200, { ok: true });
+    }),
+
+    /** The live picture of the person's own browser, and who has the page (agent/lib/browser.ts). */
+    browser: route(async (_request, person, { params }) => {
+      const view = await liveView(person, params.id ?? "").catch(noBrowser);
+      if (!view) throw browserNotFound();
+      return answer(200, view);
+    }),
+
+    /** Take over and Give back: AWS holds who has the page, so nothing is written here. */
+    handBrowser: route(async (request, person, { params, waitUntil }) => {
+      const to = controlIn(await body(request));
+      const id = params.id ?? "";
+      const changed = await handOver(person, id, to).catch(noBrowser);
+      if (changed === undefined) throw browserNotFound();
+      const time = now();
+      if (changed) {
+        waitUntil(
+          publish({
+            id: eventId("browser.handed", person.personId, id, time),
+            version: 1,
+            time,
+            org: person.orgId,
+            person: person.personId,
+            type: "browser.handed",
+            data: { to },
           }),
         );
       }

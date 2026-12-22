@@ -321,7 +321,8 @@ textarea {
 .button:disabled,
 .icon-button:disabled,
 .send:disabled,
-.link-button:disabled {
+.link-button:disabled,
+.button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -939,6 +940,130 @@ dialog.confirm[open] {
   margin-left: 6px;
 }
 
+/* The agent's browser, beside the page (web/src/browser-pane.tsx). The chat keeps its room. */
+.app:has(> .browser) {
+  grid-template-columns: var(--side-width) minmax(22rem, 1fr) minmax(0, 500px);
+}
+
+.app[data-side="closed"]:has(> .browser) {
+  grid-template-columns: 0 minmax(22rem, 1fr) minmax(0, 500px);
+}
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  grid-column: 3;
+  grid-row: 2;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  margin: 0 6px 6px 0;
+}
+
+.browser-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-left: var(--space-2);
+  font: var(--type-label);
+}
+
+.browser-head .icon-button {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+}
+
+.browser-site {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.browser-path {
+  min-width: 0;
+  color: var(--ink-faint);
+}
+
+.browser-page {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  overflow: hidden;
+  min-height: 0;
+  background: var(--surface-100);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--surface-300);
+}
+
+/* Live, it is the picture's shape, so no band is left under the page. */
+.browser-page[data-control] {
+  flex: 0 1 auto;
+  aspect-ratio: 800 / 1080;
+}
+
+.browser-page[data-control="person"] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.browser-page > :is(.empty, .notice) {
+  max-width: 18rem;
+  text-align: center;
+}
+
+.browser-picture {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+.browser-picture > div {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  translate: -50% 0;
+  transform-origin: top center;
+}
+
+.browser-foot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding-left: var(--space-2);
+}
+
+.browser-now {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font: 500 12.5px / 16px var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.browser-now::before {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: var(--ink-faint);
+  border-radius: 50%;
+}
+
+.browser-now[data-now="using"]::before {
+  background: var(--ink);
+}
+
+.browser-now:is([data-now="mine"], [data-now="asking"])::before {
+  background: var(--gold);
+}
+
 .banner {
   display: flex;
   flex-shrink: 0;
@@ -1361,6 +1486,18 @@ dialog.settings[open] {
   white-space: nowrap;
 }
 
+/* Short of room, the earlier parts give way: the last says how it stands. */
+.tool-row-text > span:not(.tool-row-dot) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.tool-row-text > span:last-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
 .tool-row-dot {
   color: var(--ink-faint);
 }
@@ -1780,15 +1917,42 @@ dialog.settings[open] {
   -webkit-app-region: drag;
 }
 
+/* No room for three: with the navigation open, the browser takes the page's place until hidden. */
+@media (min-width: 48rem) and (max-width: 61.99rem) {
+  .app[data-side="open"]:has(> .browser) {
+    grid-template-columns: var(--side-width) minmax(0, 1fr);
+  }
+
+  .app[data-side="open"] > .browser {
+    grid-column: 2;
+  }
+
+  .app[data-side="open"]:has(> .browser) .app-main {
+    display: none;
+  }
+}
+
 /* Narrow screens: the sidebar sits over the page, behind the navigation button. */
 @media (max-width: 47.99rem) {
   .app,
-  .app[data-side="closed"] {
+  .app[data-side="closed"],
+  .app:has(> .browser),
+  .app[data-side="closed"]:has(> .browser) {
     grid-template-columns: 0 minmax(0, 1fr);
+  }
+
+  /* No room beside the page: the browser takes its place until it is hidden. */
+  .browser {
+    grid-column: 2;
+    margin-left: 6px;
   }
 
   .app-main {
     margin-left: 6px;
+  }
+
+  .app:has(> .browser) .app-main {
+    display: none;
   }
 
   .app-side {
@@ -1874,7 +2038,8 @@ dialog.settings[open] {
     animation: orbit 18s linear infinite reverse;
   }
 
-  .agent-state[data-state="working"]::before {
+  .agent-state[data-state="working"]::before,
+  .browser-now[data-now="using"]::before {
     animation: pulse 1.6s ease-in-out infinite;
   }
 

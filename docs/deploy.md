@@ -17,7 +17,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
-| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
+| Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai) and run AWS's own browser (AgentCore Browser, `aws.browser.v1`, paid by use), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
 
 The routes the tunnel lets in, and nothing else:
@@ -138,7 +138,8 @@ gh api repos/Shubham04-oss/oryxa-hub/actions/oidc/customization/sub --jq .sub_cl
 
 ## 3. Build the web app
 
-tofu uploads `web/dist`, so build it first, from the repository root:
+tofu uploads `web/dist` (with Amazon's player for the agent's browser, in `dcvjs/`), so build it
+first, from the repository root:
 
 ```sh
 (cd ../../.. && pnpm install --frozen-lockfile && pnpm --filter @oryxa-hub/web build)
@@ -204,6 +205,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
+| `HUB_BROWSER_REGION` | `region`, through the task definition. Unset, as under `eve dev`, the browser says it is not set up |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
 The `events` task reads only `EVENTS_DATABASE_URL`, from secret `oryxa-hub-dev/events/database-url`.

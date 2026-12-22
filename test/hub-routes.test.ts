@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, test } from "node:test";
+import { after, before, beforeEach, describe, mock, test } from "node:test";
+import { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
@@ -35,6 +36,8 @@ type Answer = {
   profile?: { name: string; timeZone: string; workStart: string; workEnd: string };
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
+  url?: string;
+  control?: string;
 };
 type Conversation = { id: string; title: string; lastActive: string };
 
@@ -55,6 +58,8 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "GET conversations/:id": "conversation",
     "PUT conversations/:id": "touchConversation",
     "PATCH conversations/:id": "recordSession",
+    "GET browser/:id": "browser",
+    "PUT browser/:id": "handBrowser",
   };
   const name = routes[`${method} ${id === undefined ? first : `${first}/:id`}`];
   assert.ok(name, `${method} ${path}`);
@@ -701,6 +706,79 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     await superuser(`update person set removed_at = now() where id = '${ada.person}'`);
     assert.deepEqual(await answers(ada.cookie), ["403 person_removed"]);
     assert.deepEqual(published(), []);
+  });
+
+  test("a browser's live picture and its handover are for the person whose browser it is", async (t) => {
+    const ada = await newPerson();
+    const grace = await newPerson();
+    process.env.HUB_BROWSER_REGION = "ap-south-1";
+    process.env.AWS_ACCESS_KEY_ID = "AKIDEXAMPLE";
+    process.env.AWS_SECRET_ACCESS_KEY = "secret";
+    t.after(() => {
+      mock.restoreAll();
+      delete process.env.HUB_BROWSER_REGION;
+    });
+    let stream = "ENABLED";
+    mock.method(
+      BedrockAgentCoreClient.prototype,
+      "send",
+      async (command: {
+        input: { streamUpdate?: { automationStreamUpdate: { streamStatus: string } } };
+      }) => {
+        stream = command.input.streamUpdate?.automationStreamUpdate.streamStatus ?? stream;
+        return {
+          name: `p${ada.person.replaceAll("-", "")}`,
+          status: "READY",
+          streams: {
+            automationStream: { streamEndpoint: "wss://aws.test/a", streamStatus: stream },
+            liveViewStream: { streamEndpoint: "https://aws.test/live-view" },
+          },
+        };
+      },
+    );
+    published();
+    const seen = await ada.call("GET", "browser/01BROWSER");
+    assert.equal(seen.status, 200);
+    assert.equal(seen.body.control, "agent");
+    assert.match(seen.body.url ?? "", /^https:\/\/aws\.test\/live-view\?.*X-Amz-Signature=/);
+
+    assert.equal((await ada.call("PUT", "browser/01BROWSER", { control: "person" })).status, 200);
+    assert.equal((await ada.call("GET", "browser/01BROWSER")).body.control, "person");
+    const events = published();
+    assert.deepEqual(
+      events.map(({ type, person, org, data }) => ({ type, person, org, data })),
+      [{ type: "browser.handed", person: ada.person, org: ada.org, data: { to: "person" } }],
+    );
+    // The event names nobody's page: not the site, not the browser.
+    assert.ok(!JSON.stringify(events).includes("01BROWSER"));
+
+    for (const control of ["everyone", "", 1, undefined]) {
+      const refused = await ada.call("PUT", "browser/01BROWSER", { control } as object);
+      assert.equal(refused.status, 400, String(control));
+    }
+    // Someone else sees no such browser, and cannot take it.
+    for (const answer of [
+      await grace.call("GET", "browser/01BROWSER"),
+      await grace.call("PUT", "browser/01BROWSER", { control: "agent" }),
+    ]) {
+      assert.equal(answer.status, 404);
+      assert.equal(answer.body.code, "browser_not_found");
+    }
+    assert.equal((await ada.call("GET", "browser/01BROWSER")).body.control, "person");
+    // A handover from another site is refused.
+    const forged = await ada.call(
+      "PUT",
+      "browser/01BROWSER",
+      { control: "agent" },
+      "https://evil.test",
+    );
+    assert.equal(forged.body.code, "cross_site_request");
+    assert.deepEqual(published(), []);
+  });
+
+  test("a hub without a browser has none to show", async () => {
+    const ada = await newPerson();
+    assert.equal((await ada.call("GET", "browser/01BROWSER")).status, 404);
   });
 });
 

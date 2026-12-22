@@ -1,6 +1,10 @@
 // Shared pieces, built once. Every page uses these; their look lives in tokens.css.
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
+/** The sidebars sit over the page on a narrow screen, so they start closed there. */
+export const narrow = (upTo = "47.99rem") =>
+  typeof window !== "undefined" && window.matchMedia(`(max-width: ${upTo})`).matches;
+
 /** The hub refused this page for this person. Only the data layer throws it. */
 export class NotAvailable extends Error {}
 
@@ -148,6 +152,12 @@ const icons = {
     <>
       <rect x="3" y="4" width="18" height="16" rx="4" />
       <path d="M9.5 4v16" />
+    </>
+  ),
+  pane: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="4" />
+      <path d="M14.5 4v16" />
     </>
   ),
   today: (

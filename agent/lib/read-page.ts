@@ -170,6 +170,9 @@ function checkedLookup(resolve: Resolve, refused: (ip: string) => boolean): Look
   };
 }
 
+/** An address that may be read or opened: http or https, no sign-in in it, and no private IP. */
+export const webAddress = (address: string) => parse(address, refusedAddress);
+
 function parse(address: string, refused: (ip: string) => boolean): URL {
   let url: URL;
   try {

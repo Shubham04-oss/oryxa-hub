@@ -1,5 +1,6 @@
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { browserState, site } from "#lib/browser.ts";
 import { transaction } from "#lib/db.ts";
 
 /** What the person's main agent may do alone (docs/design.md, section 3). */
@@ -28,6 +29,42 @@ export const askFirst: ApprovalPolicy = async ({ session }) => {
     return { type: "denied", reason: "Only a signed-in person's agent can change this." };
   return (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
 };
+
+/** A yes to acting on a site, as remembered: whose it is, and for which site. */
+const yesTo = (auth: Parameters<typeof personOf>[0], address: unknown) => {
+  const person = personOf(auth);
+  const named = typeof address === "string" && site(address);
+  return person && named ? `${person.personId} ${named}` : undefined;
+};
+
+/**
+ * `askFirst` for acting in the browser: a person's yes covers a site for the rest of the
+ * conversation. The tool acts only on the site it names here, so naming an approved one cannot
+ * reach another.
+ */
+export const askOncePerSite: ApprovalPolicy<{ site: string }> = async (ctx) => {
+  const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
+  const yes = yesTo(ctx.session.auth.current, ctx.toolInput?.site);
+  return answer === "user-approval" && yes && browserState.get().yes.includes(yes)
+    ? "approved"
+    : answer;
+};
+
+/**
+ * Remembers a yes for `askOncePerSite`, where the answer lands (agent/hooks/browser-sites.ts), so a
+ * call that ran without asking never counts as one.
+ */
+export function rememberYes(
+  auth: Parameters<typeof personOf>[0],
+  call: { readonly name: string; readonly input?: unknown } | undefined,
+) {
+  if (call?.name !== "browser_act") return;
+  const yes = yesTo(auth, (call.input as { site?: unknown } | undefined)?.site);
+  if (!yes) return;
+  browserState.update((state) =>
+    state.yes.includes(yes) ? state : { ...state, yes: [...state.yes, yes] },
+  );
+}
 
 /** Only the person whose turn asked can answer, yes or no; nobody can answer for a caller unknown. */
 export const onlyTheRequester: ApprovalResponsePolicy = ({ request, response }) => {
