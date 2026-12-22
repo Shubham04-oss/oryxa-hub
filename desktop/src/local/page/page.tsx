@@ -6,7 +6,7 @@ import { ToolRow } from "../../../../web/src/tool-row.tsx";
 import { ApprovalCard, Empty, Icon, Mascot } from "../../../../web/src/ui.tsx";
 import "../../../../web/src/tokens.css";
 import type { Attached } from "../agent.ts";
-import type { Check } from "../driver.ts";
+import type { App, Check, End } from "../driver.ts";
 import type { Bridge } from "../preload.ts";
 import { type Message, rowOf, sent, shown } from "../thread.ts";
 import { ChoiceCard } from "./choice-card.tsx";
@@ -14,24 +14,40 @@ import "./page.css";
 
 const { localAgent } = window as unknown as { localAgent: Bridge };
 
+const apps: Record<App, { name: string; program: string; get: string }> = {
+  claude: {
+    name: "Claude",
+    program: "Claude Code",
+    get: "https://claude.com/product/claude-code",
+  },
+  codex: { name: "Codex", program: "Codex", get: "https://developers.openai.com/codex/cli" },
+};
+const names = Object.keys(apps) as App[];
+// A used-up plan may be back, or topped up, before it said: only trying tells.
+const canAnswer = (check?: Check) => check?.status === "ready" || check?.status === "limit";
+
 function Local() {
-  const [claude, setClaude] = useState<Check>();
+  const [checks, setChecks] = useState<Partial<Record<App, Check>>>({});
+  const [picked, setPicked] = useState<App>();
   const [thread, setThread] = useState<readonly Message[]>([]);
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   // Which reply was told to stop: ending a command can take a moment.
   const [stopping, setStopping] = useState<number>();
-  const check = () => {
-    setClaude(undefined);
-    void localAgent.check().then(setClaude);
+  const check = (app: App) => {
+    setChecks((was) => ({ ...was, [app]: undefined }));
+    void localAgent.check(app).then((now) => setChecks((was) => ({ ...was, [app]: now })));
   };
-  useEffect(check, []);
+  // Both, so either is ready the moment it is picked.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the window opens
+  useEffect(() => names.forEach(check), []);
   useEffect(() => localAgent.onEvent((event) => setThread((was) => shown(was, event))), []);
 
   const last = thread.at(-1);
   const working = last !== undefined && last.end === undefined;
-  // A used-up plan may be back, or topped up, before it said: only trying tells.
-  const ready = claude?.status === "ready" || claude?.status === "limit";
+  // Until the person picks: the first that can answer, and Claude while neither can.
+  const app = picked ?? names.find((name) => canAnswer(checks[name])) ?? "claude";
+  const ready = canAnswer(checks[app]);
   const tooBig = files.reduce((sum, { size }) => sum + size, 0) > 100_000_000;
 
   async function send() {
@@ -39,7 +55,7 @@ function Local() {
     if ((!text && !files.length) || !ready || tooBig) return;
     setDraft("");
     setFiles([]);
-    const names = files.map(({ name }) => name);
+    const attachedNames = files.map(({ name }) => name);
     const attached = await Promise.all(
       files.map(
         async (file): Promise<Attached> => ({
@@ -48,8 +64,8 @@ function Local() {
         }),
       ),
     );
-    setThread((was) => sent(was, text, names));
-    void localAgent.send(text, attached);
+    setThread((was) => sent(was, app, text, attachedNames));
+    void localAgent.send(app, text, attached);
   }
 
   return (
@@ -84,7 +100,7 @@ function Local() {
             {thread.length === 0 && (
               <div className="chat-empty">
                 <Mascot size={120} className="mascot" />
-                <Empty>Runs on your Claude Code, in ~/Oryxa/Workspace.</Empty>
+                <Empty>Runs on your {apps[app].program}, in ~/Oryxa/Workspace.</Empty>
               </div>
             )}
             {thread.map((message) => (
@@ -93,7 +109,7 @@ function Local() {
           </div>
         </div>
         <div className="chat-foot">
-          <Trouble claude={claude} check={check} />
+          <Trouble key={app} app={app} state={checks[app]} check={() => check(app)} />
           {files.length > 0 && (
             <p className="caption">
               {tooBig
@@ -137,6 +153,18 @@ function Local() {
                 void send();
               }}
             />
+            <select
+              className="button small"
+              aria-label="Who answers"
+              value={app}
+              onChange={(e) => setPicked(e.target.value as App)}
+            >
+              {names.map((name) => (
+                <option key={name} value={name}>
+                  {apps[name].name}
+                </option>
+              ))}
+            </select>
             {working && (
               <button
                 type="button"
@@ -163,15 +191,17 @@ function Local() {
 }
 
 /** Why it can't answer, and the way out. */
-function Trouble({ claude, check }: { claude: Check | undefined; check: () => void }) {
+function Trouble(props: { app: App; state: Check | undefined; check: () => void }) {
+  const { app, state, check } = props;
+  const { program, get } = apps[app];
   const [signingIn, setSigningIn] = useState(false);
-  if (claude === undefined) return <p className="caption">Looking for Claude Code</p>;
-  const { status, until } = claude;
+  if (state === undefined) return <p className="caption">Looking for {program}</p>;
+  const { status, until } = state;
   if (status === "ready") return null;
   if (status === "limit")
     return (
       <p className="notice">
-        {ends.limit} {until && `It comes back ${when(until)}.`}
+        {endOf("limit", app)} {until && `It comes back ${when(until)}.`}
       </p>
     );
   const again = (
@@ -182,14 +212,14 @@ function Trouble({ claude, check }: { claude: Check | undefined; check: () => vo
   if (status === "signed_out")
     return (
       <p className="notice" role="alert">
-        Claude Code is signed out.{" "}
+        {program} is signed out.{" "}
         <button
           type="button"
           className="button small"
           disabled={signingIn}
           onClick={() => {
             setSigningIn(true);
-            void localAgent.signIn().then(() => {
+            void localAgent.signIn(app).then(() => {
               setSigningIn(false);
               check();
             });
@@ -202,16 +232,11 @@ function Trouble({ claude, check }: { claude: Check | undefined; check: () => vo
   return (
     <p className="notice" role="alert">
       {status === "too_old"
-        ? "Claude Code is too old. Update it, then check again. "
-        : "This needs Claude Code, which isn't on this Mac. "}
+        ? `${program} is too old. Update it, then check again. `
+        : `This needs ${program}, which isn't on this Mac. `}
       {status === "not_installed" && (
-        <a
-          className="button small"
-          href="https://claude.com/product/claude-code"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Install Claude Code
+        <a className="button small" href={get} target="_blank" rel="noreferrer">
+          Install {program}
         </a>
       )}{" "}
       {again}
@@ -222,19 +247,21 @@ function Trouble({ claude, check }: { claude: Check | undefined; check: () => vo
 const when = (time: string) =>
   new Date(time).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
-const ends = {
-  done: undefined,
-  // The tool row says it, when there is one.
-  stopped: "Stopped.",
-  limit: "Your Claude plan is used up for now.",
-  signed_out: "Claude Code is signed out. Sign in, then try again.",
-  failed: "That did not work. Try again.",
-};
+const endOf = (end: End, app: App): string | undefined =>
+  ({
+    done: undefined,
+    // The tool row says it, when there is one.
+    stopped: "Stopped.",
+    limit: `Your ${apps[app].name} plan is used up for now.`,
+    signed_out: `${apps[app].program} is signed out. Sign in, then try again.`,
+    failed: "That did not work. Try again.",
+  })[end];
 
 function Line({ message }: { message: Message }) {
   const mine = message.from === "person";
   const row = rowOf(message);
-  const end = message.end && (message.end === "stopped" && row ? undefined : ends[message.end]);
+  const end = message.end === "stopped" && row ? undefined : message.end;
+  const said = end && endOf(end, message.by);
   return (
     <article className="message" data-role={mine ? "user" : "agent"}>
       <header className="message-head">
@@ -243,7 +270,7 @@ function Line({ message }: { message: Message }) {
         ) : (
           <>
             <Mascot size={22} />
-            <span className="message-who">Your agent</span>
+            <span className="message-who">Your agent, on {apps[message.by].name}</span>
           </>
         )}
       </header>
@@ -295,9 +322,9 @@ function Line({ message }: { message: Message }) {
             Working
           </p>
         )}
-        {end && (
+        {said && (
           <p className="caption" role="status">
-            {end}
+            {said}
             {message.end === "limit" && message.until && ` It comes back ${when(message.until)}.`}
           </p>
         )}

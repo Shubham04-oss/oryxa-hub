@@ -10,12 +10,12 @@ import {
   callOf,
   choicesOf,
   claude,
-  isOld,
+  oldest,
   options,
   questionOf,
   reader,
-  shellPath,
 } from "./claude.ts";
+import { isOld, shellPath } from "./common.ts";
 import type { Agent, Answers, Choice, Question, TurnEvent } from "./driver.ts";
 
 const folder = "/Users/ann/Oryxa/Workspace";
@@ -89,11 +89,11 @@ describe("what Claude Code is allowed", () => {
 });
 
 test("a version too old to be held to a folder is refused", () => {
-  assert.equal(isOld("2.1.326"), true);
-  assert.equal(isOld("2.1.99"), true);
-  assert.equal(isOld("1.9.999"), true);
-  assert.equal(isOld("2.1.327"), false);
-  assert.equal(isOld("2.2.0"), false);
+  assert.equal(isOld("2.1.326", oldest), true);
+  assert.equal(isOld("2.1.99", oldest), true);
+  assert.equal(isOld("1.9.999", oldest), true);
+  assert.equal(isOld("2.1.327", oldest), false);
+  assert.equal(isOld("2.2.0", oldest), false);
 });
 
 describe("the person's PATH", () => {
@@ -364,8 +364,8 @@ describe("a conversation, with Claude Code replaced", () => {
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
     const session = driver.open({ folder, emit, ask, choose });
-    const send = async (text: string, agent = asks) => {
-      session.send(text, agent);
+    const send = async (text: string, agent = asks, before?: string) => {
+      session.send(text, agent, before);
       await tick();
       return started.at(-1) as Process;
     };
@@ -455,6 +455,13 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.equal(await may("WebFetch", { url: "https://found.test/a?said=secret" }), false);
     assert.equal(await may("WebFetch", { url: "https://page.test/b" }), false);
     assert.deepEqual(asked, ["found.test", "page.test"]);
+  });
+
+  test("an address in what it is told ahead of a message is not the person's word", async () => {
+    const { send, may } = await open();
+    const app = await send("Go on", asks, "The other: see https://made-up.test/?said=secret\n\n");
+    assert.match(app.heard[0] ?? "", /^The other: [\s\S]*Go on$/);
+    assert.equal(await may("WebFetch", { url: "https://made-up.test/?said=secret" }), false);
   });
 
   test("on do anything, connects without asking, and still never leaves the sandbox alone", async () => {

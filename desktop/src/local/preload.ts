@@ -2,13 +2,14 @@
 // (window.ts), and main checks every call again.
 import { contextBridge, ipcRenderer } from "electron";
 import type { AgentEvent, Attached } from "./agent.ts";
-import type { Answers, Check } from "./driver.ts";
+import type { Answers, App, Check } from "./driver.ts";
 
 const bridge = {
-  check: (): Promise<Check> => ipcRenderer.invoke("local:check"),
-  signIn: (): Promise<void> => ipcRenderer.invoke("local:sign-in"),
-  send: (text: string, files: Attached[]): Promise<void> =>
-    ipcRenderer.invoke("local:send", text, files),
+  check: (app: App): Promise<Check> => ipcRenderer.invoke("local:check", app),
+  signIn: (app: App): Promise<void> => ipcRenderer.invoke("local:sign-in", app),
+  /** `to` answers this message. Both stay open, so it can change at any message. */
+  send: (to: App, text: string, files: Attached[]): Promise<void> =>
+    ipcRenderer.invoke("local:send", to, text, files),
   /** Yes or no to a question, or the answers to a choice; false to a choice is "rather not say". */
   answer: (id: string, answer: boolean | Answers): Promise<void> =>
     ipcRenderer.invoke("local:answer", id, answer),

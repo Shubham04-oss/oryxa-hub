@@ -3,8 +3,9 @@
 import { join } from "node:path";
 import { app, BrowserWindow, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
 import { minSize, route } from "../rules.ts";
-import { claude, openWorkspace, workspace } from "../this-mac.ts";
+import { driverOf, drivers, openWorkspace, workspace } from "../this-mac.ts";
 import { type Attached, type LocalAgent, localAgent } from "./agent.ts";
+import type { App } from "./driver.ts";
 import { agentOnHub, unknown } from "./hub.ts";
 
 let win: BrowserWindow | undefined;
@@ -38,7 +39,7 @@ export function openLocalAgent(fromHub: (route: string) => Promise<unknown>) {
   win = opened;
   const page = opened.webContents;
   const mine = localAgent(
-    claude,
+    drivers,
     workspace,
     () => setUp,
     (event) => {
@@ -85,9 +86,9 @@ export function serveLocalAgent() {
         throw new Error("not the local agent's page");
       return act(agent, ...args);
     });
-  handle("check", () => claude.check());
-  handle("sign-in", () => claude.signIn());
-  handle("send", (a, text, files) => a.send(text as string, files as Attached[]));
+  handle("check", (_, name) => driverOf(name).check());
+  handle("sign-in", (_, name) => driverOf(name).signIn());
+  handle("send", (a, to, text, files) => a.send(to as App, text as string, files as Attached[]));
   handle("answer", (a, id, answer) => a.answer(id as string, answer));
   handle("stop", (a) => a.stop());
   handle("reset", (a) => a.reset());

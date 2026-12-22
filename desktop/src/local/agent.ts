@@ -1,16 +1,30 @@
 // One conversation with a local agent, the questions it waits on, and the files the person gives it.
+// It may move between AI apps: each keeps its own side open, so the person can switch at any message.
 // The window (window.ts) is its only caller.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import type { Agent, Answers, Choice, Driver, Question, Session, TurnEvent } from "./driver.ts";
+import type {
+  Agent,
+  Answers,
+  App,
+  Choice,
+  Driver,
+  Question,
+  Session,
+  TurnEvent,
+} from "./driver.ts";
 
-/** What the page is told: what the agent does, and the questions that open and close meanwhile. */
-export type AgentEvent =
+/**
+ * What the page is told: what the agent does, and the questions that open and close meanwhile. `by`
+ * is the AI app it came from, which may still be finishing after the person switched to another.
+ */
+export type AgentEvent = { by: App } & (
   | TurnEvent
   | { type: "ask"; id: string; question: Question }
   | { type: "choose"; id: string; choices: Choice[] }
-  | { type: "answered"; id: string };
+  | { type: "answered"; id: string }
+);
 
 /** A file the person attached. */
 export type Attached = { name: string; data: Uint8Array };
@@ -42,66 +56,114 @@ export function answersIn(answer: unknown, choices: readonly Choice[]): Answers 
   return whole ? (Object.fromEntries(entries) as Answers) : undefined;
 }
 
+type Said = { who: "person" | App; text: string };
+
+/** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
+const most = 30_000;
+
+/** What was said while an app was away, for it to read ahead of the person's next message. */
+export function missed(said: readonly Said[]): string {
+  if (said.length === 0) return "";
+  const lines = said.map(({ who, text }) => `${who === "person" ? "Them" : "The other"}: ${text}`);
+  const all = lines.join("\n\n");
+  const told = all.length > most ? `…${all.slice(-most)}` : all;
+  return `(Since you last answered, this conversation went on with another assistant, in the same workspace. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
+}
+
 /** `agentNow` is the agent as the person has it set up at this moment. */
 export function localAgent(
-  driver: Driver,
+  drivers: Record<App, Driver>,
   folder: string,
   agentNow: () => Agent,
   show: (event: AgentEvent) => void,
 ) {
-  let session: Session | undefined;
+  /** Each app's side of the conversation, and how much of `said` it has seen. */
+  const sides = new Map<App, { session: Session; seen: number }>();
+  const said: Said[] = [];
   const waiting = new Map<string, (answer: unknown) => void>();
 
   /** Shows a question and waits for its answer, which is the caller's to check. */
-  const wait = (question: (id: string) => AgentEvent) =>
+  const wait = (by: App, question: (id: string) => AgentEvent) =>
     new Promise<unknown>((resolve) => {
       const id = randomUUID();
       waiting.set(id, (answer) => {
         waiting.delete(id);
-        show({ type: "answered", id });
+        show({ by, type: "answered", id });
         resolve(answer);
       });
       show(question(id));
     });
-  const answer = (id: string, said: unknown) => waiting.get(id)?.(said);
+  const answer = (id: string, words: unknown) => waiting.get(id)?.(words);
   const sayNo = () => {
     for (const id of waiting.keys()) answer(id, false);
   };
 
+  const open = (by: App): Session =>
+    drivers[by].open({
+      folder,
+      emit(event) {
+        if (event.type === "text") {
+          const last = said.at(-1);
+          if (last?.who === by) last.text += event.text;
+          else said.push({ who: by, text: event.text });
+        }
+        // A reply that broke off wants no more answers.
+        if (event.type === "end" && event.end !== "done") sayNo();
+        show({ by, ...event });
+      },
+      ask: async (question) =>
+        (await wait(by, (id) => ({ by, type: "ask", id, question }))) === true,
+      async choose(choices) {
+        const answers = answersIn(
+          await wait(by, (id) => ({ by, type: "choose", id, choices })),
+          choices,
+        );
+        // Theirs to know as well, should the person switch.
+        for (const [question, answer] of Object.entries(answers ?? {}))
+          said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
+        return answers;
+      },
+    });
+
   return {
     answer,
 
-    send(text: string, files: readonly Attached[] = []) {
-      let said = text;
+    /** `to` is the app the person picked for this message. */
+    send(to: App, text: string, files: readonly Attached[] = []) {
+      let message = text;
       try {
         mkdirSync(folder, { recursive: true });
         const names = files.map((file) => JSON.stringify(save(folder, file)));
-        if (names.length) said += `\n\nI put these files in your workspace: ${names.join(", ")}`;
+        if (names.length) message += `\n\nI put these files in your workspace: ${names.join(", ")}`;
       } catch {
         // No workspace to work in, or no room in it.
-        return show({ type: "end", end: "failed" });
+        return show({ by: to, type: "end", end: "failed" });
       }
-      session ??= driver.open({
-        folder,
-        emit: show,
-        ask: async (question) => (await wait((id) => ({ type: "ask", id, question }))) === true,
-        choose: async (choices) =>
-          answersIn(await wait((id) => ({ type: "choose", id, choices })), choices),
-      });
-      session.send(said, agentNow());
+      // One answers at a time: two would change the same files.
+      const others = [...sides].filter(([app]) => app !== to);
+      if (others.length) sayNo();
+      for (const [, { session }] of others) session.stop();
+
+      const side = sides.get(to) ?? { session: open(to), seen: 0 };
+      sides.set(to, side);
+      const before = missed(said.slice(side.seen).filter(({ who }) => who !== to));
+      said.push({ who: "person", text: message });
+      side.seen = said.length;
+      side.session.send(message, agentNow(), before);
     },
 
     /** Cuts the reply short; every question it was waiting on is a no. */
     stop() {
       sayNo();
-      session?.stop();
+      for (const { session } of sides.values()) session.stop();
     },
 
     /** Starts a new conversation. What the old one made in the workspace stays. */
     reset() {
       sayNo();
-      session?.close();
-      session = undefined;
+      for (const { session } of sides.values()) session.close();
+      sides.clear();
+      said.length = 0;
     },
   };
 }

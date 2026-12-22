@@ -1,12 +1,14 @@
 // What the page shows, worked out from the agent's events.
 import type { Row } from "../../../web/src/tool-row.tsx";
 import type { AgentEvent } from "./agent.ts";
-import type { Call, Choice, End, Question } from "./driver.ts";
+import type { App, Call, Choice, End, Question } from "./driver.ts";
 
 type Outcome = "running" | "done" | "failed" | "refused";
 export type Message = {
   id: number;
   from: "person" | "agent";
+  /** The AI app that answers, or that the person asked. */
+  by: App;
   text: string;
   calls: (Call & { outcome: Outcome })[];
   asks: ({ id: string; question: Question } | { id: string; choices: Choice[] })[];
@@ -21,12 +23,17 @@ export type Message = {
  * The person's message, and the agent's reply to it, still empty. Written while the agent was
  * answering, it closes that reply: what comes next answers both.
  */
-export function sent(thread: readonly Message[], text: string, files: string[] = []): Message[] {
+export function sent(
+  thread: readonly Message[],
+  by: App,
+  text: string,
+  files: string[] = [],
+): Message[] {
   const id = thread.length;
   return [
     ...thread.map((m) => (m.end ? m : { ...m, end: "done" as const })),
-    { id, from: "person", text, files, calls: [], asks: [], end: "done" },
-    { id: id + 1, from: "agent", text: "", calls: [], asks: [] },
+    { id, from: "person", by, text, files, calls: [], asks: [], end: "done" },
+    { id: id + 1, from: "agent", by, text: "", calls: [], asks: [] },
   ];
 }
 
@@ -35,10 +42,18 @@ export function shown(thread: readonly Message[], event: AgentEvent): Message[] 
   // How a call or a question ended belongs where it began, which may be an earlier reply.
   if (event.type === "called" || event.type === "answered")
     return thread.map((m) => step(m, event));
-  const last = thread.at(-1);
-  if (last?.from === "agent" && !last.end) return [...thread.slice(0, -1), step(last, event)];
+  // By app: one the person switched away from may still be finishing.
+  const open = thread.findLast((m) => m.from === "agent" && !m.end && m.by === event.by);
+  if (open) return thread.map((m) => (m === open ? step(m, event) : m));
   if (event.type === "end") return [...thread];
-  const reply: Message = { id: thread.length, from: "agent", text: "", calls: [], asks: [] };
+  const reply: Message = {
+    id: thread.length,
+    from: "agent",
+    by: event.by,
+    text: "",
+    calls: [],
+    asks: [],
+  };
   return [...thread, step(reply, event)];
 }
 
@@ -60,7 +75,8 @@ function step(reply: Message, event: AgentEvent): Message {
     case "answered":
       return { ...reply, asks: reply.asks.filter((a) => a.id !== event.id) };
     case "end":
-      return { ...reply, asks: [], end: event.end, ...(event.until && { until: event.until }) };
+      // Codex goes on without an answer to its questions, so they may outlive its reply.
+      return { ...reply, end: event.end, ...(event.until && { until: event.until }) };
   }
 }
 

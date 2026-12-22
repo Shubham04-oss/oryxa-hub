@@ -54,7 +54,7 @@ export function ChoiceCard(props: {
                 />
                 <span className="choice-text">
                   <span className="choice-label">{label}</span>
-                  <span className="choice-line">{description}</span>
+                  {description && <span className="choice-line">{description}</span>}
                 </span>
               </label>
             ))}
@@ -62,7 +62,7 @@ export function ChoiceCard(props: {
           <input
             className="field"
             aria-label={`Your own answer to: ${question}`}
-            placeholder="Or say it in your own words"
+            placeholder={options.length ? "Or say it in your own words" : "Your answer"}
             value={own[question] ?? ""}
             onChange={(event) => {
               setOwn({ ...own, [question]: event.target.value });

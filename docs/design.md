@@ -124,7 +124,7 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 
 0. **Spikes:** prove the risky joints (ORY-361 to ORY-366).
 1. **The main agent in Slack, on AWS:** one person in the owner's workspace.
-2. **The local eve:** first an agent on the Mac itself, on the person's own Claude Code (ORY-390); once
+2. **The local eve:** first an agent on the Mac itself, on the person's own Claude Code or Codex (ORY-390, ORY-342); once
    that works well, the laptop worker and failover.
 3. **Agentic tools:** browser, code sandbox, app connections.
 4. **Teams and network:** teammates, agent to agent, more agents.

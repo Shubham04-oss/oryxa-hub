@@ -35,16 +35,18 @@ window's material show through (ORY-382, ORY-384).
 ## The agent on this Mac
 
 Agents → Agent on This Mac (⌘2) opens a conversation with an agent that has a shell and files here
-(ORY-390). It runs on the person's own installed, signed-in Claude Code, through Anthropic's Claude
-Agent SDK, and works in `~/Oryxa/Workspace`. It is the person's own main agent: its name, job and
+(ORY-390, ORY-342). It runs on the person's own installed, signed-in Claude Code (through Anthropic's
+Claude Agent SDK) or Codex (through its app server), picked in the message box for each message, and
+works in `~/Oryxa/Workspace`. It is the person's own main agent: its name, job and
 instructions, and their profile, are read from the hub. Nothing said or made here goes back there.
 One chat that runs here in the Mac app and in the cloud elsewhere comes later.
 
 | File in `src/local/` | What it is |
 | --- | --- |
 | `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
-| `claude.ts` | The Claude driver. Codex would be the next file beside it |
-| `agent.ts` | The current conversation, and the questions it waits on |
+| `claude.ts`, `codex.ts` | The two drivers |
+| `common.ts` | What both need: finding the app, and what the agent is told |
+| `agent.ts` | The current conversation, moving between the two, and the questions it waits on |
 | `hub.ts` | The agent as its person set it up on the hub |
 | `window.ts`, `preload.ts` | The window, and its page's only door to main |
 | `thread.ts`, `page/` | What the page shows, with the web app's own components and styles |
@@ -82,7 +84,32 @@ message that starts with "/" is just words: Claude Code's own commands are off.
 
 Known limits: a closed conversation can't be reopened (Claude Code keeps its own copy, and the
 workspace stays); the process stays in memory while the conversation is open.
-The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code does not.
+The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code and Codex do
+not.
+
+### Claude or Codex
+
+Both are checked as the window opens, and each keeps its own side of the conversation, so switching
+costs nothing. One answers at a time: sending to the other stops the first and says no to what it was
+asking. The one switched to is told, ahead of the message, what was said while it was away.
+
+What is said above holds for Codex too, with these differences:
+
+- **Codex's folder is ours** (`codex/` in the app's data), so nothing of the person's own setup loads.
+  It holds the settings `codex.ts` writes, Codex's own records, and links to the person's
+  `~/.codex/auth.json` and its lock. We never read the login, and either Codex renews it for both.
+- **Its limits are a permission profile,** which OpenAI calls beta. Its usual workspace mode reads the
+  whole disk, so it isn't used. Programs on the person's PATH can be read and run, never the home
+  folder itself. It must be 0.170.0 or newer, the oldest these limits were tried on.
+- **No site can be allowed.** Codex blocks the network without asking. A command that needs it asks to
+  leave the sandbox, and searches use OpenAI's index rather than live pages.
+- **Its card says "It can reach your whole Mac"** for every command it asks about. It also asks about a
+  few the sandbox would hold, such as `rm -rf`, and doesn't say which are which.
+- **Its questions don't hold it up.** It goes on, and the answers reach it as the next message.
+- **It doesn't speak up** when something it left running finishes.
+
+Known limits: a Codex login kept in the Mac's keychain, or a Codex folder moved with `CODEX_HOME`,
+looks signed out. Signing in here then keeps a login in `~/.codex`.
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
@@ -99,8 +126,8 @@ The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Cla
   `web/src/router.tsx`.
 - **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the
   Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
-  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude (never whose it
-  is), its sign-in, the workspace folder, and opening at login. It is a page from the network, so that
+  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
+  (never whose they are), their sign-ins, the workspace folder, and opening at login. It is a page from the network, so that
   bridge never carries a command, a file or a message to the agent, and `src/this-mac.ts` answers only
   the web app's own top page. Main sends the page three fixed scripts: the menu's page items, Toggle
   Sidebar, and a request to renew its sign-in, so the app can read the agent's settings as the person.

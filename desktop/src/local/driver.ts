@@ -1,5 +1,8 @@
 // What the Mac app needs from an AI app installed on this Mac. One driver per AI app: the window
-// and the conversation know only this, so the next app (Codex) is one more file beside claude.ts.
+// and the conversation know only this: claude.ts, codex.ts.
+
+/** The AI apps the agent can run on. The person picks one for each message. */
+export type App = "claude" | "codex";
 
 /** Whether the AI app can answer, found out without sending it a prompt. */
 export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "limit";
@@ -60,8 +63,11 @@ export type Opening = {
  * it left running finishes, say.
  */
 export type Session = {
-  /** May come while a reply is still being written: the agent reads it and carries on from there. */
-  send: (text: string, agent: Agent) => void;
+  /**
+   * May come while a reply is still being written: the agent reads it and carries on from there.
+   * `before` goes ahead of the text and is not the person's own words.
+   */
+  send: (text: string, agent: Agent, before?: string) => void;
   /** Cuts the reply short. What it left running on purpose, such as a server, goes on. */
   stop: () => void;
   /** Ends the conversation and everything it left running. Nothing is emitted after. */

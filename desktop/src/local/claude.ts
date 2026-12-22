@@ -1,13 +1,9 @@
 // Claude, through Anthropic's Agent SDK and the person's own installed, signed-in Claude Code.
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
-import { execFile } from "node:child_process";
-import { constants } from "node:fs";
-import { access } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, relative } from "node:path";
 import { PassThrough } from "node:stream";
-import { promisify } from "node:util";
 import { type Options, type Query, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
 import type {
   Agent,
   Call,
@@ -20,41 +16,8 @@ import type {
   TurnEvent,
 } from "./driver.ts";
 
-const run = promisify(execFile);
-
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
-
-export const isOld = (version: string) =>
-  version.localeCompare(oldest, undefined, { numeric: true }) < 0;
-
-/**
- * The person's own PATH. An app opened from Finder gets only the system's folders, where neither
- * Claude Code nor their tools are, so this asks their login shell.
- */
-export async function shellPath(env: NodeJS.ProcessEnv, home: string): Promise<string> {
-  // Marked, since a login shell may print a greeting first.
-  const { stdout } = await run(env.SHELL || "/bin/zsh", ["-ilc", 'echo "ORYXA_PATH=$PATH"'], {
-    env,
-    timeout: 5_000,
-  }).catch(() => ({ stdout: "" }));
-  const own = /^ORYXA_PATH=(.*)$/m.exec(stdout)?.[1] ?? "";
-  const usual = [join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
-  const all = [...own.split(delimiter), ...(env.PATH ?? "").split(delimiter), ...usual];
-  // A relative entry would find programs in whatever folder the agent is in.
-  return [...new Set(all.filter(isAbsolute))].join(delimiter);
-}
-
-async function find(path: string): Promise<string | undefined> {
-  for (const folder of path.split(delimiter)) {
-    const claude = join(folder, "claude");
-    const runs = await access(claude, constants.X_OK).then(
-      () => true,
-      () => false,
-    );
-    if (runs) return claude;
-  }
-}
 
 /** What Claude Code is allowed. The workspace is open to it; everything else needs a yes. */
 export function options(claude: string, path: string, folder: string, about: string): Options {
@@ -91,8 +54,7 @@ export function options(claude: string, path: string, folder: string, about: str
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      append:
-        `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there. You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when a command needs more than the sandbox gives.\n\n${about}`.trim(),
+      append: instructions(folder, about),
     },
     // "/compact" or "/clear" in a message is the person's words, not a command to Claude Code.
     extraArgs: { "disable-slash-commands": null },
@@ -102,12 +64,6 @@ export function options(claude: string, path: string, folder: string, about: str
 
 const field = (input: Record<string, unknown>, key: string) =>
   typeof input[key] === "string" ? input[key] : "";
-
-/** A path as the person thinks of it: from the workspace, or whole when it is outside. */
-const place = (path: string, folder: string) => {
-  const inside = relative(folder, path);
-  return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside : path;
-};
 
 export function callOf(
   id: string,
@@ -243,10 +199,6 @@ export function reader(folder: string, refused: ReadonlySet<string>, given = new
   };
 }
 
-/** A message that comes with a change the person made to their agent since the last one. */
-const changedTo = (about: string, text: string) =>
-  `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;
-
 /** How long Claude Code gets to stop by itself before its process is ended. */
 const patience = 5_000;
 
@@ -260,14 +212,14 @@ export function claude(sdk: typeof query = query): Driver {
   async function check(): Promise<Check> {
     found = undefined;
     const path = await shellPath(process.env, homedir());
-    const app = await find(path);
+    const app = await find("claude", path);
     if (!app) return { status: "not_installed" };
     const env = { ...process.env, PATH: path };
     const { stdout } = await run(app, ["--version"], { env, timeout: 10_000 }).catch(() => ({
       stdout: "",
     }));
     const version = /\d+\.\d+\.\d+/.exec(stdout)?.[0];
-    if (!version || isOld(version)) return { status: "too_old" };
+    if (!version || isOld(version, oldest)) return { status: "too_old" };
     found = { claude: app, path };
     // Signed out, it exits with an error and still prints its answer.
     const auth = await run(app, ["auth", "status", "--json"], { env, timeout: 15_000 }).catch(
@@ -393,7 +345,7 @@ export function claude(sdk: typeof query = query): Driver {
       }
 
       return {
-        send(text, now) {
+        send(text, now, before = "") {
           // Claude Code keeps the instructions a conversation began with, so new ones come with the
           // next message.
           const changed = (live || conversation) && now.about !== agent.about;
@@ -402,9 +354,10 @@ export function claude(sdk: typeof query = query): Driver {
           busy = true;
           if (!live && !found) return tell({ type: "end", end: "failed" });
           live ??= start(found as { claude: string; path: string });
+          const said = before + text;
           live.inbox.write({
             type: "user",
-            message: { role: "user", content: changed ? changedTo(now.about, text) : text },
+            message: { role: "user", content: changed ? changedTo(now.about, said) : said },
             parent_tool_use_id: null,
           });
         },

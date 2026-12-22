@@ -1,0 +1,54 @@
+// What every driver needs: finding the person's own AI app, and what the agent is told.
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
+import { delimiter, isAbsolute, join, relative } from "node:path";
+import { promisify } from "node:util";
+
+export const run = promisify(execFile);
+
+export const isOld = (version: string, oldest: string) =>
+  version.localeCompare(oldest, undefined, { numeric: true }) < 0;
+
+/**
+ * The person's own PATH. An app opened from Finder gets only the system's folders, where neither
+ * their AI apps nor their tools are, so this asks their login shell.
+ */
+export async function shellPath(env: NodeJS.ProcessEnv, home: string): Promise<string> {
+  // Marked, since a login shell may print a greeting first.
+  const { stdout } = await run(env.SHELL || "/bin/zsh", ["-ilc", 'echo "ORYXA_PATH=$PATH"'], {
+    env,
+    timeout: 5_000,
+  }).catch(() => ({ stdout: "" }));
+  const own = /^ORYXA_PATH=(.*)$/m.exec(stdout)?.[1] ?? "";
+  const usual = [join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+  const all = [...own.split(delimiter), ...(env.PATH ?? "").split(delimiter), ...usual];
+  // A relative entry would find programs in whatever folder the agent is in.
+  return [...new Set(all.filter(isAbsolute))].join(delimiter);
+}
+
+/** Where on the PATH a program is. */
+export async function find(program: string, path: string): Promise<string | undefined> {
+  for (const folder of path.split(delimiter)) {
+    const at = join(folder, program);
+    const runs = await access(at, constants.X_OK).then(
+      () => true,
+      () => false,
+    );
+    if (runs) return at;
+  }
+}
+
+/** A path as the person thinks of it: from the workspace, or whole when it is outside. */
+export const place = (path: string, folder: string) => {
+  const inside = relative(folder, path);
+  return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside : path;
+};
+
+/** What the agent is told on top of its app's own instructions. */
+export const instructions = (folder: string, about: string) =>
+  `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there. You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when a command needs more than the sandbox gives.\n\n${about}`.trim();
+
+/** A message that comes with a change the person made to their agent since the last one. */
+export const changedTo = (about: string, text: string) =>
+  `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;

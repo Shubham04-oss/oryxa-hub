@@ -3,31 +3,36 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { type AgentEvent, type Attached, localAgent } from "./agent.ts";
-import type { Agent, Driver, Opening } from "./driver.ts";
+import { type AgentEvent, type Attached, localAgent, missed } from "./agent.ts";
+import type { Agent, App, Driver, Opening } from "./driver.ts";
 
-/** An agent whose driver only writes down what it is told. */
+/** An agent whose drivers only write down what they are told. */
 function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Workspace")) {
   const did: string[] = [];
   const opened: Opening[] = [];
-  const driver: Driver = {
+  const heard: string[] = [];
+  const driver = (app: App): Driver => ({
     check: async () => ({ status: "ready" }),
     signIn: async () => undefined,
     open(opening) {
       opened.push(opening);
-      const n = opened.length;
+      const n = app === "claude" ? `${opened.length}` : `codex ${opened.length}`;
       return {
-        send: (text, { about }) => did.push(`${n} send ${text}${about && ` as ${about}`}`),
+        send(text, { about }, before = "") {
+          did.push(`${n} send ${text}${about && ` as ${about}`}`);
+          heard.push(before);
+        },
         stop: () => did.push(`${n} stop`),
         close: () => did.push(`${n} close`),
       };
     },
-  };
+  });
   const events: AgentEvent[] = [];
   const now: Agent = { about: "", permission: "ask" };
   const show = (event: AgentEvent) => events.push(event);
-  const agent = localAgent(driver, folder, () => ({ ...now }), show);
-  return { agent, did, opened, events, folder, now };
+  const drivers = { claude: driver("claude"), codex: driver("codex") };
+  const agent = localAgent(drivers, folder, () => ({ ...now }), show);
+  return { agent, did, heard, opened, events, folder, now };
 }
 const question = { what: "Run this?", detail: "ls", lasts: "once" } as const;
 const choices = [
@@ -43,25 +48,25 @@ const file = (name: string, text = "x"): Attached => ({ name, data: Buffer.from(
 describe("a local agent", () => {
   test("makes the workspace, and keeps one conversation until a new one is asked for", () => {
     const { agent, did, folder } = setUp();
-    agent.send("one");
+    agent.send("claude", "one");
     assert.ok(existsSync(folder));
-    agent.send("two");
+    agent.send("claude", "two");
     agent.reset();
-    agent.send("three");
+    agent.send("claude", "three");
     assert.deepEqual(did, ["1 send one", "1 send two", "1 close", "2 send three"]);
   });
 
   test("is, at each message, the agent its person has set up by then", () => {
     const { agent, did, now } = setUp();
-    agent.send("one");
+    agent.send("claude", "one");
     now.about = "Atlas";
-    agent.send("two");
+    agent.send("claude", "two");
     assert.deepEqual(did, ["1 send one", "1 send two as Atlas"]);
   });
 
   test("waits for the person, and only a plain yes is a yes", async () => {
     const { agent, opened, events } = setUp();
-    agent.send("go");
+    agent.send("claude", "go");
     for (const [said, yes] of [
       [true, true],
       [false, false],
@@ -79,7 +84,7 @@ describe("a local agent", () => {
 
   test("takes a choice only when every question has an answer", async () => {
     const { agent, opened, events } = setUp();
-    agent.send("go");
+    agent.send("claude", "go");
     for (const [said, answers] of [
       [
         { "Which?": "A", "How many?": "Two" },
@@ -102,7 +107,7 @@ describe("a local agent", () => {
   test("stopping, or leaving, is a no to every question waiting", async () => {
     for (const leave of ["stop", "reset"] as const) {
       const { agent, opened } = setUp();
-      agent.send("go");
+      agent.send("claude", "go");
       const answers = [opened[0]?.ask(question), opened[0]?.choose(choices)];
       agent[leave]();
       assert.deepEqual(await Promise.all(answers), [false, undefined]);
@@ -111,15 +116,20 @@ describe("a local agent", () => {
 
   test("puts attached files in the workspace, and tells the agent their names", () => {
     const { agent, did, folder } = setUp();
-    agent.send("Read this", [file("list.csv", "a,b")]);
+    agent.send("claude", "Read this", [file("list.csv", "a,b")]);
     assert.equal(readFileSync(join(folder, "list.csv"), "utf8"), "a,b");
     assert.deepEqual(did, ['1 send Read this\n\nI put these files in your workspace: "list.csv"']);
   });
 
   test("never writes over a file, outside the workspace, or a hidden one", () => {
     const { agent, folder } = setUp();
-    agent.send("one", [file("list.csv", "first")]);
-    agent.send("two", [file("list.csv"), file("list.csv"), file("../../../.zshrc"), file("..")]);
+    agent.send("claude", "one", [file("list.csv", "first")]);
+    agent.send("claude", "two", [
+      file("list.csv"),
+      file("list.csv"),
+      file("../../../.zshrc"),
+      file(".."),
+    ]);
     assert.deepEqual(readdirSync(folder).sort(), [
       "file",
       "list 2.csv",
@@ -134,8 +144,99 @@ describe("a local agent", () => {
     const inTheWay = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa");
     writeFileSync(inTheWay, "");
     const { agent, did, events } = setUp(join(inTheWay, "Workspace"));
-    agent.send("go");
-    assert.deepEqual(events, [{ type: "end", end: "failed" }]);
+    agent.send("claude", "go");
+    assert.deepEqual(events, [{ by: "claude", type: "end", end: "failed" }]);
     assert.deepEqual(did, []);
   });
+});
+
+describe("switching between the person's AI apps", () => {
+  test("each keeps its own side open, and one answers at a time", () => {
+    const { agent, did } = setUp();
+    agent.send("claude", "one");
+    agent.send("codex", "two");
+    agent.send("claude", "three");
+    agent.reset();
+    assert.deepEqual(did, [
+      "1 send one",
+      "1 stop",
+      "codex 2 send two",
+      "codex 2 stop",
+      "1 send three",
+      "1 close",
+      "codex 2 close",
+    ]);
+  });
+
+  test("the one switched to is told what it missed, once, and never its own words", () => {
+    const { agent, heard, opened } = setUp();
+    agent.send("claude", "My shop is Asha's.");
+    opened[0]?.emit({ type: "text", text: "Nice " });
+    opened[0]?.emit({ type: "text", text: "name." });
+    agent.send("codex", "Make a poster.");
+    opened[1]?.emit({ type: "text", text: "Done: poster.txt" });
+    agent.send("codex", "Bigger.");
+    agent.send("claude", "Check it.");
+    assert.equal(heard[0], "");
+    assert.match(heard[1] ?? "", /Them: My shop is Asha's\.\n\nThe other: Nice name\./);
+    assert.equal(heard[2], "");
+    assert.match(heard[3] ?? "", /Them: Make a poster\.\n\nThe other: Done[\s\S]*Them: Bigger\./);
+    assert.doesNotMatch(heard[3] ?? "", /Asha|Nice/);
+  });
+
+  test("the answers given to one are told to the other", async () => {
+    const { agent, heard, opened, events } = setUp();
+    agent.send("claude", "go");
+    const chosen = opened[0]?.choose(choices);
+    agent.answer(idOf(events), { "Which?": "A", "How many?": "Two" });
+    await chosen;
+    agent.send("codex", "now you");
+    assert.match(heard[1] ?? "", /\(Asked: Which\?\) A[\s\S]*\(Asked: How many\?\) Two/);
+  });
+
+  test("a new conversation starts with nothing said", () => {
+    const { agent, heard } = setUp();
+    agent.send("claude", "A secret");
+    agent.reset();
+    agent.send("codex", "Hi");
+    assert.deepEqual(heard, ["", ""]);
+  });
+
+  test("switching is a no to what the other was asking", async () => {
+    const { agent, opened } = setUp();
+    agent.send("claude", "go");
+    const answer = opened[0]?.ask(question);
+    agent.send("codex", "you do it");
+    assert.equal(await answer, false);
+  });
+
+  test("says which app each event is from", () => {
+    const { agent, opened, events } = setUp();
+    agent.send("claude", "one");
+    agent.send("codex", "two");
+    opened[0]?.emit({ type: "end", end: "stopped" });
+    opened[1]?.emit({ type: "end", end: "done" });
+    assert.deepEqual(
+      events.map(({ by }) => by),
+      ["claude", "codex"],
+    );
+  });
+
+  test("a long absence is told from its end", () => {
+    const told = missed([{ who: "person", text: `START${"x".repeat(40_000)}END` }]);
+    assert.ok(told.length < 31_000);
+    assert.ok(told.includes("END") && !told.includes("START"));
+  });
+});
+
+test("a question outlives a finished reply, but not one that broke off", async () => {
+  const { agent, opened, events } = setUp();
+  agent.send("codex", "go");
+  const kept = opened[0]?.choose(choices);
+  opened[0]?.emit({ type: "end", end: "done" });
+  agent.answer(idOf(events), { "Which?": "A", "How many?": "2" });
+  assert.deepEqual(await kept, { "Which?": "A", "How many?": "2" });
+  const dropped = opened[0]?.choose(choices);
+  opened[0]?.emit({ type: "end", end: "failed" });
+  assert.equal(await dropped, undefined);
 });

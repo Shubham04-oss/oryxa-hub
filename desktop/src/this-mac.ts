@@ -1,14 +1,25 @@
 // What the app uses on this Mac, and the answers to the web app's Settings → This Mac
 // (mac-preload.ts). Every answer is safe for a page from the network to ask for: it reads the state
-// of the person's Claude, and opens what they would open themselves.
+// of the person's Claude and Codex, and opens what they would open themselves.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, ipcMain, shell, type WebFrameMain } from "electron";
-import { claude as claudeDriver } from "./local/claude.ts";
+import { claude } from "./local/claude.ts";
+import { codex } from "./local/codex.ts";
+import type { App, Driver } from "./local/driver.ts";
 
-/** The person's Claude. One for the app, so every window knows when its plan is used up. */
-export const claude = claudeDriver();
+/** The person's AI apps. One each for the app, so every window knows when a plan is used up. */
+export const drivers: Record<App, Driver> = {
+  claude: claude(),
+  codex: codex(join(app.getPath("userData"), "codex")),
+};
+
+/** The one a page named, which could be anything. */
+export function driverOf(name: unknown): Driver {
+  if (name !== "claude" && name !== "codex") throw new Error("no such app");
+  return drivers[name];
+}
 
 /** Everything the local agent makes. A folder of the person's own, so it outlives the app. */
 export const workspace = join(homedir(), "Oryxa", "Workspace");
@@ -26,10 +37,11 @@ export function serveThisMac(isWebApp: (frame: WebFrameMain | null) => boolean) 
       return act(...args);
     });
   handle("version", () => app.getVersion());
-  handle("claude", () => claude.check());
-  handle("sign-in", async () => {
-    await claude.signIn();
-    return claude.check();
+  handle("check", (name) => driverOf(name).check());
+  handle("sign-in", async (name) => {
+    const driver = driverOf(name);
+    await driver.signIn();
+    return driver.check();
   });
   handle("open-workspace", openWorkspace);
   handle("opens-at-login", () => app.getLoginItemSettings().openAtLogin);
