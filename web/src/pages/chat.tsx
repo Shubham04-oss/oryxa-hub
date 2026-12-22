@@ -1,22 +1,38 @@
-// Chat with the main agent: the open conversation, the box you type in, your conversations.
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+// Chat with the main agent: a new one starts with the box in the middle, an open one is its messages
+// with the box under them. What waits for the person is a card in the conversation.
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
-import { activeTurn, openInteractions } from "eve/events";
+import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
-import { loadChat, newChatId, type SavedChat, saveChat, touchChat } from "../data/chats.ts";
+import { Choice } from "../choice.tsx";
+import { Composer } from "../composer.tsx";
+import {
+  type FilePart,
+  type Held,
+  heldIn,
+  keepHeld,
+  loadChat,
+  newChatId,
+  type SavedChat,
+  saveChat,
+  titleOf,
+  touchChat,
+} from "../data/chats.ts";
+import { hub } from "../data/hub.ts";
+import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
-import { ToolRow, toolRow } from "../tool-row.tsx";
+import { notify } from "../notify.ts";
+import { usePanel } from "../panel.tsx";
+import { ChangeWords, profileChanges, type Row, ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
   AskCard,
-  Button,
-  Empty,
   Icon,
-  IconButton,
   type IconName,
   Loaded,
   Mascot,
@@ -78,9 +94,7 @@ export async function retryOnExpired<T>(
 }
 
 type Prompt = ReturnType<typeof openInteractions>[number];
-type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 
-// The list of conversations lives in the frame's sidebar, beside every page.
 export function ChatPage() {
   const { id } = useParams({ from: "/app/chat/$id" });
   return <OpenChat key={id} id={id} />;
@@ -89,27 +103,44 @@ export function ChatPage() {
 /** Asks the hub which eve session the conversation is, if any, before opening it. */
 function OpenChat({ id }: { id: string }) {
   const [load, retry] = useLoad(() => loadChat(id));
+  if (load.state === "ready") return <Conversation id={id} saved={load.data} />;
   return (
-    <Loaded load={load} retry={retry}>
-      {(saved) => <Conversation id={id} saved={saved} />}
-    </Loaded>
+    <section className="chat" data-new>
+      <Loaded load={load} retry={retry}>
+        {() => null}
+      </Loaded>
+    </section>
   );
 }
 
-function Conversation(props: { id: string; saved: SavedChat }) {
+export function Conversation(props: { id: string; saved: SavedChat }) {
   const { id, saved } = props;
   const session = useSession();
   const navigate = useNavigate();
+  const main = useMainAgent();
+  const panel = usePanel();
   const agent = useEveAgent({
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
     // A reload mid-reply reconnects and carries on.
     resume: saved.session !== undefined,
+    // A turn that ends while this page is open, once; what it catches up on never calls this.
+    onFinish: ({ view, messages }) => {
+      if (turns(view).at(-1)?.outcome !== "completed") return;
+      const body = titleOf(textOf(messages.find((m) => m.role === "user")));
+      notify({ kind: "finished", title: `${main.name} is done`, body, chatId: id });
+    },
   });
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<FilePart[]>([]);
   const [sendFailure, setSendFailure] = useState<Failure>();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
+  // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
+  // the hub does not act on a pause yet (data/agents.ts).
+  const off = main.state === "paused";
+  // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
+  const [held, setHeld] = useState(() => heldIn(id));
+  const [turnOnFailed, setTurnOnFailed] = useState(false);
 
   // eve's session, recorded on the hub so the conversation reopens anywhere. A record that fails
   // is tried again with the next message.
@@ -124,20 +155,60 @@ function Conversation(props: { id: string; saved: SavedChat }) {
     );
   };
 
-  async function send(text: string, attached: FilePart[]) {
-    setSendFailure(undefined);
+  /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
+  async function send({ text, files }: Held, leaving = () => {}) {
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
-      await touchChat(id, text || attached[0]?.filename || "Attachment");
-      const delivery = await authed(() =>
-        agent.send(attached.length ? [{ type: "text", text }, ...attached] : text),
-      );
+      await touchChat(id, text || files[0]?.filename || "Attachment");
+      const delivery = await authed(() => {
+        leaving();
+        return agent.send(files.length ? [{ type: "text", text }, ...files] : text);
+      });
       record(delivery.sessionId);
     } catch (error) {
       setSendFailure(classify(error));
       throw error;
     }
   }
+
+  /** What did not go through is back in the box, before whatever was typed meanwhile. */
+  const giveBack = (unsent: readonly Held[]) => {
+    setDraft((now) => [...unsent.map((m) => m.text), now].filter(Boolean).join("\n\n"));
+    setFiles((now) => [...unsent.flatMap((m) => m.files), ...now]);
+  };
+
+  /** Sends a message, or keeps it here while the agent is off. */
+  const say = (message: Held) => {
+    setSendFailure(undefined);
+    if (!off) return void send(message).catch(() => giveBack([message]));
+    const next = [...held, message];
+    setHeld(next);
+    keepHeld(id, next);
+  };
+
+  // Turned on, here or anywhere else: what waited goes, one after another.
+  const sending = useRef(false);
+  const on = main.ready && (main.state === "idle" || main.state === "working");
+  useEffect(() => {
+    if (!on || !held.length || sending.current || agent.status === "resuming") return;
+    sending.current = true;
+    void (async () => {
+      let left = held;
+      try {
+        while (left[0]) {
+          const rest = left.slice(1);
+          await send(left[0], () => setHeld(rest));
+          keepHeld(id, rest);
+          left = rest;
+        }
+      } catch {
+        keepHeld(id, []);
+        giveBack(left);
+        setHeld([]);
+      }
+      sending.current = false;
+    })();
+  });
 
   function authed<T>(run: () => Promise<T>): Promise<T> {
     return retryOnExpired(run, session.refresh, session.expire);
@@ -167,39 +238,78 @@ function Conversation(props: { id: string; saved: SavedChat }) {
     (p) => p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
+  // Says that something waits for the person, once, and never for what waited already when this
+  // page opened: those are only noted, once it has caught up.
+  const told = useRef<Set<string>>(undefined);
+  useEffect(() => {
+    if (agent.status === "resuming" || (!told.current && agent.error)) return;
+    const before = told.current;
+    told.current = new Set([...(before ?? []), ...prompts.map((p) => p.interactionId)]);
+    if (!before) return;
+    for (const prompt of prompts) {
+      if (before.has(prompt.interactionId)) continue;
+      const what = prompt.request.kind === "question" ? "has a question" : "needs your yes";
+      const body = wordsOf(prompt).title;
+      notify({ kind: "needs-yes", title: `${main.name} ${what}`, body, chatId: id });
+    }
+  });
+
+  const working = agent.status === "busy";
+  const running = activeTurn(agent.view);
   const browser = lastBrowser(agent.messages);
   const asking = prompts.some((p) => p.call?.name === "browser_act");
 
   return (
     <>
       <ChatView
+        name={main.name}
         messages={agent.messages}
-        working={agent.status === "busy"}
-        canStop={activeTurn(agent.view) !== undefined}
-        liveTurn={activeTurn(agent.view)?.turnId}
+        working={working}
+        // Waiting only on a card, its buttons are the way to stop.
+        canStop={running !== undefined && (working || !prompts.length)}
+        liveTurn={running?.turnId}
+        byYou={(turnId) => turn(agent.view, turnId)?.outcome === "cancelled"}
+        endedAt={(callId) => call(agent.view, callId)?.endedAt}
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
+        held={held}
+        off={off}
+        turnOnFailed={turnOnFailed}
+        onTurnOn={() => {
+          setTurnOnFailed(false);
+          main.change({ state: "idle" }).catch(() => setTurnOnFailed(true));
+        }}
         failure={sendFailure ?? streamFailure}
+        planet={!panel.open}
+        onWatch={
+          panel.pip || (panel.open && panel.view === "browser")
+            ? undefined
+            : () => panel.show("browser")
+        }
+        slot={panel.composerSlot}
+        onLeaveSlot={() => panel.setWide(false)}
         draft={draft}
         onDraft={setDraft}
         files={files}
-        onFiles={setFiles}
+        onAttach={(more) => setFiles((now) => [...now, ...more])}
+        onRemove={(index) => setFiles((now) => now.filter((_, n) => n !== index))}
         onSend={() => {
-          const text = draft.trim();
-          const attached = files;
-          if (!text && !attached.length) return;
           setDraft("");
           setFiles([]);
-          // What you typed is kept when it did not go through.
-          send(text, attached).catch(() => {
-            setDraft(text);
-            setFiles(attached);
-          });
+          say({ text: draft.trim(), files });
         }}
         onRetry={() => {
-          const last = lastUserText(agent.messages);
-          if (last) void send(last, []).catch(() => {});
+          // What was not sent is back in the box; it goes from there.
+          if (sendFailure) {
+            if (!draft.trim() && !files.length) return setSendFailure(undefined);
+            setDraft("");
+            setFiles([]);
+            return say({ text: draft.trim(), files });
+          }
+          if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
+          const last = textOf(agent.messages.findLast((m) => m.role === "user"));
+          if (last) say({ text: last, files: [] });
         }}
         onStop={() => void agent.cancel().catch(() => {})}
         onSignOut={session.signOut}
@@ -216,12 +326,12 @@ function Conversation(props: { id: string; saved: SavedChat }) {
         <AgentBrowser
           key={browser.id}
           at={browser}
-          using={agent.status === "busy"}
+          using={working}
           asking={asking}
           // The agent stopped to wait for the page, so it needs a word to carry on. One that is
           // waiting for any yes carries on with that, and a message would take its question away.
           onGivenBack={() => {
-            if (!prompts.length) void send("The page is yours again.", []).catch(() => {});
+            if (!prompts.length) say({ text: "The page is yours again.", files: [] });
           }}
         />
       )}
@@ -229,44 +339,112 @@ function Conversation(props: { id: string; saved: SavedChat }) {
   );
 }
 
-/** A card waiting in the conversation, out of view: one quiet line, its dot, and Show. */
-export function WaitingLine(props: { what: string; onShow: () => void }) {
+const textOf = (message?: EveMessage) =>
+  (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+
+/** A request's question, and under it what a yes means: eve's own title, or its first question. */
+function wordsOf({ request: { title, prompt } }: Prompt): { title: string; line?: string } {
+  if (title) return { title, line: prompt };
+  const [, asks, rest] =
+    /^(.*?\?)\s+([\s\S]+)$/.exec(prompt) ?? /^(.*)\n([\s\S]+)$/.exec(prompt) ?? [];
+  return asks ? { title: asks, line: rest } : { title: prompt };
+}
+
+const icons: Record<string, IconName> = { browser_act: "globe", change_profile: "person" };
+
+/** What the profile says now beside what a yes makes it. Without the hub's answer, only the new. */
+function ProfileRows({ input }: { input: unknown }) {
+  const [now] = useLoad(() => hub<{ profile: Record<string, string> }>("GET", "profile"));
+  const changes = profileChanges(input, now.state === "ready" ? now.data.profile : undefined);
   return (
-    <p className="waiting-line" role="status">
-      <span className="dot" aria-hidden="true" />
-      <span className="waiting-line-text">Waiting for your yes: {props.what}</span>
-      <Button className="waiting-show" onClick={props.onShow}>
-        Show
-      </Button>
-    </p>
+    <dl className="ask-rows">
+      {changes?.map((change) => (
+        <div key={change.label}>
+          <dt>{change.label}</dt>
+          <dd>
+            <ChangeWords {...change} />
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
-// An approval's prompt is its question, then on the next lines what a yes means.
-const questionOf = ({ request }: Prompt) => request.title ?? request.prompt.split("\n")[0] ?? "";
-const detailOf = ({ request }: Prompt) =>
-  request.title ? request.prompt : request.prompt.split("\n").slice(1).join(" ");
-const icons: Record<string, IconName> = { browser_act: "globe", change_profile: "person" };
-
-function lastUserText(messages: readonly EveMessage[]): string | undefined {
-  const message = messages.findLast((m) => m.role === "user");
-  return message?.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+function PromptCard(props: {
+  prompt: Prompt;
+  state?: AnswerState;
+  onAnswer: (answer: Answer) => void;
+}) {
+  const { request, call } = props.prompt;
+  const { title, line } = wordsOf(props.prompt);
+  const answering = { state: props.state, onAnswer: props.onAnswer };
+  const options = request.options ?? [];
+  const freeform = request.allowFreeform ?? !options.length;
+  if (request.kind === "question")
+    return (
+      <Choice
+        title={title}
+        line={line}
+        options={options}
+        initial={request.initialOptionId}
+        freeform={freeform}
+        {...answering}
+      />
+    );
+  const profile = call?.name === "change_profile" && profileChanges(call.input);
+  return (
+    <AskCard
+      icon={icons[call?.name ?? ""] ?? "chat"}
+      title={title}
+      line={profile ? undefined : line}
+      detail={
+        profile ? (
+          <ProfileRows input={call.input} />
+        ) : (
+          // One this page knows says all of it above; of any other, its name is part of what is asked.
+          call && !(call.name in icons) && <p className="caption">Action: {call.name}</p>
+        )
+      }
+      options={options}
+      freeform={freeform}
+      {...answering}
+    />
+  );
 }
 
 export function ChatView(props: {
+  /** What the agent is called. */
+  name: string;
   messages: readonly EveMessage[];
   working: boolean;
   canStop: boolean;
   /** The turn still running, if any: its replies stay live after the person writes again. */
   liveTurn?: string;
+  /** Whether the person stopped a turn. */
+  byYou?: (turnId: string) => boolean;
+  /** When a call finished. */
+  endedAt?: (callId: string) => string | undefined;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
+  /** Sent while the agent is off, and waiting here until it is on. */
+  held: readonly Held[];
+  off: boolean;
+  turnOnFailed?: boolean;
+  onTurnOn: () => void;
   failure?: Failure;
+  /** The panel that shows the agent is hidden, so its planet stands here. */
+  planet: boolean;
+  /** Shows the browser; unset while it is showing. */
+  onWatch?: () => void;
+  /** Where the box is drawn while the browser fills the page. */
+  slot?: HTMLElement | null;
+  onLeaveSlot?: () => void;
   draft: string;
   onDraft: (text: string) => void;
   files: readonly FilePart[];
-  onFiles: (files: FilePart[]) => void;
+  onAttach: (files: FilePart[]) => void;
+  onRemove: (index: number) => void;
   onSend: () => void;
   onRetry: () => void;
   onStop: () => void;
@@ -274,29 +452,23 @@ export function ChatView(props: {
   onNew: () => void;
   onAnswer: (interactionId: string, answer: Answer) => void;
 }) {
-  const boxId = useId();
-  const fileId = useId();
-  const last = props.messages.at(-1);
+  const { messages, prompts, held } = props;
+  const last = messages.at(-1);
   const callsIn = (message: EveMessage) =>
     new Set(message.parts.flatMap((part) => (part.type === "tool" ? [part.callId] : [])));
-  const placed = new Set(props.messages.flatMap((message) => [...callsIn(message)]));
+  const placed = new Set(messages.flatMap((message) => [...callsIn(message)]));
   const card = (prompt: Prompt) => (
-    <AskCard
+    <PromptCard
       key={prompt.interactionId}
-      icon={icons[prompt.call?.name ?? ""] ?? "chat"}
-      title={questionOf(prompt)}
-      line={detailOf(prompt)}
-      detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
-      options={prompt.request.options ?? []}
-      freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
+      prompt={prompt}
       state={props.answers[prompt.interactionId]}
       onAnswer={(answer) => props.onAnswer(prompt.interactionId, answer)}
     />
   );
-  // A card in the conversation that scrolls out of view leaves one quiet line above the box.
+  // A card in the conversation that scrolls out of view leaves one quiet line in the box.
   const thread = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState<string>();
-  const inline = props.prompts.filter((p) => p.call && placed.has(p.call.callId));
+  const inline = prompts.filter((p) => p.call && placed.has(p.call.callId));
   const inlineIds = inline.map((p) => p.interactionId).join(" ");
   useEffect(() => {
     const root = thread.current;
@@ -325,15 +497,26 @@ export function ChatView(props: {
     (message.metadata?.turnId === undefined
       ? message === last
       : message.metadata.turnId === props.liveTurn);
-  // The row's own words replace "Working" once a call is running or waits for the person.
-  const quiet = props.messages.some((message) => {
-    const glyph = isLive(message) && toolRow(message.parts, true)?.glyph;
-    return glyph === "running" || glyph === "waiting";
+  const lines = messages.flatMap((message) => {
+    const turnId = message.metadata?.turnId;
+    const row = toolRow(message.parts, isLive(message), {
+      byYou: turnId !== undefined && props.byYou?.(turnId),
+      endedAt: props.endedAt,
+    });
+    const calls = callsIn(message);
+    const cards = inline.filter((p) => p.call && calls.has(p.call.callId));
+    const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
+    // Nothing to show yet, or only what its card said.
+    if (!row && !cards.length && !says) return [];
+    // Watch stands by the browser's step while its turn goes on.
+    const onSite = message.parts.some((p) => p.type === "tool" && p.name.startsWith("browser_"));
+    const goesOn = turnId !== undefined && turnId === props.liveTurn;
+    return [{ message, row, cards, onWatch: onSite && goesOn ? props.onWatch : undefined }];
   });
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
     return (
-      <section className="page">
+      <section className="chat" data-new>
         <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
           Not available.
         </Notice>
@@ -341,194 +524,208 @@ export function ChatView(props: {
     );
   const blocked =
     props.resuming || props.failure === "stranded" || props.failure === "no-organization";
+  const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
+  // The row's own words, or the card, replace "Working".
+  const thinking = props.working && !inline.length && !lines.some(({ row }) => row?.live);
+  const isOff = props.off && held.length > 0;
+  const planet = props.planet && (
+    <Mascot size={30} className={props.working ? "planet nod" : "planet"} />
+  );
+  const foot = (
+    <div className="chat-foot">
+      {/* A card about no call in the conversation waits here, above the box. */}
+      {prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
+      {props.failure && (
+        <FailureNotice failure={props.failure} onRetry={props.onRetry} onNew={props.onNew} />
+      )}
+      <Composer
+        draft={props.draft}
+        onDraft={props.onDraft}
+        files={props.files}
+        onAttach={props.onAttach}
+        onRemove={props.onRemove}
+        onSend={props.onSend}
+        canStop={props.canStop}
+        onStop={props.onStop}
+        blocked={blocked}
+        waiting={
+          awayPrompt && {
+            says: waitingFor(awayPrompt),
+            onShow: () => {
+              if (props.slot) props.onLeaveSlot?.();
+              // After the chat is back on the page, when the box was away from it.
+              requestAnimationFrame(() =>
+                thread.current
+                  ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)
+                  ?.scrollIntoView({ block: "nearest" }),
+              );
+            },
+          }
+        }
+      />
+    </div>
+  );
   return (
-    <section className="chat" aria-labelledby="chat-heading">
-      <h1 id="chat-heading" className="sr-only">
-        Chat
+    <section className="chat" data-new={isNew || undefined} aria-labelledby="chat-heading">
+      {isNew && props.planet && <Mascot size={112} className="mascot bob" />}
+      <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
+        {isNew ? "What do you need?" : "Chat"}
       </h1>
-      {/* Reversed, so the newest line stays in view as a reply streams in. */}
-      <div className="thread" aria-live="polite" ref={thread}>
-        <div className="thread-lines">
-          {props.messages.length === 0 && (
-            <div className="chat-empty">
-              <Mascot size={160} className="mascot bob" />
-              <Empty>No messages yet. Say what you need.</Empty>
-            </div>
-          )}
-          {props.messages.map((message) => {
-            const calls = callsIn(message);
-            return (
-              <Message
-                key={message.id}
-                message={message}
-                live={isLive(message)}
-                cards={inline
-                  .filter((p) => p.call && calls.has(p.call.callId))
-                  .map((p) => (
+      {!isNew && (
+        // Reversed, so the newest line stays in view as a reply streams in.
+        <div className="thread" role="log" ref={thread}>
+          <div className="thread-lines">
+            {lines.map(({ message, row, cards, onWatch }, index) =>
+              message.role === "user" ? (
+                <Mine
+                  key={message.id}
+                  text={textOf(message)}
+                  files={message.parts.flatMap((p) =>
+                    p.type === "file" ? [p.filename ?? p.mediaType] : [],
+                  )}
+                  failed={message.metadata?.status === "failed"}
+                />
+              ) : (
+                <Reply
+                  key={message.id}
+                  message={message}
+                  name={props.name}
+                  row={row}
+                  onWatch={onWatch}
+                  planet={
+                    index === lines.length - 1 && !thinking && !held.length ? planet : undefined
+                  }
+                  cards={cards.map((p) => (
                     <div key={p.interactionId} data-interaction={p.interactionId}>
                       {card(p)}
                     </div>
                   ))}
-              />
-            );
-          })}
-          {props.working && !quiet && (
-            <p className="loading" data-text="Working">
-              Working
-            </p>
-          )}
+                />
+              ),
+            )}
+            {held.map((message, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: what waits only grows, or goes from the front.
+              <Mine key={index} text={message.text} files={message.files.map((f) => f.filename)} />
+            ))}
+            {isOff && (
+              <div className="message" data-role="agent">
+                {!thinking && planet}
+                <Notice icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
+                  Your agent is off.
+                </Notice>
+                {props.turnOnFailed && (
+                  <p className="error" role="alert">
+                    Did not turn on. Try again.
+                  </p>
+                )}
+              </div>
+            )}
+            {thinking && (
+              <div className="message" data-role="agent">
+                {planet}
+                <p className="tool-row">
+                  <span className="shimmer">Working</span>
+                </p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      <div className="chat-foot">
-        {/* A card about no call in the conversation waits here, above the box. */}
-        {props.prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
-        {props.failure === "failed" && (
-          <Notice role="alert" loud={{ label: "Try again", onPick: props.onRetry }}>
-            That did not work.
-          </Notice>
-        )}
-        {props.failure === "stranded" && (
-          <Notice role="alert" loud={{ label: "New conversation", onPick: props.onNew }}>
-            This conversation can't continue after an update. Start a new one; your agent still
-            remembers what matters.
-          </Notice>
-        )}
-        {props.failure === "unreachable" && (
-          <Notice role="alert" loud={{ label: "Try again", onPick: props.onSend }}>
-            Cannot reach your agent.
-          </Notice>
-        )}
-        {props.failure === "no-organization" && (
-          <Notice role="alert">
-            Your account is not part of an organization yet. Ask your admin to add you.
-          </Notice>
-        )}
-        {props.failure === "expired" && (
-          <Notice role="alert">Your sign-in ended. Signing you in again.</Notice>
-        )}
-        {awayPrompt && (
-          <WaitingLine
-            what={questionOf(awayPrompt)}
-            onShow={() =>
-              thread.current
-                ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)
-                ?.scrollIntoView({ block: "nearest" })
-            }
-          />
-        )}
-        <form
-          className="composer"
-          onSubmit={(event) => {
-            event.preventDefault();
-            props.onSend();
-          }}
-        >
-          <input
-            id={fileId}
-            className="sr-only file-input"
-            type="file"
-            multiple
-            onChange={(e) => void readFiles(e.target.files).then(props.onFiles)}
-          />
-          <label htmlFor={fileId} className="icon-button" title="Attach a file">
-            <Icon name="plus" size={15} />
-            <span className="sr-only">Attach a file</span>
-          </label>
-          <label htmlFor={boxId} className="sr-only">
-            Message
-          </label>
-          <textarea
-            id={boxId}
-            rows={1}
-            placeholder="Message your agent"
-            value={props.draft}
-            disabled={blocked}
-            onChange={(e) => props.onDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                props.onSend();
-              }
-            }}
-          />
-          {props.canStop && (
-            <IconButton label="Stop" icon="stop" className="stop" onClick={props.onStop} />
-          )}
-          <button type="submit" className="send" disabled={blocked}>
-            <Icon name="send" size={15} />
-            <span className="sr-only">Send</span>
-          </button>
-        </form>
-        {props.files.length > 0 && (
-          <p className="caption">Attached: {props.files.map((f) => f.filename).join(", ")}</p>
-        )}
-      </div>
+      )}
+      {props.slot ? createPortal(foot, props.slot) : foot}
     </section>
   );
 }
 
-function Message(props: { message: EveMessage; live: boolean; cards: ReactNode[] }) {
-  const { message } = props;
-  const row = toolRow(message.parts, props.live);
-  const mine = message.role === "user";
+/** What the quiet line in the box says of a card that is out of view. */
+export function waitingFor(prompt: Prompt): string {
+  const { title } = wordsOf(prompt);
+  if (prompt.request.kind === "question") return `Waiting for your answer: ${title}`;
+  return `Waiting for your yes: ${title.charAt(0).toLowerCase()}${title.slice(1).replace(/\?$/, "")}`;
+}
+
+function FailureNotice(props: { failure: Failure; onRetry: () => void; onNew: () => void }) {
+  const again = { label: "Try again", onPick: props.onRetry };
+  switch (props.failure) {
+    case "failed":
+      return (
+        <Notice role="alert" loud={again}>
+          That did not work.
+        </Notice>
+      );
+    case "stranded":
+      return (
+        <Notice role="alert" loud={{ label: "New conversation", onPick: props.onNew }}>
+          This conversation can’t continue after an update. Start a new one; your agent still
+          remembers what matters.
+        </Notice>
+      );
+    case "unreachable":
+      return (
+        <Notice role="alert" loud={again}>
+          Cannot reach your agent.
+        </Notice>
+      );
+    case "no-organization":
+      return (
+        <Notice role="alert">
+          Your account is not part of an organization yet. Ask your admin to add you.
+        </Notice>
+      );
+    case "expired":
+      return <Notice role="alert">Your sign-in ended. Signing you in again.</Notice>;
+    default:
+      return null;
+  }
+}
+
+/** What the person said, in a soft box at the right, with its files under it. */
+function Mine(props: { text: string; files: readonly string[]; failed?: boolean }) {
   return (
-    <article className="message" data-role={mine ? "user" : "agent"}>
-      <header className="message-head">
-        {mine ? (
-          <span className="sr-only">You</span>
-        ) : (
-          <>
-            <Mascot size={22} />
-            <Link to="/agents/$id" params={{ id: "main" }} className="message-who">
-              Your agent
-            </Link>
-          </>
-        )}
-        {message.metadata?.status === "failed" && <span className="error"> Not sent</span>}
-      </header>
-      {row && (
-        <div className="tools">
-          <ToolRow row={row} />
-        </div>
+    <article className="message" data-role="user">
+      <span className="sr-only">You</span>
+      {props.text && <p className="message-mine">{props.text}</p>}
+      {props.files.length > 0 && (
+        <ul className="message-files" aria-label="Attached">
+          {props.files.map((name, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two files can have one name.
+            <li key={`${index} ${name}`}>
+              <Icon name="page" size={12} />
+              <span className="trunc">{name}</span>
+            </li>
+          ))}
+        </ul>
       )}
-      {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
-      <div className="message-body">
-        {message.parts.map((part, index) => {
-          if (part.type === "text")
-            return mine ? (
-              <p key={part.id ?? index}>{part.text}</p>
-            ) : (
-              <AgentText key={part.id ?? index} text={part.text} />
-            );
-          if (part.type === "file")
-            return (
-              <p key={part.filename ?? index} className="file">
-                File: {part.filename ?? part.mediaType}
-              </p>
-            );
-          return null;
-        })}
-      </div>
+      {props.failed && <span className="error">Not sent</span>}
     </article>
   );
 }
 
-function readFiles(list: FileList | null): Promise<FilePart[]> {
-  return Promise.all(
-    [...(list ?? [])].map(
-      (file) =>
-        new Promise<FilePart>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () =>
-            resolve({
-              type: "file",
-              data: String(reader.result),
-              mediaType: file.type || "application/octet-stream",
-              filename: file.name,
-            });
-          reader.onerror = () => reject(reader.error);
-          reader.readAsDataURL(file);
-        }),
-    ),
+/** What the agent did, said and asks, as plain text at the left. */
+function Reply(props: {
+  message: EveMessage;
+  name: string;
+  row?: Row;
+  onWatch?: () => void;
+  planet?: ReactNode;
+  cards: ReactNode[];
+}) {
+  const texts = props.message.parts.flatMap((part, index) =>
+    part.type === "text" && part.text
+      ? [<AgentText key={part.id ?? index} text={part.text} />]
+      : [],
+  );
+  return (
+    <article className="message" data-role="agent">
+      <span className="sr-only">{props.name}</span>
+      {!props.cards.length && props.planet}
+      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} />}
+      {texts.length > 0 && <div className="message-body">{texts}</div>}
+      {props.cards.length > 0 && (
+        <div className="message-cards">
+          {props.planet}
+          {props.cards}
+        </div>
+      )}
+    </article>
   );
 }
