@@ -1,8 +1,28 @@
-// What the right-hand panel shows. The frame draws it; the chat asks it to show the browser.
-import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+// What the right-hand panel shows. The frame draws it (agent-panel.tsx); the chat asks it to show the
+// browser, and tells it what the agent is doing.
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { narrow } from "./ui.tsx";
 
 export type PanelView = "sessions" | "browser" | "permission" | "job";
+
+/** The page the agent of the open conversation was last in, as the browser pane has it. */
+export type AgentPage = {
+  url: string;
+  state: "loading" | "live" | "failed" | "closed";
+  /** The person has taken it over. */
+  mine: boolean;
+};
+
+/** The page is wider than the rest, so each kind of view keeps a width of its own. */
+export type PanelWidths = { browser: number; other: number };
 
 export type Panel = {
   open: boolean;
@@ -11,14 +31,28 @@ export type Panel = {
   wide: boolean;
   /** The browser is in its small window, over the chat. */
   pip: boolean;
+  /** Opens the panel on this view. The browser comes back from its small window for it. */
   show(view: PanelView): void;
+  /** The same from the panel's own switcher, which leaves the small window where it is. */
+  pick(view: PanelView): void;
   toggle(): void;
   setWide(on: boolean): void;
   setPip(on: boolean): void;
+  /** Another conversation opened: the last one's small window and expanded page stay behind. */
+  leave(): void;
   /** Where the live picture and the message box are drawn, when the panel holds them. */
   browserSlot: HTMLElement | null;
   composerSlot: HTMLElement | null;
   setSlot(name: "browser" | "composer", el: HTMLElement | null): void;
+  page?: AgentPage;
+  setPage(page: AgentPage | undefined): void;
+  /** The browser view has a page in it, which takes the agent's own room and more width. */
+  watching: boolean;
+  /** Unset when the open conversation's agent is neither at work nor waiting for the person. */
+  doing?: "working" | "waiting";
+  setDoing(doing: Panel["doing"]): void;
+  widths: PanelWidths;
+  setWidth(kind: keyof PanelWidths, width: number): void;
 };
 
 const PanelContext = createContext<Panel | undefined>(undefined);
@@ -29,8 +63,55 @@ export function usePanel(): Panel {
   return panel;
 }
 
-export function PanelProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(() => !narrow());
+/** For the open conversation: what its agent is doing, which the panel says under its name. */
+export function useAgentDoing(doing: Panel["doing"]): void {
+  const { setDoing } = usePanel();
+  useEffect(() => {
+    setDoing(doing);
+    return () => setDoing(undefined);
+  }, [doing, setDoing]);
+}
+
+/**
+ * A ref for what takes the place of a button that goes away when pressed: the keyboard follows it
+ * there, and stays where it is when it is somewhere already.
+ */
+export const catchFocus = (el: HTMLElement | null) => {
+  if (document.activeElement === document.body) el?.focus();
+};
+
+export const startWidths: PanelWidths = { browser: 560, other: 320 };
+
+type Kept = Partial<PanelWidths & { open: boolean }>;
+
+function recall(key: string | undefined): Kept {
+  try {
+    const kept = JSON.parse((key && localStorage.getItem(key)) || "{}");
+    const width = (n: unknown) => (typeof n === "number" && n > 0 ? n : undefined);
+    return { open: kept.open !== false, browser: width(kept.browser), other: width(kept.other) };
+  } catch {
+    // unreadable, or a browser that keeps nothing: the panel starts as it is drawn
+    return {};
+  }
+}
+
+function remember(key: string | undefined, change: Kept) {
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({ ...recall(key), ...change }));
+  } catch {
+    // a browser that keeps nothing
+  }
+}
+
+/** `person` is whose width and open or closed this browser keeps; without one, nothing is kept. */
+export function PanelProvider({ person, children }: { person?: string; children: ReactNode }) {
+  const key = person && `oryxa.panel:${encodeURIComponent(person)}`;
+  const [open, setOpen] = useState(() => !narrow() && recall(key).open !== false);
+  const [widths, setWidths] = useState<PanelWidths>(() => {
+    const { browser = startWidths.browser, other = startWidths.other } = recall(key);
+    return { browser, other };
+  });
   // The browser is in one place at a time: beside the chat, filling the page, or in its window.
   const [at, setAt] = useState<{ view: PanelView; wide: boolean; pip: boolean }>({
     view: "sessions",
@@ -39,25 +120,81 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   });
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  const [page, setPage] = useState<AgentPage>();
+  const [doing, setDoing] = useState<Panel["doing"]>();
+  const setSlot = useCallback<Panel["setSlot"]>(
+    (name, el) => (name === "browser" ? setBrowserSlot(el) : setComposerSlot(el)),
+    [],
+  );
+  const setWidth = useCallback<Panel["setWidth"]>(
+    (kind, width) => {
+      setWidths((was) => ({ ...was, [kind]: width }));
+      remember(key, { [kind]: width });
+    },
+    [key],
+  );
+  const leave = useCallback(
+    () => setAt((was) => (was.wide || was.pip ? { ...was, wide: false, pip: false } : was)),
+    [],
+  );
+  const turn = useCallback(
+    (isOpen: boolean) => {
+      setOpen(isOpen);
+      // Over the chat on a narrow screen it comes and goes, which says nothing about a wide one.
+      if (!narrow()) remember(key, { open: isOpen });
+    },
+    [key],
+  );
+
+  // A window made narrow, or zoomed until it is, shows the chat first; made wide again, both.
+  useEffect(() => {
+    const query = matchMedia("(max-width: 47.99rem)");
+    const fit = () => setOpen(!query.matches && recall(key).open !== false);
+    query.addEventListener("change", fit);
+    return () => query.removeEventListener("change", fit);
+  }, [key]);
+
+  // A page that closed gives the room back, and the next one the agent opens does not take it.
+  useEffect(() => {
+    if (page?.state === "closed") setAt((was) => (was.wide ? { ...was, wide: false } : was));
+  }, [page?.state]);
+
   const panel = useMemo<Panel>(
     () => ({
       open,
       ...at,
       show: (view) => {
-        setOpen(true);
+        turn(true);
         setAt((was) => ({ view, wide: false, pip: was.pip && view !== "browser" }));
       },
-      toggle: () => setOpen((isOpen) => !isOpen),
+      pick: (view) => setAt((was) => ({ view, wide: false, pip: was.pip })),
+      toggle: () => {
+        turn(!open);
+        setAt((was) => ({ view: "sessions", wide: false, pip: was.pip }));
+      },
       setWide: (on) => {
-        if (on) setOpen(true);
+        if (on) turn(true);
         setAt({ view: "browser", wide: on, pip: false });
       },
-      setPip: (on) => setAt({ view: on ? "sessions" : "browser", wide: false, pip: on }),
+      setPip: (on) => {
+        if (!on) turn(true);
+        // There is no chat to be over while the panel covers it.
+        else if (narrow()) turn(false);
+        setAt({ view: on ? "sessions" : "browser", wide: false, pip: on });
+      },
+      leave,
       browserSlot,
       composerSlot,
-      setSlot: (name, el) => (name === "browser" ? setBrowserSlot(el) : setComposerSlot(el)),
+      setSlot,
+      page,
+      setPage,
+      watching: at.view === "browser" && !at.pip && page !== undefined && page.state !== "closed",
+      doing,
+      setDoing,
+      widths,
+      setWidth,
     }),
-    [open, at, browserSlot, composerSlot],
+    [open, at, browserSlot, composerSlot, page, doing, widths, turn, leave, setSlot, setWidth],
   );
   return <PanelContext.Provider value={panel}>{children}</PanelContext.Provider>;
 }

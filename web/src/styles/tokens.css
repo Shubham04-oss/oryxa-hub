@@ -70,7 +70,6 @@
 
   /* Layout */
   --header-height: 40px;
-  --side-width: 252px;
   --column: 720px;
   /* Room for the Mac window's buttons when its title bar is hidden. */
   --mac-buttons: 86px;

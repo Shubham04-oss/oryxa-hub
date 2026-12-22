@@ -1,8 +1,35 @@
-// The agent's browser beside the chat.
+// @vitest-environment happy-dom
+// The agent's browser: which one it is, who has it, and one live picture wherever it is shown.
+import { act, useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { BrowserView, lastBrowser } from "./browser-pane.tsx";
-import { noop } from "./test-kit.tsx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentBrowser, BrowserView, lastBrowser } from "./browser-pane.tsx";
+import { FrameView } from "./frame.tsx";
+import { MainAgentProvider } from "./main-agent.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+
+// Amazon's player can only draw in a real page: what counts here is how often it would connect.
+const picture = vi.hoisted(() => ({ connects: 0, open: 0, lose: () => {} }));
+vi.mock("./live-view.tsx", () => ({
+  default: function LiveView({ url, onLost }: { url: string; onLost: () => void }) {
+    useEffect(() => {
+      picture.connects += 1;
+      picture.open += 1;
+      picture.lose = onLost;
+      return () => {
+        picture.open -= 1;
+      };
+    }, [onLost]);
+    return <p id="live">{url}</p>;
+  },
+}));
+
+let panel!: Panel;
+function Seen() {
+  panel = usePanel();
+  return null;
+}
 
 describe("the agent's browser", () => {
   type Messages = Parameters<typeof lastBrowser>[0];
@@ -40,13 +67,11 @@ describe("the agent's browser", () => {
   const pane = (props: Partial<Parameters<typeof BrowserView>[0]>) =>
     renderToStaticMarkup(
       <BrowserView
-        url="https://www.hetzner.com/cloud?x=1"
         state="live"
         control="agent"
         using={false}
         asking={false}
         handing={false}
-        onHide={noop}
         onHand={noop}
         onRetry={noop}
         {...props}
@@ -55,23 +80,15 @@ describe("the agent's browser", () => {
       </BrowserView>,
     );
 
-  it("names the site and path, and says who has the page", () => {
+  it("says who has the page", () => {
     const using = pane({ using: true });
-    expect(using).toContain("hetzner.com</span>");
-    expect(using).toContain("/cloud</span>");
-    expect(using).toContain("Your agent is using this page");
+    expect(using).toContain("Your agent is using this page.");
     expect(using).toContain("Take over");
-    expect(pane({ using: true, asking: true })).toContain("Your agent is waiting for your yes");
+    expect(pane({ using: true, asking: true })).toContain("Your agent is waiting for your yes.");
     const mine = pane({ control: "person", using: true });
-    expect(mine).toContain("You have the page. Your agent waits.");
+    expect(mine).toContain("You have the page.");
     expect(mine).toContain("Give back");
     expect(mine).not.toContain("Take over");
-  });
-
-  it("claims no address for a page the person may have moved on from", () => {
-    const mine = pane({ control: "person" });
-    expect(mine).toContain("Last on hetzner.com</span>");
-    expect(mine).not.toContain("/cloud");
   });
 
   it("keeps the keyboard on its button while the page changes hands", () => {
@@ -86,15 +103,217 @@ describe("the agent's browser", () => {
     expect(pane({ control: "person" })).not.toContain("inert");
   });
 
-  it("says when it closed or cannot be shown, and offers nothing that would not work", () => {
-    const closed = pane({ state: "closed" });
-    expect(closed).toContain("This browser has closed.");
-    expect(closed).not.toContain("Take over");
-    expect(closed).not.toContain("picture");
+  it("says when it cannot be shown, and offers nothing that would not work", () => {
     const failed = pane({ state: "failed" });
     expect(failed).toContain("Cannot show the browser.");
     expect(failed).toContain("Try again");
+    expect(failed).not.toContain("Take over");
     expect(failed).not.toContain("picture");
     expect(pane({ handFailed: true })).toContain("That did not work. Try again.");
+    // The message box stays under the page, whatever became of the picture.
+    expect(pane({ state: "failed", composer: <p>message box</p> })).toContain("message box");
+  });
+});
+
+describe("where the agent's browser is shown", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    picture.connects = 0;
+  });
+
+  type Answer = () => Response;
+  const live = (control = "agent") => Response.json({ url: "wss://live", control });
+  const refused = (status: number, code: string) =>
+    Response.json({ ok: false, code, error: "No." }, { status });
+  /** The frame round a conversation whose agent was last on hetzner.com. */
+  async function show(answer: Answer = live, given = vi.fn()) {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (!url.includes("/browser/")) return refused(404, "not_configured");
+      calls.push(`${init.method} ${init.body ?? ""}`.trim());
+      return init.method === "PUT" ? Response.json({ ok: true }) : answer();
+    });
+    const person = { id: "u", email: "a@b.c", organizationName: "", role: "", standIn: false };
+    const page = await draw(
+      <MainAgentProvider>
+        <PanelProvider>
+          <FrameView
+            person={person}
+            frame={ready({ displayName: "Ada", inboxCount: 0 })}
+            reachable
+            chats={[]}
+            onRetry={noop}
+            onSignOut={noop}
+          >
+            <Seen />
+            <AgentBrowser
+              at={{ id: "b1", url: "https://www.hetzner.com/cloud?x=1" }}
+              using={false}
+              asking={false}
+              onGivenBack={given}
+            />
+          </FrameView>
+        </PanelProvider>
+      </MainAgentProvider>,
+    );
+    return { page, calls, given };
+  }
+  const watch = () => act(async () => panel.show("browser"));
+  /** The place the picture is in now, by what is round it. */
+  const where = () => {
+    const el = document.querySelector("#live");
+    return el?.closest(".small-window")
+      ? "small window"
+      : el?.closest("aside")
+        ? document.querySelector("[data-wide]")
+          ? "expanded"
+          : "panel"
+        : "nowhere";
+  };
+
+  it("connects once, and the same picture moves between the panel, expanded and the small window", async () => {
+    await show();
+    expect(picture.connects).toBe(0);
+    await watch();
+    const first = document.querySelector("#live");
+    expect(where()).toBe("panel");
+    await press("button", "Expand");
+    expect(where()).toBe("expanded");
+    expect(panel.composerSlot?.isConnected).toBe(true);
+    await press("button", "Back beside the chat");
+    expect(where()).toBe("panel");
+    expect(panel.composerSlot).toBeNull();
+    await press("button", "Small window");
+    expect(where()).toBe("small window");
+    await press("button", "Expand");
+    expect(where()).toBe("expanded");
+    await press("button", "Small window");
+    await press("button", "Back to the panel");
+    expect(where()).toBe("panel");
+    expect(document.querySelector("#live")).toBe(first);
+    expect(picture.connects).toBe(1);
+  });
+
+  it("disconnects while nobody can see it, and connects anew when they can", async () => {
+    await show();
+    await watch();
+    await act(async () => panel.pick("job"));
+    expect(picture.open).toBe(0);
+    await watch();
+    expect(picture).toMatchObject({ open: 1, connects: 2 });
+    // The small window is seen whether the panel is open or not.
+    await press("button", "Small window");
+    await press("button", "Your agent");
+    expect(where()).toBe("small window");
+    expect(picture).toMatchObject({ open: 1, connects: 2 });
+  });
+
+  it("names the site and path, but claims no address the person may have moved on from", async () => {
+    let control = "agent";
+    const { page } = await show(() => live(control));
+    await watch();
+    expect(page.querySelector(".address")?.textContent).toBe("hetzner.com/cloud");
+    control = "person";
+    await act(async () => panel.pick("job"));
+    await watch();
+    expect(page.querySelector(".address")?.textContent).toBe("Last on hetzner.com");
+    // The agent waits while the person has the page, and the panel says so.
+    await press("button", "Small window");
+    expect(page.querySelector(".face-state")?.textContent).toBe("Waiting");
+  });
+
+  it("is taken over and given back, and the chat hears of the second", async () => {
+    const { calls, given } = await show();
+    await watch();
+    await press("button", "Take over");
+    expect(given).not.toHaveBeenCalled();
+    await press("button", "Give back");
+    expect(given).toHaveBeenCalledOnce();
+    expect(calls.filter((call) => call.startsWith("PUT"))).toEqual([
+      'PUT {"control":"person"}',
+      'PUT {"control":"agent"}',
+    ]);
+  });
+
+  it("the keyboard follows a button that goes away, and the arrow keys move the small window", async () => {
+    await show();
+    await watch();
+    const small = named("button", "Small window");
+    await act(async () => small?.focus());
+    await press("button", "Small window");
+    expect(document.activeElement).toBe(named("button", "Move the small window"));
+    const pressed = await act(async () => {
+      const arrow = new KeyboardEvent("keydown", {
+        key: "ArrowLeft",
+        bubbles: true,
+        cancelable: true,
+      });
+      return document.activeElement?.dispatchEvent(arrow);
+    });
+    expect(pressed).toBe(false);
+    await key(document.activeElement as Element, "Tab");
+    await act(async () => named("button", "Back to the panel")?.focus());
+    await press("button", "Back to the panel");
+    expect(document.activeElement).toBe(named("button", "Small window"));
+  });
+
+  it("says there is no page, that it is in the small window, or that it closed", async () => {
+    let closed = false;
+    const { page } = await show(() => (closed ? refused(404, "browser_not_found") : live()));
+    const says = () => page.querySelector("aside")?.textContent;
+    await watch();
+    await press("button", "Small window");
+    await act(async () => panel.pick("browser"));
+    expect(says()).toContain("hetzner.com is still live there.");
+    await press("button", "Bring it back");
+    expect(where()).toBe("panel");
+    closed = true;
+    await act(async () => picture.lose());
+    expect(says()).toContain("This browser has closed");
+    expect(says()).toContain("Ask your agent to open the page again.");
+    expect(named("button", "Take over")).toBeUndefined();
+    expect(where()).toBe("nowhere");
+  });
+
+  it("closed while in the small window, it says so there", async () => {
+    let closed = false;
+    await show(() => (closed ? refused(404, "browser_not_found") : live()));
+    await watch();
+    await press("button", "Small window");
+    closed = true;
+    await act(async () => picture.lose());
+    expect(document.querySelector(".small-window")?.textContent).toContain(
+      "This browser has closed.",
+    );
+    expect(named("button", "Expand")).toBeUndefined();
+  });
+
+  it("an old conversation's browser is known to be gone before anyone looks", async () => {
+    const { page } = await show(() => refused(404, "browser_not_found"));
+    await watch();
+    expect(page.textContent).toContain("This browser has closed");
+    expect(picture.connects).toBe(0);
+  });
+
+  it("a hub that did not answer before anyone looked is asked again, not blamed first", async () => {
+    let down = true;
+    await show(() => (down ? refused(503, "auth_unavailable") : live()));
+    expect(panel.page?.state).toBe("loading");
+    down = false;
+    await watch();
+    expect(where()).toBe("panel");
+  });
+
+  it("lost but not over, it can be tried again", async () => {
+    let down = false;
+    await show(() => (down ? refused(503, "auth_unavailable") : live()));
+    await watch();
+    down = true;
+    await act(async () => picture.lose());
+    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
+    down = false;
+    await press("button", "Try again");
+    expect(where()).toBe("panel");
+    expect(picture.connects).toBe(2);
   });
 });

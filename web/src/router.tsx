@@ -8,8 +8,6 @@ import {
 } from "@tanstack/react-router";
 import { newChatId } from "./data/chats.ts";
 import { AppFrame } from "./frame.tsx";
-import { AgentPage } from "./pages/agent.tsx";
-import { AgentsPage } from "./pages/agents.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
@@ -50,8 +48,9 @@ const routes = [
   // Hidden, their pages kept in pages/ (ORY-387). The Mac app's 0.1.0 menu still opens these two.
   createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/inbox", component: NewChat }),
-  createRoute({ getParentRoute: () => app, path: "/agents", component: AgentsPage }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: AgentPage }),
+  // The panel shows the agent now (agent-panel.tsx). An older Mac app's menu still opens the first.
+  createRoute({ getParentRoute: () => app, path: "/agents", component: NewChat }),
+  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/settings", component: SettingsPage }),
 ] as const;
 

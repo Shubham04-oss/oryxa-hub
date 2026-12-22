@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotAvailable } from "../ui.tsx";
-import { loadAgent, loadRoster, removeAgent, saveAgent } from "./agents.ts";
+import { loadRoster, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
 import { listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
-import { frameChanges, loadFrame } from "./frame.ts";
+import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
 
@@ -98,32 +98,36 @@ describe("the hub's data routes", () => {
     await expect(hub("GET", "profile")).rejects.toMatchObject({ code: "person_removed" });
   });
 
-  it("agents: an unknown one is not found; a change and a removal go to that agent", async () => {
+  it("agents: a change goes to that agent, and the frame hears of it once it is saved", async () => {
     const calls = fakeHub({
-      "/eve/v1/hub/agents/nope": [[404, { ok: false, code: "agent_not_found", error: "No." }]],
       "/eve/v1/hub/agents/a1": [
         [200, { ok: true, agent: { ...row, state: "paused" } }],
-        [200, { ok: true }],
+        [404, { ok: false, code: "agent_not_found", error: "No." }],
       ],
     });
     let changed = 0;
     const count = () => changed++;
     frameChanges.addEventListener("change", count);
-    expect(await loadAgent("nope")).toEqual({ agent: null, laptopPaired: false });
-    expect(changed).toBe(0);
-    expect(await saveAgent("a1", { state: "paused" })).toEqual({
-      ...row,
-      state: "paused",
-      uses: [],
-      timers: [],
-      lately: [],
+    expect(await saveAgent("a1", { state: "paused" })).toEqual({ ...row, state: "paused" });
+    expect(changed).toBe(1);
+    await expect(saveAgent("a1", { state: "idle" })).rejects.toMatchObject({
+      code: "agent_not_found",
     });
-    await removeAgent("a1");
-    expect(changed).toBe(2);
+    expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);
-    expect(calls.slice(1).map(({ method, body }) => [method, body])).toEqual([
+    expect(calls.map(({ method, body }) => [method, body])).toEqual([
       ["PATCH", { state: "paused" }],
-      ["DELETE", undefined],
+      ["PATCH", { state: "idle" }],
+    ]);
+  });
+
+  it("the person's time zone is theirs, or unset when they gave none this browser knows", async () => {
+    const zones = ["Asia/Kolkata", "", "Mars/Olympus_Mons"];
+    fakeHub({ "/eve/v1/hub/profile": zones.map((timeZone) => [200, { profile: { timeZone } }]) });
+    expect([await loadTimeZone(), await loadTimeZone(), await loadTimeZone()]).toEqual([
+      expect.stringMatching(/^Asia\/(Kolkata|Calcutta)$/),
+      undefined,
+      undefined,
     ]);
   });
 
