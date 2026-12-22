@@ -99,7 +99,8 @@
   font: var(--type-label);
 }
 
-.settings-panel[hidden] {
+/* The one that leaves goes at once: for a frame it would push the next one out of its place. */
+.settings-panel:is([hidden], [data-ending-style]) {
   display: none;
 }
 
