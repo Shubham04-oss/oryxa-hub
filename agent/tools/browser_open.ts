@@ -38,7 +38,7 @@ export default defineTool({
               "Click a link on the page, search for the page, or ask the person for its address.",
           );
         }
-        return openPage(webAddress(url).href, person, ctx.abortSignal);
+        return openPage(webAddress(url).href, person, ctx);
       },
       () => ({}),
     ),

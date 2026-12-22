@@ -292,5 +292,9 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       "Use x.com for you?\nFirst: type “a@b.c” in “Email”. A yes lets it click and type on this " +
         "site until this conversation ends.",
     );
+    assert.match(
+      prompt?.({ callId: "c", toolName: "browser_act", input: { ...input, enter: true } }) ?? "",
+      /First: type “a@b\.c” in “Email” and press Enter\./,
+    );
   });
 });

@@ -18,7 +18,7 @@ export default defineTool({
       async () => {
         const person = personOf(ctx.session.auth.current);
         if (!person) throw new Error("Only a signed-in person's agent has a browser.");
-        return lookAgain(person, ctx.abortSignal);
+        return lookAgain(person, ctx);
       },
       () => ({}),
     ),

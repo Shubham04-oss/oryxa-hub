@@ -1455,6 +1455,19 @@ describe("the agent's browser", () => {
     expect(mine).not.toContain("Take over");
   });
 
+  it("claims no address for a page the person may have moved on from", () => {
+    const mine = pane({ control: "person" });
+    expect(mine).toContain("Last on hetzner.com</span>");
+    expect(mine).not.toContain("/cloud");
+  });
+
+  it("keeps the keyboard on its button while the page changes hands", () => {
+    const button = pane({ handing: true }).match(/<button[^>]*>Take over/)?.[0];
+    expect(button).toContain('aria-disabled="true"');
+    expect(button).not.toContain('disabled=""');
+    expect(pane({})).not.toContain("aria-disabled");
+  });
+
   it("takes no click or key from the person until the page is theirs", () => {
     expect(pane({})).toMatch(/class="browser-page"[^>]*inert/);
     expect(pane({ control: "person" })).not.toContain("inert");

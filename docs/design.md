@@ -176,13 +176,15 @@ paid for between them.
 
 - **Three tools.** `browser_open` opens an address, `browser_look` looks again, `browser_act` clicks,
   types or chooses. Each answers with the page as text: every thing on it by its role and name. When
-  each may run is in [auth.md](auth.md), section 3.4.
+  each may run is in [auth.md](auth.md), section 3.4. A conversation's steps take turns on its one
+  page, and a browser that stopped answering is left for a new one at the next open.
 - **The person watches.** The page shows live in a sidebar at the right of the chat, about 500 px
   wide, with a button at the header's far right. Amazon's DCV player draws it, straight from AWS: the
   hub only signs its address. The player's files ship with the web app, under `/dcvjs`.
 - **Take over and Give back.** Taking over switches off the agent's connection at AWS, so it can
   neither see nor touch the page until it is given back. Giving it back sends the agent a message, and
-  it looks at the page and carries on.
+  it looks at the page and carries on; while a card waits for the person's yes, their answer does that
+  instead.
 - **Where its facts live.** AWS holds whose browser it is (the session's name is the person's id) and
   who has the page. The conversation holds which browser is its own, and the sites the person said yes
   to. We keep no row for it.

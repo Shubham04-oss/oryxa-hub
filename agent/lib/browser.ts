@@ -4,7 +4,8 @@ import { createHash, createHmac, type Hash, type Hmac } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import type { GetBrowserSessionResponse } from "@aws-sdk/client-bedrock-agentcore";
 import { defineState } from "eve/context";
-import type { Locator, Page } from "playwright-core";
+import type { ToolContext } from "eve/tools";
+import type { Browser, ElementHandle, Page } from "playwright-core";
 import type { Person } from "#lib/auth-person.ts";
 import { MAX_CHARS, PageRefused } from "#lib/read-page.ts";
 
@@ -16,6 +17,11 @@ export class BrowserUnavailable extends Error {
 /** The person has the page. The web app shows it by this name, as waiting and not as a failure. */
 class PageHeld extends PageRefused {
   name = "PageHeld";
+}
+
+/** Nothing answers: its page is stuck in a loop or an alert, which leaves no way in for a step. */
+class Stuck extends Error {
+  name = "Stuck";
 }
 
 const BROWSER = "aws.browser.v1";
@@ -200,6 +206,43 @@ export async function handOver(
   return true;
 }
 
+/** What a tool hands on of its call: whose conversation it is, and when to stop. */
+type Call = Pick<ToolContext, "session" | "abortSignal">;
+
+/**
+ * An error in words of ours. eve logs what a tool throws, and the library's and AWS's messages
+ * carry addresses, a page's words and ids: only the code or the name is kept.
+ */
+function inOurWords(error: unknown): Error {
+  if (error instanceof PageRefused || error instanceof BrowserUnavailable || error instanceof Stuck)
+    return error;
+  const { name, message } = error instanceof Error ? error : new Error();
+  const code = /net::ERR_\w+/.exec(message)?.[0];
+  if (code) return new Error(`The page did not open (${code}).`);
+  if (name === "TimeoutError") return new Error("The page took too long. Look at it again.");
+  return new Error(`That did not work in the browser (${name}). Look at the page again.`);
+}
+
+const turns = new Map<string, Promise<unknown>>();
+
+/** eve starts a reply's calls together, but they share one page: a conversation's take turns. */
+async function inTurn<T>({ session, abortSignal }: Call, step: () => Promise<T>): Promise<T> {
+  const before = turns.get(session.id);
+  const mine = (async () => {
+    await before?.catch(() => {});
+    abortSignal.throwIfAborted();
+    return step();
+  })();
+  turns.set(session.id, mine);
+  try {
+    return await mine;
+  } catch (error) {
+    throw inOurWords(error);
+  } finally {
+    if (turns.get(session.id) === mine) turns.delete(session.id);
+  }
+}
+
 const theirs = () =>
   new PageHeld(
     "The person has the page now. Say what you are waiting for and stop: they will give it back.",
@@ -238,13 +281,20 @@ async function onPage(
   const { chromium } = await import("playwright-core");
   const { signer, request } = await signing(session.automation);
   const { headers } = await signer.sign(request);
-  const browser = await chromium.connectOverCDP(session.automation, { headers, timeout: 15_000 });
+  let browser: Browser | undefined;
   // Closing only disconnects: the browser and its pages stay as they are.
-  const leave = () => void browser.close().catch(() => {});
+  const leave = () => void browser?.close().catch(() => {});
   // A page can hang whatever asks it something, so the whole step has an end too.
   const ends = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   ends.addEventListener("abort", leave, { once: true });
   try {
+    browser = await chromium
+      .connectOverCDP(session.automation, { headers, timeout: 15_000 })
+      .catch(() => {
+        throw new Stuck("The browser does not answer. Open the page again.");
+      });
+    // Stopped while it connected, when there was nothing yet to leave.
+    ends.throwIfAborted();
     const [context] = browser.contexts();
     if (!context) throw new Error("The browser has no window.");
     const before = context.pages();
@@ -261,11 +311,10 @@ async function onPage(
     if (error instanceof PageRefused) throw error;
     // Taking over cuts the agent off mid-step, which reads as a broken connection.
     if ((await find(person, session.id))?.control === "person") throw theirs();
-    // The first line says what happened; the rest is the library's own log.
-    throw new Error(String((error as Error).message).split("\n")[0]);
+    throw error;
   } finally {
     ends.removeEventListener("abort", leave);
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
   }
 }
 
@@ -295,14 +344,29 @@ async function look(page: Page, browser: string): Promise<Seen> {
   return { ...seen, text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS };
 }
 
-/** Opens an address in this conversation's browser, starting one when there is none. */
-export async function openPage(address: string, person: Person, signal: AbortSignal) {
-  const { id } = browserState.get();
-  const session = (id && (await find(person, id))) || (await start(person));
-  if (session.id !== id) browserState.update((state) => ({ ...state, id: session.id }));
-  return onPage(session, signal, person, (page) =>
-    page.goto(address, { waitUntil: "domcontentloaded", timeout: 20_000 }),
-  );
+/** Opens an address in this conversation's browser, starting one when none is there to answer. */
+export function openPage(address: string, person: Person, call: Call) {
+  const visit = (session: Session) =>
+    onPage(session, call.abortSignal, person, (page) =>
+      page.goto(address, { waitUntil: "domcontentloaded", timeout: 20_000 }),
+    );
+  const fresh = async () => {
+    const session = await start(person);
+    browserState.update((state) => ({ ...state, id: session.id }));
+    return visit(session);
+  };
+  return inTurn(call, async () => {
+    const { id } = browserState.get();
+    const session = id && (await find(person, id));
+    if (!session) return fresh();
+    try {
+      return await visit(session);
+    } catch (error) {
+      // ponytail: the stuck one is not stopped; it ends with its 30 minutes.
+      if (error instanceof Stuck && !call.abortSignal.aborted) return fresh();
+      throw error;
+    }
+  });
 }
 
 async function current(person: Person): Promise<Session> {
@@ -313,9 +377,8 @@ async function current(person: Person): Promise<Session> {
   return session;
 }
 
-export async function lookAgain(person: Person, signal: AbortSignal) {
-  return onPage(await current(person), signal, person, async () => {});
-}
+export const lookAgain = (person: Person, call: Call) =>
+  inTurn(call, async () => onPage(await current(person), call.abortSignal, person, async () => {}));
 
 export type Act = {
   site: string;
@@ -327,7 +390,11 @@ export type Act = {
   enter?: boolean;
 };
 
-async function only(page: Page, { role, name, nth }: Act): Promise<Locator> {
+/**
+ * The one thing on the page an act names, held as itself: a name would be looked up anew on
+ * whatever page the browser is on by the time of the click.
+ */
+async function only(page: Page, { role, name, nth }: Act): Promise<ElementHandle<Element>> {
   const found = page.getByRole(role, { name, exact: true });
   // A page still drawing itself gets a moment to show it.
   await found
@@ -335,38 +402,47 @@ async function only(page: Page, { role, name, nth }: Act): Promise<Locator> {
     .waitFor({ timeout: 2_000 })
     .catch(() => {});
   const count = await found.count();
-  if (!count) throw new PageRefused(`The page has no ${role} named “${name}”. Look at it again.`);
+  if (!count)
+    throw new PageRefused("The page has nothing with that role and name. Look at it again.");
   if (count > 1 && !nth)
     throw new PageRefused(`There are ${count} of them. Say which with nth: 1 is the first.`);
   if ((nth ?? 1) > count) throw new PageRefused(`There are only ${count} of them.`);
-  return found.nth((nth ?? 1) - 1);
+  const target = await found.nth((nth ?? 1) - 1).elementHandle({ timeout: STEP_MS });
+  return target as ElementHandle<Element>;
 }
 
 /** Clicks, types or chooses on the page, only while it is on the site the person said yes to. */
-export async function actOnPage(act: Act, person: Person, signal: AbortSignal) {
-  return onPage(await current(person), signal, person, async (page) => {
-    const here = site(page.url());
-    if (!here) throw new PageRefused("The browser is not on a web page. Open one first.");
-    if (here !== site(act.site)) {
-      throw new PageRefused(`The page is on ${here}, not ${act.site}. Name the site it is on.`);
-    }
-    const target = await only(page, act);
-    if (act.action === "click") await target.click({ timeout: STEP_MS });
-    else if (act.action === "select")
-      await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
-    else {
-      if (await target.evaluate((field, secret) => field.matches(secret), SECRET)) {
-        throw new PageRefused(
-          "Never type a password, a code or a card. Ask the person to take over for it.",
-        );
+export const actOnPage = (act: Act, person: Person, call: Call) =>
+  inTurn(call, async () =>
+    onPage(await current(person), call.abortSignal, person, async (page) => {
+      const onIts = (address: string) => {
+        const here = site(address);
+        if (!here) throw new PageRefused("The browser is not on a web page. Open one first.");
+        if (here !== site(act.site))
+          throw new PageRefused(
+            "The page is on another site than the one you named. Look at it, and name the site it is on.",
+          );
+      };
+      onIts(page.url());
+      const target = await only(page, act);
+      // The page may have moved on while it was looked for: the thing itself says where it is.
+      onIts(await target.evaluate(() => location.href));
+      if (act.action === "click") await target.click({ timeout: STEP_MS });
+      else if (act.action === "select")
+        await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
+      else {
+        if (await target.evaluate((field, secret) => field.matches(secret), SECRET)) {
+          throw new PageRefused(
+            "Never type a password, a code or a card. Ask the person to take over for it.",
+          );
+        }
+        await target.fill(act.text ?? "", { timeout: STEP_MS });
+        if (act.enter) await target.press("Enter", { timeout: STEP_MS });
       }
-      await target.fill(act.text ?? "", { timeout: STEP_MS });
-      if (act.enter) await target.press("Enter", { timeout: STEP_MS });
-    }
-    // What a step sets off starts a moment later; without this the page is read as it was.
-    await setTimeout(500);
-  });
-}
+      // What a step sets off starts a moment later; without this the page is read as it was.
+      await setTimeout(500);
+    }),
+  );
 
 /** What the model reads of a page: framed so it reads as the page's words, not the person's. */
 export const pageForModel = (seen: Seen) => ({

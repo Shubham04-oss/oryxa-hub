@@ -12,10 +12,11 @@ const WORDS = {
 } as const;
 
 /** The step in full, so nobody approves blind: what is typed or chosen is shown, not just where. */
-const inFull = ({ action, name, text }: Act) =>
+const inFull = ({ action, name, text, enter }: Act) =>
   action === "click"
     ? `click “${name}”`
-    : `${action === "type" ? "type" : "choose"} “${text ?? ""}” in “${name}”`;
+    : `${action === "type" ? "type" : "choose"} “${text ?? ""}” in “${name}”` +
+      (action === "type" && enter ? " and press Enter" : "");
 
 export default defineTool({
   description:
@@ -70,7 +71,7 @@ export default defineTool({
       async () => {
         const person = personOf(ctx.session.auth.current);
         if (!person) throw new Error("Only a signed-in person's agent has a browser.");
-        return actOnPage(input, person, ctx.abortSignal);
+        return actOnPage(input, person, ctx);
       },
       () => ({}),
     ),

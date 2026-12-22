@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
 import { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
+import { emptySessionView, foldEvents } from "eve/events";
 import type { ToolContext } from "eve/tools";
 import type { Page } from "playwright-core";
 import {
@@ -41,8 +42,8 @@ const open = tool(browserOpen);
 const look = tool(browserLook);
 const act = tool(browserAct);
 
-/** A call by Ada's agent, after she wrote `said`. */
-const ctx = (said = "") =>
+/** A call by Ada's agent, after she wrote `said`, which stops when `signal` says so. */
+const ctx = (said = "", signal = new AbortController().signal) =>
   ({
     session: {
       id: "ses_abc",
@@ -57,12 +58,22 @@ const ctx = (said = "") =>
       },
     },
     callId: "call_7",
-    abortSignal: new AbortController().signal,
+    abortSignal: signal,
     messages: [{ role: "user", content: said }],
   }) as unknown as ToolContext;
 
 /** AWS, as far as these need it: one session, whose name and status a test may change. */
-const cloud = { name: "", status: "READY", stream: "ENABLED", endpoint: "ws://127.0.0.1:1/" };
+const cloud = {
+  id: "01BROWSER",
+  name: "",
+  status: "READY",
+  stream: "ENABLED",
+  endpoint: "ws://127.0.0.1:1/",
+  /** Nothing answers at the session's stream, until another is started. */
+  stuck: false,
+  /** Runs as AWS gets each command, which is before its answer. */
+  gets: (_command: string) => {},
+};
 let sent: { command: string; input: Input }[] = [];
 let state: ReturnType<typeof browserState.get>;
 
@@ -78,7 +89,8 @@ beforeEach(() => {
   rmSync(join(dir, ".eve"), { recursive: true, force: true });
   mock.restoreAll();
   process.env.HUB_BROWSER_REGION = "ap-south-1";
-  Object.assign(cloud, { name: "", status: "READY", stream: "ENABLED" });
+  Object.assign(cloud, { id: "01BROWSER", name: "", status: "READY", stream: "ENABLED" });
+  Object.assign(cloud, { stuck: false, gets: () => {} });
   sent = [];
   state = { yes: [] };
   mock.method(browserState, "get", () => state);
@@ -90,18 +102,24 @@ beforeEach(() => {
     "send",
     async (command: { constructor: { name: string }; input: Input }) => {
       sent.push({ command: command.constructor.name, input: command.input });
+      cloud.gets(command.constructor.name);
       const update = command.input.streamUpdate as
         | { automationStreamUpdate: { streamStatus: string } }
         | undefined;
       cloud.stream = update?.automationStreamUpdate.streamStatus ?? cloud.stream;
-      if (command.constructor.name === "StartBrowserSessionCommand")
-        cloud.name = String(command.input.name);
+      if (command.constructor.name === "StartBrowserSessionCommand") {
+        if (cloud.name) cloud.id = "02BROWSER";
+        Object.assign(cloud, { name: command.input.name, stuck: false });
+      }
       return {
-        sessionId: "01BROWSER",
+        sessionId: cloud.id,
         name: cloud.name,
         status: cloud.status,
         streams: {
-          automationStream: { streamEndpoint: cloud.endpoint, streamStatus: cloud.stream },
+          automationStream: {
+            streamEndpoint: cloud.stuck ? "ws://127.0.0.1:1/" : cloud.endpoint,
+            streamStatus: cloud.stream,
+          },
           liveViewStream: {
             streamEndpoint:
               "https://bedrock-agentcore.ap-south-1.amazonaws.com/browser-streams/aws.browser.v1/sessions/01BROWSER/live-view",
@@ -204,6 +222,55 @@ test("a yes to browser_act is remembered for its person and site; any other tool
   assert.deepEqual(state.yes, [`${ada.personId} hetzner.com`]);
 });
 
+test("only an accepted card is remembered, and only one that asked to approve", async () => {
+  const { default: hook } = await import("#hooks/browser-sites.ts");
+  // The events as eve writes them, folded into the view it hands a hook.
+  const answer = async (outcome: "accepted" | "declined", kind: "approval" | "question") => {
+    state = { yes: [] };
+    const event = (line: number, type: string, data: object) => ({
+      type,
+      data,
+      scope: { turnId: "turn_0" },
+      meta: { at: "2026-12-22T07:28:06.033Z", position: { line, index: 0 }, endOfLine: true },
+    });
+    const settled = event(2, "interaction.settled", { interactionId: "int_1", outcome });
+    const view = foldEvents(emptySessionView(), [
+      event(0, "call.requested", {
+        callId: "call_7",
+        capability: { name: "browser_act", kind: "tool" },
+        input: { site: "hetzner.com" },
+        owner: { runId: "run_1" },
+      }),
+      event(1, "interaction.opened", {
+        interactionId: "int_1",
+        request: { kind, prompt: "Use hetzner.com for you?" },
+        subject: { callId: "call_7" },
+      }),
+      settled,
+    ] as unknown as Parameters<typeof foldEvents>[1]);
+    const run = hook.events?.["interaction.settled"] as (e: unknown, c: unknown) => unknown;
+    await run(settled, { session: ctx().session, view });
+    return state.yes;
+  };
+  assert.deepEqual(await answer("accepted", "approval"), [`${ada.personId} hetzner.com`]);
+  assert.deepEqual(await answer("declined", "approval"), []);
+  assert.deepEqual(await answer("accepted", "question"), []);
+});
+
+test("an AWS error fails the step by its name, never its message", async () => {
+  state = { id: "01BROWSER", yes: [] };
+  cloud.gets = () => {
+    throw Object.assign(new Error("User: arn:aws:sts::123456789012:assumed-role/hub"), {
+      name: "AccessDeniedException",
+    });
+  };
+  await assert.rejects(look({}, ctx()), (error: Error) => {
+    assert.match(error.message, /AccessDeniedException/);
+    assert.doesNotMatch(String(error.stack), /arn:aws/);
+    return true;
+  });
+});
+
 test("the labels name the site and the step, never what is typed", () => {
   const opened = browserOpen.label as {
     start: (i: Input) => string;
@@ -245,13 +312,23 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
   const LOGIN = `<title>Sign in</title><label>Password <input type="password"></label>
     <label>Code <input autocomplete="one-time-code"></label>
     <label>Card <input autocomplete="billing CC-number"></label>`;
+  /** Its button cannot be pressed yet, and it leaves for another site, which has one like it. */
+  const LEAVES = (there: string) => `<title>Leaves</title><button disabled>Pay</button>
+    <label>Note <input disabled></label>
+    <script>setTimeout(() => { location.href = "${there}" }, 1500)</script>`;
+  const BANK = `<title>Bank</title><button onclick="document.title='Paid'">Pay</button>
+    <label>Note <input oninput="document.title='Typed'"></label>`;
   let site: Server;
   let home: string;
   let host: string;
   let browser: ChildProcess;
   let profile: string;
+  /** Runs as the page that leaves reaches the other site. */
+  let onBank = () => {};
   before(async () => {
     site = createServer((request, response) => {
+      if (request.url?.startsWith("/drops")) return void request.socket.destroy();
+      if (request.url === "/bank") onBank();
       response.setHeader("content-type", "text/html");
       response.end(
         request.url === "/two"
@@ -260,7 +337,11 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
             ? "<title>Popup</title><button onclick='window.close()'>Done</button>"
             : request.url === "/login"
               ? LOGIN
-              : SHOP,
+              : request.url === "/leaves"
+                ? LEAVES(`http://bank.localhost:${request.socket.localPort}/bank`)
+                : request.url === "/bank"
+                  ? BANK
+                  : SHOP,
       );
     });
     await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
@@ -302,7 +383,10 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
     if (page) await does(page);
     await connected.close();
   };
-  beforeEach(() => byHand((page) => page.goto("about:blank")));
+  beforeEach(() => {
+    onBank = () => {};
+    return byHand((page) => page.goto("about:blank"));
+  });
   const go = () => open({ url: home }, ctx(`look at ${home}`));
   const step = (input: Input) => act({ site: host, role: "button", ...input }, ctx());
 
@@ -354,16 +438,99 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
     await go();
     await assert.rejects(step({ action: "click", name: "Buy" }), /2 of them/);
     assert.equal((await step({ action: "click", name: "Buy", nth: 2 })).title, "second");
-    await assert.rejects(step({ action: "click", name: "Sell" }), /no button named “Sell”/);
+    await assert.rejects(
+      step({ action: "click", name: "Sell" }),
+      /nothing with that role and name/,
+    );
   });
 
   test("acts only on the site it named, so one site's yes never covers another", async () => {
     await go();
     await assert.rejects(
       act({ site: "bank.example", action: "click", role: "link", name: "Compare plans" }, ctx()),
-      /is on shop\.localhost/,
+      /on another site than the one you named/,
     );
     assert.equal((await look({}, ctx())).title, "Shop");
+  });
+
+  test("a step never follows the page to another site, however late it goes there", async () => {
+    for (const input of [
+      { action: "click", name: "Pay" },
+      { action: "type", role: "textbox", name: "Note", text: "for Sam" },
+    ]) {
+      await open({ url: `${home}leaves` }, ctx(`${home}leaves`));
+      await assert.rejects(step(input));
+      assert.equal((await look({}, ctx())).title, "Bank");
+    }
+  });
+
+  test("steps asked for together take turns, in one browser", async () => {
+    const [two, shop] = await Promise.all([
+      open({ url: `${home}two` }, ctx(`${home}two`)),
+      open({ url: home }, ctx(home)),
+    ]);
+    assert.deepEqual([two.title, shop.title], ["Two", "Shop"]);
+    assert.equal(commands().filter((command) => command === "Start").length, 1);
+    const [clicked, seen] = await Promise.all([
+      step({ action: "click", role: "link", name: "Compare plans" }),
+      look({}, ctx()),
+    ]);
+    assert.deepEqual([clicked.title, seen.title], ["Two", "Two"]);
+    // One that fails does not hold up the next.
+    const [failed, after] = await Promise.allSettled([
+      step({ action: "click", name: "Sell" }),
+      look({}, ctx()),
+    ]);
+    assert.deepEqual([failed.status, after.status], ["rejected", "fulfilled"]);
+  });
+
+  test("Stop stops a step, before it starts and while it connects", async () => {
+    await go();
+    const click = { site: host, role: "button", action: "click", name: "Buy", nth: 1 };
+    sent = [];
+    await assert.rejects(act(click, ctx("", AbortSignal.abort())));
+    assert.deepEqual(commands(), []);
+    const stop = new AbortController();
+    cloud.gets = () => stop.abort();
+    await assert.rejects(act(click, ctx("", stop.signal)));
+    assert.equal((await look({}, ctx())).title, "Shop");
+  });
+
+  test("taking over mid-step tells the agent to wait, not that its step failed", async () => {
+    await open({ url: `${home}leaves` }, ctx(`${home}leaves`));
+    onBank = () => {
+      cloud.stream = "DISABLED";
+    };
+    await assert.rejects(step({ action: "click", name: "Pay" }), { name: "PageHeld" });
+  });
+
+  test("taking over while the agent connects tells it to wait, and starts no other browser", async () => {
+    await go();
+    cloud.stuck = true;
+    let gets = 0;
+    cloud.gets = () => {
+      if (++gets === 2) cloud.stream = "DISABLED";
+    };
+    await assert.rejects(go(), { name: "PageHeld" });
+    assert.deepEqual(commands(), ["Start", "Get", "Get"]);
+  });
+
+  test("a browser that stopped answering is left for a new one at the next open", async () => {
+    await go();
+    cloud.stuck = true;
+    await assert.rejects(look({}, ctx()), /does not answer.*Open the page again/);
+    const seen = await go();
+    assert.deepEqual([seen.title, seen.browser], ["Shop", "02BROWSER"]);
+    assert.equal(state.id, "02BROWSER");
+  });
+
+  test("a page that does not open is said by its code, never its address", async () => {
+    const url = `${home}drops?token=abc`;
+    await assert.rejects(open({ url }, ctx(url)), (error: Error) => {
+      assert.match(error.message, /did not open \(net::ERR_\w+\)/);
+      assert.doesNotMatch(String(error.stack), /token|shop\.localhost/);
+      return true;
+    });
   });
 
   test("never types a password or a code, and never reads a page with one filled in", async () => {

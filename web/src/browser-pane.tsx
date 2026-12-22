@@ -58,7 +58,10 @@ export function AgentBrowser(props: {
 }) {
   const app = useContext(AppElement);
   const { id, url } = props.at;
-  const [open, setOpen] = useState(() => !narrow());
+  const [open, setOpen] = useState(
+    // With the navigation open there is room for all three only on a wide window (tokens.css).
+    () => !narrow(app?.dataset.side === "open" ? "61.99rem" : undefined),
+  );
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>({ state: "loading" });
   /** The person has seen it or asked for it, so its end is said. */
@@ -192,8 +195,11 @@ export function BrowserView(props: {
   return (
     <aside className="browser" aria-label="Browser">
       <header className="browser-head">
-        <span className="browser-site">{site(props.url)}</span>
-        <span className="browser-path trunc">{pathOf(props.url)}</span>
+        {/* The address is the agent's last step's: the person may have moved on from it since. */}
+        <span className="browser-site">
+          {mine ? `Last on ${site(props.url)}` : site(props.url)}
+        </span>
+        {!mine && <span className="browser-path trunc">{pathOf(props.url)}</span>}
         <button type="button" className="icon-button" onClick={props.onHide}>
           <Icon name="close" />
           <span className="sr-only">Hide the browser</span>
@@ -235,8 +241,9 @@ export function BrowserView(props: {
           <button
             type="button"
             className={mine ? "button small solid" : "button small"}
-            disabled={props.handing}
-            onClick={() => props.onHand(mine ? "agent" : "person")}
+            // Not disabled, which would drop the keyboard's place each time the page changes hands.
+            aria-disabled={props.handing || undefined}
+            onClick={() => props.handing || props.onHand(mine ? "agent" : "person")}
           >
             {mine ? "Give back" : "Take over"}
           </button>

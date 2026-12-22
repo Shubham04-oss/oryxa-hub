@@ -216,7 +216,8 @@ forwarded.
   keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
-  page is on the site the call names. Passwords, codes and cards are the person's to type: the tool
+  page is on the site the call names: it holds the very thing it checked, so a page that moves on
+  mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the tool
   refuses the fields a site marks as such, and reads no page while one is filled in. Leaving the last
   "Pay" or "Send" to the person is an instruction, not a lock.
 - Only the person whose agent opened a browser can see it or take it over: the hub compares the
@@ -309,6 +310,8 @@ The operator public key is configuration, not a secret.
   person's level never applies (`test/permission.test.ts`).
 - A yes to acting on a site covers that site, that person and that conversation only; another
   person's browser cannot be seen or taken over (`test/permission.test.ts`, `test/browser.test.ts`).
+- A click or typing approved for one site never lands on another the page went to meanwhile, and an
+  error from the browser carries no address or word of the page (`test/browser.test.ts`).
 - One person's memory is never recalled into another person's turn.
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another

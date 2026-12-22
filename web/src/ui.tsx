@@ -2,8 +2,8 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 /** The sidebars sit over the page on a narrow screen, so they start closed there. */
-export const narrow = () =>
-  typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
+export const narrow = (upTo = "47.99rem") =>
+  typeof window !== "undefined" && window.matchMedia(`(max-width: ${upTo})`).matches;
 
 /** The hub refused this page for this person. Only the data layer throws it. */
 export class NotAvailable extends Error {}

@@ -215,9 +215,9 @@ function Conversation(props: { id: string; saved: SavedChat }) {
           using={agent.status === "busy"}
           asking={asking}
           // The agent stopped to wait for the page, so it needs a word to carry on. One that is
-          // waiting for a yes carries on with that, and a message would take its question away.
+          // waiting for any yes carries on with that, and a message would take its question away.
           onGivenBack={() => {
-            if (!asking) void send("The page is yours again.", []).catch(() => {});
+            if (!prompts.length) void send("The page is yours again.", []).catch(() => {});
           }}
         />
       )}

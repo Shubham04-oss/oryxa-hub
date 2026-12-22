@@ -321,7 +321,8 @@ textarea {
 .button:disabled,
 .icon-button:disabled,
 .send:disabled,
-.link-button:disabled {
+.link-button:disabled,
+.button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -1933,6 +1934,21 @@ dialog.settings[open] {
   display: block;
   height: 28px;
   -webkit-app-region: drag;
+}
+
+/* No room for three: with the navigation open, the browser takes the page's place until hidden. */
+@media (min-width: 48rem) and (max-width: 61.99rem) {
+  .app[data-side="open"]:has(> .browser) {
+    grid-template-columns: var(--side-width) minmax(0, 1fr);
+  }
+
+  .app[data-side="open"] > .browser {
+    grid-column: 2;
+  }
+
+  .app[data-side="open"]:has(> .browser) .app-main {
+    display: none;
+  }
 }
 
 /* Narrow screens: the sidebar sits over the page, behind the navigation button. */
