@@ -347,6 +347,18 @@ describe("chat", () => {
     expect(line()).toBeUndefined();
   });
 
+  it("says so too while the browser fills the page, which covers every card", async () => {
+    const slot = document.createElement("div");
+    const back = vi.fn();
+    const covered = { messages: [sent, asking], prompts: [profilePrompt], slot, onLeaveSlot: back };
+    await draw(view(covered));
+    expect(slot.querySelector(".composer [role=status]")?.textContent).toBe(
+      "Waiting for your yes: change your profileShow",
+    );
+    await press("button", "Show", slot);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
   it("shows an approval as a card with its buttons, and keeps the box usable", async () => {
     const prompt = {
       interactionId: "q1",

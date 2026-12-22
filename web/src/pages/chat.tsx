@@ -502,7 +502,8 @@ export function ChatView(props: {
       observer.observe(card);
     return () => observer.disconnect();
   }, [inlineIds]);
-  const awayPrompt = inline.find((p) => p.interactionId === away);
+  // While the browser fills the page it covers the whole conversation, cards included.
+  const awayPrompt = props.slot ? inline[0] : inline.find((p) => p.interactionId === away);
   // A reply is live while its turn runs, though the person may have written since (eve steers).
   const isLive = (message: EveMessage) =>
     (props.working || props.resuming) &&

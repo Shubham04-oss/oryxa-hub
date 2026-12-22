@@ -285,6 +285,15 @@
   color: var(--ink-faint);
 }
 
+/* Where there is no room for both, the step's own words keep more of it. */
+.tool-row > .tool-tail {
+  flex-shrink: 4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tools button > .icon {
   transition: rotate 0.15s ease;
 }
@@ -547,6 +556,8 @@ a.tool-call {
   flex-direction: column;
   flex-shrink: 0;
   gap: 10px;
+  /* Its own, since the panel sets smaller type and holds this while the browser fills the page. */
+  font: var(--type-body);
 }
 
 .chat[data-new] > .chat-foot {

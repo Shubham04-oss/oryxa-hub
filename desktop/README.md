@@ -109,6 +109,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A tray icon, and a menu item to check for updates or restart into one now.
 - Running chats on the person's own Claude or Codex (milestone 2, "Local eve").
 - ⌘K search: the design draws it, but there is no screen for it yet.
-- Native notifications: the web app sends none yet.
+- Notifications while the app is closed: the web app sends them, through the web's own API, only
+  while its window is open.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
   tries again.
