@@ -348,25 +348,7 @@ textarea.field {
   letter-spacing: 0.3em;
 }
 
-/* Needs you: the count, the dot and the label are gold, and always come with words. */
-.count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  font: 600 11px / 1 var(--font-sans);
-  color: var(--ink-on-accent);
-  background: var(--gold);
-  border-radius: var(--radius-pill);
-}
-
-.icon-button .count {
-  position: absolute;
-  top: -3px;
-  right: -5px;
-}
-
+/* Needs you: the dot and the label are gold, and always come with words. */
 .needs-count,
 .needs-you {
   color: var(--gold);
@@ -898,7 +880,6 @@ dialog.confirm[open] {
   border-radius: var(--radius-sm);
 }
 
-.nav-item .count,
 .chat-row .caption {
   flex-shrink: 0;
   margin-left: auto;

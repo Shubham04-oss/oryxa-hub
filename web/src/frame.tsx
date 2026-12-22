@@ -1,4 +1,4 @@
-// The frame around every signed-in page: navigation, whether something needs you, and the way out.
+// The frame around every signed-in page: navigation and the way out.
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { type Person, useSession } from "./auth.tsx";
@@ -145,8 +145,6 @@ function SignedInFrame(props: {
 }
 
 const titles = [
-  ["/today", "Today"],
-  ["/inbox", "Inbox"],
   ["/agents", "Agents"],
   ["/settings", "Settings"],
 ] as const;
@@ -179,12 +177,6 @@ export function FrameView(props: {
     : titles.find(([path]) => pathname.startsWith(path))?.[1];
   const name = frame?.displayName ?? props.person.email ?? "You";
   const open = frame?.inboxCount ?? 0;
-  const count = open > 0 && (
-    <span className="count">
-      <span aria-hidden="true">{open}</span>
-      <span className="sr-only"> ({open} open)</span>
-    </span>
-  );
   // On a narrow screen the sidebar covers the page, so following a link closes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
@@ -216,8 +208,6 @@ export function FrameView(props: {
         >
           <Icon name="sidebar" />
           <span className="sr-only">Navigation</span>
-          {/* What needs you stays in sight when the navigation is hidden. */}
-          {!sideOpen && count}
         </button>
         {title && <span className="app-title">{title}</span>}
         <Link to="/chat/$id" params={{ id: newChatId() }} className="button pill new-chat">
@@ -257,12 +247,6 @@ export function FrameView(props: {
           </Link>
           <ul className="nav-list">
             <li>
-              <Link to="/today" className="nav-item">
-                <Icon name="today" />
-                Today
-              </Link>
-            </li>
-            <li>
               <Link
                 to="/"
                 className="nav-item"
@@ -271,13 +255,6 @@ export function FrameView(props: {
               >
                 <Icon name="chat" />
                 Chat
-              </Link>
-            </li>
-            <li>
-              <Link to="/inbox" className="nav-item">
-                <Icon name="inbox" />
-                Inbox
-                {count}
               </Link>
             </li>
             <li>

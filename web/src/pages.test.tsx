@@ -33,7 +33,7 @@ import {
   start,
 } from "./pages/sign-in.tsx";
 import { TodayView } from "./pages/today.tsx";
-import { isAppPath } from "./router.tsx";
+import { isAppPath, router } from "./router.tsx";
 import { ToolCalls, ToolRow, toolRow } from "./tool-row.tsx";
 import type { Load } from "./ui.tsx";
 import { ConfirmDialog, waited } from "./ui.tsx";
@@ -784,8 +784,10 @@ describe("app frame", () => {
 
   it("shows navigation, who is signed in and sign out", async () => {
     const html = await frame(ready(data));
-    for (const label of ["Chat", "Today", "Inbox", "Agents", "Settings", "Sign out", "Acme"])
+    for (const label of ["Chat", "Agents", "Settings", "Sign out", "Acme"])
       expect(html).toContain(label);
+    // Hidden: an approval already shows in its conversation.
+    for (const label of ["Today", "Inbox"]) expect(html).not.toContain(label);
     expect(html).toContain("a@example.com");
   });
 
@@ -821,11 +823,6 @@ describe("app frame", () => {
     expect(removed).toContain("Sign out");
     expect(removed).not.toContain("<nav");
     expect(standIn).toContain("Sign-out did not reach the hub.");
-  });
-
-  it("hides the inbox count at zero and shows it otherwise", async () => {
-    expect(await frame(ready(data))).not.toContain("open)");
-    expect(await frame(ready({ ...data, inboxCount: 3 }))).toContain("(3 open)");
   });
 
   it("shows the chosen name instead of the email", async () => {
@@ -1713,6 +1710,12 @@ describe("confirm dialog", () => {
     expect(html).toContain("Type &quot;delete&quot; to confirm");
     expect(html).toMatch(/<button type="button" disabled="">Delete<\/button>/);
   });
+});
+
+it("the hidden pages' addresses open a chat: the Mac app's 0.1.0 menu still sends people there", () => {
+  const chat = router.routesByPath["/"].options.component;
+  expect(router.routesByPath["/today"].options.component).toBe(chat);
+  expect(router.routesByPath["/inbox"].options.component).toBe(chat);
 });
 
 it("the Mac app's menu may open only a page of this site", () => {

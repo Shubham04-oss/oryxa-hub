@@ -15,8 +15,8 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
   800×600, below which the web app folds its sidebar away.
 - **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
-  Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents (Today ⌘1, Inbox ⌘2,
-  Agents ⌘3), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
+  Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents
+  (Agents ⌘1), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
   reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
   `src/rules.ts`), the way a link inside it does, so nothing reloads. Toggle Sidebar sends the page
   an `oryxa-hub:toggle-sidebar` event, which the web app's frame listens for.
@@ -24,7 +24,8 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
   in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number. The
-  count is 0 until the hub serves the inbox, so the badge stays empty for now.
+  count is always 0, since the hub serves no inbox and the Inbox page is hidden, so the badge stays
+  empty.
 
 The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
 sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
