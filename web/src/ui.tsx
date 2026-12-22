@@ -1,4 +1,6 @@
-// Shared pieces, built once. Every page uses these; their look lives in tokens.css.
+// Shared pieces, built once. Every page uses these; their look lives in tokens.css, and Base UI gives
+// the harder controls their keyboard and screen-reader behaviour.
+import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 /** The sidebars sit over the page on a narrow screen, so they start closed there. */
@@ -92,6 +94,20 @@ export function SaveStatus({ state }: { state: SaveState }) {
       </span>
     );
   return null;
+}
+
+/** An on/off setting. It shows `on` as given: the owner of the setting says whether it changed. */
+export function Switch(props: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <BaseSwitch.Root
+      className="switch"
+      aria-label={props.label}
+      checked={props.on}
+      onCheckedChange={(on) => props.onChange(on)}
+    >
+      <BaseSwitch.Thumb className="switch-knob" />
+    </BaseSwitch.Root>
+  );
 }
 
 /** One line when a section has nothing to show. */
@@ -209,6 +225,19 @@ const icons = {
       <path d="M14 3v5h5" />
     </>
   ),
+  person: (
+    <>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c1.2-3.5 3.9-5 7-5s5.8 1.5 7 5" />
+    </>
+  ),
+  account: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <path d="M3 10h18M7 15h4" />
+    </>
+  ),
+  laptop: <path d="M5 6h14v10H5zM2 19h20" />,
   external: <path d="M13 5h6v6M19 5l-9 9M17 14v5H5V7h5" />,
   spinner: (
     <g className="spin">
@@ -346,7 +375,14 @@ export function ConfirmDialog(props: {
   }, []);
   const ready = props.word === undefined || typed === props.word;
   return (
-    <dialog ref={ref} className="confirm" aria-labelledby={titleId} onCancel={props.onCancel}>
+    <dialog
+      ref={ref}
+      className="confirm"
+      aria-labelledby={titleId}
+      onCancel={props.onCancel}
+      // Escape closes this alone, not the window it was asked in.
+      onKeyDown={(event) => event.key === "Escape" && event.stopPropagation()}
+    >
       <h2 id={titleId}>{props.title}</h2>
       {props.children}
       {props.word !== undefined && (
