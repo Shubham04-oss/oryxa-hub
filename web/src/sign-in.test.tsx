@@ -1,6 +1,8 @@
+// @vitest-environment happy-dom
 // Signing in and up against a fake hub: every step, every answer, and what the browser keeps.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { endSession, safeReturnTo } from "./auth.tsx";
+import { act } from "react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession, type Session, SessionProvider, safeReturnTo } from "./auth.tsx";
 import { type AuthApi, authApi, HubError, whoIsSignedIn } from "./data/auth.ts";
 import { importOldChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
 import {
@@ -10,9 +12,10 @@ import {
   type Mode,
   normalizeCode,
   oneAtATime,
+  SignInPage,
   start,
 } from "./pages/sign-in.tsx";
-import { noop, render } from "./test-kit.tsx";
+import { draw, named, noop, press, render, type } from "./test-kit.tsx";
 
 describe("returning after sign-in", () => {
   it("returns only to a place on this origin", () => {
@@ -237,7 +240,11 @@ describe("one request at a time", () => {
   });
 });
 
-describe("sign-in and sign-up screens", () => {
+// The Mac app keeps the screens it had until its own new ones are built, so both must hold.
+describe.each(["web", "Mac app"])("sign-in and sign-up screens: %s", (place) => {
+  const onMac = place === "Mac app";
+  beforeAll(() => void document.documentElement.classList.toggle("mac-app", onMac));
+  afterAll(() => document.documentElement.classList.remove("mac-app"));
   const typed = { email: "", code: "", name: "" };
   const screen = (
     mode: Mode,
@@ -297,8 +304,9 @@ describe("sign-in and sign-up screens", () => {
       ],
     });
     expect(html).toContain("Choose an organization");
-    expect(html).toContain(">Acme</button>");
-    expect(html).toContain(">Globex</button>");
+    const names = [...html.matchAll(/<button.*?<\/button>/g)].map(([b]) => b.replace(/<.*?>/g, ""));
+    // On the web each name follows its letter, which screen readers skip.
+    expect(names).toEqual(onMac ? ["Acme", "Globex"] : ["AAcme", "GGlobex"]);
   });
 
   it("removed: Not available, and nothing else", async () => {
@@ -306,12 +314,16 @@ describe("sign-in and sign-up screens", () => {
     expect(html).toContain("Not available.");
     expect(html).not.toContain("<input");
     expect(html).not.toContain("<button");
-    expect(html).not.toContain("Oryxa");
+    expect(html).not.toContain("<a ");
+    // The web keeps its header, as drawn.
+    expect(html.includes("Oryxa")).toBe(!onMac);
   });
 
   it("busy: the button is off while sending, checking or creating", async () => {
     expect(await screen("sign-in", {}, { busy: true })).toMatch(
-      /disabled="" aria-busy="true">Send code/,
+      onMac
+        ? /disabled="" aria-busy="true">Send code/
+        : /aria-disabled="true" aria-busy="true">Sending/,
     );
     expect(await screen("sign-in", { step: "code" }, { busy: true })).toContain("Checking");
     expect(await screen("sign-up", { step: "team" }, { busy: true })).toContain("Creating");
@@ -357,6 +369,142 @@ describe("sign-in and sign-up screens", () => {
     for (const step of ["email", "code", "team", "organization"] as const)
       for (const mode of ["sign-in", "sign-up"] as const)
         expect(await screen(mode, { step }), `${mode} ${step}`).not.toContain('type="password"');
+  });
+});
+
+describe("signing in on the web, as a person does it", () => {
+  const sent: string[] = [];
+  /** Sign in as the app shows it, against a hub that answers in turn; `undefined` never answers. */
+  const signIn = async (...answers: (readonly [status: number, body: object] | undefined)[]) => {
+    sent.length = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      sent.push(`${url.replace("/eve/v1/auth/", "")} ${init.body}`);
+      const next = answers.shift();
+      if (!next) return new Promise(noop);
+      return new Response(JSON.stringify(next[1]), { status: next[0] });
+    });
+    const session = { status: "signed-out", reload: noop } as unknown as Session;
+    return draw(
+      <SessionProvider value={session}>
+        <SignInPage />
+      </SessionProvider>,
+    );
+  };
+  afterEach(() => vi.unstubAllGlobals());
+  const ok = [200, { ok: true }] as const;
+  const no = (status: number, code: string) => [status, { ok: false, code }] as const;
+  const fields = (page: HTMLElement) => [
+    ...page.querySelectorAll<HTMLInputElement>("input:not([aria-hidden])"),
+  ];
+  const code = (page: HTMLElement) =>
+    fields(page)
+      .map((box) => box.value)
+      .join("");
+  /** Types where the person is, a letter at a time. */
+  const keys = async (text: string) => {
+    for (const letter of text) await type(document.activeElement as HTMLInputElement, letter);
+  };
+  const toCode = async (page: HTMLElement) => {
+    await type(fields(page)[0], "a@example.com");
+    await press("button", "Send code");
+  };
+
+  it("half an address or half a code is answered here, and typing on clears the line", async () => {
+    const page = await signIn(ok);
+    await type(fields(page)[0], "a@");
+    await press("button", "Send code");
+    expect(page.textContent).toContain("Enter a valid email address.");
+    expect(document.activeElement).toBe(fields(page)[0]);
+    await type(fields(page)[0], "a@example.com");
+    expect(page.textContent).not.toContain("Enter a valid email address.");
+    expect(sent).toEqual([]);
+
+    await press("button", "Send code");
+    await keys("418");
+    await press("button", "Sign in");
+    expect(page.textContent).toContain("That code is not right, or it has expired.");
+    // Back at the first empty box, so the rest of the code can follow.
+    expect(document.activeElement).toBe(fields(page)[3]);
+    await keys("2");
+    expect(page.textContent).not.toContain("That code is not right");
+    expect(code(page)).toBe("4182");
+    expect(sent).toEqual(['code/start {"email":"a@example.com"}']);
+  });
+
+  it("a wrong code stays, and the next one is typed over it", async () => {
+    const page = await signIn(ok, no(400, "invalid_code"), [200, { ok: true, next: "done" }]);
+    await toCode(page);
+    await keys("418207");
+    await press("button", "Sign in");
+    expect(page.textContent).toContain("That code is not right, or it has expired.");
+    expect(code(page)).toBe("418207");
+    await keys("123456");
+    await press("button", "Sign in");
+    expect(sent.slice(1)).toEqual([
+      'code/verify {"email":"a@example.com","code":"418207"}',
+      'code/verify {"email":"a@example.com","code":"123456"}',
+    ]);
+    expect(page.textContent).toContain("Signing you in");
+  });
+
+  it("a new code empties the boxes, but a refusal to send one keeps what was typed", async () => {
+    const page = await signIn(ok, no(429, "slow_down"), ok);
+    await toCode(page);
+    await keys("418");
+    await press("button", "Send a new code");
+    expect(page.textContent).toContain("Too many tries.");
+    expect(code(page)).toBe("418");
+    await press("button", "Send a new code");
+    expect(page.textContent).toContain("We sent a new code.");
+    expect(code(page)).toBe("");
+    expect(document.activeElement).toBe(fields(page)[0]);
+  });
+
+  it("keeps what is typed while a request is on its way, and sends only one", async () => {
+    let answer = noop;
+    const page = await signIn();
+    vi.stubGlobal("fetch", (url: string) => {
+      sent.push(url);
+      return new Promise<Response>((resolve) => {
+        answer = () => resolve(new Response(JSON.stringify({ code: "x" }), { status: 503 }));
+      });
+    });
+    await toCode(page);
+    await type(fields(page)[0], "ab@example.com");
+    // Enter, while the button says Sending.
+    await press("button", "Sending");
+    await act(async () => answer());
+    expect(sent).toHaveLength(1);
+    expect(page.textContent).toContain("Cannot reach the hub.");
+    expect(fields(page)[0].value).toBe("ab@example.com");
+  });
+
+  it("an organization that did not go through stays the one picked", async () => {
+    const organizations = [
+      { id: "o1", name: "Acme" },
+      { id: "o2", name: "Globex" },
+    ];
+    const page = await signIn(
+      ok,
+      [200, { ok: true, next: "choose_organization", organizations }],
+      no(503, "auth_unavailable"),
+      undefined,
+    );
+    await toCode(page);
+    await keys("418207");
+    await press("button", "Sign in");
+    expect(document.activeElement).toBe(named("button", "AAcme"));
+    const globex = named("button", "GGlobex");
+    globex?.focus();
+    await press("button", "GGlobex");
+    expect(page.textContent).toContain("Cannot reach the hub.");
+    expect(document.activeElement).toBe(globex);
+    await press("button", "Try again");
+    expect(sent.slice(2)).toEqual(Array(2).fill('organization {"organizationId":"o2"}'));
+    // On its way: the rows do nothing.
+    expect(page.querySelector("h1")?.textContent).toBe("Signing you in");
+    await press("button", "AAcme");
+    expect(sent).toHaveLength(4);
   });
 });
 
