@@ -207,6 +207,9 @@ describe("ask or do anything, against the database", needsDatabase, () => {
 
   test("with do_anything, it runs without asking, through the Settings page's code and event", async () => {
     await permit(ada, "do_anything");
+    await db.superuser(
+      `update profile set quiet_start = '22:00', quiet_end = '07:30' where person_id = '${ada.personId}'`,
+    );
     assert.equal(await asks(caller(ada)), "approved");
     assert.deepEqual(await run(caller(ada), { name: "Ada", workStart: "09:30" }), {
       changed: ["name", "work_start"],
@@ -217,6 +220,8 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       timeZone: "",
       workStart: "09:30",
       workEnd: "",
+      quietStart: "22:00",
+      quietEnd: "07:30",
     });
     const changed = published().filter((event) => event.type === "profile.changed");
     assert.deepEqual(
