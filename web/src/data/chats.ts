@@ -1,5 +1,5 @@
 // The person's list of conversations, kept by the hub, and what each needs to reopen: eve's session,
-// which replays it. This browser keeps nothing about a conversation, so the list follows the person
+// which replays it. This browser keeps only what has not been sent, so the list follows the person
 // to any browser or the Mac app, and signing out leaves none of it behind.
 import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
@@ -64,7 +64,7 @@ export async function loadChat(id: string): Promise<SavedChat> {
 const SPACING = /[\s\u0000-\u001f\u007f]+/g;
 
 /** A title as the hub takes it: the first line, on one line, at most 80 characters. */
-const titleOf = (firstLine: string) =>
+export const titleOf = (firstLine: string) =>
   firstLine.split("\n")[0].replace(SPACING, " ").trim().slice(0, 80).trim() || "New conversation";
 
 /** Before each message: creates the list entry or marks it active; the title stays the first line. */
@@ -93,9 +93,9 @@ function readOld(key: string): unknown {
   }
 }
 
-const removeOld = (prefix: string) => {
-  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
-  for (const key of keys) if (key?.startsWith(prefix)) localStorage.removeItem(key);
+const removeOld = (prefix: string, from: Storage = localStorage) => {
+  const keys = Array.from({ length: from.length }, (_, i) => from.key(i));
+  for (const key of keys) if (key?.startsWith(prefix)) from.removeItem(key);
 };
 
 let importing: Promise<void> | undefined;
@@ -136,10 +136,40 @@ export function importOldChats(person: string): Promise<void> {
   return importing;
 }
 
+export type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
+/** A message sent while the agent was off. */
+export type Held = { text: string; files: FilePart[] };
+
+// Held messages wait in this tab alone, so a reload keeps them, no other window sends them too, and
+// closing the tab leaves nothing.
+const HELD = "oryxa.held:";
+
+export function heldIn(id: string): Held[] {
+  try {
+    const held = JSON.parse(sessionStorage.getItem(HELD + id) ?? "[]");
+    return Array.isArray(held) ? held : [];
+  } catch {
+    return [];
+  }
+}
+
+export function keepHeld(id: string, held: readonly Held[]): void {
+  sessionStorage.removeItem(HELD + id);
+  // ponytail: a tab keeps about 5 MB, so a reload loses files past that; the words are kept.
+  for (const what of [held, held.map(({ text }) => ({ text, files: [] }))]) {
+    try {
+      if (what.length) sessionStorage.setItem(HELD + id, JSON.stringify(what));
+      return;
+    } catch {}
+  }
+}
+
 /**
- * Called on sign-out. Removes the copy of the list and its conversations that earlier versions of
- * this app kept in the browser, for every person, so none outlives a sign-out.
+ * Called on sign-out. Removes what waits to be sent, and the copy of the list and its conversations
+ * that earlier versions of this app kept in the browser, for every person, so none outlives a
+ * sign-out.
  */
 export function forgetChats(): void {
   removeOld(OLD);
+  removeOld(HELD, sessionStorage);
 }
