@@ -14,7 +14,7 @@ import { Button, Icon, SaveStatus, Switch, useSave } from "../ui.tsx";
 // Where the Mac app keeps what the agent makes: desktop/src/this-mac.ts.
 const workspace = "~/Oryxa/Workspace";
 
-// The page items and Toggle Sidebar in the Mac app's menu: desktop/src/main.ts.
+// The page items and the panel in the Mac app's menu: desktop/src/main.ts.
 const shortcuts = [
   ["New chat", ["⌘", "N"]],
   ["Settings", ["⌘", ","]],
@@ -36,47 +36,49 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
         <h2>This Mac</h2>
         <p className="settings-line">{version && `Version ${version}`}</p>
       </header>
-      <div className="settings-box">
-        <OwnPlan mac={mac} app="claude" />
-        <OwnPlan mac={mac} app="codex" />
-      </div>
-      <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
-      <div className="settings-box">
-        <div className="settings-row">
-          <span className="settings-what">
-            <strong>Workspace</strong>
-            <span className="caption">{workspace}</span>
-          </span>
-          <Button small onClick={() => void mac.openWorkspace()}>
-            Open
-          </Button>
+      <div className="settings-scroll">
+        <div className="settings-box">
+          <OwnPlan mac={mac} app="claude" />
+          <OwnPlan mac={mac} app="codex" />
         </div>
-        <div className="settings-row">
-          <strong className="settings-what">Open at login</strong>
-          {saving === "failed" && <SaveStatus state={saving} />}
-          {atLogin !== undefined && (
-            <Switch
-              label="Open at login"
-              on={atLogin}
-              // What the Mac says afterwards, whatever was asked: macOS can keep its own setting.
-              onChange={(on) => void save(() => mac.openAtLogin(on)).then(readLogin)}
-            />
-          )}
-        </div>
-      </div>
-      <h3>Shortcuts</h3>
-      <dl className="settings-box shortcuts">
-        {shortcuts.map(([what, keys]) => (
-          <div key={what} className="settings-row">
-            <dt>{what}</dt>
-            <dd>
-              {keys.map((key) => (
-                <kbd key={key}>{key}</kbd>
-              ))}
-            </dd>
+        <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
+        <div className="settings-box">
+          <div className="settings-row">
+            <span className="settings-what">
+              <strong>Workspace</strong>
+              <span className="caption">{workspace}</span>
+            </span>
+            <Button small onClick={() => void mac.openWorkspace()}>
+              Open
+            </Button>
           </div>
-        ))}
-      </dl>
+          <div className="settings-row">
+            <strong className="settings-what">Open at login</strong>
+            {saving === "failed" && <SaveStatus state={saving} />}
+            {atLogin !== undefined && (
+              <Switch
+                label="Open at login"
+                on={atLogin}
+                // What the Mac says afterwards, whatever was asked: macOS can keep its own setting.
+                onChange={(on) => void save(() => mac.openAtLogin(on)).then(readLogin)}
+              />
+            )}
+          </div>
+        </div>
+        <h3>Shortcuts</h3>
+        <dl className="settings-box shortcuts">
+          {shortcuts.map(([what, keys]) => (
+            <div key={what} className="settings-row">
+              <dt>{what}</dt>
+              <dd>
+                {keys.map((key) => (
+                  <kbd key={key}>{key}</kbd>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </>
   );
 }
@@ -156,7 +158,7 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
         Connected
       </span>
     ),
-    signing: <Icon name="spinner" size={18} />,
+    signing: <Icon name="spinner" size={20} />,
     signed_out: (
       <Button small kind="do" onClick={() => void waitForSignIn(signIn(mac, app))}>
         Sign in

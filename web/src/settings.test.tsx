@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Settings as a person uses it: the tabs, and on the Mac the Claude and Codex cards, the workspace
-// folder and Open at login. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
+// Settings as a person uses it: the tabs, and on the Mac the Claude and
+// Codex cards, the workspace folder and Open at login. The You tab's own tests are in day.test.tsx. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
 import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -24,10 +24,9 @@ const settings: Settings = {
     timeZone: "Asia/Kolkata",
     workStart: "09:00",
     workEnd: "18:00",
-    quietStart: "",
-    quietEnd: "",
+    quietStart: "22:00",
+    quietEnd: "08:00",
   },
-  quietHours: { start: "21:00", end: "08:00" },
 };
 
 /** A Mac where `app` gives these answers in turn, the last again and again. The other is missing. */
@@ -102,6 +101,8 @@ async function thisMac(bridge: ThisMac) {
 }
 
 beforeEach(() => {
+  // A hub that takes every save: Settings saves by itself.
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
 });
@@ -110,43 +111,39 @@ afterEach(async () => {
   page.remove();
   delete window.thisMac;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("settings tabs", () => {
   it("opens on You, and shows one tab's content at a time", async () => {
     await show();
     expect(named("tab", "You")?.getAttribute("aria-selected")).toBe("true");
-    expect(text()).toContain("What to call you");
+    expect(text()).toContain("Name");
     expect(text()).not.toContain("a@example.com");
     await press("tab", "Account");
     expect(text()).toContain("a@example.com");
-    expect(text()).not.toContain("What to call you");
+    expect(text()).not.toContain("Name");
   });
 
   it("keeps what was typed while the person looks at another tab", async () => {
     await show();
-    await type("What to call you", "Ash");
+    await type("Name", "Ash");
     await press("tab", "Account");
     await press("tab", "You");
-    expect(field("What to call you").value).toBe("Ash");
+    expect(field("Name").value).toBe("Ash");
   });
 
   it("shows a saved name on Account at once", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({ ok: true })),
-    );
     await show();
-    await type("What to call you", "Noor");
+    field("Name").focus();
+    await type("Name", "Noor");
     await press("tab", "Account");
     expect(text()).toContain("Asha");
-    await press("tab", "You");
-    await press("button", "Save profile");
-    await act(() => vi.waitFor(() => expect(text()).toContain("Saved")));
-    await press("tab", "Account");
-    expect(text()).toContain("Noor");
+    // Leaving the name saves it.
+    await act(async () => field("Name").blur());
+    await act(() => vi.waitFor(() => expect(text()).toContain("Noor")));
     expect(text()).not.toContain("Asha");
-    vi.unstubAllGlobals();
   });
 
   it("has no This Mac tab in a browser, or in a Mac app without the bridge", async () => {
@@ -394,8 +391,8 @@ describe("settings", () => {
 
   it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
     const html = await view(ready(unnamed), "idle", "you");
-    expect(html).toContain("What to call you");
-    expect(html).toContain("Quiet hours");
+    for (const what of ["Name", "Work", "09:00", "Quiet", "22:00", "Kolkata"])
+      expect(html).toContain(what);
     expect(html).not.toContain("Slack");
     expect(html).not.toContain("later");
   });
