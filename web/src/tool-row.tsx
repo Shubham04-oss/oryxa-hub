@@ -1,24 +1,33 @@
-// A reply's tool calls as one quiet row, folded into counts, that opens to one line per call
-// (ORY-387, phase 1).
+// A reply's tool calls as one quiet row that says what it did and opens to one line per step, as
+// the design canvas draws it (ToolRow).
+import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
-import { Fragment, useState } from "react";
 import { safeUrl } from "./markdown.tsx";
-import { Icon } from "./ui.tsx";
+import { Button, Icon, type IconName } from "./ui.tsx";
 
 type Part = EveMessage["parts"][number];
-export type RowTone = "plain" | "live" | "needs-you";
 export type Result = { title: string; site: string; href?: string };
-export type CallLine = {
+export type Step = {
   id: string;
+  icon: IconName;
   text: string;
   meta?: string;
   href?: string;
   results?: Result[];
+  tone?: "live" | "bad";
 };
+/** One thing about the person that a yes changes; `was` only when it is known. */
+export type Change = { label: string; was?: string; now: string };
 export type Row = {
-  glyph: "running" | "done" | "stopped" | "waiting" | "refused";
-  parts: { text: string; tone: RowTone }[];
-  calls: CallLine[];
+  /** What it did, or is doing, in one sentence. */
+  says: string;
+  live: boolean;
+  /** Said quietly after it. */
+  tail?: string;
+  /** One icon for each kind of thing it used, the latest last. */
+  stack: IconName[];
+  steps: Step[];
+  changes?: Change[];
   openable: boolean;
 };
 
@@ -29,6 +38,11 @@ const shown = (part: Part): part is EveToolPart =>
 export const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
+const words = (value: unknown, key: string) => {
+  const found = field(value, key);
+  return typeof found === "string" ? found : "";
+};
+
 /** An address's site without "www.", or nothing when it isn't an address with a host. */
 export function site(url: unknown): string {
   try {
@@ -38,229 +52,390 @@ export function site(url: unknown): string {
   }
 }
 
+/** Sent as the person's own words when they leave a question to their agent. */
+export const YOU_DECIDE = "You decide.";
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** Mid-sentence, but not for a name in capitals. */
+const lower = (text: string) => text.replace(/^[A-Z](?=[a-z ])/, (first) => first.toLowerCase());
+
+const ICONS: Record<string, IconName> = {
+  web_search: "search",
+  read_page: "page",
+  browser_open: "globe",
+  browser_act: "globe",
+  change_profile: "person",
+  ask_question: "chat",
+};
 const PAGES = new Set(["read_page", "browser_open"]);
+/** What only looks: a yes is never needed for it, and a no undoes none of it. */
+const LOOKS = new Set(["web_search", ...PAGES]);
+const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
+const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
-const refusal = (call: EveToolPart) =>
-  call.interaction?.outcome === "declined" ? "you said no" : "refused";
-const times = (n: number) => (n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`);
+const broke = (call: EveToolPart) => call.state === "failed" && !held(call);
+const declined = (call: EveToolPart) => call.interaction?.outcome === "declined";
+/** It waits for the person: its card says what for, so the row does not say it again. */
+const waits = (call: EveToolPart) =>
+  call.state === "approval" || (call.name === "ask_question" && unfinished(call));
 
-function line(call: EveToolPart): CallLine {
-  const id = call.callId;
-  if (held(call)) return { id, text: call.label, meta: "waited for you" };
-  if (call.state === "rejected") return { id, text: call.label, meta: refusal(call) };
-  if (call.state === "failed" && PAGES.has(call.name))
+const siteOf = ({ input, output }: EveToolPart) =>
+  site(field(output, "url")) ||
+  site(field(input, "url")) ||
+  site(`https://${words(input, "site")}`);
+
+const LABELS = { name: "Name", timeZone: "Time zone", workStart: "", workEnd: "" };
+
+/**
+ * What a change_profile call changes, one line each, or nothing when it holds something this does
+ * not know: then the agent's own words are shown, so nobody approves what they cannot see.
+ */
+export function profileChanges(
+  input: unknown,
+  was?: Partial<Record<keyof typeof LABELS, string>>,
+): Change[] | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const given = Object.entries(input).filter(([, value]) => value !== undefined);
+  if (!given.length || given.some(([key, value]) => !(key in LABELS) || typeof value !== "string"))
+    return undefined;
+  const next: typeof was = Object.fromEntries(given.map(([key, value]) => [key, value.trim()]));
+  const hours = (of: typeof was) =>
+    of?.workStart && of.workEnd
+      ? `${of.workStart} to ${of.workEnd}`
+      : of?.workStart || of?.workEnd
+        ? undefined
+        : "Not set";
+  const one = (label: string, key: keyof typeof LABELS): Change[] =>
+    next[key] === undefined
+      ? []
+      : [{ label, was: was && (was[key] || "Not set"), now: next[key] || "Not set" }];
+  const both = next.workStart !== undefined && next.workEnd !== undefined && hours(next);
+  // Hours half set on either side are said one by one.
+  const together = both && (!was || hours(was));
+  return [
+    ...one("Name", "name"),
+    ...one("Time zone", "timeZone"),
+    ...(together
+      ? [{ label: "Work", was: was && hours(was), now: both }]
+      : [...one("Work starts", "workStart"), ...one("Work ends", "workEnd")]),
+  ];
+}
+
+/** What a call says while it runs. */
+const doing = (call: EveToolPart) => {
+  const query = call.name === "web_search" && words(call.input, "query");
+  return query ? `Searching for “${query}”` : call.label;
+};
+
+function why({ name, error }: EveToolPart): string {
+  if (/longer than|too long/.test(error?.message ?? "")) return "It took too long to answer";
+  if (name === "web_search") return "No answer from the search service";
+  return PAGES.has(name) ? "It didn’t load" : "It didn’t work";
+}
+
+function step(call: EveToolPart, live: boolean): Step {
+  const { callId: id, input, output } = call;
+  const action = words(input, "action");
+  const icon = call.name === "browser_act" ? (action === "type" ? "keys" : "tap") : iconOf(call);
+  const plain = { id, icon, text: call.label } as const;
+  if (unfinished(call) || call.state === "cancelled")
+    return live && call.state !== "cancelled"
+      ? { ...plain, text: doing(call), tone: "live" }
+      : { id, icon: "stop", text: `Stopped while ${lower(doing(call))}`, tone: "bad" };
+  if (held(call)) return { ...plain, meta: "waited for you" };
+  if (call.state === "rejected")
     return {
-      id,
-      text: `Couldn't ${call.name === "read_page" ? "read" : "open"} ${site(field(call.input, "url")) || "a page"}`,
-      meta: "didn't load",
+      ...plain,
+      icon: "cross",
+      meta: declined(call) ? "you said no" : "refused",
+      tone: "bad",
     };
-  if (call.state === "failed") return { id, text: call.label, meta: "failed" };
-  const found = field(call.output, "results");
+  if (call.state === "failed") {
+    const verb = { web_search: "search", read_page: "read", browser_open: "open" }[call.name];
+    const what = call.name === "web_search" ? "the web" : siteOf(call) || "a page";
+    const text = verb ? `Couldn’t ${verb} ${what}` : call.label;
+    return { id, icon: "cross", text, meta: why(call), tone: "bad" };
+  }
+  const found = field(output, "results");
   if (call.name === "web_search" && Array.isArray(found)) {
     const results = found.map((result) => {
       const url = String(field(result, "url") ?? "");
       return { title: String(field(result, "title") ?? ""), site: site(url), href: safeUrl(url) };
     });
-    return { id, text: call.label, meta: plural(results.length, "result"), results };
+    const query = words(input, "query");
+    const text = query ? `“${query}”` : call.label;
+    return { ...plain, text, meta: plural(results.length, "result"), results };
   }
-  const url = field(call.output, "url");
-  if (PAGES.has(call.name) && typeof url === "string") {
-    const title = call.name === "browser_open" && field(call.output, "title");
-    const text = title ? `Opened ${title}` : call.label;
-    return { id, text, meta: site(url) || undefined, href: safeUrl(url) };
+  const url = field(output, "url");
+  if (call.name === "browser_open" && typeof url === "string")
+    return { ...plain, href: safeUrl(url) };
+  if (call.name === "read_page" && typeof url === "string") {
+    const title = words(output, "title");
+    const text = title || site(url) || call.label;
+    return { ...plain, text, meta: (title && site(url)) || undefined, href: safeUrl(url) };
   }
-  return { id, text: call.label };
+  // Every word it typed on a site, not only where.
+  const typed = words(input, "text");
+  if (call.name === "browser_act" && typed)
+    return {
+      ...plain,
+      text: `${action === "type" ? "Typed" : "Chose"} “${typed}” in “${words(input, "name")}”`,
+    };
+  if (call.name === "ask_question")
+    return {
+      ...plain,
+      text: words(input, "question") || call.label,
+      meta: words(output, "answer") || "not answered",
+    };
+  return plain;
 }
+
+const iconOf = (call: EveToolPart): IconName => ICONS[call.name] ?? "terminal";
+
+/** What finished, as one sentence: counts for what repeats, its own words for the rest. */
+function sentence(calls: readonly EveToolPart[]): string {
+  const done = calls.filter((c) => c.state === "completed");
+  const named = (name: string) => done.filter((c) => c.name === name);
+  const out: string[] = [];
+  const searches = named("web_search").length;
+  if (searches) out.push(`searched ${times(searches)}`);
+  const pages = named("read_page").length;
+  if (pages) out.push(`read ${plural(pages, "page")}`);
+  const steps = done.filter((c) => c.name.startsWith("browser_"));
+  const sites = [...new Set(steps.map(siteOf).filter(Boolean))].join(" and ");
+  if (steps.length > 1) out.push(`used ${sites || "the browser"}`, `${steps.length} steps`);
+  else for (const { label } of steps) out.push(lower(label));
+  const answers = named("ask_question").map((c) => words(c.output, "answer"));
+  const answered = answers.filter((answer) => answer && answer !== YOU_DECIDE).length;
+  if (answered) out.push(`you answered ${plural(answered, "question")}`);
+  if (answers.includes(YOU_DECIDE)) out.push("you left it to your agent");
+  if (answers.includes("")) out.push("asked you a question");
+  const others = done.filter((c) => !(c.name in ICONS) || c.name === "change_profile");
+  out.push(...new Set(others.map((c) => lower(c.label))));
+  if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
+    out.push("with your yes");
+  const failed = calls.filter(broke);
+  if (failed.length)
+    out.push(
+      `${failed.length} ${failed.every((c) => PAGES.has(c.name)) ? "didn’t load" : "failed"}`,
+    );
+  if (calls.some(held)) out.push("waited for you");
+  return upper(out.join(", "));
+}
+
+/** Whether one step, opened, says more than its row: the page it read, or the person's answer. */
+const saysMore = (step: Step, row: string) =>
+  step.text !== row &&
+  (step.href !== undefined || (step.icon === "chat" && step.meta !== YOU_DECIDE));
+
+const clock = (at: string) =>
+  new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 /**
  * The row for one message's parts, or none when it made no call worth showing. `live` is whether
- * its turn is still streaming: a call left unfinished after that was stopped.
+ * its turn is still streaming: a call left unfinished after that was stopped, by the person when
+ * `byYou`. `endedAt` is when a call finished, by its id.
  */
-export function toolRow(parts: readonly Part[], live: boolean): Row | undefined {
-  const calls = parts.filter(shown);
-  if (!calls.length) return undefined;
-  const out: Row["parts"] = [];
-  const say = (text: string, tone: RowTone = "plain") => out.push({ text, tone });
-  const done = calls.filter((c) => c.state === "completed");
-  const searches = done.filter((c) => c.name === "web_search").length;
-  const pages = done.filter((c) => c.name === "read_page").length;
-  if (searches) say(`Searched the web${times(searches)}`);
-  if (pages) say(`Read ${plural(pages, "page")}`);
-  const acts = done.filter((c) => c.name === "browser_act");
-  const others = done.filter(
-    (c) => !["web_search", "read_page"].includes(c.name) && (acts.length < 2 || !acts.includes(c)),
-  );
-  for (const label of new Set(others.map((c) => c.label))) say(label);
-  if (acts.length > 1) say(plural(acts.length, "step"));
-  if (done.some((c) => c.interaction?.outcome === "accepted")) say("you said yes");
-  const failed = calls.filter((c) => c.state === "failed" && !held(c));
-  if (failed.length)
-    say(
-      failed.every((c) => PAGES.has(c.name))
-        ? `${failed.length} didn't load`
-        : `${failed.length} failed`,
-    );
-  if (calls.some(held)) say(out.length ? "waited for you" : "Waited for you");
-
-  let glyph: Row["glyph"] = "done";
-  const refused = calls.find((c) => c.state === "rejected");
-  if (refused) {
-    say(refused.label);
-    say(refusal(refused));
-    glyph = "refused";
+export function toolRow(
+  parts: readonly Part[],
+  live: boolean,
+  more: { byYou?: boolean; endedAt?: (callId: string) => string | undefined } = {},
+): Row | undefined {
+  const calls = parts.filter(shown).filter((call) => !waits(call));
+  const [only] = calls;
+  if (!only) return undefined;
+  const steps = calls.map((call) => step(call, live));
+  const now = calls.findLast(unfinished);
+  // By last use, so the ring of what runs now is on the last one.
+  const stack = [...new Set([...calls, ...(now ? [now] : [])].map(iconOf).toReversed())].reverse();
+  const row = (says: string, rest: Partial<Row> = {}): Row => ({
+    says,
+    live: false,
+    stack,
+    steps,
+    openable: steps.length > 1 || steps.some((s) => s.results?.length || saysMore(s, says)),
+    ...rest,
+  });
+  if (now && live) {
+    const on = now.name === "browser_act" && siteOf(now);
+    const tail = on ? `on ${on}` : steps[1] && `Step ${steps.length}`;
+    return row(doing(now), { live: true, tail });
   }
-  const waiting = calls.find((c) => c.state === "approval");
-  const unfinished = calls.findLast((c) =>
-    ["streaming", "requested", "running", "blocked"].includes(c.state),
-  );
-  if (waiting) {
-    say(waiting.label);
-    say("Waiting for your yes", "needs-you");
-    glyph = "waiting";
-  } else if (unfinished && live) {
-    say(unfinished.label, "live");
-    glyph = "running";
-  } else if (unfinished || calls.some((c) => c.state === "cancelled")) {
-    say("Stopped");
-    glyph = "stopped";
+  const did = sentence(calls);
+  const [first] = steps;
+  if (now || calls.some((c) => c.state === "cancelled"))
+    return row(more.byYou ? "You stopped it" : "Stopped", {
+      tail: did || first?.text.replace("Stopped ", ""),
+    });
+  const no = calls.find((c) => c.state === "rejected");
+  if (no) {
+    const onlyLooked = calls.every((c) => c.state !== "completed" || LOOKS.has(c.name));
+    if (!declined(no))
+      return row(upper([did, lower(no.label), "refused"].filter(Boolean).join(", ")));
+    if (!onlyLooked) return row(`${did}, then you said no`);
+    const so = no.name === "browser_act" ? "it only looked" : "nothing changed";
+    return row(`You said no, so ${so}`);
   }
-  const lines = calls.filter((c) => !["streaming", "approval"].includes(c.state)).map(line);
-  return {
-    glyph,
-    parts: out,
-    calls: lines,
-    openable: lines.length > 1 || lines.some((l) => l.href || l.results?.length),
-  };
+  // Nothing worked: it names what failed.
+  if (first && calls.every(broke) && steps.every((s) => s.text === first.text))
+    return row(first.text, { tail: first.meta, stack: ["cross"], openable: false });
+  if (calls.length > 1 || only.name !== "change_profile") return row(did);
+  const changes = profileChanges(only.input);
+  const at = only.interaction?.outcome === "accepted" && more.endedAt?.(only.callId);
+  return row(did, { changes, openable: !!changes, tail: at ? clock(at) : undefined });
 }
 
-const glyphs = {
-  running: <Icon name="spinner" />,
-  done: <Icon name="check" />,
-  stopped: <Icon name="stop" />,
-  refused: <Icon name="close" />,
-  waiting: <span className="dot" aria-hidden="true" />,
-};
+/** The turning ring around what runs now. */
+const Ring = ({ size, of, d }: { size: number; of: number; d: string }) => (
+  <svg
+    className="tool-ring spin"
+    width={size}
+    height={size}
+    viewBox={`0 0 ${of} ${of}`}
+    aria-hidden
+  >
+    <path d={d} />
+  </svg>
+);
 
-export function ToolRow({ row }: { row: Row }) {
-  const [open, setOpen] = useState(false);
-  const words = (
+export function ToolRow({ row, onWatch }: { row: Row; onWatch?: () => void }) {
+  const inner = (
     <>
-      {glyphs[row.glyph]}
-      <span className="tool-row-text">
-        {row.parts.map((part, index) => (
-          <Fragment key={part.text}>
-            {index > 0 && (
-              <span className="tool-row-dot" aria-hidden="true">
-                ·
-              </span>
+      <span className="tool-stack" aria-hidden="true">
+        {row.stack.map((icon, index) => (
+          <span key={icon}>
+            <Icon name={icon} size={11} />
+            {row.live && index === row.stack.length - 1 && (
+              <Ring size={20} of={24} d="M12 1a11 11 0 0 1 11 11" />
             )}
-            <span
-              className={
-                part.tone === "live" ? "loading" : part.tone === "plain" ? undefined : part.tone
-              }
-              data-text={part.tone === "live" ? part.text : undefined}
-            >
-              {part.text}
-            </span>
-          </Fragment>
+          </span>
         ))}
       </span>
+      <span className={row.live ? "trunc shimmer" : "trunc"}>{row.says}</span>
+      {row.tail && <span className="tool-tail">{row.tail}</span>}
     </>
   );
-  if (!row.openable) return <p className="tool-row">{words}</p>;
   return (
-    <>
-      <button
-        type="button"
-        className="tool-row"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {words}
-        <Icon name="forward" />
-      </button>
-      {open && <ToolCalls calls={row.calls} />}
-    </>
+    <Collapsible.Root className="tools">
+      <div className="tool-line">
+        {row.openable ? (
+          <Collapsible.Trigger className="tool-row">
+            {inner}
+            <Icon name="chevron" size={12} />
+          </Collapsible.Trigger>
+        ) : (
+          <p className="tool-row">{inner}</p>
+        )}
+        {onWatch && (
+          <Button className="tool-watch" onClick={onWatch}>
+            Watch
+          </Button>
+        )}
+      </div>
+      {row.openable && (
+        <Collapsible.Panel>
+          {row.changes ? <Changes changes={row.changes} /> : <ToolSteps steps={row.steps} />}
+        </Collapsible.Panel>
+      )}
+    </Collapsible.Root>
   );
 }
 
-/** One line per call. The first search starts open on its results; pages open in the browser. */
-export function ToolCalls({ calls }: { calls: readonly CallLine[] }) {
-  const [open, setOpen] = useState(() => {
-    const first = calls.find((c) => c.results)?.id;
-    return new Set(first ? [first] : []);
-  });
-  const toggle = (id: string) =>
-    setOpen((was) => {
-      const next = new Set(was);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  const words = (call: CallLine) => (
-    <>
-      <span className="tool-call-text">{call.text}</span>
-      {call.meta && <span className="tool-call-meta">{call.meta}</span>}
-    </>
-  );
+/** What was, struck through, and what it is now. */
+export const ChangeWords = ({ was, now }: Change) => (
+  <>
+    {was && (
+      <>
+        <del>{was}</del>
+        <Icon name="arrow" size={11} />
+        <span className="sr-only"> is now </span>
+      </>
+    )}
+    <span>{now}</span>
+  </>
+);
+
+const Changes = ({ changes }: { changes: readonly Change[] }) => (
+  <dl className="tool-changes">
+    {changes.map((change) => (
+      <div key={change.label}>
+        <dt>{change.label}</dt>
+        <dd>
+          <ChangeWords {...change} />
+        </dd>
+      </div>
+    ))}
+  </dl>
+);
+
+/** One line per step. A search opens to its results; a page opens in the person's own browser. */
+export function ToolSteps({ steps }: { steps: readonly Step[] }) {
   return (
-    <ul className="tool-calls" aria-label="Steps">
-      {calls.map((call) => (
-        <li key={call.id}>
-          {call.results ? (
-            <>
-              <button
-                type="button"
-                className="tool-call"
-                aria-expanded={open.has(call.id)}
-                onClick={() => toggle(call.id)}
-              >
-                <Icon name="search" />
-                {words(call)}
-                <Icon name="forward" />
-              </button>
-              {open.has(call.id) && (
-                <ul className="tool-results" aria-label="Results">
-                  {call.results.map((result) => {
-                    const inner = (
-                      <>
-                        <span className="tool-call-text">{result.title}</span>
-                        <span className="tool-call-meta">{result.site}</span>
-                      </>
-                    );
-                    return (
-                      <li key={`${result.href ?? ""} ${result.title}`}>
-                        {result.href ? (
-                          <a
-                            className="tool-result"
-                            href={result.href}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {inner}
-                          </a>
-                        ) : (
-                          <span className="tool-result">{inner}</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
-          ) : call.href ? (
-            <a className="tool-call" href={call.href} target="_blank" rel="noreferrer">
-              <Icon name="page" />
-              {words(call)}
-              <Icon name="open" />
-              <span className="sr-only">, opens in your browser</span>
-            </a>
-          ) : (
-            <p className="tool-call">{words(call)}</p>
-          )}
+    <ol className="tool-steps" aria-label="What it did">
+      {steps.map((step) => (
+        <li key={step.id} data-tone={step.tone}>
+          <span className="tool-rail" aria-hidden="true">
+            <span className="tool-mark">
+              <Icon name={step.icon} size={12} />
+              {step.tone === "live" && <Ring size={24} of={28} d="M14 1a13 13 0 0 1 13 13" />}
+            </span>
+          </span>
+          <div className="tool-step">
+            <StepLine step={step} />
+          </div>
         </li>
       ))}
-    </ul>
+    </ol>
   );
+}
+
+function StepLine({ step }: { step: Step }) {
+  const inner = (
+    <>
+      <span className={step.tone === "live" ? "trunc shimmer" : "trunc"}>{step.text}</span>
+      {step.meta && <span className="tool-tail">{step.meta}</span>}
+    </>
+  );
+  if (step.results?.length)
+    return (
+      <Collapsible.Root>
+        <Collapsible.Trigger className="tool-call">
+          {inner}
+          <Icon name="chevron" size={12} />
+        </Collapsible.Trigger>
+        <Collapsible.Panel render={<ul className="tool-results" aria-label="Results" />}>
+          {step.results.map((result) => {
+            const both = (
+              <>
+                <span className="trunc">{result.title}</span>
+                <span className="tool-site">{result.site}</span>
+              </>
+            );
+            return (
+              <li key={`${result.href ?? ""} ${result.title}`}>
+                {result.href ? (
+                  <a className="tool-result" href={result.href} target="_blank" rel="noreferrer">
+                    {both}
+                  </a>
+                ) : (
+                  <span className="tool-result">{both}</span>
+                )}
+              </li>
+            );
+          })}
+        </Collapsible.Panel>
+      </Collapsible.Root>
+    );
+  if (step.href)
+    return (
+      <a className="tool-call" href={step.href} target="_blank" rel="noreferrer">
+        {inner}
+        <Icon name="open" size={11} />
+        <span className="sr-only">, opens in your browser</span>
+      </a>
+    );
+  return <p className="tool-call">{inner}</p>;
 }

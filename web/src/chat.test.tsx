@@ -1,9 +1,100 @@
+// @vitest-environment happy-dom
 // The conversation in each of its states, the agent's Markdown, and what each hub answer means.
+import { act, type ReactNode, useReducer } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { type Session, SessionProvider } from "./auth.tsx";
+import { Choice } from "./choice.tsx";
+import { forgetChats } from "./data/chats.ts";
+import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
-import { ChatView, classify, retryOnExpired, WaitingLine } from "./pages/chat.tsx";
-import { noop, render } from "./test-kit.tsx";
+import { notify } from "./notify.ts";
+import { ChatView, Conversation, classify, retryOnExpired, waitingFor } from "./pages/chat.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { draw, key, named, noop, press, render, type } from "./test-kit.tsx";
+
+vi.mock("./notify.ts", { spy: true });
+
+// eve's side of a conversation, as the tests set it.
+const eve = vi.hoisted(() => ({
+  now: {} as Record<string, unknown>,
+  options: {} as { onFinish?: (snapshot: unknown) => void },
+  redraw: () => {},
+}));
+vi.mock("eve/react", () => ({
+  useEveAgent: (options: typeof eve.options) => {
+    [, eve.redraw] = useReducer((n: number) => n + 1, 0);
+    eve.options = options;
+    return eve.now;
+  },
+}));
+vi.mock("eve/events", () => ({
+  openInteractions: (view: { prompts?: unknown[] }) => view.prompts ?? [],
+  activeTurn: (view: { active?: unknown }) => view.active,
+  turns: (view: { turns?: unknown[] }) => view.turns ?? [],
+  turn: () => undefined,
+  call: () => undefined,
+}));
+
+let switchOver = noop;
+/** Draws `first`, then `then` in its place. */
+function Switches(props: { first: ReactNode; then: ReactNode }) {
+  const [over, now] = useReducer(() => true, false);
+  switchOver = now;
+  return over ? props.then : props.first;
+}
+
+let panel: Panel;
+function PanelProbe() {
+  panel = usePanel();
+  return null;
+}
+
+/** The hub, as each test sets it: the person's agent, and every call it was sent. */
+const hub = { state: "idle", down: false, calls: [] as string[] };
+
+beforeEach(() => {
+  Object.assign(hub, { state: "idle", down: false, calls: [] });
+  sessionStorage.clear();
+  vi.mocked(notify).mockClear();
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const asked = `${init.method} ${url.replace("/eve/v1/", "")}`;
+    hub.calls.push(asked);
+    if (hub.down) return Response.json({ code: "auth_unavailable" }, { status: 503 });
+    if (asked === "PATCH hub/agents/a1") Object.assign(hub, JSON.parse(String(init.body)));
+    const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: hub.state };
+    return Response.json({ agent, agents: [agent], ok: true });
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+/** The open conversation c1, with eve as `now` says. */
+async function open(now: object = {}, beside?: ReactNode, saved = {}) {
+  eve.now = {
+    messages: [],
+    status: "idle",
+    view: {},
+    send: vi.fn(async () => ({ sessionId: "s1" })),
+    cancel: vi.fn(async () => {}),
+    ...now,
+  };
+  const session = {
+    refresh: async () => true,
+    expire: noop,
+    signOut: noop,
+  } as unknown as Session;
+  const at = await draw(
+    <SessionProvider value={session}>
+      <MainAgentProvider>
+        <PanelProvider>
+          <Conversation id="c1" saved={saved} />
+          {beside}
+        </PanelProvider>
+      </MainAgentProvider>
+    </SessionProvider>,
+  );
+  return { at };
+}
 
 describe("agent replies", () => {
   const md = (text: string) => renderToStaticMarkup(<AgentText text={text} />);
@@ -53,28 +144,35 @@ describe("agent replies", () => {
 });
 
 describe("chat", () => {
-  const chat = (props: Partial<Parameters<typeof ChatView>[0]>) =>
-    render(
-      <ChatView
-        messages={[]}
-        working={false}
-        canStop={false}
-        resuming={false}
-        prompts={[]}
-        answers={{}}
-        draft=""
-        onDraft={noop}
-        files={[]}
-        onFiles={noop}
-        onSend={noop}
-        onRetry={noop}
-        onStop={noop}
-        onSignOut={noop}
-        onNew={noop}
-        onAnswer={noop}
-        {...props}
-      />,
-    );
+  type Props = Parameters<typeof ChatView>[0];
+  const view = (props: Partial<Props>) => (
+    <ChatView
+      name="Pluto"
+      held={[]}
+      off={false}
+      onTurnOn={noop}
+      planet={false}
+      messages={[]}
+      working={false}
+      canStop={false}
+      resuming={false}
+      prompts={[]}
+      answers={{}}
+      draft=""
+      onDraft={noop}
+      files={[]}
+      onAttach={noop}
+      onRemove={noop}
+      onSend={noop}
+      onRetry={noop}
+      onStop={noop}
+      onSignOut={noop}
+      onNew={noop}
+      onAnswer={noop}
+      {...props}
+    />
+  );
+  const chat = (props: Partial<Props>) => render(view(props));
   const reply = {
     id: "m2",
     role: "assistant",
@@ -92,11 +190,48 @@ describe("chat", () => {
     ],
   } as const;
   const sent = { id: "m1", role: "user", parts: [{ type: "text", text: "Hello" }] } as const;
+  const asking = {
+    id: "m4",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool",
+        callId: "c4",
+        stepIndex: 0,
+        kind: "tool",
+        name: "change_profile",
+        label: "Changing your profile",
+        state: "approval",
+      },
+    ],
+  } as const;
+  const profilePrompt = {
+    interactionId: "q4",
+    turnId: "t1",
+    stepIndex: 0,
+    status: "open",
+    request: { kind: "approval", prompt: "Change your profile? Name: Shubham." },
+    call: { callId: "c4", name: "change_profile", input: {} },
+  } as const;
 
-  it("starts empty with the typing box ready", async () => {
+  it("starts with the box in the middle, ready, and the planet only when the panel is hidden", async () => {
     const html = await chat({});
-    expect(html).toContain("No messages yet.");
-    expect(html).toContain("<textarea");
+    expect(html).toContain("What do you need?");
+    expect(html).toMatch(/<textarea(?![^>]*disabled)/);
+    expect(html).not.toContain("<img");
+    expect(await chat({ planet: true })).toContain("/agent-main.svg");
+    // Catching up on one that is there already is not a new one.
+    expect(await chat({ resuming: true })).not.toContain("What do you need?");
+  });
+
+  it("keeps the box, and what has the keyboard, when the first message makes it a conversation", async () => {
+    const at = await draw(<Switches first={view({})} then={view({ messages: [sent] })} />);
+    const box = at.querySelector("textarea");
+    box?.focus();
+    await act(async () => switchOver());
+    expect(at.textContent).toContain("Hello");
+    expect(at.querySelector("textarea")).toBe(box);
+    expect(document.activeElement).toBe(box);
   });
 
   it("an approval's first line is its question, and the rest is what a yes means", async () => {
@@ -110,7 +245,7 @@ describe("chat", () => {
             options: [{ id: "approve", label: "Approve" }],
           },
         },
-      ] as unknown as Parameters<typeof ChatView>[0]["prompts"],
+      ] as unknown as Props["prompts"],
     });
     expect(html).toMatch(/<h2[^>]*>Use hetzner.com for you\?<\/h2>/);
     expect(html).toContain("First: click “Compare plans”.");
@@ -123,7 +258,9 @@ describe("chat", () => {
     expect(html).toContain('class="tool-row"');
     expect(html).toContain("Reading a page");
     expect(html).not.toContain("<details>");
-    expect(html).toContain("Stop");
+    expect(html).toContain('aria-label="Stop"');
+    // Whose words they are, for a screen reader: the agent's own name.
+    expect(html).toContain('<span class="sr-only">Pluto</span>');
   });
 
   it("keeps the tool row once the reply is done", async () => {
@@ -133,15 +270,15 @@ describe("chat", () => {
   });
 
   it("says Working only until a call's own words take over", async () => {
-    expect(await chat({ messages: [sent], working: true })).toContain('data-text="Working"');
+    expect(await chat({ messages: [sent], working: true })).toContain("Working");
     const reading = {
       id: "m3",
       role: "assistant",
       parts: [{ ...reply.parts[0], label: "Reading ovhcloud.com", state: "running" }],
     } as const;
     const html = await chat({ messages: [sent, reading], working: true });
-    expect(html).toContain('data-text="Reading ovhcloud.com"');
-    expect(html).not.toContain('data-text="Working"');
+    expect(html).toContain("Reading ovhcloud.com");
+    expect(html).not.toContain("Working");
   });
 
   it("keeps a reply's running call live while its turn runs, even after the person writes again", async () => {
@@ -157,52 +294,57 @@ describe("chat", () => {
       parts: [{ type: "text", text: "Only EU, please." }],
     } as const;
     const html = await chat({ messages: [sent, reading, steer], working: true, liveTurn: "t5" });
-    expect(html).toContain('data-text="Reading ovhcloud.com"');
+    expect(html).toContain('shimmer">Reading ovhcloud.com');
     expect(html).not.toContain("Stopped");
     // The same call after its turn ended for good was stopped.
     expect(await chat({ messages: [sent, reading, steer] })).toContain("Stopped");
   });
 
   it("places an approval card in the conversation, under the row of the call it is about", async () => {
-    const asking = {
-      id: "m4",
-      role: "assistant",
-      parts: [
-        {
-          type: "tool",
-          callId: "c4",
-          stepIndex: 0,
-          kind: "tool",
-          name: "change_profile",
-          label: "Changing your profile",
-          state: "approval",
-        },
-      ],
-    } as const;
-    const prompt = {
-      interactionId: "q4",
-      turnId: "t1",
-      stepIndex: 0,
-      status: "open",
-      request: { kind: "approval", prompt: "Change your profile? Name: Shubham." },
-      call: { callId: "c4", name: "change_profile", input: {} },
-    } as const;
-    const html = await chat({ messages: [sent, asking], prompts: [prompt], working: true });
-    const card = html.indexOf("Change your profile? Name: Shubham.");
-    expect(card).toBeGreaterThan(html.indexOf("Waiting for your yes"));
+    const html = await chat({ messages: [sent, asking], prompts: [profilePrompt], working: true });
+    const card = html.indexOf("Change your profile?");
+    expect(card).toBeGreaterThan(html.indexOf("Hello"));
     expect(card).toBeLessThan(html.indexOf('class="chat-foot"'));
-    expect(html).not.toContain('data-text="Working"');
+    // What the card does not know how to draw is said in the agent's own words.
+    expect(html).toContain("Name: Shubham.");
+    expect(html).not.toContain("Working");
     // Marked, so the thread can tell when it scrolls out of view.
     expect(html).toContain('data-interaction="q4"');
   });
 
-  it("says a card waits out of view in one quiet line, with Show", async () => {
-    const html = await render(<WaitingLine what="Change your profile?" onShow={noop} />);
-    expect(html).toContain("Waiting for your yes: Change your profile?");
-    expect(html).toContain(">Show</button>");
-    expect(html).toContain('class="dot"');
-    // Quiet: no card around it.
-    expect(html).not.toContain('class="ask"');
+  it("says a card waits out of view in one quiet line in the box, with Show", async () => {
+    const asks = (kind: string, prompt: string) =>
+      waitingFor({ request: { kind, prompt } } as unknown as Props["prompts"][number]);
+    expect(asks("approval", "Change your profile? Name: Shubham.")).toBe(
+      "Waiting for your yes: change your profile",
+    );
+    expect(asks("question", "Who is it for?")).toBe("Waiting for your answer: Who is it for?");
+
+    let seen: IntersectionObserverCallback = noop;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          seen = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const at = await draw(view({ messages: [sent, asking], prompts: [profilePrompt] }));
+    const line = () => at.querySelector(".composer [role=status]")?.textContent;
+    expect(line()).toBeUndefined();
+    const card = at.querySelector("[data-interaction]");
+    const away = (isIntersecting: boolean) =>
+      act(async () => seen([{ target: card, isIntersecting }] as never, {} as never));
+    await away(false);
+    expect(line()).toBe("Waiting for your yes: change your profileShow");
+    const scrolled = vi.spyOn(card as Element, "scrollIntoView").mockImplementation(noop);
+    await press("button", "Show", at);
+    await vi.waitFor(() => expect(scrolled).toHaveBeenCalledOnce());
+    await away(true);
+    expect(line()).toBeUndefined();
   });
 
   it("shows an approval as a card with its buttons, and keeps the box usable", async () => {
@@ -249,13 +391,25 @@ describe("chat", () => {
           { id: "deny", label: "Deny" },
         ],
       },
-      call: { callId: "c2", name: "change_profile", input: { timeZone: "Asia/Kolkata" } },
+      call: {
+        callId: "c2",
+        name: "change_profile",
+        input: { timeZone: "Asia/Kolkata", workEnd: "" },
+      },
     } as const;
     const html = await chat({ prompts: [prompt] });
-    expect(html.indexOf("Time zone: Asia/Kolkata; Work ends: cleared.")).toBeLessThan(
-      html.indexOf("Approve"),
+    const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    expect(words).toContain(
+      "Change your profile? Time zone Asia/Kolkata Work ends Not set Approve Deny",
     );
-    expect(html).toContain("Action: change_profile");
+    // One with something this page does not know yet is said in the agent's own words, and any other
+    // tool by its name too.
+    const more = { ...prompt, call: { ...prompt.call, input: { quietStart: "22:00" } } };
+    expect(await chat({ prompts: [more] })).toContain(
+      "Time zone: Asia/Kolkata; Work ends: cleared.",
+    );
+    const other = { ...prompt, call: { ...prompt.call, name: "send_email" } };
+    expect(await chat({ prompts: [other] })).toContain("Action: send_email");
     const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
     expect(failed).toContain("Your answer did not go through. Try again.");
     // The buttons stay, so the person can answer again.
@@ -265,7 +419,7 @@ describe("chat", () => {
   it("renders each failure", async () => {
     expect(await chat({ failure: "failed" })).toContain("Try again");
     expect(await chat({ failure: "stranded" })).toContain(
-      "This conversation can&#x27;t continue after an update.",
+      "This conversation can’t continue after an update.",
     );
     const down = await chat({ failure: "unreachable", draft: "kept" });
     expect(down).toContain("Cannot reach your agent.");
@@ -305,6 +459,265 @@ describe("chat", () => {
     expect(classify(stranded)).toBe("stranded");
     expect(classify(new ClientError(500, "{}"))).toBe("failed");
     expect(classify(new TypeError("Failed to fetch"))).toBe("unreachable");
+  });
+});
+
+describe("the box", () => {
+  const box = (at: ParentNode) => at.querySelector("textarea") as HTMLTextAreaElement;
+
+  it("Send is off until there is something to send, and Enter does nothing then", async () => {
+    const { at } = await open();
+    expect(named("button", "Send", at)?.getAttribute("aria-disabled")).toBe("true");
+    await press("button", "Send", at);
+    await key(box(at), "Enter");
+    expect(eve.now.send).not.toHaveBeenCalled();
+    await type(box(at), "Hello");
+    expect(named("button", "Send", at)?.getAttribute("aria-disabled")).toBe("false");
+    await key(box(at), "Enter");
+    expect(eve.now.send).toHaveBeenCalledWith("Hello");
+    expect(box(at).value).toBe("");
+  });
+
+  it("while it answers there is Stop, and Send beside it once something is typed", async () => {
+    const { at } = await open({ status: "busy", view: { active: { turnId: "t1" } } });
+    expect([!!named("button", "Stop", at), !!named("button", "Send", at)]).toEqual([true, false]);
+    await type(box(at), "Only EU, please.");
+    expect([!!named("button", "Stop", at), !!named("button", "Send", at)]).toEqual([true, true]);
+    await press("button", "Stop", at);
+    expect(eve.now.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("attaches files, one after another, and takes one away", async () => {
+    const { at } = await open();
+    const input = at.querySelector<HTMLInputElement>("input[type=file]");
+    const attach = async (name: string) => {
+      Object.defineProperty(input, "files", { value: [new File(["x"], name)], configurable: true });
+      await act(async () => input?.dispatchEvent(new Event("change", { bubbles: true })));
+      await vi.waitFor(() => expect(at.textContent).toContain(name));
+    };
+    await attach("a.pdf");
+    await attach("b.pdf");
+    await press("button", "Remove a.pdf", at);
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("b.pdf");
+    expect(document.activeElement).toBe(box(at));
+    // A file alone is something to send.
+    await press("button", "Send", at);
+    expect(eve.now.send).toHaveBeenCalledWith([
+      { type: "text", text: "" },
+      expect.objectContaining({ type: "file", filename: "b.pdf" }),
+    ]);
+  });
+
+  it("gives back what did not go through, before what was typed meanwhile", async () => {
+    let refuse = (_: Error) => {};
+    const { at } = await open({
+      send: vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            refuse = reject;
+          }),
+      ),
+    });
+    await type(box(at), "First");
+    await key(box(at), "Enter");
+    await type(box(at), "Second");
+    await act(async () => refuse(new TypeError("Failed to fetch")));
+    expect(box(at).value).toBe("First\n\nSecond");
+    expect(at.textContent).toContain("Cannot reach your agent.");
+  });
+
+  it("is drawn in the panel's foot while the browser fills the page", async () => {
+    const foot = document.createElement("div");
+    const { at } = await open({}, <PanelProbe />);
+    await type(box(at), "Half a tho");
+    await act(async () => panel.setSlot("composer", foot));
+    expect(at.querySelector("textarea")).toBeNull();
+    expect(box(foot).value).toBe("Half a tho");
+  });
+});
+
+describe("while your agent is off", () => {
+  const text = "Compare them.";
+  const say = async (at: ParentNode, words = text) => {
+    const box = at.querySelector("textarea") as HTMLTextAreaElement;
+    await type(box, words);
+    await key(box, "Enter");
+  };
+  const look = () => act(async () => window.dispatchEvent(new Event("focus")));
+
+  it("a message stays here, nothing goes to the hub, and Turn on sends it", async () => {
+    hub.state = "paused";
+    const { at } = await open();
+    await say(at);
+    expect(at.textContent).toContain(text);
+    expect(at.textContent).toContain("Your agent is off.");
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(hub.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+    await press("button", "Turn on", at);
+    expect(hub.calls.filter((c) => !c.startsWith("GET"))).toEqual([
+      "PATCH hub/agents/a1",
+      "PUT hub/conversations/c1",
+      "PATCH hub/conversations/c1",
+    ]);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+    expect(at.textContent).not.toContain("Your agent is off.");
+  });
+
+  it("keeps the message, and says so, when it cannot be turned on", async () => {
+    hub.state = "paused";
+    const { at } = await open();
+    await say(at);
+    hub.down = true;
+    await press("button", "Turn on", at);
+    expect(at.textContent).toContain("Did not turn on. Try again.");
+    expect(at.textContent).toContain(text);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    hub.down = false;
+    await press("button", "Turn on", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("a reload keeps what waits, and signing out leaves none of it", async () => {
+    hub.state = "paused";
+    await say((await open()).at);
+    const again = await open();
+    expect(again.at.textContent).toContain(text);
+    expect(again.at.textContent).toContain("Your agent is off.");
+    forgetChats();
+    expect((await open()).at.textContent).not.toContain(text);
+  });
+
+  it("learns that another window turned it off, and sends when that one turns it on", async () => {
+    const { at } = await open();
+    hub.state = "paused";
+    await look();
+    await say(at);
+    await say(at, "And their backups.");
+    expect(eve.now.send).not.toHaveBeenCalled();
+    hub.state = "idle";
+    await look();
+    expect(vi.mocked(eve.now.send as () => void).mock.calls).toEqual([
+      [text],
+      ["And their backups."],
+    ]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("gives back all that waits when it does not go through", async () => {
+    hub.state = "paused";
+    const { at } = await open({ send: vi.fn(async () => Promise.reject(new TypeError("down"))) });
+    await say(at);
+    await say(at, "And their backups.");
+    await press("button", "Turn on", at);
+    expect(at.querySelector("textarea")?.value).toBe(`${text}\n\nAnd their backups.`);
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe("telling the person", () => {
+  const prompt = (id: string, kind = "approval") => ({
+    interactionId: id,
+    request: { kind, prompt: "Change your profile? Name: Shubham." },
+  });
+  const change = (now: object) =>
+    act(async () => {
+      Object.assign(eve.now, now);
+      eve.redraw();
+    });
+
+  it("says once that a yes waits, and nothing of what waited when the page opened", async () => {
+    await open({ status: "resuming" }, undefined, { session: { sessionId: "s", streamIndex: 0 } });
+    await change({ view: { prompts: [prompt("old")] } });
+    await change({ status: "idle" });
+    expect(notify).not.toHaveBeenCalled();
+    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
+    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      kind: "needs-yes",
+      title: "Your agent needs your yes",
+      body: "Change your profile?",
+      chatId: "c1",
+    });
+  });
+
+  it("says that a turn is done, not that one failed or was stopped", async () => {
+    await open();
+    const messages = [{ id: "m", role: "user", parts: [{ type: "text", text: "Compare\nthem" }] }];
+    const finish = (outcome: string) =>
+      eve.options.onFinish?.({ view: { turns: [{ turnId: "t", outcome }] }, messages });
+    finish("failed");
+    finish("cancelled");
+    expect(notify).not.toHaveBeenCalled();
+    finish("completed");
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      kind: "finished",
+      title: "Your agent is done",
+      body: "Compare",
+      chatId: "c1",
+    });
+  });
+});
+
+describe("a question with choices", () => {
+  const ask = async (more: object = {}) => {
+    const onAnswer = vi.fn();
+    const at = await draw(
+      <Choice
+        title="Who is it for?"
+        options={[
+          { id: "1", label: "Customers", description: "Short." },
+          { id: "2", label: "Investors" },
+        ]}
+        freeform
+        onAnswer={onAnswer}
+        {...more}
+      />,
+    );
+    const radio = (n: number) => at.querySelectorAll<HTMLElement>("[role=radio]")[n] as HTMLElement;
+    return { at, onAnswer, radio, own: at.querySelector("input:not([type])") as HTMLInputElement };
+  };
+
+  it("answers with the one choice picked, and not before", async () => {
+    const { at, onAnswer, radio } = await ask();
+    await press("button", "Answer", at);
+    expect(onAnswer).not.toHaveBeenCalled();
+    await act(async () => radio(0).click());
+    await act(async () => radio(1).click());
+    expect(radio(0).getAttribute("aria-checked")).toBe("false");
+    await press("button", "Answer", at);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ optionId: "2" });
+  });
+
+  it("takes the person's own words in place of a choice, and the other way round", async () => {
+    const { at, onAnswer, radio, own } = await ask();
+    await act(async () => radio(0).click());
+    await type(own, " My mother ");
+    expect(radio(0).getAttribute("aria-checked")).toBe("false");
+    await press("button", "Answer", at);
+    expect(onAnswer).toHaveBeenLastCalledWith({ text: "My mother" });
+    await act(async () => radio(0).click());
+    expect(own.value).toBe("");
+  });
+
+  it("can be left to the agent, unless only a choice will do", async () => {
+    const { at, onAnswer } = await ask();
+    await press("button", "You decide", at);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ text: "You decide." });
+    const strict = await ask({ freeform: false });
+    expect(named("button", "You decide", strict.at)).toBeUndefined();
+    expect(strict.own).toBeNull();
+  });
+
+  it("says when the answer is on its way or did not go through, and keeps what was picked", async () => {
+    const sending = await ask({ initial: "1", state: "sending" });
+    expect(sending.at.textContent).toContain("Sending your answer");
+    await press("button", "Answer", sending.at);
+    expect(sending.onAnswer).not.toHaveBeenCalled();
+    const failed = await ask({ initial: "1", state: "failed" });
+    expect(failed.at.textContent).toContain("Your answer did not go through. Try again.");
+    await press("button", "Answer", failed.at);
+    expect(failed.onAnswer).toHaveBeenCalledWith({ optionId: "1" });
   });
 });
 
