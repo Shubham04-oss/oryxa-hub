@@ -1618,8 +1618,12 @@ button.list-row:hover {
   font-weight: 600;
 }
 
-.claude-mark {
+.logo-claude {
   fill: var(--claude);
+}
+
+.logo-codex {
+  fill: var(--ink);
 }
 
 .shortcuts .settings-row {

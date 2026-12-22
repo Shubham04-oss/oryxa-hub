@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-// Settings as a person uses it: the tabs, and on the Mac the Claude card, the workspace folder and
-// Open at login. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
+// Settings as a person uses it: the tabs, and on the Mac the Claude and Codex cards, the workspace
+// folder and Open at login. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./data/settings.ts";
-import type { Check, ThisMac } from "./data/this-mac.ts";
+import type { App, Check, ThisMac } from "./data/this-mac.ts";
 import { SettingsView } from "./pages/settings.tsx";
 import type { Load } from "./ui.tsx";
 
@@ -25,14 +25,17 @@ const settings: Settings = {
   quietHours: { start: "21:00", end: "08:00" },
 };
 
-/** A Mac whose Claude gives these answers in turn, the last one again and again. */
-function mac(...answers: Check[]) {
+/** A Mac where `app` gives these answers in turn, the last again and again. The other is missing. */
+function mac(app: App, ...answers: Check[]) {
   let atLogin = false;
-  const next = () => (answers.length > 1 ? answers.shift() : answers[0]) as Check;
+  const next = (asked: App): Check =>
+    asked !== app
+      ? { status: "not_installed" }
+      : ((answers.length > 1 ? answers.shift() : answers[0]) as Check);
   return {
     version: vi.fn(async () => "0.2.0"),
-    claude: vi.fn(async () => next()),
-    signIn: vi.fn(async () => next()),
+    check: vi.fn(async (asked: App) => next(asked)),
+    signIn: vi.fn(async (asked: App) => next(asked)),
     openWorkspace: vi.fn(async () => {}),
     opensAtLogin: vi.fn(async () => atLogin),
     openAtLogin: vi.fn(async (on: boolean) => {
@@ -48,13 +51,13 @@ const text = () =>
   [...page.querySelectorAll("[role=tabpanel]:not([hidden]), [role=tablist]")]
     .map((el) => el.textContent)
     .join(" ");
-const named = (role: string, name: string) =>
-  [...page.querySelectorAll<HTMLElement>(role === "button" ? "button" : `[role=${role}]`)].find(
+const named = (role: string, name: string, within: ParentNode = page) =>
+  [...within.querySelectorAll<HTMLElement>(role === "button" ? "button" : `[role=${role}]`)].find(
     (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").trim() === name,
   );
-const press = (role: string, name: string) =>
+const press = (role: string, name: string, within?: ParentNode) =>
   act(async () => {
-    const el = named(role, name);
+    const el = named(role, name, within);
     if (!el) throw new Error(`no ${role} "${name}" in: ${text()}`);
     el.click();
   });
@@ -160,135 +163,170 @@ it("Escape in a confirm closes the confirm only: the window under it never hears
   expect(heard).not.toHaveBeenCalled();
 });
 
-describe("this Mac", () => {
-  it("says it is connected, whose login it is, and the app's version", async () => {
-    await thisMac(mac({ status: "ready", plan: "Max" }));
-    expect(text()).toContain("Your agent uses your own plan.");
-    expect(text()).toContain("Connected");
-    expect(text()).toContain("Your login stays with Claude. We never read it.");
-    expect(text()).toContain("Version 0.2.0");
+describe.each([
+  {
+    app: "claude",
+    other: "codex",
+    name: "Claude",
+    program: "Claude Code",
+    get: "https://claude.com/product/claude-code",
+  },
+  {
+    app: "codex",
+    other: "claude",
+    name: "Codex",
+    program: "Codex",
+    get: "https://developers.openai.com/codex/cli",
+  },
+] as const)("$name on this Mac", ({ app, other, name, program, get }) => {
+  const card = () => named("group", name) as HTMLElement;
+  const says = () => card().textContent ?? "";
+  const on = (button: string) => press("button", button, card());
+
+  it("says it is connected, on the person's own plan", async () => {
+    await thisMac(mac(app, { status: "ready", plan: "Max" }));
+    expect(says()).toContain("Your agent uses your own plan.");
+    expect(says()).toContain("Connected");
     // showing the plan's name is the owner's call, not made yet
-    expect(text()).not.toContain("Max");
+    expect(says()).not.toContain("Max");
   });
 
-  it("signs in: waits on the browser, then says what Claude answered", async () => {
+  it("signs in: waits on the browser, then says what it answered", async () => {
     let finish: (check: Check) => void = noop;
-    const bridge = mac({ status: "signed_out" });
+    const bridge = mac(app, { status: "signed_out" });
     bridge.signIn.mockImplementation(() => new Promise((done) => (finish = done)));
     await thisMac(bridge);
-    expect(text()).toContain("You’re signed out.");
-    await press("button", "Sign in");
-    expect(text()).toContain("Finish in your browser.");
-    expect(named("button", "Sign in")).toBeUndefined();
+    expect(says()).toContain("You’re signed out.");
+    await on("Sign in");
+    expect(bridge.signIn).toHaveBeenCalledWith(app);
+    expect(says()).toContain("Finish in your browser.");
+    expect(named("button", "Sign in", card())).toBeUndefined();
+    // the other one goes on as it was
+    expect(named("group", other === "claude" ? "Claude" : "Codex")?.textContent).toContain(
+      "isn’t on this Mac.",
+    );
     await act(async () => finish({ status: "ready" }));
-    expect(text()).toContain("Connected");
+    expect(says()).toContain("Connected");
   });
 
-  it("still waits on the browser after a look at another tab, and asks Claude only once", async () => {
+  it("still waits on the browser after a look at another tab, and asks only once", async () => {
     let finish: (check: Check) => void = noop;
-    const bridge = mac({ status: "signed_out" });
+    const bridge = mac(app, { status: "signed_out" });
     bridge.signIn.mockImplementation(() => new Promise((done) => (finish = done)));
     await thisMac(bridge);
-    await press("button", "Sign in");
+    await on("Sign in");
     await press("tab", "You");
     await press("tab", "This Mac");
-    expect(text()).toContain("Finish in your browser.");
+    expect(says()).toContain("Finish in your browser.");
     await act(async () => finish({ status: "ready" }));
-    expect(text()).toContain("Connected");
+    expect(says()).toContain("Connected");
     expect(bridge.signIn).toHaveBeenCalledTimes(1);
   });
 
   it("offers Sign in again when the sign-in breaks", async () => {
-    const bridge = mac({ status: "signed_out" });
+    const bridge = mac(app, { status: "signed_out" });
     bridge.signIn.mockRejectedValue(new Error("closed"));
     await thisMac(bridge);
-    await press("button", "Sign in");
-    expect(text()).toContain("You’re signed out.");
-    expect(named("button", "Sign in")).toBeDefined();
+    await on("Sign in");
+    expect(says()).toContain("You’re signed out.");
+    expect(named("button", "Sign in", card())).toBeDefined();
   });
 
-  it("looks again once Claude Code is installed", async () => {
-    await thisMac(mac({ status: "not_installed" }, { status: "ready" }));
-    expect(text()).toContain("Claude Code isn’t on this Mac.");
-    expect(page.querySelector("a")?.textContent).toBe("Get it");
-    expect(page.querySelector("a")?.href).toBe("https://claude.com/product/claude-code");
-    await press("button", "Check again");
-    expect(text()).toContain("Connected");
+  it("says where to get it, and looks again once it is installed", async () => {
+    await thisMac(mac(app, { status: "not_installed" }, { status: "ready" }));
+    expect(says()).toContain(`${program} isn’t on this Mac.`);
+    expect(card().querySelector("a")?.textContent).toBe("Get it");
+    expect(card().querySelector("a")?.href).toBe(get);
+    await on("Check again");
+    expect(says()).toContain("Connected");
   });
 
-  it("asks for an update when Claude Code is too old", async () => {
-    await thisMac(mac({ status: "too_old" }));
-    expect(text()).toContain("Claude Code is too old. Update it first.");
-    expect(named("button", "Check again")).toBeDefined();
-    expect(page.querySelector("a")).toBeNull();
+  it("asks for an update when it is too old", async () => {
+    await thisMac(mac(app, { status: "too_old" }));
+    expect(says()).toContain(`${program} is too old. Update it first.`);
+    expect(named("button", "Check again", card())).toBeDefined();
+    expect(card().querySelector("a")).toBeNull();
   });
 
   it("says when a used-up plan comes back, with no button that does nothing", async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 20, 9, 0), toFake: ["Date"] });
-    await thisMac(mac({ status: "limit", until: new Date(2026, 11, 22, 18, 0).toISOString() }));
-    expect(text()).toContain("Used up. It resets Tue 18:00.");
-    expect(named("button", "Use our cloud")).toBeUndefined();
+    await thisMac(
+      mac(app, { status: "limit", until: new Date(2026, 11, 22, 18, 0).toISOString() }),
+    );
+    expect(says()).toContain("Used up. It resets Tue 18:00.");
+    expect(card().querySelectorAll("button, a")).toHaveLength(0);
+  });
+
+  it("says only that the plan is used up when it gives no time, or one we can't read", async () => {
+    for (const until of [undefined, "soon"]) {
+      await act(async () => root.render(null));
+      await thisMac(mac(app, { status: "limit", until }));
+      expect(says()).toContain("Used up.");
+      expect(says()).not.toContain("resets");
+    }
+  });
+
+  it("offers another look when the Mac app doesn't answer", async () => {
+    const bridge = mac(app, { status: "ready" });
+    bridge.check.mockRejectedValueOnce(new Error("no answer"));
+    bridge.check.mockRejectedValueOnce(new Error("no answer"));
+    await thisMac(bridge);
+    expect(says()).toContain("Couldn’t check.");
+    await on("Check again");
+    expect(says()).toContain("Connected");
+  });
+});
+
+describe("this Mac", () => {
+  const bridge = () => mac("claude", { status: "ready" });
+
+  it("says whose the logins are, once, and the app's version", async () => {
+    await thisMac(bridge());
+    expect(text()).toContain("Your logins stay with Claude and Codex. We never read them.");
+    expect(text()).toContain("Version 0.2.0");
   });
 
   it("names the day itself when it is a week away, so it can't be read as today", async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 22, 9, 0), toFake: ["Date"] });
-    await thisMac(mac({ status: "limit", until: new Date(2026, 11, 29, 9, 0).toISOString() }));
+    await thisMac(
+      mac("claude", { status: "limit", until: new Date(2026, 11, 29, 9, 0).toISOString() }),
+    );
     expect(text()).toContain("Used up. It resets 29 Dec 09:00.");
   });
 
-  it("says only that the plan is used up when Claude gives no time, or one it can't read", async () => {
-    await thisMac(mac({ status: "limit" }));
-    expect(text()).toContain("Used up.");
-    expect(text()).not.toContain("resets");
-    await act(async () => root.render(null));
-    await thisMac(mac({ status: "limit", until: "soon" }));
-    expect(text()).toContain("Used up.");
-    expect(text()).not.toContain("resets");
-  });
-
-  it("offers another look when the Mac app doesn't answer", async () => {
-    const bridge = mac({ status: "ready" });
-    bridge.claude.mockRejectedValueOnce(new Error("no answer"));
-    await thisMac(bridge);
-    expect(text()).toContain("Couldn’t check.");
-    await press("button", "Check again");
-    expect(text()).toContain("Connected");
-  });
-
   it("opens the workspace folder", async () => {
-    const bridge = mac({ status: "ready" });
-    await thisMac(bridge);
+    const open = await thisMac(bridge());
     expect(text()).toContain("~/Oryxa/Workspace");
     await press("button", "Open");
-    expect(bridge.openWorkspace).toHaveBeenCalledTimes(1);
+    expect(open.openWorkspace).toHaveBeenCalledTimes(1);
   });
 
   it("shows Open at login as the Mac has it, not as it was last clicked", async () => {
-    const bridge = mac({ status: "ready" });
-    await thisMac(bridge);
+    const login = bridge();
+    await thisMac(login);
     const on = () => named("switch", "Open at login")?.getAttribute("aria-checked");
     expect(on()).toBe("false");
     await press("switch", "Open at login");
-    expect(bridge.openAtLogin).toHaveBeenCalledWith(true);
+    expect(login.openAtLogin).toHaveBeenCalledWith(true);
     expect(on()).toBe("true");
     // macOS keeps it on whatever was asked
-    bridge.openAtLogin.mockImplementation(async () => {});
+    login.openAtLogin.mockImplementation(async () => {});
     await press("switch", "Open at login");
-    expect(bridge.openAtLogin).toHaveBeenLastCalledWith(false);
+    expect(login.openAtLogin).toHaveBeenLastCalledWith(false);
     expect(on()).toBe("true");
   });
 
   it("says so when Open at login can't be changed", async () => {
-    const bridge = mac({ status: "ready" });
-    bridge.openAtLogin.mockRejectedValue(new Error("refused"));
-    await thisMac(bridge);
+    const login = bridge();
+    login.openAtLogin.mockRejectedValue(new Error("refused"));
+    await thisMac(login);
     await press("switch", "Open at login");
     expect(text()).toContain("Did not save. Try again.");
     expect(named("switch", "Open at login")?.getAttribute("aria-checked")).toBe("false");
   });
 
   it("lists the shortcuts the Mac app's menu has", async () => {
-    await thisMac(mac({ status: "ready" }));
+    await thisMac(bridge());
     const keys = [...page.querySelectorAll("dl.shortcuts > div")].map((row) => row.textContent);
     expect(keys).toEqual(["New chat⌘N", "Settings⌘,", "Show or hide the panel⌃⌘S"]);
   });
