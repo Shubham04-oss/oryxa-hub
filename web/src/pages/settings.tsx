@@ -1,4 +1,4 @@
-// Settings: one window over the frame, with tabs. You, Account, and This Mac in the Mac
+// Settings: one window over the frame, with tabs. You, Notifications, Account, and This Mac in the Mac
 // app. A tab comes when it works, so none says "later". /settings opens it, and closing it goes back
 // to where the person was.
 import { Dialog } from "@base-ui/react/dialog";
@@ -14,8 +14,9 @@ import {
   type Settings,
 } from "../data/settings.ts";
 import { Day } from "../day.tsx";
+import { type Notification, turn, turnedOn } from "../notify.ts";
 import { Question } from "../question.tsx";
-import { Button, Icon, IconButton, type Load, Loaded, useLoad } from "../ui.tsx";
+import { Button, Icon, IconButton, type Load, Loaded, Mascot, Switch, useLoad } from "../ui.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
@@ -71,6 +72,7 @@ function SettingsDialog({ onClose, children }: { onClose: () => void; children: 
 
 const tabs = [
   { id: "you", label: "You", icon: "person" },
+  { id: "notify", label: "Notifications", icon: "bell" },
   { id: "account", label: "Account", icon: "card" },
   { id: "mac", label: "This Mac", icon: "mac" },
 ] as const;
@@ -117,6 +119,9 @@ export function SettingsView(props: {
           </Loaded>
         </div>
       </Tabs.Panel>
+      <Tabs.Panel value="notify" className="settings-panel">
+        <Notifications person={props.person?.id ?? ""} profile={profile} />
+      </Tabs.Panel>
       <Tabs.Panel value="account" className="settings-panel">
         <Account {...props} name={profile?.name ?? ""} />
       </Tabs.Panel>
@@ -134,6 +139,93 @@ function dayLine(profile?: Profile) {
   return profile.workStart || profile.quietStart
     ? "Your agent works around your day. Drag to change it."
     : "Your agent works around your day. Press a time to set it.";
+}
+
+/** Each kind: its switch, and how one looks. */
+const kinds: {
+  kind: Notification["kind"];
+  name: string;
+  line: string;
+  title: string;
+  body: string;
+}[] = [
+  {
+    kind: "needs-yes",
+    name: "Needs your yes",
+    line: "It can’t go on without you.",
+    title: "Your agent needs your yes",
+    body: "Change your profile?",
+  },
+  {
+    kind: "finished",
+    name: "Finished a task",
+    line: "Only when you’re looking elsewhere.",
+    title: "Your agent is done",
+    body: "Compare hosting for the hub",
+  },
+];
+
+function Notifications({ person, profile }: { person: string; profile?: Profile }) {
+  const [on, setOn] = useState(() => turnedOn(person));
+  const [refused, setRefused] = useState(false);
+  return (
+    <>
+      <header>
+        <h2>Notifications</h2>
+        <p className="settings-line">
+          {profile &&
+            (profile.quietStart
+              ? `Silent in your quiet hours, ${profile.quietStart} to ${profile.quietEnd}.`
+              : "You have no quiet hours. Set them in You.")}
+        </p>
+      </header>
+      <div className="settings-scroll">
+        <div className="notify-look" role="img" aria-label="How a notification looks">
+          {kinds
+            .filter(({ kind }) => on.includes(kind))
+            .map(({ kind, title, body }) => (
+              <div key={kind} className="notify-one">
+                <Mascot size={30} />
+                <span className="notify-words">
+                  <span className="notify-title">
+                    <strong className="trunc">{title}</strong>
+                    <span className="notify-when">now</span>
+                  </span>
+                  <span className="notify-body trunc">{body}</span>
+                </span>
+              </div>
+            ))}
+          {on.length === 0 && <p>Nothing will pop up.</p>}
+        </div>
+        <div className="settings-box">
+          {kinds.map(({ kind, name, line }) => (
+            <div key={kind} className="settings-row two-lines">
+              <span className="settings-what">
+                <strong>{name}</strong>
+                <span className="caption">{line}</span>
+              </span>
+              <Switch
+                label={name}
+                on={on.includes(kind)}
+                onChange={(next) =>
+                  void turn(person, kind, next).then((allowed) => {
+                    setRefused(!allowed);
+                    setOn(turnedOn(person));
+                  })
+                }
+              />
+            </div>
+          ))}
+        </div>
+        {refused && (
+          <p className="settings-note" role="alert">
+            Your browser doesn’t allow notifications here. Allow them in its settings, then turn
+            this on.
+          </p>
+        )}
+      </div>
+    </>
+  );
 }
 
 function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {

@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
-// Settings as a person uses it: the tabs, and on the Mac the Claude and
+// Settings as a person uses it: the tabs, the notification switches, and on the Mac the Claude and
 // Codex cards, the workspace folder and Open at login. The You tab's own tests are in day.test.tsx. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
 import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession } from "./auth.tsx";
 import type { Settings } from "./data/settings.ts";
 import type { App, Check, ThisMac } from "./data/this-mac.ts";
+import { turnedOn } from "./notify.ts";
 import { SettingsView } from "./pages/settings.tsx";
 import { draw, key, loading, noop, ready, render, unreachable } from "./test-kit.tsx";
 import type { Load } from "./ui.tsx";
@@ -150,6 +152,83 @@ describe("settings tabs", () => {
     await show();
     expect(named("tab", "Account")).toBeDefined();
     expect(named("tab", "This Mac")).toBeUndefined();
+  });
+});
+
+describe("notifications", () => {
+  let answer: NotificationPermission;
+  const asks = vi.fn(async () => {
+    browser.permission = answer;
+    return answer;
+  });
+  const browser = { permission: "default" as NotificationPermission, requestPermission: asks };
+  const on = (name: string) => named("switch", name)?.getAttribute("aria-checked");
+  const open = async (load?: Load<Settings>) => {
+    await show(load);
+    await press("tab", "Notifications");
+  };
+
+  beforeEach(() => {
+    browser.permission = "default";
+    asks.mockClear();
+    vi.stubGlobal("Notification", browser);
+  });
+
+  it("starts off, and asks the browser only once a switch is turned on", async () => {
+    answer = "granted";
+    await open();
+    expect([on("Needs your yes"), on("Finished a task")]).toEqual(["false", "false"]);
+    expect(text()).toContain("Nothing will pop up.");
+    expect(asks).not.toHaveBeenCalled();
+    await press("switch", "Needs your yes");
+    expect(asks).toHaveBeenCalledTimes(1);
+    expect([on("Needs your yes"), on("Finished a task")]).toEqual(["true", "false"]);
+    expect(text()).toContain("Your agent needs your yes");
+    expect(text()).not.toContain("Your agent is done");
+  });
+
+  it("keeps each switch for this person alone, until they sign out", async () => {
+    answer = "granted";
+    await open();
+    await press("switch", "Needs your yes");
+    await press("switch", "Finished a task");
+    await press("switch", "Needs your yes");
+    expect(turnedOn("u1")).toEqual(["finished"]);
+    expect(turnedOn("u2")).toEqual([]);
+    // The browser took its yes back: nothing would show, so nothing says it is on.
+    browser.permission = "denied";
+    expect(turnedOn("u1")).toEqual([]);
+    browser.permission = "granted";
+    await endSession({ signOut: async () => ({ ok: true }) });
+    expect(turnedOn("u1")).toEqual([]);
+  });
+
+  it("says so when the browser refuses, or has no notifications, and stays off", async () => {
+    answer = "denied";
+    await open();
+    await press("switch", "Finished a task");
+    expect(on("Finished a task")).toBe("false");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+    answer = "granted";
+    await press("switch", "Finished a task");
+    expect(on("Finished a task")).toBe("true");
+    expect(page.querySelector("[role=alert]")).toBeNull();
+
+    vi.stubGlobal("Notification", undefined);
+    await act(async () => root.render(null));
+    await open();
+    await press("switch", "Needs your yes");
+    expect(on("Needs your yes")).toBe("false");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+  });
+
+  it("says when it is silent: the person's own quiet hours, or that they have none", async () => {
+    await open();
+    expect(text()).toContain("Silent in your quiet hours, 22:00 to 08:00.");
+    await act(async () => root.render(null));
+    const none = { ...settings.profile, quietStart: "", quietEnd: "" };
+    await open({ state: "ready", data: { profile: none } });
+    expect(text()).toContain("You have no quiet hours. Set them in You.");
   });
 });
 

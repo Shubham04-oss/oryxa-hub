@@ -38,6 +38,15 @@ export function timeIn(zone: string, at = Date.now()): string {
   }
 }
 
+/** Whether it is the person's quiet hours, which may run past midnight. */
+export function isQuiet({ timeZone, quietStart, quietEnd }: Profile, at = Date.now()): boolean {
+  if (!quietStart || !quietEnd) return false;
+  const now = timeIn(timeZone, at);
+  return quietStart <= quietEnd
+    ? quietStart <= now && now < quietEnd
+    : quietStart <= now || now < quietEnd;
+}
+
 /** The settings on this page as one file: not yet all of the person's data. */
 export async function exportData(): Promise<Blob> {
   return new Blob([JSON.stringify(await loadSettings(), null, 2)], { type: "application/json" });
