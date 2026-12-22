@@ -1,33 +1,36 @@
-// The frame around every signed-in page: navigation and the way out.
+// The frame around every signed-in page: the header, the page, and the panel beside it.
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Group, Panel, Separator } from "react-resizable-panels";
+import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
 import { type Person, useSession } from "./auth.tsx";
-import { AppElement } from "./browser-pane.tsx";
 import {
   type ChatSummary,
-  chatsAreStandIn,
   importOldChats,
   listChats,
   newChatId,
   onChatsChange,
 } from "./data/chats.ts";
-import { dockBadge, type Frame, frameChanges, hubReachable, loadFrame } from "./data/frame.ts";
-import { MainAgentProvider } from "./main-agent.tsx";
-import { Menu } from "./menu.tsx";
-import { PanelProvider } from "./panel.tsx";
 import {
-  Empty,
+  dockBadge,
+  type Frame,
+  frameChanges,
+  hubReachable,
+  loadFrame,
+  loadTimeZone,
+} from "./data/frame.ts";
+import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
+import { Menu } from "./menu.tsx";
+import { PanelProvider, startWidths, usePanel } from "./panel.tsx";
+import {
   Icon,
   IconButton,
   type Load,
   Loading,
-  Mascot,
   Notice,
   narrow,
-  StandIn,
   Unreachable,
   useLoad,
-  waited,
 } from "./ui.tsx";
 
 export function AppFrame() {
@@ -77,24 +80,6 @@ export function Removed({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-export type AgentState = "working" | "idle" | "paused" | "unreachable";
-
-const agentStateWords: Record<AgentState, string> = {
-  working: "Working",
-  idle: "Idle",
-  paused: "Paused",
-  unreachable: "Cannot be reached",
-};
-
-/** Words, not colour alone; data-state is there for styling. */
-export function AgentStateMarker({ state }: { state: AgentState }) {
-  return (
-    <span className="agent-state" data-state={state}>
-      {agentStateWords[state]}
-    </span>
-  );
-}
-
 function SignedInFrame(props: {
   person: Person;
   onSignOut: () => void;
@@ -102,14 +87,19 @@ function SignedInFrame(props: {
   children: ReactNode;
 }) {
   const [frame, retryFrame, updateFrame] = useLoad(loadFrame);
+  const [timeZone, setTimeZone] = useState<string>();
   // A change saved on another page shows here at once, without "Loading" or a reload.
   useEffect(() => {
-    const refresh = () =>
+    // One that does not arrive shows with the next page load.
+    const readZone = () => void loadTimeZone().then(setTimeZone, () => undefined);
+    const refresh = () => {
       void loadFrame().then(
         (fresh) => updateFrame(() => fresh),
-        // the next page load shows it
         () => undefined,
       );
+      readZone();
+    };
+    readZone();
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
   }, [updateFrame]);
@@ -142,12 +132,13 @@ function SignedInFrame(props: {
   }, [check]);
   return (
     <MainAgentProvider>
-      <PanelProvider>
+      <PanelProvider person={person}>
         <FrameView
           person={props.person}
           frame={frame}
           reachable={reachable}
           chats={chats}
+          timeZone={timeZone}
           onRetry={() => {
             setCheck((n) => n + 1);
             retryFrame();
@@ -162,66 +153,71 @@ function SignedInFrame(props: {
   );
 }
 
-const titles = [
-  ["/agents", "Agents"],
-  ["/settings", "Settings"],
-] as const;
-
 export function FrameView(props: {
   person: Person;
   frame: Load<Frame>;
   reachable: boolean;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** The person's own; this browser's until they give one. */
+  timeZone?: string;
   onRetry: () => void;
   onSignOut: () => void;
   signOutFailed?: boolean;
   children: ReactNode;
 }) {
-  const [sideOpen, setSideOpen] = useState(() => !narrow());
-  const [app, setApp] = useState<HTMLElement | null>(null);
-  const sideId = useId();
+  const agent = useMainAgent();
+  const drafts = useAgentDrafts();
+  const panel = usePanel();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  const chats = props.chats ?? [];
-  const onChat = pathname === "/" || pathname.startsWith("/chat/");
-  const chatId = onChat ? pathname.slice("/chat/".length) : undefined;
-  const title = onChat
-    ? (chats.find((c) => c.id === chatId)?.title ?? "New conversation")
-    : titles.find(([path]) => pathname.startsWith(path))?.[1];
+  const chatId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
+  // Blank until the hub answers: a conversation of last week must not say "New chat" first.
+  const title = pathname.startsWith("/settings")
+    ? "Settings"
+    : props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
-  const open = frame?.inboxCount ?? 0;
-  // On a narrow screen the sidebar covers the page, so following a link closes it.
+  const openCount = frame?.inboxCount ?? 0;
+
+  const { open, leave } = panel;
+  const now = useRef(panel);
+  now.current = panel;
+  // On a narrow screen the panel covers the page, so following a link closes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
-    if (narrow()) setSideOpen(false);
+    if (narrow() && now.current.open) now.current.toggle();
   }, [pathname]);
-  // The Mac app's View → Toggle Sidebar sends this (desktop/src/main.ts).
+  // Settings opens over a conversation and closes back to it, so only another one counts.
+  const lastChat = useRef(chatId);
   useEffect(() => {
-    const toggle = () => setSideOpen((isOpen) => !isOpen);
-    addEventListener("oryxa-hub:toggle-sidebar", toggle);
-    return () => removeEventListener("oryxa-hub:toggle-sidebar", toggle);
+    if (!chatId) return;
+    if (lastChat.current && lastChat.current !== chatId) leave();
+    lastChat.current = chatId;
+  }, [chatId, leave]);
+  // The Mac app's View → Show or Hide Panel sends this (desktop/src/main.ts).
+  useEffect(() => {
+    const listen = () => now.current.toggle();
+    addEventListener("oryxa-hub:toggle-sidebar", listen);
+    return () => removeEventListener("oryxa-hub:toggle-sidebar", listen);
   }, []);
   // In the Mac app the Dock shows the open count, through the web's own Badging API; 0 and
   // signing out clear it.
   useEffect(() => {
-    const badge = dockBadge(open);
+    const badge = dockBadge(openCount);
     if (badge === undefined || !document.documentElement.classList.contains("mac-app")) return;
     void navigator.setAppBadge(badge);
     return () => void navigator.clearAppBadge();
-  }, [open]);
+  }, [openCount]);
+
+  // A page beside the chat has its own width, and so its own place in the group's memory.
+  const kind = panel.watching ? "browser" : "other";
+  const wide = open && panel.wide && panel.watching;
+  const share = (100 * panel.widths[kind]) / (globalThis.innerWidth || 1280);
   return (
-    <div className="app" data-side={sideOpen ? "open" : "closed"} ref={setApp}>
+    <div className="app" data-panel={open ? "open" : "closed"} data-wide={wide || undefined}>
       <header className="app-header">
-        <IconButton
-          label="Navigation"
-          icon="panel"
-          aria-expanded={sideOpen}
-          aria-controls={sideId}
-          onClick={() => setSideOpen(!sideOpen)}
-        />
-        {title && <span className="app-title">{title}</span>}
+        <span className="app-title trunc">{title}</span>
         <Link to="/chat/$id" params={{ id: newChatId() }} className="btn other new-chat">
           <Icon name="plus" />
           New chat
@@ -236,7 +232,7 @@ export function FrameView(props: {
               <span className="avatar" aria-hidden="true">
                 {name.slice(0, 1).toUpperCase()}
               </span>
-              <span className="account-label">{name}</span>
+              <span className="account-label trunc">{name}</span>
               <span className="sr-only">, account</span>
               <Icon name="chevron" />
             </button>
@@ -259,86 +255,71 @@ export function FrameView(props: {
             },
           ]}
         />
+        <IconButton
+          label={agent.name}
+          icon="panel"
+          className="panel-button"
+          aria-expanded={open}
+          onClick={panel.toggle}
+        />
       </header>
-      <nav id={sideId} className="app-side" aria-label="Main" hidden={!sideOpen}>
-        <div className="side-inner">
-          <Link to="/agents/$id" params={{ id: "main" }} className="agent-tile">
-            <Mascot size={72} className="mascot agent-tile-mascot" />
-            <span className="agent-tile-name">Your agent</span>
-            <span className="agent-tile-state">
-              Main agent ·{" "}
-              <AgentStateMarker
-                state={props.reachable ? (frame?.agentState ?? "idle") : "unreachable"}
-              />
-            </span>
-          </Link>
-          <ul className="nav-list">
-            <li>
-              <Link
-                to="/"
-                className="nav-item"
-                aria-current={onChat ? "page" : undefined}
-                activeOptions={{ exact: true }}
-              >
-                <Icon name="chat" />
-                Chat
-              </Link>
-            </li>
-            <li>
-              <Link to="/agents" className="nav-item" activeOptions={{ exact: false }}>
-                <Icon name="job" />
-                Agents
-              </Link>
-            </li>
-            <li>
-              <Link to="/settings" className="nav-item">
-                <Icon name="settings" />
-                Settings
-              </Link>
-            </li>
-          </ul>
-          <section className="side-chats" aria-labelledby={`${sideId}-chats`}>
-            <h2 id={`${sideId}-chats`} className="side-heading">
-              Chats with your agent {chatsAreStandIn && <StandIn />}
-            </h2>
-            {props.chats === undefined ? null : chats.length === 0 ? (
-              <Empty>No conversations yet.</Empty>
-            ) : (
-              <ul className="chat-list">
-                {chats.map((chat) => (
-                  <li key={chat.id}>
-                    <Link
-                      to="/chat/$id"
-                      params={{ id: chat.id }}
-                      className="chat-row"
-                      aria-current={chat.id === chatId ? "page" : undefined}
-                    >
-                      <span className="trunc">{chat.title}</span>
-                      <span className="caption" title={new Date(chat.lastActive).toLocaleString()}>
-                        {waited(chat.lastActive)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+      <Group
+        className="app-body"
+        disabled={wide}
+        // Where this browser last left the edge, until the person moves it here.
+        defaultLayout={open ? { page: 100 - share, [kind]: share } : undefined}
+        onLayoutChanged={(layout, { isUserInteraction }) => {
+          const size = layout[kind];
+          if (isUserInteraction && size) {
+            panel.setWidth(kind, Math.round((size * globalThis.innerWidth) / 100));
+          }
+        }}
+      >
+        <Panel id="page" className="app-page" minSize="22rem">
+          <main className="app-main">
+            {!props.reachable && (
+              // The page underneath stays as it was.
+              <div className="banner">
+                <Unreachable onRetry={props.onRetry} />
+              </div>
             )}
-          </section>
-        </div>
-      </nav>
-      <main className="app-main">
-        {!props.reachable && (
-          // The page underneath stays as it was.
-          <div className="banner">
-            <Unreachable onRetry={props.onRetry} />
-          </div>
+            {props.signOutFailed && (
+              <div className="banner">
+                <Notice role="alert">Sign-out did not reach the hub. Try again.</Notice>
+              </div>
+            )}
+            {props.children}
+          </main>
+        </Panel>
+        {open && !wide && (
+          <Separator
+            id="edge"
+            className="edge"
+            aria-label="Panel width"
+            // Its own value is the page's share, in percent.
+            aria-valuetext={`${panel.widths[kind]} pixels`}
+            title="Drag to resize. Double-click to reset."
+          />
         )}
-        {props.signOutFailed && (
-          <div className="banner">
-            <Notice role="alert">Sign-out did not reach the hub. Try again.</Notice>
-          </div>
+        {open && (
+          <Panel
+            id={kind}
+            className="app-panel"
+            defaultSize={startWidths[kind]}
+            minSize={260}
+            maxSize={868}
+            groupResizeBehavior="preserve-pixel-size"
+          >
+            <AgentPanel
+              drafts={drafts}
+              reachable={props.reachable}
+              chats={props.chats}
+              chatId={chatId}
+              timeZone={props.timeZone}
+            />
+          </Panel>
         )}
-        <AppElement value={app}>{props.children}</AppElement>
-      </main>
+      </Group>
     </div>
   );
 }

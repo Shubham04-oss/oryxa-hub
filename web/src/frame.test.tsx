@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 // The frame around every page, the Dock badge, and where the Mac app's menu may send people.
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
+import { MainAgentProvider } from "./main-agent.tsx";
+import { PanelProvider } from "./panel.tsx";
 import { isAppPath, router } from "./router.tsx";
 import { draw, loading, named, noop, press, ready, render } from "./test-kit.tsx";
 
@@ -19,6 +22,10 @@ describe("the Mac app's Dock badge", () => {
 });
 
 describe("app frame", () => {
+  // Nothing here is about what the hub says.
+  beforeEach(() => vi.stubGlobal("fetch", () => new Promise(() => {})));
+  afterEach(() => vi.unstubAllGlobals());
+
   const person = {
     id: "u1",
     email: "a@example.com",
@@ -26,33 +33,41 @@ describe("app frame", () => {
     role: "member",
     standIn: false,
   };
-  const frame = (load: Parameters<typeof FrameView>[0]["frame"], reachable = true) =>
-    render(
-      <FrameView person={person} frame={load} reachable={reachable} onRetry={noop} onSignOut={noop}>
-        <p>page</p>
-      </FrameView>,
-    );
-  const data = {
-    displayName: null,
-    inboxCount: 0,
-    agentState: "idle",
-  } as const;
+  const data = { displayName: null, inboxCount: 0 };
+  type Props = Parameters<typeof FrameView>[0];
+  const frame = (props: Partial<Props> = {}) => (
+    <MainAgentProvider>
+      <PanelProvider>
+        <FrameView
+          person={person}
+          frame={ready(data)}
+          reachable
+          onRetry={noop}
+          onSignOut={noop}
+          {...props}
+        >
+          <p>page</p>
+        </FrameView>
+      </PanelProvider>
+    </MainAgentProvider>
+  );
+  const html = (props?: Partial<Props>) => render(frame(props));
 
-  it("shows navigation and who is signed in", async () => {
-    const html = await frame(ready(data));
-    for (const label of ["Chat", "Agents", "Settings"]) expect(html).toContain(label);
+  it("shows the title, a new chat and who is signed in, and no navigation", async () => {
+    const page = await html({ chats: [] });
+    expect(page).toContain("New chat</span>");
+    // Not said of a conversation the hub has not named yet.
+    expect(await html()).not.toContain("New chat</span>");
+    expect(page).toContain('href="/chat/');
+    expect(page).toContain("a@example.com");
+    expect(page).not.toContain("<nav");
     // Hidden: an approval already shows in its conversation.
-    for (const label of ["Today", "Inbox"]) expect(html).not.toContain(label);
-    expect(html).toContain("a@example.com");
+    for (const label of ["Today", "Inbox"]) expect(page).not.toContain(label);
   });
 
   it("the account menu has Settings, and signs out", async () => {
     const signOut = vi.fn();
-    await draw(
-      <FrameView person={person} frame={ready(data)} reachable onRetry={noop} onSignOut={signOut}>
-        <p>page</p>
-      </FrameView>,
-    );
+    await draw(frame({ onSignOut: signOut }));
     await press("button", "Aa@example.com, account");
     const rows = [...document.querySelectorAll("[role=menuitem]")].map((row) => row.textContent);
     expect(rows).toEqual(["Settings", "Sign out"]);
@@ -62,96 +77,76 @@ describe("app frame", () => {
   });
 
   it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {
-    expect(await frame(ready(data))).not.toContain("Stand-in person");
-    const standIn = await render(
-      <FrameView
-        person={{ ...person, standIn: true }}
-        frame={ready(data)}
-        reachable
-        onRetry={noop}
-        onSignOut={noop}
-        signOutFailed
-      >
-        <p>page</p>
-      </FrameView>,
-    );
+    expect(await html()).not.toContain("Stand-in person");
+    const standIn = await html({ person: { ...person, standIn: true }, signOutFailed: true });
     expect(standIn).toContain("Stand-in person");
-    const local = await render(
-      <FrameView
-        person={{ ...person, email: null, standIn: true }}
-        frame={ready(data)}
-        reachable
-        onRetry={noop}
-        onSignOut={noop}
-      >
-        <p>page</p>
-      </FrameView>,
+    expect(standIn).toContain("Sign-out did not reach the hub.");
+    expect(await html({ person: { ...person, email: null, standIn: true } })).toContain(
+      "Stand-in person",
     );
-    expect(local).toContain("Stand-in person");
     const removed = renderToStaticMarkup(<Removed onSignOut={noop} />);
     expect(removed).toContain("Not available.");
     expect(removed).toContain("Sign out");
-    expect(removed).not.toContain("<nav");
-    expect(standIn).toContain("Sign-out did not reach the hub.");
+    expect(removed).not.toContain("<aside");
   });
 
   it("shows the chosen name instead of the email", async () => {
-    expect(await frame(ready({ ...data, displayName: "Sam" }))).toContain("Sam");
+    expect(await html({ frame: ready({ ...data, displayName: "Sam" }) })).toContain("Sam");
   });
 
   it("says the agent cannot be reached in words, with the page still there", async () => {
-    const html = await frame(ready(data), false);
-    expect(html).toContain("Cannot reach the hub.");
-    expect(html).toContain("Cannot be reached");
-    expect(html).toContain("page");
+    const page = await html({ reachable: false });
+    expect(page).toContain("Cannot reach the hub.");
+    expect(page).toContain("Cannot be reached");
+    expect(page).toContain("page");
   });
 
   it("renders while loading", async () => {
-    expect(await frame(loading)).toContain("page");
+    expect(await html({ frame: loading })).toContain("page");
   });
 
-  it("lists the person's conversations newest first, or says there are none", async () => {
+  it("lists the person's conversations by day, newest first, or says there are none", async () => {
     // Nothing until the hub answers, rather than "none" for someone who has some.
-    expect(await frame(ready(data))).not.toContain("No conversations yet.");
-    const none = await render(
-      <FrameView
-        person={person}
-        frame={ready(data)}
-        reachable
-        chats={[]}
-        onRetry={noop}
-        onSignOut={noop}
-      >
-        <p>page</p>
-      </FrameView>,
-    );
-    expect(none).toContain("No conversations yet.");
+    expect(await html()).not.toContain("No conversations yet.");
+    expect(await html({ chats: [] })).toContain("No conversations yet.");
     const chats = [
       { id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() },
       { id: "c1", title: "Board update", lastActive: new Date(0).toISOString() },
     ];
-    const html = await render(
-      <FrameView
-        person={person}
-        frame={ready(data)}
-        reachable
-        chats={chats}
-        onRetry={noop}
-        onSignOut={noop}
-      >
-        <p>page</p>
-      </FrameView>,
+    const page = await html({ chats });
+    const order = ["Today", "Acme renewal", "Now", "Earlier", "Board update", "1 Jan 1970"].map(
+      (words) => page.indexOf(words),
     );
-    expect(html.indexOf("Acme renewal")).toBeLessThan(html.indexOf("Board update"));
-    expect(html).not.toContain("Stand-in data");
-    expect(html).not.toContain("No conversations yet.");
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).not.toContain(-1);
+    expect(page).not.toContain("Yesterday");
+    expect(page).not.toContain("No conversations yet.");
+  });
+
+  it("a day folds away and comes back", async () => {
+    const chats = [{ id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() }];
+    const page = await draw(frame({ chats }));
+    await press("button", "Today");
+    expect(page.textContent).not.toContain("Acme renewal");
+    await press("button", "Today");
+    expect(page.textContent).toContain("Acme renewal");
+  });
+
+  it("its button, and the Mac app's menu, hide and show the panel", async () => {
+    const page = await draw(frame());
+    expect(named("button", "Your agent")?.getAttribute("aria-expanded")).toBe("true");
+    await press("button", "Your agent");
+    expect(page.querySelector("aside")).toBeNull();
+    expect(named("button", "Your agent")?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
+    expect(page.querySelector("aside")).not.toBeNull();
   });
 });
 
 it("the hidden pages' addresses open a chat: the Mac app's 0.1.0 menu still sends people there", () => {
   const chat = router.routesByPath["/"].options.component;
-  expect(router.routesByPath["/today"].options.component).toBe(chat);
-  expect(router.routesByPath["/inbox"].options.component).toBe(chat);
+  for (const path of ["/today", "/inbox", "/agents", "/agents/$id"] as const)
+    expect(router.routesByPath[path].options.component, path).toBe(chat);
 });
 
 it("the Mac app's menu may open only a page of this site", () => {

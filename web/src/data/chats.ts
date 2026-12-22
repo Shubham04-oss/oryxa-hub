@@ -9,8 +9,6 @@ import { hub } from "./hub.ts";
 export type ChatSummary = { id: string; title: string; lastActive: string };
 export type SavedChat = { session?: ClientSessionState; events?: readonly SessionStreamEvent[] };
 
-export const chatsAreStandIn = false;
-
 const listeners = new Set<() => void>();
 
 /** Calls back whenever this browser changes the list; returns the way to stop listening. */

@@ -9,17 +9,17 @@ bundled, and the Mac keeps only what a browser profile keeps (cookies and cache,
 What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
 
 - **The window.** Dark always (`nativeTheme.themeSource`). The Mac's own translucent material
-  (`vibrancy: "sidebar"`) shows through the web app's sidebar and header; the page itself stays
-  solid. The window buttons sit in the web app's 44px header, centred on it, 16px from the left;
-  the header leaves them 78px. The window opens where it was last, moved back onto a screen that
+  (`vibrancy: "sidebar"`) shows through the web app's panel and header; the page itself stays
+  solid. The window buttons sit in the web app's 40px header, centred on it, 16px from the left;
+  the header leaves them 86px. The window opens where it was last, moved back onto a screen that
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
-  800×600, below which the web app folds its sidebar away.
+  800×600, which keeps the panel beside the page.
 - **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
-  Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents
-  (Agents ⌘1), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
-  reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
-  `src/rules.ts`), the way a link inside it does, so nothing reloads. Toggle Sidebar sends the page
-  an `oryxa-hub:toggle-sidebar` event, which the web app's frame listens for.
+  Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
+  names the app menu after the app, so the design's "oryxa" reads "Oryxa Hub". A page item moves the
+  web app's own router to a route it has (`pages` in `src/rules.ts`), the way a link inside it does,
+  so nothing reloads. Show or Hide Panel sends the page an `oryxa-hub:toggle-sidebar` event, named
+  for what stood there before, which the web app's frame listens for.
 - **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
@@ -46,7 +46,7 @@ window's material show through (ORY-382, ORY-384).
   `web/src/router.tsx`.
 - **The page.** No Node integration, context isolation on, sandboxed renderer, and no preload: the
   page needs nothing from the Mac. Main sends it two fixed scripts, for the menu's page items and
-  Toggle Sidebar. The page reaches the Mac only through the web's Badging API, for the Dock count. In the built app, Electron's fuses turn off running as Node,
+  Show or Hide Panel. The page reaches the Mac only through the web's Badging API, for the Dock count. In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
 ## The web app's origin
