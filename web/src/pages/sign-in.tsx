@@ -1,10 +1,12 @@
 // Sign in and Sign up: email, then a one-time code, then naming a team or choosing an
 // organization when the hub asks. Our own screens; WorkOS works behind the hub. No password.
 // The email and code live only in this component's memory, never in browser storage.
+import { OTPField } from "@base-ui/react/otp-field";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { safeReturnTo, useSession } from "../auth.tsx";
 import { type AuthApi, authApi, HubError, type Next, type Organization } from "../data/auth.ts";
+import { Button, Icon, Mascot } from "../ui.tsx";
 
 export type Mode = "sign-in" | "sign-up";
 export type Step = "email" | "code" | "team" | "organization" | "done" | "removed";
@@ -35,7 +37,9 @@ export type Action =
   | { type: "verify"; code: string }
   | { type: "team"; name: string }
   | { type: "organization"; id: string }
-  | { type: "different-email" };
+  | { type: "different-email" }
+  /** Pressed before what was typed could be right, so the hub is not asked. */
+  | { type: "not-ready"; error: "invalid_email" | "invalid_code" };
 
 export const start: Flow = { step: "email", email: "", organizations: [] };
 
@@ -60,6 +64,7 @@ function after(flow: Flow, next: Next): Flow {
 /** One step of the flow against the hub. Every hub answer maps to a step or a one-line error. */
 export async function advance(flow: Flow, action: Action, api: AuthApi = authApi): Promise<Flow> {
   if (action.type === "different-email") return start;
+  if (action.type === "not-ready") return { ...flow, error: action.error, resent: false };
   if (action.type === "team" && !action.name.trim()) return { ...flow, error: "missing_name" };
   // The hub's limit, checked here too so a long name gets its line without a round trip.
   if (action.type === "team" && action.name.trim().length > 100)
@@ -97,7 +102,7 @@ const errorLines: Record<FlowError, string> = {
   invalid_email: "Enter a valid email address.",
   invalid_code: "That code is not right, or it has expired.",
   slow_down: "Too many tries. Wait a minute, then try again.",
-  missing_name: "Enter your team's name.",
+  missing_name: "Enter your team’s name.",
   invalid_name: "That name is too long. Try a shorter one.",
   invalid_organization: "Choose one of these organizations.",
   restart: "That took too long. Start again with your email.",
@@ -174,7 +179,7 @@ function CodeFlowPage({ mode }: { mode: Mode }) {
 
 type Typed = { email: string; code: string; name: string };
 
-export function CodeFlowView(props: {
+type CodeFlow = {
   mode: Mode;
   flow: Flow;
   busy: boolean;
@@ -183,7 +188,272 @@ export function CodeFlowView(props: {
   onAction: (action: Action) => void;
   onRetry: () => void;
   returnTo?: string;
-}) {
+};
+
+export function CodeFlowView(props: CodeFlow) {
+  return document.documentElement.classList.contains("mac-app") ? (
+    <MacCodeFlow {...props} />
+  ) : (
+    <WebCodeFlow {...props} />
+  );
+}
+
+const CODE_LENGTH = 6;
+
+/** As the design canvas draws it. While a request is on its way its buttons look off, not `disabled`,
+    which would drop the keyboard's place: the page sends one request at a time whatever is pressed. */
+function WebCodeFlow(props: CodeFlow) {
+  const { flow, typed, busy, mode } = props;
+  const fieldId = useId();
+  const errorId = useId();
+  const step = useRef<HTMLDivElement>(null);
+  // `flow` is a new object with every answer, so this says which answer the person has typed since.
+  const [typedSince, setTypedSince] = useState<Flow>();
+  // Every answer puts the person back in the field: at a code's next empty box, or at its start to
+  // type over a whole one. An organization keeps the row that was picked, so Enter never picks another.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per answer, not per letter.
+  useEffect(() => {
+    if (flow.resent) props.onType("code", "");
+    const fields = step.current?.querySelectorAll("input");
+    if (fields?.length) fields[flow.step === "code" ? typed.code.length % CODE_LENGTH : 0].focus();
+    else if (!step.current?.contains(document.activeElement))
+      step.current?.querySelector("button")?.focus();
+  }, [flow]);
+
+  const type = (field: keyof Typed, value: string) => {
+    setTypedSince(flow);
+    props.onType(field, value);
+  };
+  const submit = (action: Action) => (event: React.FormEvent) => {
+    event.preventDefault();
+    props.onAction(action);
+  };
+
+  const stuck = flow.step === "code" && flow.error === "unsupported";
+  const failed = flow === typedSince ? undefined : flow.error;
+  const described = failed ? errorId : undefined;
+  const bad = failed && failed !== "unreachable" ? "bad" : "";
+  const error = failed && (
+    <p id={errorId} role="alert" className="sign-in-error">
+      <Icon name="alert" />
+      {errorLines[failed]}
+      {failed === "unreachable" && <Button onClick={props.onRetry}>Try again</Button>}
+    </p>
+  );
+  const otherEmail = () => props.onAction({ type: "different-email" });
+
+  const heads: Record<Step, readonly [title: string, line?: string]> = {
+    email: [
+      mode === "sign-in" ? "Sign in" : "Sign up",
+      "Your own AI agent, linked to your team’s.",
+    ],
+    code: [
+      "Check your email",
+      flow.resent ? "We sent a new code." : `We sent a 6-digit code to ${flow.email}.`,
+    ],
+    team: ["Name your team", "You will be its owner. You can invite people later."],
+    organization: [busy ? "Signing you in" : "Choose an organization"],
+    done: ["Signing you in"],
+    removed: ["Not available."],
+  };
+  const [title, line] = stuck ? ["Sign in"] : heads[flow.step];
+  const emailReady = /^\S+@\S+\.\S+$/.test(typed.email.trim());
+  const codeReady = typed.code.length === CODE_LENGTH;
+
+  return (
+    <div className="sign-in">
+      <header>
+        <img src="/comet.svg" alt="" width="20" height="20" />
+        Oryxa
+      </header>
+      <main>
+        <div className="sign-in-column">
+          <div className="sign-in-art" aria-hidden="true">
+            <span className="sign-in-orbit">
+              <Mascot kind="specialist" size={26} />
+            </span>
+            <Mascot size={100} className="mascot bob" />
+          </div>
+          <div role="status">
+            <h1>{title}</h1>
+            {line && <p className="sign-in-line">{line}</p>}
+          </div>
+
+          <div className="sign-in-step" ref={step}>
+            {flow.step === "email" && (
+              <form
+                noValidate
+                onSubmit={submit(
+                  emailReady
+                    ? { type: "send", email: typed.email }
+                    : { type: "not-ready", error: "invalid_email" },
+                )}
+              >
+                <label htmlFor={fieldId} className="sign-in-label">
+                  Work email
+                </label>
+                <div className={`sign-in-field ${bad}`}>
+                  <input
+                    id={fieldId}
+                    type="email"
+                    autoComplete="email"
+                    spellCheck={false}
+                    placeholder="you@company.com"
+                    value={typed.email}
+                    aria-describedby={described}
+                    onChange={(e) => type("email", e.target.value)}
+                  />
+                  <Submit ready={emailReady} busy={busy} doing="Sending">
+                    Send code
+                  </Submit>
+                </div>
+                {error}
+                {mode === "sign-in" ? (
+                  <Link to="/sign-up" className="sign-in-link">
+                    New here? Sign up.
+                  </Link>
+                ) : (
+                  <Link
+                    to="/sign-in"
+                    search={{ returnTo: props.returnTo }}
+                    className="sign-in-link"
+                  >
+                    Already have an account? Sign in.
+                  </Link>
+                )}
+              </form>
+            )}
+
+            {flow.step === "code" && !stuck && (
+              <form
+                noValidate
+                className="sign-in-code"
+                onSubmit={submit(
+                  codeReady
+                    ? { type: "verify", code: typed.code }
+                    : { type: "not-ready", error: "invalid_code" },
+                )}
+              >
+                <label htmlFor={fieldId} className="sr-only">
+                  Code
+                </label>
+                <OTPField.Root
+                  id={fieldId}
+                  className={`sign-in-digits ${bad}`}
+                  length={CODE_LENGTH}
+                  value={typed.code}
+                  aria-describedby={described}
+                  onValueChange={(code) => type("code", code)}
+                >
+                  {Array.from({ length: CODE_LENGTH }, (_, n) => (
+                    <OTPField.Input
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a digit is its place.
+                      key={n}
+                      aria-label={n > 0 ? `Digit ${n + 1} of ${CODE_LENGTH}` : undefined}
+                    />
+                  ))}
+                </OTPField.Root>
+                {error}
+                <Submit ready={codeReady} busy={busy} doing="Checking">
+                  {mode === "sign-in" ? "Sign in" : "Continue"}
+                </Submit>
+                <div className="sign-in-links">
+                  <button
+                    type="button"
+                    className="sign-in-link"
+                    aria-disabled={busy}
+                    onClick={() => props.onAction({ type: "resend" })}
+                  >
+                    Send a new code
+                  </button>
+                  <button
+                    type="button"
+                    className="sign-in-link"
+                    aria-disabled={busy}
+                    onClick={otherEmail}
+                  >
+                    Use a different email
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {stuck && (
+              <div className="sign-in-code">
+                {error}
+                <Button onClick={otherEmail}>Use a different email</Button>
+              </div>
+            )}
+
+            {flow.step === "team" && (
+              <form noValidate onSubmit={submit({ type: "team", name: typed.name })}>
+                <label htmlFor={fieldId} className="sign-in-label">
+                  Team or company name
+                </label>
+                <div className={`sign-in-field ${bad}`}>
+                  <input
+                    id={fieldId}
+                    autoComplete="organization"
+                    value={typed.name}
+                    aria-describedby={described}
+                    onChange={(e) => type("name", e.target.value)}
+                  />
+                  <Submit ready={typed.name.trim() !== ""} busy={busy} doing="Creating">
+                    Create
+                  </Submit>
+                </div>
+                {error}
+              </form>
+            )}
+
+            {flow.step === "organization" && (
+              <>
+                <ul className="sign-in-orgs">
+                  {flow.organizations.map((org) => (
+                    <li key={org.id}>
+                      <button
+                        type="button"
+                        aria-disabled={busy}
+                        onClick={() => props.onAction({ type: "organization", id: org.id })}
+                      >
+                        <span className="sign-in-letter" aria-hidden="true">
+                          {[...org.name][0]}
+                        </span>
+                        <span className="trunc">{org.name}</span>
+                        <Icon name="forward" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {error}
+              </>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/**
+ * The step's one button. It is grey until what is typed could be right, as drawn, but can still be
+ * pressed: the line under it then says what is missing.
+ */
+function Submit(props: { ready: boolean; busy: boolean; doing: string; children: ReactNode }) {
+  return (
+    <button
+      type="submit"
+      className={props.ready && !props.busy ? "btn do" : "btn waiting"}
+      aria-disabled={props.busy}
+      aria-busy={props.busy}
+    >
+      {props.busy ? props.doing : props.children}
+    </button>
+  );
+}
+
+/** The Mac app's screens, as they were before the new look: its new ones are not built yet. */
+function MacCodeFlow(props: CodeFlow) {
   const { flow, typed, busy, mode } = props;
   const fieldId = useId();
   const errorId = useId();
@@ -196,7 +466,8 @@ export function CodeFlowView(props: {
   }, [flow.step, unsupported]);
   const error = flow.error && (
     <p id={errorId} role="alert" className="error">
-      {errorLines[flow.error]}{" "}
+      {/* The straight apostrophe these screens were drawn with. */}
+      {errorLines[flow.error].replace("’", "'")}{" "}
       {flow.error === "unreachable" && (
         <button type="button" className="button small" onClick={props.onRetry}>
           Try again
