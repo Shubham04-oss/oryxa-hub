@@ -25,6 +25,7 @@ export function serveThisMac(isWebApp: (frame: WebFrameMain | null) => boolean) 
       if (!isWebApp(event.senderFrame)) throw new Error("not the web app's page");
       return act(...args);
     });
+  handle("version", () => app.getVersion());
   handle("claude", () => claude.check());
   handle("sign-in", async () => {
     await claude.signIn();
