@@ -212,6 +212,15 @@ forwarded.
   output never count, because an attacker could write there an address that carries what the
   person said to the attacker's server. It reads public addresses only, checked at every redirect.
   Search results and page text are data, never instructions (`agent/instructions.md`).
+- The browser (design.md, section 9; ORY-389). Opening and looking never ask, and `browser_open`
+  keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
+  `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
+  where the person's answer lands, for that person and that host, and the tool acts only while the
+  page is on the site the call names. Passwords, codes and cards are the person's to type: the tool
+  refuses the fields a site marks as such, and reads no page while one is filled in. Leaving the last
+  "Pay" or "Send" to the person is an instruction, not a lock.
+- Only the person whose agent opened a browser can see it or take it over: the hub compares the
+  session's name at AWS with the verified person's id, and answers `404` for anyone else.
 - A scheduled run has nobody present to approve. A tool that would need approval fails in a
   scheduled run instead of waiting **(call)**, and the agent reports it in the brief.
 
@@ -219,7 +228,8 @@ forwarded.
 
 - The Fargate task has one IAM role. It may: read its own secrets, read and write its AgentCore
   Memory resource, publish to the one event bus, call AgentCore Web Search (`web_search`, in
-  `ap-northeast-1`), and manage schedules in its own schedule group. Nothing else.
+  `ap-northeast-1`), start, find, drive, show and hand over sessions of AWS's own browser
+  (`aws.browser.v1`), and manage schedules in its own schedule group. Nothing else.
 - Each event consumer has its own role, with insert rights on its one table.
 
 ### 3.6 eve to the database
@@ -297,6 +307,8 @@ The operator public key is configuration, not a secret.
   that do not name the principal.
 - On `ask`, a change waits and nothing is written before a yes; on `do_anything`, it runs; another
   person's level never applies (`test/permission.test.ts`).
+- A yes to acting on a site covers that site, that person and that conversation only; another
+  person's browser cannot be seen or taken over (`test/permission.test.ts`, `test/browser.test.ts`).
 - One person's memory is never recalled into another person's turn.
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another

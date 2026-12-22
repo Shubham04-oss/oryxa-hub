@@ -31,6 +31,7 @@ AWS, Mumbai
       |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
       |-- AgentCore Memory        what the agent remembers about each person
       |-- AgentCore Web Search    web_search, in Tokyo (not offered in Mumbai); no key
+      |-- AgentCore Browser       the agent's browser, live beside the chat (section 9)
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
       |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)
@@ -38,7 +39,7 @@ AWS, Mumbai
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.
 
-Later: a laptop worker (the second build), AgentCore Browser and Code Interpreter, app connections.
+Later: a laptop worker (the second build), AgentCore Code Interpreter, app connections.
 ```
 
 TypeScript only. Every dependency is pinned to an exact version.
@@ -154,6 +155,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
+| `GET browser/:id` | `{ url, control }`: the live picture's address, good for five minutes to connect with, and who has the page (`agent` or `person`). `404 browser_not_found` when it ended or is someone else's | |
+| `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
@@ -165,7 +168,32 @@ delete, and renaming or removing a conversation (the Chat page offers neither). 
 person's profile and the main agent's permission (ORY-381); its pause, name, job and instructions are
 kept but not acted on yet.
 
-## 9. Deliberately not here
+## 9. The agent's browser
+
+For a page that needs clicking, typing or signing in, the agent has a real browser (ORY-389): AWS's
+own, `aws.browser.v1` of AgentCore, in the hub's region. Nothing stands between uses, so nothing is
+paid for between them.
+
+- **Three tools.** `browser_open` opens an address, `browser_look` looks again, `browser_act` clicks,
+  types or chooses. Each answers with the page as text: every thing on it by its role and name. When
+  each may run is in [auth.md](auth.md), section 3.4.
+- **The person watches.** The page shows live in a sidebar at the right of the chat, about 500 px
+  wide, with a button at the header's far right. Amazon's DCV player draws it, straight from AWS: the
+  hub only signs its address. The player's files ship with the web app, under `/dcvjs`.
+- **Take over and Give back.** Taking over switches off the agent's connection at AWS, so it can
+  neither see nor touch the page until it is given back. Giving it back sends the agent a message, and
+  it looks at the page and carries on.
+- **Where its facts live.** AWS holds whose browser it is (the session's name is the person's id) and
+  who has the page. The conversation holds which browser is its own, and the sites the person said yes
+  to. We keep no row for it.
+
+Known limits: a browser lasts 30 minutes from its start, and the next one starts signed out; nothing
+can be pasted into the page; what sits in a frame within a page is not read as text.
+
+Before anyone but the owner uses it: the player's licence (Amazon DCV's, `/dcvjs/EULA.txt`, section 10)
+wants each person who uses it to accept its terms.
+
+## 10. Deliberately not here
 
 A desktop or mobile app, Go or Rust, a policy engine, Redis, a separate vector database,
 Durable Objects, and Vercel Connect. Each can be added the day something needs it.
