@@ -128,7 +128,10 @@ create table profile (
   name       text not null default '',          -- what to call them, as they typed it; '' until then
   work_start time,                              -- their working hours, once they give them
   work_end   time,
+  quiet_start time,                             -- when they want no notifications, once they say so
+  quiet_end   time,
   updated_at timestamptz not null default now(),
+  constraint profile_quiet_hours check ((quiet_start is null) = (quiet_end is null)),
   foreign key (person_id, org_id) references person (id, org_id)
 );
 ```
@@ -136,6 +139,10 @@ create table profile (
 `name`, `work_start` and `work_end` are what the person sets on the web app's Settings page
 (ORY-377, `0004_profile_fields.sql`); their time zone is `person.time_zone`. The name stays here,
 private to the person, rather than on `person`, which their whole organization can read **(call)**.
+
+`quiet_start` and `quiet_end` (ORY-398, `0006_quiet_hours.sql`) come from the same page: both or
+neither, and they may cross midnight. Only the web app reads them yet: nothing the agent does waits
+for them.
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -415,7 +422,7 @@ whose write is gone fails it too.
 | `agent.created` | `kind` | audit | Yes |
 | `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
 | `agent.removed` | `kind` | audit | Yes |
-| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`) | audit | Yes |
+| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`) | audit | Yes |
 | `conversation.started` | `conversation`: its id | audit | Yes |
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
@@ -649,7 +656,8 @@ Made for the web app's data (2026-12-19, ORY-377), not yet confirmed by the owne
 22. The name a person types on the Settings page is stored, in `profile.name`, private to them. It
     narrows call 2: nothing is pulled from Slack or WorkOS, but what they ask to be called is kept.
 23. Working hours are `profile.work_start` and `profile.work_end`; unset is null.
-24. Quiet hours have no column until the owner confirms them; the web app keeps them as a stand-in.
+24. Quiet hours are `profile.quiet_start` and `profile.quiet_end`, since the new design draws them
+    (2026-12-22, ORY-398); unset is null, and one is never set without the other.
 25. A change publishes the names of the columns it changed, never their values.
 
 Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by the owner:
