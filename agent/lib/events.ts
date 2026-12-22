@@ -162,6 +162,14 @@ export const HubEvent = z.discriminatedUnion("type", [
       duration_ms: count,
     }),
   }),
+  // The browser's page handed to the person or back to their agent: never which site it was on.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("browser.handed"),
+    data: z.strictObject({ to: z.enum(["agent", "person"]) }),
+  }),
   // A conversation in the person's list, by its id: never its title, which is their own words.
   z.strictObject({
     ...envelope,

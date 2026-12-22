@@ -1,6 +1,7 @@
 // The agent's browser: AWS AgentCore's hosted one, driven over its automation stream, which the
 // person watches beside the chat (docs/design.md, section 9).
 import { createHash, createHmac, type Hash, type Hmac } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import type { GetBrowserSessionResponse } from "@aws-sdk/client-bedrock-agentcore";
 import { defineState } from "eve/context";
 import type { Locator, Page } from "playwright-core";
@@ -20,10 +21,14 @@ const VIEW = { width: 800, height: 1080 };
 const LASTS_SECONDS = 30 * 60;
 const STEP_MS = 10_000;
 
-/** This conversation's browser, and the sites the person said yes to acting on. */
-export const browserState = defineState<{ id?: string; sites: string[] }>("hub.browser", () => ({
-  sites: [],
-}));
+/**
+ * This conversation's browser, the tab its agent was last on, and each yes to acting on a site
+ * (agent/lib/permission.ts).
+ */
+export const browserState = defineState<{ id?: string; tab?: string; yes: string[] }>(
+  "hub.browser",
+  () => ({ yes: [] }),
+);
 
 /** A page as the tools return it. The web app reads `browser` to show the live picture. */
 export type Seen = {
@@ -37,12 +42,15 @@ export type Seen = {
 export type Control = "agent" | "person";
 type Session = { id: string; control: Control; automation: string; live: string };
 
-/** A page's site as a person says it: its host without "www.", from an address or a bare host. */
+/**
+ * A page's site as a person says it: its host without "www.", from an address or a bare host. Empty
+ * for anything but a web page, which no yes can cover.
+ */
 export function site(address: string): string {
   try {
     // A bare host with a port, example.com:8443, would otherwise read as a scheme of its own.
     const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return url.host.replace(/^www\./, "");
+    return /^https?:$/.test(url.protocol) ? url.host.replace(/^www\./, "") : "";
   } catch {
     return "";
   }
@@ -162,9 +170,18 @@ export async function liveView(
   return { url: url.href, control: session.control };
 }
 
-/** Gives the page to the person, or back to their agent; false when there is no such browser. */
-export async function handOver(person: Person, id: string, to: Control): Promise<boolean> {
-  if (!(await find(person, id))) return false;
+/**
+ * Gives the page to the person, or back to their agent: whether that changed anything, or undefined
+ * when there is no such browser of theirs.
+ */
+export async function handOver(
+  person: Person,
+  id: string,
+  to: Control,
+): Promise<boolean | undefined> {
+  const session = await find(person, id);
+  if (!session) return undefined;
+  if (session.control === to) return false;
   const { sdk, client } = await cloud();
   await client.send(
     new sdk.UpdateBrowserStreamCommand({
@@ -183,6 +200,28 @@ const theirs = () =>
     "The person has the page now. Say what you are waiting for and stop: they will give it back.",
   );
 
+async function tabId(page: Page): Promise<string> {
+  const devtools = await page.context().newCDPSession(page);
+  const { targetInfo } = await devtools.send("Target.getTargetInfo");
+  await devtools.detach();
+  return targetInfo.targetId;
+}
+
+/**
+ * The tab the person sees. A popup's window leaves two showing: then the one the agent was on.
+ * Never by their order, which changes with each connection.
+ */
+async function frontOf(pages: Page[]): Promise<Page | undefined> {
+  if (pages.length < 2) return pages[0];
+  const showing: Page[] = [];
+  for (const page of pages) {
+    if (await page.evaluate(() => document.visibilityState === "visible")) showing.push(page);
+  }
+  const { tab } = browserState.get();
+  for (const page of showing) if ((await tabId(page)) === tab) return page;
+  return showing[0] ?? pages[0];
+}
+
 /** Runs one step on the browser's front page and answers with what the page then says. */
 async function onPage(
   session: Session,
@@ -197,14 +236,22 @@ async function onPage(
   const browser = await chromium.connectOverCDP(session.automation, { headers, timeout: 15_000 });
   // Closing only disconnects: the browser and its pages stay as they are.
   const leave = () => void browser.close().catch(() => {});
-  signal.addEventListener("abort", leave, { once: true });
+  // A page can hang whatever asks it something, so the whole step has an end too.
+  const ends = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
+  ends.addEventListener("abort", leave, { once: true });
   try {
     const [context] = browser.contexts();
-    const front = () => context?.pages().at(-1);
-    const page = front() ?? (await context?.newPage());
-    if (!page) throw new Error("The browser has no page.");
+    if (!context) throw new Error("The browser has no window.");
+    const before = context.pages();
+    const page = (await frontOf(before)) ?? (await context.newPage());
     await step(page);
-    return await look(front() ?? page, session.id);
+    // A tab the step opened comes to the front; one it closed leaves the front to another.
+    const opened = context.pages().filter((other) => other !== page && !before.includes(other));
+    const now = opened.at(-1) ?? (page.isClosed() ? await frontOf(context.pages()) : page);
+    if (!now) throw new PageRefused("The page closed itself. Open another.");
+    const tab = await tabId(now);
+    browserState.update((state) => ({ ...state, tab }));
+    return await look(now, session.id);
   } catch (error) {
     if (error instanceof PageRefused) throw error;
     // Taking over cuts the agent off mid-step, which reads as a broken connection.
@@ -212,14 +259,18 @@ async function onPage(
     // The first line says what happened; the rest is the library's own log.
     throw new Error(String((error as Error).message).split("\n")[0]);
   } finally {
-    signal.removeEventListener("abort", leave);
+    ends.removeEventListener("abort", leave);
     await browser.close().catch(() => {});
   }
 }
 
-// What only the person types. A site may show a password as plain text, so its own hint counts too.
-const SECRET =
-  "input[type=password], input[autocomplete*=password], input[autocomplete=one-time-code]";
+// What only the person types: passwords, codes and cards. A site may show a password as plain text,
+// so its own hint counts too.
+// ponytail: a field the site gives no hint about reads like any other.
+const SECRET = [
+  "input[type=password]",
+  ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
+].join(", ");
 
 async function look(page: Page, browser: string): Promise<Seen> {
   await page.waitForLoadState("domcontentloaded", { timeout: STEP_MS }).catch(() => {});
@@ -231,7 +282,7 @@ async function look(page: Page, browser: string): Promise<Seen> {
     .evaluateAll((fields) => fields.some((field) => (field as HTMLInputElement).value !== ""));
   if (filled) {
     const text =
-      "(not read: a password or code is filled in. Ask the person to take over and finish it.)";
+      "(not read: a password, code or card is filled in. Ask the person to take over and finish it.)";
     return { ...seen, text, truncated: false };
   }
   // ponytail: the page's own frame only; what sits in an iframe (a card form, say) is left out.
@@ -276,7 +327,7 @@ async function only(page: Page, { role, name, nth }: Act): Promise<Locator> {
   // A page still drawing itself gets a moment to show it.
   await found
     .first()
-    .waitFor({ timeout: 5_000 })
+    .waitFor({ timeout: 2_000 })
     .catch(() => {});
   const count = await found.count();
   if (!count) throw new PageRefused(`The page has no ${role} named “${name}”. Look at it again.`);
@@ -290,18 +341,25 @@ async function only(page: Page, { role, name, nth }: Act): Promise<Locator> {
 export async function actOnPage(act: Act, person: Person, signal: AbortSignal) {
   return onPage(await current(person), signal, person, async (page) => {
     const here = site(page.url());
+    if (!here) throw new PageRefused("The browser is not on a web page. Open one first.");
     if (here !== site(act.site)) {
       throw new PageRefused(`The page is on ${here}, not ${act.site}. Name the site it is on.`);
     }
     const target = await only(page, act);
-    if (act.action === "click") return target.click({ timeout: STEP_MS });
-    if (act.action === "select")
-      return target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
-    if (await target.evaluate((field, secret) => field.matches(secret), SECRET)) {
-      throw new PageRefused("Never type a password or a code. Ask the person to take over for it.");
+    if (act.action === "click") await target.click({ timeout: STEP_MS });
+    else if (act.action === "select")
+      await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
+    else {
+      if (await target.evaluate((field, secret) => field.matches(secret), SECRET)) {
+        throw new PageRefused(
+          "Never type a password, a code or a card. Ask the person to take over for it.",
+        );
+      }
+      await target.fill(act.text ?? "", { timeout: STEP_MS });
+      if (act.enter) await target.press("Enter", { timeout: STEP_MS });
     }
-    await target.fill(act.text ?? "", { timeout: STEP_MS });
-    if (act.enter) await target.press("Enter", { timeout: STEP_MS });
+    // What a step sets off starts a moment later; without this the page is read as it was.
+    await setTimeout(500);
   });
 }
 

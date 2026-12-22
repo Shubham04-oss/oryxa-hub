@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, test } from "node:test";
+import { after, before, beforeEach, describe, mock, test } from "node:test";
 import type { SessionAuthContext } from "eve/context";
 import type { ToolContext } from "eve/tools";
 import type {
@@ -15,9 +15,11 @@ import type {
 } from "eve/tools/approval";
 import { profileText } from "#instructions/profile.ts";
 import { type Person, personFor, personOf } from "#lib/auth-person.ts";
+import { type Act, browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
 import { type Profile, profileOf } from "#lib/hub-routes.ts";
 import { askFirst, onlyTheRequester, permissionOf } from "#lib/permission.ts";
+import browserAct from "#tools/browser_act.ts";
 import changeProfile from "#tools/change_profile.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -241,5 +243,54 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       reason: "Only a signed-in person's agent can change this.",
     });
     await assert.rejects(run(standIn, { name: "Evil" }), /signed-in person/);
+  });
+
+  test("acting in the browser asks once per site: a yes to one covers no other", async () => {
+    const policy = (browserAct.approval as ApprovalConfiguration<{ site: string }>).request;
+    let yes: string[] = [];
+    mock.method(browserState, "get", () => ({ yes }));
+    const asked = (who: SessionAuthContext, site: string) =>
+      policy({
+        session: { auth: { current: who } },
+        toolInput: { site },
+      } as unknown as ApprovalContext<{ site: string }>);
+    assert.equal(await asked(caller(ada), "hetzner.com"), "user-approval");
+    yes = [`${ada.personId} hetzner.com`];
+    assert.equal(await asked(caller(ada), "hetzner.com"), "approved");
+    assert.equal(await asked(caller(ada), "https://www.Hetzner.com/cloud"), "approved");
+    for (const other of [
+      "checkout.stripe.com",
+      "hetzner.com.evil.test",
+      "accounts.hetzner.com",
+      "",
+    ])
+      assert.equal(await asked(caller(ada), other), "user-approval", other);
+    // Ada's yes is hers alone: someone else in the conversation is asked for their own.
+    await permit(grace, "ask");
+    assert.equal(await asked(caller(grace), "hetzner.com"), "user-approval");
+    // A remembered yes is consent, not who may ask: a caller who is nobody is still denied.
+    assert.deepEqual(await asked(standIn, "hetzner.com"), {
+      type: "denied",
+      reason: "Only a signed-in person's agent can change this.",
+    });
+    yes = [];
+    await permit(ada, "do_anything");
+    assert.equal(await asked(caller(ada), "hetzner.com"), "approved");
+  });
+
+  test("the browser card names the site and the first step in full", () => {
+    const { prompt } = browserAct.approval as ApprovalConfiguration<Act>;
+    const input: Act = {
+      site: "www.x.com",
+      action: "type",
+      role: "textbox",
+      name: "Email",
+      text: "a@b.c",
+    };
+    assert.equal(
+      prompt?.({ callId: "c", toolName: "browser_act", input }),
+      "Use x.com for you? First: type “a@b.c” in “Email”. A yes covers clicking and typing on this " +
+        "site until this conversation ends.",
+    );
   });
 });

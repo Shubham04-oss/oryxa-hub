@@ -23,7 +23,12 @@ export default defineTool({
     "thing by the role and name it has in what you saw. Never a password or a code, and never the " +
     "last step of paying, sending or posting: ask the person to take over for those.",
   inputSchema: z.strictObject({
-    site: z.string().trim().min(1).max(255).describe("The site the page is on now: example.com."),
+    site: z
+      .string()
+      .trim()
+      .max(255)
+      .refine((named) => site(named) !== "", "Name the site the page is on: example.com.")
+      .describe("The site the page is on now: example.com."),
     action: z.enum(["click", "type", "select"]),
     role: z
       .enum([

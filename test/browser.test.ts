@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
 import { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
 import type { ToolContext } from "eve/tools";
+import type { Page } from "playwright-core";
 import {
   BrowserUnavailable,
   browserState,
@@ -19,6 +20,7 @@ import {
   site,
 } from "#lib/browser.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import { rememberYes } from "#lib/permission.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import browserAct from "#tools/browser_act.ts";
 import browserLook from "#tools/browser_look.ts";
@@ -78,7 +80,7 @@ beforeEach(() => {
   process.env.HUB_BROWSER_REGION = "ap-south-1";
   Object.assign(cloud, { name: "", status: "READY", stream: "ENABLED" });
   sent = [];
-  state = { sites: [] };
+  state = { yes: [] };
   mock.method(browserState, "get", () => state);
   mock.method(browserState, "update", (next: (now: typeof state) => typeof state) => {
     state = next(state);
@@ -88,6 +90,10 @@ beforeEach(() => {
     "send",
     async (command: { constructor: { name: string }; input: Input }) => {
       sent.push({ command: command.constructor.name, input: command.input });
+      const update = command.input.streamUpdate as
+        | { automationStreamUpdate: { streamStatus: string } }
+        | undefined;
+      cloud.stream = update?.automationStreamUpdate.streamStatus ?? cloud.stream;
       if (command.constructor.name === "StartBrowserSessionCommand")
         cloud.name = String(command.input.name);
       return {
@@ -152,6 +158,7 @@ test("the live picture is a short-lived signed address, for the person whose bro
 test("taking over stops the agent's stream and giving back starts it; nobody else can", async () => {
   cloud.name = ADA_NAME;
   assert.equal(await handOver(ada, "01BROWSER", "person"), true);
+  assert.equal(await handOver(ada, "01BROWSER", "person"), false, "already theirs");
   assert.equal(await handOver(ada, "01BROWSER", "agent"), true);
   const updates = sent.filter((s) => s.command === "UpdateBrowserStreamCommand");
   assert.deepEqual(
@@ -161,14 +168,14 @@ test("taking over stops the agent's stream and giving back starts it; nobody els
       { automationStreamUpdate: { streamStatus: "ENABLED" } },
     ],
   );
-  assert.equal(await handOver(grace, "01BROWSER", "person"), false);
+  assert.equal(await handOver(grace, "01BROWSER", "person"), undefined);
   assert.equal(sent.filter((s) => s.command === "UpdateBrowserStreamCommand").length, 2);
 });
 
 test("while the person has the page, the agent is told to wait", async () => {
   cloud.name = ADA_NAME;
   cloud.stream = "DISABLED";
-  state = { id: "01BROWSER", sites: [] };
+  state = { id: "01BROWSER", yes: [] };
   await assert.rejects(look({}, ctx()), /The person has the page/);
 });
 
@@ -178,7 +185,22 @@ test("a site is its host, from an address or a bare host, port included", () => 
   assert.equal(site("example.com:8443"), "example.com:8443");
   // Two spellings of a look-alike never match the real one.
   assert.notEqual(site("https://hetzner.com@evil.test/"), "hetzner.com");
-  assert.equal(site("not a site"), "");
+  // What is not a web page has no site, so no yes can cover it.
+  for (const none of ["not a site", "about:blank", "chrome://settings", "file:///etc/passwd", ""])
+    assert.equal(site(none), "", none);
+});
+
+test("a yes to browser_act is remembered for its person and site; any other tool's is not", () => {
+  const { auth } = ctx().session;
+  rememberYes(auth.current, { name: "change_profile", input: { site: "hetzner.com" } });
+  rememberYes(auth.current, { name: "browser_act", input: { site: "not a site" } });
+  rememberYes(auth.current, { name: "browser_act", input: {} });
+  rememberYes(null, { name: "browser_act", input: { site: "hetzner.com" } });
+  rememberYes(auth.current, undefined);
+  assert.deepEqual(state.yes, []);
+  rememberYes(auth.current, { name: "browser_act", input: { site: "https://www.hetzner.com/x" } });
+  rememberYes(auth.current, { name: "browser_act", input: { site: "hetzner.com" } });
+  assert.deepEqual(state.yes, [`${ada.personId} hetzner.com`]);
 });
 
 test("the labels name the site and the step, never what is typed", () => {
@@ -216,9 +238,12 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
   const SHOP = `<title>Shop</title><h1>Plans</h1><a href="/two">Compare plans</a>
     <button onclick="document.title='first'">Buy</button><button onclick="document.title='second'">Buy</button>
     <label>Email <input type="email"></label><label>Size <select><option>Small<option>Large</select></label>
+    <button onclick="setTimeout(() => { document.title = 'Later' }, 200)">Load more</button>
+    <button onclick="open('/closes', '', 'width=300')">Popup</button>
     <a href="/two" target="_blank">New tab</a><a href="/login">Sign in</a>`;
   const LOGIN = `<title>Sign in</title><label>Password <input type="password"></label>
-    <label>Code <input autocomplete="one-time-code"></label>`;
+    <label>Code <input autocomplete="one-time-code"></label>
+    <label>Card <input autocomplete="billing CC-number"></label>`;
   let site: Server;
   let home: string;
   let host: string;
@@ -229,10 +254,12 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
       response.setHeader("content-type", "text/html");
       response.end(
         request.url === "/two"
-          ? "<title>Two</title><p>Second page"
-          : request.url === "/login"
-            ? LOGIN
-            : SHOP,
+          ? "<title>Two</title><p>Second page <a href='/'>Back</a>"
+          : request.url === "/closes"
+            ? "<title>Popup</title><button onclick='window.close()'>Done</button>"
+            : request.url === "/login"
+              ? LOGIN
+              : SHOP,
       );
     });
     await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
@@ -265,6 +292,16 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
     site.close();
     rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
   });
+  /** What a person does to the page themselves; each test starts with one tab, so it is the one. */
+  const byHand = async (does: (page: Page) => Promise<unknown>) => {
+    const { chromium } = await import("playwright-core");
+    const connected = await chromium.connectOverCDP(cloud.endpoint);
+    const [page, ...others] = connected.contexts()[0]?.pages() ?? [];
+    for (const other of others) await other.close();
+    if (page) await does(page);
+    await connected.close();
+  };
+  beforeEach(() => byHand((page) => page.goto("about:blank")));
   const go = () => open({ url: home }, ctx(`look at ${home}`));
   const step = (input: Input) => act({ site: host, role: "button", ...input }, ctx());
 
@@ -295,7 +332,21 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
   test("a link that opens a tab moves the agent to it", async () => {
     await go();
     assert.equal((await step({ action: "click", role: "link", name: "New tab" })).title, "Two");
-    assert.equal((await look({}, ctx())).title, "Two");
+    // Each call connects anew, and the tabs' order with it.
+    for (let i = 0; i < 3; i++) assert.equal((await look({}, ctx())).title, "Two");
+    await step({ action: "click", role: "link", name: "Back" });
+    for (let i = 0; i < 3; i++) assert.equal((await look({}, ctx())).title, "Shop");
+  });
+
+  test("a popup that closes itself leaves the agent on the page behind it", async () => {
+    await go();
+    assert.equal((await step({ action: "click", name: "Popup" })).title, "Popup");
+    assert.notEqual((await step({ action: "click", name: "Done" })).title, "Popup");
+  });
+
+  test("a page that answers a click a moment later is read as it then is", async () => {
+    await go();
+    assert.equal((await step({ action: "click", name: "Load more" })).title, "Later");
   });
 
   test("two things with one name are never guessed between", async () => {
@@ -317,19 +368,34 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
   test("never types a password or a code, and never reads a page with one filled in", async () => {
     await go();
     await step({ action: "click", role: "link", name: "Sign in" });
-    for (const name of ["Password", "Code"])
+    for (const name of ["Password", "Code", "Card"])
       await assert.rejects(
         step({ action: "type", role: "textbox", name, text: "hunter2" }),
         /person to take over/,
       );
-    // The person fills it in while they have the page, and gives it back before sending it.
-    const { chromium } = await import("playwright-core");
-    const mine = await chromium.connectOverCDP(cloud.endpoint);
-    await mine.contexts()[0]?.pages().at(-1)?.locator("input[type=password]").fill("hunter2");
-    await mine.close();
-    const seen = await look({}, ctx());
-    assert.ok(!seen.text.includes("hunter2"));
-    assert.match(seen.text, /password or code is filled in/);
+    // The person fills one in while they have the page, and gives it back before sending it.
+    for (const [field, secret] of [
+      ["input[type=password]", "hunter2"],
+      ["input[autocomplete*=number]", "4242424242424242"],
+    ] as const) {
+      await byHand((page) => page.fill(field, secret));
+      const seen = await look({}, ctx());
+      assert.ok(!seen.text.includes(secret));
+      assert.match(seen.text, /a password, code or card is filled in/);
+      await byHand((page) => page.fill(field, ""));
+    }
+    assert.match((await look({}, ctx())).text, /textbox "Password"/);
+  });
+
+  test("a page that is no web page is never acted on, whatever site is named", async () => {
+    await go();
+    await byHand((page) => page.goto("data:text/html,<button>Buy</button>"));
+    for (const named of ["", "data:", "not a site"])
+      await assert.rejects(
+        act({ site: named, action: "click", role: "button", name: "Buy" }, ctx()),
+        /not on a web page/,
+        named,
+      );
   });
 
   test("the model gets the page framed as data, without the browser's id; events carry no content", async () => {

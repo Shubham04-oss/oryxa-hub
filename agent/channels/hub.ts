@@ -18,5 +18,7 @@ export default defineChannel({
     GET("/eve/v1/hub/conversations/:id", hub.conversation),
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
     PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
+    GET("/eve/v1/hub/browser/:id", hub.browser),
+    PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
   ],
 });
