@@ -362,7 +362,8 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
       { stdio: "ignore" },
     );
     const portFile = join(profile, "DevToolsActivePort");
-    for (let i = 0; i < 100 && !existsSync(portFile); i++)
+    // Up to a minute: a busy CI machine has taken over ten seconds to start Chrome.
+    for (let i = 0; i < 600 && !existsSync(portFile); i++)
       await new Promise((r) => setTimeout(r, 100));
     const [port, path] = readFileSync(portFile, "utf8").split("\n");
     cloud.endpoint = `ws://127.0.0.1:${port}${path}`;
