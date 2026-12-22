@@ -1,7 +1,7 @@
 // The hub's traces and errors, to PostHog EU: ids, names and numbers, never what a person or a page
 // said (docs/design.md, section 10). Off without HUB_POSTHOG_KEY, as under `eve dev`.
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
-import { defineInstrumentation, disableInstrumentation } from "eve/instrumentation";
+import { disableInstrumentation } from "eve/instrumentation";
 import { otelIntegration } from "eve/instrumentation/otel";
 
 const POSTHOG = "https://eu.i.posthog.com";
@@ -29,7 +29,7 @@ const FIELDS = new Set([
   "gen_ai.usage.cache_read.input_tokens",
 ]);
 // An id or a name: no spaces, so never prose, and no address (a model's may start with an @).
-const NAME = /^@?[\w.:/-]{1,128}$/;
+export const NAME = /^@?[\w.:/-]{1,128}$/;
 // The agent's own spans: a turn, its steps, and their model and tool calls. Under them eve's workflow
 // engine makes about seven more for each, which say nothing about the agent. The model names the tool
 // it calls, so that is held to a name too.
@@ -73,16 +73,16 @@ export const HUB_LINES = new Set([
 const UNHANDLED = new Set(["unhandledRejection", "uncaughtException"]);
 const LOGGED_BY = /^\[(eve:[a-z0-9._-]{1,64}|unhandledRejection|uncaughtException)\]/;
 // `TypeError`, or WorkOS's kind and status, `OauthException 503`.
-const ERROR = /^[A-Za-z_$][\w$.]{0,63}( \d{3})?$/;
+export const ERROR = /^[A-Za-z_$][\w$.]{0,63}( \d{3})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SESSION = /^[\w-]{1,128}$/;
 
-const matching = (value: unknown, pattern: RegExp) =>
+export const matching = (value: unknown, pattern: RegExp) =>
   typeof value === "string" && pattern.test(value) ? value : undefined;
 
 /**
  * One `console.error` line as PostHog's `$exception`: where it was logged, the error's name, and the
- * ids that find the whole line in CloudWatch. Never its message: eve's quote what the model said.
+ * ids that find it in CloudWatch. Never its message: eve's quote what the model said.
  */
 export function exceptionOf([line, detail]: readonly unknown[]) {
   const text = typeof line === "string" ? line : "";
@@ -140,10 +140,4 @@ export function forwardErrors(key: string, host = POSTHOG, log: Pick<Console, "e
       .catch(() => {})
       .finally(() => sending--);
   };
-}
-
-/** The hub's errors, as it logs them, to PostHog. */
-export function errors(key: string | undefined) {
-  if (!key) return disableInstrumentation();
-  return defineInstrumentation({ setup: () => forwardErrors(key) });
 }

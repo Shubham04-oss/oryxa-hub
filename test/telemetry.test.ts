@@ -4,7 +4,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { errors, exceptionOf, forwardErrors, HUB_LINES, traces } from "#lib/telemetry.ts";
+import { exceptionOf, forwardErrors, HUB_LINES, traces } from "#lib/telemetry.ts";
 
 // Planted in everything a turn can carry; none of it may reach PostHog.
 const SAID =
@@ -220,8 +220,7 @@ test("an error line still prints, and one PostHog cannot take changes nothing", 
 });
 
 test("with no key, as under `eve dev`, nothing is set up", () => {
-  for (const off of [traces(""), traces(undefined), errors(""), errors(undefined)]) {
+  for (const off of [traces(""), traces(undefined)]) {
     assert.deepEqual(Object.keys(off), []);
   }
-  assert.deepEqual(Object.keys(errors("phc_test")), ["setup"]);
 });

@@ -33,9 +33,7 @@ function connection(): Promise<pg.Pool> {
     });
     // An idle connection the server drops (a restart, a failover) is discarded; unheard, it would
     // crash the process.
-    created.on("error", (error) =>
-      console.error("hub database: idle connection lost:", error.message),
-    );
+    created.on("error", (error) => console.error("hub database: idle connection lost:", error));
     return created;
   });
   return pool;
