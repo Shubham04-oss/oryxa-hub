@@ -157,15 +157,17 @@ function Trouble({ status, check }: { status: Status | undefined; check: () => v
     <p className="notice" role="alert">
       {status === "too_old"
         ? "Claude Code is too old. Update it, then check again. "
-        : "Claude Code isn't on this Mac. "}
+        : "This needs Claude Code, which isn't on this Mac. "}
       {status === "not_installed" && (
-        <>
-          <a href="https://claude.com/product/claude-code" target="_blank" rel="noreferrer">
-            Get it
-          </a>
-          , then check again.{" "}
-        </>
-      )}
+        <a
+          className="button small"
+          href="https://claude.com/product/claude-code"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Install Claude Code
+        </a>
+      )}{" "}
       {again}
     </p>
   );
