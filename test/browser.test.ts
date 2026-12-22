@@ -328,13 +328,17 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
   before(async () => {
     site = createServer((request, response) => {
       if (request.url?.startsWith("/drops")) return void request.socket.destroy();
+      // Keeps a page from going quiet, so reading it waits.
+      if (request.url === "/slow") return void setTimeout(() => response.end(), 5_000).unref();
       if (request.url === "/bank") onBank();
       response.setHeader("content-type", "text/html");
       response.end(
         request.url === "/two"
           ? "<title>Two</title><p>Second page <a href='/'>Back</a>"
           : request.url === "/closes"
-            ? "<title>Popup</title><button onclick='window.close()'>Done</button>"
+            ? "<title>Popup</title><button onclick='window.close()'>Done</button>" +
+              // Closes as the agent reads it: how a slow machine sees the one above.
+              "<button onclick='fetch(\"/slow\"); setTimeout(() => window.close(), 700)'>Done later</button>"
             : request.url === "/login"
               ? LOGIN
               : request.url === "/leaves"
@@ -427,6 +431,12 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
     await go();
     assert.equal((await step({ action: "click", name: "Popup" })).title, "Popup");
     assert.notEqual((await step({ action: "click", name: "Done" })).title, "Popup");
+  });
+
+  test("a popup that closes itself while it is read leaves the agent on the page behind it", async () => {
+    await go();
+    assert.equal((await step({ action: "click", name: "Popup" })).title, "Popup");
+    assert.equal((await step({ action: "click", name: "Done later" })).title, "Shop");
   });
 
   test("a page that answers a click a moment later is read as it then is", async () => {
