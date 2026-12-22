@@ -14,8 +14,6 @@ export type Frame = {
   agentState: "working" | "idle" | "paused";
 };
 
-export const frameIsStandIn = false;
-
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */
 export function dockBadge(count: unknown): number | undefined {
   return typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 999

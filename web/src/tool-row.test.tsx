@@ -93,11 +93,11 @@ describe("tool row", () => {
     expect(toolRow([cancelled], true)?.glyph).toBe("stopped");
   });
 
-  it("waits for a yes in gold", () => {
+  it("waits for a yes, and marks what waits", () => {
     const row = toolRow([profile("approval", "Changing your profile")], true);
     expect(row?.parts).toEqual([
       { text: "Changing your profile", tone: "plain" },
-      { text: "Waiting for your yes", tone: "gold" },
+      { text: "Waiting for your yes", tone: "needs-you" },
     ]);
     expect(row?.glyph).toBe("waiting");
   });

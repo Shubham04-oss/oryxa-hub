@@ -6,18 +6,19 @@ import {
   type AgentChange,
   agentsAreStandIn,
   loadAgent,
+  type Permission,
+  type RunMode,
   removeAgent,
   saveAgent,
 } from "../data/agents.ts";
+import { AgentStateMarker } from "../frame.tsx";
+import { Question } from "../question.tsx";
 import {
-  AgentStateMarker,
-  ConfirmDialog,
+  Button,
   Empty,
   type Load,
   Loaded,
   Mascot,
-  PermissionControl,
-  RunModeControl,
   type SaveState,
   SaveStatus,
   StandIn,
@@ -107,13 +108,11 @@ function AgentDetail(props: {
           <p className="agent-hero-job">{agent.job}</p>
         </div>
         <div className="agent-hero-actions">
-          <button
-            type="button"
-            className="button pill"
+          <Button
             onClick={() => props.onChange({ state: agent.state === "paused" ? "idle" : "paused" })}
           >
             {agent.state === "paused" ? "Resume" : "Pause"}
-          </button>
+          </Button>
           <SaveStatus state={props.saveState} />
         </div>
       </header>
@@ -161,9 +160,9 @@ function AgentDetail(props: {
           />
         </div>
         <div className="actions">
-          <button type="submit" className="button solid" disabled={props.saveState === "saving"}>
+          <Button type="submit" kind="do" waiting={props.saveState === "saving"}>
             Save
-          </button>
+          </Button>
           <SaveStatus state={props.saveState} />
         </div>
       </form>
@@ -215,22 +214,121 @@ function AgentDetail(props: {
         <section className="section" aria-labelledby="remove-heading">
           <h2 id="remove-heading">Remove</h2>
           <div className="card line">
-            <button type="button" className="button danger" onClick={() => setRemoving(true)}>
+            <Button kind="danger-quiet" onClick={() => setRemoving(true)}>
               Remove this agent
-            </button>
+            </Button>
           </div>
           {removing && (
-            <ConfirmDialog
+            <Question
               title={`Remove ${agent.name}?`}
-              confirmLabel="Remove"
-              onCancel={() => setRemoving(false)}
-              onConfirm={props.onRemove}
-            >
-              <p>It stops working for you and its timers stop.</p>
-            </ConfirmDialog>
+              line="It stops working for you and its timers stop."
+              no="Keep it"
+              yes="Remove"
+              danger
+              onNo={() => setRemoving(false)}
+              onYes={() => {
+                setRemoving(false);
+                props.onRemove();
+              }}
+            />
           )}
         </section>
       )}
     </div>
+  );
+}
+
+const permissions: { value: Permission; label: string; line: string }[] = [
+  { value: "ask", label: "Ask", line: "Asks you before anything that changes something." },
+  { value: "do_anything", label: "Do anything", line: "Acts without asking you first." },
+];
+
+/** Raising to "do anything" asks once before it changes. */
+export function PermissionControl(props: {
+  value: Permission;
+  onChange: (value: Permission) => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const name = useId();
+  return (
+    <fieldset className="choices">
+      <legend>Permission</legend>
+      <div className="choice-grid">
+        {permissions.map((p) => (
+          <label key={p.value} className="choice">
+            <input
+              type="radio"
+              name={name}
+              checked={props.value === p.value}
+              onChange={() =>
+                p.value === "do_anything" ? setConfirming(true) : props.onChange(p.value)
+              }
+            />
+            <span className="choice-text">
+              <span className="choice-label">{p.label}</span>
+              <span className="choice-line">{p.line}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {confirming && (
+        <Question
+          title="Let it do anything?"
+          line="It will make changes without asking you first."
+          no="Keep asking"
+          yes="Allow"
+          onNo={() => setConfirming(false)}
+          onYes={() => {
+            setConfirming(false);
+            props.onChange("do_anything");
+          }}
+        />
+      )}
+    </fieldset>
+  );
+}
+
+const runModes: { value: RunMode; label: string; line: string }[] = [
+  { value: "cloud", label: "Cloud", line: "Runs on our servers." },
+  {
+    value: "hybrid",
+    label: "Hybrid",
+    line: "Runs on your laptop when it is on, otherwise on our servers.",
+  },
+  { value: "local", label: "Local", line: "Runs only on your laptop." },
+];
+
+/** Hybrid and local are shown but switched off until a laptop is paired. */
+export function RunModeControl(props: {
+  value: RunMode;
+  laptopPaired: boolean;
+  onChange: (value: RunMode) => void;
+}) {
+  const name = useId();
+  return (
+    <fieldset className="choices">
+      <legend>Run mode</legend>
+      <div className="choice-grid">
+        {runModes.map((m) => {
+          const off = m.value !== "cloud" && !props.laptopPaired;
+          return (
+            <label key={m.value} className="choice">
+              <input
+                type="radio"
+                name={name}
+                disabled={off}
+                checked={props.value === m.value}
+                onChange={() => props.onChange(m.value)}
+              />
+              <span className="choice-text">
+                <span className="choice-label">{m.label}</span>
+                <span className="choice-line">{m.line}</span>
+                {off && <span className="choice-line">Pair a laptop first.</span>}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }

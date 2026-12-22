@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Auth } from "./auth.tsx";
 import { isAppPath, router } from "./router.tsx";
+import "@fontsource-variable/inter/index.css";
 import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/frame.css";

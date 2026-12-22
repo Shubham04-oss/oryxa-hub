@@ -1,25 +1,95 @@
-// What the page tests share: a view rendered inside a router so links work, and the states every
-// data-backed page has.
+// What the tests share: a view rendered inside a router so links work, as markup (`render`) or on a
+// page to use (`draw`, in happy-dom), and the states every data-backed page has.
 import {
   createMemoryHistory,
   createRootRoute,
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { act, type ComponentType, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import type { Load } from "./ui.tsx";
 
-export async function render(node: ReactNode): Promise<string> {
+// React's own switch for tests that act outside a test library.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+async function inRouter(node: ReactNode) {
   const root = createRootRoute({ component: () => node });
   const router = createRouter({
     routeTree: root,
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   await router.load();
-  return renderToStaticMarkup(<RouterProvider router={router} />);
+  return <RouterProvider router={router} />;
 }
+
+export const render = async (node: ReactNode): Promise<string> =>
+  renderToStaticMarkup(await inRouter(node));
+
+/** Draws `node` on the page for this test alone, and gives back what it is drawn in. */
+export async function draw(node: ReactNode): Promise<HTMLElement> {
+  const page = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(page);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    page.remove();
+  });
+  const app = await inRouter(node);
+  await act(async () => root.render(app));
+  return page;
+}
+
+function Reads({ read }: { read: () => void }) {
+  read();
+  return null;
+}
+
+/** What a page inside `Provider` gets from the hook `use`, now. */
+export async function inside<T>(
+  Provider: ComponentType<{ children: ReactNode }>,
+  use: () => T,
+): Promise<() => T> {
+  let seen!: T;
+  await draw(
+    <Provider>
+      <Reads
+        read={() => {
+          seen = use();
+        }}
+      />
+    </Provider>,
+  );
+  return () => seen;
+}
+
+/** What a person would call it, anywhere on the page: pop-ups are drawn outside what opened them. */
+export const named = (role: string, name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll<HTMLElement>(role === "button" ? "button" : `[role=${role}]`)].find(
+    (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").trim() === name,
+  );
+
+export const press = (role: string, name: string, within?: ParentNode) =>
+  act(async () => {
+    const el = named(role, name, within);
+    if (!el) throw new Error(`no ${role} "${name}" in: ${document.body.textContent}`);
+    el.click();
+  });
+
+/** Types over what a field holds. */
+export const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+  act(async () => {
+    // React listens to the element's own setter, so go round it, as typing does.
+    const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
+    own?.set?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+export const key = (on: Element, name: string) =>
+  act(async () => {
+    on.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  });
 
 export const noop = () => {};
 export const loading = { state: "loading" } as const;

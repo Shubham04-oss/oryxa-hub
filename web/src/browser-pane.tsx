@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser } from "./data/browser.ts";
 import { field, site } from "./tool-row.tsx";
-import { Empty, Icon, Loading, narrow } from "./ui.tsx";
+import { Button, Empty, IconButton, Loading, Notice, narrow } from "./ui.tsx";
 
 /** The app's frame, once drawn: the pane is its third column and the pane's button its header's last. */
 export const AppElement = createContext<HTMLElement | null>(null);
@@ -127,20 +127,16 @@ export function AgentBrowser(props: {
   return (
     <>
       {createPortal(
-        <button
-          type="button"
-          className="icon-button"
+        <IconButton
+          label={open ? "Hide the browser" : "Show the browser"}
+          icon="panel"
           ref={toggle}
           aria-expanded={open}
-          title={open ? "Hide the browser" : "Show the browser"}
           onClick={() => {
             known.current = true;
             setOpen(!open);
           }}
-        >
-          <Icon name="pane" />
-          <span className="sr-only">{open ? "Hide the browser" : "Show the browser"}</span>
-        </button>,
+        />,
         header,
       )}
       {open &&
@@ -200,10 +196,7 @@ export function BrowserView(props: {
           {mine ? `Last on ${site(props.url)}` : site(props.url)}
         </span>
         {!mine && <span className="browser-path trunc">{pathOf(props.url)}</span>}
-        <button type="button" className="icon-button" onClick={props.onHide}>
-          <Icon name="close" />
-          <span className="sr-only">Hide the browser</span>
-        </button>
+        <IconButton label="Hide the browser" icon="close" onClick={props.onHide} />
       </header>
       {props.state === "live" ? (
         // Inert, so no click or key of the person's reaches the page while their agent has it.
@@ -217,12 +210,9 @@ export function BrowserView(props: {
             <Empty>This browser has closed. Ask your agent to open the page again.</Empty>
           )}
           {props.state === "failed" && (
-            <p className="notice" role="alert">
-              Cannot show the browser.{" "}
-              <button type="button" className="button small" onClick={props.onRetry}>
-                Try again
-              </button>
-            </p>
+            <Notice role="alert" loud={{ label: "Try again", onPick: props.onRetry }}>
+              Cannot show the browser.
+            </Notice>
           )}
         </div>
       )}
@@ -238,15 +228,14 @@ export function BrowserView(props: {
                   idle: "Your agent's browser",
                 }[now]}
           </p>
-          <button
-            type="button"
-            className={mine ? "button small solid" : "button small"}
-            // Not disabled, which would drop the keyboard's place each time the page changes hands.
-            aria-disabled={props.handing || undefined}
-            onClick={() => props.handing || props.onHand(mine ? "agent" : "person")}
+          <Button
+            small
+            kind={mine ? "do" : "other"}
+            waiting={props.handing}
+            onClick={() => props.onHand(mine ? "agent" : "person")}
           >
             {mine ? "Give back" : "Take over"}
-          </button>
+          </Button>
         </div>
       )}
     </aside>

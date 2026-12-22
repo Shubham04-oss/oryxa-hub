@@ -1,8 +1,10 @@
 // The person's roster: the main agent first, then specialists.
-import type { Permission, RunMode } from "../ui.tsx";
 import { isCode } from "./auth.ts";
 import { frameChanged } from "./frame.ts";
 import { hub } from "./hub.ts";
+
+export type Permission = "ask" | "do_anything";
+export type RunMode = "cloud" | "hybrid" | "local";
 
 export type Agent = {
   id: string;

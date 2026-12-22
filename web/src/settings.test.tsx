@@ -1,17 +1,15 @@
 // @vitest-environment happy-dom
 // Settings as a person uses it: the tabs, and on the Mac the Claude and Codex cards, the workspace
 // folder and Open at login. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
+import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "./data/settings.ts";
 import type { App, Check, ThisMac } from "./data/this-mac.ts";
 import { SettingsView } from "./pages/settings.tsx";
-import { loading, noop, ready, render, unreachable } from "./test-kit.tsx";
+import { draw, key, loading, noop, ready, render, unreachable } from "./test-kit.tsx";
 import type { Load } from "./ui.tsx";
-
-// React's own switch for tests that act outside a test library.
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const person = {
   id: "u1",
@@ -21,7 +19,14 @@ const person = {
   standIn: false,
 };
 const settings: Settings = {
-  profile: { name: "Asha", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
+  profile: {
+    name: "Asha",
+    timeZone: "Asia/Kolkata",
+    workStart: "09:00",
+    workEnd: "18:00",
+    quietStart: "",
+    quietEnd: "",
+  },
   quietHours: { start: "21:00", end: "08:00" },
 };
 
@@ -151,16 +156,35 @@ describe("settings tabs", () => {
   });
 });
 
-it("Escape in a confirm closes the confirm only: the window under it never hears the key", async () => {
-  const heard = vi.fn();
-  document.addEventListener("keydown", heard);
-  await show();
-  await press("tab", "Account");
-  await press("button", "Delete");
-  const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
-  await act(async () => page.querySelector("dialog.confirm input")?.dispatchEvent(key));
-  document.removeEventListener("keydown", heard);
-  expect(heard).not.toHaveBeenCalled();
+it("Escape in a question closes the question only, and the window it was asked in stays", async () => {
+  const closed = vi.fn();
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  await draw(
+    <Dialog.Root open onOpenChange={closed}>
+      <Dialog.Portal>
+        <Dialog.Popup>
+          <SettingsView
+            tab="account"
+            load={{ state: "ready", data: settings }}
+            retry={noop}
+            person={person}
+            deleting="idle"
+            onSignOut={noop}
+            onExport={noop}
+            onDelete={noop}
+          />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>,
+  );
+  await press("button", "Delete", document);
+  await settle();
+  const asked = () => document.querySelector("[role=alertdialog]");
+  expect(asked()?.textContent).toContain("Delete your data?");
+  await key(asked()?.querySelector("input") as Element, "Escape");
+  await settle();
+  expect(asked()).toBeNull();
+  expect(closed).not.toHaveBeenCalled();
 });
 
 describe.each([
@@ -340,10 +364,7 @@ describe("settings", () => {
     role: "member",
     standIn: false,
   };
-  const settings: Settings = {
-    profile: { name: "", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
-    quietHours: { start: "21:00", end: "08:00" },
-  };
+  const unnamed: Settings = { ...settings, profile: { ...settings.profile, name: "" } };
   const view = (
     load: Parameters<typeof SettingsView>[0]["load"],
     deleting: Parameters<typeof SettingsView>[0]["deleting"] = "idle",
@@ -372,7 +393,7 @@ describe("settings", () => {
   });
 
   it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
-    const html = await view(ready(settings), "idle", "you");
+    const html = await view(ready(unnamed), "idle", "you");
     expect(html).toContain("What to call you");
     expect(html).toContain("Quiet hours");
     expect(html).not.toContain("Slack");
@@ -380,13 +401,13 @@ describe("settings", () => {
   });
 
   it("renders who you are to your team, and your data", async () => {
-    const html = await view(ready({ ...settings, profile: { ...settings.profile, name: "Asha" } }));
+    const html = await view(ready(settings));
     for (const what of ["Asha", "a@example.com", "Acme", "member", "Your data"])
       expect(html).toContain(what);
   });
 
   it("renders deleting and a failed delete", async () => {
-    expect(await view(ready(settings), "deleting")).toContain("Deleting your data");
-    expect(await view(ready(settings), "failed")).toContain("Your data was not deleted.");
+    expect(await view(ready(unnamed), "deleting")).toContain("Deleting your data");
+    expect(await view(ready(unnamed), "failed")).toContain("Your data was not deleted.");
   });
 });

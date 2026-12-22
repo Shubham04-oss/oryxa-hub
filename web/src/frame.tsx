@@ -11,21 +11,18 @@ import {
   newChatId,
   onChatsChange,
 } from "./data/chats.ts";
+import { dockBadge, type Frame, frameChanges, hubReachable, loadFrame } from "./data/frame.ts";
+import { MainAgentProvider } from "./main-agent.tsx";
+import { Menu } from "./menu.tsx";
+import { PanelProvider } from "./panel.tsx";
 import {
-  dockBadge,
-  type Frame,
-  frameChanges,
-  frameIsStandIn,
-  hubReachable,
-  loadFrame,
-} from "./data/frame.ts";
-import {
-  AgentStateMarker,
   Empty,
   Icon,
+  IconButton,
   type Load,
   Loading,
   Mascot,
+  Notice,
   narrow,
   StandIn,
   Unreachable,
@@ -73,13 +70,28 @@ export function AppFrame() {
 export function Removed({ onSignOut }: { onSignOut: () => void }) {
   return (
     <main className="bare">
-      <p className="notice" role="alert">
+      <Notice role="alert" quiet={{ label: "Sign out", onPick: onSignOut }}>
         Not available.
-      </p>
-      <button type="button" className="button" onClick={onSignOut}>
-        Sign out
-      </button>
+      </Notice>
     </main>
+  );
+}
+
+export type AgentState = "working" | "idle" | "paused" | "unreachable";
+
+const agentStateWords: Record<AgentState, string> = {
+  working: "Working",
+  idle: "Idle",
+  paused: "Paused",
+  unreachable: "Cannot be reached",
+};
+
+/** Words, not colour alone; data-state is there for styling. */
+export function AgentStateMarker({ state }: { state: AgentState }) {
+  return (
+    <span className="agent-state" data-state={state}>
+      {agentStateWords[state]}
+    </span>
   );
 }
 
@@ -129,20 +141,24 @@ function SignedInFrame(props: {
     void hubReachable().then(setReachable);
   }, [check]);
   return (
-    <FrameView
-      person={props.person}
-      frame={frame}
-      reachable={reachable}
-      chats={chats}
-      onRetry={() => {
-        setCheck((n) => n + 1);
-        retryFrame();
-      }}
-      onSignOut={props.onSignOut}
-      signOutFailed={props.signOutFailed}
-    >
-      {props.children}
-    </FrameView>
+    <MainAgentProvider>
+      <PanelProvider>
+        <FrameView
+          person={props.person}
+          frame={frame}
+          reachable={reachable}
+          chats={chats}
+          onRetry={() => {
+            setCheck((n) => n + 1);
+            retryFrame();
+          }}
+          onSignOut={props.onSignOut}
+          signOutFailed={props.signOutFailed}
+        >
+          {props.children}
+        </FrameView>
+      </PanelProvider>
+    </MainAgentProvider>
   );
 }
 
@@ -165,7 +181,7 @@ export function FrameView(props: {
   const [sideOpen, setSideOpen] = useState(() => !narrow());
   const [app, setApp] = useState<HTMLElement | null>(null);
   const sideId = useId();
-  const menuId = useId();
+  const navigate = useNavigate();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
   const chats = props.chats ?? [];
@@ -198,39 +214,51 @@ export function FrameView(props: {
   return (
     <div className="app" data-side={sideOpen ? "open" : "closed"} ref={setApp}>
       <header className="app-header">
-        <button
-          type="button"
-          className="icon-button"
+        <IconButton
+          label="Navigation"
+          icon="panel"
           aria-expanded={sideOpen}
           aria-controls={sideId}
           onClick={() => setSideOpen(!sideOpen)}
-        >
-          <Icon name="sidebar" />
-          <span className="sr-only">Navigation</span>
-        </button>
+        />
         {title && <span className="app-title">{title}</span>}
-        <Link to="/chat/$id" params={{ id: newChatId() }} className="button pill new-chat">
+        <Link to="/chat/$id" params={{ id: newChatId() }} className="btn other new-chat">
           <Icon name="plus" />
           New chat
         </Link>
         {/* The hub's stand-in under eve dev, marked where it is always seen. */}
         {props.person.standIn && <span className="stand-in">Stand-in person</span>}
-        <button type="button" className="account-button" popoverTarget={menuId}>
-          <span className="avatar" aria-hidden="true">
-            {name.slice(0, 1).toUpperCase()}
-          </span>
-          <span className="account-label">{name}</span>
-          <span className="sr-only">, account</span>
-          <Icon name="chevron" />
-        </button>
-        <div id={menuId} popover="auto" className="menu">
-          <p className="menu-name">{name}</p>
-          <p className="caption">{props.person.organizationName}</p>
-          {frameIsStandIn && <StandIn />}
-          <button type="button" className="menu-item" onClick={props.onSignOut}>
-            Sign out
-          </button>
-        </div>
+        <Menu
+          label="Account"
+          width={184}
+          trigger={
+            <button type="button" className="account-button">
+              <span className="avatar" aria-hidden="true">
+                {name.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="account-label">{name}</span>
+              <span className="sr-only">, account</span>
+              <Icon name="chevron" />
+            </button>
+          }
+          items={[
+            {
+              id: "settings",
+              name: "Settings",
+              icon: "settings",
+              // The Mac app's own menu has the shortcut; a browser does not.
+              more: document.documentElement.classList.contains("mac-app") ? "⌘," : undefined,
+              onPick: () => void navigate({ to: "/settings" }),
+            },
+            {
+              id: "sign-out",
+              name: "Sign out",
+              icon: "sign-out",
+              ruleAbove: true,
+              onPick: props.onSignOut,
+            },
+          ]}
+        />
       </header>
       <nav id={sideId} className="app-side" aria-label="Main" hidden={!sideOpen}>
         <div className="side-inner">
@@ -258,7 +286,7 @@ export function FrameView(props: {
             </li>
             <li>
               <Link to="/agents" className="nav-item" activeOptions={{ exact: false }}>
-                <Icon name="agents" />
+                <Icon name="job" />
                 Agents
               </Link>
             </li>
@@ -300,17 +328,14 @@ export function FrameView(props: {
       <main className="app-main">
         {!props.reachable && (
           // The page underneath stays as it was.
-          <p className="banner" role="alert">
-            Cannot reach the hub.{" "}
-            <button type="button" className="button small" onClick={props.onRetry}>
-              Try again
-            </button>
-          </p>
+          <div className="banner">
+            <Unreachable onRetry={props.onRetry} />
+          </div>
         )}
         {props.signOutFailed && (
-          <p className="banner" role="alert">
-            Sign-out did not reach the hub. Try again.
-          </p>
+          <div className="banner">
+            <Notice role="alert">Sign-out did not reach the hub. Try again.</Notice>
+          </div>
         )}
         <AppElement value={app}>{props.children}</AppElement>
       </main>

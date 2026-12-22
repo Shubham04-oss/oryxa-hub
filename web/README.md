@@ -1,7 +1,6 @@
 # web
 
-The hub's web app, in the owner's design (the claude.ai design artifact "Oryxa Hub home"). React 19
-on Vite, with TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from
+The hub's web app, in the owner's design (see "The design"). React 19 on Vite, with TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from
 `eve/react` for chat.
 
 ## Run it
@@ -75,26 +74,51 @@ Until the hub can list conversations, this browser keeps each conversation's tex
 session cursor in `localStorage`, keyed by the signed-in person. Signing out removes that person's
 conversations (before telling the hub), so the next person on the same browser sees none of them.
 
+## The design
+
+The owner's design canvas, [Oryxa Hub: web and Mac](https://claude.ai/artifact/3YuEm6S9brzxcUqK9tvrwT),
+is the design truth: sizes, colours, words and icon paths are copied from its source, not judged by
+eye. This app follows version `1797951402-7b7b`. What the canvas draws with no data behind it is left
+out, never filled with samples. The Mac app's sign-in screens are not built yet and keep the look
+they have, whose values and rules stay in `src/styles/sign-in.css`.
+
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, tabs, switches): keyboard, focus and screen
   readers. It ships no styles, so every look stays in `src/styles/`. The owner's choice, 22 Dec;
   no second component library beside it.
+- `react-resizable-panels`: the panel's edge, dragged or moved by keys. A splitter that also works for
+  touch, the keyboard and screen readers is much more than a pointer handler.
+- `motion`: dragging the browser's small window, held inside the app's own.
+- `@fontsource-variable/inter`: Inter, the canvas's typeface, served with the app, so no third party
+  sees a visit.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
 
 ## Where to restyle
 
-`src/styles/` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
-in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
-then the rules that use them. Motion runs only when the person has not
-asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
-controls, switch, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
+`src/styles/` holds every look, one file per part. `src/main.tsx` imports them in this order, and a
+later one may lean on an earlier one:
 
-Type is Inter when it is installed and the system face otherwise (San Francisco on a Mac). No web
-font is loaded, so no third party sees a visit.
+| File | What |
+| --- | --- |
+| `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
+| `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
+| `frame.css` | The header, the navigation, the page and the agent's browser |
+| `chat.css` | The thread, the tool row and the message box |
+| `settings.css` | The settings window |
+| `sign-in.css` | Sign in and Sign up |
+| `pages.css` | Today and Inbox |
 
-The pictures in `public/` are the design's own, copied byte for byte from the artifact's assets:
+Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; nothing else has
+a colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
+Motion runs only when the person has not asked for less.
+
+The shared pieces are in `src/ui.tsx` (buttons, icons, notices, the card that asks), `src/menu.tsx`
+and `src/question.tsx`. A link that does a button's work takes the button's classes, `btn do small`.
+
+The pictures in `public/` are the design's own, copied byte for byte from the assets of its first
+canvas, "Oryxa Hub home":
 
 | File | What | Artifact asset |
 | --- | --- | --- |
@@ -105,7 +129,7 @@ The pictures in `public/` are the design's own, copied byte for byte from the ar
 ## Inside the Mac app
 
 The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides its title bar.
-`src/main.tsx` then marks `<html class="mac-app">`, and `src/styles/frame.css` leaves 78px at the header's left
+`src/main.tsx` then marks `<html class="mac-app">`, and `src/styles/frame.css` leaves 86px at the header's left
 for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
 Sign up, which have no header, get a thin strip along the top to drag by.
 
@@ -118,12 +142,15 @@ checks it), and opens or closes the sidebar on the app's View → Toggle Sidebar
 ## Layout
 
 ```
-src/auth.tsx      who is signed in, as the hub's `me` answers
-src/router.tsx    the routes; "/" opens a new conversation
-src/frame.tsx     header and sidebar: navigation, the main agent, its chats, account
-src/pages/        one file per page; each exports a page and a view that takes its state
-src/data/         one module per page (stand-ins until the hub serves them), and auth.ts
-public/           the design's pictures (see "Where to restyle")
+src/auth.tsx        who is signed in, as the hub's `me` answers
+src/router.tsx      the routes; "/" opens a new conversation
+src/frame.tsx       header and sidebar: navigation, the main agent, its chats, account
+src/main-agent.tsx  the person's main agent, loaded once and shared
+src/panel.tsx       what the right-hand panel shows, for whoever asks it to
+src/pages/          one file per page; each exports a page and a view that takes its state
+src/data/           one module per page (stand-ins until the hub serves them), and auth.ts
+src/test-kit.tsx    what the tests share: draw a piece, find it by name, press it
+public/             the design's pictures (see "Where to restyle")
 ```
 
 Settings has a This Mac tab there, when the app gives the page its bridge, `window.thisMac`

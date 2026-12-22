@@ -1,9 +1,16 @@
-// Shared pieces, built once. Every page uses these; their look lives in styles/ui.css, and Base UI gives
-// the harder controls their keyboard and screen-reader behaviour.
+// Shared pieces, built once, as the design canvas draws them. Every page uses these; their look lives
+// in styles/ui.css, and Base UI gives the harder controls their keyboard and screen-reader behaviour.
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+} from "react";
 
-/** The sidebars sit over the page on a narrow screen, so they start closed there. */
+/** The panels sit over the page on a narrow screen, so they start closed there. */
 export const narrow = (upTo = "47.99rem") =>
   typeof window !== "undefined" && window.matchMedia(`(max-width: ${upTo})`).matches;
 
@@ -63,7 +70,7 @@ export function Loaded<T>(props: {
   const { load } = props;
   if (load.state === "loading") return <Loading />;
   if (load.state === "unreachable") return <Unreachable onRetry={props.retry} />;
-  if (load.state === "not-available") return <p className="notice">Not available.</p>;
+  if (load.state === "not-available") return <Notice>Not available.</Notice>;
   return props.children(load.data);
 }
 
@@ -122,30 +129,9 @@ export function StandIn() {
 
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
-    <p className="notice" role="alert">
-      Cannot reach the hub.{" "}
-      <button type="button" className="button small" onClick={onRetry}>
-        Try again
-      </button>
-    </p>
-  );
-}
-
-export type AgentState = "working" | "idle" | "paused" | "unreachable";
-
-const agentStateWords: Record<AgentState, string> = {
-  working: "Working",
-  idle: "Idle",
-  paused: "Paused",
-  unreachable: "Cannot be reached",
-};
-
-/** Words, not colour alone; data-state is there for styling. */
-export function AgentStateMarker({ state }: { state: AgentState }) {
-  return (
-    <span className="agent-state" data-state={state}>
-      {agentStateWords[state]}
-    </span>
+    <Notice role="alert" loud={{ label: "Try again", onPick: onRetry }}>
+      Cannot reach the hub.
+    </Notice>
   );
 }
 
@@ -163,97 +149,56 @@ export function Mascot(props: { kind?: "main" | "specialist"; size: number; clas
   );
 }
 
+// One path each on a 24 by 24 grid, copied from the canvas; only `back`, for Today, is ours.
 const icons = {
-  sidebar: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="4" />
-      <path d="M9.5 4v16" />
-    </>
-  ),
-  pane: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="4" />
-      <path d="M14.5 4v16" />
-    </>
-  ),
-  today: (
-    <>
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-    </>
-  ),
-  chat: <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />,
-  inbox: (
-    <>
-      <path d="M3 13h4.4c.4 0 .8.3 1 .7l.5 1.1c.2.4.6.7 1 .7h4.2c.4 0 .8-.3 1-.7l.5-1.1c.2-.4.6-.7 1-.7H21" />
-      <path d="M3 13.5c0-2 0-3 .4-3.8l1.4-3.1C5.5 5 6.9 4 8.5 4h7c1.6 0 3 1 3.7 2.6l1.4 3.1c.4.8.4 1.8.4 3.8V15c0 2.8 0 4.2-.9 5.1-.9.9-2.3.9-5.1.9H9c-2.8 0-4.2 0-5.1-.9C3 19.2 3 17.8 3 15z" />
-    </>
-  ),
-  agents: (
-    <>
-      <circle cx="12" cy="12" r="3.5" />
-      <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-20 12 12)" />
-    </>
-  ),
-  settings: (
-    <>
-      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-      <circle cx="15" cy="7" r="2" />
-      <circle cx="9" cy="17" r="2" />
-    </>
-  ),
-  chevron: <path d="M6 9l6 6 6-6" />,
-  back: <path d="M15 6l-6 6 6 6" />,
-  forward: <path d="M9 6l6 6-6 6" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  close: <path d="M6 6l12 12M18 6L6 18" />,
-  attach: (
-    <path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" />
-  ),
-  send: <path d="M12 19V5M5 12l7-7 7 7" />,
-  stop: <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />,
-  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
-  search: (
-    <>
-      <circle cx="11" cy="11" r="6" />
-      <path d="M20 20l-4.5-4.5" />
-    </>
-  ),
-  page: (
-    <>
-      <path d="M7 3h7l5 5v13H7z" />
-      <path d="M14 3v5h5" />
-    </>
-  ),
-  person: (
-    <>
-      <circle cx="12" cy="8" r="3.5" />
-      <path d="M5 20c1.2-3.5 3.9-5 7-5s5.8 1.5 7 5" />
-    </>
-  ),
-  account: (
-    <>
-      <rect x="3" y="5" width="18" height="14" rx="3" />
-      <path d="M3 10h18M7 15h4" />
-    </>
-  ),
-  laptop: <path d="M5 6h14v10H5zM2 19h20" />,
-  external: <path d="M13 5h6v6M19 5l-9 9M17 14v5H5V7h5" />,
-  spinner: (
-    <g className="spin">
-      <circle cx="12" cy="12" r="8" opacity="0.3" />
-      <path d="M12 4a8 8 0 0 1 8 8" />
-    </g>
-  ),
+  alert: "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+  arrow: "M5 12h14M13 6l6 6-6 6",
+  back: "M15 6l-6 6 6 6",
+  bell: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4",
+  card: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM3 10h18M7 15h4",
+  chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  chevron: "M6 9l6 6 6-6",
+  close: "M6 6l12 12M18 6L6 18",
+  cross: "M7 7l10 10M17 7L7 17",
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  forward: "M9 6l6 6-6 6",
+  globe:
+    "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
+  job: "M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8M4 13h16",
+  keys: "M4 7h16v10H4zM8 14h8M8 10.5h.01M12 10.5h.01M16 10.5h.01",
+  mac: "M5 6h14v10H5zM2 19h20",
+  open: "M8 7h9v9M17 7L7 17",
+  page: "M7 3h7l5 5v13H7zM14 3v5h5",
+  panel: "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM14.5 4v16",
+  pencil: "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z",
+  person: "M12 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM5 20c1.2-3.5 3.9-5 7-5s5.8 1.5 7 5",
+  pip: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM12.5 12H18v4h-5.5z",
+  plus: "M12 5v14M5 12h14",
+  power: "M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0",
+  search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5",
+  send: "M12 19V5M5 12l7-7 7 7",
+  sessions: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  settings: "M4 8h9M17 8h3M4 16h3M11 16h9M15 5.5v5M9 13.5v5",
+  shield: "M12 3l7 2.5v5.5c0 4.5-3 7.9-7 10-4-2.1-7-5.5-7-10V5.5zM9 12l2.2 2.2L15.2 10",
+  shrink: "M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6",
+  side: "M4 5h16v14H4zM14 5v14",
+  "sign-out": "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M9 16l-4-4 4-4M5 12h10",
+  spinner: "M12 2a10 10 0 0 1 10 10",
+  stop: "M8 8h8v8H8z",
+  tap: "M9 4l10 8-4.5 1L17 18l-2.5 1.2L12 14.5 9 17z",
+  terminal: "M5 7l5 5-5 5M12.5 17H19",
+  "up-down": "M7 9l5-5 5 5M7 15l5 5 5-5",
 };
+export type IconName = keyof typeof icons;
 
 /** A line icon, always beside words (visible or for screen readers), never alone. */
-export function Icon({ name }: { name: keyof typeof icons }) {
+export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
   return (
     <svg
-      className="icon"
-      width="16"
-      height="16"
+      className={name === "spinner" ? "icon spin" : "icon"}
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -262,8 +207,81 @@ export function Icon({ name }: { name: keyof typeof icons }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {icons[name]}
+      <path d={icons[name]} />
     </svg>
+  );
+}
+
+/** White does it, a line is the other way, red can't be undone, quiet red asks before that. */
+export type ButtonKind = "do" | "other" | "danger" | "danger-quiet";
+
+/** `waiting` is grey and does nothing, but keeps the keyboard's place, which `disabled` drops. */
+export function Button({
+  kind = "other",
+  small,
+  waiting,
+  className,
+  onClick,
+  ...rest
+}: ComponentProps<"button"> & { kind?: ButtonKind; small?: boolean; waiting?: boolean }) {
+  const classes = ["btn", waiting ? "waiting" : kind, small && "small", className];
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={classes.filter(Boolean).join(" ")}
+      aria-disabled={waiting || undefined}
+      // Prevented, so a waiting submit button sends nothing, Enter in a field included.
+      onClick={waiting ? (event) => event.preventDefault() : onClick}
+    />
+  );
+}
+
+/** A round button with an icon alone: `label` is its name, and what pointing at it says. */
+export function IconButton({
+  label,
+  icon,
+  className,
+  ...rest
+}: ComponentProps<"button"> & { label: string; icon: IconName }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      {...rest}
+      aria-label={label}
+      className={["icon-button", className].filter(Boolean).join(" ")}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+type Act = { label: string; onPick(): void };
+
+/** One line about how things stand, and at most two things to do about it. */
+export function Notice(props: {
+  icon?: IconName;
+  children: ReactNode;
+  quiet?: Act;
+  loud?: Act;
+  role?: "status" | "alert";
+}) {
+  return (
+    <div className="notice-line" role={props.role ?? "status"}>
+      {props.icon && <Icon name={props.icon} size={15} />}
+      <span className="notice-says">{props.children}</span>
+      {props.quiet && (
+        <Button small onClick={props.quiet.onPick}>
+          {props.quiet.label}
+        </Button>
+      )}
+      {props.loud && (
+        <Button kind="do" small onClick={props.loud.onPick}>
+          {props.loud.label}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -271,79 +289,80 @@ export type AnswerState = "idle" | "sending" | "failed" | "already";
 export type Answer = { optionId: string } | { text: string };
 export type Option = { readonly id: string; readonly label: string };
 
-/** An approval or a question, wherever it is shown: Chat, Today and Inbox. */
-export function ApprovalCard(props: {
-  who: string;
-  what: string;
-  why?: string;
-  waited?: string;
+/** Something the agent waits on the person for: the whole of it, then the buttons. */
+export function AskCard(props: {
+  icon: IconName;
+  title: string;
+  line?: string;
   /** The full action, shown before the buttons so nobody approves blind. */
   detail?: ReactNode;
+  code?: string;
+  /** The first is the one that does it. */
   options: readonly Option[];
   freeform?: boolean;
   state?: AnswerState;
-  onAnswer: (answer: Answer) => void;
-  children?: ReactNode;
+  onAnswer(answer: Answer): void;
 }) {
   const [text, setText] = useState("");
-  const textId = useId();
+  const titleId = useId();
   const state = props.state ?? "idle";
   const busy = state === "sending";
   return (
-    <article className="approval" aria-busy={busy}>
-      <header className="approval-head">
-        <Mascot size={26} />
-        <span className="approval-who">
-          <strong>{props.who}</strong>
-          {props.waited && <span className="caption">Waiting {props.waited}</span>}
+    <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
+      <div className="ask-head">
+        <span className="ask-icon">
+          <Icon name={props.icon} size={15} />
         </span>
-        <span className="needs-you">Needs you</span>
-      </header>
-      <p className="approval-what">{props.what}</p>
-      {props.why && <p className="approval-why">Why: {props.why}</p>}
+        <div className="ask-words">
+          <h2 id={titleId}>{props.title}</h2>
+          {props.line && <p>{props.line}</p>}
+        </div>
+      </div>
       {props.detail}
+      {props.code && <pre className="ask-code">{props.code}</pre>}
       {state === "already" ? (
-        <p className="notice">Already answered.</p>
+        <p className="caption">Already answered.</p>
       ) : (
         <>
-          <div className="actions">
-            {props.options.map((option, index) => (
-              <button
-                key={option.id}
-                type="button"
-                // Gold is the one primary action on something that needs the person.
-                className={index === 0 ? "button gold" : "button"}
-                disabled={busy}
-                onClick={() => props.onAnswer({ optionId: option.id })}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          {props.options.length > 0 && (
+            <div className="ask-buttons">
+              {props.options.map((option, index) => (
+                <Button
+                  key={option.id}
+                  kind={index === 0 ? "do" : "other"}
+                  waiting={busy}
+                  onClick={() => props.onAnswer({ optionId: option.id })}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          )}
           {props.freeform && (
             <form
-              className="answer"
+              className="ask-answer"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (text.trim()) props.onAnswer({ text: text.trim() });
+                if (!busy && text.trim()) props.onAnswer({ text: text.trim() });
               }}
             >
-              <label htmlFor={textId} className="sr-only">
-                Your answer
-              </label>
               <input
-                id={textId}
                 className="field"
+                aria-label="Your answer"
                 placeholder="Your answer"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />
-              <button type="submit" className="button" disabled={busy}>
+              <Button type="submit" waiting={busy || !text.trim()}>
                 Answer
-              </button>
+              </Button>
             </form>
           )}
-          {busy && <p className="caption">Sending your answer</p>}
+          {busy && (
+            <p className="caption" role="status">
+              Sending your answer
+            </p>
+          )}
           {state === "failed" && (
             <p className="error" role="alert">
               Your answer did not go through. Try again.
@@ -351,160 +370,7 @@ export function ApprovalCard(props: {
           )}
         </>
       )}
-      {props.children}
-    </article>
-  );
-}
-
-/** A modal that needs a deliberate yes; with `word`, the person must type it first. */
-export function ConfirmDialog(props: {
-  title: string;
-  children: ReactNode;
-  confirmLabel: string;
-  word?: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const [typed, setTyped] = useState("");
-  const titleId = useId();
-  const wordId = useId();
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const ready = props.word === undefined || typed === props.word;
-  return (
-    <dialog
-      ref={ref}
-      className="confirm"
-      aria-labelledby={titleId}
-      onCancel={props.onCancel}
-      // Escape closes this alone, not the window it was asked in.
-      onKeyDown={(event) => event.key === "Escape" && event.stopPropagation()}
-    >
-      <h2 id={titleId}>{props.title}</h2>
-      {props.children}
-      {props.word !== undefined && (
-        <p className="confirm-word">
-          <label htmlFor={wordId}>Type "{props.word}" to confirm</label>
-          <input
-            id={wordId}
-            className="field"
-            autoComplete="off"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </p>
-      )}
-      <div className="confirm-actions">
-        <button type="button" onClick={props.onCancel}>
-          Cancel
-        </button>
-        <button type="button" disabled={!ready} onClick={props.onConfirm}>
-          {props.confirmLabel}
-        </button>
-      </div>
-    </dialog>
-  );
-}
-
-export type Permission = "ask" | "do_anything";
-
-const permissions: { value: Permission; label: string; line: string }[] = [
-  { value: "ask", label: "Ask", line: "Asks you before anything that changes something." },
-  { value: "do_anything", label: "Do anything", line: "Acts without asking you first." },
-];
-
-/** Raising to "do anything" asks once before it changes. */
-export function PermissionControl(props: {
-  value: Permission;
-  onChange: (value: Permission) => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const name = useId();
-  return (
-    <fieldset className="choices">
-      <legend>Permission</legend>
-      <div className="choice-grid">
-        {permissions.map((p) => (
-          <label key={p.value} className="choice">
-            <input
-              type="radio"
-              name={name}
-              checked={props.value === p.value}
-              onChange={() =>
-                p.value === "do_anything" ? setConfirming(true) : props.onChange(p.value)
-              }
-            />
-            <span className="choice-text">
-              <span className="choice-label">{p.label}</span>
-              <span className="choice-line">{p.line}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      {confirming && (
-        <ConfirmDialog
-          title="Do anything?"
-          confirmLabel="Allow"
-          onCancel={() => setConfirming(false)}
-          onConfirm={() => {
-            setConfirming(false);
-            props.onChange("do_anything");
-          }}
-        >
-          <p>It will act without asking you first.</p>
-        </ConfirmDialog>
-      )}
-    </fieldset>
-  );
-}
-
-export type RunMode = "cloud" | "hybrid" | "local";
-
-const runModes: { value: RunMode; label: string; line: string }[] = [
-  { value: "cloud", label: "Cloud", line: "Runs on our servers." },
-  {
-    value: "hybrid",
-    label: "Hybrid",
-    line: "Runs on your laptop when it is on, otherwise on our servers.",
-  },
-  { value: "local", label: "Local", line: "Runs only on your laptop." },
-];
-
-/** Hybrid and local are shown but switched off until a laptop is paired. */
-export function RunModeControl(props: {
-  value: RunMode;
-  laptopPaired: boolean;
-  onChange: (value: RunMode) => void;
-}) {
-  const name = useId();
-  return (
-    <fieldset className="choices">
-      <legend>Run mode</legend>
-      <div className="choice-grid">
-        {runModes.map((m) => {
-          const off = m.value !== "cloud" && !props.laptopPaired;
-          return (
-            <label key={m.value} className="choice">
-              <input
-                type="radio"
-                name={name}
-                disabled={off}
-                checked={props.value === m.value}
-                onChange={() => props.onChange(m.value)}
-              />
-              <span className="choice-text">
-                <span className="choice-label">{m.label}</span>
-                <span className="choice-line">{m.line}</span>
-                {off && <span className="choice-line">Pair a laptop first.</span>}
-              </span>
-            </label>
-          );
-        })}
-      </div>
-    </fieldset>
+    </section>
   );
 }
 

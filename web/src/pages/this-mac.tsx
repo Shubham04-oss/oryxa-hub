@@ -9,7 +9,7 @@ import {
   signInUnderWay,
   type ThisMac,
 } from "../data/this-mac.ts";
-import { Icon, SaveStatus, Switch, useSave } from "../ui.tsx";
+import { Button, Icon, SaveStatus, Switch, useSave } from "../ui.tsx";
 
 // Where the Mac app keeps what the agent makes: desktop/src/this-mac.ts.
 const workspace = "~/Oryxa/Workspace";
@@ -47,9 +47,9 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
             <strong>Workspace</strong>
             <span className="caption">{workspace}</span>
           </span>
-          <button type="button" className="button pill" onClick={() => void mac.openWorkspace()}>
+          <Button small onClick={() => void mac.openWorkspace()}>
             Open
-          </button>
+          </Button>
         </div>
         <div className="settings-row">
           <strong className="settings-what">Open at login</strong>
@@ -144,9 +144,9 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
   }, [app, check, waitForSignIn]);
 
   const again = (
-    <button type="button" className="button pill" onClick={() => void check()}>
+    <Button small onClick={() => void check()}>
       Check again
-    </button>
+    </Button>
   );
   // "Use our cloud" joins `limit` once one chat runs on both (ORY-394); until then it would do nothing.
   const buttons: Partial<Record<Look["status"], ReactNode>> = {
@@ -156,20 +156,16 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
         Connected
       </span>
     ),
-    signing: <Icon name="spinner" />,
+    signing: <Icon name="spinner" size={18} />,
     signed_out: (
-      <button
-        type="button"
-        className="button pill solid"
-        onClick={() => void waitForSignIn(signIn(mac, app))}
-      >
+      <Button small kind="do" onClick={() => void waitForSignIn(signIn(mac, app))}>
         Sign in
-      </button>
+      </Button>
     ),
     not_installed: (
       <>
         {again}
-        <a className="button pill solid" href={get}>
+        <a className="btn do small" href={get}>
           Get it
         </a>
       </>

@@ -128,6 +128,7 @@ describe("the hub's data routes", () => {
   });
 
   it("settings: the profile is the hub's; the time zone is suggested until one is saved", async () => {
+    const quiet = { quietStart: "", quietEnd: "" };
     const profile = { name: "", timeZone: "", workStart: "", workEnd: "" };
     const calls = fakeHub({
       "/eve/v1/hub/profile": [
@@ -138,12 +139,13 @@ describe("the hub's data routes", () => {
     const settings = await loadSettings();
     expect(settings.profile).toEqual({
       ...profile,
+      ...quiet,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     let changed = 0;
     const count = () => changed++;
     frameChanges.addEventListener("change", count);
-    await saveProfile({ ...profile, name: "Ada" });
+    await saveProfile({ ...profile, ...quiet, name: "Ada" });
     expect(calls[1]).toMatchObject({ method: "PUT", body: { ...profile, name: "Ada" } });
     expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);

@@ -12,11 +12,15 @@ import { ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
-  ApprovalCard,
+  AskCard,
+  Button,
   Empty,
   Icon,
+  IconButton,
+  type IconName,
   Loaded,
   Mascot,
+  Notice,
   useLoad,
 } from "../ui.tsx";
 
@@ -225,22 +229,24 @@ function Conversation(props: { id: string; saved: SavedChat }) {
   );
 }
 
-/** A card waiting in the conversation, out of view: one quiet line, its gold dot, and Show. */
+/** A card waiting in the conversation, out of view: one quiet line, its dot, and Show. */
 export function WaitingLine(props: { what: string; onShow: () => void }) {
   return (
     <p className="waiting-line" role="status">
       <span className="dot" aria-hidden="true" />
       <span className="waiting-line-text">Waiting for your yes: {props.what}</span>
-      <button type="button" className="waiting-show" onClick={props.onShow}>
+      <Button className="waiting-show" onClick={props.onShow}>
         Show
-      </button>
+      </Button>
     </p>
   );
 }
 
 // An approval's prompt is its question, then on the next lines what a yes means.
 const questionOf = ({ request }: Prompt) => request.title ?? request.prompt.split("\n")[0] ?? "";
-const detailOf = ({ request }: Prompt) => request.prompt.split("\n").slice(1).join(" ");
+const detailOf = ({ request }: Prompt) =>
+  request.title ? request.prompt : request.prompt.split("\n").slice(1).join(" ");
+const icons: Record<string, IconName> = { browser_act: "globe", change_profile: "person" };
 
 function lastUserText(messages: readonly EveMessage[]): string | undefined {
   const message = messages.findLast((m) => m.role === "user");
@@ -275,19 +281,12 @@ export function ChatView(props: {
     new Set(message.parts.flatMap((part) => (part.type === "tool" ? [part.callId] : [])));
   const placed = new Set(props.messages.flatMap((message) => [...callsIn(message)]));
   const card = (prompt: Prompt) => (
-    <ApprovalCard
+    <AskCard
       key={prompt.interactionId}
-      who="Your agent"
-      what={questionOf(prompt)}
-      why={prompt.request.title ? prompt.request.prompt : undefined}
-      detail={
-        <>
-          {!prompt.request.title && detailOf(prompt) && (
-            <p className="approval-why">{detailOf(prompt)}</p>
-          )}
-          {prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
-        </>
-      }
+      icon={icons[prompt.call?.name ?? ""] ?? "chat"}
+      title={questionOf(prompt)}
+      line={detailOf(prompt)}
+      detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
       options={prompt.request.options ?? []}
       freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
       state={props.answers[prompt.interactionId]}
@@ -335,12 +334,9 @@ export function ChatView(props: {
   if (props.failure === "removed")
     return (
       <section className="page">
-        <p className="notice" role="alert">
+        <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
           Not available.
-        </p>
-        <button type="button" className="button" onClick={props.onSignOut}>
-          Sign out
-        </button>
+        </Notice>
       </section>
     );
   const blocked =
@@ -387,39 +383,28 @@ export function ChatView(props: {
         {/* A card about no call in the conversation waits here, above the box. */}
         {props.prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
         {props.failure === "failed" && (
-          <p className="notice" role="alert">
-            That did not work.{" "}
-            <button type="button" className="button small" onClick={props.onRetry}>
-              Try again
-            </button>
-          </p>
+          <Notice role="alert" loud={{ label: "Try again", onPick: props.onRetry }}>
+            That did not work.
+          </Notice>
         )}
         {props.failure === "stranded" && (
-          <p className="notice" role="alert">
+          <Notice role="alert" loud={{ label: "New conversation", onPick: props.onNew }}>
             This conversation can't continue after an update. Start a new one; your agent still
-            remembers what matters.{" "}
-            <button type="button" className="button small" onClick={props.onNew}>
-              New conversation
-            </button>
-          </p>
+            remembers what matters.
+          </Notice>
         )}
         {props.failure === "unreachable" && (
-          <p className="notice" role="alert">
-            Cannot reach your agent.{" "}
-            <button type="button" className="button small" onClick={props.onSend}>
-              Try again
-            </button>
-          </p>
+          <Notice role="alert" loud={{ label: "Try again", onPick: props.onSend }}>
+            Cannot reach your agent.
+          </Notice>
         )}
         {props.failure === "no-organization" && (
-          <p className="notice" role="alert">
+          <Notice role="alert">
             Your account is not part of an organization yet. Ask your admin to add you.
-          </p>
+          </Notice>
         )}
         {props.failure === "expired" && (
-          <p className="notice" role="alert">
-            Your sign-in ended. Signing you in again.
-          </p>
+          <Notice role="alert">Your sign-in ended. Signing you in again.</Notice>
         )}
         {awayPrompt && (
           <WaitingLine
@@ -446,7 +431,7 @@ export function ChatView(props: {
             onChange={(e) => void readFiles(e.target.files).then(props.onFiles)}
           />
           <label htmlFor={fileId} className="icon-button" title="Attach a file">
-            <Icon name="attach" />
+            <Icon name="plus" size={15} />
             <span className="sr-only">Attach a file</span>
           </label>
           <label htmlFor={boxId} className="sr-only">
@@ -467,13 +452,10 @@ export function ChatView(props: {
             }}
           />
           {props.canStop && (
-            <button type="button" className="icon-button stop" onClick={props.onStop}>
-              <Icon name="stop" />
-              <span className="sr-only">Stop</span>
-            </button>
+            <IconButton label="Stop" icon="stop" className="stop" onClick={props.onStop} />
           )}
           <button type="submit" className="send" disabled={blocked}>
-            <Icon name="send" />
+            <Icon name="send" size={15} />
             <span className="sr-only">Send</span>
           </button>
         </form>

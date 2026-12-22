@@ -1,7 +1,8 @@
 // The roster: the main agent first, then the specialists behind it.
 import { Link } from "@tanstack/react-router";
 import { type Agent, agentsAreStandIn, loadRoster, type Roster } from "../data/agents.ts";
-import { AgentStateMarker, type Load, Loaded, Mascot, StandIn, useLoad } from "../ui.tsx";
+import { AgentStateMarker } from "../frame.tsx";
+import { Button, type Load, Loaded, Mascot, StandIn, useLoad } from "../ui.tsx";
 
 const runModeWords = { cloud: "Cloud", hybrid: "Hybrid", local: "Local" };
 const permissionWords = { ask: "Ask", do_anything: "Do anything" };
@@ -67,14 +68,9 @@ export function AgentsView(props: { load: Load<Roster>; retry: () => void }) {
               <section className="section" aria-labelledby="new-heading">
                 <h2 id="new-heading">New agent</h2>
                 <div className="card line">
-                  <button
-                    type="button"
-                    className="button"
-                    disabled
-                    aria-describedby="specialists-later"
-                  >
+                  <Button waiting aria-describedby="specialists-later">
                     Add an agent
-                  </button>
+                  </Button>
                   <span id="specialists-later" className="caption">
                     Specialists arrive later.
                   </span>

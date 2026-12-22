@@ -1,5 +1,5 @@
-/* Shared pieces: words, buttons, fields, cards, the approval card, the dialog, the switch. */
-
+/* The shared pieces, copied from the design canvas: words, icons, buttons, a field, the switch, a
+   notice, the card that asks, the menus and the question. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -30,13 +30,6 @@
   color: var(--ink-muted);
 }
 
-.notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .stand-in {
   display: inline-block;
   padding: 0 var(--space-2);
@@ -56,6 +49,7 @@
 }
 
 .icon {
+  display: block;
   flex-shrink: 0;
 }
 
@@ -64,404 +58,124 @@
   flex-shrink: 0;
 }
 
-/* Buttons */
-.button {
+/* Something waits for the person. Always beside its words. */
+.dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--ink);
+  border-radius: 50%;
+}
+
+/* Buttons. White does it, a line is the other way, red can't be undone, grey waits for you. A link
+   that does a button's work takes the same classes: "btn do small". */
+.btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  padding: 0 var(--space-4);
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
   font: var(--type-label);
-  color: var(--ink);
   text-decoration: none;
   white-space: nowrap;
-  background: var(--wash);
   border: 0;
   border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: background-color 0.12s ease;
 }
 
-.button:where(:hover:not(:disabled)) {
-  background: var(--wash-strong);
+.btn.small {
+  height: 28px;
+  padding: 0 12px;
 }
 
-.button.solid {
+.btn.do {
+  font-weight: 600;
   color: var(--ink-on-accent);
   background: var(--ink);
 }
 
-.button.gold {
-  font-weight: 600;
-  color: var(--ink-on-accent);
-  background: var(--gold);
+.btn:is(.other, .danger-quiet) {
+  color: var(--ink);
+  background: #ffffff0d;
+  box-shadow: inset 0 0 0 1px #ffffff24;
 }
 
-.button:where(.solid, .gold):where(:hover:not(:disabled)) {
-  filter: brightness(1.08);
-}
-
-/* Refused stays out of fills: an outline and its words. */
-.button.danger {
+.btn.danger-quiet {
   color: var(--status-refused);
-  background: transparent;
-  box-shadow: inset 0 0 0 1px currentColor;
 }
 
-.button.small,
-.button.pill {
-  min-height: 30px;
-  padding: 0 var(--space-3);
-}
-
-.button.small {
-  font: var(--type-caption);
+.btn.danger {
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--danger);
 }
 
 .icon-button {
   position: relative;
   display: inline-grid;
-  place-items: center;
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  color: var(--ink-muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-}
-
-.icon-button:where(:hover:not(:disabled)) {
-  color: var(--ink);
-  background: var(--wash);
-}
-
-.link-button {
+  place-items: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  font: var(--type-label);
   color: var(--ink-muted);
-  text-decoration: underline;
-  text-underline-offset: 2px;
   background: none;
   border: 0;
-  cursor: pointer;
-}
-
-.see-all {
-  width: fit-content;
-  font: var(--type-label);
-  color: var(--ink-muted);
-}
-
-.link-button:where(:hover:not(:disabled)),
-.see-all:hover {
-  color: var(--ink);
-}
-
-.send {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  color: var(--ink-on-accent);
-  background: var(--ink);
-  border: 0;
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
-.button:disabled,
-.icon-button:disabled,
-.send:disabled,
-.link-button:disabled,
-.button[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: not-allowed;
+:is(.btn, .icon-button) {
+  transition:
+    background-color 0.12s ease,
+    box-shadow 0.12s ease,
+    color 0.12s ease,
+    scale 0.12s ease;
 }
 
-/* Fields */
+.btn:is(.waiting, :disabled),
+.icon-button:disabled {
+  color: var(--ink-muted);
+  background: var(--wash-hover);
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .btn.do:not(:disabled):hover {
+    background: #ffffff;
+  }
+
+  .btn:is(.other, .danger-quiet):not(:disabled):hover {
+    background: #ffffff1a;
+    box-shadow: inset 0 0 0 1px #ffffff3d;
+  }
+
+  .btn.danger:not(:disabled):hover {
+    background: var(--danger-hover);
+  }
+
+  .icon-button:not(:disabled):hover {
+    color: var(--ink);
+    background: var(--wash-hover);
+  }
+}
+
+/* A field on a card or in a question. */
 .field {
   width: 100%;
-  min-height: 40px;
-  padding: var(--space-2) var(--space-3);
-  font: var(--type-body);
+  height: 30px;
+  padding: 0 12px;
+  font: 400 13px / 18px var(--font-sans);
   color: var(--ink);
-  background: var(--surface-100);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-sm);
-}
-
-textarea.field {
-  resize: vertical;
-}
-
-.field.code {
-  font: var(--type-code);
-  font-size: 20px;
-  letter-spacing: 0.3em;
-}
-
-/* Needs you: the dot and the label are gold, and always come with words. */
-.needs-count,
-.needs-you {
-  color: var(--gold);
-}
-
-.needs-you {
-  font: var(--type-caption);
-  white-space: nowrap;
-}
-
-.dot {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  margin-top: 6px;
-  background: var(--gold);
-  border-radius: 50%;
-}
-
-/* The agent state marker: a dot and its word. */
-.agent-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.agent-state::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  background: var(--ink-faint);
-  border-radius: 50%;
-}
-
-.agent-state[data-state="working"]::before {
-  background: var(--status-working);
-}
-
-.agent-state[data-state="paused"]::before {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
-}
-
-.agent-state[data-state="unreachable"] {
-  color: var(--status-refused);
-}
-
-.agent-state[data-state="unreachable"]::before {
-  background: var(--status-refused);
-}
-
-/* Cards and rows */
-.card {
-  padding: var(--space-4);
-  background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
-}
-
-.card.line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.card.rows {
-  padding: 0;
-  overflow: hidden;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 48px;
-  padding: var(--space-2) var(--space-4);
-}
-
-.row + .row {
-  border-top: 1px solid var(--surface-300);
-}
-
-.row-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.row .field {
-  width: min(16rem, 55%);
-}
-
-.rows dd {
-  margin: 0;
-}
-
-.fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.fields label {
-  font: var(--type-label);
-  color: var(--ink-muted);
-}
-
-.fields label:where(:not(:first-child)) {
-  margin-top: var(--space-2);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.chip {
-  padding: 2px var(--space-2);
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-.detail {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  padding: var(--space-3);
-  font: var(--type-label);
-  background: var(--ground);
-  border-radius: var(--radius-sm);
-}
-
-.detail dt {
-  color: var(--ink-muted);
-}
-
-.detail dd {
-  margin: 0;
-}
-
-/* The approval card: whatever an agent waits on you for, in Chat, Today and Inbox. */
-.approval {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  background: var(--gold-soft);
-  border: 1px solid var(--gold);
-  border-radius: var(--radius-lg);
-}
-
-.approval-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.approval-who {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  font: var(--type-label);
-}
-
-.approval-what {
-  font: var(--type-h3);
-  letter-spacing: var(--track-h3);
-}
-
-.approval-why {
-  color: var(--ink-muted);
-}
-
-.answer {
-  display: flex;
-  gap: var(--space-2);
-}
-
-/* The confirm dialog, the typed-word version included. */
-dialog {
-  padding: 0;
-  color: var(--ink);
-  background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
-}
-
-/* ::backdrop does not see custom properties everywhere: the ground at 65%. */
-dialog::backdrop {
-  background: rgb(0 0 0 / 65%);
-}
-
-dialog.confirm {
-  width: min(28rem, calc(100vw - 32px));
-  padding: var(--space-6);
-}
-
-dialog.confirm[open] {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.confirm-word {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-}
-
-.confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.confirm-actions button {
-  min-height: 36px;
-  padding: 0 var(--space-4);
-  font: var(--type-label);
-  background: var(--wash);
+  background: #ffffff0f;
   border: 0;
   border-radius: var(--radius-pill);
-  cursor: pointer;
+  outline: none;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
 }
 
-.confirm-actions button:last-child {
-  color: var(--ink-on-accent);
-  background: var(--ink);
-}
-
-.confirm-actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
 }
 
 /* An on/off setting. */
@@ -473,7 +187,6 @@ dialog.confirm[open] {
   padding: 2px;
   background: var(--wash-strong);
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
 .switch[data-checked] {
@@ -488,13 +201,305 @@ dialog.confirm[open] {
 }
 
 .switch-knob[data-checked] {
-  background: var(--surface-200);
+  background: #171717;
   translate: 14px 0;
 }
 
-/* Motion, only for those who have not asked for less. */
+/* A notice: one line, and what to do about it. The corners are half its height, so a line that
+   wraps on a phone keeps them. */
+.notice-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 5px 6px 5px 13px;
+  font: var(--type-label);
+  background: var(--card);
+  border-radius: 19px;
+  box-shadow: var(--line-card);
+}
 
+.notice-line > .icon {
+  color: var(--ink-muted);
+}
+
+.notice-says {
+  min-width: 0;
+  padding-right: 6px;
+}
+
+/* The card that asks, in the conversation: what for, the whole of it, then the buttons. */
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 16px;
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-card);
+}
+
+.ask-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ask-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--ink-soft);
+  background: var(--wash-hover);
+  border-radius: 50%;
+}
+
+.ask-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-words h2 {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.ask-words p {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.ask-code {
+  margin: 0;
+  padding: 10px 13px;
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.ask-buttons,
+.ask-answer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ask-answer .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Menus: a list of things to do, or a list to search and pick one from. Nothing dims behind them. */
+.popup {
+  z-index: 40;
+  outline: 0;
+}
+
+.menu {
+  padding: 5px;
+  font: var(--type-label);
+  color: var(--ink);
+  background: var(--menu);
+  border-radius: var(--radius-card);
+  outline: 0;
+  box-shadow: var(--line-float);
+  transform-origin: var(--transform-origin);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 9px;
+  outline: 0;
+  cursor: default;
+}
+
+.menu-row > .icon,
+.menu-more,
+.menu-search,
+.menu-none {
+  color: var(--ink-muted);
+}
+
+.menu-row[data-highlighted] {
+  background: var(--wash-hover);
+}
+
+.menu-row:active {
+  background: var(--wash-strong);
+}
+
+/* In a searched list the box keeps the focus, so the row the arrow keys reach wears the ring. */
+.menu-row:focus-visible,
+.menu-list[data-keys] .menu-row[data-highlighted] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-more {
+  font: var(--type-caption);
+}
+
+.menu-tick {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.menu-rule {
+  height: 1px;
+  margin: 5px 9px;
+  background: #ffffff14;
+}
+
+.menu-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+}
+
+.menu-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+/* Five rows, as drawn; the rest scroll. */
+.menu-list {
+  max-height: min(140px, var(--available-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-none:not(:empty) {
+  padding: 5px 9px;
+}
+
+/* The question: one choice, with everything behind it dimmed. */
+.dim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--dim);
+}
+
+.question {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 18px;
+  overflow-y: auto;
+  font: 400 13px / 18px var(--font-sans);
+  background: var(--question);
+  border-radius: var(--radius-window);
+  outline: 0;
+  box-shadow: var(--line-float);
+}
+
+.question h2 {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.question-line {
+  margin-top: 4px;
+  color: var(--ink-muted);
+}
+
+.question-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 10px 0 0;
+}
+
+.question-facts dt {
+  color: var(--ink-muted);
+}
+
+.question-facts dd {
+  margin: 0;
+}
+
+.question-word {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--ink-muted);
+}
+
+.question-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+/* Until the word is typed the button keeps its own weight, so nothing moves when it lights up. */
+.question-buttons .btn.waiting {
+  font-weight: 600;
+}
+
+/* Motion, only for those who have not asked for less. */
 @media (prefers-reduced-motion: no-preference) {
+  .btn:not(:disabled, .waiting):active,
+  .icon-button:not(:disabled):active {
+    scale: 0.97;
+  }
+
+  .menu {
+    transition:
+      opacity 0.14s var(--ease-out),
+      scale 0.14s var(--ease-out);
+  }
+
+  .question,
+  .dim {
+    transition:
+      opacity 0.18s var(--ease-out),
+      scale 0.18s var(--ease-out);
+  }
+
+  :is(.menu, .question, .dim):is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+
+  :is(.menu, .question):is([data-starting-style], [data-ending-style]) {
+    scale: 0.97;
+  }
+
   .loading::before {
     content: attr(data-text);
     position: absolute;
@@ -513,13 +518,7 @@ dialog.confirm[open] {
   }
 
   .spin {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: spin 1s linear infinite;
-  }
-
-  .agent-state[data-state="working"]::before {
-    animation: pulse 1.6s ease-in-out infinite;
+    animation: spin 1.1s linear infinite;
   }
 
   .switch,
@@ -527,10 +526,6 @@ dialog.confirm[open] {
     transition:
       background-color 0.15s ease,
       translate 0.15s ease;
-  }
-
-  dialog[open] {
-    animation: rise 0.22s var(--ease-out) both;
   }
 
   @keyframes shimmer {
@@ -544,26 +539,13 @@ dialog.confirm[open] {
 
   @keyframes bob {
     50% {
-      translate: 0 -12px;
+      translate: 0 -8px;
     }
   }
 
   @keyframes spin {
     to {
       rotate: 360deg;
-    }
-  }
-
-  @keyframes pulse {
-    50% {
-      opacity: 0.35;
-    }
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      translate: 0 -4px;
     }
   }
 }

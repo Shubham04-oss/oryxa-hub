@@ -112,7 +112,7 @@ describe("chat", () => {
         },
       ] as unknown as Parameters<typeof ChatView>[0]["prompts"],
     });
-    expect(html).toContain('<p class="approval-what">Use hetzner.com for you?</p>');
+    expect(html).toMatch(/<h2[^>]*>Use hetzner.com for you\?<\/h2>/);
     expect(html).toContain("First: click “Compare plans”.");
   });
 
@@ -201,8 +201,8 @@ describe("chat", () => {
     expect(html).toContain("Waiting for your yes: Change your profile?");
     expect(html).toContain(">Show</button>");
     expect(html).toContain('class="dot"');
-    // Quiet: no gold card around it.
-    expect(html).not.toContain("approval");
+    // Quiet: no card around it.
+    expect(html).not.toContain('class="ask"');
   });
 
   it("shows an approval as a card with its buttons, and keeps the box usable", async () => {
@@ -256,7 +256,6 @@ describe("chat", () => {
       html.indexOf("Approve"),
     );
     expect(html).toContain("Action: change_profile");
-    expect(html).toContain("Needs you");
     const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
     expect(failed).toContain("Your answer did not go through. Try again.");
     // The buttons stay, so the person can answer again.

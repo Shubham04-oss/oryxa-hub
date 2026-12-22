@@ -9,6 +9,8 @@ export type Profile = {
   timeZone: string;
   workStart: string;
   workEnd: string;
+  quietStart: string;
+  quietEnd: string;
 };
 
 export type QuietHours = { start: string; end: string };
@@ -28,14 +30,18 @@ export async function loadSettings(): Promise<Settings> {
   lastName = profile.name || null;
   return {
     // A suggestion until saved: the hub holds no time zone until the person gives one.
-    profile: { ...profile, timeZone: profile.timeZone || browserTimeZone() },
+    profile: { ...NO_QUIET, ...profile, timeZone: profile.timeZone || browserTimeZone() },
     quietHours: { ...quietHours },
   };
 }
 
 const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export async function saveProfile(profile: Profile): Promise<void> {
+// ponytail: the hub refuses a profile with quiet hours until it keeps them (ORY-398), so they are
+// not sent yet.
+const NO_QUIET = { quietStart: "", quietEnd: "" };
+
+export async function saveProfile({ quietStart, quietEnd, ...profile }: Profile): Promise<void> {
   await hub("PUT", "profile", profile);
   lastName = profile.name.trim() || null;
   frameChanged();

@@ -6,7 +6,7 @@ import { safeUrl } from "./markdown.tsx";
 import { Icon } from "./ui.tsx";
 
 type Part = EveMessage["parts"][number];
-export type RowTone = "plain" | "live" | "gold";
+export type RowTone = "plain" | "live" | "needs-you";
 export type Result = { title: string; site: string; href?: string };
 export type CallLine = {
   id: string;
@@ -117,7 +117,7 @@ export function toolRow(parts: readonly Part[], live: boolean): Row | undefined 
   );
   if (waiting) {
     say(waiting.label);
-    say("Waiting for your yes", "gold");
+    say("Waiting for your yes", "needs-you");
     glyph = "waiting";
   } else if (unfinished && live) {
     say(unfinished.label, "live");
@@ -158,7 +158,7 @@ export function ToolRow({ row }: { row: Row }) {
             )}
             <span
               className={
-                part.tone === "live" ? "loading" : part.tone === "gold" ? "needs-you" : undefined
+                part.tone === "live" ? "loading" : part.tone === "plain" ? undefined : part.tone
               }
               data-text={part.tone === "live" ? part.text : undefined}
             >
@@ -253,7 +253,7 @@ export function ToolCalls({ calls }: { calls: readonly CallLine[] }) {
             <a className="tool-call" href={call.href} target="_blank" rel="noreferrer">
               <Icon name="page" />
               {words(call)}
-              <Icon name="external" />
+              <Icon name="open" />
               <span className="sr-only">, opens in your browser</span>
             </a>
           ) : (

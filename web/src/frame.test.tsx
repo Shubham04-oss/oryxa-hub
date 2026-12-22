@@ -1,10 +1,11 @@
+// @vitest-environment happy-dom
 // The frame around every page, the Dock badge, and where the Mac app's menu may send people.
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
 import { isAppPath, router } from "./router.tsx";
-import { loading, noop, ready, render } from "./test-kit.tsx";
+import { draw, loading, named, noop, press, ready, render } from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -37,13 +38,27 @@ describe("app frame", () => {
     agentState: "idle",
   } as const;
 
-  it("shows navigation, who is signed in and sign out", async () => {
+  it("shows navigation and who is signed in", async () => {
     const html = await frame(ready(data));
-    for (const label of ["Chat", "Agents", "Settings", "Sign out", "Acme"])
-      expect(html).toContain(label);
+    for (const label of ["Chat", "Agents", "Settings"]) expect(html).toContain(label);
     // Hidden: an approval already shows in its conversation.
     for (const label of ["Today", "Inbox"]) expect(html).not.toContain(label);
     expect(html).toContain("a@example.com");
+  });
+
+  it("the account menu has Settings, and signs out", async () => {
+    const signOut = vi.fn();
+    await draw(
+      <FrameView person={person} frame={ready(data)} reachable onRetry={noop} onSignOut={signOut}>
+        <p>page</p>
+      </FrameView>,
+    );
+    await press("button", "Aa@example.com, account");
+    const rows = [...document.querySelectorAll("[role=menuitem]")].map((row) => row.textContent);
+    expect(rows).toEqual(["Settings", "Sign out"]);
+    expect(named("menu", "Account")).toBeDefined();
+    await press("menuitem", "Sign out");
+    expect(signOut).toHaveBeenCalledOnce();
   });
 
   it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {

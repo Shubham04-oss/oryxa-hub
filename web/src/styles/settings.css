@@ -3,7 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: rgb(0 0 0 / 65%);
+  background: var(--dim);
 }
 
 .settings {
@@ -15,14 +15,27 @@
   margin: auto;
   overflow: hidden;
   background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
+  border-radius: var(--radius-window);
+  box-shadow: var(--line-float);
+}
+
+/* A question asked in the window dims the window alone: the rest is dim already. */
+.settings[data-nested-dialog-open]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--dim);
 }
 
 /* The window takes the focus when it opens; its tab shows it. */
 .settings:focus {
   outline: none;
+}
+
+.settings-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
 }
 
 .settings-tabs {
@@ -73,15 +86,6 @@
 .settings-tab[data-active] {
   color: var(--ink);
   background: var(--wash-strong);
-}
-
-.settings-close {
-  position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
-  width: 28px;
-  height: 28px;
-  background: var(--wash);
 }
 
 .settings-panel {
@@ -140,6 +144,13 @@
   gap: 10px;
 }
 
+.settings-form > .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .settings-form > .caption {
   padding-left: var(--space-1);
 }
@@ -148,7 +159,7 @@
   flex-shrink: 0;
   margin: 0;
   background: var(--wash-soft);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
 }
 
 .settings-row {
@@ -161,7 +172,7 @@
 }
 
 .settings-row + .settings-row {
-  border-top: 1px solid var(--wash);
+  box-shadow: var(--line-row);
 }
 
 .settings-row :is(dt, label) {
@@ -280,5 +291,12 @@
 @media (prefers-reduced-motion: no-preference) {
   .settings {
     animation: rise 0.22s var(--ease-out) both;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 -4px;
+    }
   }
 }

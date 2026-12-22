@@ -1,3 +1,38 @@
+/* The frame around every page: the header, the navigation, the page and the agent's browser. */
+
+/* The agent state marker: a dot and its word. */
+.agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.agent-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--ink-faint);
+  border-radius: 50%;
+}
+
+.agent-state[data-state="working"]::before {
+  background: var(--ink);
+}
+
+.agent-state[data-state="paused"]::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+}
+
+.agent-state[data-state="unreachable"] {
+  color: var(--status-refused);
+}
+
+.agent-state[data-state="unreachable"]::before {
+  background: var(--status-refused);
+}
+
 /* Permission and run mode: one choice, each with its line. */
 .choices {
   display: flex;
@@ -31,7 +66,7 @@
   padding: var(--space-3) var(--space-4);
   background: var(--surface-200);
   border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   cursor: pointer;
 }
 
@@ -118,7 +153,9 @@
 }
 
 .new-chat {
+  height: 26px;
   margin-left: auto;
+  padding: 0 11px;
 }
 
 .account-button {
@@ -161,50 +198,6 @@
   white-space: nowrap;
 }
 
-.menu {
-  inset: auto;
-  top: calc(var(--header-height) - 2px);
-  right: var(--space-2);
-  min-width: 15rem;
-  margin: 0;
-  padding: 6px;
-  color: var(--ink);
-  background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-pop);
-}
-
-.menu-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 6px var(--space-2) 0;
-  font: var(--type-label);
-  font-weight: 600;
-}
-
-.menu .caption {
-  margin: 2px var(--space-2) var(--space-2);
-}
-
-.menu-item {
-  display: block;
-  width: 100%;
-  padding: var(--space-2);
-  font: var(--type-label);
-  text-align: start;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.menu-item:hover {
-  background: var(--wash);
-}
-
 .app-side {
   grid-column: 1;
   grid-row: 2;
@@ -230,7 +223,7 @@
   padding: var(--space-3) var(--space-2) 10px;
   color: var(--ink);
   text-decoration: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   transition: background-color 0.15s ease;
 }
 
@@ -268,7 +261,7 @@
   font: var(--type-label);
   color: var(--ink-muted);
   text-decoration: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-box);
 }
 
 .chat-row .caption {
@@ -323,7 +316,7 @@
   overflow-y: auto;
   background: var(--surface-100);
   border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
 }
 
 .app[data-side="closed"] .app-main {
@@ -361,8 +354,6 @@
 }
 
 .browser-head .icon-button {
-  width: 28px;
-  height: 28px;
   margin-left: auto;
 }
 
@@ -383,7 +374,7 @@
   overflow: hidden;
   min-height: 0;
   background: var(--surface-100);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-card);
   box-shadow: 0 0 0 1px var(--surface-300);
 }
 
@@ -397,7 +388,7 @@
   box-shadow: 0 0 0 2px var(--ink);
 }
 
-.browser-page > :is(.empty, .notice) {
+.browser-page > :is(.empty, .notice-line) {
   max-width: 18rem;
   text-align: center;
 }
@@ -433,7 +424,7 @@
   gap: var(--space-2);
   min-width: 0;
   margin: 0;
-  font: 500 12.5px / 16px var(--font-sans);
+  font: var(--type-label);
   color: var(--ink-muted);
 }
 
@@ -451,23 +442,58 @@
 }
 
 .browser-now:is([data-now="mine"], [data-now="asking"])::before {
-  background: var(--gold);
+  background: var(--ink);
 }
 
 .banner {
-  display: flex;
   flex-shrink: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-2) var(--space-2) 0;
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 /* Agents */
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.fields label {
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.fields label:where(:not(:first-child)) {
+  margin-top: var(--space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chip {
+  padding: 2px var(--space-2);
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+textarea.field {
+  height: auto;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  resize: vertical;
+}
+
 .agent-list {
   display: grid;
   gap: var(--space-3);
@@ -484,7 +510,7 @@
   padding: var(--space-4);
   background: var(--surface-200);
   border: 1px solid var(--surface-300);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   transition: background-color 0.15s ease;
 }
 
@@ -585,8 +611,7 @@
 }
 
 .mac-app .app-header :is(a, button),
-.mac-app :is(dialog, .settings, .settings-backdrop),
-.mac-app [popover] {
+.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim) {
   -webkit-app-region: no-drag;
 }
 
@@ -637,7 +662,6 @@
     width: min(var(--side-width), 85vw);
     background: var(--surface-200);
     border-right: 1px solid var(--surface-300);
-    box-shadow: var(--shadow-pop);
   }
 
   .account-label,
@@ -647,6 +671,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .agent-state[data-state="working"]::before,
   .browser-now[data-now="using"]::before {
     animation: pulse 1.6s ease-in-out infinite;
   }
@@ -662,7 +687,9 @@
     rotate: -5deg;
   }
 
-  .menu:popover-open {
-    animation: rise 0.22s var(--ease-out) both;
+  @keyframes pulse {
+    50% {
+      opacity: 0.35;
+    }
   }
 }

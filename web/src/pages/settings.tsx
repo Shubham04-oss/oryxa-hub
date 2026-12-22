@@ -16,7 +16,17 @@ import {
   saveProfile,
   saveQuietHours,
 } from "../data/settings.ts";
-import { ConfirmDialog, Icon, type Load, Loaded, SaveStatus, useLoad, useSave } from "../ui.tsx";
+import { Question } from "../question.tsx";
+import {
+  Button,
+  Icon,
+  IconButton,
+  type Load,
+  Loaded,
+  SaveStatus,
+  useLoad,
+  useSave,
+} from "../ui.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
@@ -61,10 +71,9 @@ function SettingsDialog({ onClose, children }: { onClose: () => void; children: 
         <Dialog.Backdrop className="settings-backdrop" />
         <Dialog.Popup className="settings" aria-labelledby="settings-heading">
           {children}
-          <Dialog.Close className="icon-button settings-close">
-            <Icon name="close" />
-            <span className="sr-only">Close settings</span>
-          </Dialog.Close>
+          <Dialog.Close
+            render={<IconButton label="Close settings" icon="close" className="settings-close" />}
+          />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -73,8 +82,8 @@ function SettingsDialog({ onClose, children }: { onClose: () => void; children: 
 
 const tabs = [
   { id: "you", label: "You", icon: "person" },
-  { id: "account", label: "Account", icon: "account" },
-  { id: "mac", label: "This Mac", icon: "laptop" },
+  { id: "account", label: "Account", icon: "card" },
+  { id: "mac", label: "This Mac", icon: "mac" },
 ] as const;
 
 export function SettingsView(props: {
@@ -152,9 +161,9 @@ function Account(props: Parameters<typeof SettingsView>[0] & { savedName?: strin
           {name && <strong>{name}</strong>}
           <span className={name ? "settings-line trunc" : "trunc"}>{email}</span>
         </span>
-        <button type="button" className="button pill" onClick={props.onSignOut}>
+        <Button small onClick={props.onSignOut}>
           Sign out
-        </button>
+        </Button>
       </div>
       <dl className="settings-box">
         <div className="settings-row">
@@ -177,23 +186,23 @@ function Account(props: Parameters<typeof SettingsView>[0] & { savedName?: strin
                   {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
                   <span className="caption">Your settings, in one file.</span>
                 </span>
-                <button type="button" className="button pill" onClick={props.onExport}>
+                <Button small onClick={props.onExport}>
                   Export
-                </button>
+                </Button>
               </div>
               <div className="settings-row">
                 <span className="settings-what">
                   <strong>Delete</strong>
                   <span className="caption">Removes your data for good, then signs you out.</span>
                 </span>
-                <button
-                  type="button"
-                  className="button pill danger"
-                  disabled={props.deleting === "deleting"}
+                <Button
+                  small
+                  kind="danger-quiet"
+                  waiting={props.deleting === "deleting"}
                   onClick={() => setConfirming(true)}
                 >
                   Delete
-                </button>
+                </Button>
               </div>
             </div>
             {props.deleting === "deleting" && <p className="caption">Deleting your data</p>}
@@ -203,23 +212,23 @@ function Account(props: Parameters<typeof SettingsView>[0] & { savedName?: strin
               </p>
             )}
             {confirming && (
-              <ConfirmDialog
+              <Question
                 title="Delete your data?"
-                confirmLabel="Delete my data"
+                // ponytail: this wording is the shell's best guess; the hub owns the real list.
+                facts={[
+                  ["Goes", "Your profile, your chats and what your agent remembers."],
+                  ["Stays", "Your team’s records that name you, such as approvals."],
+                ]}
                 word="delete"
-                onCancel={() => setConfirming(false)}
-                onConfirm={() => {
+                no="Keep it"
+                yes="Delete my data"
+                danger
+                onNo={() => setConfirming(false)}
+                onYes={() => {
                   setConfirming(false);
                   props.onDelete();
                 }}
-              >
-                {/* ponytail: this wording is the shell's best guess; the hub owns the real list. */}
-                <p>Removed: your profile, your conversations and your agents' memory of you.</p>
-                <p>
-                  Kept: your organization's records that name you, such as decisions you approved.
-                  You are signed out afterwards.
-                </p>
-              </ConfirmDialog>
+              />
             )}
           </>
         )}
@@ -260,9 +269,9 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: (name: s
         {field("workEnd", "Working hours end", "time")}
       </div>
       <div className="actions">
-        <button type="submit" className="button pill solid" disabled={state === "saving"}>
+        <Button type="submit" kind="do" waiting={state === "saving"}>
           Save profile
-        </button>
+        </Button>
         <SaveStatus state={state} />
       </div>
     </form>
@@ -307,9 +316,9 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
         </div>
       </div>
       <div className="actions">
-        <button type="submit" className="button pill" disabled={state === "saving"}>
+        <Button type="submit" waiting={state === "saving"}>
           Set quiet hours
-        </button>
+        </Button>
         <SaveStatus state={state} />
       </div>
     </form>
