@@ -1246,6 +1246,7 @@ describe("tool row", () => {
     const no = toolRow([profile("rejected", "Changing your profile", "declined")], false);
     expect(no?.parts.map((p) => p.text)).toEqual(["Changing your profile", "you said no"]);
     expect(no?.glyph).toBe("refused");
+    expect(no?.calls[0]?.meta).toBe("you said no");
   });
 
   it("names other tools by their label, once each", () => {
@@ -1361,6 +1362,7 @@ describe("tool row", () => {
       error: { name: "PageHeld", message: "The person has the page now." },
     });
     expect(texts([opened, held])).toEqual(["Opened hetzner.com", "waited for you"]);
+    expect(texts([held])).toEqual(["Waited for you"]);
     expect(toolRow([held], false)?.calls[0]).toMatchObject({
       text: "Clicking “Order”",
       meta: "waited for you",

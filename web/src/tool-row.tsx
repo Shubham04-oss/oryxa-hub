@@ -42,11 +42,14 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const PAGES = new Set(["read_page", "browser_open"]);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
+const refusal = (call: EveToolPart) =>
+  call.interaction?.outcome === "declined" ? "you said no" : "refused";
 const times = (n: number) => (n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`);
 
 function line(call: EveToolPart): CallLine {
   const id = call.callId;
   if (held(call)) return { id, text: call.label, meta: "waited for you" };
+  if (call.state === "rejected") return { id, text: call.label, meta: refusal(call) };
   if (call.state === "failed" && PAGES.has(call.name))
     return {
       id,
@@ -99,13 +102,13 @@ export function toolRow(parts: readonly Part[], live: boolean): Row | undefined 
         ? `${failed.length} didn't load`
         : `${failed.length} failed`,
     );
-  if (calls.some(held)) say("waited for you");
+  if (calls.some(held)) say(out.length ? "waited for you" : "Waited for you");
 
   let glyph: Row["glyph"] = "done";
   const refused = calls.find((c) => c.state === "rejected");
   if (refused) {
     say(refused.label);
-    say(refused.interaction?.outcome === "declined" ? "you said no" : "refused");
+    say(refusal(refused));
     glyph = "refused";
   }
   const waiting = calls.find((c) => c.state === "approval");
