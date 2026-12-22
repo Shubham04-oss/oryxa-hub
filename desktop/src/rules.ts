@@ -59,8 +59,6 @@ export function userAgent(base: string, version: string): string {
 export const pages = {
   newChat: "/",
   settings: "/settings",
-  today: "/today",
-  inbox: "/inbox",
   agents: "/agents",
 } as const;
 

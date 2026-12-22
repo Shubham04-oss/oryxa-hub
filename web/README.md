@@ -117,7 +117,7 @@ checks it), and opens or closes the sidebar on the app's View → Toggle Sidebar
 ```
 src/auth.tsx      who is signed in, as the hub's `me` answers
 src/router.tsx    the routes; "/" opens a new conversation
-src/frame.tsx     header and sidebar: navigation, the main agent, its chats, inbox count, account
+src/frame.tsx     header and sidebar: navigation, the main agent, its chats, account
 src/pages/        one file per page; each exports a page and a view that takes its state
 src/data/         one module per page (stand-ins until the hub serves them), and auth.ts
 public/           the design's pictures (see "Where to restyle")
@@ -133,7 +133,8 @@ public/           the design's pictures (see "Where to restyle")
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | List of older conversations | Stand-in: kept in this browser, per person, cleared on sign-out |
 | Your chosen name, inbox count, agent state | Stand-in |
-| Today, Inbox, Agents, Agent | Stand-in |
+| Agents, Agent | Stand-in |
+| Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
 | Settings: account and Sign out | Real |
 | Settings: profile, quiet hours, export, delete | Stand-in |
 

@@ -209,11 +209,7 @@ function menu() {
     },
     {
       label: "Agents",
-      submenu: [
-        { label: "Today", accelerator: "CmdOrCtrl+1", click: () => go(pages.today) },
-        { label: "Inbox", accelerator: "CmdOrCtrl+2", click: () => go(pages.inbox) },
-        { label: "Agents", accelerator: "CmdOrCtrl+3", click: () => go(pages.agents) },
-      ],
+      submenu: [{ label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) }],
     },
     { role: "windowMenu" },
     // Help keeps only the search field macOS adds to it.

@@ -11,10 +11,8 @@ import { AppFrame } from "./frame.tsx";
 import { AgentPage } from "./pages/agent.tsx";
 import { AgentsPage } from "./pages/agents.tsx";
 import { ChatPage } from "./pages/chat.tsx";
-import { InboxPage } from "./pages/inbox.tsx";
 import { SettingsPage } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
-import { TodayPage } from "./pages/today.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -44,15 +42,14 @@ const signUp = createRoute({
 
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
+const NewChat = () => <Navigate to="/chat/$id" params={{ id: newChatId() }} replace />;
+
 const routes = [
-  createRoute({
-    getParentRoute: () => app,
-    path: "/",
-    component: () => <Navigate to="/chat/$id" params={{ id: newChatId() }} replace />,
-  }),
+  createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/chat/$id", component: ChatPage }),
-  createRoute({ getParentRoute: () => app, path: "/today", component: TodayPage }),
-  createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
+  // Hidden, their pages kept in pages/ (ORY-387). The Mac app's 0.1.0 menu still opens these two.
+  createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),
+  createRoute({ getParentRoute: () => app, path: "/inbox", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/agents", component: AgentsPage }),
   createRoute({ getParentRoute: () => app, path: "/agents/$id", component: AgentPage }),
   createRoute({ getParentRoute: () => app, path: "/settings", component: SettingsPage }),

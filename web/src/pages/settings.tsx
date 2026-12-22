@@ -32,7 +32,7 @@ export function SettingsPage() {
   const [load, retry] = useLoad(loadSettings);
   const [deleting, setDeleting] = useState<"idle" | "deleting" | "failed">("idle");
   const close = () =>
-    router.history.canGoBack() ? router.history.back() : void navigate({ to: "/today" });
+    router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
   return (
     <SettingsDialog onClose={close}>
       <SettingsView
@@ -157,10 +157,7 @@ export function SettingsView(props: {
                   }}
                 >
                   {/* ponytail: this wording is the shell's best guess; the hub owns the real list. */}
-                  <p>
-                    Removed: your profile, your conversations, your agents' memory of you, and your
-                    inbox.
-                  </p>
+                  <p>Removed: your profile, your conversations and your agents' memory of you.</p>
                   <p>
                     Kept: your organization's records that name you, such as decisions you approved.
                     You are signed out afterwards.

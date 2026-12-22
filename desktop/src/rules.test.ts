@@ -135,8 +135,6 @@ describe("the menu's pages", () => {
     assert.deepEqual(pages, {
       newChat: "/",
       settings: "/settings",
-      today: "/today",
-      inbox: "/inbox",
       agents: "/agents",
     });
   });
