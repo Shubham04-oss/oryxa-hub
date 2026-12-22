@@ -61,8 +61,8 @@ export default defineTool({
     request: askOncePerSite,
     response: onlyTheRequester,
     prompt: ({ input }) =>
-      `Use ${site(input.site)} for you?\nFirst: ${inFull(input)}. A yes lets it click and type on ` +
-      "this site until this conversation ends.",
+      `Use ${site(input.site)} for you?\nFirst: ${inFull(input)}. It can click and type there until ` +
+      "this chat ends.",
   },
   execute: (input, ctx) =>
     counted(

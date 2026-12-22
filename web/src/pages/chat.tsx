@@ -1,6 +1,6 @@
 // Chat with the main agent: a new one starts with the box in the middle, an open one is its messages
 // with the box under them. What waits for the person is a card in the conversation.
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
@@ -26,7 +26,7 @@ import { hub } from "../data/hub.ts";
 import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
-import { usePanel } from "../panel.tsx";
+import { useAgentDoing, usePanel } from "../panel.tsx";
 import { ChangeWords, profileChanges, type Row, ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
@@ -95,9 +95,20 @@ export async function retryOnExpired<T>(
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 
+/**
+ * The open conversation, and what opens over it: Settings, which has no conversation in its own
+ * address, so the last one stays, with what was typed and what is running.
+ */
 export function ChatPage() {
-  const { id } = useParams({ from: "/app/chat/$id" });
-  return <OpenChat key={id} id={id} />;
+  const { id: open } = useParams({ strict: false });
+  const [last, setLast] = useState(() => open ?? newChatId());
+  if (open && open !== last) setLast(open);
+  return (
+    <>
+      <OpenChat key={open ?? last} id={open ?? last} />
+      <Outlet />
+    </>
+  );
 }
 
 /** Asks the hub which eve session the conversation is, if any, before opening it. */
@@ -255,6 +266,7 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
   });
 
   const working = agent.status === "busy";
+  useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
   const running = activeTurn(agent.view);
   const browser = lastBrowser(agent.messages);
   const asking = prompts.some((p) => p.call?.name === "browser_act");

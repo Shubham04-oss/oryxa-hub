@@ -19,7 +19,7 @@ import {
   type IconName,
   Mascot,
   Notice,
-  SaveStatus,
+  NotSaved,
   Switch,
 } from "./ui.tsx";
 
@@ -143,7 +143,7 @@ function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name
             }}
             {...name.field}
           />
-          {name.failed && <SaveStatus state="failed" />}
+          {name.failed && <NotSaved />}
         </form>
       ) : (
         <h2 className="face-name trunc" title={agent.name}>
@@ -338,7 +338,7 @@ function Permissions({ agent }: { agent: MainAgent }) {
       )}
       {failed && (
         <p className="panel-line">
-          <SaveStatus state="failed" />
+          <NotSaved />
         </p>
       )}
       {asking && (

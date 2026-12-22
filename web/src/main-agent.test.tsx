@@ -74,7 +74,7 @@ describe("the main agent", () => {
     expect(agent().state).toBe("paused");
   });
 
-  it("saves a change with the hub before it shows, and says so", async () => {
+  it("saves a change with the hub before it shows", async () => {
     let stored: object = row;
     let finish = () => {};
     const agent = await show(async (method, body) => {
@@ -90,12 +90,12 @@ describe("the main agent", () => {
     await act(async () => {
       saved = agent().change({ state: "paused" });
     });
-    expect(agent()).toMatchObject({ state: "idle", saveState: "saving" });
+    expect(agent().state).toBe("idle");
     await act(async () => {
       finish();
       await saved;
     });
-    expect(agent()).toMatchObject({ state: "paused", saveState: "saved" });
+    expect(agent().state).toBe("paused");
   });
 
   it("can be changed before it was ever loaded, once the hub answers", async () => {
@@ -110,14 +110,14 @@ describe("the main agent", () => {
     expect(agent()).toMatchObject({ state: "paused", ready: true });
   });
 
-  it("a change that did not save rejects, says so, and leaves the agent as it was", async () => {
+  it("a change that did not save rejects, and leaves the agent as it was", async () => {
     const agent = await show((method) =>
       method === "PATCH" ? refused(503, "auth_unavailable") : hub(row),
     );
     await act(async () => {
       await expect(agent().change({ state: "paused" })).rejects.toThrow();
     });
-    expect(agent()).toMatchObject({ state: "idle", saveState: "failed" });
+    expect(agent().state).toBe("idle");
   });
 
   it("two changes made at once are saved in turn, so neither undoes the other", async () => {
@@ -137,7 +137,7 @@ describe("the main agent", () => {
     await act(async () => {
       await Promise.all([agent().change({ job: "Planning" }), agent().change({ name: "Pluto" })]);
     });
-    expect(agent()).toMatchObject({ job: "Planning", name: "Pluto", saveState: "saved" });
+    expect(agent()).toMatchObject({ job: "Planning", name: "Pluto" });
   });
 
   it("a read a save overtook never puts the old agent back", async () => {

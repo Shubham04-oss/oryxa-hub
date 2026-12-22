@@ -74,33 +74,22 @@ export function Loaded<T>(props: {
   return props.children(load.data);
 }
 
-export type SaveState = "idle" | "saving" | "saved" | "failed";
-
-/** Save, saving, saved, did not save. The form keeps what was typed whatever happens. */
-export function useSave(): [SaveState, (write: () => Promise<unknown>) => Promise<void>] {
-  const [state, setState] = useState<SaveState>("idle");
+/** Runs a save, and says whether the last one failed. What the person set stays whatever happens. */
+export function useSave(): [boolean, (write: () => Promise<unknown>) => Promise<void>] {
+  const [failed, setFailed] = useState(false);
   const run = useCallback(async (write: () => Promise<unknown>) => {
-    setState("saving");
-    try {
-      await write();
-      setState("saved");
-    } catch {
-      setState("failed");
-    }
+    setFailed(false);
+    await write().catch(() => setFailed(true));
   }, []);
-  return [state, run];
+  return [failed, run];
 }
 
-export function SaveStatus({ state }: { state: SaveState }) {
-  if (state === "saving") return <span className="caption">Saving</span>;
-  if (state === "saved") return <span className="caption">Saved</span>;
-  if (state === "failed")
-    return (
-      <span className="error" role="alert">
-        Did not save. Try again.
-      </span>
-    );
-  return null;
+export function NotSaved() {
+  return (
+    <span className="error" role="alert">
+      Did not save. Try again.
+    </span>
+  );
 }
 
 /** An on/off setting. It shows `on` as given: the owner of the setting says whether it changed. */

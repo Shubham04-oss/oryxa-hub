@@ -78,7 +78,7 @@ export function Sessions(props: {
           open={!props.folded.has(day)}
           onOpenChange={(open) => props.onFold(day, !open)}
         >
-          <Collapsible.Trigger className="day">
+          <Collapsible.Trigger className="session-day">
             {day}
             <Icon name="chevron" />
           </Collapsible.Trigger>

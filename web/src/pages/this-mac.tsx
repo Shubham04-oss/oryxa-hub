@@ -9,7 +9,7 @@ import {
   signInUnderWay,
   type ThisMac,
 } from "../data/this-mac.ts";
-import { Button, Icon, SaveStatus, Switch, useSave } from "../ui.tsx";
+import { Button, Icon, NotSaved, Switch, useSave } from "../ui.tsx";
 
 // Where the Mac app keeps what the agent makes: desktop/src/this-mac.ts.
 const workspace = "~/Oryxa/Workspace";
@@ -24,7 +24,7 @@ const shortcuts = [
 export function ThisMacTab({ mac }: { mac: ThisMac }) {
   const [version, setVersion] = useState("");
   const [atLogin, setAtLogin] = useState<boolean>();
-  const [saving, save] = useSave();
+  const [failed, save] = useSave();
   const readLogin = useCallback(() => mac.opensAtLogin().then(setAtLogin, () => {}), [mac]);
   useEffect(() => {
     mac.version().then(setVersion, () => {});
@@ -54,7 +54,7 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
           </div>
           <div className="settings-row">
             <strong className="settings-what">Open at login</strong>
-            {saving === "failed" && <SaveStatus state={saving} />}
+            {failed && <NotSaved />}
             {atLogin !== undefined && (
               <Switch
                 label="Open at login"

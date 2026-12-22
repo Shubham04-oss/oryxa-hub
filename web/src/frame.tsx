@@ -172,11 +172,12 @@ export function FrameView(props: {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  const chatId = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
+  const openChat = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
+  // Settings opens over a conversation, which goes on behind it and stays the one that is open.
+  const [chatId, setChatId] = useState(openChat);
+  if (openChat && openChat !== chatId) setChatId(openChat);
   // Blank until the hub answers: a conversation of last week must not say "New chat" first.
-  const title = pathname.startsWith("/settings")
-    ? "Settings"
-    : props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
+  const title = props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
 
@@ -188,10 +189,8 @@ export function FrameView(props: {
   useEffect(() => {
     if (narrow() && now.current.open) now.current.toggle();
   }, [pathname]);
-  // Settings opens over a conversation and closes back to it, so only another one counts.
   const lastChat = useRef(chatId);
   useEffect(() => {
-    if (!chatId) return;
     if (lastChat.current && lastChat.current !== chatId) leave();
     lastChat.current = chatId;
   }, [chatId, leave]);

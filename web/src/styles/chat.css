@@ -667,11 +667,6 @@ a.tool-call {
   background: var(--wash);
 }
 
-/* Digits keep one width, so a count that grows moves nothing: `font` alone turns that off. */
-:is(.chat, .chat-foot) :is(h2, *) {
-  font-variant-numeric: tabular-nums;
-}
-
 /* What happens now, its words lit from left to right. */
 .shimmer {
   color: transparent;
@@ -721,16 +716,5 @@ a.tool-call {
 
   .shimmer {
     animation: shimmer 2s linear infinite;
-  }
-
-  .nod {
-    animation: nod 1.8s ease-in-out infinite;
-  }
-
-  @keyframes nod {
-    50% {
-      translate: 0 -4px;
-      rotate: -6deg;
-    }
   }
 }

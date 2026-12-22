@@ -88,7 +88,7 @@ export function zones(picked: string) {
 
 /** Saves what was set, one save at a time and the newest last, so a slow one never undoes a later. */
 function useKeep(profile: Profile, onSaved: (saved: Profile) => void) {
-  const [state, save] = useSave();
+  const [failed, save] = useSave();
   const wanted = useRef(profile);
   const saved = useRef(profile);
   const saving = useRef(false);
@@ -112,7 +112,7 @@ function useKeep(profile: Profile, onSaved: (saved: Profile) => void) {
       saving.current = false;
     });
   };
-  return [state === "failed", keep] as const;
+  return [failed, keep] as const;
 }
 
 /** `profile` is where it starts; from then on it shows what the person set, saved or not. */

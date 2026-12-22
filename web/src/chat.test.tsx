@@ -634,6 +634,18 @@ describe("beside the panel", () => {
     ],
   };
 
+  it("the panel says that the agent works, or waits for the person", async () => {
+    const watched = async (now: object) => {
+      await open(now, <PanelProbe />);
+      return panel.doing;
+    };
+    expect(await watched({})).toBeUndefined();
+    expect(await watched({ status: "busy" })).toBe("working");
+    const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
+    // Waiting for the person says more than being at work.
+    expect(await watched({ status: "busy", view: { prompts: [waits] } })).toBe("waiting");
+  });
+
   it("Watch opens the browser there, and goes while it shows or once the turn is over", async () => {
     const now = { messages: [clicking], status: "busy", view: { active: { turnId: "t" } } };
     const { at } = await open(now, <PanelProbe />);

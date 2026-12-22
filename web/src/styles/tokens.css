@@ -98,6 +98,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Digits keep one width, so a count that grows moves nothing. Every `font` sets that back, so this
+   wins over them. Not in the Mac app's sign-in, which keeps the look it has. */
+:not(.auth, .auth *),
+:not(.auth, .auth *)::before,
+:not(.auth, .auth *)::after {
+  /* biome-ignore lint/complexity/noImportantStyles: nothing less wins over a later `font`. */
+  font-variant-numeric: tabular-nums !important;
+}
+
 h1 {
   font: var(--type-h1);
   letter-spacing: var(--track-h1);

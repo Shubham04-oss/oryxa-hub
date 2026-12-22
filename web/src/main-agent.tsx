@@ -17,7 +17,7 @@ import {
   saveAgent,
 } from "./data/agents.ts";
 import { frameChanges } from "./data/frame.ts";
-import { NotAvailable, type SaveState, useSave } from "./ui.tsx";
+import { NotAvailable } from "./ui.tsx";
 
 export type MainAgent = {
   /** "Your agent" while the hub's is still "Main", the one it creates (agent/lib/auth-person.ts). */
@@ -28,7 +28,6 @@ export type MainAgent = {
   state: "working" | "idle" | "paused" | "unreachable";
   /** False until the hub has answered: what is above is then only a place to start from. */
   ready: boolean;
-  saveState: SaveState;
   /** Saves with the hub, one change after another. Rejects when it did not save. */
   change(change: AgentChange): Promise<void>;
 };
@@ -47,7 +46,6 @@ export function useMainAgent(): MainAgent {
 export function MainAgentProvider({ children }: { children: ReactNode }) {
   const [agent, setAgent] = useState<Agent>();
   const [unreachable, setUnreachable] = useState(false);
-  const [saveState, save] = useSave();
   // Counts reads and saves, so a read that a save overtook never puts the old agent back.
   const latest = useRef(0);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
@@ -80,23 +78,19 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
     };
   }, [read]);
 
-  const change = useCallback(
-    (next: AgentChange) => {
-      const saved = saving.current
-        .catch(() => {})
-        .then(async () => {
-          id.current ??= (await loadMain())?.id;
-          if (!id.current) throw new NotAvailable();
-          latest.current += 1;
-          setAgent(await saveAgent(id.current, next));
-          setUnreachable(false);
-        });
-      saving.current = saved;
-      void save(() => saved);
-      return saved;
-    },
-    [save],
-  );
+  const change = useCallback((next: AgentChange) => {
+    const saved = saving.current
+      .catch(() => {})
+      .then(async () => {
+        id.current ??= (await loadMain())?.id;
+        if (!id.current) throw new NotAvailable();
+        latest.current += 1;
+        setAgent(await saveAgent(id.current, next));
+        setUnreachable(false);
+      });
+    saving.current = saved;
+    return saved;
+  }, []);
 
   const value = useMemo<MainAgent>(
     () => ({
@@ -106,10 +100,9 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
       permission: agent?.permission ?? "ask",
       state: unreachable ? "unreachable" : (agent?.state ?? "idle"),
       ready: agent !== undefined,
-      saveState,
       change,
     }),
-    [agent, unreachable, saveState, change],
+    [agent, unreachable, change],
   );
   return <MainAgentContext.Provider value={value}>{children}</MainAgentContext.Provider>;
 }

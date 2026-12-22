@@ -401,7 +401,7 @@
   list-style: none;
 }
 
-.day {
+.session-day {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -415,13 +415,13 @@
   transition: background-color 0.12s ease;
 }
 
-.day .icon {
+.session-day .icon {
   color: var(--ink-muted);
   rotate: -90deg;
   transition: rotate 0.15s ease;
 }
 
-.day[data-panel-open] .icon {
+.session-day[data-panel-open] .icon {
   rotate: 0deg;
 }
 
@@ -435,7 +435,7 @@
   transition: background-color 0.12s ease;
 }
 
-:is(.day, .session):focus-visible {
+:is(.session-day, .session):focus-visible {
   outline-offset: -2px;
 }
 
@@ -462,7 +462,7 @@
 }
 
 @media (hover: hover) {
-  :is(.account-button, .switcher > button, .day, .session):hover {
+  :is(.account-button, .switcher > button, .session-day, .session):hover {
     background: var(--wash);
   }
 }
@@ -748,14 +748,6 @@
 .small-window-bar .icon-button {
   width: 26px;
   height: 26px;
-}
-
-/* A form's own buttons and how its saving went. */
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 /* Inside the Mac app: the window's own translucent material shows through the header and the panel, as

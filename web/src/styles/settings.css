@@ -495,11 +495,6 @@ header > .settings-line {
   color: var(--ink-soft);
 }
 
-/* Again after every `font` above, which sets the digits back to their own widths. */
-.settings * {
-  font-variant-numeric: tabular-nums;
-}
-
 @media (hover: hover) {
   .settings-tab:not([data-active]):hover {
     background: var(--wash);
