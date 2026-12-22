@@ -116,6 +116,18 @@ variable "signup_allow" {
   description = "HUB_SIGNUP_ALLOW: comma-separated addresses and domains that may sign up; empty means nobody"
 }
 
+# Public, not a secret: a project's token can only send, and a web page would carry it openly. The
+# account's own keys (phx_...) can read, so they are refused here.
+variable "posthog_key" {
+  type        = string
+  description = "HUB_POSTHOG_KEY: the PostHog EU project's token (phc_...); empty sends no telemetry"
+  default     = ""
+  validation {
+    condition     = can(regex("^(phc_[0-9A-Za-z]+)?$", var.posthog_key))
+    error_message = "A PostHog project token (phc_...), never a personal key (phx_...)."
+  }
+}
+
 # The first apply has no image yet: the service fails to start until the first deploy.
 variable "image_tag" {
   type    = string

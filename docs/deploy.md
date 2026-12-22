@@ -118,6 +118,8 @@ Fill it in:
 - `signup_allow`: who may create a team (ORY-378). Comma-separated addresses and domains, such as
   `you@oryxa.in, oryxa.in`. Empty means nobody may sign up; put your own address in, or you cannot
   make the first team.
+- `posthog_key`: the PostHog EU project's token (`phc_...`), for traces and errors
+  ([design.md](design.md), section 10). Left out, the hub sends none.
 - `db_engine_version`: check which PostgreSQL 18 version Mumbai offers and use the newest:
 
 ```sh
@@ -206,6 +208,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
 | `HUB_BROWSER_REGION` | `region`, through the task definition. Unset, as under `eve dev`, the browser says it is not set up |
+| `HUB_POSTHOG_KEY` | `posthog_key`, through the task definition. Empty, as under `eve dev`, sends nothing |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
 The `events` task reads only `EVENTS_DATABASE_URL`, from secret `oryxa-hub-dev/events/database-url`.
@@ -358,6 +361,25 @@ aws logs tail /oryxa-hub-dev/events --since 2h --filter-pattern '"event not hand
 - Any other message is an event its subscriber failed five times; the log names why, by field.
   Once the cause is fixed, move them back (a repeat is harmless):
   `aws sqs start-message-move-task --source-arn <dead-letter queue ARN> --destination-arn <its queue's ARN>`.
+
+## Telemetry
+
+To turn it on, set `posthog_key` in `dev.tfvars` to the project's token (PostHog, Settings, Project),
+apply, and deploy: the hub's task takes the setting with its next deploy. It is not a secret. It can
+only send, and tofu refuses a personal key (`phx_...`), which can read the account.
+
+Then send the agent a message and look in PostHog, on the EU cloud:
+
+- **Tracing:** one `invoke_agent oryxa-hub` per turn, with its model and tool calls under it. Open one
+  and check that it shows ids, names and numbers, and none of what you wrote.
+- **Error tracking:** the hub's errors, grouped by where they were logged. To read one in full, search
+  its `eve_error_id` in the hub's log:
+
+```sh
+aws logs tail /oryxa-hub-dev/hub --since 24h --filter-pattern '"<eve_error_id>"'
+```
+
+To turn it off, empty `posthog_key`, apply and deploy.
 
 ## Upgrading eve
 

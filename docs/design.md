@@ -35,6 +35,7 @@ AWS, Mumbai
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
       |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)
+      |-- PostHog EU              traces and errors, as ids and numbers (section 10)
       `-- Secrets Manager         every secret
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.
@@ -83,6 +84,7 @@ Two simple controls per agent:
 | Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
 | Usage and audit | Our database, written only by event consumers |
+| Traces and errors | PostHog EU, as ids and numbers; the whole log line stays in CloudWatch |
 | Secrets | AWS Secrets Manager |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
@@ -195,7 +197,29 @@ can be pasted into the page; what sits in a frame within a page is not read as t
 Before anyone but the owner uses it: the player's licence (Amazon DCV's, `/dcvjs/EULA.txt`, section 10)
 wants each person who uses it to accept its terms.
 
-## 10. Deliberately not here
+## 10. Telemetry
+
+How we see a slow turn or a failure without reading anyone's conversation (ORY-396). It goes from the
+hub straight to PostHog EU, with no collector between them, and only when `HUB_POSTHOG_KEY` is set.
+
+- **Traces.** eve times every turn, and each model and tool call in it
+  (`agent/instrumentation/traces.ts`). It also puts the messages, the tools' inputs and a
+  conversation's title on them, so only the fields listed in `agent/lib/telemetry.ts` leave, and only
+  when the value is a number, an id or a name. Error text and stacks never do.
+- **Errors.** Every `console.error` line also goes as an error (`agent/instrumentation/errors.ts`):
+  where it was logged, the error's name, and the conversation when the line names one. Its
+  `eve_error_id` finds the whole line in CloudWatch. A new error line of the hub's own goes on the list
+  in `agent/lib/telemetry.ts`, or a test fails.
+- **Whose turn it was** is not in it. A trace carries the conversation's id, and only our database says
+  whose that is (`conversation.session_id`).
+
+Known limit: this keeps what people say out of PostHog, not out of our own logs. When a model call
+fails, eve prints the failed request to CloudWatch, the person's words included.
+
+Not covered: the `events` task, whose failures reach a dead-letter queue and its alarm; an error that
+stops the hub before it is sent; and anything in the browser.
+
+## 11. Deliberately not here
 
 A desktop or mobile app, Go or Rust, a policy engine, Redis, a separate vector database,
 Durable Objects, and Vercel Connect. Each can be added the day something needs it.
