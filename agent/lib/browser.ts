@@ -13,6 +13,11 @@ export class BrowserUnavailable extends Error {
   name = "BrowserUnavailable";
 }
 
+/** The person has the page. The web app shows it by this name, as waiting and not as a failure. */
+class PageHeld extends PageRefused {
+  name = "PageHeld";
+}
+
 const BROWSER = "aws.browser.v1";
 /** What the sidebar shows, whole. AWS allows no taller window (web/src/browser-pane.tsx). */
 const VIEW = { width: 800, height: 1080 };
@@ -196,7 +201,7 @@ export async function handOver(
 }
 
 const theirs = () =>
-  new PageRefused(
+  new PageHeld(
     "The person has the page now. Say what you are waiting for and stop: they will give it back.",
   );
 

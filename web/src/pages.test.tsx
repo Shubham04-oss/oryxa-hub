@@ -1351,6 +1351,20 @@ describe("tool row", () => {
       ["Typed in “B”", undefined, undefined],
       ["Clicked “C”", undefined, undefined],
     ]);
+    // The person had the page: nothing broke, the agent waited.
+    const held = call({
+      callId: "h",
+      name: "browser_act",
+      label: "Clicking “Order”",
+      state: "failed",
+      input: {},
+      error: { name: "PageHeld", message: "The person has the page now." },
+    });
+    expect(texts([opened, held])).toEqual(["Opened hetzner.com", "waited for you"]);
+    expect(toolRow([held], false)?.calls[0]).toMatchObject({
+      text: "Clicking “Order”",
+      meta: "waited for you",
+    });
     const lost = call({ ...opened, state: "failed", output: undefined });
     expect(texts([lost])).toEqual(["1 didn't load"]);
     expect(toolRow([lost], false)?.calls[0]).toMatchObject({ text: "Couldn't open hetzner.com" });

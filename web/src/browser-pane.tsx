@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser } from "./data/browser.ts";
 import { field, site } from "./tool-row.tsx";
-import { Empty, Icon, Loading } from "./ui.tsx";
+import { Empty, Icon, Loading, narrow } from "./ui.tsx";
 
 /** The app's frame, once drawn: the pane is its third column and the pane's button its header's last. */
 export const AppElement = createContext<HTMLElement | null>(null);
@@ -58,10 +58,12 @@ export function AgentBrowser(props: {
 }) {
   const app = useContext(AppElement);
   const { id, url } = props.at;
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(() => !narrow());
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>({ state: "loading" });
-  const shown = useRef(false);
+  /** The person has seen it or asked for it, so its end is said. */
+  const known = useRef(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [handing, setHanding] = useState(false);
   const [handFailed, setHandFailed] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: connects anew once per "Try again".
@@ -72,7 +74,7 @@ export function AgentBrowser(props: {
       void loadBrowser(id).then(
         (fresh) => {
           if (!current) return;
-          shown.current = true;
+          known.current = true;
           // The address it is connected with stays: another would start the picture again.
           setView((was) =>
             was.state === "live" ? { ...was, control: fresh.control } : { state: "live", ...fresh },
@@ -84,7 +86,7 @@ export function AgentBrowser(props: {
             return setView((was) => (was.state === "live" ? was : { state: "failed" }));
           clearInterval(timer);
           // An old conversation's browser is long gone: there is nothing to say about it.
-          setView({ state: shown.current ? "closed" : "none" });
+          setView({ state: known.current ? "closed" : "none" });
         },
       );
     check();
@@ -125,9 +127,13 @@ export function AgentBrowser(props: {
         <button
           type="button"
           className="icon-button"
+          ref={toggle}
           aria-expanded={open}
           title={open ? "Hide the browser" : "Show the browser"}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            known.current = true;
+            setOpen(!open);
+          }}
         >
           <Icon name="pane" />
           <span className="sr-only">{open ? "Hide the browser" : "Show the browser"}</span>
@@ -144,7 +150,11 @@ export function AgentBrowser(props: {
             asking={props.asking}
             handing={handing}
             handFailed={handFailed}
-            onHide={() => setOpen(false)}
+            onHide={() => {
+              setOpen(false);
+              // The button pressed goes away, so the keyboard moves to the one that brings it back.
+              toggle.current?.focus();
+            }}
             onHand={hand}
             onRetry={() => {
               setView({ state: "loading" });

@@ -176,7 +176,8 @@ test("while the person has the page, the agent is told to wait", async () => {
   cloud.name = ADA_NAME;
   cloud.stream = "DISABLED";
   state = { id: "01BROWSER", yes: [] };
-  await assert.rejects(look({}, ctx()), /The person has the page/);
+  // The web app knows this refusal by its name (web/src/tool-row.tsx).
+  await assert.rejects(look({}, ctx()), { name: "PageHeld", message: /The person has the page/ });
 });
 
 test("a site is its host, from an address or a bare host, port included", () => {

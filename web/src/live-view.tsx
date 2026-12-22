@@ -53,8 +53,14 @@ export default function LiveView({ url, onLost }: { url: string; onLost: () => v
             observers: { httpExtraSearchParams, disconnect: lost },
           })
           .then((made) => {
-            if (shown) connection = made;
-            else made.disconnect();
+            if (!shown) return made.disconnect();
+            connection = made;
+            // The remote screen at the page's own size, as AWS's component asks for it: a larger one
+            // would show only its corner here.
+            const rect = { x: 0, y: 0, width: WIDTH, height: HEIGHT };
+            made
+              .requestDisplayLayout([{ name: "Main Display", rect, primary: true }])
+              ?.catch(() => {});
           }, lost);
       },
     });

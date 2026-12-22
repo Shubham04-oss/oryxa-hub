@@ -26,6 +26,7 @@ import {
   type Load,
   Loading,
   Mascot,
+  narrow,
   StandIn,
   Unreachable,
   useLoad,
@@ -151,10 +152,6 @@ const titles = [
   ["/agents", "Agents"],
   ["/settings", "Settings"],
 ] as const;
-
-// The sidebar sits over the page on a narrow screen, so it starts closed there.
-const narrow = () =>
-  typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
 
 export function FrameView(props: {
   person: Person;

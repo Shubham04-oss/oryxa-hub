@@ -1015,6 +1015,12 @@ dialog.confirm[open] {
   box-shadow: 0 0 0 1px var(--surface-300);
 }
 
+/* Live, it is the picture's shape, so no band is left under the page. */
+.browser-page[data-control] {
+  flex: 0 1 auto;
+  aspect-ratio: 800 / 1080;
+}
+
 .browser-page[data-control="person"] {
   box-shadow: 0 0 0 2px var(--ink);
 }
@@ -1496,6 +1502,18 @@ dialog.settings[open] {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* Short of room, the earlier parts give way: the last says how it stands. */
+.tool-row-text > span:not(.tool-row-dot) {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.tool-row-text > span:last-child {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .tool-row-dot {

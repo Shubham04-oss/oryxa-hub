@@ -2,7 +2,13 @@
 // https://docs.aws.amazon.com/dcv/latest/websdkguide/dcv-module.html
 declare module "dcv" {
   type SearchParams = () => URLSearchParams;
-  export type Connection = { disconnect(): void };
+  type Rect = { x: number; y: number; width: number; height: number };
+  export type Connection = {
+    disconnect(): void;
+    requestDisplayLayout(
+      layout: { name: string; rect: Rect; primary: boolean }[],
+    ): Promise<unknown> | undefined;
+  };
   const dcv: {
     LogLevel: { WARN: number };
     setLogLevel(level: number): void;
