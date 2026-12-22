@@ -1,7 +1,7 @@
 // What the page shows, worked out from the agent's events.
 import type { Row } from "../../../web/src/tool-row.tsx";
 import type { AgentEvent } from "./agent.ts";
-import type { Call, End, Question } from "./driver.ts";
+import type { Call, Choice, End, Question } from "./driver.ts";
 
 type Outcome = "running" | "done" | "failed" | "refused";
 export type Message = {
@@ -9,30 +9,35 @@ export type Message = {
   from: "person" | "agent";
   text: string;
   calls: (Call & { outcome: Outcome })[];
-  asks: { id: string; question: Question }[];
+  asks: ({ id: string; question: Question } | { id: string; choices: Choice[] })[];
+  /** Names of the files that came with it. */
+  files?: string[];
   /** Unset while the agent is still answering. */
   end?: End;
   until?: string;
 };
 
-/** The person's message, and the agent's reply to it, still empty. */
-export function sent(thread: readonly Message[], text: string): Message[] {
+/**
+ * The person's message, and the agent's reply to it, still empty. Written while the agent was
+ * answering, it closes that reply: what comes next answers both.
+ */
+export function sent(thread: readonly Message[], text: string, files: string[] = []): Message[] {
   const id = thread.length;
   return [
-    ...thread,
-    { id, from: "person", text, calls: [], asks: [], end: "done" },
+    ...thread.map((m) => (m.end ? m : { ...m, end: "done" as const })),
+    { id, from: "person", text, files, calls: [], asks: [], end: "done" },
     { id: id + 1, from: "agent", text: "", calls: [], asks: [] },
   ];
 }
 
-const isReply = (event: AgentEvent) =>
-  event.type === "text" || event.type === "call" || event.type === "ask";
-
 /** Folds one event into the open reply. The agent may also speak unasked, which opens a new one. */
 export function shown(thread: readonly Message[], event: AgentEvent): Message[] {
+  // How a call or a question ended belongs where it began, which may be an earlier reply.
+  if (event.type === "called" || event.type === "answered")
+    return thread.map((m) => step(m, event));
   const last = thread.at(-1);
   if (last?.from === "agent" && !last.end) return [...thread.slice(0, -1), step(last, event)];
-  if (!isReply(event)) return [...thread];
+  if (event.type === "end") return [...thread];
   const reply: Message = { id: thread.length, from: "agent", text: "", calls: [], asks: [] };
   return [...thread, step(reply, event)];
 }
@@ -50,6 +55,8 @@ function step(reply: Message, event: AgentEvent): Message {
       };
     case "ask":
       return { ...reply, asks: [...reply.asks, { id: event.id, question: event.question }] };
+    case "choose":
+      return { ...reply, asks: [...reply.asks, { id: event.id, choices: event.choices }] };
     case "answered":
       return { ...reply, asks: reply.asks.filter((a) => a.id !== event.id) };
     case "end":
@@ -63,6 +70,8 @@ const said = {
   write: (n: number) => `Changed ${plural(n, "file")}`,
   read: (n: number) => `Read ${plural(n, "file")}`,
   search: (n: number) => (n === 1 ? "Searched the workspace" : `Searched the workspace ${n} times`),
+  web: (n: number) => (n === 1 ? "Searched the web" : `Searched the web ${n} times`),
+  page: (n: number) => `Read ${plural(n, "page")}`,
 };
 const notes = { failed: "failed", refused: "you said no" } as const;
 
@@ -70,7 +79,7 @@ const notes = { failed: "failed", refused: "you said no" } as const;
 export function rowOf({ calls, asks, end }: Message): Row | undefined {
   if (calls.length === 0) return undefined;
   const parts: Row["parts"] = [];
-  for (const kind of ["command", "write", "read", "search"] as const) {
+  for (const kind of ["web", "page", "command", "write", "read", "search"] as const) {
     const n = calls.filter((c) => c.kind === kind && c.outcome === "done").length;
     if (n) parts.push({ text: said[kind](n), tone: "plain" });
   }
@@ -82,7 +91,8 @@ export function rowOf({ calls, asks, end }: Message): Row | undefined {
   const running = calls.findLast((c) => c.outcome === "running");
   let glyph: Row["glyph"] = refused ? "refused" : "done";
   if (asks.length) {
-    parts.push({ text: "Waiting for your yes", tone: "gold" });
+    const choosing = asks.every((ask) => "choices" in ask);
+    parts.push({ text: `Waiting for your ${choosing ? "answer" : "yes"}`, tone: "gold" });
     glyph = "waiting";
   } else if (running && !end) {
     parts.push({ text: running.text.split("\n")[0] ?? "", tone: "live" });

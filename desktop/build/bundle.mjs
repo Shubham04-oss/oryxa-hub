@@ -29,6 +29,7 @@ const forElectron = (entry, file, format) =>
 await forElectron("src/main.ts", "main.js", "es");
 // A sandboxed preload can only be CommonJS.
 await forElectron("src/local/preload.ts", "preload.cjs", "cjs");
+await forElectron("src/mac-preload.ts", "mac-preload.cjs", "cjs");
 await build({
   configFile: false,
   logLevel: "warn",

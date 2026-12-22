@@ -54,7 +54,7 @@ instructions, tools, skills, connections, memory scope and which sub-agents are 
 agent/
 ├─ agent.ts               picks the model
 ├─ instructions.md        the nature: fixed, the same for everyone
-├─ instructions/          per person: their profile, their roster (from the database)
+├─ instructions/          per person: their main agent's row, their profile, their roster
 ├─ channels/slack.ts      who may talk to it, and who they are
 ├─ hooks/                 publishes each settled turn and each approval as an event
 ├─ memory/                scoped to the person
@@ -87,8 +87,9 @@ Two simple controls per agent:
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
-[desktop/README.md](../desktop/README.md)) is apart from it for now: its conversations and files stay
-on that Mac, and the hub knows nothing of them. The laptop worker, when it exists, receives
+[desktop/README.md](../desktop/README.md)) reads the main agent's name, job, instructions and
+permission, and the person's profile, from it. Its conversations and files stay on that Mac for now, and
+the hub knows nothing of them. The laptop worker, when it exists, receives
 one turn with its context, returns the reply, and keeps nothing.
 
 ## 5. A turn
@@ -168,8 +169,8 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, quiet hours, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
-person's profile and the main agent's permission (ORY-381); its pause, name, job and instructions are
-kept but not acted on yet.
+person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390); its
+pause is kept but not acted on yet.
 
 ## 9. The agent's browser
 

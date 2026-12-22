@@ -1,20 +1,18 @@
 // The local agent's window. Its page is bundled with the app and talks to main through a preload.
 // The web app's window gets neither: a page from the network must never reach a shell on this Mac.
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
 import { minSize, route } from "../rules.ts";
-import { type LocalAgent, localAgent } from "./agent.ts";
-import { claude } from "./claude.ts";
-
-/** Everything the local agent makes. A folder of the person's own, so it outlives the app. */
-export const workspace = join(homedir(), "Oryxa", "Workspace");
+import { claude, openWorkspace, workspace } from "../this-mac.ts";
+import { type Attached, type LocalAgent, localAgent } from "./agent.ts";
+import { agentOnHub, unknown } from "./hub.ts";
 
 let win: BrowserWindow | undefined;
 let agent: LocalAgent | undefined;
+let setUp = unknown;
 
-export function openLocalAgent() {
+/** `fromHub` reads one of the hub's data routes, as the person signed in to the web app. */
+export function openLocalAgent(fromHub: (route: string) => Promise<unknown>) {
   if (win) return win.show();
   const opened = new BrowserWindow({
     width: 820,
@@ -39,10 +37,25 @@ export function openLocalAgent() {
   });
   win = opened;
   const page = opened.webContents;
-  const mine = localAgent(claude(), workspace, (event) => {
-    if (!page.isDestroyed()) page.send("local:event", event);
-  });
+  const mine = localAgent(
+    claude,
+    workspace,
+    () => setUp,
+    (event) => {
+      if (!page.isDestroyed()) page.send("local:event", event);
+    },
+  );
   agent = mine;
+  // On each return to this window, so a change made on the Agent page holds from the next message,
+  // which then waits for nothing. A hub that can't be reached leaves what it last said.
+  opened.on("focus", () => {
+    agentOnHub(fromHub).then(
+      (now) => {
+        setUp = now;
+      },
+      () => undefined,
+    );
+  });
 
   // Links in a reply open in the browser; the window itself never leaves its page.
   page.setWindowOpenHandler(({ url }) => {
@@ -72,18 +85,11 @@ export function serveLocalAgent() {
         throw new Error("not the local agent's page");
       return act(agent, ...args);
     });
-  handle("status", (a) => a.status());
-  handle("sign-in", (a) => a.signIn());
-  handle("send", (a, text) => {
-    if (typeof text === "string" && text.trim()) return a.send(text);
-  });
-  handle("answer", (a, id, yes) => {
-    if (typeof id === "string") a.answer(id, yes === true);
-  });
+  handle("check", () => claude.check());
+  handle("sign-in", () => claude.signIn());
+  handle("send", (a, text, files) => a.send(text as string, files as Attached[]));
+  handle("answer", (a, id, answer) => a.answer(id as string, answer));
   handle("stop", (a) => a.stop());
   handle("reset", (a) => a.reset());
-  handle("open-folder", async () => {
-    await mkdir(workspace, { recursive: true });
-    await shell.openPath(workspace);
-  });
+  handle("open-folder", openWorkspace);
 }

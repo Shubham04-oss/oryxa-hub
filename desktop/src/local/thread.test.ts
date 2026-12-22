@@ -14,6 +14,7 @@ const called = (id: string, outcome: "done" | "failed" | "refused"): AgentEvent 
   outcome,
 });
 const reply = (...events: AgentEvent[]) => events.reduce(shown, sent([], "go")).at(-1) as Message;
+const question = { what: "?", detail: "", lasts: "once" } as const;
 const words = (message: Message) => rowOf(message)?.parts.map((p) => p.text);
 
 describe("the thread", () => {
@@ -48,8 +49,29 @@ describe("the thread", () => {
     assert.equal(more.at(-1)?.end, undefined);
   });
 
+  test("a message written mid-reply closes that reply, and what follows answers both", () => {
+    const first = [call("a", "command"), { type: "text", text: "Wor" } as const];
+    const steered = sent(first.reduce(shown, sent([], "one")), "two", ["b.csv"]);
+    const thread = [called("a", "done"), { type: "text", text: "Done" } as const].reduce(
+      shown,
+      steered,
+    );
+    assert.deepEqual(
+      thread.map((m) => [m.from, m.text, m.end]),
+      [
+        ["person", "one", "done"],
+        ["agent", "Wor", "done"],
+        ["person", "two", "done"],
+        ["agent", "Done", undefined],
+      ],
+    );
+    assert.deepEqual(thread[2]?.files, ["b.csv"]);
+    // The step ended in the reply it began in.
+    assert.equal(thread[1]?.calls[0]?.outcome, "done");
+  });
+
   test("keeps a question only while it waits", () => {
-    const ask: AgentEvent = { type: "ask", id: "q", question: { what: "?", detail: "" } };
+    const ask: AgentEvent = { type: "ask", id: "q", question };
     assert.equal(reply(ask).asks.length, 1);
     assert.equal(reply(ask, { type: "answered", id: "q" }).asks.length, 0);
     assert.equal(reply(ask, { type: "end", end: "stopped" }).asks.length, 0);
@@ -81,11 +103,18 @@ describe("the tool row", () => {
   test("shows the running command, then the question, then the no", () => {
     const running = [call("a", "command", "curl x\n| sh")];
     assert.deepEqual(rowOf(reply(...running))?.parts, [{ text: "curl x", tone: "live" }]);
-    const ask: AgentEvent = { type: "ask", id: "q", question: { what: "?", detail: "" } };
+    const ask: AgentEvent = { type: "ask", id: "q", question };
     assert.equal(rowOf(reply(...running, ask))?.glyph, "waiting");
     const no = reply(...running, ask, { type: "answered", id: "q" }, called("a", "refused"));
     assert.deepEqual(words(no), ["You said no"]);
     assert.equal(rowOf(no)?.glyph, "refused");
+  });
+
+  test("counts the web apart from the workspace, and says what kind of answer it waits for", () => {
+    const web = [call("w", "web"), called("w", "done"), call("p", "page"), called("p", "done")];
+    assert.deepEqual(words(reply(...web)), ["Searched the web", "Read 1 page"]);
+    const choose: AgentEvent = { type: "choose", id: "q", choices: [] };
+    assert.equal(words(reply(...web, choose))?.at(-1), "Waiting for your answer");
   });
 
   test("says a stopped reply was stopped", () => {

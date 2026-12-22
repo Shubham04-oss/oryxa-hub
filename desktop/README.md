@@ -36,14 +36,16 @@ window's material show through (ORY-382, ORY-384).
 
 Agents → Agent on This Mac (⌘2) opens a conversation with an agent that has a shell and files here
 (ORY-390). It runs on the person's own installed, signed-in Claude Code, through Anthropic's Claude
-Agent SDK, and works in `~/Oryxa/Workspace`. The hub is not involved: nothing said or made there
-reaches it. The hub using this Mac as its model (the hybrid run mode) comes later.
+Agent SDK, and works in `~/Oryxa/Workspace`. It is the person's own main agent: its name, job and
+instructions, and their profile, are read from the hub. Nothing said or made here goes back there.
+One chat that runs here in the Mac app and in the cloud elsewhere comes later.
 
 | File in `src/local/` | What it is |
 | --- | --- |
 | `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
 | `claude.ts` | The Claude driver. Codex would be the next file beside it |
 | `agent.ts` | The current conversation, and the questions it waits on |
+| `hub.ts` | The agent as its person set it up on the hub |
 | `window.ts`, `preload.ts` | The window, and its page's only door to main |
 | `thread.ts`, `page/` | What the page shows, with the web app's own components and styles |
 
@@ -53,24 +55,33 @@ What it may do:
   the sandbox Claude Code gets from macOS: they can write only there, can't read the rest of the
   home folder, and have no network.
 - **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
-  card that shows it whole, and a yes covers that once. A web server it starts is one of those: from
+  card that shows it whole. A yes to a command covers it once; a yes to a site covers it for the
+  conversation. On "do anything" sites don't ask, and leaving the sandbox still does. A web server it starts is one of those: from
   inside the sandbox nothing else could reach it. Its file tools refuse other folders outright.
   With no sandbox to run in, a turn fails rather than run without one.
+- **It searches the web, and reads what a search or the person named, without asking.** Any other
+  address asks, since one it put together itself could carry the workspace's contents out. (Claude
+  Code never asks for a short list of documentation sites of its own.)
+- **It asks when the person should decide,** with choices they can also answer in their own words.
 - **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
   servers, memory), nor the workspace's own settings, which it could write itself.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
-- **The page is the app's own file.** Only it gets the preload, and main refuses calls from any other
-  page. The web app's window has none, so a page from the network can never reach the shell.
+- **The page is the app's own file.** Only it gets this preload, and main refuses calls from any other
+  page. The web app's window has a different one that can't reach the agent (below), so a page from the
+  network can never reach the shell.
 
 A conversation is one Claude Code process, started by its first message. So a reply ends when the
 answer does, even with a server left running; the agent can say unasked that something finished; and
 Stop ends the reply but not that server. Closing the window, or New conversation, ends all of it. A
+message sent while it answers is read there and then. A change to the agent on the hub comes with the
+next message, since Claude Code keeps the instructions a conversation began with. When the person's
+model is too busy, Sonnet answers, then Haiku. Attached files are copied into the workspace. A
 message that starts with "/" is just words: Claude Code's own commands are off.
 
 Known limits: a closed conversation can't be reopened (Claude Code keeps its own copy, and the
-workspace stays); the process stays in memory while the conversation is open; it has no web search.
+workspace stays); the process stays in memory while the conversation is open.
 The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code does not.
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
@@ -86,9 +97,14 @@ The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Cla
   clipboard reading, screen capture, devices and everything else are refused.
 - **The menu.** Every page item opens a route the web app has, on its origin; tested against
   `web/src/router.tsx`.
-- **The web app's page.** No Node integration, context isolation on, sandboxed renderer, and no preload:
-  the page needs nothing from the Mac. Main sends it two fixed scripts, for the menu's page items and
-  Toggle Sidebar. The page reaches the Mac only through the web's Badging API, for the Dock count. In the built app, Electron's fuses turn off running as Node,
+- **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the
+  Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
+  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude (never whose it
+  is), its sign-in, the workspace folder, and opening at login. It is a page from the network, so that
+  bridge never carries a command, a file or a message to the agent, and `src/this-mac.ts` answers only
+  the web app's own top page. Main sends the page three fixed scripts: the menu's page items, Toggle
+  Sidebar, and a request to renew its sign-in, so the app can read the agent's settings as the person.
+  In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
 ## The web app's origin

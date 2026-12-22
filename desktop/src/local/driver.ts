@@ -2,16 +2,41 @@
 // and the conversation know only this, so the next app (Codex) is one more file beside claude.ts.
 
 /** Whether the AI app can answer, found out without sending it a prompt. */
-export type Status = "ready" | "not_installed" | "too_old" | "signed_out";
+export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "limit";
+
+/** `plan` is the person's own, such as "Max". `until` is when a used-up one comes back. */
+export type Check = { status: Status; plan?: string; until?: string };
 
 /** Why a turn ended. `limit` is the person's own plan used up. */
 export type End = "done" | "stopped" | "limit" | "signed_out" | "failed";
 
-/** What the agent did, for the row under its reply. */
-export type Call = { id: string; kind: "command" | "read" | "write" | "search"; text: string };
+/** What the agent did, for the row under its reply. `search` and `read` are of the workspace. */
+export type Call = {
+  id: string;
+  kind: "command" | "read" | "write" | "search" | "web" | "page";
+  text: string;
+};
 
-/** Something the agent may do only with the person's yes, shown in full. */
-export type Question = { what: string; detail: string };
+/** Something the agent may do only with the person's yes, shown in full, and how long a yes lasts. */
+export type Question = { what: string; detail: string; lasts: "once" | "conversation" };
+
+/** Something the agent wants the person to decide. They may also answer in their own words. */
+export type Choice = {
+  question: string;
+  options: { label: string; description: string }[];
+  /** More than one may be picked. */
+  many: boolean;
+};
+
+/** The person's answer to each question, by the question's own words. */
+export type Answers = Record<string, string>;
+
+/** The agent as its person set it up on the hub. */
+export type Agent = {
+  /** Its name, job and instructions, and who the person is, in the words its model reads. */
+  about: string;
+  permission: "ask" | "do_anything";
+};
 
 export type TurnEvent =
   | { type: "text"; text: string }
@@ -26,6 +51,8 @@ export type Opening = {
   emit: (event: TurnEvent) => void;
   /** Asks the person. No answer is a no. */
   ask: (question: Question) => Promise<boolean>;
+  /** Lets the person decide. Undefined when they would rather not. */
+  choose: (choices: Choice[]) => Promise<Answers | undefined>;
 };
 
 /**
@@ -33,7 +60,8 @@ export type Opening = {
  * it left running finishes, say.
  */
 export type Session = {
-  send: (text: string) => void;
+  /** May come while a reply is still being written: the agent reads it and carries on from there. */
+  send: (text: string, agent: Agent) => void;
   /** Cuts the reply short. What it left running on purpose, such as a server, goes on. */
   stop: () => void;
   /** Ends the conversation and everything it left running. Nothing is emitted after. */
@@ -41,7 +69,7 @@ export type Session = {
 };
 
 export type Driver = {
-  check: () => Promise<Status>;
+  check: () => Promise<Check>;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
   signIn: () => Promise<void>;
   open: (opening: Opening) => Session;

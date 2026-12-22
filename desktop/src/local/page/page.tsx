@@ -5,36 +5,51 @@ import { AgentText } from "../../../../web/src/markdown.tsx";
 import { ToolRow } from "../../../../web/src/tool-row.tsx";
 import { ApprovalCard, Empty, Icon, Mascot } from "../../../../web/src/ui.tsx";
 import "../../../../web/src/tokens.css";
-import type { Status } from "../driver.ts";
+import type { Attached } from "../agent.ts";
+import type { Check } from "../driver.ts";
 import type { Bridge } from "../preload.ts";
 import { type Message, rowOf, sent, shown } from "../thread.ts";
+import { ChoiceCard } from "./choice-card.tsx";
 import "./page.css";
 
 const { localAgent } = window as unknown as { localAgent: Bridge };
 
 function Local() {
-  const [status, setStatus] = useState<Status>();
+  const [claude, setClaude] = useState<Check>();
   const [thread, setThread] = useState<readonly Message[]>([]);
   const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   // Which reply was told to stop: ending a command can take a moment.
   const [stopping, setStopping] = useState<number>();
   const check = () => {
-    setStatus(undefined);
-    void localAgent.status().then(setStatus);
+    setClaude(undefined);
+    void localAgent.check().then(setClaude);
   };
   useEffect(check, []);
   useEffect(() => localAgent.onEvent((event) => setThread((was) => shown(was, event))), []);
 
   const last = thread.at(-1);
   const working = last !== undefined && last.end === undefined;
-  const ready = status === "ready" && !working;
+  // A used-up plan may be back, or topped up, before it said: only trying tells.
+  const ready = claude?.status === "ready" || claude?.status === "limit";
+  const tooBig = files.reduce((sum, { size }) => sum + size, 0) > 100_000_000;
 
-  function send() {
+  async function send() {
     const text = draft.trim();
-    if (!text || !ready) return;
+    if ((!text && !files.length) || !ready || tooBig) return;
     setDraft("");
-    setThread((was) => sent(was, text));
-    void localAgent.send(text);
+    setFiles([]);
+    const names = files.map(({ name }) => name);
+    const attached = await Promise.all(
+      files.map(
+        async (file): Promise<Attached> => ({
+          name: file.name,
+          data: new Uint8Array(await file.arrayBuffer()),
+        }),
+      ),
+    );
+    setThread((was) => sent(was, text, names));
+    void localAgent.send(text, attached);
   }
 
   return (
@@ -78,14 +93,38 @@ function Local() {
           </div>
         </div>
         <div className="chat-foot">
-          <Trouble status={status} check={check} />
+          <Trouble claude={claude} check={check} />
+          {files.length > 0 && (
+            <p className="caption">
+              {tooBig
+                ? "That is over 100 MB. Put big files in the workspace folder instead. "
+                : `Attached: ${files.map(({ name }) => name).join(", ")} `}
+              <button type="button" className="button small" onClick={() => setFiles([])}>
+                Remove
+              </button>
+            </p>
+          )}
           <form
             className="composer"
             onSubmit={(event) => {
               event.preventDefault();
-              send();
+              void send();
             }}
           >
+            <input
+              id="files"
+              className="sr-only file-input"
+              type="file"
+              multiple
+              onChange={(e) => {
+                setFiles([...files, ...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+            <label htmlFor="files" className="icon-button" title="Attach a file">
+              <Icon name="attach" />
+              <span className="sr-only">Attach a file</span>
+            </label>
             <textarea
               rows={1}
               aria-label="Message"
@@ -95,7 +134,7 @@ function Local() {
               onKeyDown={(e) => {
                 if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
                 e.preventDefault();
-                send();
+                void send();
               }}
             />
             {working && (
@@ -124,10 +163,17 @@ function Local() {
 }
 
 /** Why it can't answer, and the way out. */
-function Trouble({ status, check }: { status: Status | undefined; check: () => void }) {
+function Trouble({ claude, check }: { claude: Check | undefined; check: () => void }) {
   const [signingIn, setSigningIn] = useState(false);
-  if (status === undefined) return <p className="caption">Looking for Claude Code</p>;
+  if (claude === undefined) return <p className="caption">Looking for Claude Code</p>;
+  const { status, until } = claude;
   if (status === "ready") return null;
+  if (status === "limit")
+    return (
+      <p className="notice">
+        {ends.limit} {until && `It comes back ${when(until)}.`}
+      </p>
+    );
   const again = (
     <button type="button" className="button small" onClick={check}>
       Check again
@@ -173,6 +219,9 @@ function Trouble({ status, check }: { status: Status | undefined; check: () => v
   );
 }
 
+const when = (time: string) =>
+  new Date(time).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+
 const ends = {
   done: undefined,
   // The tool row says it, when there is one.
@@ -205,26 +254,43 @@ function Line({ message }: { message: Message }) {
       )}
       {message.asks.length > 0 && (
         <div className="message-cards">
-          {message.asks.map(({ id, question }) => (
-            <ApprovalCard
-              key={id}
-              who="Your agent"
-              what={question.what}
-              detail={<pre className="local-command">{question.detail}</pre>}
-              options={[
-                { id: "yes", label: "Allow once" },
-                { id: "no", label: "Don't allow" },
-              ]}
-              onAnswer={(answer) =>
-                void localAgent.answer(id, "optionId" in answer && answer.optionId === "yes")
-              }
-            />
-          ))}
+          {message.asks.map((ask) =>
+            "choices" in ask ? (
+              <ChoiceCard
+                key={ask.id}
+                id={ask.id}
+                choices={ask.choices}
+                onAnswer={(answer) => void localAgent.answer(ask.id, answer)}
+              />
+            ) : (
+              <ApprovalCard
+                key={ask.id}
+                who="Your agent"
+                what={ask.question.what}
+                detail={<pre className="local-command">{ask.question.detail}</pre>}
+                options={[
+                  {
+                    id: "yes",
+                    label: ask.question.lasts === "once" ? "Allow once" : "Allow in this chat",
+                  },
+                  { id: "no", label: "Don't allow" },
+                ]}
+                onAnswer={(answer) =>
+                  void localAgent.answer(ask.id, "optionId" in answer && answer.optionId === "yes")
+                }
+              />
+            ),
+          )}
         </div>
       )}
       <div className="message-body">
-        {mine ? <p>{message.text}</p> : <AgentText text={message.text} />}
-        {!message.end && !message.text && !row && (
+        {mine ? message.text && <p>{message.text}</p> : <AgentText text={message.text} />}
+        {message.files?.map((name) => (
+          <p key={name} className="file">
+            File: {name}
+          </p>
+        ))}
+        {!message.end && !message.text && !row && !message.asks.length && (
           <p className="loading" data-text="Working">
             Working
           </p>
@@ -232,9 +298,7 @@ function Line({ message }: { message: Message }) {
         {end && (
           <p className="caption" role="status">
             {end}
-            {message.end === "limit" &&
-              message.until &&
-              ` It resets ${new Date(message.until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.`}
+            {message.end === "limit" && message.until && ` It comes back ${when(message.until)}.`}
           </p>
         )}
       </div>

@@ -55,10 +55,7 @@ export type AgentChange = Partial<
   Pick<Agent, "name" | "job" | "instructions" | "permission" | "runMode" | "state">
 >;
 
-/**
- * Saved by the hub. ponytail: the agent's turns do not read its row yet, so a change, a pause
- * included, is kept but not acted on until they do.
- */
+/** Saved by the hub, and read by the main agent's next turn. ponytail: a pause is kept, not acted on. */
 export async function saveAgent(id: string, change: AgentChange): Promise<Agent> {
   const { agent } = await hub<{ agent: Row }>("PATCH", path(id), change);
   frameChanged();

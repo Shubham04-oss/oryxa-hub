@@ -1,9 +1,10 @@
 import { HttpError } from "eve/channels/auth";
 import { defineTool } from "eve/tools";
 import * as z from "zod";
+import type { Profile } from "#lib/about.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { publish } from "#lib/events.ts";
-import { type Profile, profileIn, saveProfile } from "#lib/hub-routes.ts";
+import { profileIn, saveProfile } from "#lib/hub-routes.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
 
 const BLANK: Profile = { name: "", timeZone: "", workStart: "", workEnd: "" };
