@@ -615,6 +615,55 @@ describe("while your agent is off", () => {
   });
 });
 
+describe("beside the panel", () => {
+  const clicking = {
+    id: "m",
+    role: "assistant",
+    metadata: { turnId: "t" },
+    parts: [
+      {
+        type: "tool",
+        callId: "b",
+        stepIndex: 0,
+        kind: "tool",
+        name: "browser_act",
+        label: "Clicking “Compare plans”",
+        state: "running",
+        input: { site: "hetzner.com" },
+      },
+    ],
+  };
+
+  it("Watch opens the browser there, and goes while it shows or once the turn is over", async () => {
+    const now = { messages: [clicking], status: "busy", view: { active: { turnId: "t" } } };
+    const { at } = await open(now, <PanelProbe />);
+    await press("button", "Watch", at);
+    expect(panel).toMatchObject({ open: true, view: "browser" });
+    expect(named("button", "Watch", at)).toBeUndefined();
+    await act(async () => panel.setPip(true));
+    expect(named("button", "Watch", at)).toBeUndefined();
+    await act(async () => panel.setPip(false));
+    await act(async () => panel.toggle());
+    expect(named("button", "Watch", at)).toBeDefined();
+    const over = await open({ messages: [clicking] }, <PanelProbe />);
+    expect(named("button", "Watch", over.at)).toBeUndefined();
+  });
+
+  it("the planet stands by the newest reply while the panel is hidden, and only then", async () => {
+    const said = (id: string, text: string) => ({
+      id,
+      role: "assistant",
+      parts: [{ type: "text", text }],
+    });
+    const messages = [said("1", "One."), said("2", "Two.")];
+    const { at } = await open({ messages }, <PanelProbe />);
+    expect(at.querySelector(".planet")).toBeNull();
+    await act(async () => panel.toggle());
+    expect(at.querySelectorAll(".planet")).toHaveLength(1);
+    expect(at.querySelector(".planet")?.closest("article")?.textContent).toContain("Two.");
+  });
+});
+
 describe("telling the person", () => {
   const prompt = (id: string, kind = "approval") => ({
     interactionId: id,

@@ -135,6 +135,8 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
   const [files, setFiles] = useState<FilePart[]>([]);
   const [sendFailure, setSendFailure] = useState<Failure>();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
+  // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
+  // the hub does not act on a pause yet (data/agents.ts).
   const off = main.state === "paused";
   // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
   const [held, setHeld] = useState(() => heldIn(id));
@@ -607,7 +609,7 @@ export function ChatView(props: {
             ))}
             {isOff && (
               <div className="message" data-role="agent">
-                {planet}
+                {!thinking && planet}
                 <Notice icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
                   Your agent is off.
                 </Notice>
