@@ -374,6 +374,70 @@ run "every_dead_letter_queue_raises_an_alarm" {
   }
 }
 
+run "a_service_with_no_running_task_raises_an_alarm" {
+  assert {
+    condition = { for k, a in aws_cloudwatch_metric_alarm.service_down : k => a.dimensions.ServiceName } == {
+      hub    = aws_ecs_service.hub.name
+      events = aws_ecs_service.events.name
+    }
+    error_message = "The hub and the event subscribers must each have an alarm on their own service."
+  }
+  assert {
+    # A stopped service reports nothing at all, so silence has to count as down.
+    condition = alltrue([
+      for a in aws_cloudwatch_metric_alarm.service_down :
+      a.treat_missing_data == "breaching" && a.statistic == "SampleCount" &&
+      a.comparison_operator == "LessThanThreshold" && a.threshold == 1
+    ])
+    error_message = "A service that reports no running task must alarm."
+  }
+  assert {
+    # A deploy stops the hub's old task before it starts the new one, for about a minute.
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.service_down : a.period * a.evaluation_periods == 300])
+    error_message = "A normal deploy must not raise the alarm: it takes five minutes with no task."
+  }
+}
+
+run "a_queue_nobody_reads_raises_an_alarm" {
+  assert {
+    condition = { for k, a in aws_cloudwatch_metric_alarm.events_waiting : k => a.dimensions.QueueName } == {
+      for k, q in aws_sqs_queue.events : k => q.name
+    }
+    error_message = "Every subscriber's queue must have an alarm on its oldest event."
+  }
+  assert {
+    # Five tries, 30 seconds apart, take a failing event to its dead-letter queue, which has its own alarm.
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.events_waiting : a.threshold > 5 * 30])
+    error_message = "An event that is only being retried must not raise this alarm."
+  }
+}
+
+run "a_database_that_stopped_growing_raises_an_alarm" {
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database_storage.dimensions.DBInstanceIdentifier == aws_db_instance.main.identifier &&
+      aws_cloudwatch_metric_alarm.database_storage.comparison_operator == "LessThanThreshold" &&
+      # 5% of 20 GB, in bytes: below the 10% at which RDS grows the volume by itself.
+      aws_cloudwatch_metric_alarm.database_storage.threshold == 1073741824
+    )
+    error_message = "The database must alarm when its free storage falls under 5%."
+  }
+}
+
+run "every_alarm_reaches_the_alarms_topic" {
+  assert {
+    condition = alltrue([
+      for a in concat(
+        values(aws_cloudwatch_metric_alarm.events_dead),
+        values(aws_cloudwatch_metric_alarm.service_down),
+        values(aws_cloudwatch_metric_alarm.events_waiting),
+        [aws_cloudwatch_metric_alarm.database_storage],
+      ) : a.alarm_actions == toset([aws_sns_topic.alarms.arn])
+    ])
+    error_message = "An alarm that is sent nowhere tells nobody."
+  }
+}
+
 run "sign_in_secrets_reach_only_the_hub" {
   override_resource {
     target = aws_secretsmanager_secret.hub["workos-api-key"]
