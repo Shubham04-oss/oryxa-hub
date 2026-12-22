@@ -150,6 +150,12 @@ const icons = {
       <path d="M9.5 4v16" />
     </>
   ),
+  pane: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="4" />
+      <path d="M14.5 4v16" />
+    </>
+  ),
   today: (
     <>
       <circle cx="12" cy="12" r="4" />

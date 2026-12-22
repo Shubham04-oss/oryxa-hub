@@ -60,8 +60,8 @@ export default defineTool({
     request: askOncePerSite,
     response: onlyTheRequester,
     prompt: ({ input }) =>
-      `Use ${site(input.site)} for you? First: ${inFull(input)}. A yes covers clicking and typing ` +
-      "on this site until this conversation ends.",
+      `Use ${site(input.site)} for you?\nFirst: ${inFull(input)}. A yes lets it click and type on ` +
+      "this site until this conversation ends.",
   },
   execute: (input, ctx) =>
     counted(

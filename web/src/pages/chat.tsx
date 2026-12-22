@@ -5,6 +5,7 @@ import { activeTurn, openInteractions } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
+import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { loadChat, newChatId, type SavedChat, saveChat, touchChat } from "../data/chats.ts";
 import { AgentText } from "../markdown.tsx";
 import { ToolRow, toolRow } from "../tool-row.tsx";
@@ -162,47 +163,65 @@ function Conversation(props: { id: string; saved: SavedChat }) {
     (p) => p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
+  const browser = lastBrowser(agent.messages);
+  const asking = prompts.some((p) => p.call?.name === "browser_act");
+
   return (
-    <ChatView
-      messages={agent.messages}
-      working={agent.status === "busy"}
-      canStop={activeTurn(agent.view) !== undefined}
-      liveTurn={activeTurn(agent.view)?.turnId}
-      resuming={agent.status === "resuming"}
-      prompts={prompts}
-      answers={answers}
-      failure={sendFailure ?? streamFailure}
-      draft={draft}
-      onDraft={setDraft}
-      files={files}
-      onFiles={setFiles}
-      onSend={() => {
-        const text = draft.trim();
-        const attached = files;
-        if (!text && !attached.length) return;
-        setDraft("");
-        setFiles([]);
-        // What you typed is kept when it did not go through.
-        send(text, attached).catch(() => {
-          setDraft(text);
-          setFiles(attached);
-        });
-      }}
-      onRetry={() => {
-        const last = lastUserText(agent.messages);
-        if (last) void send(last, []).catch(() => {});
-      }}
-      onStop={() => void agent.cancel().catch(() => {})}
-      onSignOut={session.signOut}
-      onNew={() => void navigate({ to: "/chat/$id", params: { id: newChatId() } })}
-      onAnswer={(interactionId, answer) => {
-        setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
-        authed(() => agent.respond([{ interactionId, ...answer }])).then(
-          () => setAnswers((a) => ({ ...a, [interactionId]: "idle" })),
-          () => setAnswers((a) => ({ ...a, [interactionId]: "failed" })),
-        );
-      }}
-    />
+    <>
+      <ChatView
+        messages={agent.messages}
+        working={agent.status === "busy"}
+        canStop={activeTurn(agent.view) !== undefined}
+        liveTurn={activeTurn(agent.view)?.turnId}
+        resuming={agent.status === "resuming"}
+        prompts={prompts}
+        answers={answers}
+        failure={sendFailure ?? streamFailure}
+        draft={draft}
+        onDraft={setDraft}
+        files={files}
+        onFiles={setFiles}
+        onSend={() => {
+          const text = draft.trim();
+          const attached = files;
+          if (!text && !attached.length) return;
+          setDraft("");
+          setFiles([]);
+          // What you typed is kept when it did not go through.
+          send(text, attached).catch(() => {
+            setDraft(text);
+            setFiles(attached);
+          });
+        }}
+        onRetry={() => {
+          const last = lastUserText(agent.messages);
+          if (last) void send(last, []).catch(() => {});
+        }}
+        onStop={() => void agent.cancel().catch(() => {})}
+        onSignOut={session.signOut}
+        onNew={() => void navigate({ to: "/chat/$id", params: { id: newChatId() } })}
+        onAnswer={(interactionId, answer) => {
+          setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
+          authed(() => agent.respond([{ interactionId, ...answer }])).then(
+            () => setAnswers((a) => ({ ...a, [interactionId]: "idle" })),
+            () => setAnswers((a) => ({ ...a, [interactionId]: "failed" })),
+          );
+        }}
+      />
+      {browser && (
+        <AgentBrowser
+          key={browser.id}
+          at={browser}
+          using={agent.status === "busy"}
+          asking={asking}
+          // The agent stopped to wait for the page, so it needs a word to carry on. One that is
+          // waiting for a yes carries on with that, and a message would take its question away.
+          onGivenBack={() => {
+            if (!asking) void send("The page is yours again.", []).catch(() => {});
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -218,6 +237,10 @@ export function WaitingLine(props: { what: string; onShow: () => void }) {
     </p>
   );
 }
+
+// An approval's prompt is its question, then on the next lines what a yes means.
+const questionOf = ({ request }: Prompt) => request.title ?? request.prompt.split("\n")[0] ?? "";
+const detailOf = ({ request }: Prompt) => request.prompt.split("\n").slice(1).join(" ");
 
 function lastUserText(messages: readonly EveMessage[]): string | undefined {
   const message = messages.findLast((m) => m.role === "user");
@@ -255,9 +278,16 @@ export function ChatView(props: {
     <ApprovalCard
       key={prompt.interactionId}
       who="Your agent"
-      what={prompt.request.title ?? prompt.request.prompt}
+      what={questionOf(prompt)}
       why={prompt.request.title ? prompt.request.prompt : undefined}
-      detail={prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
+      detail={
+        <>
+          {!prompt.request.title && detailOf(prompt) && (
+            <p className="approval-why">{detailOf(prompt)}</p>
+          )}
+          {prompt.call && <p className="caption">Action: {prompt.call.name}</p>}
+        </>
+      }
       options={prompt.request.options ?? []}
       freeform={prompt.request.allowFreeform ?? !prompt.request.options?.length}
       state={props.answers[prompt.interactionId]}
@@ -393,7 +423,7 @@ export function ChatView(props: {
         )}
         {awayPrompt && (
           <WaitingLine
-            what={awayPrompt.request.title ?? awayPrompt.request.prompt}
+            what={questionOf(awayPrompt)}
             onShow={() =>
               thread.current
                 ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)

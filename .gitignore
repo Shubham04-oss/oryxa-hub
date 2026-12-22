@@ -10,3 +10,4 @@ dist
 .DS_Store
 *.tsbuildinfo
 desktop/release
+web/public/dcvjs

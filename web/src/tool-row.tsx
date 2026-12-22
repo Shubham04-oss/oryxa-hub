@@ -26,11 +26,11 @@ const shown = (part: Part): part is EveToolPart =>
   part.type === "tool" && !part.hidden && part.kind !== "control";
 
 // A tool's output is the web's, so every field is read as maybe missing.
-const field = (value: unknown, key: string): unknown =>
+export const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
 /** An address's site without "www.", or nothing when it isn't an address with a host. */
-function site(url: unknown): string {
+export function site(url: unknown): string {
   try {
     return new URL(String(url)).hostname.replace(/^www\./, "");
   } catch {
@@ -39,14 +39,15 @@ function site(url: unknown): string {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const PAGES = new Set(["read_page", "browser_open"]);
 const times = (n: number) => (n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`);
 
 function line(call: EveToolPart): CallLine {
   const id = call.callId;
-  if (call.state === "failed" && call.name === "read_page")
+  if (call.state === "failed" && PAGES.has(call.name))
     return {
       id,
-      text: `Couldn't read ${site(field(call.input, "url")) || "a page"}`,
+      text: `Couldn't ${call.name === "read_page" ? "read" : "open"} ${site(field(call.input, "url")) || "a page"}`,
       meta: "didn't load",
     };
   if (call.state === "failed") return { id, text: call.label, meta: "failed" };
@@ -59,8 +60,11 @@ function line(call: EveToolPart): CallLine {
     return { id, text: call.label, meta: plural(results.length, "result"), results };
   }
   const url = field(call.output, "url");
-  if (call.name === "read_page" && typeof url === "string")
-    return { id, text: call.label, meta: site(url) || undefined, href: safeUrl(url) };
+  if (PAGES.has(call.name) && typeof url === "string") {
+    const title = call.name === "browser_open" && field(call.output, "title");
+    const text = title ? `Opened ${title}` : call.label;
+    return { id, text, meta: site(url) || undefined, href: safeUrl(url) };
+  }
   return { id, text: call.label };
 }
 
@@ -78,13 +82,17 @@ export function toolRow(parts: readonly Part[], live: boolean): Row | undefined 
   const pages = done.filter((c) => c.name === "read_page").length;
   if (searches) say(`Searched the web${times(searches)}`);
   if (pages) say(`Read ${plural(pages, "page")}`);
-  const others = done.filter((c) => c.name !== "web_search" && c.name !== "read_page");
+  const acts = done.filter((c) => c.name === "browser_act");
+  const others = done.filter(
+    (c) => !["web_search", "read_page"].includes(c.name) && (acts.length < 2 || !acts.includes(c)),
+  );
   for (const label of new Set(others.map((c) => c.label))) say(label);
+  if (acts.length > 1) say(plural(acts.length, "step"));
   if (done.some((c) => c.interaction?.outcome === "accepted")) say("you said yes");
   const failed = calls.filter((c) => c.state === "failed");
   if (failed.length)
     say(
-      failed.every((c) => c.name === "read_page")
+      failed.every((c) => PAGES.has(c.name))
         ? `${failed.length} didn't load`
         : `${failed.length} failed`,
     );

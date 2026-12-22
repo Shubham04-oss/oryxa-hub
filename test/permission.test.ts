@@ -289,7 +289,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     };
     assert.equal(
       prompt?.({ callId: "c", toolName: "browser_act", input }),
-      "Use x.com for you? First: type “a@b.c” in “Email”. A yes covers clicking and typing on this " +
+      "Use x.com for you?\nFirst: type “a@b.c” in “Email”. A yes lets it click and type on this " +
         "site until this conversation ends.",
     );
   });

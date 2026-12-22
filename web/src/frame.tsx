@@ -2,6 +2,7 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { type Person, useSession } from "./auth.tsx";
+import { AppElement } from "./browser-pane.tsx";
 import {
   type ChatSummary,
   chatsAreStandIn,
@@ -167,6 +168,7 @@ export function FrameView(props: {
   children: ReactNode;
 }) {
   const [sideOpen, setSideOpen] = useState(() => !narrow());
+  const [app, setApp] = useState<HTMLElement | null>(null);
   const sideId = useId();
   const menuId = useId();
   const { pathname } = useLocation();
@@ -205,7 +207,7 @@ export function FrameView(props: {
     return () => void navigator.clearAppBadge();
   }, [open]);
   return (
-    <div className="app" data-side={sideOpen ? "open" : "closed"}>
+    <div className="app" data-side={sideOpen ? "open" : "closed"} ref={setApp}>
       <header className="app-header">
         <button
           type="button"
@@ -336,7 +338,7 @@ export function FrameView(props: {
             Sign-out did not reach the hub. Try again.
           </p>
         )}
-        {props.children}
+        <AppElement value={app}>{props.children}</AppElement>
       </main>
     </div>
   );
