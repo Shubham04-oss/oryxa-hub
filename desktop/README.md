@@ -41,9 +41,9 @@ reaches it. The hub using this Mac as its model (the hybrid run mode) comes late
 
 | File in `src/local/` | What it is |
 | --- | --- |
-| `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, runs one turn |
+| `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
 | `claude.ts` | The Claude driver. Codex would be the next file beside it |
-| `agent.ts` | One conversation: one turn at a time, and the questions it waits on |
+| `agent.ts` | The current conversation, and the questions it waits on |
 | `window.ts`, `preload.ts` | The window, and its page's only door to main |
 | `thread.ts`, `page/` | What the page shows, with the web app's own components and styles |
 
@@ -53,7 +53,8 @@ What it may do:
   the sandbox Claude Code gets from macOS: they can write only there, can't read the rest of the
   home folder, and have no network.
 - **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
-  card that shows it whole, and a yes covers that once. Its file tools refuse other folders outright.
+  card that shows it whole, and a yes covers that once. A web server it starts is one of those: from
+  inside the sandbox nothing else could reach it. Its file tools refuse other folders outright.
   With no sandbox to run in, a turn fails rather than run without one.
 - **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
   servers, memory), nor the workspace's own settings, which it could write itself.
@@ -63,10 +64,14 @@ What it may do:
 - **The page is the app's own file.** Only it gets the preload, and main refuses calls from any other
   page. The web app's window has none, so a page from the network can never reach the shell.
 
-Known limits: closing the window or choosing New conversation ends the conversation (Claude Code
-keeps its own copy, and the workspace stays); each message starts a new Claude Code process; it has no
-web search. The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code
-does not.
+A conversation is one Claude Code process, started by its first message. So a reply ends when the
+answer does, even with a server left running; the agent can say unasked that something finished; and
+Stop ends the reply but not that server. Closing the window, or New conversation, ends all of it. A
+message that starts with "/" is just words: Claude Code's own commands are off.
+
+Known limits: a closed conversation can't be reopened (Claude Code keeps its own copy, and the
+workspace stays); the process stays in memory while the conversation is open; it has no web search.
+The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code does not.
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 

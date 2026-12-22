@@ -5,9 +5,10 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, relative } from "node:path";
+import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
-import { type Options, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { Call, Driver, Question, Result, Status, Turn, TurnEvent } from "./driver.ts";
+import { type Options, type Query, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Call, Driver, End, Opening, Question, Status, TurnEvent } from "./driver.ts";
 
 const run = promisify(execFile);
 
@@ -75,8 +76,10 @@ export function options(claude: string, path: string, folder: string): Options {
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      append: `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there. You may do more than write code. Be blunt and brief.`,
+      append: `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there. You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when a command needs more than the sandbox gives.`,
     },
+    // "/compact" or "/clear" in a message is the person's words, not a command to Claude Code.
+    extraArgs: { "disable-slash-commands": null },
     includePartialMessages: true,
   };
 }
@@ -104,6 +107,15 @@ export function callOf(
   return { id, kind: "search", text: `Search for ${field(input, "pattern") || tool}` };
 }
 
+/**
+ * A command that stays in the sandbox. Claude Code still asks about one it can't read ahead, such as
+ * a loop, but the sandbox holds that one too, so the person isn't asked.
+ * ponytail: a company's managed Claude Code can run listed commands without the sandbox, and this
+ * would let those through. Read its `excludedCommands` before shipping to a managed Mac.
+ */
+export const isHeld = (tool: string, input: Record<string, unknown>) =>
+  tool === "Bash" && !input.dangerouslyDisableSandbox;
+
 /** The question for something Claude Code won't do alone, showing exactly what a yes allows. */
 export function questionOf(
   tool: string,
@@ -111,13 +123,7 @@ export function questionOf(
   title: string | undefined,
 ): Question {
   if (tool === "Bash")
-    return {
-      what:
-        input.dangerouslyDisableSandbox === true
-          ? "Run this with access to your whole Mac?"
-          : "Run this command?",
-      detail: field(input, "command"),
-    };
+    return { what: "Run this with access to your whole Mac?", detail: field(input, "command") };
   if (tool === "SandboxNetworkAccess")
     return { what: "Let a command connect to this address?", detail: field(input, "host") };
   if (field(input, "file_path"))
@@ -125,14 +131,28 @@ export function questionOf(
   return { what: title ?? `Use ${tool}?`, detail: JSON.stringify(input, null, 2) };
 }
 
-/** Reads a turn's messages into its events and its result. `refused` holds the calls told no. */
+/** Turns Claude Code's messages into events. `refused` holds the calls the person said no to. */
 export function reader(folder: string, refused: ReadonlySet<string>) {
   let spoke = false;
-  // Until Claude Code says otherwise: it may die without a word.
-  const result: Result = { end: "failed" };
+  let why: End | undefined;
+  let until: string | undefined;
 
-  function read(message: SDKMessage): TurnEvent[] {
-    if ("session_id" in message && message.session_id) result.conversation = message.session_id;
+  function endOf(message: Extract<SDKMessage, { type: "result" }>): TurnEvent[] {
+    const failed = message.subtype !== "success" || message.is_error;
+    const stopped = message.terminal_reason?.startsWith("aborted");
+    const events: TurnEvent[] = [];
+    // Claude Code answers some messages itself, and only here.
+    if (!failed && !spoke && message.result) events.push({ type: "text", text: message.result });
+    const end = stopped ? "stopped" : failed ? (why ?? "failed") : "done";
+    events.push({ type: "end", end, ...(until && { until }) });
+    spoke = false;
+    why = undefined;
+    until = undefined;
+    return events;
+  }
+
+  return (message: SDKMessage): TurnEvent[] => {
+    if (message.type === "result") return endOf(message);
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const { event } = message;
       // Each stretch of text between tool calls is its own paragraph.
@@ -144,13 +164,13 @@ export function reader(folder: string, refused: ReadonlySet<string>) {
     }
     if (message.type === "rate_limit_event") {
       const { status, resetsAt } = message.rate_limit_info;
-      if (status === "rejected" && resetsAt) result.until = new Date(resetsAt * 1000).toISOString();
+      if (status === "rejected" && resetsAt) until = new Date(resetsAt * 1000).toISOString();
       return [];
     }
     if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { error } = message;
-      if (error === "rate_limit" || error === "billing_error") result.end = "limit";
-      if (error === "authentication_failed") result.end = "signed_out";
+      if (error === "rate_limit" || error === "billing_error") why = "limit";
+      if (error === "authentication_failed") why = "signed_out";
       return message.message.content.flatMap((block) =>
         block.type === "tool_use"
           ? {
@@ -167,12 +187,12 @@ export function reader(folder: string, refused: ReadonlySet<string>) {
         const outcome = refused.has(id) ? "refused" : block.is_error ? "failed" : "done";
         return { type: "called" as const, id, outcome };
       });
-    if (message.type === "result" && message.subtype === "success" && !message.is_error)
-      result.end = "done";
     return [];
-  }
-  return { read, result };
+  };
 }
+
+/** How long Claude Code gets to stop by itself before its process is ended. */
+const patience = 5_000;
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
 export function claude(sdk: typeof query = query): Driver {
@@ -210,41 +230,96 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    async run(turn: Turn) {
-      const { signal, folder, conversation } = turn;
-      if (!found) await check();
-      if (!found) return { end: "failed" };
+    open({ folder, emit, ask }: Opening) {
+      // One Claude Code process for the conversation, started by its first message: later ones begin
+      // at once, and what the agent leaves running lives on between them.
+      let live: { query: Query; inbox: PassThrough } | undefined;
       const refused = new Set<string>();
-      const { read, result } = reader(folder, refused);
-      if (conversation) result.conversation = conversation;
-      const abortController = new AbortController();
-      const stop = () => abortController.abort();
-      signal.addEventListener("abort", stop, { once: true });
-      if (signal.aborted) stop();
-      try {
-        // ponytail: a new Claude Code process for each message, which delays its first word. Keep one
-        // warm for each conversation (the SDK's streaming input) if that wait is felt.
-        for await (const message of sdk({
-          prompt: turn.text,
-          options: {
-            ...options(found.claude, found.path, folder),
-            ...(conversation && { resume: conversation }),
-            abortController,
-            canUseTool: async (tool, input, { title, toolUseID }) => {
-              if (await turn.ask(questionOf(tool, input, title)))
-                return { behavior: "allow", updatedInput: input };
-              refused.add(toolUseID);
-              return { behavior: "deny", message: "The person said no." };
-            },
-          },
-        }))
-          for (const event of read(message)) turn.emit(event);
-      } catch {
-        // Stopped, or Claude Code died: the result says which.
-      } finally {
-        signal.removeEventListener("abort", stop);
+      let conversation: string | undefined;
+      let busy = false;
+      let stopping: NodeJS.Timeout | undefined;
+      let closed = false;
+
+      function tell(event: TurnEvent) {
+        if (closed) return;
+        busy = event.type !== "end";
+        if (!busy) {
+          clearTimeout(stopping);
+          stopping = undefined;
+        }
+        emit(event);
       }
-      return signal.aborted ? { ...result, end: "stopped" } : result;
+
+      async function listen(session: { query: Query }) {
+        const read = reader(folder, refused);
+        try {
+          for await (const message of session.query) {
+            if ("session_id" in message && message.session_id) conversation = message.session_id;
+            for (const event of read(message)) {
+              // The next message starts Claude Code again, with whatever login it has by then.
+              if (event.type === "end" && event.end === "signed_out") end();
+              tell(event);
+            }
+          }
+        } catch {
+          // Claude Code died, or was ended: said below.
+        }
+        // Already replaced: its end is not the end of what runs now.
+        if (live?.query !== session.query) return;
+        live = undefined;
+        if (busy) tell({ type: "end", end: stopping ? "stopped" : "failed" });
+      }
+
+      function start(app: { claude: string; path: string }) {
+        const inbox = new PassThrough({ objectMode: true });
+        const session = {
+          inbox,
+          query: sdk({
+            prompt: inbox,
+            options: {
+              ...options(app.claude, app.path, folder),
+              ...(conversation && { resume: conversation }),
+              canUseTool: async (tool, input, { title, toolUseID }) => {
+                if (closed) return { behavior: "deny", message: "The conversation is over." };
+                if (isHeld(tool, input) || (await ask(questionOf(tool, input, title))))
+                  return { behavior: "allow", updatedInput: input };
+                refused.add(toolUseID);
+                return { behavior: "deny", message: "The person said no." };
+              },
+            },
+          }),
+        };
+        void listen(session);
+        return session;
+      }
+
+      function end() {
+        live?.query.close();
+        live = undefined;
+      }
+
+      return {
+        send(text) {
+          busy = true;
+          if (!live && !found) return tell({ type: "end", end: "failed" });
+          live ??= start(found as { claude: string; path: string });
+          live.inbox.write({
+            type: "user",
+            message: { role: "user", content: text },
+            parent_tool_use_id: null,
+          });
+        },
+        stop() {
+          if (!live || !busy || stopping) return;
+          stopping = setTimeout(() => live?.query.close(), patience);
+          live.query.interrupt().catch(() => undefined);
+        },
+        close() {
+          closed = true;
+          clearTimeout(stopping);
+          end();
+        },
+      };
     },
   };
 }

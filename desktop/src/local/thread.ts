@@ -25,11 +25,16 @@ export function sent(thread: readonly Message[], text: string): Message[] {
   ];
 }
 
-/** Folds one event into the reply it belongs to, always the last. */
+const isReply = (event: AgentEvent) =>
+  event.type === "text" || event.type === "call" || event.type === "ask";
+
+/** Folds one event into the open reply. The agent may also speak unasked, which opens a new one. */
 export function shown(thread: readonly Message[], event: AgentEvent): Message[] {
-  const reply = thread.at(-1);
-  if (reply?.from !== "agent" || reply.end) return [...thread];
-  return [...thread.slice(0, -1), step(reply, event)];
+  const last = thread.at(-1);
+  if (last?.from === "agent" && !last.end) return [...thread.slice(0, -1), step(last, event)];
+  if (!isReply(event)) return [...thread];
+  const reply: Message = { id: thread.length, from: "agent", text: "", calls: [], asks: [] };
+  return [...thread, step(reply, event)];
 }
 
 function step(reply: Message, event: AgentEvent): Message {

@@ -16,27 +16,33 @@ export type Question = { what: string; detail: string };
 export type TurnEvent =
   | { type: "text"; text: string }
   | { type: "call"; call: Call }
-  | { type: "called"; id: string; outcome: "done" | "failed" | "refused" };
+  | { type: "called"; id: string; outcome: "done" | "failed" | "refused" }
+  /** The reply is over. `until` is when a used-up plan comes back. */
+  | { type: "end"; end: End; until?: string };
 
-/** `until` is when a used-up plan comes back; `conversation` is what the next turn carries on. */
-export type Result = { end: End; until?: string; conversation?: string };
-
-export type Turn = {
-  text: string;
+export type Opening = {
   /** The workspace: the one folder the agent may read and change without asking. */
   folder: string;
-  /** The conversation to carry on, from an earlier turn's result. */
-  conversation?: string;
-  signal: AbortSignal;
   emit: (event: TurnEvent) => void;
   /** Asks the person. No answer is a no. */
   ask: (question: Question) => Promise<boolean>;
+};
+
+/**
+ * One conversation. What the agent does arrives as events, and it may speak unasked: when something
+ * it left running finishes, say.
+ */
+export type Session = {
+  send: (text: string) => void;
+  /** Cuts the reply short. What it left running on purpose, such as a server, goes on. */
+  stop: () => void;
+  /** Ends the conversation and everything it left running. Nothing is emitted after. */
+  close: () => void;
 };
 
 export type Driver = {
   check: () => Promise<Status>;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
   signIn: () => Promise<void>;
-  /** Runs one turn. It resolves only once the AI app has stopped working. */
-  run: (turn: Turn) => Promise<Result>;
+  open: (opening: Opening) => Session;
 };

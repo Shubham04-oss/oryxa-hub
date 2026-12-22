@@ -31,8 +31,21 @@ describe("the thread", () => {
         ["agent", "Hello", "done"],
       ],
     );
-    assert.deepEqual(shown(thread, { type: "text", text: "late" }), thread);
-    assert.deepEqual(shown([], { type: "text", text: "nobody asked" }), []);
+    assert.deepEqual(shown(thread, { type: "end", end: "done" }), thread);
+  });
+
+  test("opens a new reply when the agent speaks unasked", () => {
+    const thread = shown(sent([], "hi"), { type: "end", end: "done" });
+    const more = shown(thread, { type: "text", text: "The server stopped." });
+    assert.deepEqual(
+      more.map((m) => [m.id, m.from, m.text]),
+      [
+        [0, "person", "hi"],
+        [1, "agent", ""],
+        [2, "agent", "The server stopped."],
+      ],
+    );
+    assert.equal(more.at(-1)?.end, undefined);
   });
 
   test("keeps a question only while it waits", () => {
