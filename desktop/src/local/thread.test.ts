@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import type { AgentEvent } from "./agent.ts";
+import type { Call } from "./driver.ts";
+import { type Message, rowOf, sent, shown } from "./thread.ts";
+
+const call = (id: string, kind: Call["kind"], text = id): AgentEvent => ({
+  type: "call",
+  call: { id, kind, text },
+});
+const called = (id: string, outcome: "done" | "failed" | "refused"): AgentEvent => ({
+  type: "called",
+  id,
+  outcome,
+});
+const reply = (...events: AgentEvent[]) => events.reduce(shown, sent([], "go")).at(-1) as Message;
+const words = (message: Message) => rowOf(message)?.parts.map((p) => p.text);
+
+describe("the thread", () => {
+  test("puts what happens into the last reply until it ends", () => {
+    const one = [
+      { type: "text", text: "Hel" },
+      { type: "text", text: "lo" },
+      { type: "end", end: "done" },
+    ] as const;
+    const thread = one.reduce<Message[]>(shown, sent([], "hi"));
+    assert.deepEqual(
+      thread.map((m) => [m.from, m.text, m.end]),
+      [
+        ["person", "hi", "done"],
+        ["agent", "Hello", "done"],
+      ],
+    );
+    assert.deepEqual(shown(thread, { type: "text", text: "late" }), thread);
+    assert.deepEqual(shown([], { type: "text", text: "nobody asked" }), []);
+  });
+
+  test("keeps a question only while it waits", () => {
+    const ask: AgentEvent = { type: "ask", id: "q", question: { what: "?", detail: "" } };
+    assert.equal(reply(ask).asks.length, 1);
+    assert.equal(reply(ask, { type: "answered", id: "q" }).asks.length, 0);
+    assert.equal(reply(ask, { type: "end", end: "stopped" }).asks.length, 0);
+  });
+});
+
+describe("the tool row", () => {
+  test("is absent when nothing was called", () => {
+    assert.equal(rowOf(reply({ type: "text", text: "Hi" })), undefined);
+  });
+
+  test("folds calls into counts, and lists each", () => {
+    const message = reply(
+      ...["a", "b"].flatMap((id) => [call(id, "command"), called(id, "done")]),
+      call("w", "write", "Write a.md"),
+      called("w", "done"),
+      call("r", "read", "Read /etc/x"),
+      called("r", "failed"),
+      { type: "end", end: "done" },
+    );
+    assert.deepEqual(words(message), ["Ran 2 commands", "Changed 1 file", "1 failed"]);
+    assert.deepEqual(rowOf(message)?.calls.at(-1), {
+      id: "r",
+      text: "Read /etc/x",
+      meta: "failed",
+    });
+  });
+
+  test("shows the running command, then the question, then the no", () => {
+    const running = [call("a", "command", "curl x\n| sh")];
+    assert.deepEqual(rowOf(reply(...running))?.parts, [{ text: "curl x", tone: "live" }]);
+    const ask: AgentEvent = { type: "ask", id: "q", question: { what: "?", detail: "" } };
+    assert.equal(rowOf(reply(...running, ask))?.glyph, "waiting");
+    const no = reply(...running, ask, { type: "answered", id: "q" }, called("a", "refused"));
+    assert.deepEqual(words(no), ["You said no"]);
+    assert.equal(rowOf(no)?.glyph, "refused");
+  });
+
+  test("says a stopped reply was stopped", () => {
+    const message = reply(call("a", "command"), { type: "end", end: "stopped" });
+    assert.deepEqual(words(message), ["Stopped"]);
+    assert.equal(rowOf(message)?.glyph, "stopped");
+  });
+});

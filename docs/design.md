@@ -86,7 +86,9 @@ Two simple controls per agent:
 | Secrets | AWS Secrets Manager |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
-The hub owns the conversation, memory and all context. The laptop worker, when it exists, receives
+The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
+[desktop/README.md](../desktop/README.md)) is apart from it for now: its conversations and files stay
+on that Mac, and the hub knows nothing of them. The laptop worker, when it exists, receives
 one turn with its context, returns the reply, and keeps nothing.
 
 ## 5. A turn
@@ -121,7 +123,8 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 
 0. **Spikes:** prove the risky joints (ORY-361 to ORY-366).
 1. **The main agent in Slack, on AWS:** one person in the owner's workspace.
-2. **The local eve:** the laptop worker and failover.
+2. **The local eve:** first an agent on the Mac itself, on the person's own Claude Code (ORY-390); once
+   that works well, the laptop worker and failover.
 3. **Agentic tools:** browser, code sandbox, app connections.
 4. **Teams and network:** teammates, agent to agent, more agents.
 5. **Buyers:** other teams installing it, sign-in, limits and billing.

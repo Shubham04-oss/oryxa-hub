@@ -12,6 +12,7 @@ import {
   session,
   shell,
 } from "electron";
+import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
   minSize,
   pages,
@@ -59,6 +60,9 @@ function savedPlace() {
   }
 }
 
+/** The web app's window. The local agent has its own (local/window.ts). */
+let hub: BrowserWindow | undefined;
+
 function createWindow(url = origin) {
   const win = new BrowserWindow({
     width: 1280,
@@ -80,6 +84,10 @@ function createWindow(url = origin) {
     backgroundColor: "#00000000",
     // No preload: the page needs nothing from the Mac. The Dock badge is the web's own Badging API.
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+  });
+  hub = win;
+  win.on("closed", () => {
+    hub = undefined;
   });
   const page = win.webContents;
 
@@ -147,7 +155,7 @@ function createWindow(url = origin) {
 function go(path: string) {
   const url = new URL(path, origin).href;
   if (route(url, origin) !== "window") return;
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = hub;
   if (!win) return void createWindow(url);
   win.show();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
@@ -162,8 +170,8 @@ function go(path: string) {
 
 /** The web app's sidebar button, from the menu: the web app listens for this event (frame.tsx). */
 function toggleSidebar() {
-  void BrowserWindow.getAllWindows()[0]
-    ?.webContents.executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
+  void hub?.webContents
+    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
     // no web app in the window to toggle
     .catch(() => undefined);
 }
@@ -209,7 +217,10 @@ function menu() {
     },
     {
       label: "Agents",
-      submenu: [{ label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) }],
+      submenu: [
+        { label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) },
+        { label: "Agent on This Mac", accelerator: "CmdOrCtrl+2", click: openLocalAgent },
+      ],
     },
     { role: "windowMenu" },
     // Help keeps only the search field macOS adds to it.
@@ -256,6 +267,7 @@ void app.whenReady().then(() => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
+  serveLocalAgent();
   createWindow();
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });

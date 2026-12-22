@@ -1,9 +1,10 @@
 # Oryxa Hub for Mac
 
-A window onto the hub's web app, built with Electron (ORY-383). It loads the web app from the web
+A window onto the hub's web app, built with Electron (ORY-383), and an agent that works on this Mac
+([below](#the-agent-on-this-mac), ORY-390). The main window loads the web app from the web
 app's own origin, the address that also serves the hub's routes, so the session cookie (host-only,
-`SameSite=Strict`) and the hub's Origin check work exactly as in a browser. Nothing from `web/` is
-bundled, and the Mac keeps only what a browser profile keeps (cookies and cache, in
+`SameSite=Strict`) and the hub's Origin check work exactly as in a browser. That window bundles
+nothing from `web/`, and the Mac keeps only what a browser profile keeps (cookies and cache, in
 `~/Library/Application Support/Oryxa Hub`). Every web deploy reaches the app without an app update.
 
 What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
@@ -16,7 +17,7 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   800×600, below which the web app folds its sidebar away.
 - **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
   Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents
-  (Agents ⌘1), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
+  (Agents ⌘1, Agent on This Mac ⌘2), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
   reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
   `src/rules.ts`), the way a link inside it does, so nothing reloads. Toggle Sidebar sends the page
   an `oryxa-hub:toggle-sidebar` event, which the web app's frame listens for.
@@ -31,6 +32,42 @@ The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its us
 sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
 window's material show through (ORY-382, ORY-384).
 
+## The agent on this Mac
+
+Agents → Agent on This Mac (⌘2) opens a conversation with an agent that has a shell and files here
+(ORY-390). It runs on the person's own installed, signed-in Claude Code, through Anthropic's Claude
+Agent SDK, and works in `~/Oryxa/Workspace`. The hub is not involved: nothing said or made there
+reaches it. The hub using this Mac as its model (the hybrid run mode) comes later.
+
+| File in `src/local/` | What it is |
+| --- | --- |
+| `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, runs one turn |
+| `claude.ts` | The Claude driver. Codex would be the next file beside it |
+| `agent.ts` | One conversation: one turn at a time, and the questions it waits on |
+| `window.ts`, `preload.ts` | The window, and its page's only door to main |
+| `thread.ts`, `page/` | What the page shows, with the web app's own components and styles |
+
+What it may do:
+
+- **In the workspace, anything, without asking.** It reads and changes files, and runs commands in
+  the sandbox Claude Code gets from macOS: they can write only there, can't read the rest of the
+  home folder, and have no network.
+- **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
+  card that shows it whole, and a yes covers that once. Its file tools refuse other folders outright.
+  With no sandbox to run in, a turn fails rather than run without one.
+- **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
+  servers, memory), nor the workspace's own settings, which it could write itself.
+- **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
+  it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
+  takes these limits privately rather than on its command line.
+- **The page is the app's own file.** Only it gets the preload, and main refuses calls from any other
+  page. The web app's window has none, so a page from the network can never reach the shell.
+
+Known limits: closing the window or choosing New conversation ends the conversation (Claude Code
+keeps its own copy, and the workspace stays); each message starts a new Claude Code process; it has no
+web search. The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code
+does not.
+
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
 - **Links.** The web app's own pages stay in the window, `target=_blank` and `window.open`
@@ -44,8 +81,8 @@ window's material show through (ORY-382, ORY-384).
   clipboard reading, screen capture, devices and everything else are refused.
 - **The menu.** Every page item opens a route the web app has, on its origin; tested against
   `web/src/router.tsx`.
-- **The page.** No Node integration, context isolation on, sandboxed renderer, and no preload: the
-  page needs nothing from the Mac. Main sends it two fixed scripts, for the menu's page items and
+- **The web app's page.** No Node integration, context isolation on, sandboxed renderer, and no preload:
+  the page needs nothing from the Mac. Main sends it two fixed scripts, for the menu's page items and
   Toggle Sidebar. The page reaches the Mac only through the web's Badging API, for the Dock count. In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
@@ -87,7 +124,8 @@ Intel. The origin is written into the built app's `package.json` as `hubWebOrigi
 A local build is ad-hoc signed, so macOS refuses to open it the first time. Open it from System
 Settings → Privacy & Security → Open Anyway.
 
-The app has no runtime dependencies, and `files` excludes every `node_modules`. electron-builder
+`build/bundle.mjs` bundles main, and the local agent's preload and page, into `dist/`. So the app has
+no runtime dependencies, and `files` excludes every `node_modules`. electron-builder
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
@@ -107,7 +145,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A tray icon, and a menu item to check for updates or restart into one now.
-- Running chats on the person's own Claude or Codex (milestone 2, "Local eve").
+- The hub's own chats on the person's Claude or Codex (the hybrid run mode, milestone 2).
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - Native notifications: the web app sends none yet.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
