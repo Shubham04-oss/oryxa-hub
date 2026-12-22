@@ -1,5 +1,6 @@
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { browserState, site } from "#lib/browser.ts";
 import { transaction } from "#lib/db.ts";
 
 /** What the person's main agent may do alone (docs/design.md, section 3). */
@@ -27,6 +28,18 @@ export const askFirst: ApprovalPolicy = async ({ session }) => {
   if (!person)
     return { type: "denied", reason: "Only a signed-in person's agent can change this." };
   return (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
+};
+
+/**
+ * `askFirst` for acting in the browser: one yes covers a site for the rest of the conversation. The
+ * tool acts only on the site it names here, so naming an approved one cannot reach another.
+ */
+export const askOncePerSite: ApprovalPolicy<{ site: string }> = async (ctx) => {
+  const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
+  const named = ctx.toolInput && site(ctx.toolInput.site);
+  return answer === "user-approval" && named && browserState.get().sites.includes(named)
+    ? "approved"
+    : answer;
 };
 
 /** Only the person whose turn asked can answer, yes or no; nobody can answer for a caller unknown. */

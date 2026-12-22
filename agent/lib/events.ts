@@ -4,6 +4,7 @@ import type { EventBridgeV2Client } from "@aws-sdk/client-eventbridgev2";
 import type { ErrorInfo, InteractionOutcome, RunObservation, TurnObservation } from "eve/events";
 import type { ToolContext } from "eve/tools";
 import * as z from "zod";
+import { BrowserUnavailable } from "#lib/browser.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import { SearchUnavailable } from "#lib/web-search.ts";
 
@@ -50,7 +51,13 @@ const DECISIONS = [
 // A tool's name (`change_profile`, a connection's `linear__create_issue`): never prose.
 const toolName = z.string().regex(/^[\w.-]{1,128}$/);
 /** The tools that read the outside world, as `tool.used` names them. */
-export const WEB_TOOLS = ["web_search", "read_page"] as const;
+export const WEB_TOOLS = [
+  "web_search",
+  "read_page",
+  "browser_open",
+  "browser_look",
+  "browser_act",
+] as const;
 /** How a call ended: done, refused (an address it may not reach), failed, or not set up here. */
 const OUTCOMES = ["ok", "refused", "failed", "unavailable"] as const;
 
@@ -365,7 +372,7 @@ export async function counted<T>(
     await used(
       error instanceof PageRefused
         ? "refused"
-        : error instanceof SearchUnavailable
+        : error instanceof SearchUnavailable || error instanceof BrowserUnavailable
           ? "unavailable"
           : "failed",
     );
