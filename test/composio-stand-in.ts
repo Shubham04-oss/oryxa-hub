@@ -118,8 +118,12 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     }
     if (method === "GET" && path === "/api/v3/connected_accounts") {
       const users = query.getAll("user_ids");
+      const statuses = query.getAll("statuses");
       const items = [...accounts.values()]
         .filter((account) => users.includes(account.userId))
+        .filter(({ status }) => statuses.length === 0 || statuses.includes(status))
+        .reverse() // newest first, one page of them
+        .slice(0, Number(query.get("limit") ?? 20))
         .map(({ id, status, app }) => ({ id, status, toolkit: { slug: app } }));
       return [200, { items, next_cursor: null }];
     }

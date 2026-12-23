@@ -37,6 +37,18 @@ export const composioUser = (person: Person) => `${person.orgId}:${person.person
 // They go into URL paths and our rows, whose checks say the same.
 const composioId = z.string().regex(/^[\w-]{1,128}$/);
 
+/** Every failure ends here. The kind and status only: the message can quote what was sent. */
+function unavailable(error: unknown): never {
+  console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
+  throw new ComposioUnavailable();
+}
+
+/** An id as one part of a path. Checked, not encoded: encoding leaves `..` as it is. */
+function inPath(id: string): string {
+  const { success, error } = composioId.safeParse(id);
+  return success ? id : unavailable(error);
+}
+
 /** The few calls the hub makes to Composio's REST API. Each throws only `ComposioUnavailable`. */
 export function composio(settings: ComposioSettings) {
   /** One call. A status in `expected` is an answer, not a failure. */
@@ -63,11 +75,11 @@ export function composio(settings: ComposioSettings) {
       if (!response.ok) {
         throw Object.assign(new Error(), { name: `HttpError ${response.status}` });
       }
-      return read(await response.json());
+      // A change may answer with no body (204); a call that needs one refuses it in `read`.
+      const text = await response.text();
+      return read(text ? JSON.parse(text) : undefined);
     } catch (error) {
-      // The kind and status only: the message can quote what was sent.
-      console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
-      throw new ComposioUnavailable();
+      return unavailable(error);
     }
   }
 
@@ -96,16 +108,16 @@ export function composio(settings: ComposioSettings) {
       ),
 
     /** Pins the session to this one account, so it never picks another of the person's. */
-    bindAccount: (sessionId: string, app: AppName, accountId: string) =>
-      call("PATCH", `/api/v3.1/tool_router/session/${sessionId}`, () => {}, {
+    bindAccount: async (sessionId: string, app: AppName, accountId: string) =>
+      call("PATCH", `/api/v3.1/tool_router/session/${inPath(sessionId)}`, () => {}, {
         connected_accounts: { [app]: [accountId] },
       }),
 
     /** The page where the person signs in to the app, and the account that sign-in will make. */
-    createLink: (sessionId: string, app: AppName, callbackUrl: string) =>
+    createLink: async (sessionId: string, app: AppName, callbackUrl: string) =>
       call(
         "POST",
-        `/api/v3.1/tool_router/session/${sessionId}/link`,
+        `/api/v3.1/tool_router/session/${inPath(sessionId)}/link`,
         (answer) => {
           const link = z
             .object({ redirect_url: z.string(), connected_account_id: composioId })
@@ -138,12 +150,12 @@ export function composio(settings: ComposioSettings) {
         { 400: "wrong_person", 404: "link_expired" } as const,
       ),
 
-    /** The person's accounts and how each is: `ACTIVE`, `EXPIRED` and Composio's other words. */
+    /** The person's accounts that still work. Links nobody finished would fill the page. */
     listAccounts: (userId: string) =>
       call(
         "GET",
-        // ponytail: the newest 100, finished or not; page through them once someone has more.
-        `/api/v3/connected_accounts?user_ids=${encodeURIComponent(userId)}&limit=100`,
+        // ponytail: the newest 100; page through them once someone has more that work.
+        `/api/v3/connected_accounts?user_ids=${encodeURIComponent(userId)}&statuses=ACTIVE&limit=100`,
         (answer) =>
           z
             .object({ items: z.array(z.object({ id: z.string(), status: z.string() })) })
@@ -151,8 +163,8 @@ export function composio(settings: ComposioSettings) {
       ),
 
     /** Deletes the account and its tokens. One already gone is what we wanted. */
-    deleteAccount: (accountId: string) =>
-      call("DELETE", `/api/v3/connected_accounts/${accountId}`, () => {}, undefined, {
+    deleteAccount: async (accountId: string) =>
+      call("DELETE", `/api/v3/connected_accounts/${inPath(accountId)}`, () => {}, undefined, {
         404: undefined,
       }),
   };

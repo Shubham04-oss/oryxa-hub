@@ -290,16 +290,19 @@ own API (`composioUrl`), follows no redirect, and is never part of what eve save
   tells the agent to send something still meets the card, as every send asks.
 - **`connect_app`** tells the agent how an app stands, never a link. The chat shows a Connect card, and
   pressing it calls the route above, so no sign-in link passes through a model.
-- If the connections cannot be loaded, the turn goes on without them.
+- **No tool sends a saved draft.** Its card could show only the draft's id, and on `do_anything` a draft
+  changes without asking, so a yes would be blind. The agent can write drafts; the person sends them from
+  Gmail, or the agent sends the text as a new email, whose card shows all of it.
+- If the connections cannot be loaded, the turn goes on without them, and the model is told of none.
 
 **Disconnecting** deletes the account at Composio first. If that fails, the row stays and the person
 is told (`502 apps_unavailable`), so the page never says "disconnected" while a token still works.
 It does not withdraw the grant at the app itself: Gmail and Google Calendar can share one, so
 withdrawing one could end the other. The person can remove it in the app's own settings.
 
-Known limits: a card for sending a saved draft shows the draft's id, not its text. An app that stops
-accepting its token shows as `needs_reconnect` on the Settings page, and to `connect_app`; the turn's
-own instructions still list it as connected.
+Known limits: a card for forwarding an email shows who gets it and any added text, but names the
+forwarded email by its id. An app that stops accepting its token shows as `needs_reconnect` on the
+Settings page, and to `connect_app`; the turn's own instructions still list it as connected.
 
 **The Composio stand-in.** `node test/composio-stand-in.ts` runs one on 127.0.0.1:4200 (`PORT` changes
 it), with its sign-in page and each session's MCP server. It prints the two settings to use. The tests

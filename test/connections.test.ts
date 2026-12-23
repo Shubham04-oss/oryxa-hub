@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import type { SessionAuthContext } from "eve/context";
 import { emptySessionView, foldEvents } from "eve/events";
+import { defineInstructions } from "eve/instructions";
 import type { ToolContext } from "eve/tools";
 import type { ApprovalContext } from "eve/tools/approval";
 import connections from "#connections/apps.ts";
@@ -79,8 +80,8 @@ async function errors(work: () => Promise<unknown>): Promise<unknown[][]> {
 describe("the apps and their tools", () => {
   test("the list is closed: five apps, and every tool classified under its own app", () => {
     assert.deepEqual([...APP_NAMES], Object.keys(APPS));
-    assert.equal(APP_TOOLS.length, 50);
-    assert.equal(new Set(APP_TOOLS).size, 50);
+    assert.equal(APP_TOOLS.length, 49);
+    assert.equal(new Set(APP_TOOLS).size, 49);
     for (const app of APP_NAMES) {
       for (const tool of toolsOf(app)) {
         assert.ok(tool.startsWith(`${app.toUpperCase()}_`), tool);
@@ -99,6 +100,8 @@ describe("the apps and their tools", () => {
     for (const name of [
       "GMAIL_SEND_EMAIL",
       "gmail__GMAIL_DELETE_MESSAGE",
+      // Its card could show only the draft's id, not what would be sent or to whom.
+      "gmail__GMAIL_SEND_DRAFT",
       "slack__GMAIL_SEND_EMAIL",
       "gmail__gmail_send_email",
       "constructor",
@@ -238,6 +241,43 @@ describe("the key for Composio", () => {
       failing.closeAllConnections();
     }
   });
+
+  test("an answer with no body is a yes to a change, and a failure where one was due", async () => {
+    const empty = createServer((_request, response) => response.writeHead(204).end());
+    await new Promise<void>((resolve) => empty.listen(0, "127.0.0.1", resolve));
+    const { port } = empty.address() as AddressInfo;
+    const api = composio({ apiKey: "k", apiUrl: `http://127.0.0.1:${port}` });
+    try {
+      const logged = await errors(async () => {
+        await api.deleteAccount("ca_1");
+        await api.bindAccount("trs_1", "gmail", "ca_1");
+        await assert.rejects(api.listAccounts("o:p"), ComposioUnavailable);
+      });
+      assert.deepEqual(logged, [["composio: unavailable:", "ZodError"]]);
+    } finally {
+      empty.close();
+      empty.closeAllConnections();
+    }
+  });
+
+  test("an id that is not Composio's kind never reaches a path", async () => {
+    const sent = mock.method(globalThis, "fetch", async () => new Response("{}"));
+    const api = composio({ apiKey: "k", apiUrl: "https://backend.composio.dev" });
+    const bad = ["..", "../auth_configs/ac_1", "ca_1/../ca_2", "ca_1?x=1", "%2e%2e", ""];
+    try {
+      const logged = await errors(async () => {
+        for (const id of bad) {
+          await assert.rejects(api.deleteAccount(id), ComposioUnavailable, id);
+          await assert.rejects(api.bindAccount(id, "gmail", "ca_1"), ComposioUnavailable, id);
+          await assert.rejects(api.createLink(id, "gmail", WEB), ComposioUnavailable, id);
+        }
+      });
+      assert.equal(sent.mock.callCount(), 0);
+      assert.deepEqual(logged, Array(3 * bad.length).fill(["composio: unavailable:", "ZodError"]));
+    } finally {
+      sent.mock.restore();
+    }
+  });
 });
 
 describe("a person's connected apps", needsDatabase, () => {
@@ -283,6 +323,7 @@ describe("a person's connected apps", needsDatabase, () => {
   beforeEach(async () => {
     await db.superuser("delete from connection");
     await db.superuser("update agent set permission = 'ask'");
+    standIn.accounts.clear();
     standIn.calls.length = 0;
     standIn.used.length = 0;
     rmSync(join(dir, ".eve"), { recursive: true, force: true });
@@ -299,7 +340,14 @@ describe("a person's connected apps", needsDatabase, () => {
     app?: string;
     apps?: { app: string; name: string; description: string; state: string }[];
   };
-  type Route = "connections" | "connect" | "completeConnection" | "disconnect";
+  // As agent/channels/hub.ts mounts them.
+  const METHODS = {
+    connections: "GET",
+    connect: "PUT",
+    completeConnection: "POST",
+    disconnect: "DELETE",
+  } as const;
+  type Route = keyof typeof METHODS;
 
   /** A browser signed in as this WorkOS user, and the person they are. */
   async function signedIn(user: string) {
@@ -315,9 +363,9 @@ describe("a person's connected apps", needsDatabase, () => {
       const background: Promise<unknown>[] = [];
       const response = await handlers[route](
         new Request("http://127.0.0.1:3000/eve/v1/hub/connections", {
-          method: "POST",
+          method: METHODS[route],
           headers: { cookie: `${SESSION_COOKIE}=${sealed}`, origin },
-          body: JSON.stringify(body ?? {}),
+          body: body && JSON.stringify(body),
         }),
         { params: app === undefined ? {} : { app }, waitUntil: (task) => background.push(task) },
       );
@@ -380,6 +428,8 @@ describe("a person's connected apps", needsDatabase, () => {
         { ok: false, code: "not_configured", error: "Connected apps are not configured." },
         route,
       );
+      // Reading changes nothing, and the browser keeps the answer from another site's page.
+      if (route === "connections") continue;
       const foreign = await ada.call(route, { app: "gmail", origin: "https://evil.test" });
       assert.equal(foreign.status, 403, route);
     }
@@ -537,6 +587,68 @@ describe("a person's connected apps", needsDatabase, () => {
       [200, 200],
     );
     assert.equal((await rows()).filter(({ live }) => live).length, 1);
+  });
+
+  test("finishing a link that something else settled meanwhile changes nothing", async () => {
+    const real = globalThis.fetch;
+    /** Finishes a link while `meanwhile` happens between Composio's yes and the hub's row. */
+    const finish = async (sessionUri: string, meanwhile: string) => {
+      const racing = mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+        const response = await real(...args);
+        if (args[1]?.method === "PATCH") await db.superuser(meanwhile);
+        return response;
+      });
+      try {
+        const { status, body } = await ada.call("completeConnection", { body: { sessionUri } });
+        return [status, body.code];
+      } finally {
+        racing.mock.restore();
+      }
+    };
+    const started = "connected_at is null and removed_at is null";
+
+    // The same link, finished by another request first: one connection, and one event of it.
+    const twice = await ada.start("slack");
+    assert.deepEqual(
+      await finish(twice, `update connection set connected_at = now() where ${started}`),
+      [404, "link_expired"],
+    );
+    assert.deepEqual(await ada.states(), { ...NONE, slack: "connected" });
+
+    // Finished and disconnected again: it stays gone, and the live one it would replace stays live.
+    await ada.connect("gmail");
+    const before = published();
+    const [live] = (await connectedApps(ada.person)).filter(({ app }) => app === "gmail");
+    const gone = await ada.start("gmail");
+    assert.deepEqual(
+      await finish(
+        gone,
+        `update connection set connected_at = now(), removed_at = now() where ${started}`,
+      ),
+      [404, "link_expired"],
+    );
+    assert.deepEqual(
+      (await connectedApps(ada.person)).filter(({ app }) => app === "gmail"),
+      [live],
+    );
+    assert.ok(standIn.accounts.has(live?.accountId ?? ""));
+    assert.deepEqual(published(), before);
+  });
+
+  test("links nobody finished never push a live account off Composio's page", async () => {
+    await ada.connect("gmail");
+    const userId = `${ada.person.orgId}:${ada.person.personId}`;
+    for (let i = 0; i < 120; i++) {
+      const id = `ca_abandoned_${i}`;
+      const status = ["INITIATED", "EXPIRED", "FAILED"][i % 3] as string;
+      standIn.accounts.set(id, { id, userId, app: "gmail", status });
+    }
+    assert.deepEqual(await ada.states(), { ...NONE, gmail: "connected" });
+    const listed = await composio(standIn.settings).listAccounts(userId);
+    assert.deepEqual(
+      listed.map(({ status }) => status),
+      ["ACTIVE"],
+    );
   });
 
   test("an account the app no longer accepts needs connecting again", async () => {
@@ -745,6 +857,30 @@ describe("a person's connected apps", needsDatabase, () => {
       } finally {
         process.env.COMPOSIO_API_KEY = API_KEY;
       }
+    });
+
+    test("an error while reading what they have leaves the model the hub's own tools", async () => {
+      await ada.connect("gmail");
+      const builtIn = JSON.stringify(
+        defineInstructions({ content: capabilitiesText({ connected: [], connectable: [] }) }),
+      );
+      const read = async (who: SessionAuthContext) =>
+        assert.equal(JSON.stringify(await resolved(capabilities, who)), builtIn);
+      const logged = await errors(async () => {
+        // An id that is none of ours, so the database refuses the scope.
+        await read(caller({ orgId: "x", personId: "y", role: "member" }));
+        process.env.COMPOSIO_API_URL = "nonsense";
+        try {
+          await read(caller(ada.person));
+        } finally {
+          process.env.COMPOSIO_API_URL = standIn.url;
+        }
+      });
+      const line = [
+        "connections not loaded",
+        { session: "ses_abc", turn: "turn_1", error: "Error" },
+      ];
+      assert.deepEqual(logged, [line, line]);
     });
 
     test("connect_app says how an app stands, and never an address", async () => {

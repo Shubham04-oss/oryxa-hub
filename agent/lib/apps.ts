@@ -28,9 +28,9 @@ export const APPS: Readonly<Record<AppName, App>> = {
       GMAIL_CREATE_EMAIL_DRAFT: ["change", "Create an email draft"],
       GMAIL_UPDATE_DRAFT: ["change", "Change an email draft"],
       GMAIL_ADD_LABEL_TO_EMAIL: ["change", "Change an email's labels"],
+      // Never GMAIL_SEND_DRAFT: its card could show only the draft's id, and a draft changes unasked.
       GMAIL_SEND_EMAIL: ["send", "Send an email"],
       GMAIL_REPLY_TO_THREAD: ["send", "Reply to an email thread"],
-      GMAIL_SEND_DRAFT: ["send", "Send an email draft"],
       GMAIL_FORWARD_MESSAGE: ["send", "Forward an email"],
     },
   },

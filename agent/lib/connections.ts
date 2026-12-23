@@ -24,6 +24,8 @@ const LIVE = "connected_at is not null and removed_at is null";
 
 const wrongPerson = () =>
   refuse(409, "wrong_person", "Someone else started this connection. Start it again yourself.");
+const linkExpired = () =>
+  refuse(404, "link_expired", "This link has expired. Connect the app again.");
 /** Composio failing is an answer to the person, not a crash. */
 const appsUnavailable = (error: unknown): never => {
   if (!(error instanceof ComposioUnavailable)) throw error;
@@ -130,9 +132,7 @@ export async function completeConnect(
   const api = composio(settings);
   const done = await api.completeAuth(composioUser(person), sessionUri).catch(appsUnavailable);
   if (done === "wrong_person") throw wrongPerson();
-  if (done === "link_expired") {
-    throw refuse(404, "link_expired", "This link has expired. Connect the app again.");
-  }
+  if (done === "link_expired") throw linkExpired();
   const [started] = await transaction(person, (query) =>
     query<{ id: string; app: string; session_id: string }>(
       `select id, app, session_id from connection
@@ -155,9 +155,13 @@ export async function completeConnect(
        where app = $1 and id <> $2 and ${LIVE} returning account_id`,
       [app, id],
     );
-    await query("update connection set connected_at = now(), updated_at = now() where id = $1", [
-      id,
-    ]);
+    const [finished] = await query(
+      `update connection set connected_at = now(), updated_at = now()
+       where id = $1 and connected_at is null and removed_at is null returning id`,
+      [id],
+    );
+    // Finished, or disconnected again, since it was read: thrown here, so `before` stays live too.
+    if (!finished) throw linkExpired();
     return before;
   });
   // The older account's tokens have no use now. The new connection stands whether or not this works.
