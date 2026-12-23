@@ -106,7 +106,13 @@ test("an email SES refuses changes nothing in the answer, and is logged by its k
   assert.deepEqual(said, ["workos: a one-time code was not sent: MessageRejected"]);
 });
 
+test("while WorkOS sends the codes, a flood of others' requests keeps nobody out", () => {
+  const allow = limiter(() => 0);
+  for (let n = 0; n < 500; n++) assert.ok(allow("start", `a${n}@example.com`, `caller ${n}`));
+});
+
 test("a flood of new addresses from everywhere stops at a ceiling, which passes", () => {
+  turnOn();
   let now = 0;
   const allow = limiter(() => now);
   const ask = (n: number) => allow("start", `a${n}@example.com`, `caller ${n}`);

@@ -57,8 +57,9 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
 }
 
 // Per address, per caller and for everyone together, over ten minutes. Codes for made-up addresses
-// bounce, and enough bounces make SES stop all of our email, so sending has a ceiling.
-// ponytail: past it nobody gets a code for some minutes; raise it as the teams using the hub grow.
+// bounce, and enough bounces make SES stop all of our email, so sending has a ceiling: only while the
+// hub sends them itself, because past it nobody new gets in.
+// ponytail: a flood can hold it shut for everyone; keep a share for the listed domains if one does.
 const WINDOW_MS = 10 * 60_000;
 const LIMITS = {
   start: { email: 3, caller: 10, all: 100 },
@@ -83,7 +84,9 @@ export function limiter(now = Date.now) {
     const counted = [
       [`${action} ${createHash("sha256").update(address).digest("hex")}`, LIMITS[action].email],
       [`${action} ${caller}`, LIMITS[action].caller],
-      ...(LIMITS[action].all ? ([[action, LIMITS[action].all]] as const) : []),
+      ...(LIMITS[action].all && process.env.HUB_EMAIL_FROM
+        ? ([[action, LIMITS[action].all]] as const)
+        : []),
     ] as const;
     const recent = counted.map(([key]) => (hits.get(key) ?? []).filter((x) => t - x < WINDOW_MS));
     if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
