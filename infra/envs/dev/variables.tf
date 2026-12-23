@@ -101,6 +101,12 @@ variable "edge_rate_limit" {
   default     = false
 }
 
+variable "own_email" {
+  description = "Send the sign-in codes ourselves, as signin@<domain> through SES. Off, WorkOS sends them. The domain must be verified in SES first (docs/deploy.md, Email)."
+  type        = bool
+  default     = false
+}
+
 variable "workos_client_id" {
   type        = string
   description = "The WorkOS application the web app signs people in with (client_...)"
@@ -114,6 +120,18 @@ variable "workos_client_id" {
 variable "signup_allow" {
   type        = string
   description = "HUB_SIGNUP_ALLOW: comma-separated addresses and domains that may sign up; empty means nobody"
+}
+
+# Public, not a secret: a project's token can only send, and a web page would carry it openly. The
+# account's own keys (phx_...) can read, so they are refused here.
+variable "posthog_key" {
+  type        = string
+  description = "HUB_POSTHOG_KEY: the PostHog EU project's token (phc_...); empty sends no telemetry"
+  default     = ""
+  validation {
+    condition     = can(regex("^(phc_[0-9A-Za-z]+)?$", var.posthog_key))
+    error_message = "A PostHog project token (phc_...), never a personal key (phx_...)."
+  }
 }
 
 # The first apply has no image yet: the service fails to start until the first deploy.

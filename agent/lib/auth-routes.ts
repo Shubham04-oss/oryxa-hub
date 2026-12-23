@@ -13,6 +13,7 @@ import {
 } from "#lib/auth.ts";
 import { personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
+import { sendCode } from "#lib/email.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = { requestIp: string | null; waitUntil: (task: Promise<unknown>) => void };
@@ -55,9 +56,15 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
   return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
 }
 
-// Per address and per caller, over ten minutes.
+// Per address, per caller and for everyone together, over ten minutes. Codes for made-up addresses
+// bounce, and enough bounces make SES stop all of our email, so sending has a ceiling: only while the
+// hub sends them itself, because past it nobody new gets in.
+// ponytail: a flood can hold it shut for everyone; keep a share for the listed domains if one does.
 const WINDOW_MS = 10 * 60_000;
-const LIMITS = { start: { email: 3, caller: 10 }, verify: { email: 5, caller: 30 } };
+const LIMITS = {
+  start: { email: 3, caller: 10, all: 100 },
+  verify: { email: 5, caller: 30, all: undefined },
+};
 
 /**
  * How often codes may be asked for and tried.
@@ -77,6 +84,9 @@ export function limiter(now = Date.now) {
     const counted = [
       [`${action} ${createHash("sha256").update(address).digest("hex")}`, LIMITS[action].email],
       [`${action} ${caller}`, LIMITS[action].caller],
+      ...(LIMITS[action].all && process.env.HUB_EMAIL_FROM
+        ? ([[action, LIMITS[action].all]] as const)
+        : []),
     ] as const;
     const recent = counted.map(([key]) => (hits.get(key) ?? []).filter((x) => t - x < WINDOW_MS));
     if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
@@ -222,10 +232,12 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       if (!isEmail(address)) return fail(400, "invalid_email", "That is not an email address.");
       if (!allow("start", address, callerOf(request, context))) return slowDown();
       // Answered before WorkOS is called, so a known and an unknown address look the same, in what
-      // the hub says and in how long it takes. WorkOS sends the email.
+      // the hub says and in how long it takes. WorkOS makes the code; the hub sends it, once its own
+      // email is set up.
       context.waitUntil(
         workos()
           .then((w) => w.userManagement.createMagicAuth({ email: address }))
+          .then(({ code }) => sendCode(address, code))
           .catch((reason) =>
             console.error("workos: a one-time code was not sent:", describe(reason)),
           ),

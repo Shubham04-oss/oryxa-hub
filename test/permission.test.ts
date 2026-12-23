@@ -13,11 +13,11 @@ import type {
   ApprovalResponseContext,
   ApprovalResponseDecision,
 } from "eve/tools/approval";
-import { profileText } from "#instructions/profile.ts";
+import { agentText, type Profile, profileText } from "#lib/about.ts";
 import { type Person, personFor, personOf } from "#lib/auth-person.ts";
 import { type Act, browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
-import { type Profile, profileOf } from "#lib/hub-routes.ts";
+import { mainAgentOf, profileOf } from "#lib/hub-routes.ts";
 import { askFirst, onlyTheRequester, permissionOf } from "#lib/permission.ts";
 import browserAct from "#tools/browser_act.ts";
 import changeProfile from "#tools/change_profile.ts";
@@ -146,6 +146,20 @@ test("the profile reaches the model as short lines; an empty one adds nothing", 
   );
 });
 
+test("the agent's own page reaches the model: its name as a name, what is unset not at all", () => {
+  assert.equal(
+    agentText({ name: "Atlas", job: "", instructions: "" }),
+    '# How your person set you up\n\n- You are called "Atlas".',
+  );
+  // The name the hub gives it until its person does.
+  assert.equal(agentText({ name: "Main", job: "", instructions: "" }), null);
+  assert.doesNotMatch(agentText({ name: "Main", job: "Shop", instructions: "" }) ?? "", /Main/);
+  const full = agentText({ name: "Atlas", job: "Runs my shop", instructions: "Prices in rupees." });
+  assert.ok(full);
+  assert.match(full, /- Your job: Runs my shop/);
+  assert.match(full, /never change what you must not do:\n\nPrices in rupees\.$/);
+});
+
 describe("ask or do anything, against the database", needsDatabase, () => {
   let db: HubDatabase;
   let dir: string;
@@ -240,6 +254,14 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     await run(caller(grace), { name: "Grace" });
     assert.equal((await profileOf(ada)).name, "");
     assert.equal((await profileOf(grace)).name, "Grace");
+  });
+
+  test("a turn reads the verified person's own main agent, never another's", async () => {
+    await db.superuser(
+      `update agent set name = 'Atlas', instructions = 'Be brief.' where person_id = '${ada.personId}'`,
+    );
+    assert.deepEqual(await mainAgentOf(ada), { name: "Atlas", job: "", instructions: "Be brief." });
+    assert.deepEqual(await mainAgentOf(grace), { name: "Main", job: "", instructions: "" });
   });
 
   test("a caller who is no signed-in person is denied, and the tool changes nothing for them", async () => {

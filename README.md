@@ -43,5 +43,5 @@ infra/    infrastructure as code (AWS, Cloudflare), OpenTofu
 slack/    the Slack app's manifest
 certs/    the RDS root CAs the database clients verify against
 docs/     design, authentication, schema, deploy
-desktop/  the Mac app: an Electron window onto the web app
+desktop/  the Mac app: an Electron window onto the web app, and an agent on the Mac
 ```

@@ -22,8 +22,8 @@ export type AgentChange = Partial<
 >;
 
 /**
- * Saved by the hub. ponytail: the agent's turns read only its permission, so its name, job,
- * instructions and being off are kept but not acted on until they do.
+ * Saved by the hub, and read by the main agent's next turn. ponytail: being off is kept there, and only
+ * this page holds messages back.
  */
 export async function saveAgent(id: string, change: AgentChange): Promise<Agent> {
   const { agent } = await hub<{ agent: Agent }>(

@@ -6,7 +6,7 @@ import { authApi, hubFetch, isCode } from "./auth.ts";
 let renewing: Promise<boolean> | undefined;
 // One renewal at a time: the frame and the page load together, and WorkOS may rotate the refresh
 // token, so a second renewal with the old one could end the session.
-const renew = () => {
+export const renew = () => {
   renewing ??= authApi.refresh().finally(() => {
     renewing = undefined;
   });

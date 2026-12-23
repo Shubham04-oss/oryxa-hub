@@ -25,9 +25,12 @@ locals {
     WORKOS_CLIENT_ID         = var.workos_client_id
     HUB_WEB_ORIGIN           = local.web_origin
     HUB_SIGNUP_ALLOW         = var.signup_allow
+    HUB_EMAIL_FROM           = var.own_email ? "Oryxa <${local.email_address}>" : ""
+    HUB_EMAIL_SET_ARN        = var.own_email ? aws_sesv2_configuration_set.main[0].arn : ""
     HUB_EVENT_BUS_ARN        = awscc_eventsv2_event_bus.main.event_bus_arn
     HUB_WEB_SEARCH_REGION    = var.web_search_region
     HUB_BROWSER_REGION       = var.region
+    HUB_POSTHOG_KEY          = var.posthog_key
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"

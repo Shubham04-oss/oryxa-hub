@@ -79,6 +79,32 @@ variables {
   signup_allow          = "someone@example.com, example.com"
 }
 
+run "telemetry_is_off_until_a_project_token_is_set" {
+  assert {
+    condition     = local.hub_environment.HUB_POSTHOG_KEY == ""
+    error_message = "With no posthog_key the hub must send nothing."
+  }
+}
+
+run "telemetry_takes_the_project_token" {
+  variables {
+    posthog_key = "phc_0123456789abcdef"
+  }
+  assert {
+    condition     = local.hub_environment.HUB_POSTHOG_KEY == "phc_0123456789abcdef"
+    error_message = "The hub must get posthog_key as HUB_POSTHOG_KEY."
+  }
+}
+
+# It is a plain setting, so a key that can read the account must never be accepted as one.
+run "a_personal_posthog_key_is_refused" {
+  command = plan
+  variables {
+    posthog_key = "phx_0123456789abcdef"
+  }
+  expect_failures = [var.posthog_key]
+}
+
 # The edge is the hub's only way in. Changed on purpose by ORY-380: the web app's routes are public,
 # Slack's webhook is not (postponed), and eve's workflow route never is.
 run "edge_forwards_only_the_web_apps_routes" {
@@ -318,6 +344,46 @@ run "hub_task_may_only_publish_to_its_bus_search_the_web_and_run_its_browser" {
   }
 }
 
+run "workos_sends_the_codes_until_own_email_is_on" {
+  assert {
+    condition = (
+      length(aws_sesv2_configuration_set.main) == 0 && length(aws_iam_role_policy.hub_email) == 0 &&
+      local.hub_environment.HUB_EMAIL_FROM == "" && local.hub_environment.HUB_EMAIL_SET_ARN == ""
+    )
+    error_message = "With own_email off the hub must neither send email nor be allowed to."
+  }
+}
+
+run "the_hub_may_only_send_as_its_one_address" {
+  variables {
+    own_email = true
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_email[0].policy).Statement == [{
+      Effect = "Allow"
+      Action = "ses:SendEmail"
+      Resource = [
+        "arn:aws:ses:ap-south-1:000000000000:identity/example.com",
+        aws_sesv2_configuration_set.main[0].arn,
+      ]
+      Condition = { StringEquals = { "ses:FromAddress" = "signin@example.com" } }
+    }]
+    error_message = "The hub's task may send as signin@<domain>, through its own set, and nothing else."
+  }
+  assert {
+    # The domain's DMARC policy is strict: a sender on hub.<domain> would be quarantined.
+    condition     = local.hub_environment.HUB_EMAIL_FROM == "Oryxa <signin@example.com>"
+    error_message = "The sender must be on the domain itself."
+  }
+  assert {
+    condition = (
+      aws_sesv2_configuration_set.main[0].delivery_options[0].tls_policy == "REQUIRE" &&
+      toset(aws_sesv2_configuration_set.main[0].suppression_options[0].suppressed_reasons) == toset(["BOUNCE", "COMPLAINT"])
+    )
+    error_message = "A code never travels in the clear, and never again to an address that bounced."
+  }
+}
+
 run "events_task_holds_only_its_own_database_role" {
   override_resource {
     target = aws_secretsmanager_secret.events_database_url
@@ -371,6 +437,70 @@ run "every_dead_letter_queue_raises_an_alarm" {
       )
     ])
     error_message = "One event in any dead-letter queue must raise its alarm, sent to the alarms topic."
+  }
+}
+
+run "a_service_with_no_running_task_raises_an_alarm" {
+  assert {
+    condition = { for k, a in aws_cloudwatch_metric_alarm.service_down : k => a.dimensions.ServiceName } == {
+      hub    = aws_ecs_service.hub.name
+      events = aws_ecs_service.events.name
+    }
+    error_message = "The hub and the event subscribers must each have an alarm on their own service."
+  }
+  assert {
+    # A stopped service reports nothing at all, so silence has to count as down.
+    condition = alltrue([
+      for a in aws_cloudwatch_metric_alarm.service_down :
+      a.treat_missing_data == "breaching" && a.statistic == "SampleCount" &&
+      a.comparison_operator == "LessThanThreshold" && a.threshold == 1
+    ])
+    error_message = "A service that reports no running task must alarm."
+  }
+  assert {
+    # A deploy stops the hub's old task before it starts the new one, for about a minute.
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.service_down : a.period * a.evaluation_periods == 300])
+    error_message = "A normal deploy must not raise the alarm: it takes five minutes with no task."
+  }
+}
+
+run "a_queue_nobody_reads_raises_an_alarm" {
+  assert {
+    condition = { for k, a in aws_cloudwatch_metric_alarm.events_waiting : k => a.dimensions.QueueName } == {
+      for k, q in aws_sqs_queue.events : k => q.name
+    }
+    error_message = "Every subscriber's queue must have an alarm on its oldest event."
+  }
+  assert {
+    # Five tries, 30 seconds apart, take a failing event to its dead-letter queue, which has its own alarm.
+    condition     = alltrue([for a in aws_cloudwatch_metric_alarm.events_waiting : a.threshold > 5 * 30])
+    error_message = "An event that is only being retried must not raise this alarm."
+  }
+}
+
+run "a_database_that_stopped_growing_raises_an_alarm" {
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.database_storage.dimensions.DBInstanceIdentifier == aws_db_instance.main.identifier &&
+      aws_cloudwatch_metric_alarm.database_storage.comparison_operator == "LessThanThreshold" &&
+      # 5% of 20 GB, in bytes: below the 10% at which RDS grows the volume by itself.
+      aws_cloudwatch_metric_alarm.database_storage.threshold == 1073741824
+    )
+    error_message = "The database must alarm when its free storage falls under 5%."
+  }
+}
+
+run "every_alarm_reaches_the_alarms_topic" {
+  assert {
+    condition = alltrue([
+      for a in concat(
+        values(aws_cloudwatch_metric_alarm.events_dead),
+        values(aws_cloudwatch_metric_alarm.service_down),
+        values(aws_cloudwatch_metric_alarm.events_waiting),
+        [aws_cloudwatch_metric_alarm.database_storage],
+      ) : a.alarm_actions == toset([aws_sns_topic.alarms.arn])
+    ])
+    error_message = "An alarm that is sent nowhere tells nobody."
   }
 }
 

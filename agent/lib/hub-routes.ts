@@ -1,4 +1,5 @@
 import { HttpError } from "eve/channels/auth";
+import type { MainAgent, Profile } from "#lib/about.ts";
 import {
   crossSite,
   fromWebApp,
@@ -179,9 +180,6 @@ const isTimeZone = (zone: string) => {
   }
 };
 
-/** A profile as the web app and the agent read it; unset is "". */
-export type Profile = { name: string; timeZone: string; workStart: string; workEnd: string };
-
 const profileOut = (row: ProfileRow | undefined) => ({
   name: row?.name ?? "",
   timeZone: row?.time_zone ?? "",
@@ -191,6 +189,16 @@ const profileOut = (row: ProfileRow | undefined) => ({
   quietStart: row?.quiet_start ?? "",
   quietEnd: row?.quiet_end ?? "",
 });
+
+/** The verified person's own main agent, as they set it up. */
+export async function mainAgentOf(person: Person): Promise<MainAgent | null> {
+  const [row] = await transaction(person, (query) =>
+    query<MainAgent>(
+      "select name, job, instructions from agent where kind = 'main' and removed_at is null",
+    ),
+  );
+  return row ?? null;
+}
 
 /** The verified person's own profile. */
 export async function profileOf(person: Person): Promise<Profile> {

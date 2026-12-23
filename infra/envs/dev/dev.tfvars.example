@@ -12,8 +12,14 @@ ai_gateway_url = "https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway_id>
 model_default  = "dynamic/<route>" # a gateway dynamic route, or provider/model
 model_context_tokens = 200000 # that model's context window, in tokens
 
+# Send the sign-in codes from signin@<domain> instead of from WorkOS (docs/deploy.md, Email).
+# own_email = true
+
 workos_client_id = "client_..." # WorkOS dashboard, API Keys: the client id (public, not the API key)
 signup_allow     = "you@example.com, example.com" # who may sign up: addresses and domains; "" for nobody
+
+# The PostHog EU project's token (public: it can only send). Empty, or left out, sends no telemetry.
+# posthog_key = "phc_..."
 
 # The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
 # github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
