@@ -152,9 +152,10 @@ Hop by hop:
    the cookie is cleared: `401 sign_in_required`.
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
-10. **Limits.** Over ten minutes: 3 code requests per address, 10 per caller and 100 in all; 5 code
-    checks per address and 30 per caller. Then `429 slow_down`. The 100 in all keeps a flood of
-    made-up addresses, which bounce, from getting our email stopped by SES. Addresses are
+10. **Limits.** Over ten minutes: 3 code requests per address and 10 per caller; 5 code checks per
+    address and 30 per caller. Then `429 slow_down`. Once the hub sends the codes itself, also 100
+    code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
+    flood can then keep new sign-ins out for some minutes. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
     reports. These are counted in the process's memory, so a restart resets them. The edge counts
     too: a Cloudflare rate rule on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address,
