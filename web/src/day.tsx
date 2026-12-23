@@ -12,7 +12,7 @@ import {
 } from "react";
 import { type Profile, saveProfile, timeIn } from "./data/settings.ts";
 import { SearchMenu } from "./menu.tsx";
-import { Icon, Mascot, Notice, useSave } from "./ui.tsx";
+import { Icon, inView, Mascot, Notice, useSave } from "./ui.tsx";
 
 type Edge = "workStart" | "workEnd" | "quietStart" | "quietEnd";
 
@@ -327,7 +327,7 @@ export function Day(props: { profile: Profile; onSaved: (saved: Profile) => void
         </div>
       </div>
       {failed && (
-        <Notice role="alert" loud={{ label: "Try again", onPick: settle }}>
+        <Notice role="alert" ref={inView} loud={{ label: "Try again", onPick: settle }}>
           Did not save.
         </Notice>
       )}

@@ -327,7 +327,6 @@
   gap: 6px;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
 }
 
 /* Always fits, and the ring round a page the person has stands outside it. */

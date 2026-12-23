@@ -17,6 +17,7 @@ import {
   Icon,
   IconButton,
   type IconName,
+  inView,
   Mascot,
   Notice,
   NotSaved,
@@ -394,6 +395,7 @@ function Job(props: { ready: boolean; job: Draft; instructions: Draft }) {
       {job.failed || instructions.failed ? (
         <Notice
           role="alert"
+          ref={inView}
           loud={{
             label: "Try again",
             onPick: () => {

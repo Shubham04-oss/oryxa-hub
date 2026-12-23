@@ -202,11 +202,14 @@ describe("saving by itself", () => {
 
   it("says when it did not save, keeps what was set, and tries again", async () => {
     answers = [no];
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView");
     await show(asha);
     await type(name(), "Noor");
     await key(name(), "Enter");
     await settled();
     const alert = () => page.querySelector("[role=alert]")?.textContent;
+    // It stands under the hours, which a short window has no room for.
+    expect(inView.mock.contexts).toEqual([page.querySelector("[role=alert]")]);
     expect(alert()).toBe("Did not save.Try again");
     expect(name().value).toBe("Noor");
     expect(onSaved).not.toHaveBeenCalled();

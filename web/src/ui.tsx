@@ -4,6 +4,7 @@ import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import {
   type ComponentProps,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useId,
@@ -248,6 +249,9 @@ export function IconButton({
 
 type Act = { label: string; onPick(): void };
 
+/** A ref for what went wrong, said at the end of a view that scrolls: it may be out of sight there. */
+export const inView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 /** One line about how things stand, and at most two things to do about it. */
 export function Notice(props: {
   icon?: IconName;
@@ -255,9 +259,10 @@ export function Notice(props: {
   quiet?: Act;
   loud?: Act;
   role?: "status" | "alert";
+  ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="notice-line" role={props.role ?? "status"}>
+    <div className="notice-line" role={props.role ?? "status"} ref={props.ref}>
       {props.icon && <Icon name={props.icon} size={15} />}
       <span className="notice-says">{props.children}</span>
       {props.quiet && (

@@ -16,7 +16,18 @@ import {
 import { Day } from "../day.tsx";
 import { type Notification, turn, turnedOn } from "../notify.ts";
 import { Question } from "../question.tsx";
-import { Button, Icon, IconButton, type Load, Loaded, Mascot, Switch, useLoad } from "../ui.tsx";
+import {
+  Button,
+  Icon,
+  IconButton,
+  inView,
+  type Load,
+  Loaded,
+  Mascot,
+  narrow,
+  Switch,
+  useLoad,
+} from "../ui.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
@@ -92,7 +103,12 @@ export function SettingsView(props: {
   const [saved, setSaved] = useState<Profile>();
   const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
   return (
-    <Tabs.Root className="settings-tabs" orientation="vertical" defaultValue={props.tab ?? "you"}>
+    <Tabs.Root
+      className="settings-tabs"
+      // As settings.css draws the tabs.
+      orientation={narrow() ? "horizontal" : "vertical"}
+      defaultValue={props.tab ?? "you"}
+    >
       <div className="settings-nav">
         <h1 id="settings-heading">Settings</h1>
         <Tabs.List className="settings-list" aria-labelledby="settings-heading">
@@ -218,7 +234,7 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
           ))}
         </div>
         {refused && (
-          <p className="settings-note" role="alert">
+          <p className="settings-note" role="alert" ref={inView}>
             Your browser doesn’t allow notifications here. Allow them in its settings, then turn
             this on.
           </p>
@@ -245,7 +261,7 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
           </span>
           <span className="settings-what">
             {name && <strong>{name}</strong>}
-            <span className={name ? "settings-line trunc" : "trunc"}>{email}</span>
+            <span className={name ? "settings-line" : undefined}>{email}</span>
           </span>
           <Button small onClick={props.onSignOut}>
             Sign out

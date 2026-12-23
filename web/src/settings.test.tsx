@@ -148,6 +148,16 @@ describe("settings tabs", () => {
     expect(text()).not.toContain("Asha");
   });
 
+  it("the arrow keys go the way its tabs are drawn: down a column, or along a row when narrow", async () => {
+    await show();
+    await key(named("tab", "You") as Element, "ArrowDown");
+    expect(document.activeElement).toBe(named("tab", "Notifications"));
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    await show();
+    await key(named("tab", "Notifications") as Element, "ArrowRight");
+    expect(document.activeElement).toBe(named("tab", "Account"));
+  });
+
   it("has no This Mac tab in a browser, or in a Mac app without the bridge", async () => {
     await show();
     expect(named("tab", "Account")).toBeDefined();
@@ -206,9 +216,12 @@ describe("notifications", () => {
   it("says so when the browser refuses, or has no notifications, and stays off", async () => {
     answer = "denied";
     await open();
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView");
     await press("switch", "Finished a task");
     expect(on("Finished a task")).toBe("false");
     expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+    // It stands under the switches, which a short window has no room for.
+    expect(inView.mock.contexts).toEqual([page.querySelector("[role=alert]")]);
     answer = "granted";
     await press("switch", "Finished a task");
     expect(on("Finished a task")).toBe("true");

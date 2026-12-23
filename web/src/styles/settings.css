@@ -132,7 +132,6 @@
   padding: 0 4px 20px;
   margin: 0 -4px;
   overflow-y: auto;
-  scrollbar-width: none;
 }
 
 .settings-line {
@@ -201,6 +200,7 @@ header > .settings-line {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .settings-card {

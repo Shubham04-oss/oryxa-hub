@@ -286,10 +286,13 @@ describe("its job", () => {
     let down = true;
     const { sent } = await open({}, () => (down ? fails() : undefined));
     await pick("Job");
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView");
     await type(field("Job"), "Planning");
     await leave(field("Job"));
     await pass(800);
     expect(says()).toContain("Did not save.");
+    // It stands under the instructions, which a short window has no room for.
+    expect(inView.mock.contexts).toEqual([document.querySelector("aside [role=alert]")]);
     await press("button", "Your agent");
     await press("button", "Your agent");
     await pick("Job");
