@@ -318,6 +318,46 @@ run "hub_task_may_only_publish_to_its_bus_search_the_web_and_run_its_browser" {
   }
 }
 
+run "workos_sends_the_codes_until_own_email_is_on" {
+  assert {
+    condition = (
+      length(aws_sesv2_configuration_set.main) == 0 && length(aws_iam_role_policy.hub_email) == 0 &&
+      local.hub_environment.HUB_EMAIL_FROM == "" && local.hub_environment.HUB_EMAIL_SET_ARN == ""
+    )
+    error_message = "With own_email off the hub must neither send email nor be allowed to."
+  }
+}
+
+run "the_hub_may_only_send_as_its_one_address" {
+  variables {
+    own_email = true
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_email[0].policy).Statement == [{
+      Effect = "Allow"
+      Action = "ses:SendEmail"
+      Resource = [
+        "arn:aws:ses:ap-south-1:000000000000:identity/example.com",
+        aws_sesv2_configuration_set.main[0].arn,
+      ]
+      Condition = { StringEquals = { "ses:FromAddress" = "signin@example.com" } }
+    }]
+    error_message = "The hub's task may send as signin@<domain>, through its own set, and nothing else."
+  }
+  assert {
+    # The domain's DMARC policy is strict: a sender on hub.<domain> would be quarantined.
+    condition     = local.hub_environment.HUB_EMAIL_FROM == "Oryxa <signin@example.com>"
+    error_message = "The sender must be on the domain itself."
+  }
+  assert {
+    condition = (
+      aws_sesv2_configuration_set.main[0].delivery_options[0].tls_policy == "REQUIRE" &&
+      toset(aws_sesv2_configuration_set.main[0].suppression_options[0].suppressed_reasons) == toset(["BOUNCE", "COMPLAINT"])
+    )
+    error_message = "A code never travels in the clear, and never again to an address that bounced."
+  }
+}
+
 run "events_task_holds_only_its_own_database_role" {
   override_resource {
     target = aws_secretsmanager_secret.events_database_url

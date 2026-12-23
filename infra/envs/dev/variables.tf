@@ -101,6 +101,12 @@ variable "edge_rate_limit" {
   default     = false
 }
 
+variable "own_email" {
+  description = "Send the sign-in codes ourselves, as signin@<domain> through SES. Off, WorkOS sends them. The domain must be verified in SES first (docs/deploy.md, Email)."
+  type        = bool
+  default     = false
+}
+
 variable "workos_client_id" {
   type        = string
   description = "The WorkOS application the web app signs people in with (client_...)"
