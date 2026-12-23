@@ -118,8 +118,22 @@ export function questionOf(
       detail: field(input, "command"),
       lasts: "once",
     };
-  if (field(input, "file_path"))
-    return { what: "Change this file?", detail: field(input, "file_path"), lasts: "once" };
+  const path = field(input, "file_path");
+  if (path && tool === "Write")
+    return {
+      what: "Write this file?",
+      detail: `${path}\n\n${field(input, "content")}`,
+      lasts: "once",
+    };
+  if (path && tool === "Edit") {
+    const lines = (sign: string, key: string) => field(input, key).replace(/^/gm, `${sign} `);
+    const where = `${path}${input.replace_all ? ", everywhere it says this" : ""}`;
+    return {
+      what: "Change this file?",
+      detail: `${where}\n\n${lines("-", "old_string")}\n${lines("+", "new_string")}`,
+      lasts: "once",
+    };
+  }
   const detail = JSON.stringify(input, null, 2);
   return { what: title ?? `Use ${tool}?`, detail, lasts: "once" };
 }
@@ -208,18 +222,25 @@ export function claude(sdk: typeof query = query): Driver {
   /** When the person's used-up plan comes back, as the last refusal said. */
   let usedUpUntil: string | undefined;
 
-  /** Found again at each check, so installing or updating Claude Code needs no restart. */
+  /**
+   * Found again at each check, so installing or updating Claude Code needs no restart. Until then the
+   * last one stands: a message may be sent meanwhile. */
   async function check(): Promise<Check> {
-    found = undefined;
     const path = await shellPath(process.env, homedir());
     const app = await find("claude", path);
-    if (!app) return { status: "not_installed" };
+    if (!app) {
+      found = undefined;
+      return { status: "not_installed" };
+    }
     const env = { ...process.env, PATH: path };
     const { stdout } = await run(app, ["--version"], { env, timeout: 10_000 }).catch(() => ({
       stdout: "",
     }));
     const version = /\d+\.\d+\.\d+/.exec(stdout)?.[0];
-    if (!version || isOld(version, oldest)) return { status: "too_old" };
+    if (!version || isOld(version, oldest)) {
+      found = undefined;
+      return { status: "too_old" };
+    }
     found = { claude: app, path };
     // Signed out, it exits with an error and still prints its answer.
     const auth = await run(app, ["auth", "status", "--json"], { env, timeout: 15_000 }).catch(

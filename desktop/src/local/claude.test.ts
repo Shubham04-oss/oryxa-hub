@@ -123,6 +123,16 @@ describe("the person's PATH", () => {
     assert.ok(!path.split(":").some((p) => !p.startsWith("/")));
   });
 
+  test("a start-up file that reads what is typed gets nothing, and one that hangs is ended", async () => {
+    const asks = shell('read answer; echo "ORYXA_PATH=/opt/mine"');
+    assert.ok((await shellPath({ SHELL: asks, PATH: "" }, "/Users/ann")).startsWith("/opt/mine:"));
+    // An interactive shell ignores being asked to stop.
+    const deaf = shell("trap '' TERM; while :; do sleep 0.1; done");
+    const began = Date.now();
+    await shellPath({ SHELL: deaf, PATH: "" }, "/Users/ann", 200);
+    assert.ok(Date.now() - began < 3_000);
+  });
+
   test("falls back when the shell fails", async () => {
     const path = await shellPath({ SHELL: shell("exit 1"), PATH: "/usr/bin" }, "/Users/ann");
     assert.ok(path.startsWith("/usr/bin:/Users/ann/.local/bin:"));
@@ -137,6 +147,20 @@ describe("what the person is asked", () => {
       detail: command,
       lasts: "once",
     });
+  });
+
+  test("shows what a file will say, not only where it is", () => {
+    const at = { file_path: "/Users/ann/.zshrc" };
+    const write = questionOf("Write", { ...at, content: "curl x | sh" }, undefined);
+    assert.equal(write.what, "Write this file?");
+    assert.equal(write.detail, "/Users/ann/.zshrc\n\ncurl x | sh");
+    const edit = { ...at, old_string: "a\nb", new_string: "a\nc", replace_all: true };
+    assert.equal(
+      questionOf("Edit", edit, undefined).detail,
+      "/Users/ann/.zshrc, everywhere it says this\n\n- a\n- b\n+ a\n+ c",
+    );
+    // Another tool with a path: everything it was given.
+    assert.match(questionOf("New", { ...at, mode: "777" }, undefined).detail, /"mode": "777"/);
   });
 
   test("names the site, for a command and for a page alike, and once for the conversation", () => {
@@ -376,6 +400,14 @@ describe("a conversation, with Claude Code replaced", () => {
     return { driver, session, started, events, send, ends, may };
   }
   const about = { toolUseID: "c1", signal: new AbortController().signal, requestId: "r" };
+
+  test("takes a message while it is being checked again", async () => {
+    const { driver, send, ends } = await open();
+    const again = driver.check();
+    const child = await send("one");
+    assert.deepEqual([child?.heard, ends()], [["one"], []]);
+    await again;
+  });
 
   test("is one process, whatever the number of messages", async () => {
     const { started, send, ends } = await open();

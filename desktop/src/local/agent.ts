@@ -56,6 +56,17 @@ export function answersIn(answer: unknown, choices: readonly Choice[]): Answers 
   return whole ? (Object.fromEntries(entries) as Answers) : undefined;
 }
 
+/**
+ * What a yes allows, as it really is: a character that would hide or reorder part of it is written
+ * out, and a gap that would push the rest out of view is counted.
+ */
+const inFull = (text: string) =>
+  text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+      c === "\n" || c === "\t" ? c : `\\u{${c.codePointAt(0)?.toString(16)}}`,
+    )
+    .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
+
 type Said = { who: "person" | App; text: string };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
@@ -112,7 +123,12 @@ export function localAgent(
         show({ by, ...event });
       },
       ask: async (question) =>
-        (await wait(by, (id) => ({ by, type: "ask", id, question }))) === true,
+        (await wait(by, (id) => ({
+          by,
+          type: "ask",
+          id,
+          question: { ...question, detail: inFull(question.detail) },
+        }))) === true,
       async choose(choices) {
         const answers = answersIn(
           await wait(by, (id) => ({ by, type: "choose", id, choices })),

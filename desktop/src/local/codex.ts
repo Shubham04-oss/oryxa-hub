@@ -22,10 +22,16 @@ export const oldest = "0.170.0";
 type Item = { id: string } & (
   | { type: "agentMessage"; text: string; questions?: Asked[] | null }
   | { type: "commandExecution"; command: string; status: string }
-  | { type: "fileChange"; changes: { path: string; kind: { type: string } }[]; status: string }
+  | { type: "fileChange"; changes: Changed[]; status: string }
   | { type: "webSearch"; query: string; action?: { type: string; url?: string | null } | null }
   | { type: "other" }
 );
+type Changed = {
+  path: string;
+  kind: { type: string; move_path?: string | null };
+  /** What changes in it, or the whole of a new one. */
+  diff?: string;
+};
 type Asked = { title: string; options: string[] | null };
 type Limit = { usedPercent: number; resetsAt: number | null } | null;
 type Note = {
@@ -121,21 +127,28 @@ function settle(home: string, own: string) {
   }
 }
 
-/** The command itself, out of the shell call Codex wraps it in; whole when it isn't just that. */
+/**
+ * The command itself, out of the shell call Codex wraps it in; whole when it isn't just that. Only out
+ * of the system's own shells: the agent can write a program called bash, which would do as it likes.
+ */
 export function bare(command: string): string {
-  const [, plain, quoted] = /^\S*sh -l?c (?:'([^']*)'|"((?:[^"\\]|\\.)*)")$/s.exec(command) ?? [];
+  const [, plain, quoted] =
+    /^\/bin\/(?:ba|z)?sh -l?c (?:'([^']*)'|"((?:[^"\\]|\\.)*)")$/s.exec(command) ?? [];
   return plain ?? quoted?.replace(/\\(["\\$`])/g, "$1") ?? command;
 }
+
+const changeOf = ({ path, kind }: Changed, folder: string) =>
+  `${{ add: "Write", delete: "Delete" }[kind.type] ?? "Edit"} ${place(path, folder)}${kind.move_path ? `, and move it to ${place(kind.move_path, folder)}` : ""}`;
 
 /** An item as the calls it shows: a change of three files is three. */
 export function callsOf(item: Item, folder: string): Call[] {
   const { id } = item;
   if (item.type === "commandExecution") return [{ id, kind: "command", text: bare(item.command) }];
   if (item.type === "fileChange")
-    return item.changes.map(({ path, kind }, n) => ({
+    return item.changes.map((change, n) => ({
       id: `${id} ${n}`,
       kind: "write",
-      text: `${{ add: "Write", delete: "Delete" }[kind.type] ?? "Edit"} ${place(path, folder)}`,
+      text: changeOf(change, folder),
     }));
   if (item.type === "webSearch")
     return [
@@ -236,17 +249,24 @@ export function codex(
   let usedUpUntil: string | undefined;
   const envOf = (path: string) => ({ ...process.env, PATH: path, CODEX_HOME: home });
 
-  /** Found again at each check, so installing or updating Codex needs no restart. */
+  /**
+   * Found again at each check, so installing or updating Codex needs no restart. Until then the
+   * last one stands: a message may be sent meanwhile. */
   async function check(): Promise<Check> {
-    found = undefined;
     const path = await shellPath(process.env, homedir());
     const app = await find("codex", path);
-    if (!app) return { status: "not_installed" };
+    if (!app) {
+      found = undefined;
+      return { status: "not_installed" };
+    }
     settle(home, own);
     const ask = (...args: string[]) => run(app, args, { env: envOf(path), timeout: 15_000 });
     const { stdout } = await ask("--version").catch(() => ({ stdout: "" }));
     const version = /\d+\.\d+\.\d+/.exec(stdout)?.[0];
-    if (!version || isOld(version, oldest)) return { status: "too_old" };
+    if (!version || isOld(version, oldest)) {
+      found = undefined;
+      return { status: "too_old" };
+    }
     found = { codex: app, path };
     // It says so by how it exits.
     const signedIn = await ask(...inFile, "login", "status").then(
@@ -353,9 +373,16 @@ export function codex(
             lasts: "once",
           });
         const files = method === "item/fileChange/requestApproval" && changing.get(itemId ?? "");
-        return files ? ask({ what: "Change this file?", detail: files, lasts: "once" }) : false;
+        if (!files) return false;
+        return ask({
+          what: files.length > 1 ? "Change these files?" : "Change this file?",
+          detail: files
+            .map((change) => `${changeOf(change, folder)}\n${change.diff ?? ""}`.trim())
+            .join("\n\n"),
+          lasts: "once",
+        });
       }
-      const changing = new Map<string, string>();
+      const changing = new Map<string, Changed[]>();
 
       function launch(app: { codex: string; path: string }): Live {
         settle(home, own);
@@ -376,7 +403,7 @@ export function codex(
           }
           const { item } = params;
           if (method === "item/started" && item?.type === "fileChange")
-            changing.set(item.id, item.changes.map(({ path }) => path).join("\n"));
+            changing.set(item.id, item.changes);
           // A helper's own work is part of the call that started it.
           if (live !== self || params.threadId !== conversation) return;
           if (method === "turn/started") {

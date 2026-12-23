@@ -14,12 +14,21 @@ export const isOld = (version: string, oldest: string) =>
  * The person's own PATH. An app opened from Finder gets only the system's folders, where neither
  * their AI apps nor their tools are, so this asks their login shell.
  */
-export async function shellPath(env: NodeJS.ProcessEnv, home: string): Promise<string> {
-  // Marked, since a login shell may print a greeting first.
-  const { stdout } = await run(env.SHELL || "/bin/zsh", ["-ilc", 'echo "ORYXA_PATH=$PATH"'], {
+export async function shellPath(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  timeout = 5_000,
+): Promise<string> {
+  // Marked, since a login shell may print a greeting first. Ended outright past its time: an
+  // interactive shell ignores being asked.
+  const asking = run(env.SHELL || "/bin/zsh", ["-ilc", 'echo "ORYXA_PATH=$PATH"'], {
     env,
-    timeout: 5_000,
-  }).catch(() => ({ stdout: "" }));
+    timeout,
+    killSignal: "SIGKILL",
+  });
+  // Nobody is there to type what a start-up file asks for.
+  asking.child.stdin?.end();
+  const { stdout } = await asking.catch(() => ({ stdout: "" }));
   const own = /^ORYXA_PATH=(.*)$/m.exec(stdout)?.[1] ?? "";
   const usual = [join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
   const all = [...own.split(delimiter), ...(env.PATH ?? "").split(delimiter), ...usual];

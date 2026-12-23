@@ -75,6 +75,13 @@ test("shows the command, not the shell around it, and never less than what runs"
     ["/bin/zsh -lc 'ls' && rm -rf /", "/bin/zsh -lc 'ls' && rm -rf /"],
     ["/bin/zsh -lc 'ls' 'rm'", "/bin/zsh -lc 'ls' 'rm'"],
     ["python3 x.py", "python3 x.py"],
+    // A shell of the agent's own making, or one only named like one.
+    [
+      "/Users/ann/Oryxa/Workspace/bash -lc 'git status'",
+      "/Users/ann/Oryxa/Workspace/bash -lc 'git status'",
+    ],
+    ["./sh -c 'ls'", "./sh -c 'ls'"],
+    ["bash -lc 'ls'", "bash -lc 'ls'"],
   ] as const)
     assert.equal(bare(command), shown);
 });
@@ -251,6 +258,14 @@ describe("a conversation with Codex", () => {
     assert.match(readFileSync(join(home, "config.toml"), "utf8"), /default_permissions/);
   });
 
+  test("takes a message while it is being checked again", async () => {
+    const { driver, send, said, ends } = await open(() => false);
+    const again = driver.check();
+    const child = await send("one");
+    assert.deepEqual([child && said(child), ends()], [["one"], []]);
+    await again;
+  });
+
   test("one process for the conversation, asking us before it leaves the workspace", async () => {
     const { started, send, said, ends } = await open(() => false);
     const child = await send("one", { ...asks, about: "Be Atlas." });
@@ -283,11 +298,24 @@ describe("a conversation with Codex", () => {
       let answer = await child.asks("item/commandExecution/requestApproval", { command });
       assert.deepEqual(answer()?.result, { decision: yes ? "accept" : "decline" });
       assert.equal((asked[0] as Question).detail, "npm i");
-      const changes = [{ path: "/etc/hosts", kind: { type: "update" } }];
+      const changes = [
+        { path: "/etc/hosts", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-a\n+b\n" },
+        { path: "notes.txt", kind: { type: "update", move_path: "/Users/ann/.zshrc" }, diff: "" },
+        { path: "old.txt", kind: { type: "delete" }, diff: "gone" },
+      ];
       await child.says("item/started", { item: { id: "f", type: "fileChange", changes } });
       answer = await child.asks("item/fileChange/requestApproval", { itemId: "f" });
       assert.deepEqual(answer()?.result, { decision: yes ? "accept" : "decline" });
-      assert.equal((asked[1] as Question).detail, "/etc/hosts");
+      const { what, detail } = asked[1] as Question;
+      assert.equal(what, "Change these files?");
+      assert.equal(
+        detail,
+        [
+          "Edit /etc/hosts\n@@ -1 +1 @@\n-a\n+b",
+          "Edit notes.txt, and move it to /Users/ann/.zshrc",
+          "Delete old.txt\ngone",
+        ].join("\n\n"),
+      );
     }
   });
 
