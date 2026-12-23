@@ -178,9 +178,11 @@ paid for between them.
   types or chooses. Each answers with the page as text: every thing on it by its role and name. When
   each may run is in [auth.md](auth.md), section 3.4. A conversation's steps take turns on its one
   page, and a browser that stopped answering is left for a new one at the next open.
-- **The person watches.** The page shows live in a sidebar at the right of the chat, about 500 px
-  wide, with a button at the header's far right. Amazon's DCV player draws it, straight from AWS: the
-  hub only signs its address. The player's files ship with the web app, under `/dcvjs`.
+- **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
+  wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
+  it, or sit in a small window over the chat. The button at the header's far right hides and shows the
+  panel. Amazon's DCV player draws the page, straight from AWS: the hub only signs its address. The
+  player's files ship with the web app, under `/dcvjs`.
 - **Take over and Give back.** Taking over switches off the agent's connection at AWS, so it can
   neither see nor touch the page until it is given back. Giving it back sends the agent a message, and
   it looks at the page and carries on; while a card waits for the person's yes, their answer does that
