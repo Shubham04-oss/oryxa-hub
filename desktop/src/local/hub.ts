@@ -1,11 +1,12 @@
 // The agent as its person set it up on the hub, so the one on this Mac is the same agent.
+import { setTimeout } from "node:timers/promises";
 import { agentText, type MainAgent, type Profile, profileText } from "../../../agent/lib/about.ts";
 import type { Agent } from "./driver.ts";
 
 /** Before the hub has answered, or for someone not signed in to it: no name, and it asks. */
-export const unknown: Agent = { about: "", permission: "ask" };
+export const unknown: Agent = { about: "", permission: "ask", paused: false };
 
-type Row = MainAgent & { kind: string; permission: string };
+type Row = MainAgent & { kind: string; permission: string; state: string };
 
 /** `get` reads one of the hub's data routes, as the signed-in person. */
 export async function agentOnHub(get: (route: string) => Promise<unknown>): Promise<Agent> {
@@ -19,5 +20,30 @@ export async function agentOnHub(get: (route: string) => Promise<unknown>): Prom
     about: [agentText(main), profileText(profile)].filter(Boolean).join("\n\n"),
     // Anything but the hub's own word for it means asking.
     permission: main.permission === "do_anything" ? "do_anything" : "ask",
+    paused: main.state === "paused",
+  };
+}
+
+/**
+ * The agent of whoever is signed in, as of the last `refresh`. A hub that refuses, can't be reached
+ * or takes longer than `patience` leaves it `unknown`: what it said before may be about someone who
+ * has signed out since. ponytail: so an outage also forgets that the agent is off.
+ */
+export function signedInAgent(get: (route: string) => Promise<unknown>, patience = 15_000) {
+  let agent = unknown;
+  let settled = Promise.resolve();
+  return {
+    now: () => agent,
+    /** Once every look at the hub begun by now is over. */
+    settled: () => settled,
+    refresh() {
+      const late = setTimeout(patience, unknown, { ref: false });
+      const read = Promise.race([agentOnHub(get), late]).catch(() => unknown);
+      // In the order they began, so that an older answer never replaces a newer one.
+      settled = settled.then(async () => {
+        agent = await read;
+      });
+      return settled;
+    },
   };
 }

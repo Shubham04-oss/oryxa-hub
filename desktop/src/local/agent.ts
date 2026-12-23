@@ -146,6 +146,8 @@ export function localAgent(
 
     /** `to` is the app the person picked for this message. */
     send(to: App, text: string, files: readonly Attached[] = []) {
+      const now = agentNow();
+      if (now.paused) return show({ by: to, type: "end", end: "off" });
       let message = text;
       try {
         mkdirSync(folder, { recursive: true });
@@ -165,7 +167,7 @@ export function localAgent(
       const before = missed(said.slice(side.seen).filter(({ who }) => who !== to));
       said.push({ who: "person", text: message });
       side.seen = said.length;
-      side.session.send(message, agentNow(), before);
+      side.session.send(message, now, before);
     },
 
     /** Cuts the reply short; every question it was waiting on is a no. */
@@ -183,3 +185,20 @@ export function localAgent(
     },
   };
 }
+
+/**
+ * The same agent, whose messages go once `ready`: the hub has said whose agent it is, and whether it
+ * is on. Stopping and starting over never wait; they come again for a message that did.
+ */
+export const sendingAfter = (ready: () => Promise<void>, agent: LocalAgent): LocalAgent => ({
+  ...agent,
+  send: (...message) => ready().then(() => agent.send(...message)),
+  stop() {
+    agent.stop();
+    return ready().then(agent.stop);
+  },
+  reset() {
+    agent.reset();
+    return ready().then(agent.reset);
+  },
+});

@@ -10,13 +10,16 @@ export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "lim
 /** `plan` is the person's own, such as "Max". `until` is when a used-up one comes back. */
 export type Check = { status: Status; plan?: string; until?: string };
 
-/** Why a turn ended. `limit` is the person's own plan used up. */
-export type End = "done" | "stopped" | "limit" | "signed_out" | "failed";
+/** Why a turn ended. `limit` is the person's own plan used up; `off`, that it never began. */
+export type End = "done" | "stopped" | "limit" | "signed_out" | "failed" | "off";
 
-/** What the agent did, for the row under its reply. `search` and `read` are of the workspace. */
+/**
+ * What the agent did, for the row under its reply. `search` and `read` are of the workspace, and
+ * `tool` is any other tool.
+ */
 export type Call = {
   id: string;
-  kind: "command" | "read" | "write" | "search" | "web" | "page";
+  kind: "command" | "read" | "write" | "search" | "web" | "page" | "tool";
   text: string;
 };
 
@@ -39,6 +42,8 @@ export type Agent = {
   /** Its name, job and instructions, and who the person is, in the words its model reads. */
   about: string;
   permission: "ask" | "do_anything";
+  /** Off: it takes no new message. */
+  paused: boolean;
 };
 
 export type TurnEvent =
