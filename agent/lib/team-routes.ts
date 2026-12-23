@@ -41,7 +41,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
-const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_TS =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const CHANGED_AT = "(extract(epoch from updated_at) * 1000000)::bigint::text as changed_at";
 const MAX_USAGE_RANGE_MS = 90 * 24 * 3600 * 1000;
 const DEFAULT_USAGE_RANGE_MS = 30 * 24 * 3600 * 1000;
@@ -59,6 +60,11 @@ const optionalKeys = (input: Record<string, unknown>, allowed: readonly string[]
 /** Fail-closed role guard against the person loaded from verified session auth. */
 export function requireRole(allowed: readonly Role[], person: Person): void {
   if (!allowed.includes(person.role)) throw forbidden();
+}
+
+/** Serializes membership and role mutations within one organization without blocking reads. */
+async function lockOrg(query: Query, orgId: string): Promise<void> {
+  await query("select 1 from org where id = $1 for no key update", [orgId]);
 }
 
 /** Re-verifies the actor's live role and active state inside a mutation transaction. */
@@ -119,6 +125,33 @@ export function inviteLimiter(nowMs = Date.now) {
   };
 }
 
+function isValidIsoTimestamp(raw: string): boolean {
+  const match = ISO_TS.exec(raw);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (match[7]) {
+    const tzHour = Number(match[8]);
+    const tzMin = Number(match[9]);
+    if (tzHour > 14 || tzMin > 59 || (tzHour === 14 && tzMin > 0)) return false;
+  }
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  return Number.isFinite(Date.parse(raw));
+}
+
 function parseDateBound(raw: string, bound: "from" | "to"): Date | null {
   const dateOnly = DATE_ONLY.exec(raw);
   if (dateOnly) {
@@ -135,9 +168,8 @@ function parseDateBound(raw: string, bound: "from" | "to"): Date | null {
     }
     return d;
   }
-  if (!ISO_TS.test(raw)) return null;
-  const ms = Date.parse(raw);
-  return Number.isFinite(ms) ? new Date(ms) : null;
+  if (!isValidIsoTimestamp(raw)) return null;
+  return new Date(Date.parse(raw));
 }
 
 function encodeAuditCursor(occurredAtIso: string, eventIdValue: string): string {
@@ -155,7 +187,7 @@ function decodeAuditCursor(raw: string): { occurredAt: string; eventId: string }
   const parts = decoded.split("|");
   if (parts.length !== 2) return null;
   const [occurredAt, id] = parts as [string, string];
-  if (!ISO_TS.test(occurredAt) || !Number.isFinite(Date.parse(occurredAt)) || !UUID.test(id)) {
+  if (!isValidIsoTimestamp(occurredAt) || !UUID.test(id)) {
     return null;
   }
   return { occurredAt, eventId: id };
@@ -334,6 +366,7 @@ export function teamHandlers(settings: WorkosSettings | null) {
       const nextRole: Role = input.role;
 
       const saved = await transaction(person, async (query) => {
+        await lockOrg(query, person.orgId);
         await assertActorRole(query, person.personId, ["owner"]);
         const [target] = await query<{ id: string; role: string; removed_at: Date | null }>(
           "select id, role, removed_at from person where id = $1 for update",
@@ -380,6 +413,7 @@ export function teamHandlers(settings: WorkosSettings | null) {
       const removed = await transaction(
         { orgId: person.orgId, personId: targetId },
         async (query) => {
+          await lockOrg(query, person.orgId);
           const actorRole = await assertActorRole(query, person.personId, ["owner", "admin"]);
           const [target] = await query<{ id: string; role: string; removed_at: Date | null }>(
             "select id, role, removed_at from person where id = $1 for update",
@@ -567,6 +601,7 @@ export function teamHandlers(settings: WorkosSettings | null) {
       const reactivated = await transaction(
         { orgId: person.orgId, personId: targetId },
         async (query) => {
+          await lockOrg(query, person.orgId);
           await assertActorRole(
             query,
             person.personId,
@@ -747,11 +782,12 @@ export function teamHandlers(settings: WorkosSettings | null) {
         );
         if (localMember) {
           if (localMember.removed_at) {
-            throw refuse(
-              409,
-              "member_removed",
-              "This person was previously removed. Reactivate them instead.",
-            );
+            return answer(409, {
+              ok: false,
+              code: "member_removed",
+              error: "This person was previously removed. Reactivate them instead.",
+              personId: localMember.id,
+            });
           }
           throw refuse(
             409,
@@ -790,19 +826,30 @@ export function teamHandlers(settings: WorkosSettings | null) {
           .listInvitations({ organizationId: orgContext.workosOrgId, email: address })
           .then((list) => list.autoPagination()),
       );
-      if (
-        existingInvites.some(
-          (inv) =>
-            inv.organizationId === orgContext.workosOrgId &&
-            inv.state === "pending" &&
-            inv.expiresAt.getTime() > Date.now(),
-        )
-      ) {
-        throw refuse(
-          409,
-          "invitation_exists",
-          "A pending invitation already exists for this email.",
+      const pendingWorkosInvites = existingInvites.filter(
+        (inv) =>
+          inv.organizationId === orgContext.workosOrgId &&
+          inv.state === "pending" &&
+          inv.expiresAt.getTime() > Date.now(),
+      );
+      if (pendingWorkosInvites.length > 0) {
+        const [localInvite] = await transaction(person, (query) =>
+          query<{ id: string }>(
+            `select id from org_invitation
+              where workos_invitation_id = any($1::text[])
+                and accepted_at is null
+                and revoked_at is null
+              order by created_at desc
+              limit 1`,
+            [pendingWorkosInvites.map((inv) => inv.id)],
+          ),
         );
+        return answer(409, {
+          ok: false,
+          code: "invitation_exists",
+          error: "A pending invitation already exists for this email.",
+          ...(localInvite ? { invitationId: localInvite.id } : {}),
+        });
       }
 
       const created = await viaWorkos(
@@ -814,20 +861,29 @@ export function teamHandlers(settings: WorkosSettings | null) {
         }),
       );
 
-      const saved = await transaction(person, async (query) => {
-        await assertActorRole(
-          query,
-          person.personId,
-          role === "admin" ? ["owner"] : ["owner", "admin"],
-        );
-        const [row] = await query<{ id: string; created_at: Date }>(
-          `insert into org_invitation (org_id, workos_invitation_id, role, invited_by)
-           values ($1, $2, $3, $4)
-           returning id, created_at`,
-          [person.orgId, created.id, role, person.personId],
-        );
-        return row as { id: string; created_at: Date };
-      });
+      let saved: { id: string; created_at: Date };
+      try {
+        saved = await transaction(person, async (query) => {
+          await assertActorRole(
+            query,
+            person.personId,
+            role === "admin" ? ["owner"] : ["owner", "admin"],
+          );
+          const [row] = await query<{ id: string; created_at: Date }>(
+            `insert into org_invitation (org_id, workos_invitation_id, role, invited_by)
+             values ($1, $2, $3, $4)
+             returning id, created_at`,
+            [person.orgId, created.id, role, person.personId],
+          );
+          return row as { id: string; created_at: Date };
+        });
+      } catch (error) {
+        // Compensate so a failed DB re-check or insert never leaves an orphaned live WorkOS invite.
+        await w.userManagement
+          .revokeInvitation(created.id)
+          .catch((reason) => console.error("workos: unavailable:", describeWorkosError(reason)));
+        throw error;
+      }
 
       if (settings) {
         waitUntil(
@@ -931,23 +987,35 @@ export function teamHandlers(settings: WorkosSettings | null) {
           w.userManagement.resendInvitation(found.inv.workos_invitation_id),
         );
 
-        const changedAt = await transaction(person, async (query) => {
-          await assertActorRole(
-            query,
-            person.personId,
-            found.inv.role === "admin" ? ["owner"] : ["owner", "admin"],
-          );
-          // WorkOS resendInvitation rotates the invitation id and token; persist the new id.
-          const [updated] = await query<{ changed_at: string }>(
-            `update org_invitation
-                set workos_invitation_id = $2, updated_at = now()
-              where id = $1 and accepted_at is null and revoked_at is null
-             returning ${CHANGED_AT}`,
-            [id, resent.id],
-          );
-          if (!updated) throw invitationNotFound();
-          return updated.changed_at;
-        });
+        let changedAt: string;
+        try {
+          changedAt = await transaction(person, async (query) => {
+            await assertActorRole(
+              query,
+              person.personId,
+              found.inv.role === "admin" ? ["owner"] : ["owner", "admin"],
+            );
+            // WorkOS resendInvitation rotates the invitation id and token; CAS-update the new id.
+            const [updated] = await query<{ changed_at: string }>(
+              `update org_invitation
+                  set workos_invitation_id = $2, updated_at = now()
+                where id = $1
+                  and workos_invitation_id = $3
+                  and accepted_at is null
+                  and revoked_at is null
+               returning ${CHANGED_AT}`,
+              [id, resent.id, found.inv.workos_invitation_id],
+            );
+            if (!updated) throw invitationNotFound();
+            return updated.changed_at;
+          });
+        } catch (error) {
+          // Compensate so a concurrent revoke or failed DB update never leaves resent.id live.
+          await w.userManagement
+            .revokeInvitation(resent.id)
+            .catch((reason) => console.error("workos: unavailable:", describeWorkosError(reason)));
+          throw error;
+        }
 
         if (settings) {
           waitUntil(
@@ -998,77 +1066,130 @@ export function teamHandlers(settings: WorkosSettings | null) {
       ["owner", "admin"],
       async (_request, person, { params, waitUntil }) => {
         const id = invitationIdParam(params.id);
-        const found = await transaction(person, async (query) => {
-          const actorRole = await assertActorRole(query, person.personId, ["owner", "admin"]);
-          const [inv] = await query<{
-            id: string;
-            workos_invitation_id: string;
-            role: string;
-            accepted_at: Date | null;
-            revoked_at: Date | null;
-          }>(
-            `select id, workos_invitation_id, role, accepted_at, revoked_at
-               from org_invitation where id = $1`,
-            [id],
-          );
-          if (!inv || inv.accepted_at || inv.revoked_at) throw invitationNotFound();
-          if (inv.role === "admin" && actorRole !== "owner") throw forbidden();
-          const [wOrg] = await query<{ workos_org_id: string }>(
-            "select workos_org_id from workos_org where org_id = $1",
-            [person.orgId],
-          );
-          return { inv, workosOrgId: wOrg?.workos_org_id ?? null };
-        });
+        // Retry once if an overlapping resend rotates workos_invitation_id before our CAS commits.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const found = await transaction(person, async (query) => {
+            const actorRole = await assertActorRole(query, person.personId, ["owner", "admin"]);
+            const [inv] = await query<{
+              id: string;
+              workos_invitation_id: string;
+              role: string;
+              accepted_at: Date | null;
+              revoked_at: Date | null;
+            }>(
+              `select id, workos_invitation_id, role, accepted_at, revoked_at
+                 from org_invitation where id = $1`,
+              [id],
+            );
+            if (!inv || inv.accepted_at || inv.revoked_at) throw invitationNotFound();
+            if (inv.role === "admin" && actorRole !== "owner") throw forbidden();
+            const [wOrg] = await query<{ workos_org_id: string }>(
+              "select workos_org_id from workos_org where org_id = $1",
+              [person.orgId],
+            );
+            return { inv, workosOrgId: wOrg?.workos_org_id ?? null };
+          });
 
-        if (!found.workosOrgId || !workos) throw invitationNotFound();
-        const w = await workos();
-        let existing: Awaited<ReturnType<typeof w.userManagement.getInvitation>>;
-        try {
-          existing = await viaWorkos(
-            w.userManagement.getInvitation(found.inv.workos_invitation_id),
-          );
-        } catch (error) {
-          if (error instanceof WorkosFailed && isWorkosNotFound(error.reason)) {
-            throw invitationNotFound();
+          if (!found.workosOrgId || !workos) throw invitationNotFound();
+          const w = await workos();
+          let existing: Awaited<ReturnType<typeof w.userManagement.getInvitation>>;
+          try {
+            existing = await viaWorkos(
+              w.userManagement.getInvitation(found.inv.workos_invitation_id),
+            );
+          } catch (error) {
+            if (error instanceof WorkosFailed && isWorkosNotFound(error.reason)) {
+              throw invitationNotFound();
+            }
+            throw error;
           }
-          throw error;
-        }
-        if (existing.organizationId !== found.workosOrgId) throw invitationNotFound();
-        if (existing.state === "accepted") {
-          throw refuse(409, "invitation_already_accepted", "This invitation was already accepted.");
-        }
-        if (existing.state === "pending") {
-          await viaWorkos(w.userManagement.revokeInvitation(found.inv.workos_invitation_id));
-        }
+          if (existing.organizationId !== found.workosOrgId) throw invitationNotFound();
+          if (existing.state === "accepted") {
+            throw refuse(
+              409,
+              "invitation_already_accepted",
+              "This invitation was already accepted.",
+            );
+          }
+          if (existing.state === "pending") {
+            try {
+              await viaWorkos(w.userManagement.revokeInvitation(found.inv.workos_invitation_id));
+            } catch (error) {
+              if (
+                error instanceof WorkosFailed &&
+                (error.reason as { status?: number } | null)?.status === 400
+              ) {
+                const refreshed = await viaWorkos(
+                  w.userManagement.getInvitation(found.inv.workos_invitation_id),
+                );
+                if (refreshed.state === "accepted") {
+                  throw refuse(
+                    409,
+                    "invitation_already_accepted",
+                    "This invitation was already accepted.",
+                  );
+                }
+                // Concurrently revoked (e.g. by resend); fall through to CAS so we catch rotation.
+              } else {
+                throw error;
+              }
+            }
+          }
 
-        await transaction(person, async (query) => {
-          await assertActorRole(
-            query,
-            person.personId,
-            found.inv.role === "admin" ? ["owner"] : ["owner", "admin"],
-          );
-          const updated = await query(
-            `update org_invitation
-                set revoked_at = now(), revoked_by = $2, updated_at = now()
-              where id = $1 and accepted_at is null and revoked_at is null
-             returning id`,
-            [id, person.personId],
-          );
-          if (updated.length === 0) throw invitationNotFound();
-        });
+          const outcome = await transaction(person, async (query) => {
+            await assertActorRole(
+              query,
+              person.personId,
+              found.inv.role === "admin" ? ["owner"] : ["owner", "admin"],
+            );
+            const updated = await query(
+              `update org_invitation
+                  set revoked_at = now(), revoked_by = $2, updated_at = now()
+                where id = $1
+                  and workos_invitation_id = $3
+                  and accepted_at is null
+                  and revoked_at is null
+               returning id`,
+              [id, person.personId, found.inv.workos_invitation_id],
+            );
+            if (updated.length > 0) return "revoked" as const;
+            const [current] = await query<{
+              workos_invitation_id: string;
+              accepted_at: Date | null;
+              revoked_at: Date | null;
+            }>(
+              `select workos_invitation_id, accepted_at, revoked_at
+                 from org_invitation where id = $1`,
+              [id],
+            );
+            if (
+              current &&
+              !current.accepted_at &&
+              !current.revoked_at &&
+              current.workos_invitation_id !== found.inv.workos_invitation_id
+            ) {
+              return "rotated" as const;
+            }
+            return "gone" as const;
+          });
 
-        waitUntil(
-          publish({
-            id: eventId("invitation.revoked", id),
-            version: 1,
-            time: now(),
-            org: person.orgId,
-            person: person.personId,
-            type: "invitation.revoked",
-            data: { invitation: id },
-          }),
-        );
-        return answer(200, { ok: true });
+          if (outcome === "revoked") {
+            waitUntil(
+              publish({
+                id: eventId("invitation.revoked", id),
+                version: 1,
+                time: now(),
+                org: person.orgId,
+                person: person.personId,
+                type: "invitation.revoked",
+                data: { invitation: id },
+              }),
+            );
+            return answer(200, { ok: true });
+          }
+          if (outcome === "gone") throw invitationNotFound();
+        }
+        throw refuse(409, "invitation_rotated", "This invitation was just resent. Try again.");
       },
       () => invitationNotFound().response,
     ),
@@ -1138,6 +1259,7 @@ export function teamHandlers(settings: WorkosSettings | null) {
       );
 
       const changedAt = await transaction(person, async (query) => {
+        await lockOrg(query, person.orgId);
         await assertActorRole(query, person.personId, ["owner", "admin"]);
         const [updated] = await query<{ changed_at: string }>(
           `update org set name = $2, updated_at = now() where id = $1 returning ${CHANGED_AT}`,
@@ -1185,6 +1307,7 @@ export function teamHandlers(settings: WorkosSettings | null) {
       }
 
       const changedAt = await transaction(person, async (query) => {
+        await lockOrg(query, person.orgId);
         await assertActorRole(query, person.personId, ["owner"]);
         // Lock actor and target in deterministic id order to avoid deadlocks.
         const rows = await query<{ id: string; role: string; removed_at: Date | null }>(

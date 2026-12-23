@@ -436,6 +436,92 @@ describe("invitation lookup, acceptance, and auth interop", needsDatabase, () =>
     assert.equal(replay.body.code, "invitation_invalid");
   });
 
+  test("recovers invited admin role when invitation was accepted outside the hub before first sign-in", async () => {
+    const owner = new Browser();
+    const ownerMe = await owner.signUp("owner-ext@example.com", "External Accept Co");
+
+    const invited = await owner.teamCall("POST", "team/invitations", {
+      email: "extadmin@elsewhere.test",
+      role: "admin",
+    });
+    assert.equal(invited.status, 201);
+    await settle();
+    const workosInv = tokenFor("extadmin@elsewhere.test");
+    published();
+
+    // Simulate the invitee accepting WorkOS's own email link outside the hub (no hub request yet).
+    standIn.acceptInvitation(workosInv.id);
+
+    // Invitee now signs in normally via Magic Auth without any invitationToken.
+    const invitee = new Browser();
+    const verified = await invitee.signInWithCode("extadmin@elsewhere.test");
+    assert.deepEqual(verified.body, { ok: true, next: "done" });
+    await settle();
+
+    const me = await invitee.authCall("me");
+    assert.equal(me.status, 200);
+    assert.equal(me.body.role, "admin");
+    assert.equal(me.body.organization?.id, ownerMe.organization?.id);
+
+    // org_invitation row is marked accepted with accepted_person_id and accepted_at.
+    const [row] = await db.superuser<{
+      accepted_person_id: string | null;
+      accepted_at: Date | null;
+    }>(
+      `select accepted_person_id, accepted_at from org_invitation where id = '${invited.body.invitation?.id}'`,
+    );
+    assert.equal(row?.accepted_person_id, me.body.person);
+    assert.ok(row?.accepted_at);
+
+    const acceptedEvent = published().find((e) => e.type === "invitation.accepted");
+    assert.deepEqual(acceptedEvent?.data, {
+      invitation: invited.body.invitation?.id,
+      role: "admin",
+    });
+  });
+
+  test("recovers invited admin role for multi-org user choosing an org whose invite was accepted outside the hub", async () => {
+    const existingUser = new Browser();
+    await existingUser.signUp("multi-ext@example.com", "First Home Co");
+
+    const owner2 = new Browser();
+    const org2Me = await owner2.signUp("owner-ext2@example.com", "Second Home Co");
+    const invited = await owner2.teamCall("POST", "team/invitations", {
+      email: "multi-ext@example.com",
+      role: "admin",
+    });
+    assert.equal(invited.status, 201);
+    await settle();
+    const workosInv = tokenFor("multi-ext@example.com");
+    published();
+
+    // Accepted outside the hub (or after a rotated refresh token prevented personFor from running).
+    standIn.acceptInvitation(workosInv.id);
+
+    // User signs in again, sees both orgs, and chooses Second Home Co.
+    const freshBrowser = new Browser();
+    const verified = await freshBrowser.signInWithCode("multi-ext@example.com");
+    assert.equal(verified.body.next, "choose_organization");
+    const second = verified.body.organizations?.find((o) => o.name === "Second Home Co");
+    assert.ok(second);
+    const chosen = await freshBrowser.authCall("organization", { organizationId: second.id });
+    assert.deepEqual(chosen.body, { ok: true, next: "done" });
+    await settle();
+
+    const me = await freshBrowser.authCall("me");
+    assert.equal(me.body.role, "admin");
+    assert.equal(me.body.organization?.id, org2Me.organization?.id);
+
+    const [row] = await db.superuser<{
+      accepted_person_id: string | null;
+      accepted_at: Date | null;
+    }>(
+      `select accepted_person_id, accepted_at from org_invitation where id = '${invited.body.invitation?.id}'`,
+    );
+    assert.equal(row?.accepted_person_id, me.body.person);
+    assert.ok(row?.accepted_at);
+  });
+
   test("no email address or invitation token is ever stored in Postgres", async () => {
     const tables = await db.superuser<{ tablename: string }>(
       "select tablename from pg_tables where schemaname = 'public'",

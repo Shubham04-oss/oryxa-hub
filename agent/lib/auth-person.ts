@@ -32,9 +32,16 @@ class LostRace extends Error {}
 export type PersonForOptions = {
   /** When joining via a WorkOS invitation, assigns its role and marks org_invitation accepted. */
   workosInvitationId?: string;
+  /**
+   * When creating a brand-new person in an existing org without an explicit workosInvitationId,
+   * resolves accepted WorkOS invitation ids for this user in this org so invites accepted outside
+   * the hub (or after a rotated refresh token) still apply their role.
+   */
+  findAcceptedInvitationIds?: () => Promise<string[]>;
   /** Called after commit when an invitation acceptance was recorded. */
   onInvitationAccepted?: (accepted: {
     invitationId?: string;
+    workosInvitationId: string;
     role: "admin" | "member";
     person: Person;
   }) => void;
@@ -103,12 +110,29 @@ export async function personFor(
           if (accepted) {
             options.onInvitationAccepted?.({
               invitationId: accepted.id,
+              workosInvitationId: options.workosInvitationId,
               role: accepted.role,
               person: existing,
             });
           }
         }
         return existing;
+      }
+    }
+
+    let candidateInvitationIds = options?.workosInvitationId ? [options.workosInvitationId] : [];
+    // Only query WorkOS for externally accepted invitations when creating a brand-new person in an
+    // existing org that actually has at least one open hub invitation row.
+    if (ids.org && candidateInvitationIds.length === 0 && options?.findAcceptedInvitationIds) {
+      const openInvites = await transaction({ orgId: ids.org, personId: null }, (query) =>
+        query<{ id: string }>(
+          `select id from org_invitation
+            where accepted_at is null and revoked_at is null
+            limit 1`,
+        ),
+      );
+      if (openInvites.length > 0) {
+        candidateInvitationIds = await options.findAcceptedInvitationIds();
       }
     }
 
@@ -127,16 +151,22 @@ export async function personFor(
         }
         let role: Role = ids.org ? "member" : "owner";
         let pendingInvitationId: string | undefined;
-        if (ids.org && options?.workosInvitationId) {
-          const [inv] = await query<{ id: string; role: string }>(
-            `select id, role from org_invitation
-              where workos_invitation_id = $1 and accepted_at is null and revoked_at is null
+        let matchedWorkosInvitationId: string | undefined;
+        if (ids.org && candidateInvitationIds.length > 0) {
+          const [inv] = await query<{ id: string; workos_invitation_id: string; role: string }>(
+            `select id, workos_invitation_id, role from org_invitation
+              where workos_invitation_id = any($1::text[])
+                and accepted_at is null
+                and revoked_at is null
+              order by array_position($1::text[], workos_invitation_id) asc
+              limit 1
               for update`,
-            [options.workosInvitationId],
+            [candidateInvitationIds],
           );
           if (inv) {
             role = inv.role === "admin" ? "admin" : "member";
             pendingInvitationId = inv.id;
+            matchedWorkosInvitationId = inv.workos_invitation_id;
           }
         }
         await query("insert into person (id, org_id, role) values ($1, $2, $3)", [
@@ -151,8 +181,8 @@ export async function personFor(
           [scope.orgId, scope.personId, issuer, userId],
         );
         if (won.length === 0) throw new LostRace();
-        if (pendingInvitationId && options?.workosInvitationId) {
-          await markInvitationAccepted(query, options.workosInvitationId, scope.personId);
+        if (pendingInvitationId && matchedWorkosInvitationId) {
+          await markInvitationAccepted(query, matchedWorkosInvitationId, scope.personId);
         }
         await query("insert into profile (person_id, org_id) values ($1, $2)", [
           scope.personId,
@@ -162,7 +192,12 @@ export async function personFor(
           "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'main', 'Main') returning id",
           [scope.orgId, scope.personId],
         );
-        return { agentId: agent.id, role, acceptedInvitationId: pendingInvitationId };
+        return {
+          agentId: agent.id,
+          role,
+          acceptedInvitationId: pendingInvitationId,
+          acceptedWorkosInvitationId: matchedWorkosInvitationId,
+        };
       });
       const person: Person = { ...scope, role: created.role };
       // Only after the commit, so a rolled-back or lost race publishes nothing. Not awaited: a slow
@@ -178,9 +213,11 @@ export async function personFor(
           now: new Date(),
         }),
       );
-      if (options?.workosInvitationId) {
-        options.onInvitationAccepted?.({
+      const acceptedWorkosId = created.acceptedWorkosInvitationId ?? options?.workosInvitationId;
+      if (acceptedWorkosId) {
+        options?.onInvitationAccepted?.({
           invitationId: created.acceptedInvitationId,
+          workosInvitationId: acceptedWorkosId,
           role: person.role === "admin" ? "admin" : "member",
           person,
         });

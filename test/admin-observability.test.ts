@@ -287,6 +287,7 @@ describe("admin usage and audit log observability routes", needsDatabase, () => 
       "?from=2026-01-01&to=2026-06-01",
       "?from=2026-12-20&to=2026-12-10",
       "?from=2026-02-31&to=2026-03-01",
+      "?from=2026-02-30T10:00:00Z&to=2026-03-01T10:00:00Z",
       "?from=not-a-date",
       "?to=not-a-date",
     ]) {
@@ -423,7 +424,15 @@ describe("admin usage and audit log observability routes", needsDatabase, () => 
       [auditEvents[5]?.id],
     );
 
-    // Bad query parameters and cursors refused with 400.
+    // Bad query parameters and cursors refused with 400 (including impossible calendar dates like Feb 30).
+    const feb30Cursor = Buffer.from(
+      `2026-02-30T10:00:00.000000Z|${auditEvents[0]?.id}`,
+      "utf8",
+    ).toString("base64url");
+    const badHourCursor = Buffer.from(
+      `2026-02-20T25:00:00.000000Z|${auditEvents[0]?.id}`,
+      "utf8",
+    ).toString("base64url");
     for (const [q, code] of [
       ["?type=unknown.event", "invalid_query"],
       ["?personId=not-a-uuid", "invalid_query"],
@@ -432,6 +441,8 @@ describe("admin usage and audit log observability routes", needsDatabase, () => 
       ["?limit=abc", "invalid_query"],
       ["?before=!!!bad!!!", "invalid_cursor"],
       ["?before=bm90LWEtY3Vyc29y", "invalid_cursor"],
+      [`?before=${feb30Cursor}`, "invalid_cursor"],
+      [`?before=${badHourCursor}`, "invalid_cursor"],
     ] as const) {
       const bad = await call<AuditAnswer>(ownerA.cookie, "audit", q);
       assert.deepEqual([bad.status, bad.body.code], [400, code], q);

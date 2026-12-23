@@ -35,6 +35,8 @@ type InvitationOut = {
 type Answer = {
   ok?: boolean;
   code?: string;
+  personId?: string;
+  invitationId?: string;
   members?: MemberOut[];
   emailsUnavailable?: boolean;
   member?: { id: string; role: string; status?: string };
@@ -107,6 +109,8 @@ describe("team directory, invitations, member lifecycle, and org settings", need
   });
   beforeEach(() => {
     standIn.failPaths.clear();
+    standIn.hooks.beforeRoute = undefined;
+    standIn.hooks.afterRoute = undefined;
     rmSync(join(dir, ".eve"), { recursive: true, force: true });
   });
 
@@ -448,13 +452,14 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       400,
     );
 
-    // Conflicts: already_member and member_removed.
+    // Conflicts: already_member and member_removed (with personId for inline Reactivate button).
     const already = await owner.call("POST", "team/invitations", {
       email: "inv-member@example.com",
     });
     assert.deepEqual([already.status, already.body.code], [409, "already_member"]);
     const gone = await owner.call("POST", "team/invitations", { email: "inv-gone@example.com" });
     assert.deepEqual([gone.status, gone.body.code], [409, "member_removed"]);
+    assert.equal(gone.body.personId, removedMember.personId);
 
     // Owner creates admin invite; admin creates member invite.
     const adminInv = await owner.call("POST", "team/invitations", {
@@ -468,9 +473,10 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     assert.equal(memberInv.status, 201);
     assert.equal(memberInv.body.invitation?.role, "member");
 
-    // Duplicate pending invitation -> 409 invitation_exists.
+    // Duplicate pending invitation -> 409 invitation_exists (with invitationId for inline Resend).
     const dup = await admin.call("POST", "team/invitations", { email: "new-member@example.com" });
     assert.deepEqual([dup.status, dup.body.code], [409, "invitation_exists"]);
+    assert.equal(dup.body.invitationId, memberInv.body.invitation?.id);
 
     // GET lists both pending invitations.
     const listed = await admin.call("GET", "team/invitations");
@@ -532,6 +538,194 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       "invitation.resent",
       "invitation.revoked",
     ]);
+  });
+
+  test("POST team/invitations compensates by revoking the WorkOS invitation if the admin is removed mid-request", async () => {
+    const wOrg = standIn.addOrg("Compensate Co");
+    const owner = await createCaller("comp-owner@example.com", wOrg.id);
+    const admin = await createCaller("comp-admin@example.com", wOrg.id);
+    await owner.call("PATCH", `team/members/${admin.personId}`, { role: "admin" });
+
+    // Remove the admin right after WorkOS sendInvitation succeeds, before our DB insert runs.
+    standIn.hooks.afterRoute = async ({ method, path, status }) => {
+      if (method === "POST" && path === "/user_management/invitations" && status === 201) {
+        standIn.hooks.afterRoute = undefined;
+        await superuser(`update person set removed_at = now() where id = '${admin.personId}'`);
+      }
+    };
+
+    const res = await admin.call("POST", "team/invitations", {
+      email: "orphaned@example.com",
+      role: "member",
+    });
+    assert.deepEqual([res.status, res.body.code], [403, "person_removed"]);
+
+    // No hub row was inserted, and the WorkOS invitation was compensated (revoked, NOT pending).
+    const dbRows = await superuser<{ id: string }>(
+      `select id from org_invitation where org_id = '${owner.orgId}'`,
+    );
+    assert.equal(dbRows.length, 0);
+    const workosInvites = [...standIn.invitations.values()].filter(
+      (inv) => inv.organizationId === wOrg.id && inv.email === "orphaned@example.com",
+    );
+    assert.equal(workosInvites.length, 1);
+    assert.equal(workosInvites[0]?.state, "revoked");
+  });
+
+  test("overlapping resend + revoke leaves zero pending invitations in WorkOS (CAS retry and resend compensation)", async () => {
+    const wOrg = standIn.addOrg("Overlap Co");
+    const owner = await createCaller("overlap-owner@example.com", wOrg.id);
+
+    // Scenario 1: revoke reads oldId, then resend completes before revoke calls getInvitation(oldId).
+    const inv1 = await owner.call("POST", "team/invitations", { email: "race1@example.com" });
+    assert.equal(inv1.status, 201);
+    const inv1Id = inv1.body.invitation?.id as string;
+    const [row1] = await superuser<{ workos_invitation_id: string }>(
+      `select workos_invitation_id from org_invitation where id = '${inv1Id}'`,
+    );
+    const oldId1 = row1?.workos_invitation_id as string;
+
+    let resent1Status = 0;
+    standIn.hooks.beforeRoute = async ({ method, path }) => {
+      if (method === "GET" && path === `/user_management/invitations/${oldId1}`) {
+        standIn.hooks.beforeRoute = undefined;
+        const r = await owner.call("POST", `team/invitations/${inv1Id}/resend`);
+        resent1Status = r.status;
+      }
+    };
+    const revoke1 = await owner.call("DELETE", `team/invitations/${inv1Id}`);
+    assert.equal(resent1Status, 200);
+    assert.equal(revoke1.status, 200);
+    const live1 = [...standIn.invitations.values()].filter(
+      (inv) =>
+        inv.organizationId === wOrg.id &&
+        inv.email === "race1@example.com" &&
+        inv.state === "pending",
+    );
+    assert.equal(live1.length, 0, "CAS retry revoked the rotated WorkOS invitation");
+
+    // Scenario 2: revoke sees oldId pending, then resend rotates before revoke calls revokeInvitation(oldId).
+    const inv2 = await owner.call("POST", "team/invitations", { email: "race2@example.com" });
+    assert.equal(inv2.status, 201);
+    const inv2Id = inv2.body.invitation?.id as string;
+    const [row2] = await superuser<{ workos_invitation_id: string }>(
+      `select workos_invitation_id from org_invitation where id = '${inv2Id}'`,
+    );
+    const oldId2 = row2?.workos_invitation_id as string;
+
+    standIn.hooks.afterRoute = async ({ method, path, status }) => {
+      if (method === "GET" && path === `/user_management/invitations/${oldId2}` && status === 200) {
+        standIn.hooks.afterRoute = undefined;
+        const r = await owner.call("POST", `team/invitations/${inv2Id}/resend`);
+        assert.equal(r.status, 200);
+      }
+    };
+    const revoke2 = await owner.call("DELETE", `team/invitations/${inv2Id}`);
+    assert.equal(revoke2.status, 200);
+    const live2 = [...standIn.invitations.values()].filter(
+      (inv) =>
+        inv.organizationId === wOrg.id &&
+        inv.email === "race2@example.com" &&
+        inv.state === "pending",
+    );
+    assert.equal(
+      live2.length,
+      0,
+      "400-on-revoke + CAS retry revoked the rotated WorkOS invitation",
+    );
+
+    // Scenario 3: resend creates resent.id in WorkOS, then revoke commits in DB before resend's DB update.
+    const inv3 = await owner.call("POST", "team/invitations", { email: "race3@example.com" });
+    assert.equal(inv3.status, 201);
+    const inv3Id = inv3.body.invitation?.id as string;
+    const [row3] = await superuser<{ workos_invitation_id: string }>(
+      `select workos_invitation_id from org_invitation where id = '${inv3Id}'`,
+    );
+    const oldId3 = row3?.workos_invitation_id as string;
+
+    standIn.hooks.afterRoute = async ({ method, path, status }) => {
+      if (
+        method === "POST" &&
+        path === `/user_management/invitations/${oldId3}/resend` &&
+        status === 200
+      ) {
+        standIn.hooks.afterRoute = undefined;
+        await superuser(
+          `update org_invitation set revoked_at = now(), revoked_by = '${owner.personId}' where id = '${inv3Id}'`,
+        );
+      }
+    };
+    const resend3 = await owner.call("POST", `team/invitations/${inv3Id}/resend`);
+    assert.deepEqual([resend3.status, resend3.body.code], [404, "invitation_not_found"]);
+    const live3 = [...standIn.invitations.values()].filter(
+      (inv) =>
+        inv.organizationId === wOrg.id &&
+        inv.email === "race3@example.com" &&
+        inv.state === "pending",
+    );
+    assert.equal(live3.length, 0, "resend compensated by revoking the newly created WorkOS invite");
+  });
+
+  test("concurrent owner demotion, removal, and ownership transfer stress test has zero 40P01 deadlocks and keeps >= 1 owner", async () => {
+    const wOrg = standIn.addOrg("Stress Co");
+    const owners = [
+      await createCaller("stress-o1@example.com", wOrg.id),
+      await createCaller("stress-o2@example.com", wOrg.id),
+      await createCaller("stress-o3@example.com", wOrg.id),
+      await createCaller("stress-o4@example.com", wOrg.id),
+    ];
+    const member = await createCaller("stress-m@example.com", wOrg.id);
+    for (const o of owners.slice(1)) {
+      assert.equal(
+        (await owners[0]?.call("PATCH", `team/members/${o.personId}`, { role: "owner" }))?.status,
+        200,
+      );
+    }
+
+    const [o1, o2, o3, o4] = owners as [
+      (typeof owners)[0],
+      (typeof owners)[0],
+      (typeof owners)[0],
+      (typeof owners)[0],
+    ];
+    const requests = [
+      // Concurrent cross-demotions
+      o1.call("PATCH", `team/members/${o2.personId}`, { role: "admin" }),
+      o2.call("PATCH", `team/members/${o1.personId}`, { role: "admin" }),
+      o3.call("PATCH", `team/members/${o4.personId}`, { role: "member" }),
+      o4.call("PATCH", `team/members/${o3.personId}`, { role: "admin" }),
+      o1.call("PATCH", `team/members/${o3.personId}`, { role: "admin" }),
+      o2.call("PATCH", `team/members/${o4.personId}`, { role: "admin" }),
+      // Concurrent owner removals
+      o1.call("DELETE", `team/members/${o4.personId}`),
+      o2.call("DELETE", `team/members/${o3.personId}`),
+      o3.call("DELETE", `team/members/${o1.personId}`),
+      o4.call("DELETE", `team/members/${o2.personId}`),
+      // Double-clicked & competing ownership transfers
+      o1.call("POST", "org/transfer-ownership", { targetPersonId: member.personId }),
+      o1.call("POST", "org/transfer-ownership", { targetPersonId: member.personId }),
+      o2.call("POST", "org/transfer-ownership", { targetPersonId: member.personId }),
+      o2.call("POST", "org/transfer-ownership", { targetPersonId: o1.personId }),
+      o3.call("POST", "org/transfer-ownership", { targetPersonId: member.personId }),
+      o4.call("POST", "org/transfer-ownership", { targetPersonId: o3.personId }),
+      // Concurrent org rename racing with membership mutations
+      o1.call("PATCH", "org", { name: "Stress Renamed 1" }),
+      o2.call("PATCH", "org", { name: "Stress Renamed 2" }),
+    ];
+
+    const results = await Promise.all(requests);
+    const allowedStatuses = new Set([200, 403, 404, 409]);
+    for (const [idx, r] of results.entries()) {
+      assert.ok(
+        allowedStatuses.has(r.status),
+        `request ${idx} returned unexpected status ${r.status} (${r.body.code})`,
+      );
+    }
+
+    const activeOwners = await superuser<{ id: string }>(
+      `select id from person where org_id = '${o1.orgId}' and role = 'owner' and removed_at is null`,
+    );
+    assert.ok(activeOwners.length >= 1, "at least one active owner must always remain");
   });
 
   test("org settings (GET/PATCH /org) and ownership transfer (POST /org/transfer-ownership)", async () => {

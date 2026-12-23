@@ -103,6 +103,10 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
   const pending = new Map<string, User>();
   const revoked = new Set<string>(); // session ids
   const failPaths = new Set<string>(); // optional fault injection for tests
+  const hooks: {
+    beforeRoute?: (info: { method: string; path: string }) => void | Promise<void>;
+    afterRoute?: (info: { method: string; path: string; status: number }) => void | Promise<void>;
+  } = {};
   let url = "";
   const issuer = () => `${url}/user_management/${CLIENT_ID}`;
 
@@ -553,13 +557,16 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
     for await (const chunk of request) raw += chunk;
     const parsedUrl = new URL(request.url ?? "/", "http://stand-in");
     const authorized = request.headers.authorization === `Bearer ${API_KEY}`;
+    const method = request.method ?? "GET";
+    if (hooks.beforeRoute) await hooks.beforeRoute({ method, path: parsedUrl.pathname });
     const [status, body] = await route(
-      request.method ?? "GET",
+      method,
       parsedUrl.pathname,
       parsedUrl.searchParams,
       raw ? JSON.parse(raw) : {},
       authorized,
     );
+    if (hooks.afterRoute) await hooks.afterRoute({ method, path: parsedUrl.pathname, status });
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   });
@@ -579,6 +586,20 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
     invitations,
     sessions,
     failPaths,
+    hooks,
+    /** Accepts a pending WorkOS invitation directly (as if clicked via WorkOS's own email link). */
+    acceptInvitation(invitationId: string) {
+      const inv = invitations.get(invitationId);
+      if (!inv) throw new Error(`no such invitation: ${invitationId}`);
+      const now = stamp();
+      const user = ensureUser(inv.email);
+      inv.state = "accepted";
+      inv.acceptedAt = now;
+      inv.acceptedUserId = user.id;
+      inv.updatedAt = now;
+      if (inv.organizationId) ensureActiveMembership(user.id, inv.organizationId);
+      return { inv, user };
+    },
     /** A person who already belongs to these organizations, as if invited earlier. */
     member(email: string, ...orgNames: string[]) {
       const user = ensureUser(email);

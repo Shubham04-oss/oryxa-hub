@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import type { WorkOS } from "@workos-inc/node";
 import { HttpError, localDev } from "eve/channels/auth";
 import {
   crossSite,
+  describeWorkosError,
+  findAcceptedWorkosInvitationIds,
   fromWebApp,
   type PendingData,
   readCookie,
@@ -10,11 +11,14 @@ import {
   sessions,
   setCookie,
   type WorkosSettings,
+  workosClient,
 } from "#lib/auth.ts";
 import { personFor, type Role } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { sendCode } from "#lib/email.ts";
 import { eventId, publish } from "#lib/events.ts";
+
+export { describeWorkosError, workosClient };
 
 /** What a route handler gets from eve that these use. */
 type Context = { requestIp: string | null; waitUntil: (task: Promise<unknown>) => void };
@@ -116,24 +120,6 @@ export function limiter(now = Date.now) {
 const callerOf = (request: Request, context: Context) =>
   request.headers.get("cf-connecting-ip") ?? context.requestIp ?? "unknown";
 
-/** Lazy WorkOS client factory bound to one set of settings. */
-export function workosClient(settings: WorkosSettings): () => Promise<WorkOS> {
-  let client: Promise<WorkOS> | undefined;
-  return () => {
-    client ??= import("@workos-inc/node").then(({ WorkOS }) => {
-      const url = new URL(settings.apiUrl);
-      return new WorkOS(settings.apiKey, {
-        clientId: settings.clientId,
-        apiHostname: url.hostname,
-        https: url.protocol === "https:",
-        // 0, not undefined, so the SDK never reads a port from its own environment variables.
-        port: Number(url.port) || 0,
-      });
-    });
-    return client;
-  };
-}
-
 /** A failed WorkOS call, kept apart from the hub's own errors. */
 export class WorkosFailed extends Error {
   readonly reason: unknown;
@@ -146,12 +132,6 @@ export const viaWorkos = <T>(call: Promise<T>) =>
   call.catch((reason: unknown) => {
     throw new WorkosFailed(reason);
   });
-
-/** What is safe to log about a WorkOS failure: its kind, never its message, which may name a person. */
-export const describeWorkosError = (reason: unknown) => {
-  const { name, status } = (reason ?? {}) as { name?: string; status?: number };
-  return `${name ?? "Error"}${status ? ` ${status}` : ""}`;
-};
 
 export function fromWorkos(reason: unknown, refusedAnswer: () => Response): Response {
   const { name, status } = (reason ?? {}) as { name?: string; status?: number };
@@ -224,13 +204,22 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     try {
       await personFor(claims.org_id as string, claims.sub as string, orgName, {
         workosInvitationId: options?.workosInvitationId,
-        onInvitationAccepted: ({ invitationId, role, person }) => {
+        findAcceptedInvitationIds: options?.workosInvitationId
+          ? undefined
+          : () =>
+              findAcceptedWorkosInvitationIds(
+                workos,
+                claims.org_id as string,
+                claims.sub as string,
+                address,
+              ),
+        onInvitationAccepted: ({ invitationId, workosInvitationId, role, person }) => {
           const time = new Date().toISOString();
           context.waitUntil(
             publish({
               id: eventId(
                 "invitation.accepted",
-                invitationId ?? (options?.workosInvitationId as string),
+                invitationId ?? workosInvitationId,
                 person.personId,
               ),
               version: 1,
