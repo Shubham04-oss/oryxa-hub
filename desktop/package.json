@@ -7,21 +7,28 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc",
-    "start": "tsc && electron .",
+    "build": "node build/bundle.mjs",
+    "start": "node build/bundle.mjs && electron .",
     "lint": "biome check .",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/*.test.ts\"",
-    "check": "biome check . && tsc --noEmit && node --test \"src/*.test.ts\"",
-    "dist:mac": "tsc && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-https://hub.oryxa.in}",
+    "typecheck": "tsc",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "check": "biome check . && tsc && node --test \"src/**/*.test.ts\"",
+    "dist:mac": "node build/bundle.mjs && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-https://hub.oryxa.in}",
     "icon": "electron build/icon.mjs"
   },
   "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.355",
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "electron": "45.6.1",
     "electron-builder": "26.18.0",
-    "typescript": "7.0.2"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
   },
   "build": {
     "appId": "in.oryxa.hub",
@@ -29,7 +36,6 @@
     "copyright": "Oryxa AI Private Limited",
     "files": [
       "dist/**/*",
-      "!dist/**/*.test.js",
       "package.json",
       "!**/node_modules/**"
     ],

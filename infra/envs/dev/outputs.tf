@@ -33,7 +33,7 @@ output "hub_url" {
   value = "https://${local.hub_host}"
 }
 
-# Subscribe to it once (docs/deploy.md, Events), so a dead-letter queue's alarm reaches someone.
+# Subscribe to it once (docs/deploy.md, Alarms), so an alarm reaches someone.
 output "alarm_topic_arn" {
   value = aws_sns_topic.alarms.arn
 }

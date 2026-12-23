@@ -13,3 +13,7 @@ allowBuilds:
   sharp: false
   # An optional native speed-up for the Postgres world's encoding; without it the pure JS path runs.
   cbor-extract: false
+# The Agent SDK's own copies of Claude Code, hundreds of MB for each platform. The Mac app runs the
+# person's installed one.
+overrides:
+  "@anthropic-ai/claude-agent-sdk-*:optional": "-"

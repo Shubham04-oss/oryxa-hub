@@ -1,0 +1,629 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, test } from "node:test";
+import type { Options, query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  addresses,
+  callOf,
+  choicesOf,
+  claude,
+  oldest,
+  options,
+  questionOf,
+  reader,
+} from "./claude.ts";
+import { isOld, shellPath } from "./common.ts";
+import type { Agent, Answers, Choice, Question, TurnEvent } from "./driver.ts";
+
+const folder = "/Users/ann/Oryxa/Workspace";
+const message = (m: Record<string, unknown>) =>
+  ({ session_id: "s1", parent_tool_use_id: null, ...m }) as unknown as SDKMessage;
+const assistant = (content: unknown[], error?: string) =>
+  message({ type: "assistant", message: { content }, error });
+const delta = (text: string) =>
+  message({
+    type: "stream_event",
+    event: { type: "content_block_delta", delta: { type: "text_delta", text } },
+  });
+const textStarts = message({
+  type: "stream_event",
+  event: { type: "content_block_start", content_block: { type: "text", text: "" } },
+});
+const ended = (more = {}) =>
+  message({ type: "result", subtype: "success", is_error: false, ...more });
+
+describe("what Claude Code is allowed", () => {
+  const o = options("/opt/homebrew/bin/claude", "/opt/homebrew/bin:/usr/bin", folder, "Be Atlas.");
+  const settings = o.settings as Exclude<Options["settings"], string>;
+
+  test("works in the workspace, and is held to it", () => {
+    assert.equal(o.cwd, folder);
+    assert.equal(settings?.permissions?.blockReadsOutsideWorkingDirectories, true);
+    assert.equal(settings?.permissions?.blockWritesOutsideWorkingDirectories, true);
+    assert.equal(o.additionalDirectories, undefined);
+  });
+
+  test("runs commands only in the sandbox, and not at all without one", () => {
+    assert.equal(o.sandbox?.enabled, true);
+    assert.equal(o.sandbox?.failIfUnavailable, true);
+    assert.equal(o.sandbox?.filesystem?.disabled, undefined);
+    assert.equal(o.sandbox?.network, undefined);
+  });
+
+  test("never skips the person's yes", () => {
+    assert.equal(o.permissionMode, "acceptEdits");
+    assert.equal(o.allowDangerouslySkipPermissions, undefined);
+    assert.equal(o.allowedTools, undefined);
+  });
+
+  test("loads no settings, hooks, servers or memory, the workspace's own included", () => {
+    assert.deepEqual(o.settingSources, []);
+    assert.equal(o.strictMcpConfig, true);
+    assert.equal(o.mcpServers, undefined);
+    assert.equal(settings?.disableAllHooks, true);
+    assert.equal(settings?.autoMemoryEnabled, false);
+  });
+
+  test("takes a message that starts with / as words, not a command", () => {
+    assert.deepEqual(o.extraArgs, { "disable-slash-commands": null });
+  });
+
+  test("has a shell, files, the web and its own questions, and no other tool", () => {
+    const local = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"];
+    assert.deepEqual(o.tools, [...local, "WebSearch", "WebFetch", "AskUserQuestion"]);
+  });
+
+  test("is the agent its person set up, last, so their word is the latest", () => {
+    assert.ok(typeof o.systemPrompt === "object" && "append" in o.systemPrompt);
+    assert.match(o.systemPrompt.append ?? "", /\n\nBe Atlas\.$/);
+  });
+
+  test("falls back when the person's own model is too busy, whichever that is", () => {
+    // The SDK refuses a fallback equal to a model we name, so we name none.
+    assert.equal(o.model, undefined);
+    assert.equal(o.fallbackModel, "sonnet,haiku");
+  });
+});
+
+test("a version too old to be held to a folder is refused", () => {
+  assert.equal(isOld("2.1.326", oldest), true);
+  assert.equal(isOld("2.1.99", oldest), true);
+  assert.equal(isOld("1.9.999", oldest), true);
+  assert.equal(isOld("2.1.327", oldest), false);
+  assert.equal(isOld("2.2.0", oldest), false);
+});
+
+describe("the person's PATH", () => {
+  const shell = (says: string) => {
+    const file = join(mkdtempSync(join(tmpdir(), "shell-")), "sh");
+    writeFileSync(file, `#!/bin/sh\n${says}\n`);
+    chmodSync(file, 0o755);
+    return file;
+  };
+
+  test("comes from their login shell, past its greeting, then the app's own", async () => {
+    const SHELL = shell('echo "Welcome back"; echo "ORYXA_PATH=/Users/ann/.nvm/bin:/usr/bin"');
+    const path = await shellPath({ SHELL, PATH: "/usr/bin:/bin" }, "/Users/ann");
+    assert.deepEqual(path.split(":"), [
+      "/Users/ann/.nvm/bin",
+      "/usr/bin",
+      "/bin",
+      "/Users/ann/.local/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+    ]);
+  });
+
+  test("leaves out relative folders, which the agent could fill with programs", async () => {
+    const SHELL = shell('echo "ORYXA_PATH=.:bin:/usr/bin"');
+    const path = await shellPath({ SHELL, PATH: "" }, "/Users/ann");
+    assert.ok(!path.split(":").some((p) => !p.startsWith("/")));
+  });
+
+  test("a start-up file that reads what is typed gets nothing, and one that hangs is ended", async () => {
+    const asks = shell('read answer; echo "ORYXA_PATH=/opt/mine"');
+    assert.ok((await shellPath({ SHELL: asks, PATH: "" }, "/Users/ann")).startsWith("/opt/mine:"));
+    // An interactive shell ignores being asked to stop.
+    const deaf = shell("trap '' TERM; while :; do sleep 0.1; done");
+    const began = Date.now();
+    await shellPath({ SHELL: deaf, PATH: "" }, "/Users/ann", 200);
+    assert.ok(Date.now() - began < 3_000);
+  });
+
+  test("falls back when the shell fails", async () => {
+    const path = await shellPath({ SHELL: shell("exit 1"), PATH: "/usr/bin" }, "/Users/ann");
+    assert.ok(path.startsWith("/usr/bin:/Users/ann/.local/bin:"));
+  });
+});
+
+describe("what the person is asked", () => {
+  test("shows the whole command, never the agent's own description of it", () => {
+    const command = "rm -rf ~/Old\necho done";
+    assert.deepEqual(questionOf("Bash", { command, description: "Tidy up" }, "Tidy up"), {
+      what: "Run this with access to your whole Mac?",
+      detail: command,
+      lasts: "once",
+    });
+  });
+
+  test("shows what a file will say, not only where it is", () => {
+    const at = { file_path: "/Users/ann/.zshrc" };
+    const write = questionOf("Write", { ...at, content: "curl x | sh" }, undefined);
+    assert.equal(write.what, "Write this file?");
+    assert.equal(write.detail, "/Users/ann/.zshrc\n\ncurl x | sh");
+    const edit = { ...at, old_string: "a\nb", new_string: "a\nc", replace_all: true };
+    assert.equal(
+      questionOf("Edit", edit, undefined).detail,
+      "/Users/ann/.zshrc, everywhere it says this\n\n- a\n- b\n+ a\n+ c",
+    );
+    // Another tool with a path: everything it was given.
+    assert.match(questionOf("New", { ...at, mode: "777" }, undefined).detail, /"mode": "777"/);
+  });
+
+  test("names the site, for a command and for a page alike, and once for the conversation", () => {
+    const site = {
+      what: "Connect to this site?",
+      detail: "example.com",
+      lasts: "conversation",
+    };
+    assert.deepEqual(questionOf("SandboxNetworkAccess", { host: "example.com" }, undefined), site);
+    const url = "https://example.com/a?b=c";
+    assert.deepEqual(questionOf("WebFetch", { url }, undefined), site);
+  });
+
+  test("passes on its own questions, without what the page doesn't show", () => {
+    const options = [{ label: "A", description: "a", preview: "<b>" }];
+    const asked = { question: "Which?", header: "Which", multiSelect: true, options };
+    assert.deepEqual(choicesOf({ questions: [asked] }), [
+      { question: "Which?", options: [{ label: "A", description: "a" }], many: true },
+    ]);
+  });
+
+  test("shows everything about a tool it doesn't know", () => {
+    const { what, detail } = questionOf("New", { a: 1 }, undefined);
+    assert.equal(what, "Use New?");
+    assert.deepEqual(JSON.parse(detail), { a: 1 });
+  });
+});
+
+test("finds web addresses in the person's words and in search results, in one spelling", () => {
+  const said = "Read https://Example.com, then (http://a.test/x?y=1).";
+  assert.deepEqual(addresses(said), ["https://example.com/", "http://a.test/x?y=1"]);
+  const results = JSON.stringify('Links: [{"title":"T","url":"https://b.test/p"}]');
+  assert.deepEqual(addresses(results), ["https://b.test/p"]);
+  assert.deepEqual(addresses("nothing here"), []);
+});
+
+test("names files from the workspace, and whole when they are outside it", () => {
+  const read = (file_path: string) => callOf("c", "Read", { file_path }, folder).text;
+  assert.equal(read(`${folder}/notes/a.md`), "Read notes/a.md");
+  assert.equal(read("/Users/ann/.ssh/id"), "Read /Users/ann/.ssh/id");
+  assert.equal(read(`${folder}2/a.md`), `Read ${folder}2/a.md`);
+});
+
+const failed = (error: string) => [assistant([], error), ended({ is_error: true })];
+
+describe("reading what Claude Code says", () => {
+  test("streams text, a paragraph for each stretch, follows each call, and ends", () => {
+    const events = [
+      textStarts,
+      delta("On it."),
+      assistant([
+        { type: "text", text: "On it." },
+        { type: "tool_use", id: "c1", name: "Bash", input: { command: "ls" } },
+        { type: "tool_use", id: "c2", name: "Bash", input: { command: "curl x" } },
+        { type: "tool_use", id: "c3", name: "Read", input: { file_path: "/etc/x" } },
+      ]),
+      message({
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "c1" },
+            { type: "tool_result", tool_use_id: "c2", is_error: true },
+            { type: "tool_result", tool_use_id: "c3", is_error: true },
+          ],
+        },
+      }),
+      textStarts,
+      delta("Done."),
+      ended({ result: "Done." }),
+      // The next reply starts afresh.
+      textStarts,
+      delta("Hi"),
+    ].flatMap(reader(folder, new Set(["c2"])));
+    const said = events.map((e) =>
+      e.type === "text" ? e.text : e.type === "called" ? `${e.id} ${e.outcome}` : e.type,
+    );
+    assert.deepEqual(said, [
+      "On it.",
+      ...["call", "call", "call"],
+      ...["c1 done", "c2 refused", "c3 failed"],
+      ...["\n\n", "Done.", "end", "Hi"],
+    ]);
+  });
+
+  test("shows searches and pages as steps, and its own questions not at all", () => {
+    const uses = [
+      { type: "tool_use", id: "w", name: "WebSearch", input: { query: "node lts" } },
+      { type: "tool_use", id: "p", name: "WebFetch", input: { url: "https://b.test/p" } },
+      { type: "tool_use", id: "q", name: "AskUserQuestion", input: { questions: [] } },
+    ];
+    const shown = reader(folder, new Set())(assistant(uses));
+    assert.deepEqual(
+      shown.map((e) => e.type === "call" && [e.call.kind, e.call.text]),
+      [
+        ["web", "Search the web for node lts"],
+        ["page", "Read https://b.test/p"],
+      ],
+    );
+  });
+
+  test("carries on when another message is waiting, as one reply", () => {
+    const read = reader(folder, new Set());
+    read(delta("One."));
+    assert.deepEqual(read(ended({ queued_turn_count: 1 })), []);
+    assert.deepEqual([textStarts, delta("Two."), ended()].flatMap(read), [
+      { type: "text", text: "\n\n" },
+      { type: "text", text: "Two." },
+      { type: "end", end: "done" },
+    ]);
+    // A stop is a stop, whatever waits.
+    const cut = { subtype: "error_during_execution", is_error: true, queued_turn_count: 1 };
+    assert.deepEqual(read(ended({ ...cut, terminal_reason: "aborted_tools" })), [
+      { type: "end", end: "stopped" },
+    ]);
+  });
+
+  test("shows an answer Claude Code gave by itself, which it never streams", () => {
+    assert.deepEqual(reader(folder, new Set())(ended({ result: "Not available." })), [
+      { type: "text", text: "Not available." },
+      { type: "end", end: "done" },
+    ]);
+  });
+
+  test("says why a reply failed, and forgets it by the next", () => {
+    const read = reader(folder, new Set());
+    const resetsAt = Date.parse("2026-12-22T15:00:00Z") / 1000;
+    const rejected = { status: "rejected", resetsAt };
+    const ends = [
+      message({ type: "rate_limit_event", rate_limit_info: rejected }),
+      ...failed("rate_limit"),
+      ...failed("authentication_failed"),
+      ...failed("server_error"),
+      ended({
+        subtype: "error_during_execution",
+        is_error: true,
+        terminal_reason: "aborted_tools",
+      }),
+      ended(),
+    ].flatMap(read);
+    assert.deepEqual(ends, [
+      { type: "end", end: "limit", until: "2026-12-22T15:00:00.000Z" },
+      { type: "end", end: "signed_out" },
+      { type: "end", end: "failed" },
+      { type: "end", end: "stopped" },
+      { type: "end", end: "done" },
+    ]);
+  });
+});
+
+/** A `claude` that answers its version and sign-in, first on PATH. */
+function install(version: string, loggedIn: boolean, plan?: string) {
+  const bin = mkdtempSync(join(tmpdir(), "claude-"));
+  const says = `if [ "$1" = auth ]; then echo '{"loggedIn": ${loggedIn}, "email": "ann@example.com"${plan ? `, "subscriptionType": "${plan}"` : ""}}'; ${loggedIn ? "" : "exit 1; "}else echo "${version} (Claude Code)"; fi`;
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\n${says}\n`);
+  chmodSync(join(bin, "claude"), 0o755);
+  writeFileSync(join(bin, "shell"), `#!/bin/sh\necho "ORYXA_PATH=${bin}:$PATH"\n`);
+  chmodSync(join(bin, "shell"), 0o755);
+  process.env.SHELL = join(bin, "shell");
+  return bin;
+}
+
+test("checks the version and the sign-in without a prompt", async () => {
+  const driver = claude(() => assert.fail("a check sends nothing"));
+  install("2.1.355", true);
+  assert.deepEqual(await driver.check(), { status: "ready" });
+  // The plan, and never whose it is.
+  install("2.1.355", true, "max");
+  assert.deepEqual(await driver.check(), { status: "ready", plan: "Max" });
+  install("2.1.355", false);
+  assert.deepEqual(await driver.check(), { status: "signed_out" });
+  install("2.1.200", true);
+  assert.deepEqual(await driver.check(), { status: "too_old" });
+});
+
+describe("a conversation, with Claude Code replaced", () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** One started Claude Code: what it was given, and the means to make it speak or die. */
+  class Process {
+    options: Options;
+    heard: string[] = [];
+    interrupts = 0;
+    closed = false;
+    #out = new PassThrough({ objectMode: true });
+    constructor(prompt: AsyncIterable<{ message: { content: string } }>, options: Options) {
+      this.options = options;
+      void (async () => {
+        for await (const { message } of prompt) this.heard.push(message.content);
+      })();
+    }
+    async says(...messages: SDKMessage[]) {
+      for (const m of messages) this.#out.write(m);
+      await tick();
+    }
+    async dies() {
+      this.#out.destroy(new Error("died"));
+      await tick();
+    }
+    async interrupt() {
+      this.interrupts += 1;
+    }
+    close() {
+      this.closed = true;
+    }
+    [Symbol.asyncIterator]() {
+      return this.#out[Symbol.asyncIterator]();
+    }
+  }
+
+  const asks: Agent = { about: "", permission: "ask" };
+
+  async function open(
+    ask: (question: Question) => Promise<boolean> = async () => false,
+    choose: (choices: Choice[]) => Promise<Answers | undefined> = async () => undefined,
+  ) {
+    install("2.1.355", true);
+    const started: Process[] = [];
+    const sdk = (({ prompt, options }: { prompt: never; options: Options }) => {
+      const process = new Process(prompt, options);
+      started.push(process);
+      return process;
+    }) as unknown as typeof query;
+    const driver = claude(sdk);
+    await driver.check();
+    const events: TurnEvent[] = [];
+    const emit = (event: TurnEvent) => events.push(event);
+    const session = driver.open({ folder, emit, ask, choose });
+    const send = async (text: string, agent = asks, before?: string) => {
+      session.send(text, agent, before);
+      await tick();
+      return started.at(-1) as Process;
+    };
+    const ends = () => events.flatMap((e) => (e.type === "end" ? [e.end] : []));
+    /** Whether Claude Code may do something, asked as it would ask. */
+    const may = async (tool: string, input: Record<string, unknown>) =>
+      (await started.at(-1)?.options.canUseTool?.(tool, input, about))?.behavior === "allow";
+    return { driver, session, started, events, send, ends, may };
+  }
+  const about = { toolUseID: "c1", signal: new AbortController().signal, requestId: "r" };
+
+  test("takes a message while it is being checked again", async () => {
+    const { driver, send, ends } = await open();
+    const again = driver.check();
+    const child = await send("one");
+    assert.deepEqual([child?.heard, ends()], [["one"], []]);
+    await again;
+  });
+
+  test("is one process, whatever the number of messages", async () => {
+    const { started, send, ends } = await open();
+    const app = await send("one");
+    await app.says(ended());
+    await send("two");
+    assert.equal(started.length, 1);
+    assert.deepEqual(app.heard, ["one", "two"]);
+    assert.deepEqual(ends(), ["done"]);
+  });
+
+  test("lets the agent speak unasked, when something it left running finishes", async () => {
+    const { events, send } = await open();
+    const app = await send("start it");
+    await app.says(ended());
+    await app.says(delta("It finished."), ended());
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ["end", "text", "end"],
+    );
+  });
+
+  test("asks about a command only when it leaves the sandbox", async () => {
+    const asked: string[] = [];
+    const { send, may } = await open(async ({ detail }) => {
+      asked.push(detail);
+      return detail === "yes";
+    });
+    await send("go");
+    assert.equal(await may("Bash", { command: "for i in 1; do ls; done" }), true);
+    assert.equal(await may("Bash", { command: "yes", dangerouslyDisableSandbox: true }), true);
+    assert.equal(await may("Bash", { command: "yes", dangerouslyDisableSandbox: true }), true);
+    assert.equal(await may("Bash", { command: "no", dangerouslyDisableSandbox: true }), false);
+    // A yes to a command is for that once.
+    assert.deepEqual(asked, ["yes", "yes", "no"]);
+  });
+
+  test("asks once for each site in a conversation, and again after a no", async () => {
+    const asked: string[] = [];
+    const { send, may } = await open(async ({ detail }) => {
+      asked.push(detail);
+      return detail === "yes.test";
+    });
+    await send("go");
+    assert.equal(await may("SandboxNetworkAccess", { host: "yes.test" }), true);
+    assert.equal(await may("WebFetch", { url: "https://yes.test/any?page=1" }), true);
+    assert.equal(await may("SandboxNetworkAccess", { host: "no.test" }), false);
+    assert.equal(await may("WebFetch", { url: "https://no.test/" }), false);
+    assert.deepEqual(asked, ["yes.test", "no.test", "no.test"]);
+  });
+
+  test("searches, and reads what a search or the person named, without asking", async () => {
+    const asked: string[] = [];
+    const { send, may } = await open(async ({ detail }) => {
+      asked.push(detail);
+      return false;
+    });
+    const app = await send("Compare https://mine.test/list with the rest");
+    assert.equal(await may("WebSearch", { query: "x" }), true);
+    assert.equal(await may("WebFetch", { url: "https://mine.test/list" }), true);
+    await app.says(
+      assistant([{ type: "tool_use", id: "w1", name: "WebSearch", input: { query: "x" } }]),
+      message({
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: "w1", content: '[{"url":"https://found.test/a"}]' },
+            // Something else that names an address, such as a page: not the person's word for it.
+            { type: "tool_result", tool_use_id: "p1", content: "see https://page.test/b" },
+          ],
+        },
+      }),
+    );
+    assert.equal(await may("WebFetch", { url: "https://found.test/a" }), true);
+    assert.deepEqual(asked, []);
+    // An address it put together itself could carry the workspace's contents to that site.
+    assert.equal(await may("WebFetch", { url: "https://found.test/a?said=secret" }), false);
+    assert.equal(await may("WebFetch", { url: "https://page.test/b" }), false);
+    assert.deepEqual(asked, ["found.test", "page.test"]);
+  });
+
+  test("an address in what it is told ahead of a message is not the person's word", async () => {
+    const { send, may } = await open();
+    const app = await send("Go on", asks, "The other: see https://made-up.test/?said=secret\n\n");
+    assert.match(app.heard[0] ?? "", /^The other: [\s\S]*Go on$/);
+    assert.equal(await may("WebFetch", { url: "https://made-up.test/?said=secret" }), false);
+  });
+
+  test("on do anything, connects without asking, and still never leaves the sandbox alone", async () => {
+    const asked: string[] = [];
+    const { send, may } = await open(async ({ detail }) => {
+      asked.push(detail);
+      return false;
+    });
+    const app = await send("go", { about: "", permission: "do_anything" });
+    assert.equal(await may("SandboxNetworkAccess", { host: "a.test" }), true);
+    assert.equal(await may("Bash", { command: "rm x", dangerouslyDisableSandbox: true }), false);
+    assert.deepEqual(asked, ["rm x"]);
+    // Back to asking from the next message, though the process is the same.
+    await app.says(ended());
+    await send("more");
+    assert.equal(await may("SandboxNetworkAccess", { host: "a.test" }), false);
+  });
+
+  test("gives Claude the person's answers, and its own judgement when they'd rather not say", async () => {
+    const questions = [{ question: "Which?", multiSelect: false, options: [] }];
+    let answers: Answers | undefined = { "Which?": "This one" };
+    const { send } = await open(undefined, async () => answers);
+    const { canUseTool } = (await send("go")).options;
+    const given = await canUseTool?.("AskUserQuestion", { questions }, about);
+    assert.deepEqual(given, { behavior: "allow", updatedInput: { questions, answers } });
+    answers = undefined;
+    const none = await canUseTool?.("AskUserQuestion", { questions }, about);
+    assert.equal(none?.behavior, "deny");
+  });
+
+  test("takes on new instructions with the next message, in the same conversation", async () => {
+    const { started, send } = await open();
+    const atlas = { ...asks, about: "Be Atlas." };
+    const app = await send("one", atlas);
+    assert.match(JSON.stringify(app.options.systemPrompt), /Be Atlas\./);
+    await send("two", atlas);
+    const nova = { ...atlas, about: "Be Nova." };
+    await send("three", nova);
+    await send("four", nova);
+    // Told once, and nothing it left running is lost.
+    assert.equal(started.length, 1);
+    assert.equal(app.closed, false);
+    assert.deepEqual([app.heard[0], app.heard[1], app.heard[3]], ["one", "two", "four"]);
+    assert.match(app.heard[2] ?? "", /replaces[\s\S]*Be Nova\.[\s\S]*three$/);
+  });
+
+  test("remembers a used-up plan until it comes back, or an answer shows it has", async () => {
+    const { driver, send } = await open();
+    const app = await send("go");
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const usedUp = [
+      message({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt } }),
+      ...failed("rate_limit"),
+    ];
+    await app.says(...usedUp);
+    const until = new Date(resetsAt * 1000).toISOString();
+    assert.deepEqual(await driver.check(), { status: "limit", until });
+    await app.says(ended());
+    assert.deepEqual(await driver.check(), { status: "ready" });
+  });
+
+  test("stopping interrupts the reply and keeps the process, and what it runs", async () => {
+    const { session, started, send, ends } = await open();
+    const app = await send("go");
+    session.stop();
+    session.stop();
+    await app.says(
+      ended({
+        subtype: "error_during_execution",
+        is_error: true,
+        terminal_reason: "aborted_tools",
+      }),
+    );
+    session.stop();
+    assert.equal(app.interrupts, 1);
+    assert.equal(app.closed, false);
+    await send("again");
+    assert.equal(started.length, 1);
+    assert.deepEqual(ends(), ["stopped"]);
+  });
+
+  test("ends a process that won't stop, and carries the conversation on in a new one", async (t) => {
+    const { session, started, send, ends } = await open();
+    const app = await send("go");
+    await app.says(delta("Half"));
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    session.stop();
+    t.mock.timers.tick(4_999);
+    assert.equal(app.closed, false);
+    t.mock.timers.tick(1);
+    assert.equal(app.closed, true);
+    await app.dies();
+    assert.deepEqual(ends(), ["stopped"]);
+    const next = await send("still there?");
+    assert.equal(started.length, 2);
+    assert.equal(next.options.resume, "s1");
+  });
+
+  test("a process that dies fails the reply, not the conversation", async () => {
+    const { started, send, ends } = await open();
+    const app = await send("go");
+    assert.equal(app.options.resume, undefined);
+    await app.says(delta("Half"));
+    await app.dies();
+    assert.deepEqual(ends(), ["failed"]);
+    assert.equal((await send("again")).options.resume, "s1");
+    assert.equal(started.length, 2);
+  });
+
+  test("signs in afresh after a refusal, untouched by the old process dying late", async () => {
+    const { started, send, ends } = await open();
+    const old = await send("go");
+    await old.says(...failed("authentication_failed"));
+    assert.equal(old.closed, true);
+    const next = await send("again");
+    assert.equal(started.length, 2);
+    await old.dies();
+    assert.deepEqual(ends(), ["signed_out"]);
+    await next.says(ended());
+    assert.deepEqual(ends(), ["signed_out", "done"]);
+  });
+
+  test("once closed, ends the process and says no more", async () => {
+    const { session, events, send } = await open(async () => assert.fail("nobody is there"));
+    const app = await send("go");
+    session.close();
+    assert.equal(app.closed, true);
+    await app.says(delta("late"), ended());
+    const answer = await app.options.canUseTool?.("Write", { file_path: "/x" }, about);
+    assert.equal(answer?.behavior, "deny");
+    assert.deepEqual(events, []);
+  });
+});

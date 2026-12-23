@@ -151,7 +151,8 @@ export function AgentStateMarker({ state }: { state: AgentState }) {
 
 /** An agent's picture: the planet for the main agent, a moon for a specialist. */
 export function Mascot(props: { kind?: "main" | "specialist"; size: number; className?: string }) {
-  const src = props.kind === "specialist" ? "/agent-specialist.svg" : "/agent-main.svg";
+  // Its base is "/" on the web, and the page's own folder in the Mac app's local window.
+  const src = `${import.meta.env.BASE_URL}agent-${props.kind ?? "main"}.svg`;
   return (
     <img
       className={props.className ?? "mascot"}
