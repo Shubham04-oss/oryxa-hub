@@ -178,13 +178,15 @@ describe("notifications", () => {
     answer = "granted";
     await open();
     expect([on("Needs your yes"), on("Finished a task")]).toEqual(["false", "false"]);
-    expect(text()).toContain("Nothing will pop up.");
+    // Both are always there to see; the one that is off is faint.
+    const faint = () =>
+      [...document.querySelectorAll(".notify-one[data-off] strong")].map((one) => one.textContent);
+    expect(faint()).toEqual(["Your agent needs your yes", "Your agent is done"]);
     expect(asks).not.toHaveBeenCalled();
     await press("switch", "Needs your yes");
     expect(asks).toHaveBeenCalledTimes(1);
     expect([on("Needs your yes"), on("Finished a task")]).toEqual(["true", "false"]);
-    expect(text()).toContain("Your agent needs your yes");
-    expect(text()).not.toContain("Your agent is done");
+    expect(faint()).toEqual(["Your agent is done"]);
   });
 
   it("keeps each switch for this person alone, until they sign out", async () => {

@@ -181,21 +181,18 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
       </header>
       <div className="settings-scroll">
         <div className="notify-look" role="img" aria-label="How a notification looks">
-          {kinds
-            .filter(({ kind }) => on.includes(kind))
-            .map(({ kind, title, body }) => (
-              <div key={kind} className="notify-one">
-                <Mascot size={30} />
-                <span className="notify-words">
-                  <span className="notify-title">
-                    <strong className="trunc">{title}</strong>
-                    <span className="notify-when">now</span>
-                  </span>
-                  <span className="notify-body trunc">{body}</span>
+          {kinds.map(({ kind, title, body }) => (
+            <div key={kind} className="notify-one" data-off={!on.includes(kind) || undefined}>
+              <Mascot size={30} />
+              <span className="notify-words">
+                <span className="notify-title">
+                  <strong className="trunc">{title}</strong>
+                  <span className="notify-when">now</span>
                 </span>
-              </div>
-            ))}
-          {on.length === 0 && <p>Nothing will pop up.</p>}
+                <span className="notify-body trunc">{body}</span>
+              </span>
+            </div>
+          ))}
         </div>
         <div className="settings-box">
           {kinds.map(({ kind, name, line }) => (

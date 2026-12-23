@@ -91,9 +91,6 @@ export function Sessions(props: {
                   className="session"
                   aria-current={session.id === props.chatId ? "page" : undefined}
                 >
-                  <span className="session-icon">
-                    <Icon name="chat" size={15} />
-                  </span>
                   <span className="session-title trunc">{session.title}</span>
                   <span className="session-at">{session.at}</span>
                 </Link>

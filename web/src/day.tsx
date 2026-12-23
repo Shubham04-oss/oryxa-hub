@@ -70,12 +70,19 @@ const renamed: Record<string, string> = {
 const today = (zone: string) => renamed[zone] ?? zone;
 const cityOf = (zone: string) => today(zone).split("/").at(-1)?.replaceAll("_", " ") ?? "";
 
+/** The cities the design canvas lists first; every other one is found by its name. */
+const usual = ["Kolkata", "Dubai", "London", "New York", "Singapore"];
+const rank = (zone: string) => {
+  const at = usual.indexOf(cityOf(zone));
+  return at < 0 ? usual.length : at;
+};
+
 /** Every time zone by its city, the person's own first, or this browser's until they pick one. */
 export function zones(picked: string) {
   const first = picked || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const rest = Intl.supportedValuesOf("timeZone")
     .filter((zone) => cityOf(zone) !== cityOf(first))
-    .sort((a, b) => cityOf(a).localeCompare(cityOf(b)));
+    .sort((a, b) => rank(a) - rank(b) || cityOf(a).localeCompare(cityOf(b)));
   return [first, ...rest].map((zone) => ({
     id: today(zone),
     name: cityOf(zone),

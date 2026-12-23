@@ -237,6 +237,19 @@ describe("saving by itself", () => {
 });
 
 describe("time zones", () => {
+  it("lists the person's own city, the ones most asked for, then the rest by name", () => {
+    const names = zones("Europe/London").map(({ name }) => name);
+    expect(names.slice(0, 6)).toEqual([
+      "London",
+      "Kolkata",
+      "Dubai",
+      "New York",
+      "Singapore",
+      "Abidjan",
+    ]);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it("lists each city once by the name used now, the picked one first, with its time", () => {
     vi.useFakeTimers({ now: Date.parse("2026-12-22T09:00:00Z"), toFake: ["Date"] });
     // Chrome's own name for it, which an earlier version saved.
@@ -245,7 +258,8 @@ describe("time zones", () => {
     expect(list.filter((zone) => zone.name === "Kolkata")).toHaveLength(1);
     expect(list.map((zone) => zone.name)).not.toContain("Calcutta");
     expect(list.find((zone) => zone.name === "New York")).toMatchObject({ more: "04:00" });
-    const names = list.slice(1).map((zone) => zone.name);
+    // After the picked one and the four cities asked for most.
+    const names = list.slice(5).map((zone) => zone.name);
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
   });
 

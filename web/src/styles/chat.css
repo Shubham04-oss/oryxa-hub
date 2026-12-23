@@ -714,6 +714,11 @@ a.tool-call {
     padding: 22px 12px 28px;
   }
 
+  /* No room for where or which step: the open row says it. */
+  .tool-row:has(.tool-ring) > .tool-tail {
+    display: none;
+  }
+
   /* No margin to stand in, so the lines make room for the planet. */
   .thread:has(.planet) .message[data-role="agent"] {
     margin-left: 40px;

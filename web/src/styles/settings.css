@@ -471,6 +471,11 @@ header > .settings-line {
   box-shadow: inset 0 0 0 1px #ffffff24;
 }
 
+/* Switched off, it is still there to see, only faint. */
+.notify-one[data-off] {
+  opacity: 0.35;
+}
+
 .notify-words {
   display: flex;
   flex: 1;
@@ -507,6 +512,15 @@ header > .settings-line {
 }
 
 @media (max-width: 47.99rem) {
+  /* A sheet up to the header: a window this narrow only wastes its edges. */
+  .settings {
+    top: var(--header-height);
+    width: 100%;
+    height: auto;
+    margin: 0;
+    border-radius: var(--radius-window) var(--radius-window) 0 0;
+  }
+
   .settings-tabs {
     grid-template-rows: auto minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
@@ -527,7 +541,7 @@ header > .settings-line {
   }
 
   /* Smaller, and a phone zooms the page in when it is tapped. */
-  .day-name {
+  :is(.day-name, .day-time, .day-zone) {
     font-size: 16px;
   }
 }
@@ -535,6 +549,10 @@ header > .settings-line {
 @media (prefers-reduced-motion: no-preference) {
   .settings {
     animation: rise 0.22s var(--ease-out) both;
+  }
+
+  .notify-one {
+    transition: opacity 0.15s ease;
   }
 
   .settings-tab,
