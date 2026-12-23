@@ -21,7 +21,7 @@ import {
 } from "./data/frame.ts";
 import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
 import { Menu } from "./menu.tsx";
-import { PanelProvider, startWidths, usePanel } from "./panel.tsx";
+import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
 import {
   Icon,
   IconButton,
@@ -184,6 +184,8 @@ export function FrameView(props: {
   const { open, leave } = panel;
   const now = useRef(panel);
   now.current = panel;
+  const button = useRef<HTMLButtonElement>(null);
+  const kept = useFocusKept(open ? undefined : () => button.current?.focus());
   // On a narrow screen the panel covers the page, so following a link closes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
@@ -258,6 +260,7 @@ export function FrameView(props: {
           label={agent.name}
           icon="panel"
           className="panel-button"
+          ref={button}
           aria-expanded={open}
           onClick={panel.toggle}
         />
@@ -308,6 +311,7 @@ export function FrameView(props: {
             minSize={260}
             maxSize={868}
             groupResizeBehavior="preserve-pixel-size"
+            {...kept}
           >
             <AgentPanel
               drafts={drafts}

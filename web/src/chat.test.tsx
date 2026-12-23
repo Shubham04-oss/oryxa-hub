@@ -573,6 +573,43 @@ describe("the box", () => {
     expect(at.querySelector("textarea")).toBeNull();
     expect(box(foot).value).toBe("Half a tho");
   });
+
+  it("keeps the keyboard when the page closes under it, with the browser filling the window", async () => {
+    const foot = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => foot.remove());
+    const { at } = await open({}, <PanelProbe />);
+    await act(async () => panel.setSlot("composer", foot));
+    await act(async () => box(foot).focus());
+    await type(box(foot), "Half a tho");
+    // The browser view goes, and the box's place with it, before the box is drawn again.
+    await act(async () => {
+      foot.remove();
+      panel.setSlot("composer", null);
+    });
+    expect(document.activeElement).toBe(box(at));
+    expect(box(at).value).toBe("Half a tho");
+  });
+
+  it("gets the keyboard when the button it was on goes away, and not when it was a mouse's", async () => {
+    const turn = { status: "busy", view: { active: { turnId: "t1" } } };
+    const { at } = await open(turn);
+    const stop = named("button", "Stop", at) as HTMLElement;
+    const over = () =>
+      act(async () => {
+        Object.assign(eve.now, { status: "idle", view: {} });
+        eve.redraw();
+      });
+    // What the browser says of a button that was reached with a mouse or a finger.
+    const matches = vi.spyOn(stop, "matches").mockReturnValue(false);
+    await act(async () => stop.focus());
+    await over();
+    expect(document.activeElement).toBe(document.body);
+    matches.mockRestore();
+    const again = await open(turn);
+    await act(async () => named("button", "Stop", again.at)?.focus());
+    await over();
+    expect(document.activeElement).toBe(box(again.at));
+  });
 });
 
 describe("while your agent is off", () => {

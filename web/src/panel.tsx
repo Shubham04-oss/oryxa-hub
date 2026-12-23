@@ -2,11 +2,13 @@
 // browser, and tells it what the agent is doing.
 import {
   createContext,
+  type FocusEvent,
   type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { narrow } from "./ui.tsx";
@@ -79,6 +81,26 @@ export function useAgentDoing(doing: Panel["doing"]): void {
 export const catchFocus = (el: HTMLElement | null) => {
   if (document.activeElement === document.body) el?.focus();
 };
+
+/**
+ * For a part of the page that can go, or whose buttons do when they are pressed: `catches` gives the
+ * keyboard a place when that leaves it none. Not for a mouse or a finger, which need none.
+ */
+export function useFocusKept(catches: (() => void) | undefined) {
+  const here = useRef(false);
+  useEffect(() => {
+    if (here.current && document.activeElement === document.body) catches?.();
+  });
+  return {
+    onFocus: (event: FocusEvent) => {
+      here.current = event.target.matches(":focus-visible");
+    },
+    // React says nothing of what is taken away with the focus in it, so `here` holds then.
+    onBlur: () => {
+      here.current = false;
+    },
+  };
+}
 
 export const startWidths: PanelWidths = { browser: 560, other: 320 };
 

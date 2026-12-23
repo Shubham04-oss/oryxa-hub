@@ -1,10 +1,11 @@
 // The box you type in, as the design canvas draws it (Composer): files above the words, Stop while
 // your agent answers, and Send once there is something to send.
-import { useId, useRef } from "react";
+import { type RefObject, useId, useRef } from "react";
 import type { FilePart } from "./data/chats.ts";
 import { Button, Icon } from "./ui.tsx";
 
 export function Composer(props: {
+  box: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
@@ -20,9 +21,8 @@ export function Composer(props: {
   waiting?: { says: string; onShow(): void };
 }) {
   const boxId = useId();
-  const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const { files, waiting } = props;
+  const { box, files, waiting } = props;
   const ready = !props.blocked && (props.draft.trim() !== "" || files.length > 0);
   const send = () => {
     if (ready) props.onSend();

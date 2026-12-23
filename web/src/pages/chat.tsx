@@ -31,7 +31,7 @@ import { hub } from "../data/hub.ts";
 import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
-import { useAgentDoing, usePanel } from "../panel.tsx";
+import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { ChangeWords, profileChanges, type Row, ToolRow, toolRow } from "../tool-row.tsx";
 import {
   type Answer,
@@ -523,6 +523,12 @@ export function ChatView(props: {
   onAnswer: (interactionId: string, answer: Answer) => void;
 }) {
   const { messages, prompts, held } = props;
+  const box = useRef<HTMLTextAreaElement>(null);
+  const kept = useFocusKept(() => {
+    box.current?.focus();
+    // A box drawn anew starts at the front of what was typed.
+    box.current?.setSelectionRange(props.draft.length, props.draft.length);
+  });
   const last = messages.at(-1);
   const callsIn = (message: EveMessage) =>
     new Set(message.parts.flatMap((part) => (part.type === "tool" ? [part.callId] : [])));
@@ -616,6 +622,7 @@ export function ChatView(props: {
         </Notice>
       )}
       <Composer
+        box={box}
         draft={props.draft}
         onDraft={props.onDraft}
         files={props.files}
@@ -643,7 +650,12 @@ export function ChatView(props: {
     </div>
   );
   return (
-    <section className="chat" data-new={isNew || undefined} aria-labelledby="chat-heading">
+    <section
+      className="chat"
+      data-new={isNew || undefined}
+      aria-labelledby="chat-heading"
+      {...kept}
+    >
       {isNew && props.planet && <Mascot size={112} className="mascot bob" />}
       <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
         {isNew ? "What do you need?" : "Chat"}

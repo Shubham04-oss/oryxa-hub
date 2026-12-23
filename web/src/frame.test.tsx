@@ -141,6 +141,17 @@ describe("app frame", () => {
     await act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
     expect(page.querySelector("aside")).not.toBeNull();
   });
+
+  it("hidden with the keyboard in it, the panel leaves it on the button that shows it again", async () => {
+    await draw(frame());
+    const hide = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
+    await hide();
+    expect(document.activeElement).toBe(document.body);
+    await hide();
+    await act(async () => named("button", "Showing Sessions. Switch")?.focus());
+    await hide();
+    expect(document.activeElement).toBe(named("button", "Your agent"));
+  });
 });
 
 it("the hidden pages' addresses open a chat: the Mac app's 0.1.0 menu still sends people there", () => {
