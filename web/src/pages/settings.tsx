@@ -1,7 +1,10 @@
-// You: profile, where the agent may reach you, your data, and your account. Drawn as a dialog over
-// the frame; /settings opens it, and closing it goes back to where the person was.
+// Settings: one window over the frame, with tabs. You, Account, and This Mac in the Mac app. A tab
+// comes when it works, so none says "later". /settings opens it, and closing it goes back to where
+// the person was.
+import { Dialog } from "@base-ui/react/dialog";
+import { Tabs } from "@base-ui/react/tabs";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import {
   deleteData,
@@ -12,18 +15,9 @@ import {
   type Settings,
   saveProfile,
   saveQuietHours,
-  settingsAreStandIn,
 } from "../data/settings.ts";
-import {
-  ConfirmDialog,
-  Icon,
-  type Load,
-  Loaded,
-  SaveStatus,
-  StandIn,
-  useLoad,
-  useSave,
-} from "../ui.tsx";
+import { ConfirmDialog, Icon, type Load, Loaded, SaveStatus, useLoad, useSave } from "../ui.tsx";
+import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
   const session = useSession();
@@ -61,32 +55,27 @@ export function SettingsPage() {
 
 /** A modal over the frame: Escape, the close button and the backdrop all close it. */
 function SettingsDialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: a backdrop click; Escape (onCancel) is its keyboard twin.
-    <dialog
-      ref={ref}
-      className="settings"
-      aria-labelledby="settings-heading"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      // A click on the dialog itself, not its content, is a click on the backdrop.
-      onClick={(event) => event.target === event.currentTarget && onClose()}
-    >
-      <button type="button" className="icon-button settings-close" onClick={onClose}>
-        <Icon name="close" />
-        <span className="sr-only">Close settings</span>
-      </button>
-      <div className="settings-body">{children}</div>
-    </dialog>
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="settings-backdrop" />
+        <Dialog.Popup className="settings" aria-labelledby="settings-heading">
+          {children}
+          <Dialog.Close className="icon-button settings-close">
+            <Icon name="close" />
+            <span className="sr-only">Close settings</span>
+          </Dialog.Close>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
+
+const tabs = [
+  { id: "you", label: "You", icon: "person" },
+  { id: "account", label: "Account", icon: "account" },
+  { id: "mac", label: "This Mac", icon: "laptop" },
+] as const;
 
 export function SettingsView(props: {
   load: Load<Settings>;
@@ -96,109 +85,156 @@ export function SettingsView(props: {
   onSignOut: () => void;
   onExport: () => void;
   onDelete: () => void;
+  /** The tab it opens on. */
+  tab?: (typeof tabs)[number]["id"];
 }) {
+  const mac = typeof window === "undefined" ? undefined : window.thisMac;
+  const [savedName, setSavedName] = useState<string>();
+  return (
+    <Tabs.Root className="settings-tabs" orientation="vertical" defaultValue={props.tab ?? "you"}>
+      <div className="settings-nav">
+        <h1 id="settings-heading">Settings</h1>
+        <Tabs.List className="settings-list" aria-labelledby="settings-heading">
+          {tabs.map(
+            (tab) =>
+              (tab.id !== "mac" || mac) && (
+                <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
+                  <Icon name={tab.icon} />
+                  {tab.label}
+                </Tabs.Tab>
+              ),
+          )}
+        </Tabs.List>
+      </div>
+      {/* Kept while hidden, so looking at another tab loses nothing typed. */}
+      <Tabs.Panel value="you" className="settings-panel" keepMounted>
+        <header>
+          <h2>You</h2>
+          <p className="settings-line">Your agent works around your day.</p>
+        </header>
+        <Loaded load={props.load} retry={props.retry}>
+          {(settings) => (
+            <>
+              <ProfileForm initial={settings.profile} onSaved={setSavedName} />
+              <QuietHoursForm initial={settings.quietHours} />
+            </>
+          )}
+        </Loaded>
+      </Tabs.Panel>
+      <Tabs.Panel value="account" className="settings-panel">
+        <Account {...props} savedName={savedName} />
+      </Tabs.Panel>
+      {mac && (
+        <Tabs.Panel value="mac" className="settings-panel">
+          <ThisMacTab mac={mac} />
+        </Tabs.Panel>
+      )}
+    </Tabs.Root>
+  );
+}
+
+function Account(props: Parameters<typeof SettingsView>[0] & { savedName?: string }) {
   const [confirming, setConfirming] = useState(false);
+  const email = props.person?.email ?? "Stand-in person";
+  const name =
+    props.savedName ?? (props.load.state === "ready" ? props.load.data.profile.name : "");
   return (
     <>
-      <div className="page-head">
-        <h1 id="settings-heading">Settings</h1>
-        {settingsAreStandIn && <StandIn />}
+      <header>
+        <h2>Account</h2>
+        <p className="settings-line">Who you are to your team.</p>
+      </header>
+      <div className="settings-box settings-row settings-card">
+        <span className="settings-face" aria-hidden="true">
+          {(name || email).slice(0, 1).toUpperCase()}
+        </span>
+        <span className="settings-what">
+          {name && <strong>{name}</strong>}
+          <span className={name ? "settings-line trunc" : "trunc"}>{email}</span>
+        </span>
+        <button type="button" className="button pill" onClick={props.onSignOut}>
+          Sign out
+        </button>
       </div>
+      <dl className="settings-box">
+        <div className="settings-row">
+          <dt>Team</dt>
+          <dd>{props.person?.organizationName}</dd>
+        </div>
+        <div className="settings-row">
+          <dt>Your role</dt>
+          <dd className="settings-role">{props.person?.role}</dd>
+        </div>
+      </dl>
       <Loaded load={props.load} retry={props.retry}>
-        {(settings) => (
+        {() => (
           <>
-            <ProfileForm initial={settings.profile} />
-            <section className="section" aria-labelledby="reach-heading">
-              <h2 id="reach-heading">Where the agent may reach you</h2>
-              <ul className="card rows">
-                <li className="row">
-                  <span className="row-main">Web app</span>
-                  <span className="caption">on</span>
-                </li>
-                {["Slack", "Telegram", "Email"].map((place) => (
-                  <li key={place} className="row">
-                    <span className="row-main">{place}</span>
-                    <span className="caption">later</span>
-                  </li>
-                ))}
-              </ul>
-              <QuietHoursForm initial={settings.quietHours} />
-            </section>
-            <section className="section" aria-labelledby="data-heading">
-              <h2 id="data-heading">Your data</h2>
-              <div className="card line">
-                <button type="button" className="button" onClick={props.onExport}>
-                  Export my data
+            <h3>Your data</h3>
+            <div className="settings-box">
+              <div className="settings-row">
+                <span className="settings-what">
+                  <strong>Export</strong>
+                  {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
+                  <span className="caption">Your settings, in one file.</span>
+                </span>
+                <button type="button" className="button pill" onClick={props.onExport}>
+                  Export
                 </button>
+              </div>
+              <div className="settings-row">
+                <span className="settings-what">
+                  <strong>Delete</strong>
+                  <span className="caption">Removes your data for good, then signs you out.</span>
+                </span>
                 <button
                   type="button"
-                  className="button danger"
+                  className="button pill danger"
                   disabled={props.deleting === "deleting"}
                   onClick={() => setConfirming(true)}
                 >
-                  Delete my data
+                  Delete
                 </button>
               </div>
-              {props.deleting === "deleting" && <p className="caption">Deleting your data</p>}
-              {props.deleting === "failed" && (
-                <p className="error" role="alert">
-                  Your data was not deleted. Try again.
+            </div>
+            {props.deleting === "deleting" && <p className="caption">Deleting your data</p>}
+            {props.deleting === "failed" && (
+              <p className="error" role="alert">
+                Your data was not deleted. Try again.
+              </p>
+            )}
+            {confirming && (
+              <ConfirmDialog
+                title="Delete your data?"
+                confirmLabel="Delete my data"
+                word="delete"
+                onCancel={() => setConfirming(false)}
+                onConfirm={() => {
+                  setConfirming(false);
+                  props.onDelete();
+                }}
+              >
+                {/* ponytail: this wording is the shell's best guess; the hub owns the real list. */}
+                <p>Removed: your profile, your conversations and your agents' memory of you.</p>
+                <p>
+                  Kept: your organization's records that name you, such as decisions you approved.
+                  You are signed out afterwards.
                 </p>
-              )}
-              {confirming && (
-                <ConfirmDialog
-                  title="Delete your data?"
-                  confirmLabel="Delete my data"
-                  word="delete"
-                  onCancel={() => setConfirming(false)}
-                  onConfirm={() => {
-                    setConfirming(false);
-                    props.onDelete();
-                  }}
-                >
-                  {/* ponytail: this wording is the shell's best guess; the hub owns the real list. */}
-                  <p>Removed: your profile, your conversations and your agents' memory of you.</p>
-                  <p>
-                    Kept: your organization's records that name you, such as decisions you approved.
-                    You are signed out afterwards.
-                  </p>
-                </ConfirmDialog>
-              )}
-            </section>
+              </ConfirmDialog>
+            )}
           </>
         )}
       </Loaded>
-      <section className="section" aria-labelledby="account-heading">
-        <h2 id="account-heading">Account</h2>
-        <dl className="card rows">
-          <div className="row">
-            <dt className="row-main">Email</dt>
-            <dd className="caption">{props.person?.email ?? "Stand-in person"}</dd>
-          </div>
-          <div className="row">
-            <dt className="row-main">Organization</dt>
-            <dd className="caption">{props.person?.organizationName}</dd>
-          </div>
-        </dl>
-        <div className="actions">
-          <button type="button" className="button" onClick={props.onSignOut}>
-            Sign out
-          </button>
-        </div>
-      </section>
     </>
   );
 }
 
-function ProfileForm({ initial }: { initial: Profile }) {
+function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: (name: string) => void }) {
   const [profile, setProfile] = useState(initial);
   const [state, save] = useSave();
   const id = useId();
   const field = (key: keyof Profile, label: string, type = "text") => (
-    <div className="row">
-      <label className="row-main" htmlFor={`${id}-${key}`}>
-        {label}
-      </label>
+    <div className="settings-row">
+      <label htmlFor={`${id}-${key}`}>{label}</label>
       <input
         id={`${id}-${key}`}
         className="field"
@@ -210,22 +246,21 @@ function ProfileForm({ initial }: { initial: Profile }) {
   );
   return (
     <form
-      className="section"
-      aria-labelledby={`${id}-heading`}
+      className="settings-form"
+      aria-label="Profile"
       onSubmit={(event) => {
         event.preventDefault();
-        void save(() => saveProfile(profile));
+        void save(() => saveProfile(profile).then(() => onSaved(profile.name.trim())));
       }}
     >
-      <h2 id={`${id}-heading`}>Profile</h2>
-      <div className="card rows">
+      <div className="settings-box">
         {field("name", "What to call you")}
         {field("timeZone", "Time zone")}
         {field("workStart", "Working hours start", "time")}
         {field("workEnd", "Working hours end", "time")}
       </div>
       <div className="actions">
-        <button type="submit" className="button solid" disabled={state === "saving"}>
+        <button type="submit" className="button pill solid" disabled={state === "saving"}>
           Save profile
         </button>
         <SaveStatus state={state} />
@@ -240,7 +275,7 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
   const id = useId();
   return (
     <form
-      className="section"
+      className="settings-form"
       aria-labelledby={`${id}-heading`}
       onSubmit={(event) => {
         event.preventDefault();
@@ -249,11 +284,9 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
     >
       <h3 id={`${id}-heading`}>Quiet hours</h3>
       <p className="caption">The agent holds everything but urgent items until they end.</p>
-      <div className="card rows">
-        <div className="row">
-          <label className="row-main" htmlFor={`${id}-start`}>
-            Start
-          </label>
+      <div className="settings-box">
+        <div className="settings-row">
+          <label htmlFor={`${id}-start`}>Start</label>
           <input
             id={`${id}-start`}
             className="field"
@@ -262,10 +295,8 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
             onChange={(e) => setHours({ ...hours, start: e.target.value })}
           />
         </div>
-        <div className="row">
-          <label className="row-main" htmlFor={`${id}-end`}>
-            End
-          </label>
+        <div className="settings-row">
+          <label htmlFor={`${id}-end`}>End</label>
           <input
             id={`${id}-end`}
             className="field"
@@ -276,7 +307,7 @@ function QuietHoursForm({ initial }: { initial: QuietHours }) {
         </div>
       </div>
       <div className="actions">
-        <button type="submit" className="button" disabled={state === "saving"}>
+        <button type="submit" className="button pill" disabled={state === "saving"}>
           Set quiet hours
         </button>
         <SaveStatus state={state} />

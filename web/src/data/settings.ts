@@ -18,8 +18,6 @@ export type Settings = {
   quietHours: QuietHours;
 };
 
-export const settingsAreStandIn = false;
-
 // ponytail: quiet hours stay in this module's memory: the hub has no home for them until the owner
 // confirms them. Export and delete are not designed yet (ORY-377).
 let quietHours: QuietHours = { start: "21:00", end: "08:00" };

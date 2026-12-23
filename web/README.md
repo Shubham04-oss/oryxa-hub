@@ -77,6 +77,9 @@ conversations (before telling the hub), so the next person on the same browser s
 
 ## Dependencies beyond React and the router
 
+- `@base-ui/react`: how controls behave (windows, tabs, switches): keyboard, focus and screen
+  readers. It ships no styles, so every look stays in `src/tokens.css`. The owner's choice, 22 Dec;
+  no second component library beside it.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
 
@@ -86,7 +89,7 @@ conversations (before telling the hub), so the next person on the same browser s
 in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
 then the rules that use them. Motion runs only when the person has not
 asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
-controls, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
+controls, switch, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
 
 Type is Inter when it is installed and the system face otherwise (San Francisco on a Mac). No web
 font is loaded, so no third party sees a visit.
@@ -123,6 +126,10 @@ src/data/         one module per page (stand-ins until the hub serves them), and
 public/           the design's pictures (see "Where to restyle")
 ```
 
+Settings has a This Mac tab there, when the app gives the page its bridge, `window.thisMac`
+(`src/data/this-mac.ts`; the app's side is `desktop/src/mac-preload.ts`). A browser, and an app
+without the bridge, has no such tab.
+
 ## Real and stand-in
 
 | What | Real or stand-in |
@@ -135,7 +142,8 @@ public/           the design's pictures (see "Where to restyle")
 | Your chosen name, inbox count, agent state | Stand-in |
 | Agents, Agent | Stand-in |
 | Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
-| Settings: account and Sign out | Real |
-| Settings: profile, quiet hours, export, delete | Stand-in |
+| Settings: profile, account, Sign out, This Mac | Real |
+| Settings: quiet hours | Stand-in |
+| Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |
 
 Stand-in data is marked on screen. It lives in memory and resets on reload.

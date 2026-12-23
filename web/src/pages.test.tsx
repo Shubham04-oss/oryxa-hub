@@ -1813,9 +1813,11 @@ describe("settings", () => {
   const view = (
     load: Parameters<typeof SettingsView>[0]["load"],
     deleting: Parameters<typeof SettingsView>[0]["deleting"] = "idle",
+    tab: Parameters<typeof SettingsView>[0]["tab"] = "account",
   ) =>
     render(
       <SettingsView
+        tab={tab}
         load={load}
         retry={noop}
         person={person}
@@ -1835,14 +1837,18 @@ describe("settings", () => {
     expect(await view(unreachable)).toContain("Cannot reach the hub.");
   });
 
-  it("renders profile, reach, data and account in order", async () => {
-    const html = await view(ready(settings));
-    const order = ["Profile", "Where the agent may reach you", "Your data", "Account"].map((t) =>
-      html.indexOf(t),
-    );
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toMatch(/Slack<\/span><span class="caption">later</);
-    expect(html).toContain("Acme");
+  it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
+    const html = await view(ready(settings), "idle", "you");
+    expect(html).toContain("What to call you");
+    expect(html).toContain("Quiet hours");
+    expect(html).not.toContain("Slack");
+    expect(html).not.toContain("later");
+  });
+
+  it("renders who you are to your team, and your data", async () => {
+    const html = await view(ready({ ...settings, profile: { ...settings.profile, name: "Asha" } }));
+    for (const what of ["Asha", "a@example.com", "Acme", "member", "Your data"])
+      expect(html).toContain(what);
   });
 
   it("renders deleting and a failed delete", async () => {
