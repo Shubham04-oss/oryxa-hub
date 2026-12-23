@@ -200,12 +200,15 @@ importers:
       '@aws-sdk/client-sqs':
         specifier: 3.1193.0
         version: 3.1193.0
+      '@opentelemetry/exporter-trace-otlp-proto':
+        specifier: 0.223.1
+        version: 0.223.1(@opentelemetry/api@1.9.1)
       '@smithy/signature-v4':
         specifier: 5.7.6
         version: 5.7.6
       '@workflow/world-postgres':
         specifier: 5.8.0
-        version: 5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
+        version: 5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
       '@workos-inc/node':
         specifier: 12.6.0
         version: 12.6.0
@@ -214,7 +217,7 @@ importers:
         version: 7.1.10(zod@4.6.7)
       eve:
         specifier: 1.18.0
-        version: 1.18.0(@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))
+        version: 1.18.0(@opentelemetry/api@1.9.1)(@workflow/world-postgres@5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))
       jose:
         specifier: 6.2.17
         version: 6.2.17
@@ -245,7 +248,7 @@ importers:
     devDependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.355
-        version: 0.3.355(@anthropic-ai/sdk@1.24.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
+        version: 0.3.355(@anthropic-ai/sdk@1.25.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)
       '@biomejs/biome':
         specifier: 2.6.11
         version: 2.6.11
@@ -290,7 +293,7 @@ importers:
         version: 0.6.0(ai@7.1.10(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       eve:
         specifier: 1.18.0
-        version: 1.18.0(@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12))
+        version: 1.18.0(@opentelemetry/api@1.9.1)(@workflow/world-postgres@5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12))
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -324,7 +327,7 @@ importers:
         version: 8.4.4(@types/node@26.6.12)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12))
 
 packages:
 
@@ -358,8 +361,8 @@ packages:
       '@modelcontextprotocol/sdk': ^1.29.0
       zod: ^4.0.0
 
-  '@anthropic-ai/sdk@1.24.0':
-    resolution: {integrity: sha512-FvU0d+67HEz7d/66DA10xmhW6Qi8krvlVvGPv6tdWQ+RZKmXRh6pcWAwo/eb+SwpWTiaXtdznoR9FcPC9DWILw==}
+  '@anthropic-ai/sdk@1.25.0':
+    resolution: {integrity: sha512-+PBRxK7amKUKyBpP32pyTOZlStogmvBf36RBeBK5osjWmpCupq9Z6FrdN+UiIR6+KdwbCR6196UWH9YOJAiuQQ==}
     hasBin: true
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -764,9 +767,69 @@ packages:
     resolution: {integrity: sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==}
     engines: {node: ^14.21.3 || >=16}
 
+  '@opentelemetry/api-logs@0.223.1':
+    resolution: {integrity: sha512-DtIY6YRp0Q0GRVtiKH+N6zAoXQzYtlwbXqZEN/UhBgkKgHYPo2RF6vvB8jGebwcESwquS0S3Vn5fouu7dI17Tg==}
+    engines: {node: '>=8.0.0'}
+
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
     engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/api@1.9.1':
+    resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
+    engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/core@2.12.1':
+    resolution: {integrity: sha512-3hr6Pj0/G0oVgIGb97IVcw9BjZ6eudonKjrmQxw7JquyU/XmVbJelkmyoU0sT/OvHGkv+r1tcrwv8MbSX7aKHw==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.0.0 <1.10.0'
+
+  '@opentelemetry/exporter-trace-otlp-proto@0.223.1':
+    resolution: {integrity: sha512-VVzPl7gbROCt7at9bS6GCMp6Re/7Kf+ngHnZhrhZl8iMvvAdFzP6evz7aj2Yfq/pSg6XE0LLFF7SWXb9iTswiQ==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/otlp-exporter-base@0.223.1':
+    resolution: {integrity: sha512-TVbeqdBiYKS12OWZOk3y709l0yh66mCSAO8bSbIK8/Og3MQmy1vVBWEp+HbJvONmc02c226/8t2r7hmEgGcMvA==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/otlp-transformer@0.223.1':
+    resolution: {integrity: sha512-22EJNk0qjI3klrON0aFR0BXye6FOM2vrkpjXjW8KDeSSiMez7+T4ARXfAh8+ucS3dEnhpSoGdfs4E/z4EIYjXQ==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': ^1.3.0
+
+  '@opentelemetry/resources@2.12.1':
+    resolution: {integrity: sha512-IwrNcuLCvnJAnNLkXxx0Uw+rjBkVW6VGQrhd7PanNf0LavOzkTk9sDAjdqegM7p/VdxefNRrii6d+wBRJfz35g==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.3.0 <1.10.0'
+
+  '@opentelemetry/sdk-logs@0.223.1':
+    resolution: {integrity: sha512-GpL453eVjCUn2fC3LYBuckCyPleN7FqpvmndT2kZ8gO8c6hHRL5X1BqLLDbVmdw1QDT4ZVyK9G4MNfz5xEkXew==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.4.0 <1.10.0'
+
+  '@opentelemetry/sdk-metrics@2.12.1':
+    resolution: {integrity: sha512-HeSblYhpds4QWliBE7ANCfoa2p3QH83uUxX4vO2qtk6BhIcqP7qDYYT36z3LOXftEBpdfbDStZxv+Cw5mqKX5g==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.9.0 <1.10.0'
+
+  '@opentelemetry/sdk-trace@2.12.1':
+    resolution: {integrity: sha512-vANdmCYnn+Ka/alBKxwICMl4Koa+aQBlRC9zAZy+Ig1Obbo3RZt2oiyv+8/gET5rrBBYrO3YniPcXfwZrN01rg==}
+    engines: {node: ^18.19.0 || >=20.6.0}
+    peerDependencies:
+      '@opentelemetry/api': '>=1.3.0 <1.10.0'
+
+  '@opentelemetry/semantic-conventions@1.45.0':
+    resolution: {integrity: sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==}
+    engines: {node: '>=14'}
 
   '@oxc-project/types@0.158.0':
     resolution: {integrity: sha512-xZ66qA4WmLbTLlxH3mqMd8f9UKbaOzOT0ATwFf4DH/14pMgpUrtqtjyYzOQmgfl2a0iRAAMbQ9G1th/67jRzGw==}
@@ -3671,13 +3734,13 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@anthropic-ai/claude-agent-sdk@0.3.355(@anthropic-ai/sdk@1.24.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.355(@anthropic-ai/sdk@1.25.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.3(supports-color@7.2.0)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      '@anthropic-ai/sdk': 1.24.0(zod@4.6.7)
+      '@anthropic-ai/sdk': 1.25.0(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.3(supports-color@7.2.0)(zod@4.6.7)
       zod: 4.6.7
 
-  '@anthropic-ai/sdk@1.24.0(zod@4.6.7)':
+  '@anthropic-ai/sdk@1.25.0(zod@4.6.7)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
@@ -4273,7 +4336,70 @@ snapshots:
 
   '@noble/hashes@1.8.2': {}
 
+  '@opentelemetry/api-logs@0.223.1':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+
   '@opentelemetry/api@1.10.0': {}
+
+  '@opentelemetry/api@1.9.1': {}
+
+  '@opentelemetry/core@2.12.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/exporter-trace-otlp-proto@0.223.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/otlp-exporter-base': 0.223.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/otlp-transformer': 0.223.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace': 2.12.1(@opentelemetry/api@1.9.1)
+
+  '@opentelemetry/otlp-exporter-base@0.223.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/otlp-transformer': 0.223.1(@opentelemetry/api@1.9.1)
+
+  '@opentelemetry/otlp-transformer@0.223.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/api-logs': 0.223.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-logs': 0.223.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-metrics': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/sdk-trace': 2.12.1(@opentelemetry/api@1.9.1)
+
+  '@opentelemetry/resources@2.12.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/sdk-logs@0.223.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/api-logs': 0.223.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/sdk-metrics@2.12.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources': 2.12.1(@opentelemetry/api@1.9.1)
+
+  '@opentelemetry/sdk-trace@2.12.1(@opentelemetry/api@1.9.1)':
+    dependencies:
+      '@opentelemetry/api': 1.9.1
+      '@opentelemetry/core': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/resources': 2.12.1(@opentelemetry/api@1.9.1)
+      '@opentelemetry/semantic-conventions': 1.45.0
+
+  '@opentelemetry/semantic-conventions@1.45.0': {}
 
   '@oxc-project/types@0.158.0': {}
 
@@ -4711,7 +4837,7 @@ snapshots:
     dependencies:
       ms: 2.1.3
 
-  '@workflow/world-local@5.7.1':
+  '@workflow/world-local@5.7.1(@opentelemetry/api@1.9.1)':
     dependencies:
       '@workflow/errors': 5.3.1
       '@workflow/utils': 5.2.1
@@ -4720,16 +4846,18 @@ snapshots:
       ulid: 3.0.2
       undici: 7.30.5
       zod: 4.6.7
+    optionalDependencies:
+      '@opentelemetry/api': 1.9.1
 
-  '@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)':
+  '@workflow/world-postgres@5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)':
     dependencies:
       '@workflow/errors': 5.3.1
       '@workflow/utils': 5.2.1
       '@workflow/world': 5.5.1
-      '@workflow/world-local': 5.7.1
+      '@workflow/world-local': 5.7.1(@opentelemetry/api@1.9.1)
       cbor-x: 1.6.9
       dotenv: 17.4.2
-      drizzle-orm: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)
+      drizzle-orm: 0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
       graphile-worker: 0.16.6(supports-color@7.2.0)(typescript@7.0.2)
       pg: 8.23.1
       ulid: 3.0.2
@@ -5201,8 +5329,9 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  drizzle-orm@0.45.4(@types/pg@8.23.1)(pg@8.23.1):
+  drizzle-orm@0.45.4(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1):
     optionalDependencies:
+      '@opentelemetry/api': 1.9.1
       '@types/pg': 8.23.1
       pg: 8.23.1
 
@@ -5348,23 +5477,25 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@1.18.0(@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7)):
+  eve@1.18.0(@opentelemetry/api@1.9.1)(@workflow/world-postgres@5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7)):
     dependencies:
       ai: 7.1.10(zod@4.6.7)
       nitro: 3.0.261103-rc
       rolldown: 1.3.2
       undici: 8.12.4
     optionalDependencies:
-      '@workflow/world-postgres': 5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
+      '@opentelemetry/api': 1.9.1
+      '@workflow/world-postgres': 5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
 
-  eve@1.18.0(@workflow/world-postgres@5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12)):
+  eve@1.18.0(@opentelemetry/api@1.9.1)(@workflow/world-postgres@5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.10(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12)):
     dependencies:
       ai: 7.1.10(zod@4.6.7)
       nitro: 3.0.261103-rc
       rolldown: 1.3.2
       undici: 8.12.4
     optionalDependencies:
-      '@workflow/world-postgres': 5.8.0(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
+      '@opentelemetry/api': 1.9.1
+      '@workflow/world-postgres': 5.8.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
       react: 19.3.1
       vite: 8.4.4(@types/node@26.6.12)
 
@@ -7189,7 +7320,7 @@ snapshots:
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
 
-  vitest@5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)):
+  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12))
@@ -7206,6 +7337,7 @@ snapshots:
       vite: 8.4.4(@types/node@26.6.12)
       why-is-node-running: 3.2.1
     optionalDependencies:
+      '@opentelemetry/api': 1.9.1
       '@types/node': 26.6.12
     transitivePeerDependencies:
       - msw

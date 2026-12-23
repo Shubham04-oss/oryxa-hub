@@ -18,6 +18,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai) and run AWS's own browser (AgentCore Browser, `aws.browser.v1`, paid by use), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
+| Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
 
 The routes the tunnel lets in, and nothing else:
@@ -48,7 +49,7 @@ not checked against a bill:
 | The `hub` task: Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
 | The `hub` task's public IPv4 address | about $3.70 |
 | The `events` task: Fargate Spot, 0.25 vCPU and 0.5 GB, always on, and its public IPv4 address | about $6.50 |
-| Two alarms and their topic | about $0.20 |
+| Seven alarms and their topic | about $0.70 |
 | Nine secrets (seven of ours, the tunnel token, RDS's master password) and one KMS key | about $4.60 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | under $0.25 (below) |
@@ -118,6 +119,8 @@ Fill it in:
 - `signup_allow`: who may create a team (ORY-378). Comma-separated addresses and domains, such as
   `you@oryxa.in, oryxa.in`. Empty means nobody may sign up; put your own address in, or you cannot
   make the first team.
+- `posthog_key`: the PostHog EU project's token (`phc_...`), for traces and errors
+  ([design.md](design.md), section 10). Left out, the hub sends none.
 - `db_engine_version`: check which PostgreSQL 18 version Mumbai offers and use the newest:
 
 ```sh
@@ -206,6 +209,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
 | `HUB_BROWSER_REGION` | `region`, through the task definition. Unset, as under `eve dev`, the browser says it is not set up |
+| `HUB_POSTHOG_KEY` | `posthog_key`, through the task definition. Empty, as under `eve dev`, sends nothing |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
 The `events` task reads only `EVENTS_DATABASE_URL`, from secret `oryxa-hub-dev/events/database-url`.
@@ -317,6 +321,8 @@ aws logs tail /oryxa-hub-dev/hub --since 30m       # eve and cloudflared
 aws logs tail /oryxa-hub-dev/migrate --since 30m
 ```
 
+In the hub's log, `(words left out)` stands for text that could have held what someone wrote.
+
 A hub that stops at once with `Missing settings: ...` is missing a value from step 5, or has some
 of Slack's settings and not all.
 
@@ -334,16 +340,33 @@ tofu apply dev.tfplan
 When a change needs both, deploy the hub first: the web app then never calls a route the hub
 does not serve yet.
 
-## Events
+## Alarms
 
-The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
-a subscriber cannot write is retried, and after five tries it moves to that subscriber's
-dead-letter queue, which alarms. Subscribe to the alarms once, and confirm the email AWS sends:
+Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then
+nobody is told:
 
 ```sh
 aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol email \
   --notification-endpoint <your email address>
 ```
+
+| Alarm | What it means | Look at |
+| --- | --- | --- |
+| `oryxa-hub-dev-hub-down` | No hub task has run for five minutes: nobody can reach their agent | The hub's log (step 9), then the service's events: `aws ecs describe-services --cluster oryxa-hub-dev --services hub --query 'services[0].events[:5]'` |
+| `oryxa-hub-dev-events-down` | No `events` task has run for five minutes. The hub still works; events wait in their queues | The same, with `/oryxa-hub-dev/events` and `--services events` |
+| `oryxa-hub-dev-usage-waiting`, `-audit-waiting` | An event has waited 15 minutes: the `events` task runs but its queue is not moving | `/oryxa-hub-dev/events`, and whether the database answers |
+| `oryxa-hub-dev-usage-dead`, `-audit-dead` | An event was given up on | Events, below |
+| `oryxa-hub-dev-database-storage` | Under 5% free. RDS grows the volume by itself at 10%, up to 100 GB, so it did not | The instance's storage and events in the RDS console; raise `max_allocated_storage` if it is at 100 GB |
+
+All but the dead-letter alarms also write when it is over. A deploy leaves the hub without a task for
+about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
+(Tear down), and on a new stack between the first apply and the first deploy.
+
+## Events
+
+The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
+a subscriber cannot write is retried, and after five tries it moves to that subscriber's
+dead-letter queue, which alarms.
 
 When one alarms, look before moving anything (`usage` or `audit`):
 
@@ -358,6 +381,26 @@ aws logs tail /oryxa-hub-dev/events --since 2h --filter-pattern '"event not hand
 - Any other message is an event its subscriber failed five times; the log names why, by field.
   Once the cause is fixed, move them back (a repeat is harmless):
   `aws sqs start-message-move-task --source-arn <dead-letter queue ARN> --destination-arn <its queue's ARN>`.
+
+## Telemetry
+
+To turn it on, set `posthog_key` in `dev.tfvars` to the project's token (PostHog, Settings, Project),
+apply, and deploy: the hub's task takes the setting with its next deploy. It is not a secret. It can
+only send, and tofu refuses a personal key (`phx_...`), which can read the account.
+
+Then send the agent a message and look in PostHog, on the EU cloud:
+
+- **Tracing:** one `invoke_agent oryxa-hub` per turn, with its model and tool calls under it. Open one
+  and check that it shows ids, names and numbers, and none of what you wrote.
+- **Error tracking:** the hub's errors, grouped by where they were logged. For its code and its place in
+  the code, search its `eve_error_id` in the hub's log. No message is kept in either
+  ([design.md](design.md), section 10); `eve dev` shows them whole:
+
+```sh
+aws logs tail /oryxa-hub-dev/hub --since 24h --filter-pattern '"<eve_error_id>"'
+```
+
+To turn it off, empty `posthog_key`, apply and deploy.
 
 ## Upgrading eve
 

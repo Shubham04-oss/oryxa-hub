@@ -300,13 +300,20 @@ async function onPage(
     const before = context.pages();
     const page = (await frontOf(before)) ?? (await context.newPage());
     await step(page);
-    // A tab the step opened comes to the front; one it closed leaves the front to another.
-    const opened = context.pages().filter((other) => other !== page && !before.includes(other));
-    const now = opened.at(-1) ?? (page.isClosed() ? await frontOf(context.pages()) : page);
-    if (!now) throw new PageRefused("The page closed itself. Open another.");
-    const tab = await tabId(now);
-    browserState.update((state) => ({ ...state, tab }));
-    return await look(now, session.id);
+    // A tab the step opened comes to the front; one it closed leaves the front to another. A tab
+    // can close itself while it is read, so the front is found again until one is read.
+    for (;;) {
+      const opened = context.pages().filter((other) => other !== page && !before.includes(other));
+      const now = opened.at(-1) ?? (page.isClosed() ? await frontOf(context.pages()) : page);
+      if (!now) throw new PageRefused("The page closed itself. Open another.");
+      try {
+        const tab = await tabId(now);
+        browserState.update((state) => ({ ...state, tab }));
+        return await look(now, session.id);
+      } catch (error) {
+        if (!now.isClosed()) throw error;
+      }
+    }
   } catch (error) {
     if (error instanceof PageRefused) throw error;
     // Taking over cuts the agent off mid-step, which reads as a broken connection.
