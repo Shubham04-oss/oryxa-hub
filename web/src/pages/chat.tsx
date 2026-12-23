@@ -10,12 +10,17 @@ import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice } from "../choice.tsx";
 import { Composer } from "../composer.tsx";
+import { whoIsSignedIn } from "../data/auth.ts";
 import {
   type FilePart,
+  firstLineOf,
   type Held,
+  hasGone,
   heldIn,
   keepHeld,
   loadChat,
+  type Message,
+  markGone,
   newChatId,
   type SavedChat,
   saveChat,
@@ -114,7 +119,7 @@ export function ChatPage() {
 /** Asks the hub which eve session the conversation is, if any, before opening it. */
 function OpenChat({ id }: { id: string }) {
   const [load, retry] = useLoad(() => loadChat(id));
-  if (load.state === "ready") return <Conversation id={id} saved={load.data} />;
+  if (load.state === "ready") return <Conversation id={id} saved={load.data} reopen={retry} />;
   return (
     <section className="chat" data-new>
       <Loaded load={load} retry={retry}>
@@ -124,9 +129,15 @@ function OpenChat({ id }: { id: string }) {
   );
 }
 
-export function Conversation(props: { id: string; saved: SavedChat }) {
+export function Conversation(props: {
+  id: string;
+  saved: SavedChat;
+  /** Opens it again as the hub has it now. */
+  reopen: () => void;
+}) {
   const { id, saved } = props;
   const session = useSession();
+  const person = session.person?.id ?? "";
   const navigate = useNavigate();
   const main = useMainAgent();
   const panel = usePanel();
@@ -142,16 +153,31 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
       notify({ kind: "finished", title: `${main.name} is done`, body, chatId: id });
     },
   });
-  const [draft, setDraft] = useState("");
-  const [files, setFiles] = useState<FilePart[]>([]);
+  // What waits in this tab from before. When one of these may have reached the hub already, or a file
+  // was too big to keep, only the person can say what to send: all of it is in the box again.
+  const [kept] = useState(() => {
+    const held = heldIn(person, id);
+    const files = held.flatMap((m) => m.files);
+    const lost = files.filter((f) => !f.data).map((f) => f.filename);
+    return lost.length || held.some(hasGone)
+      ? { held: [], draft: wordsIn(held), files: files.filter((f) => f.data), lost }
+      : { held, draft: "", files: [], lost };
+  });
+  const [draft, setDraft] = useState(kept.draft);
+  const [files, setFiles] = useState<FilePart[]>(kept.files);
+  const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
   // the hub does not act on a pause yet (data/agents.ts).
   const off = main.state === "paused";
   // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
-  const [held, setHeld] = useState(() => heldIn(id));
+  const [held, setHeld] = useState<readonly Held[]>(kept.held);
+  // The one on its way, which the agent shows from then on.
+  const [going, setGoing] = useState<string>();
   const [turnOnFailed, setTurnOnFailed] = useState(false);
+  // It is on after all, so the next time it is off nobody has tried yet.
+  if (turnOnFailed && !off) setTurnOnFailed(false);
 
   // eve's session, recorded on the hub so the conversation reopens anywhere. A record that fails
   // is tried again with the next message.
@@ -167,13 +193,17 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
   };
 
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
-  async function send({ text, files }: Held, leaving = () => {}) {
+  async function send(message: Message, leaving = () => {}) {
+    const { text, files } = message;
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
-      await touchChat(id, text || files[0]?.filename || "Attachment");
+      await touchChat(id, firstLineOf(message));
       const delivery = await authed(() => {
         leaving();
-        return agent.send(files.length ? [{ type: "text", text }, ...files] : text);
+        // eve refuses words that are empty, so files alone go alone.
+        return agent.send(
+          files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text,
+        );
       });
       record(delivery.sessionId);
     } catch (error) {
@@ -183,41 +213,57 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
   }
 
   /** What did not go through is back in the box, before whatever was typed meanwhile. */
-  const giveBack = (unsent: readonly Held[]) => {
-    setDraft((now) => [...unsent.map((m) => m.text), now].filter(Boolean).join("\n\n"));
+  const giveBack = (unsent: readonly Message[]) => {
+    setDraft((now) => [wordsIn(unsent), now].filter(Boolean).join("\n\n"));
     setFiles((now) => [...unsent.flatMap((m) => m.files), ...now]);
   };
 
-  /** Sends a message, or keeps it here while the agent is off. */
-  const say = (message: Held) => {
+  /** Sends a message, or keeps it here while the agent is off, or while others still wait to go. */
+  const say = (message: Message) => {
     setSendFailure(undefined);
-    if (!off) return void send(message).catch(() => giveBack([message]));
-    const next = [...held, message];
-    setHeld(next);
-    keepHeld(id, next);
+    setLost([]);
+    // Nothing waits, so what is still kept was put back in the box: it is this message now.
+    if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
+    if (!off && !held.length) return void send(message).catch(() => giveBack([message]));
+    const next = { ...message, id: crypto.randomUUID(), at: new Date().toISOString() };
+    setHeld((now) => [...now, next]);
+    keepHeld(person, id, [...heldIn(person, id), next]);
   };
 
-  // Turned on, here or anywhere else: what waited goes, one after another.
+  // Turned on, here or anywhere else: what waited goes, one after another, each only while it is on.
   const sending = useRef(false);
+  const all = useRef(held);
+  all.current = held;
   const on = main.ready && (main.state === "idle" || main.state === "working");
   useEffect(() => {
-    if (!on || !held.length || sending.current || agent.status === "resuming") return;
+    const [first] = held;
+    if (!on || !first || sending.current || agent.status === "resuming") return;
     sending.current = true;
     void (async () => {
-      let left = held;
       try {
-        while (left[0]) {
-          const rest = left.slice(1);
-          await send(left[0], () => setHeld(rest));
-          keepHeld(id, rest);
-          left = rest;
+        // Someone else may have signed in since, in another tab: it would go to the hub as theirs.
+        const who = await whoIsSignedIn();
+        if (who.status !== "signed-in" || who.person.id !== person) return session.reload();
+        // The other of two tabs, one made as a copy of the other, has sent it.
+        if (hasGone(first)) {
+          const rest = heldIn(person, id).filter((m) => !hasGone(m));
+          keepHeld(person, id, rest);
+          return props.reopen();
         }
-      } catch {
-        keepHeld(id, []);
-        giveBack(left);
+        markGone(first);
+        await send(first, () => setGoing(first.id));
+        sending.current = false;
+        const rest = heldIn(person, id).filter((m) => m.id !== first.id);
+        keepHeld(person, id, rest);
+        setHeld((now) => now.filter((m) => m.id !== first.id));
+      } catch (error) {
+        sending.current = false;
+        setSendFailure(classify(error));
+        giveBack(all.current);
         setHeld([]);
+        // Still kept, since leaving the page fails it too. It is the person's to send from now on.
+        all.current.forEach(markGone);
       }
-      sending.current = false;
     })();
   });
 
@@ -285,7 +331,8 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
-        held={held}
+        held={held.filter((m) => m.id !== going)}
+        lost={lost}
         off={off}
         turnOnFailed={turnOnFailed}
         onTurnOn={() => {
@@ -350,6 +397,12 @@ export function Conversation(props: { id: string; saved: SavedChat }) {
     </>
   );
 }
+
+const wordsIn = (messages: readonly Message[]) =>
+  messages
+    .map((m) => m.text)
+    .filter(Boolean)
+    .join("\n\n");
 
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -440,7 +493,9 @@ export function ChatView(props: {
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
   /** Sent while the agent is off, and waiting here until it is on. */
-  held: readonly Held[];
+  held: readonly Message[];
+  /** The files too big to keep in this tab, which the person has to attach again. */
+  lost?: readonly string[];
   off: boolean;
   turnOnFailed?: boolean;
   onTurnOn: () => void;
@@ -550,6 +605,12 @@ export function ChatView(props: {
       {prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
       {props.failure && (
         <FailureNotice failure={props.failure} onRetry={props.onRetry} onNew={props.onNew} />
+      )}
+      {props.lost && props.lost.length > 0 && (
+        <Notice role="alert">
+          Did not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
+          again.
+        </Notice>
       )}
       <Composer
         draft={props.draft}

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotAvailable } from "../ui.tsx";
 import { loadRoster, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
-import { listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
+import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
 import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
@@ -150,6 +150,24 @@ describe("the hub's data routes", () => {
     frameChanges.removeEventListener("change", count);
   });
 
+  it("conversations: one whose first message still waits in this tab is listed, to its own person", async () => {
+    const at = (hour: number) => new Date(Date.UTC(2026, 11, 22, hour)).toISOString();
+    const listed = { id: "c2", title: "Hire", lastActive: at(10) };
+    const answer = [200, { conversations: [listed] }] as [number, unknown];
+    fakeHub({ "/eve/v1/hub/conversations": [answer, answer, answer] });
+    const wait = (id: string, hour: number, text: string) =>
+      keepHeld("p1", id, [{ id: `${id} ${hour}`, at: at(hour), text, files: [] }]);
+    wait("c1", 9, "Draft the update\nfor the board");
+    wait("c2", 11, "More of the same");
+    const own = { id: "c1", title: "Draft the update", lastActive: at(9) };
+    expect(await listChats("p1")).toEqual([listed, own]);
+    wait("c1", 12, "Draft the update\nfor the board");
+    expect(await listChats("p1")).toEqual([{ ...own, lastActive: at(12) }, listed]);
+    expect(await listChats("p")).toEqual([listed]);
+    keepHeld("p1", "c1", []);
+    keepHeld("p1", "c2", []);
+  });
+
   it("conversations: listed, opened from eve's session, started and recorded on the hub", async () => {
     const list = [{ id: "c2", title: "Hire", lastActive: new Date(0).toISOString() }];
     const conversation = { id: "c2", title: "Hire", lastActive: list[0]?.lastActive };
@@ -165,7 +183,7 @@ describe("the hub's data routes", () => {
         [200, { conversation: { ...conversation, session: "ses_2" } }],
       ],
     });
-    expect(await listChats()).toEqual(list);
+    expect(await listChats("p1")).toEqual(list);
     // Not in this person's list, or not started yet: it opens empty.
     expect(await loadChat("c1")).toEqual({});
     expect(await loadChat("c2")).toEqual({});

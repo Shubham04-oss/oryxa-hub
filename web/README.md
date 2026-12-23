@@ -74,7 +74,8 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 
 | What | Where | Gone when |
 | --- | --- | --- |
-| A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab | It is sent, the tab closes, or the person signs out |
+| A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
+| Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | The panel's width, and whether it is open | `localStorage`, for that person | Never: it says nothing about them |
 

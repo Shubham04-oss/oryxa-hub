@@ -50,12 +50,13 @@ function PanelProbe() {
   return null;
 }
 
-/** The hub, as each test sets it: the person's agent, and every call it was sent. */
-const hub = { state: "idle", down: false, calls: [] as string[] };
+/** The hub, as each test sets it: who is signed in, their agent, and every call it was sent. */
+const hub = { person: "p1", state: "idle", down: false, calls: [] as string[] };
 
 beforeEach(() => {
-  Object.assign(hub, { state: "idle", down: false, calls: [] });
+  Object.assign(hub, { person: "p1", state: "idle", down: false, calls: [] });
   sessionStorage.clear();
+  localStorage.clear();
   vi.mocked(notify).mockClear();
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const asked = `${init.method} ${url.replace("/eve/v1/", "")}`;
@@ -63,37 +64,70 @@ beforeEach(() => {
     if (hub.down) return Response.json({ code: "auth_unavailable" }, { status: 503 });
     if (asked === "PATCH hub/agents/a1") Object.assign(hub, JSON.parse(String(init.body)));
     const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: hub.state };
-    return Response.json({ agent, agents: [agent], ok: true });
+    const me = { person: hub.person, organization: { name: "Acme" }, role: "member" };
+    return Response.json({ ...me, agent, agents: [agent], ok: true });
   });
 });
 afterEach(() => vi.unstubAllGlobals());
 
-/** The open conversation c1, with eve as `now` says. */
-async function open(now: object = {}, beside?: ReactNode, saved = {}) {
+/** The open conversation c1 of the person signed in, with eve as `as` says. */
+async function open(as: object = {}, beside?: ReactNode, saved = {}) {
   eve.now = {
     messages: [],
     status: "idle",
     view: {},
     send: vi.fn(async () => ({ sessionId: "s1" })),
     cancel: vi.fn(async () => {}),
-    ...now,
+    ...as,
   };
   const session = {
+    person: { id: hub.person },
+    reload: vi.fn(),
     refresh: async () => true,
     expire: noop,
     signOut: noop,
   } as unknown as Session;
+  const reopen = vi.fn();
   const at = await draw(
     <SessionProvider value={session}>
       <MainAgentProvider>
         <PanelProvider>
-          <Conversation id="c1" saved={saved} />
+          <Switches
+            first={<Conversation id="c1" saved={saved} reopen={reopen} />}
+            then={undefined}
+          />
           {beside}
         </PanelProvider>
       </MainAgentProvider>
     </SessionProvider>,
   );
-  return { at };
+  const now = switchOver;
+  return { at, session, reopen, leave: () => act(async () => now()) };
+}
+
+/** Picks a file, as the browser's own window gives it. */
+async function attach(at: ParentNode, name: string) {
+  const input = at.querySelector("input[type=file]") as HTMLInputElement;
+  Object.defineProperty(input, "files", { value: [new File(["x"], name)], configurable: true });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  await vi.waitFor(() => expect(at.textContent).toContain(name));
+}
+
+/** What eve was sent, and each answer still to come. */
+function slowly() {
+  const sent: unknown[] = [];
+  const answers: { take: () => Promise<void>; refuse: () => Promise<void> }[] = [];
+  const send = vi.fn(
+    (message: unknown) =>
+      new Promise((resolve, reject) => {
+        sent.push(message);
+        answers.push({
+          take: () => act(async () => resolve({ sessionId: "s1" })),
+          refuse: () => act(async () => reject(new TypeError("aborted"))),
+        });
+      }),
+  );
+  return { send, sent, answers };
 }
 
 describe("agent replies", () => {
@@ -501,21 +535,14 @@ describe("the box", () => {
 
   it("attaches files, one after another, and takes one away", async () => {
     const { at } = await open();
-    const input = at.querySelector<HTMLInputElement>("input[type=file]");
-    const attach = async (name: string) => {
-      Object.defineProperty(input, "files", { value: [new File(["x"], name)], configurable: true });
-      await act(async () => input?.dispatchEvent(new Event("change", { bubbles: true })));
-      await vi.waitFor(() => expect(at.textContent).toContain(name));
-    };
-    await attach("a.pdf");
-    await attach("b.pdf");
+    await attach(at, "a.pdf");
+    await attach(at, "b.pdf");
     await press("button", "Remove a.pdf", at);
     expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("b.pdf");
     expect(document.activeElement).toBe(box(at));
-    // A file alone is something to send.
+    // A file alone is something to send, and goes alone: eve refuses words that are empty.
     await press("button", "Send", at);
     expect(eve.now.send).toHaveBeenCalledWith([
-      { type: "text", text: "" },
       expect.objectContaining({ type: "file", filename: "b.pdf" }),
     ]);
   });
@@ -556,6 +583,7 @@ describe("while your agent is off", () => {
     await key(box, "Enter");
   };
   const look = () => act(async () => window.dispatchEvent(new Event("focus")));
+  const words = (at: ParentNode) => at.querySelector("textarea")?.value;
 
   it("a message stays here, nothing goes to the hub, and Turn on sends it", async () => {
     hub.state = "paused";
@@ -621,9 +649,139 @@ describe("while your agent is off", () => {
     await say(at);
     await say(at, "And their backups.");
     await press("button", "Turn on", at);
-    expect(at.querySelector("textarea")?.value).toBe(`${text}\n\nAnd their backups.`);
+    const all = `${text}\n\nAnd their backups.`;
+    expect(words(at)).toBe(all);
     expect(at.textContent).toContain("Cannot reach your agent.");
+    // It waits no more: after a reload it is in the box again, and nothing goes by itself.
+    const again = await open();
+    expect(words(again.at)).toBe(all);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    await key(again.at.querySelector("textarea") as Element, "Enter");
     expect(sessionStorage.length).toBe(0);
+  });
+
+  const turnOn = async () => {
+    hub.state = "idle";
+    await look();
+  };
+
+  it("what waits is its own person's: never shown to the next, or sent as theirs", async () => {
+    hub.state = "paused";
+    const { at, session } = await open();
+    await say(at);
+    // Someone else signs in in this tab, with an agent that is on.
+    Object.assign(hub, { person: "p2", state: "idle" });
+    expect((await open()).at.textContent).not.toContain(text);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    // Or in another tab, and the first person's own, still open, is looked at again.
+    await look();
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(session.reload).toHaveBeenCalled();
+    hub.person = "p1";
+    await open();
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("turned off again, what has not gone yet waits on, with what was sent since", async () => {
+    hub.state = "paused";
+    const { send, sent, answers } = slowly();
+    const { at } = await open({ send });
+    await say(at, "First");
+    await say(at, "Second");
+    await turnOn();
+    hub.state = "paused";
+    await look();
+    await say(at, "Third");
+    await answers[0]?.take();
+    expect(sent).toEqual(["First"]);
+    expect(at.textContent).toContain("SecondYouThird");
+    await turnOn();
+    await answers[1]?.take();
+    await answers[2]?.take();
+    expect(sent).toEqual(["First", "Second", "Third"]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("what is written while the rest still goes, goes after it", async () => {
+    hub.state = "paused";
+    const { send, sent, answers } = slowly();
+    const { at } = await open({ send });
+    await say(at, "First");
+    await say(at, "Second");
+    await turnOn();
+    await say(at, "Third");
+    for (const n of [0, 1, 2]) await answers[n]?.take();
+    expect(sent).toEqual(["First", "Second", "Third"]);
+  });
+
+  it("left while one is on its way, all of it is in the box again, and none goes by itself", async () => {
+    hub.state = "paused";
+    const { send, sent, answers } = slowly();
+    const { at, leave } = await open({ send });
+    await say(at, "First");
+    await say(at, "Second");
+    await turnOn();
+    // A reload, or another conversation: eve drops the request, which the hub may have had already.
+    await leave();
+    await answers[0]?.refuse();
+    const again = await open();
+    expect(sent).toEqual(["First"]);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(words(again.at)).toBe("First\n\nSecond");
+    // Sent from the box, it no longer waits.
+    await key(again.at.querySelector("textarea") as Element, "Enter");
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("First\n\nSecond");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("a tab made as a copy of this one does not send it again", async () => {
+    hub.state = "paused";
+    const first = await open();
+    await say(first.at);
+    const copy = await open();
+    expect(copy.at.textContent).toContain(text);
+    await turnOn();
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+    // The one that did not send it opens the conversation again, as the hub has it now.
+    expect(first.reopen.mock.calls.length + copy.reopen.mock.calls.length).toBe(1);
+  });
+
+  it("says which file was too big to keep, and does not send the words without it", async () => {
+    hub.state = "paused";
+    // A tab with room for words, and none for a file.
+    const tab = sessionStorage;
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => tab.getItem(key),
+      removeItem: (key: string) => tab.removeItem(key),
+      setItem: (key: string, value: string) => {
+        if (value.includes("base64")) throw new Error("full");
+        tab.setItem(key, value);
+      },
+    });
+    const { at, leave } = await open();
+    await attach(at, "contract.pdf");
+    await say(at);
+    await leave();
+    const again = await open();
+    await turnOn();
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(words(again.at)).toBe(text);
+    expect(again.at.textContent).toContain("Did not keep contract.pdf. Attach it again.");
+  });
+
+  it("does not say it did not turn on before anyone has tried again", async () => {
+    hub.state = "paused";
+    const { at } = await open();
+    await say(at);
+    hub.down = true;
+    await press("button", "Turn on", at);
+    hub.down = false;
+    await turnOn();
+    hub.state = "paused";
+    await look();
+    await say(at, "Second");
+    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Did not turn on.");
   });
 });
 

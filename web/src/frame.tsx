@@ -111,7 +111,7 @@ function SignedInFrame(props: {
   useEffect(() => {
     let live = true;
     const load = () =>
-      void listChats().then(
+      void listChats(person).then(
         (list) => live && setChats(list),
         () => undefined,
       );
