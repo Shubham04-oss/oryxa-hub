@@ -158,6 +158,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       async expire() {
         browser.cookie = await seal(await token(Math.floor(Date.now() / 1000) - 5));
       },
+      workosOrg,
       person: "",
       org: "",
       main: "",
@@ -838,6 +839,85 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     assert.equal(forged.body.code, "cross_site_request");
     assert.deepEqual(published(), []);
+  });
+
+  describe("while the main agent is off", () => {
+    let chat: { method: string; path: string; handler: (...args: never[]) => unknown }[];
+    before(async () => {
+      // The agent's own channel, as eve serves it. It reads its settings as it loads.
+      Object.assign(process.env, {
+        WORKOS_CLIENT_ID: settings.clientId,
+        WORKOS_API_KEY: settings.apiKey,
+        WORKOS_API_URL: settings.apiUrl,
+        HUB_SESSION_SECRET: settings.sessionSecret,
+        HUB_WEB_ORIGIN: WEB,
+      });
+      const { default: channel } = await import("#channels/eve.ts");
+      chat = (channel as unknown as { routes: typeof chat }).routes;
+    });
+    after(() => {
+      delete process.env.EVE_DEV;
+    });
+
+    /** One request to the agent's own routes: a new message, or a look at an old conversation. */
+    async function ask(cookie: string | null, method: string, path: string, body?: object) {
+      const route = chat.find((r) => r.method === method && r.path === `/eve/v1/${path}`);
+      assert.ok(route, `${method} ${path}`);
+      const response = (await (route.handler as (...args: unknown[]) => unknown)(
+        new Request(`http://127.0.0.1:3000/eve/v1/${path.replace(":sessionId", "session_x")}`, {
+          method,
+          headers: { ...(cookie && { cookie }), origin: cookie ? WEB : "http://127.0.0.1:3000" },
+          body: body && JSON.stringify(body),
+        }),
+        { params: { sessionId: "session_x" } },
+      )) as Response;
+      return { status: response.status, body: await response.json() };
+    }
+    const say = (cookie: string | null) => ask(cookie, "POST", "session", { message: "Hi" });
+    // Past every check, eve needs its running server to start the session, which a test has not.
+    const LET_THROUGH = /requires internal channel dispatch context/;
+
+    test("a new message is refused, and taken again once it is on", async () => {
+      const ada = await newPerson();
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      assert.deepEqual(await say(ada.cookie), {
+        status: 409,
+        body: { ok: false, code: "agent_paused", error: "Your agent is off." },
+      });
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+    });
+
+    test("it is only that person's, and only their main agent", async () => {
+      const ada = await newPerson();
+      const grace = await newPerson(ada.workosOrg);
+      const lawyer = await specialist(ada, "Lawyer");
+      await grace.call("PATCH", `agents/${grace.main}`, { state: "paused" });
+      await ada.call("PATCH", `agents/${lawyer}`, { state: "paused" });
+      assert.equal((await say(grace.cookie)).body.code, "agent_paused");
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+    });
+
+    test("old conversations are still read", async () => {
+      const ada = await newPerson();
+      const id = "0198c000-0000-7000-8000-00000000000f";
+      await ada.call("PUT", `conversations/${id}`, { title: "Plan the offsite" });
+      const look = () => ask(ada.cookie, "GET", "session/:sessionId/stream");
+      const before = await look();
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      assert.equal((await ada.call("GET", "conversations")).body.conversations?.length, 1);
+      assert.equal((await ada.call("GET", `conversations/${id}`)).status, 200);
+      const { status, body } = await look();
+      assert.deepEqual([status, body.code], [before.status, before.body.code]);
+      assert.notEqual(body.code, "agent_paused");
+    });
+
+    test("`eve dev`'s stand-in caller, who has no agent of ours, is let through", async () => {
+      assert.equal((await say(null)).status, 401);
+      process.env.EVE_DEV = "1";
+      assert.match((await say(null)).body.error, LET_THROUGH);
+    });
   });
 
   test("a hub without a browser has none to show", async () => {

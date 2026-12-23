@@ -200,6 +200,21 @@ export async function mainAgentOf(person: Person): Promise<MainAgent | null> {
   return row ?? null;
 }
 
+/**
+ * Refuses a new message to the verified person's main agent while they have it off. A caller who is
+ * nobody of ours, such as the local stand-in under `eve dev`, has no agent to turn off.
+ */
+export async function refuseWhenOff(person: Person | null): Promise<void> {
+  if (!person) return;
+  const [row] = await transaction(person, (query) =>
+    query<{ paused: boolean }>(
+      `select paused_at is not null as paused from agent
+       where kind = 'main' and removed_at is null`,
+    ),
+  );
+  if (row?.paused) throw refuse(409, "agent_paused", "Your agent is off.");
+}
+
 /** The verified person's own profile. */
 export async function profileOf(person: Person): Promise<Profile> {
   const [row] = await transaction(person, (query) =>
