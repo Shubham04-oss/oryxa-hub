@@ -68,11 +68,26 @@ export function refusedAddress(address: string): boolean {
   }
 }
 
+/** eve's own tag around what it recalls. */
+const RECALLED = "<recalled_memory";
+
+/** Remembered text for the model to read, marked so that `seenAddress` never takes it as theirs. */
+export const recalledMemory = (text: string) =>
+  `${RECALLED}>\n${text.replace(/<\/(?=recalled_memory)/gi, "<\\/")}\n</recalled_memory>`;
+
+/**
+ * Whether a message came from memory. eve gives those the person's own role, and says so only in
+ * `kind`, which its types leave out. The whole message counts, so no text inside can end it early.
+ */
+const isRecalled = (message: ToolContext["messages"][number], texts: string[]) =>
+  (message as { kind?: string }).kind === "memory.load" ||
+  texts.some((text) => text.includes(RECALLED));
+
 /**
  * Whether the person gave this address, or a web search returned it, in what the model sees. A
  * page's own text never counts: a page can tell the model to read an address that carries what the
  * person said to someone else's server, and only the person's words and the search's answers
- * cannot have been written by that someone.
+ * cannot have been written by that someone. Memory never counts either: it may hold a page's text.
  */
 export function seenAddress(address: string, messages: ToolContext["messages"]): boolean {
   const wanted = addressKey(address);
@@ -83,6 +98,7 @@ export function seenAddress(address: string, messages: ToolContext["messages"]):
         typeof message.content === "string"
           ? [message.content]
           : message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      if (isRecalled(message, texts)) continue;
       if (texts.some((text) => keysIn(text).has(wanted))) return true;
     } else if (message.role === "tool") {
       for (const part of message.content) {
