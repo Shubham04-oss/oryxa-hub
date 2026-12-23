@@ -15,12 +15,12 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
 | Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
-| Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
+| Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). The deploy workflow publishes it after the hub (`infra/web`) |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
 | Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send the sign-in code as `signin@<domain>` (see Email) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai) and run AWS's own browser (AgentCore Browser, `aws.browser.v1`, paid by use), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
-| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
+| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure. The web app has its own key, a Cloudflare token that may change that one Worker (step 6) |
 
 The routes the tunnel lets in, and nothing else:
 
@@ -140,13 +140,16 @@ first deploy fails at the AWS sign-in step):
 gh api repos/Shubham04-oss/oryxa-hub/actions/oidc/customization/sub --jq .sub_claim_prefix
 ```
 
-## 3. Build the web app
+## 3. Publish the web app once
 
-tofu uploads `web/dist` (with Amazon's player for the agent's browser, in `dcvjs/`), so build it
-first, from the repository root:
+The apply points the hub's address at the web app's Worker, so the Worker must exist first. This
+builds the web app (with Amazon's player for the agent's browser, in `dcvjs/`) and makes the
+Worker with your own token; from then on the deploy workflow publishes it.
 
 ```sh
 (cd ../../.. && pnpm install --frozen-lockfile && pnpm --filter @oryxa-hub/web build)
+(cd ../../web && pnpm install --frozen-lockfile &&
+  CLOUDFLARE_ACCOUNT_ID=<cloudflare_account_id> pnpm exec wrangler deploy)
 ```
 
 ## 4. Apply
@@ -239,6 +242,18 @@ gh variable set AWS_DEPLOY_ROLE_ARN --repo "$REPO" --env dev --body "$(tofu outp
 gh variable set HUB_TASK_NETWORK    --repo "$REPO" --env dev --body "$(tofu output -raw task_network_configuration)"
 ```
 
+The web app is published with a key of its own. In Cloudflare, open Manage Account, Account API
+Tokens, and create a token with the scope Specified Workers, the one Worker `oryxa-hub-dev-web`,
+and the role Editor: it may update that Worker, and not delete it or touch anything else. Then:
+
+```sh
+gh secret set CLOUDFLARE_API_TOKEN --repo "$REPO" --env dev   # asks for it; paste the token
+gh variable set CLOUDFLARE_ACCOUNT_ID --repo "$REPO" --body "<cloudflare_account_id>"
+```
+
+The account id is not a secret. It is a repository variable because it is also the switch: without
+it, the workflow deploys the hub and skips the web app.
+
 The deploy role itself trusts only `.github/workflows/deploy.yml` as it is on `main`, in this
 environment, so a branch cannot ship its own steps even if it could start a job. Add required
 reviewers to the environment if you want a manual gate.
@@ -249,7 +264,7 @@ reviewers to the environment if you want a manual gate.
 gh variable set HUB_DEPLOY_ENABLED --repo "$REPO" --body true   # a repository variable
 ```
 
-From then on every push to `main` deploys the hub once `ci` passes on it. A red `main` deploys
+From then on every push to `main` deploys the hub, then the web app, once `ci` passes on it. A red `main` deploys
 nothing. Set it to `false`, or delete it, to stop; to deploy only when you choose, set it back to
 `false` after each run of step 8.
 
@@ -330,17 +345,9 @@ of Slack's settings and not all.
 
 ## Updating the web app
 
-The deploy workflow ships the hub, not the web app. After a change to `web/` is on `main`:
-
-```sh
-git pull
-(cd ../../.. && pnpm install --frozen-lockfile && pnpm --filter @oryxa-hub/web build)
-tofu plan -var-file=dev.tfvars -out=dev.tfplan   # only the web app's Worker should change
-tofu apply dev.tfplan
-```
-
-When a change needs both, deploy the hub first: the web app then never calls a route the hub
-does not serve yet.
+The deploy workflow does it: once the hub has rolled out, it publishes `web/` from the same commit.
+If the hub's deploy fails, the web app stays as it was. To put an older version back, open the
+Worker's Deployments in Cloudflare and roll back; the next push to `main` publishes again.
 
 ## Alarms
 
@@ -460,7 +467,8 @@ Not exercised yet. Before `tofu destroy -var-file=dev.tfvars`: apply `db_deletio
 false` (the database refuses deletion otherwise; the destroy keeps a final snapshot), and delete
 the images, because ECR refuses to delete a repository that holds any. Secrets Manager keeps a
 deleted secret's name for 30 days, so applying again inside that window needs the secrets restored
-or force-deleted first. The destroy also removes the web app's Worker, its routes and the rate rule.
+or force-deleted first. The destroy also removes the web app's routes and the rate rule, but not its Worker, which tofu
+does not hold: delete `oryxa-hub-dev-web` in Cloudflare.
 
 To pause the spend without destroying: set the services' desired count to 0
 (`aws ecs update-service --cluster oryxa-hub-dev --service hub --desired-count 0`, and the same for

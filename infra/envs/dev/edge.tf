@@ -52,17 +52,12 @@ resource "cloudflare_dns_record" "hub" {
   proxied = true
 }
 
-# The web app (web/, built to web/dist before plan): Cloudflare serves its files. A path that is not
-# a file is one of the app's own pages, so it gets index.html and the app's router takes over.
-resource "cloudflare_workers_script" "web" {
-  account_id         = var.cloudflare_account_id
-  script_name        = "${local.name}-web"
-  main_module        = "web.js"
-  content            = "export default { fetch: (request, env) => env.ASSETS.fetch(new URL(\"/\", request.url)) };"
-  compatibility_date = "2026-12-01"
-  bindings           = [{ type = "assets", name = "ASSETS" }]
-  assets = {
-    directory = "${path.module}/../../../web/dist"
+# The web app's Worker is the deploy workflow's (infra/web): tofu made it once, and now lets go of it
+# without deleting it, so an apply cannot put an older build back.
+removed {
+  from = cloudflare_workers_script.web
+  lifecycle {
+    destroy = false
   }
 }
 
@@ -71,7 +66,7 @@ resource "cloudflare_workers_script" "web" {
 resource "cloudflare_workers_route" "web" {
   zone_id = var.cloudflare_zone_id
   pattern = "${local.hub_host}/*"
-  script  = cloudflare_workers_script.web.script_name
+  script  = "${local.name}-web" # the name in infra/web/wrangler.jsonc
 }
 
 resource "cloudflare_workers_route" "hub" {

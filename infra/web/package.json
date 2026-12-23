@@ -1,0 +1,7 @@
+{
+  "name": "@oryxa-hub/web-deploy",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

@@ -57,6 +57,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @oryxa-hub/web check
       - run: pnpm --filter @oryxa-hub/web build
+      # What the deploy workflow will publish, without publishing it: no key, no network.
+      - run: pnpm install --frozen-lockfile && pnpm exec wrangler deploy --dry-run
+        working-directory: infra/web
 
   # The Mac app's lint, types and URL rules. Electron 45 has no install script and fetches its
   # binary only when first run, which check never does, so no job here downloads it.
