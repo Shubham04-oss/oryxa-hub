@@ -222,6 +222,27 @@ describe("where the agent's browser is shown", () => {
     expect(page.querySelector(".face-state")?.textContent).toBe("Waiting");
   });
 
+  it("the panel says the agent waits while the person has the page, whatever it shows", async () => {
+    let control = "agent";
+    const { page } = await show(() => live(control));
+    const state = () => page.querySelector(".face-state")?.textContent;
+    expect(state()).toBe("Idle");
+    await watch();
+    control = "person";
+    await press("button", "Take over");
+    await act(async () => panel.pick("job"));
+    expect(state()).toBe("Waiting");
+    await watch();
+    control = "agent";
+    await press("button", "Give back");
+    await act(async () => panel.pick("job"));
+    expect(state()).toBe("Idle");
+    // Opened again, before anyone has looked at the page.
+    control = "person";
+    const again = await show(() => live(control));
+    expect(again.page.querySelector(".face-state")?.textContent).toBe("Waiting");
+  });
+
   it("is taken over and given back, and the chat hears of the second", async () => {
     const { calls, given } = await show();
     await watch();

@@ -34,8 +34,7 @@ export function lastBrowser(messages: readonly EveMessage[]): BrowserAt | undefi
   return undefined;
 }
 
-type View =
-  { state: "loading" | "failed" | "closed" } | { state: "live"; url: string; control: Control };
+type View = { state: "loading" | "failed" | "closed" } | { state: "live"; url: string };
 
 export function AgentBrowser(props: {
   at: BrowserAt;
@@ -51,6 +50,8 @@ export function AgentBrowser(props: {
   const shown = panel.pip || (panel.open && panel.view === "browser");
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>({ state: "loading" });
+  // Who has the page, whether it shows here or not.
+  const [control, setControl] = useState<Control>("agent");
   const [handing, setHanding] = useState(false);
   const [handFailed, setHandFailed] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: connects anew once per "Try again".
@@ -59,11 +60,11 @@ export function AgentBrowser(props: {
     const check = () =>
       void loadBrowser(id).then(
         (fresh) => {
-          if (!current || !shown) return;
+          if (!current) return;
+          setControl(fresh.control);
           // The address it is connected with stays: another would start the picture again.
-          setView((was) =>
-            was.state === "live" ? { ...was, control: fresh.control } : { state: "live", ...fresh },
-          );
+          if (shown)
+            setView((was) => (was.state === "live" ? was : { state: "live", url: fresh.url }));
         },
         (error) => {
           if (!current) return;
@@ -91,14 +92,14 @@ export function AgentBrowser(props: {
       if (isCode(error, "browser_not_found")) setView({ state: "closed" });
     });
   }, [id]);
-  const hand = (control: Control) => {
+  const hand = (to: Control) => {
     setHanding(true);
     setHandFailed(false);
-    handBrowser(id, control)
+    handBrowser(id, to)
       .then(
         () => {
-          setView((was) => (was.state === "live" ? { ...was, control } : was));
-          if (control === "agent") props.onGivenBack();
+          setControl(to);
+          if (to === "agent") props.onGivenBack();
         },
         () => setHandFailed(true),
       )
@@ -107,7 +108,7 @@ export function AgentBrowser(props: {
 
   // The panel says where the page is and draws round it.
   const { state } = view;
-  const mine = view.state === "live" && view.control === "person";
+  const mine = state !== "closed" && control === "person";
   useEffect(() => setPage({ url, state, mine }), [setPage, url, state, mine]);
   useEffect(() => () => setPage(undefined), [setPage]);
 
