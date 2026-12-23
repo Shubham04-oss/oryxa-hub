@@ -38,7 +38,7 @@ describe("quiet hours", () => {
 });
 
 describe("a notification", () => {
-  const shown: { title: string; body?: string; onclick?: () => void }[] = [];
+  const shown: { title: string; body?: string; tag?: string; onclick?: () => void }[] = [];
   let looking: boolean;
   let who: string;
   let hub: () => Response;
@@ -47,6 +47,7 @@ describe("a notification", () => {
     title: "Your agent needs your yes",
     body: "Send it?",
     chatId: "c1",
+    id: "i1",
   } as const;
   const done = { ...yes, kind: "finished", title: "Your agent is done" } as const;
 
@@ -58,7 +59,7 @@ describe("a notification", () => {
     class Shown {
       static permission = "granted";
       static requestPermission = async () => "granted";
-      constructor(title: string, options?: { body?: string }) {
+      constructor(title: string, options?: { body?: string; tag?: string }) {
         shown.push(Object.assign(this, { title, ...options }));
       }
     }
@@ -92,7 +93,8 @@ describe("a notification", () => {
     notify(yes);
     notify(done);
     expect((await titles()).sort()).toEqual(["Your agent is done", "Your agent needs your yes"]);
-    expect(shown[0]).toMatchObject({ body: "Send it?" });
+    // Tagged, so the same one from two tabs is one: the browser puts the second in its place.
+    expect(shown[0]).toMatchObject({ body: "Send it?", tag: "i1" });
     shown[0]?.onclick?.();
     expect(opened).toEqual(["/chat/c1"]);
     removeEventListener("oryxa-hub:navigate", open);

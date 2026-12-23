@@ -8,6 +8,8 @@ export type Notification = {
   title: string;
   body: string;
   chatId: string;
+  /** What it is about: the question that waits, or the turn that ended. */
+  id: string;
 };
 type Kind = Notification["kind"];
 
@@ -40,7 +42,7 @@ export function notify(notification: Notification): void {
   void show(notification).catch(() => {});
 }
 
-async function show({ kind, title, body, chatId }: Notification) {
+async function show({ kind, title, body, chatId, id }: Notification) {
   // Before asking the hub anything: most people have nothing turned on.
   if (globalThis.Notification?.permission !== "granted") return;
   // The profile first: it renews the session when that is due, once for everyone who asks (hub.ts).
@@ -49,7 +51,8 @@ async function show({ kind, title, body, chatId }: Notification) {
   if (!person || !turnedOn(person.id).includes(kind) || isQuiet(profile)) return;
   // ponytail: Chrome on Android shows only a service worker's notifications, so it throws here and
   // stays silent. Add a worker when someone needs them there.
-  const shown = new globalThis.Notification(title, { body });
+  // Tagged, so two tabs with the same chat open show one: the second takes the place of the first.
+  const shown = new globalThis.Notification(title, { body, tag: id });
   shown.onclick = () => {
     window.focus();
     // main.tsx opens it through the router, as it does for the Mac app's menu.

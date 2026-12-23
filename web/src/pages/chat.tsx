@@ -148,9 +148,11 @@ export function Conversation(props: {
     resume: saved.session !== undefined,
     // A turn that ends while this page is open, once; what it catches up on never calls this.
     onFinish: ({ view, messages }) => {
-      if (turns(view).at(-1)?.outcome !== "completed") return;
+      const last = turns(view).at(-1);
+      if (last?.outcome !== "completed") return;
       const body = titleOf(textOf(messages.find((m) => m.role === "user")));
-      notify({ kind: "finished", title: `${main.name} is done`, body, chatId: id });
+      const title = `${main.name} is done`;
+      notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
     },
   });
   // What waits in this tab from before. When one of these may have reached the hub already, or a file
@@ -306,8 +308,9 @@ export function Conversation(props: {
     for (const prompt of prompts) {
       if (before.has(prompt.interactionId)) continue;
       const what = prompt.request.kind === "question" ? "has a question" : "needs your yes";
+      const title = `${main.name} ${what}`;
       const body = wordsOf(prompt).title;
-      notify({ kind: "needs-yes", title: `${main.name} ${what}`, body, chatId: id });
+      notify({ kind: "needs-yes", title, body, chatId: id, id: prompt.interactionId });
     }
   });
 

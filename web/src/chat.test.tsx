@@ -882,6 +882,7 @@ describe("telling the person", () => {
       title: "Your agent needs your yes",
       body: "Change your profile?",
       chatId: "c1",
+      id: "new",
     });
   });
 
@@ -899,6 +900,7 @@ describe("telling the person", () => {
       title: "Your agent is done",
       body: "Compare",
       chatId: "c1",
+      id: "t",
     });
   });
 });
