@@ -1,6 +1,7 @@
 // The agent's page in a window of its own, over the chat: dragged by its picture, or moved with the
 // arrow keys, and never past the edge of the app.
-import { motion, useDragControls, useMotionValue } from "motion/react";
+// `motion/react` fetches its drag code when it is first needed, which a deploy since then has replaced.
+import { motion, useDragControls, useMotionValue } from "motion/react-sync";
 import {
   type KeyboardEvent,
   type ReactNode,
