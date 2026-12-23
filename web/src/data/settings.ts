@@ -28,6 +28,23 @@ export async function saveProfile(profile: Profile): Promise<void> {
   frameChanged();
 }
 
+const unsaved = new EventTarget();
+
+/** What a person set did not save, and Settings is no longer there to say so; or it now has. */
+export function leaveUnsaved(person: string, profile?: Profile) {
+  unsaved.dispatchEvent(new CustomEvent("change", { detail: { person, profile } }));
+}
+
+/** Hears of this person's own, never of whoever was signed in before. */
+export function onUnsaved(person: string, hear: (profile?: Profile) => void) {
+  const listen = (event: Event) => {
+    const { detail } = event as CustomEvent<{ person: string; profile?: Profile }>;
+    if (detail.person === person) hear(detail.profile);
+  };
+  unsaved.addEventListener("change", listen);
+  return () => unsaved.removeEventListener("change", listen);
+}
+
 /** "14:30" in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
 export function timeIn(zone: string, at = Date.now()): string {
   const read = (timeZone?: string) =>

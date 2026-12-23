@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "./data/settings.ts";
 import { arc, Day, zones } from "./day.tsx";
-import { key, named, press, type } from "./test-kit.tsx";
+import { key, named, noop, press, type } from "./test-kit.tsx";
 
 const unset = { name: "", timeZone: "", workStart: "", workEnd: "", quietStart: "", quietEnd: "" };
 const asha = {
@@ -28,7 +28,7 @@ const no = async () => Response.json({ ok: false, code: "unexpected" }, { status
 let root: Root;
 let page: HTMLElement;
 const show = (profile: Profile) =>
-  act(async () => root.render(<Day profile={profile} onSaved={onSaved} />));
+  act(async () => root.render(<Day profile={profile} onSaved={onSaved} onLost={noop} />));
 const settled = () => act(async () => new Promise((done) => setTimeout(done, 5)));
 
 beforeEach(() => {

@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { router } from "./router.tsx";
-import { type } from "./test-kit.tsx";
+import { named, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -94,4 +94,29 @@ it("Settings at its own address opens over a new conversation", async () => {
   expect(settings()).not.toBeNull();
   expect(box()).not.toBeNull();
   expect(title()).toBe("New chat");
+});
+
+it("says so when what was set in Settings did not save after it closed, and sends it again", async () => {
+  const sent: string[] = [];
+  let up = false;
+  const usual = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method !== "PUT") return usual(url);
+    sent.push(JSON.parse(String(init.body)).name);
+    return up
+      ? Response.json({ ok: true })
+      : Response.json({ ok: false, code: "unexpected" }, { status: 503 });
+  });
+  const lost = () => document.body.textContent?.includes("Your settings did not save.");
+  const app = await open("/settings");
+  await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
+  expect(lost()).toBe(false);
+  await act(async () => app.navigate({ to: "/" }));
+  expect(settings()).toBeNull();
+  expect(lost()).toBe(true);
+  up = true;
+  await press("button", "Try again");
+  expect(sent).toEqual(["Ada L", "Ada L"]);
+  expect(lost()).toBe(false);
+  expect(named("button", "Try again")).toBeUndefined();
 });

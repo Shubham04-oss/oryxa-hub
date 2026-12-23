@@ -25,12 +25,12 @@
   --ink: #f2f2f2;
   --ink-soft: #d6d6d6;
   --ink-muted: #ababab;
-  --ink-faint: #8c8c8c;
+  --ink-faint: #949494;
   --ink-on-accent: #000000;
   --focus: #f2f2f2;
   --status-refused: #ff9c94;
   --danger: #d4373c;
-  --danger-hover: #e0444a;
+  --danger-hover: #c93238;
   /* Claude's own colour, on its logo and nowhere else. */
   --claude: #d97757;
 

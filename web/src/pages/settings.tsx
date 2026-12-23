@@ -9,6 +9,7 @@ import { type Person, useSession } from "../auth.tsx";
 import {
   deleteData,
   exportData,
+  leaveUnsaved,
   loadSettings,
   type Profile,
   type Settings,
@@ -100,6 +101,7 @@ export function SettingsView(props: {
   tab?: (typeof tabs)[number]["id"];
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
+  const person = props.person?.id ?? "";
   const [saved, setSaved] = useState<Profile>();
   const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
   return (
@@ -131,12 +133,21 @@ export function SettingsView(props: {
         </header>
         <div className="settings-scroll">
           <Loaded load={props.load} retry={props.retry}>
-            {(settings) => <Day profile={settings.profile} onSaved={setSaved} />}
+            {(settings) => (
+              <Day
+                profile={settings.profile}
+                onSaved={(profile) => {
+                  setSaved(profile);
+                  leaveUnsaved(person);
+                }}
+                onLost={(profile) => leaveUnsaved(person, profile)}
+              />
+            )}
           </Loaded>
         </div>
       </Tabs.Panel>
       <Tabs.Panel value="notify" className="settings-panel">
-        <Notifications person={props.person?.id ?? ""} profile={profile} />
+        <Notifications person={person} profile={profile} />
       </Tabs.Panel>
       <Tabs.Panel value="account" className="settings-panel">
         <Account {...props} name={profile?.name ?? ""} />

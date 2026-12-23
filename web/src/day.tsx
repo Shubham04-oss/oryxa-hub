@@ -94,11 +94,22 @@ export function zones(picked: string) {
 }
 
 /** Saves what was set, one save at a time and the newest last, so a slow one never undoes a later. */
-function useKeep(profile: Profile, onSaved: (saved: Profile) => void) {
+function useKeep(
+  profile: Profile,
+  onSaved: (saved: Profile) => void,
+  onLost: (lost: Profile) => void,
+) {
   const [failed, save] = useSave();
   const wanted = useRef(profile);
   const saved = useRef(profile);
   const saving = useRef(false);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   const keep = (next: Profile) => {
     if (JSON.stringify(next) !== JSON.stringify(wanted.current)) wanted.current = next;
     if (saving.current || wanted.current === saved.current) return;
@@ -112,7 +123,10 @@ function useKeep(profile: Profile, onSaved: (saved: Profile) => void) {
           onSaved(sent);
         } catch (error) {
           // Something newer was set meanwhile: that one gets its own try.
-          if (sent === wanted.current) throw error;
+          if (sent !== wanted.current) continue;
+          // Settings has closed: nothing here is left to say so.
+          if (gone.current) onLost(sent);
+          throw error;
         }
       }
     }).finally(() => {
@@ -123,13 +137,18 @@ function useKeep(profile: Profile, onSaved: (saved: Profile) => void) {
 }
 
 /** `profile` is where it starts; from then on it shows what the person set, saved or not. */
-export function Day(props: { profile: Profile; onSaved: (saved: Profile) => void }) {
+export function Day(props: {
+  profile: Profile;
+  onSaved: (saved: Profile) => void;
+  /** Settings closed, and what was set last did not save. */
+  onLost: (lost: Profile) => void;
+}) {
   const [shown, setShown] = useState(props.profile);
   // The same, but never a draw behind: a drag can move and end between two draws.
   const latest = useRef(props.profile);
   const [picked, setPicked] = useState<Edge>();
   const [now, setNow] = useState(() => Date.now());
-  const [failed, keep] = useKeep(props.profile, props.onSaved);
+  const [failed, keep] = useKeep(props.profile, props.onSaved, props.onLost);
   const id = useId();
   const cities = useMemo(() => zones(shown.timeZone), [shown.timeZone]);
 

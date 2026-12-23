@@ -361,7 +361,7 @@
 li[data-tone="bad"] .tool-mark {
   color: var(--ink-muted);
   background: none;
-  box-shadow: inset 0 0 0 1.5px #5c5c5c;
+  box-shadow: inset 0 0 0 1.5px #7a7a7a;
 }
 
 .tool-call {
@@ -521,7 +521,7 @@ a.tool-call {
   stroke-width: 2.4;
   border-radius: 50%;
   outline: none;
-  box-shadow: inset 0 0 0 1.5px #5c5c5c;
+  box-shadow: inset 0 0 0 1.5px #7a7a7a;
 }
 
 .pick-mark[data-checked] {

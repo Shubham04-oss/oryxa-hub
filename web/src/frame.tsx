@@ -19,6 +19,7 @@ import {
   loadFrame,
   loadTimeZone,
 } from "./data/frame.ts";
+import { onUnsaved, type Profile, saveProfile } from "./data/settings.ts";
 import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
 import { Menu } from "./menu.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
@@ -126,6 +127,8 @@ function SignedInFrame(props: {
       stop();
     };
   }, [person]);
+  const [unsaved, setUnsaved] = useState<Profile>();
+  useEffect(() => onUnsaved(person, setUnsaved), [person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
   useEffect(() => {
     void hubReachable().then(setReachable);
@@ -145,6 +148,14 @@ function SignedInFrame(props: {
           }}
           onSignOut={props.onSignOut}
           signOutFailed={props.signOutFailed}
+          onKeepSettings={
+            unsaved &&
+            (() =>
+              void saveProfile(unsaved).then(
+                () => setUnsaved(undefined),
+                () => undefined,
+              ))
+          }
         >
           {props.children}
         </FrameView>
@@ -164,6 +175,8 @@ export function FrameView(props: {
   onRetry: () => void;
   onSignOut: () => void;
   signOutFailed?: boolean;
+  /** Saves what was set in Settings and did not save before it closed; unset when all is saved. */
+  onKeepSettings?: () => void;
   children: ReactNode;
 }) {
   const agent = useMainAgent();
@@ -288,6 +301,13 @@ export function FrameView(props: {
             {props.signOutFailed && (
               <div className="banner">
                 <Notice role="alert">Sign-out did not reach the hub. Try again.</Notice>
+              </div>
+            )}
+            {props.onKeepSettings && (
+              <div className="banner">
+                <Notice role="alert" loud={{ label: "Try again", onPick: props.onKeepSettings }}>
+                  Your settings did not save.
+                </Notice>
               </div>
             )}
             {props.children}
