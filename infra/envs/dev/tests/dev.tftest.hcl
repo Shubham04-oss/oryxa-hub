@@ -79,6 +79,32 @@ variables {
   signup_allow          = "someone@example.com, example.com"
 }
 
+run "telemetry_is_off_until_a_project_token_is_set" {
+  assert {
+    condition     = local.hub_environment.HUB_POSTHOG_KEY == ""
+    error_message = "With no posthog_key the hub must send nothing."
+  }
+}
+
+run "telemetry_takes_the_project_token" {
+  variables {
+    posthog_key = "phc_0123456789abcdef"
+  }
+  assert {
+    condition     = local.hub_environment.HUB_POSTHOG_KEY == "phc_0123456789abcdef"
+    error_message = "The hub must get posthog_key as HUB_POSTHOG_KEY."
+  }
+}
+
+# It is a plain setting, so a key that can read the account must never be accepted as one.
+run "a_personal_posthog_key_is_refused" {
+  command = plan
+  variables {
+    posthog_key = "phx_0123456789abcdef"
+  }
+  expect_failures = [var.posthog_key]
+}
+
 # The edge is the hub's only way in. Changed on purpose by ORY-380: the web app's routes are public,
 # Slack's webhook is not (postponed), and eve's workflow route never is.
 run "edge_forwards_only_the_web_apps_routes" {
