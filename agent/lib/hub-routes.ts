@@ -52,14 +52,16 @@ const AGENT_COLUMNS =
 
 type ProfileRow = {
   name: string;
+  title: string;
   time_zone: string;
   work_start: string;
   work_end: string;
   quiet_start: string;
   quiet_end: string;
 };
-// Unset is '', as the web app's form holds it.
-const PROFILE_COLUMNS = `pr.name, coalesce(p.time_zone, '') as time_zone,
+// Unset is '', as the web app's form holds it. Display name lives on person so the team directory
+// and Settings read one fact; profile.name stays synced for older readers.
+const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, '') as time_zone,
   coalesce(to_char(pr.work_start, 'HH24:MI'), '') as work_start,
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
@@ -182,6 +184,7 @@ const isTimeZone = (zone: string) => {
 
 const profileOut = (row: ProfileRow | undefined) => ({
   name: row?.name ?? "",
+  title: row?.title ?? "",
   timeZone: row?.time_zone ?? "",
   workStart: row?.work_start ?? "",
   workEnd: row?.work_end ?? "",
@@ -222,7 +225,7 @@ export async function saveProfile(
   const saved = await transaction(person, async (query) => {
     const [current] = await query<ProfileRow>(
       `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id
-       for update of pr`,
+       for update of pr, p`,
     );
     if (!current) throw new Error("the person has no profile row");
     const profile = { ...current, ...profileIn(next(profileOut(current))) };
@@ -244,11 +247,13 @@ export async function saveProfile(
       ],
     );
     // person's policy shows the whole organization, so the id picks this person's row.
-    if (fields.includes("time_zone")) {
-      await query("update person set time_zone = nullif($2, '') where id = $1", [
-        person.personId,
-        profile.time_zone,
-      ]);
+    if (fields.includes("name") || fields.includes("title") || fields.includes("time_zone")) {
+      await query(
+        `update person
+            set display_name = $2, title = $3, time_zone = nullif($4, ''), updated_at = now()
+          where id = $1`,
+        [person.personId, profile.name, profile.title, profile.time_zone],
+      );
     }
     return { fields, changedAt: row?.changed_at ?? "" };
   });
@@ -264,27 +269,45 @@ export async function saveProfile(
   };
 }
 
-/** The whole profile, as the Settings page saves it, checked; without quiet hours if it has none. */
+/** The whole profile, as the Settings page saves it, checked; without title/quiet hours if omitted. */
 export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
   const bad = (message: string) => refuse(400, "invalid_profile", message);
-  if (!strictKeys(input, ["name", "timeZone", "workStart", "workEnd", "quietStart", "quietEnd"])) {
-    throw bad("A profile is a name, a time zone, working hours and quiet hours.");
+  if (
+    !strictKeys(input, [
+      "name",
+      "title",
+      "timeZone",
+      "workStart",
+      "workEnd",
+      "quietStart",
+      "quietEnd",
+    ])
+  ) {
+    throw bad("A profile is a name, a title, a time zone, working hours and quiet hours.");
   }
   const text = (key: string) => {
     const value = input[key];
     if (typeof value !== "string") {
-      throw bad("A profile is a name, a time zone, working hours and quiet hours.");
+      throw bad("A profile is a name, a title, a time zone, working hours and quiet hours.");
     }
     return value.trim();
   };
-  const profile = {
+  const profile: Partial<ProfileRow> = {
     name: text("name"),
     time_zone: text("timeZone"),
     work_start: text("workStart"),
     work_end: text("workEnd"),
   };
-  if (profile.name.length > 100 || CONTROL.test(profile.name)) {
+  if ((profile.name?.length ?? 0) > 100 || CONTROL.test(profile.name ?? "")) {
     throw bad("What to call you is at most 100 characters.");
+  }
+  // An older page or Mac app omits title: the person's existing title stays as it is.
+  if ("title" in input) {
+    const title = text("title");
+    if (title.length > 100 || CONTROL.test(title)) {
+      throw bad("A title is at most 100 characters.");
+    }
+    profile.title = title;
   }
   if (profile.time_zone && !isTimeZone(profile.time_zone)) {
     throw bad("That is not a time zone, such as Asia/Kolkata.");
@@ -376,12 +399,13 @@ export function hubHandlers(settings: WorkosSettings | null) {
 
   return {
     frame: route(async (_request, person) => {
-      // Row-level security shows only this person's profile and agents.
+      // person's policy shows the whole org, so the id picks this person's display_name.
       const [row] = await transaction(person, (query) =>
         query<{ name: string | null; paused: boolean | null }>(
-          `select (select name from profile) as name,
+          `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
                    where kind = 'main' and removed_at is null) as paused`,
+          [person.personId],
         ),
       );
       return answer(200, {

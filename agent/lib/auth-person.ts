@@ -1,10 +1,18 @@
 import { ForbiddenError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
-import { transaction } from "#lib/db.ts";
+import { type Query, transaction } from "#lib/db.ts";
 import { createdEvents, publishInOrder } from "#lib/events.ts";
 
+export const ROLES = ["owner", "admin", "member"] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Fail-closed role parser: any unrecognized value degrades to the least-privileged role. */
+export function parseRole(value: unknown): Role {
+  return value === "owner" || value === "admin" || value === "member" ? value : "member";
+}
+
 /** Who a verified caller is in the hub: every field comes from our own database. */
-export type Person = { orgId: string; personId: string; role: string };
+export type Person = { orgId: string; personId: string; role: Role };
 
 /**
  * The person a turn's verified caller is, from the attributes `workosAuth` set on it; null for any
@@ -15,23 +23,51 @@ export function personOf(auth: SessionAuthContext | null | undefined): Person | 
   if (auth?.principalType !== "user" || typeof org_id !== "string") return null;
   // workosAuth makes the principal the person; anything else did not come from it.
   if (typeof person_id !== "string" || auth.principalId !== person_id) return null;
-  return { orgId: org_id, personId: person_id, role: typeof role === "string" ? role : "member" };
+  return { orgId: org_id, personId: person_id, role: parseRole(role) };
 }
 
 /** Another request created the same organization or person first; this one rolls back and retries. */
 class LostRace extends Error {}
 
+export type PersonForOptions = {
+  /** When joining via a WorkOS invitation, assigns its role and marks org_invitation accepted. */
+  workosInvitationId?: string;
+  /** Called after commit when an invitation acceptance was recorded. */
+  onInvitationAccepted?: (accepted: {
+    invitationId?: string;
+    role: "admin" | "member";
+    person: Person;
+  }) => void;
+};
+
+async function markInvitationAccepted(
+  query: Query,
+  workosInvitationId: string,
+  personId: string,
+): Promise<{ id: string; role: "admin" | "member" } | null> {
+  const [row] = await query<{ id: string; role: string }>(
+    `update org_invitation
+        set accepted_at = now(), accepted_person_id = $2, updated_at = now()
+      where workos_invitation_id = $1 and accepted_at is null and revoked_at is null
+     returning id, role`,
+    [workosInvitationId, personId],
+  );
+  if (!row) return null;
+  return { id: row.id, role: row.role === "admin" ? "admin" : "member" };
+}
+
 /**
  * The person a verified WorkOS user is, inside a WorkOS organization. The first sign-in creates
  * their person, identity, profile and main agent, and our organization too if it is new, named
- * `orgName`; the person who creates an organization becomes its owner. Two first sign-ins at once create one of
- * each: the unique keys on workos_org and identity refuse the slower one, which retries and finds
- * the faster one's rows.
+ * `orgName`; the person who creates an organization becomes its owner. Two first sign-ins at once
+ * create one of each: the unique keys on workos_org and identity refuse the slower one, which
+ * retries and finds the faster one's rows.
  */
 export async function personFor(
   workosOrgId: string,
   userId: string,
   orgName = "",
+  options?: PersonForOptions,
 ): Promise<Person> {
   const issuer = `workos:${workosOrgId}`;
   for (let attempt = 1; ; attempt++) {
@@ -54,55 +90,101 @@ export async function personFor(
       if (known?.removed_at) {
         throw new ForbiddenError({ code: "person_removed", message: "This person was removed." });
       }
-      if (known) return { orgId: ids.org, personId: known.id, role: known.role };
+      if (known) {
+        const existing: Person = {
+          orgId: ids.org,
+          personId: known.id,
+          role: parseRole(known.role),
+        };
+        if (options?.workosInvitationId) {
+          const accepted = await transaction(existing, (query) =>
+            markInvitationAccepted(query, options.workosInvitationId as string, existing.personId),
+          );
+          if (accepted) {
+            options.onInvitationAccepted?.({
+              invitationId: accepted.id,
+              role: accepted.role,
+              person: existing,
+            });
+          }
+        }
+        return existing;
+      }
     }
 
-    const person: Person = {
-      orgId: ids.org ?? ids.new_org,
-      personId: ids.new_person,
-      role: ids.org ? "member" : "owner",
-    };
+    const scope = { orgId: ids.org ?? ids.new_org, personId: ids.new_person };
     try {
-      const agentId = await transaction(person, async (query) => {
+      const created = await transaction(scope, async (query) => {
         if (!ids.org) {
           // The name comes from sign-up or from WorkOS; a request that only carries a token has none.
-          await query("insert into org (id, name) values ($1, $2)", [person.orgId, orgName]);
+          await query("insert into org (id, name) values ($1, $2)", [scope.orgId, orgName]);
           const won = await query(
             `insert into workos_org (org_id, workos_org_id) values ($1, $2)
              on conflict (workos_org_id) do nothing returning org_id`,
-            [person.orgId, workosOrgId],
+            [scope.orgId, workosOrgId],
           );
           if (won.length === 0) throw new LostRace();
         }
+        let role: Role = ids.org ? "member" : "owner";
+        let pendingInvitationId: string | undefined;
+        if (ids.org && options?.workosInvitationId) {
+          const [inv] = await query<{ id: string; role: string }>(
+            `select id, role from org_invitation
+              where workos_invitation_id = $1 and accepted_at is null and revoked_at is null
+              for update`,
+            [options.workosInvitationId],
+          );
+          if (inv) {
+            role = inv.role === "admin" ? "admin" : "member";
+            pendingInvitationId = inv.id;
+          }
+        }
         await query("insert into person (id, org_id, role) values ($1, $2, $3)", [
-          person.personId,
-          person.orgId,
-          person.role,
+          scope.personId,
+          scope.orgId,
+          role,
         ]);
         const won = await query(
           `insert into identity (org_id, person_id, provider, issuer, subject)
            values ($1, $2, 'workos', $3, $4)
            on conflict (provider, issuer, subject) do nothing returning id`,
-          [person.orgId, person.personId, issuer, userId],
+          [scope.orgId, scope.personId, issuer, userId],
         );
         if (won.length === 0) throw new LostRace();
+        if (pendingInvitationId && options?.workosInvitationId) {
+          await markInvitationAccepted(query, options.workosInvitationId, scope.personId);
+        }
         await query("insert into profile (person_id, org_id) values ($1, $2)", [
-          person.personId,
-          person.orgId,
+          scope.personId,
+          scope.orgId,
         ]);
         const [agent] = await query<{ id: string }>(
           "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'main', 'Main') returning id",
-          [person.orgId, person.personId],
+          [scope.orgId, scope.personId],
         );
-        return agent.id;
+        return { agentId: agent.id, role, acceptedInvitationId: pendingInvitationId };
       });
+      const person: Person = { ...scope, role: created.role };
       // Only after the commit, so a rolled-back or lost race publishes nothing. Not awaited: a slow
       // or failed publish must not delay or fail sign-in, and `publish` never throws.
       // ponytail: a crash between the commit and this publish loses these events, so the rows exist
       // and no audit row says so; an outbox in the same transaction closes it (docs/schema.md, 5).
       void publishInOrder(
-        createdEvents({ ...person, agentId, newOrg: !ids.org, via: "workos", now: new Date() }),
+        createdEvents({
+          ...person,
+          agentId: created.agentId,
+          newOrg: !ids.org,
+          via: "workos",
+          now: new Date(),
+        }),
       );
+      if (options?.workosInvitationId) {
+        options.onInvitationAccepted?.({
+          invitationId: created.acceptedInvitationId,
+          role: person.role === "admin" ? "admin" : "member",
+          person,
+        });
+      }
       return person;
     } catch (error) {
       // One retry finds the winner's rows; a third loss means something else is wrong.

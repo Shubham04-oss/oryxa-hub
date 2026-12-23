@@ -66,7 +66,7 @@ const changed: HubEvent = {
 test("the audit subscriber's rule in infra lists every event type the hub publishes", () => {
   const tf = readFileSync(new URL("../infra/envs/dev/events.tf", import.meta.url), "utf8");
   const audit = /audit = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
-  const listed = [...audit.matchAll(/"([a-z.]+)"/g)].map((match) => match[1]).sort();
+  const listed = [...audit.matchAll(/"([a-z._]+)"/g)].map((match) => match[1]).sort();
   const types = HubEvent.options.map((option) => option.shape.type.value).sort();
   assert.deepEqual(listed, types);
 });
@@ -202,6 +202,101 @@ describe("the event subscribers", needsDatabase, () => {
         },
       ],
     );
+  });
+
+  test("all team, invitation, and org events write to audit_log and skip usage_ledger", async () => {
+    const INV = "0193c5a2-0000-7000-8000-000000000010";
+    const TARGET = "0193c5a2-0000-7000-8000-000000000020";
+    const teamEvents: HubEvent[] = [
+      {
+        id: eventId("invitation.created", INV),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "invitation.created",
+        data: { invitation: INV, role: "admin" },
+      },
+      {
+        id: eventId("invitation.resent", INV, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "invitation.resent",
+        data: { invitation: INV },
+      },
+      {
+        id: eventId("invitation.revoked", INV),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "invitation.revoked",
+        data: { invitation: INV },
+      },
+      {
+        id: eventId("invitation.accepted", INV, TARGET),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: TARGET,
+        type: "invitation.accepted",
+        data: { invitation: INV, role: "admin" },
+      },
+      {
+        id: eventId("member.role_changed", TARGET, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "member.role_changed",
+        data: { target: TARGET, from: "member", to: "admin" },
+      },
+      {
+        id: eventId("member.removed", TARGET, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "member.removed",
+        data: { target: TARGET },
+      },
+      {
+        id: eventId("member.reactivated", TARGET, "2"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "member.reactivated",
+        data: { target: TARGET, role: "member" },
+      },
+      {
+        id: eventId("org.changed", ORG, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "org.changed",
+        data: { fields: ["name"] },
+      },
+      {
+        id: eventId("ownership.transferred", ORG, TARGET, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "ownership.transferred",
+        data: { from: PERSON, to: TARGET, self_role: "admin" },
+      },
+    ];
+    for (const event of teamEvents) {
+      assert.equal(await handle("usage", events, event), "ignored", event.type);
+      assert.equal(await handle("audit", events, event), "written", event.type);
+    }
+    const ids = teamEvents.map((e) => e.id);
+    assert.equal(await count("usage_ledger", ids), 0);
+    assert.equal(await count("audit_log", ids), teamEvents.length);
   });
 
   test("a malformed event, or one about no one, is refused and writes nothing", async () => {

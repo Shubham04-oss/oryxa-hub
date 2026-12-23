@@ -24,7 +24,7 @@ type Answer = {
   organizations?: { id: string; name: string }[];
   person?: string;
   email?: string | null;
-  organization?: { name: string };
+  organization?: { id?: string; name: string };
   role?: string;
   standIn?: boolean;
 };
@@ -137,12 +137,13 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     const me = await browser.call("me");
     assert.equal(me.status, 200);
     assert.match(me.body.person ?? "", /^[0-9a-f-]{36}$/);
+    assert.match(me.body.organization?.id ?? "", /^[0-9a-f-]{36}$/);
     assert.deepEqual(
-      { ...me.body, person: "" },
+      { ...me.body, person: "", organization: { ...me.body.organization, id: "" } },
       {
         person: "",
         email: "ada@example.com",
-        organization: { name: "Analytical Engines" },
+        organization: { id: "", name: "Analytical Engines" },
         role: "owner",
         standIn: false,
       },
@@ -558,7 +559,16 @@ describe("without WorkOS", () => {
   test("anywhere else, nobody; and the other routes say sign-in is not configured", async () => {
     const me = await auth.me?.(request("me", "GET"), context);
     assert.equal(me?.status, 401);
-    for (const route of ["codeStart", "codeVerify", "team", "organization", "refresh", "signOut"]) {
+    for (const route of [
+      "codeStart",
+      "codeVerify",
+      "inviteLookup",
+      "inviteAccept",
+      "team",
+      "organization",
+      "refresh",
+      "signOut",
+    ]) {
       const answer = await auth[route]?.(request(route), context);
       assert.ok(answer, route);
       assert.equal(answer.status, 404, route);

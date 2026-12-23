@@ -165,6 +165,7 @@ export type PendingData = {
   rt?: string;
   pat?: string;
   orgs?: { id: string; name: string }[];
+  invites?: { id: string; organizationId: string; organizationName: string }[];
 };
 
 /**

@@ -22,6 +22,15 @@ locals {
       "conversation.changed",
       "tool.used",
       "browser.handed",
+      "invitation.created",
+      "invitation.resent",
+      "invitation.revoked",
+      "invitation.accepted",
+      "member.role_changed",
+      "member.removed",
+      "member.reactivated",
+      "org.changed",
+      "ownership.transferred",
     ]
   }
 }

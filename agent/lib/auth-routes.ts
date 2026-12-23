@@ -11,9 +11,10 @@ import {
   setCookie,
   type WorkosSettings,
 } from "#lib/auth.ts";
-import { personFor } from "#lib/auth-person.ts";
+import { personFor, type Role } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { sendCode } from "#lib/email.ts";
+import { eventId, publish } from "#lib/events.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = { requestIp: string | null; waitUntil: (task: Promise<unknown>) => void };
@@ -24,12 +25,16 @@ export function answer(status: number, body: object, cookies: string[] = []): Re
   for (const cookie of cookies) headers.append("set-cookie", cookie);
   return new Response(JSON.stringify(body), { status, headers });
 }
-const fail = (status: number, code: string, error: string, cookies?: string[]) =>
+export const fail = (status: number, code: string, error: string, cookies?: string[]) =>
   answer(status, { ok: false, code, error }, cookies);
 const signInRequired = (cookies?: string[]) =>
   fail(401, "sign_in_required", "Sign in to continue.", cookies);
 const slowDown = () => fail(429, "slow_down", "Too many tries. Wait a few minutes.");
 const invalidCode = () => fail(400, "invalid_code", "That code is not right, or it has expired.");
+const invitationInvalid = () =>
+  fail(404, "invitation_invalid", "This invitation is not valid or has expired.");
+const emailMismatch = () =>
+  fail(403, "email_mismatch", "This invitation was sent to a different email address.");
 // Only after a verified code, so it tells nothing to anyone but the address's owner.
 const signUpClosed = () =>
   fail(403, "sign_up_closed", "Sign-up is not open to this address.", [setCookie("pending", "")]);
@@ -38,14 +43,19 @@ const signUpClosed = () =>
 export const STAND_IN = {
   person: "local-dev",
   email: null,
-  organization: { name: "Local" },
-  role: "owner",
+  organization: { id: "local-dev", name: "Local" },
+  role: "owner" as Role,
   standIn: true,
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const email = (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase() : "");
-const isEmail = (value: string) => value.length <= 254 && EMAIL.test(value);
+export const normalizeEmail = (value: unknown) =>
+  typeof value === "string" ? value.trim().toLowerCase() : "";
+export const isEmail = (value: string) => value.length <= 254 && EMAIL.test(value);
+
+const INVITE_TOKEN = /^[A-Za-z0-9._-]{1,256}$/;
+const invitationTokenOf = (value: unknown) =>
+  typeof value === "string" && INVITE_TOKEN.test(value.trim()) ? value.trim() : "";
 
 /** Whether this address may create a team: listed itself, or its exact domain is (ORY-378). */
 export const maySignUp = (allow: string[], address: string) =>
@@ -64,10 +74,11 @@ const WINDOW_MS = 10 * 60_000;
 const LIMITS = {
   start: { email: 3, caller: 10, all: 100 },
   verify: { email: 5, caller: 30, all: undefined },
+  inviteLookup: { email: undefined, caller: 30, all: undefined },
 };
 
 /**
- * How often codes may be asked for and tried.
+ * How often codes and invitation lookups may be asked for and tried.
  * ponytail: counted in this process's memory, so a restart or a second task starts afresh. The edge's
  * rate rule on /eve/v1/auth/* (infra/envs/dev/edge.tf) is off while oryxa.in's one ruleset is
  * mandate's (edge_rate_limit): turn it on, or keep the count in a shared store, before sign-up is
@@ -80,14 +91,20 @@ export function limiter(now = Date.now) {
     if (hits.size > 50_000) {
       for (const [key, times] of hits) if (times.every((x) => t - x >= WINDOW_MS)) hits.delete(key);
     }
+    const spec = LIMITS[action];
     // Keyed by a hash, so the map holds no address.
-    const counted = [
-      [`${action} ${createHash("sha256").update(address).digest("hex")}`, LIMITS[action].email],
-      [`${action} ${caller}`, LIMITS[action].caller],
-      ...(LIMITS[action].all && process.env.HUB_EMAIL_FROM
-        ? ([[action, LIMITS[action].all]] as const)
+    const counted: [string, number][] = [
+      ...(spec.email
+        ? ([[`${action} ${createHash("sha256").update(address).digest("hex")}`, spec.email]] as [
+            string,
+            number,
+          ][])
         : []),
-    ] as const;
+      [`${action} ${caller}`, spec.caller],
+      ...(spec.all && process.env.HUB_EMAIL_FROM
+        ? ([[action, spec.all]] as [string, number][])
+        : []),
+    ];
     const recent = counted.map(([key]) => (hits.get(key) ?? []).filter((x) => t - x < WINDOW_MS));
     if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
     for (const [i, [key]] of counted.entries()) hits.set(key, [...(recent[i] ?? []), t]);
@@ -99,26 +116,44 @@ export function limiter(now = Date.now) {
 const callerOf = (request: Request, context: Context) =>
   request.headers.get("cf-connecting-ip") ?? context.requestIp ?? "unknown";
 
+/** Lazy WorkOS client factory bound to one set of settings. */
+export function workosClient(settings: WorkosSettings): () => Promise<WorkOS> {
+  let client: Promise<WorkOS> | undefined;
+  return () => {
+    client ??= import("@workos-inc/node").then(({ WorkOS }) => {
+      const url = new URL(settings.apiUrl);
+      return new WorkOS(settings.apiKey, {
+        clientId: settings.clientId,
+        apiHostname: url.hostname,
+        https: url.protocol === "https:",
+        // 0, not undefined, so the SDK never reads a port from its own environment variables.
+        port: Number(url.port) || 0,
+      });
+    });
+    return client;
+  };
+}
+
 /** A failed WorkOS call, kept apart from the hub's own errors. */
-class WorkosFailed extends Error {
+export class WorkosFailed extends Error {
   readonly reason: unknown;
   constructor(reason: unknown) {
     super("A WorkOS call failed");
     this.reason = reason;
   }
 }
-const viaWorkos = <T>(call: Promise<T>) =>
+export const viaWorkos = <T>(call: Promise<T>) =>
   call.catch((reason: unknown) => {
     throw new WorkosFailed(reason);
   });
 
 /** What is safe to log about a WorkOS failure: its kind, never its message, which may name a person. */
-const describe = (reason: unknown) => {
+export const describeWorkosError = (reason: unknown) => {
   const { name, status } = (reason ?? {}) as { name?: string; status?: number };
   return `${name ?? "Error"}${status ? ` ${status}` : ""}`;
 };
 
-function fromWorkos(reason: unknown, refusedAnswer: () => Response): Response {
+export function fromWorkos(reason: unknown, refusedAnswer: () => Response): Response {
   const { name, status } = (reason ?? {}) as { name?: string; status?: number };
   if (name === "RateLimitExceededException") return slowDown();
   if (name === "AuthenticationException") {
@@ -132,13 +167,13 @@ function fromWorkos(reason: unknown, refusedAnswer: () => Response): Response {
   if (typeof status === "number" && status >= 400 && status < 500 && status !== 401) {
     return refusedAnswer();
   }
-  console.error("workos: unavailable:", describe(reason));
+  console.error("workos: unavailable:", describeWorkosError(reason));
   return fail(503, "auth_unavailable", "Sign-in cannot be checked right now.");
 }
 
 /**
- * The web app's sign-in and sign-up (docs/auth.md, section 3.2): an email and a one-time code,
- * through WorkOS's API. Addresses and codes are never logged or stored by the hub.
+ * The web app's sign-in, sign-up, and invitation acceptance (docs/auth.md, section 3.2): an email
+ * and a one-time code, through WorkOS's API. Addresses and codes are never logged or stored.
  */
 export function authHandlers(settings: WorkosSettings | null): Record<string, Handler> {
   if (!settings) {
@@ -147,6 +182,8 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     return {
       codeStart: notConfigured,
       codeVerify: notConfigured,
+      inviteLookup: notConfigured,
+      inviteAccept: notConfigured,
       team: notConfigured,
       organization: notConfigured,
       refresh: notConfigured,
@@ -159,20 +196,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
 
   const hub = sessions(settings);
   const allow = limiter();
-  let client: Promise<WorkOS> | undefined;
-  const workos = () => {
-    client ??= import("@workos-inc/node").then(({ WorkOS }) => {
-      const url = new URL(settings.apiUrl);
-      return new WorkOS(settings.apiKey, {
-        clientId: settings.clientId,
-        apiHostname: url.hostname,
-        https: url.protocol === "https:",
-        // 0, not undefined, so the SDK never reads a port from its own environment variables.
-        port: Number(url.port) || 0,
-      });
-    });
-    return client;
-  };
+  const workos = workosClient(settings);
 
   /** Checks the request came from the web app, and turns refusals into answers. */
   const route =
@@ -194,10 +218,34 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     address: string,
     orgName: string,
     context: Context,
+    options?: { workosInvitationId?: string },
   ): Promise<Response> {
     const claims = await hub.verify(signedIn.accessToken);
     try {
-      await personFor(claims.org_id as string, claims.sub as string, orgName);
+      await personFor(claims.org_id as string, claims.sub as string, orgName, {
+        workosInvitationId: options?.workosInvitationId,
+        onInvitationAccepted: ({ invitationId, role, person }) => {
+          const time = new Date().toISOString();
+          context.waitUntil(
+            publish({
+              id: eventId(
+                "invitation.accepted",
+                invitationId ?? (options?.workosInvitationId as string),
+                person.personId,
+              ),
+              version: 1,
+              time,
+              org: person.orgId,
+              person: person.personId,
+              type: "invitation.accepted",
+              data: {
+                ...(invitationId ? { invitation: invitationId } : {}),
+                role,
+              },
+            }),
+          );
+        },
+      });
     } catch (error) {
       // A removed person gets no session, here or at WorkOS.
       const sid = claims.sid;
@@ -221,16 +269,96 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     ]);
   }
 
+  /** Looks up an invitation by token and verifies it is pending, unexpired, and bound to an org. */
+  async function lookupPendingInvitation(token: string) {
+    const w = await workos();
+    const inv = await viaWorkos(w.userManagement.findInvitationByToken(token));
+    if (inv.state !== "pending" || !inv.organizationId || inv.expiresAt.getTime() <= Date.now()) {
+      return null;
+    }
+    return { inv, organizationId: inv.organizationId };
+  }
+
   const pendingOf = (request: Request) =>
     hub.cookies.open<PendingData>("pending", readCookie(request, "pending"));
   const sessionOf = (request: Request) =>
     hub.cookies.open<SessionData>("session", readCookie(request, "session"));
 
   return {
+    inviteLookup: route(invitationInvalid, async (request, context) => {
+      if (!allow("inviteLookup", "", callerOf(request, context))) return slowDown();
+      const token = invitationTokenOf((await body(request)).token);
+      if (!token) return invitationInvalid();
+      const w = await workos();
+      const inv = await viaWorkos(w.userManagement.findInvitationByToken(token));
+      if (!inv.organizationId) return invitationInvalid();
+      if (inv.state === "revoked" || inv.state === "expired") return invitationInvalid();
+      if (inv.state === "pending" && inv.expiresAt.getTime() <= Date.now()) {
+        return invitationInvalid();
+      }
+      const org = await viaWorkos(w.organizations.getOrganization(inv.organizationId));
+      if (inv.state === "accepted") {
+        return answer(200, { ok: true, state: "accepted", organizationName: org.name });
+      }
+      if (inv.state === "pending") {
+        return answer(200, {
+          ok: true,
+          state: "pending",
+          organizationName: org.name,
+          email: inv.email,
+          expiresAt: inv.expiresAt.toISOString(),
+        });
+      }
+      return invitationInvalid();
+    }),
+
+    inviteAccept: route(invitationInvalid, async (request, context) => {
+      const session = await sessionOf(request);
+      if (!session) return signInRequired();
+      // Verify the current access token so expired/tampered cookies fail closed with invalid_token.
+      await hub.verify(session.at);
+      const token = invitationTokenOf((await body(request)).token);
+      if (!token) return invitationInvalid();
+      const found = await lookupPendingInvitation(token);
+      if (!found) return invitationInvalid();
+      if (session.em.toLowerCase() !== found.inv.email.toLowerCase()) return emailMismatch();
+      const w = await workos();
+      await viaWorkos(w.userManagement.acceptInvitation(found.inv.id));
+      const signedIn = await viaWorkos(
+        w.userManagement.authenticateWithRefreshToken({
+          clientId: settings.clientId,
+          refreshToken: session.rt,
+          organizationId: found.organizationId,
+        }),
+      );
+      const org = await viaWorkos(w.organizations.getOrganization(found.organizationId));
+      return startSession(signedIn, session.em, org.name, context, {
+        workosInvitationId: found.inv.id,
+      });
+    }),
+
     codeStart: route(signInRequired, async (request, context) => {
-      const address = email((await body(request)).email);
+      const input = await body(request);
+      const address = normalizeEmail(input.email);
       if (!isEmail(address)) return fail(400, "invalid_email", "That is not an email address.");
       if (!allow("start", address, callerOf(request, context))) return slowDown();
+      if (
+        input.invitationToken !== undefined &&
+        input.invitationToken !== null &&
+        input.invitationToken !== ""
+      ) {
+        const token = invitationTokenOf(input.invitationToken);
+        if (!token) return invitationInvalid();
+        let found: Awaited<ReturnType<typeof lookupPendingInvitation>>;
+        try {
+          found = await lookupPendingInvitation(token);
+        } catch (error) {
+          if (error instanceof WorkosFailed) return fromWorkos(error.reason, invitationInvalid);
+          throw error;
+        }
+        if (!found) return invitationInvalid();
+        if (found.inv.email.toLowerCase() !== address) return emailMismatch();
+      }
       // Answered before WorkOS is called, so a known and an unknown address look the same, in what
       // the hub says and in how long it takes. WorkOS makes the code; the hub sends it, once its own
       // email is set up.
@@ -239,7 +367,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
           .then((w) => w.userManagement.createMagicAuth({ email: address }))
           .then(({ code }) => sendCode(address, code))
           .catch((reason) =>
-            console.error("workos: a one-time code was not sent:", describe(reason)),
+            console.error("workos: a one-time code was not sent:", describeWorkosError(reason)),
           ),
       );
       return answer(200, { ok: true });
@@ -247,17 +375,40 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
 
     codeVerify: route(invalidCode, async (request, context) => {
       const input = await body(request);
-      const address = email(input.email);
+      const address = normalizeEmail(input.email);
       const code = typeof input.code === "string" ? input.code.trim() : "";
       if (!isEmail(address) || !/^\d{6}$/.test(code)) return invalidCode();
       if (!allow("verify", address, callerOf(request, context))) return slowDown();
       const w = await workos();
+
+      // Path A: explicit invitation token passed from /invite?token=...
+      const hasToken =
+        input.invitationToken !== undefined &&
+        input.invitationToken !== null &&
+        input.invitationToken !== "";
+      let explicitInvite: { id: string; organizationId: string; token: string } | null = null;
+      if (hasToken) {
+        const token = invitationTokenOf(input.invitationToken);
+        if (!token) return invitationInvalid();
+        let found: Awaited<ReturnType<typeof lookupPendingInvitation>>;
+        try {
+          found = await lookupPendingInvitation(token);
+        } catch (error) {
+          if (error instanceof WorkosFailed) return fromWorkos(error.reason, invitationInvalid);
+          throw error;
+        }
+        if (!found) return invitationInvalid();
+        if (found.inv.email.toLowerCase() !== address) return emailMismatch();
+        explicitInvite = { id: found.inv.id, organizationId: found.organizationId, token };
+      }
+
       let signedIn: Awaited<ReturnType<typeof w.userManagement.authenticateWithMagicAuth>>;
       try {
         signedIn = await w.userManagement.authenticateWithMagicAuth({
           clientId: settings.clientId,
           code,
           email: address,
+          ...(explicitInvite ? { invitationToken: explicitInvite.token } : {}),
         });
       } catch (reason) {
         const failure = reason as {
@@ -265,7 +416,6 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
           pendingAuthenticationToken?: string;
           rawData?: { organizations?: { id: string; name: string }[]; user?: { id?: string } };
         };
-        // A member of several organizations chooses one first.
         if (
           failure.code === "organization_selection_required" &&
           failure.pendingAuthenticationToken &&
@@ -275,6 +425,23 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
             id,
             name,
           }));
+          // If an explicit invitation was verified, enter the invited organization directly.
+          if (explicitInvite) {
+            const matched = organizations.find(({ id }) => id === explicitInvite.organizationId);
+            if (matched) {
+              const selected = await viaWorkos(
+                w.userManagement.authenticateWithOrganizationSelection({
+                  clientId: settings.clientId,
+                  pendingAuthenticationToken: failure.pendingAuthenticationToken,
+                  organizationId: matched.id,
+                }),
+              );
+              return startSession(selected, address, matched.name, context, {
+                workosInvitationId: explicitInvite.id,
+              });
+            }
+          }
+          // A member of several organizations chooses one first.
           const sealed = await hub.cookies.seal("pending", {
             em: address,
             uid: failure.rawData.user.id,
@@ -287,8 +454,83 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
         }
         throw new WorkosFailed(reason);
       }
-      // Verified, in no organization yet: sign-up names one, if this address may.
+
+      if (explicitInvite) {
+        const finalSignedIn =
+          signedIn.organizationId === explicitInvite.organizationId
+            ? signedIn
+            : await viaWorkos(
+                w.userManagement.authenticateWithRefreshToken({
+                  clientId: settings.clientId,
+                  refreshToken: signedIn.refreshToken,
+                  organizationId: explicitInvite.organizationId,
+                }),
+              );
+        const org = await viaWorkos(w.organizations.getOrganization(explicitInvite.organizationId));
+        return startSession(finalSignedIn, address, org.name, context, {
+          workosInvitationId: explicitInvite.id,
+        });
+      }
+
+      // Path B: verified, in no organization yet. Check pending WorkOS invitations BEFORE
+      // HUB_SIGNUP_ALLOW so invited teammates always join, while uninvited users stay closed.
       if (!signedIn.organizationId) {
+        const allInvites = await viaWorkos(
+          w.userManagement
+            .listInvitations({ email: address })
+            .then((list) => list.autoPagination()),
+        );
+        const pendingByOrg = new Map<string, (typeof allInvites)[number]>();
+        for (const inv of allInvites) {
+          if (
+            inv.state === "pending" &&
+            inv.organizationId &&
+            inv.expiresAt.getTime() > Date.now() &&
+            !pendingByOrg.has(inv.organizationId)
+          ) {
+            pendingByOrg.set(inv.organizationId, inv);
+          }
+        }
+        const pendingInvites = [...pendingByOrg.values()];
+        if (pendingInvites.length === 1) {
+          const inv = pendingInvites[0] as (typeof pendingInvites)[number];
+          const orgId = inv.organizationId as string;
+          await viaWorkos(w.userManagement.acceptInvitation(inv.id));
+          const inOrg = await viaWorkos(
+            w.userManagement.authenticateWithRefreshToken({
+              clientId: settings.clientId,
+              refreshToken: signedIn.refreshToken,
+              organizationId: orgId,
+            }),
+          );
+          const org = await viaWorkos(w.organizations.getOrganization(orgId));
+          return startSession(inOrg, address, org.name, context, { workosInvitationId: inv.id });
+        }
+        if (pendingInvites.length >= 2) {
+          const choices = await Promise.all(
+            pendingInvites.map(async (inv) => {
+              const orgId = inv.organizationId as string;
+              const org = await viaWorkos(w.organizations.getOrganization(orgId));
+              return { id: orgId, name: org.name, invitationId: inv.id };
+            }),
+          );
+          const organizations = choices.map(({ id, name }) => ({ id, name }));
+          const sealed = await hub.cookies.seal("pending", {
+            em: address,
+            uid: signedIn.user.id,
+            rt: signedIn.refreshToken,
+            orgs: organizations,
+            invites: choices.map(({ id, name, invitationId }) => ({
+              id: invitationId,
+              organizationId: id,
+              organizationName: name,
+            })),
+          });
+          return answer(200, { ok: true, next: "choose_organization", organizations }, [
+            setCookie("pending", sealed),
+          ]);
+        }
+
         if (!maySignUp(settings.signUpAllow, address)) return signUpClosed();
         const sealed = await hub.cookies.seal("pending", {
           em: address,
@@ -297,13 +539,15 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
         });
         return answer(200, { ok: true, next: "name_team" }, [setCookie("pending", sealed)]);
       }
+
       const org = await viaWorkos(w.organizations.getOrganization(signedIn.organizationId));
       return startSession(signedIn, address, org.name, context);
     }),
 
     team: route(signInRequired, async (request, context) => {
       const pending = await pendingOf(request);
-      if (!pending?.rt || !pending.uid) return signInRequired();
+      // A choose_organization pending cookie (pat or invites) can never create a new team.
+      if (!pending?.rt || !pending.uid || pending.pat || pending.invites) return signInRequired();
       // Again here: the list may have changed while the pending sign-in waited.
       if (!maySignUp(settings.signUpAllow, pending.em)) return signUpClosed();
       const raw = (await body(request)).name;
@@ -333,20 +577,39 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
 
     organization: route(signInRequired, async (request, context) => {
       const pending = await pendingOf(request);
-      if (!pending?.pat) return signInRequired();
       const { organizationId } = await body(request);
-      const chosen = pending.orgs?.find(({ id }) => id === organizationId);
-      if (!chosen)
-        return fail(400, "invalid_organization", "Choose one of the organizations offered.");
-      const w = await workos();
-      const signedIn = await viaWorkos(
-        w.userManagement.authenticateWithOrganizationSelection({
-          clientId: settings.clientId,
-          pendingAuthenticationToken: pending.pat,
-          organizationId: chosen.id,
-        }),
-      );
-      return startSession(signedIn, pending.em, chosen.name, context);
+      if (pending?.pat) {
+        const chosen = pending.orgs?.find(({ id }) => id === organizationId);
+        if (!chosen)
+          return fail(400, "invalid_organization", "Choose one of the organizations offered.");
+        const w = await workos();
+        const signedIn = await viaWorkos(
+          w.userManagement.authenticateWithOrganizationSelection({
+            clientId: settings.clientId,
+            pendingAuthenticationToken: pending.pat,
+            organizationId: chosen.id,
+          }),
+        );
+        return startSession(signedIn, pending.em, chosen.name, context);
+      }
+      if (pending?.invites && pending.rt) {
+        const chosen = pending.invites.find((inv) => inv.organizationId === organizationId);
+        if (!chosen)
+          return fail(400, "invalid_organization", "Choose one of the organizations offered.");
+        const w = await workos();
+        await viaWorkos(w.userManagement.acceptInvitation(chosen.id));
+        const signedIn = await viaWorkos(
+          w.userManagement.authenticateWithRefreshToken({
+            clientId: settings.clientId,
+            refreshToken: pending.rt,
+            organizationId: chosen.organizationId,
+          }),
+        );
+        return startSession(signedIn, pending.em, chosen.organizationName, context, {
+          workosInvitationId: chosen.id,
+        });
+      }
+      return signInRequired();
     }),
 
     me: async (request) => {
@@ -360,7 +623,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
         return answer(200, {
           person: person.personId,
           email: session.em,
-          organization: { name: org?.name ?? "" },
+          organization: { id: person.orgId, name: org?.name ?? "" },
           role: person.role,
           standIn: false,
         });
@@ -407,7 +670,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
             await workos()
               .then((w) => w.userManagement.revokeSession({ sessionId: sid }))
               .catch((reason) =>
-                console.error("workos: a session was not revoked:", describe(reason)),
+                console.error("workos: a session was not revoked:", describeWorkosError(reason)),
               );
           }
         }

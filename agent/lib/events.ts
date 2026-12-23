@@ -38,6 +38,7 @@ export const AGENT_FIELDS = [
 /** What a person may change on their profile, as `profile.changed` names it. */
 export const PROFILE_FIELDS = [
   "name",
+  "title",
   "time_zone",
   "work_start",
   "work_end",
@@ -194,6 +195,87 @@ export const HubEvent = z.discriminatedUnion("type", [
     data: z.strictObject({
       conversation: z.uuid(),
       fields: z.array(z.enum(["session_id"])).min(1),
+    }),
+  }),
+  // Team invitations and membership lifecycle: ids and role enums only, never emails or names.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("invitation.created"),
+    data: z.strictObject({
+      invitation: z.uuid(),
+      role: z.enum(["admin", "member"]),
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("invitation.resent"),
+    data: z.strictObject({ invitation: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("invitation.revoked"),
+    data: z.strictObject({ invitation: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("invitation.accepted"),
+    data: z.strictObject({
+      invitation: z.uuid().optional(),
+      role: z.enum(["admin", "member"]),
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("member.role_changed"),
+    data: z.strictObject({
+      target: z.uuid(),
+      from: z.enum(["owner", "admin", "member"]),
+      to: z.enum(["owner", "admin", "member"]),
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("member.removed"),
+    data: z.strictObject({ target: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("member.reactivated"),
+    data: z.strictObject({
+      target: z.uuid(),
+      role: z.enum(["admin", "member"]),
+    }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("org.changed"),
+    data: z.strictObject({ fields: z.array(z.enum(["name"])).min(1) }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("ownership.transferred"),
+    data: z.strictObject({
+      from: z.uuid(),
+      to: z.uuid(),
+      self_role: z.enum(["admin", "owner"]),
     }),
   }),
 ]);
