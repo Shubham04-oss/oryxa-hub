@@ -336,6 +336,25 @@ describe("its job", () => {
     expect(sent).toEqual([{ job: "Planning" }]);
   });
 
+  it("hidden with the person still in it, the panel saves what they typed and lets go of it", async () => {
+    const hide = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
+    const { sent, stored } = await open();
+    await pick("Job");
+    await act(async () => field("Job").focus());
+    await type(field("Job"), "Planning");
+    await hide();
+    expect(sent).toEqual([{ job: "Planning" }]);
+    stored.job = "Set in another window";
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await hide();
+    await pick("Job");
+    expect(field("Job").value).toBe("Set in another window");
+    await press("button", "Rename");
+    await type(document.querySelector("aside form input") as HTMLInputElement, "Pluto");
+    await hide();
+    expect(sent).toEqual([{ job: "Planning" }, { name: "Pluto" }]);
+  });
+
   it("another window's change shows, once nothing typed here is in its way", async () => {
     const { stored } = await open();
     await pick("Job");

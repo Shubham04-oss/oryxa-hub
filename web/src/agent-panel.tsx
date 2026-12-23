@@ -3,7 +3,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tabs } from "@base-ui/react/tabs";
-import { type ReactNode, useCallback, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ChatSummary } from "./data/chats.ts";
 import { type Draft, useDraft } from "./draft.ts";
@@ -72,6 +72,15 @@ export function AgentPanel(props: {
   const { page, view, watching } = panel;
   const { name, job, instructions } = props.drafts;
   const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
+  // The Mac's menu can hide the panel while the person types in it, and React says nothing of a
+  // field that goes away with the keyboard in it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on the way out; it reads only refs.
+  useEffect(
+    () => () => {
+      for (const draft of [name, job, instructions]) draft.field.onBlur();
+    },
+    [],
+  );
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
       {!watching && <Face agent={agent} state={state} name={name} />}
