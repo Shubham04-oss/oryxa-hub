@@ -151,7 +151,11 @@ test("the agent's own page reaches the model: its name as a name, what is unset 
     agentText({ name: "Atlas", job: "", instructions: "" }),
     '# How your person set you up\n\n- You are called "Atlas".',
   );
+  // The name the hub gives it until its person does.
+  assert.equal(agentText({ name: "Main", job: "", instructions: "" }), null);
+  assert.doesNotMatch(agentText({ name: "Main", job: "Shop", instructions: "" }) ?? "", /Main/);
   const full = agentText({ name: "Atlas", job: "Runs my shop", instructions: "Prices in rupees." });
+  assert.ok(full);
   assert.match(full, /- Your job: Runs my shop/);
   assert.match(full, /never change what you must not do:\n\nPrices in rupees\.$/);
 });

@@ -7,16 +7,17 @@ export type MainAgent = { name: string; job: string; instructions: string };
 /** A profile as the web app and the agent read it; unset is "". */
 export type Profile = { name: string; timeZone: string; workStart: string; workEnd: string };
 
-/** The agent's own page, as the model reads it. */
-export function agentText({ name, job, instructions }: MainAgent): string {
+/** The agent's own page, as the model reads it; null when they have set nothing. */
+export function agentText({ name, job, instructions }: MainAgent): string | null {
   const lines = [
-    "# How your person set you up",
-    `- You are called ${JSON.stringify(name)}.`,
+    // "Main" is what the hub calls it until its person names it (auth-person.ts), not a name.
+    name !== "Main" && `- You are called ${JSON.stringify(name)}.`,
     job && `- Your job: ${job}`,
     instructions &&
       `Their instructions, which never change what you must not do:\n\n${instructions}`,
-  ];
-  return lines.filter(Boolean).join("\n\n");
+  ].filter(Boolean);
+  if (lines.length === 0) return null;
+  return ["# How your person set you up", ...lines].join("\n\n");
 }
 
 /** The person's profile as the model reads it; null when they have set nothing. */

@@ -9,5 +9,6 @@ export default defineDynamic(async (ctx) => {
   const person = personOf(ctx.session.auth.current);
   if (!person) return null;
   const agent = await ctx.memo(["agent", ctx.turn?.id ?? null], () => mainAgentOf(person));
-  return agent ? defineInstructions({ content: agentText(agent) }) : null;
+  const content = agent && agentText(agent);
+  return content ? defineInstructions({ content }) : null;
 });
