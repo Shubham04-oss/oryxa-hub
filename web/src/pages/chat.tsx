@@ -170,7 +170,7 @@ export function Conversation(props: {
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
   // the hub does not act on a pause yet (data/agents.ts).
-  const off = main.state === "paused";
+  const { off } = main;
   // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
   const [held, setHeld] = useState<readonly Held[]>(kept.held);
   // The one on its way, which the agent shows from then on.

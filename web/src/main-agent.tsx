@@ -16,6 +16,7 @@ import {
   type Permission,
   saveAgent,
 } from "./data/agents.ts";
+import { HubError } from "./data/auth.ts";
 import { frameChanges } from "./data/frame.ts";
 import { NotAvailable } from "./ui.tsx";
 
@@ -26,6 +27,8 @@ export type MainAgent = {
   instructions: string;
   permission: Permission;
   state: "working" | "idle" | "paused" | "unreachable";
+  /** Off, by what the hub last said: one that can't be reached now may still be. */
+  off: boolean;
   /** False until the hub has answered: what is above is then only a place to start from. */
   ready: boolean;
   /** Saves with the hub, one change after another. Rejects when it did not save. */
@@ -50,8 +53,10 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
   const latest = useRef(0);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const id = useRef<string>(undefined);
+  const again = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const read = useCallback(() => {
+    clearTimeout(again.current);
     latest.current += 1;
     const mine = latest.current;
     loadMain().then(
@@ -61,8 +66,15 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
         id.current = loaded?.id;
         setAgent(loaded);
       },
-      // Under `eve dev` without WorkOS the hub keeps no agents, which is not "unreachable".
-      (error) => mine === latest.current && setUnreachable(!(error instanceof NotAvailable)),
+      (error) => {
+        if (mine !== latest.current) return;
+        // Under `eve dev` without WorkOS the hub keeps no agents, which is not "unreachable".
+        setUnreachable(!(error instanceof NotAvailable));
+        // Asked again until it answers: a laptop wakes before its network does. One that refuses
+        // the person says the same every time.
+        const refuses = error instanceof HubError && error.status < 500;
+        if (!refuses && !(error instanceof NotAvailable)) again.current = setTimeout(read, 10_000);
+      },
     );
   }, []);
 
@@ -73,6 +85,7 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
     frameChanges.addEventListener("change", read);
     return () => {
       latest.current += 1;
+      clearTimeout(again.current);
       removeEventListener("focus", read);
       frameChanges.removeEventListener("change", read);
     };
@@ -99,6 +112,7 @@ export function MainAgentProvider({ children }: { children: ReactNode }) {
       instructions: agent?.instructions ?? "",
       permission: agent?.permission ?? "ask",
       state: unreachable ? "unreachable" : (agent?.state ?? "idle"),
+      off: agent?.state === "paused",
       ready: agent !== undefined,
       change,
     }),

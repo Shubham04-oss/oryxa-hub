@@ -643,6 +643,19 @@ describe("while your agent is off", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("is still off when one look at the hub fails, so what is sent then waits too", async () => {
+    hub.state = "paused";
+    const { at } = await open();
+    await say(at, "First");
+    hub.down = true;
+    await look();
+    hub.down = false;
+    expect(at.textContent).toContain("Your agent is off.");
+    await say(at, "Second");
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(at.textContent).toContain("FirstYouSecond");
+  });
+
   it("gives back all that waits when it does not go through", async () => {
     hub.state = "paused";
     const { at } = await open({ send: vi.fn(async () => Promise.reject(new TypeError("down"))) });

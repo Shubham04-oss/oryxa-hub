@@ -285,7 +285,7 @@ function Permissions({ agent }: { agent: MainAgent }) {
       () => setFailed(false),
       () => setFailed(true),
     );
-  const on = agent.state !== "paused";
+  const on = !agent.off;
   const mac = document.documentElement.classList.contains("mac-app");
   const choice = (value: MainAgent["permission"], label: string, lines: string[]) => (
     <Radio.Root

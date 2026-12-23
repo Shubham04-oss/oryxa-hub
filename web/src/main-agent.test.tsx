@@ -2,7 +2,7 @@
 // The shared agent against a fake hub: what it is called, how a change is saved, and that this
 // window learns what another one changed.
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
 import { inside } from "./test-kit.tsx";
 
@@ -59,6 +59,30 @@ describe("the main agent", () => {
     down = false;
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(agent()).toMatchObject({ state: "idle", ready: true });
+  });
+
+  it("once known, is still off when one look at the hub fails, and is looked at again by itself", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    let down = false;
+    const agent = await show(() =>
+      down ? refused(503, "auth_unavailable") : hub({ ...row, state: "paused" }),
+    );
+    down = true;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(agent()).toMatchObject({ state: "unreachable", off: true });
+    down = false;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(agent()).toMatchObject({ state: "paused", off: true });
+  });
+
+  it("does not go on asking a hub that has refused the person", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const asked = vi.fn(() => refused(403, "person_removed"));
+    await show(asked);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(asked).toHaveBeenCalledOnce();
   });
 
   it("is idle under eve dev, where the hub keeps no agents", async () => {

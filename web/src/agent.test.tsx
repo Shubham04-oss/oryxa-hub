@@ -225,6 +225,16 @@ describe("what it may do", () => {
     expect(says()).toContain("Did not save. Try again.");
   });
 
+  it("does not say it is on when the hub, that last said it is off, can't be reached", async () => {
+    let down = false;
+    await open({ state: "paused" }, noop, () => (down ? fails() : undefined));
+    await pick("Permission");
+    down = true;
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(document.querySelector(".face-state")?.textContent).toBe("Cannot be reached");
+    expect(says()).toContain("Your agent is off");
+  });
+
   it("says what a yes to everything leaves out, in the Mac app alone", async () => {
     await open();
     await pick("Permission");
