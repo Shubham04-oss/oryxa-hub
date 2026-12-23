@@ -492,13 +492,24 @@ function wordsOf({ request: { title, prompt }, call }: Prompt): { title: string;
   const appTool = call ? describeAppTool(call.name) : undefined;
   const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
   if (appTool) {
+    const hasArgs = formatToolArgs(call?.input).length > 0;
     if (title && !hasRaw(title)) {
-      return { title, line: prompt && !hasRaw(prompt) ? prompt : undefined };
+      return { title, line: !hasArgs && prompt && !hasRaw(prompt) ? prompt : undefined };
     }
-    if (prompt && !hasRaw(prompt)) {
-      const [, asks, rest] =
-        /^(.*?\?)\s+([\s\S]+)$/.exec(prompt) ?? /^(.*)\n([\s\S]+)$/.exec(prompt) ?? [];
-      return asks ? { title: asks, line: rest } : { title: prompt };
+    if (prompt) {
+      const nl = prompt.indexOf("\n");
+      const head = (nl === -1 ? prompt : prompt.slice(0, nl)).trim();
+      const rest = nl === -1 ? "" : prompt.slice(nl + 1).trim();
+      if (head && !hasRaw(head)) {
+        if (nl !== -1) {
+          return { title: head, line: !hasArgs && rest && !hasRaw(rest) ? rest : undefined };
+        }
+        const [, asks, after] = /^(.*?\?)\s+([\s\S]+)$/.exec(head) ?? [];
+        if (asks) {
+          return { title: asks, line: !hasArgs && after && !hasRaw(after) ? after : undefined };
+        }
+        return { title: head };
+      }
     }
     return { title: appTool.ask };
   }
@@ -548,7 +559,12 @@ const ARG_LABELS: Record<string, string> = {
 };
 
 function formatArgKey(key: string): string {
-  const known = ARG_LABELS[key] ?? ARG_LABELS[key.toLowerCase()];
+  const lower = key.toLowerCase();
+  const known = Object.hasOwn(ARG_LABELS, key)
+    ? ARG_LABELS[key]
+    : Object.hasOwn(ARG_LABELS, lower)
+      ? ARG_LABELS[lower]
+      : undefined;
   if (known) return known;
   const words = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -597,8 +613,7 @@ export function formatToolArgs(input: unknown): ArgRow[] {
   ];
 }
 
-function AppToolArgs({ input }: { input: unknown }) {
-  const rows = formatToolArgs(input);
+function AppToolArgs({ rows }: { rows: readonly ArgRow[] }) {
   if (!rows.length) return null;
   return (
     <dl className="ask-args">
@@ -757,19 +772,23 @@ function PromptCard(props: {
     );
   const profile = call?.name === "change_profile" && profileChanges(call.input);
   const appTool = call ? describeAppTool(call.name) : undefined;
+  const appArgs = appTool ? formatToolArgs(call?.input) : [];
+  const hasAppArgs = appArgs.length > 0;
   return (
     <AskCard
-      icon={appTool ? appTool.icon : (icons[call?.name ?? ""] ?? "chat")}
+      icon={
+        appTool ? appTool.icon : call && Object.hasOwn(icons, call.name) ? icons[call.name] : "chat"
+      }
       title={title}
-      line={profile ? undefined : line}
+      line={profile || hasAppArgs ? undefined : line}
       detail={
         profile ? (
           <ProfileRows input={call.input} />
-        ) : appTool ? (
-          <AppToolArgs input={call?.input} />
-        ) : (
+        ) : hasAppArgs ? (
+          <AppToolArgs rows={appArgs} />
+        ) : appTool ? null : (
           // One this page knows says all of it above; of any other, its name is part of what is asked.
-          call && !(call.name in icons) && <p className="caption">Action: {call.name}</p>
+          call && !Object.hasOwn(icons, call.name) && <p className="caption">Action: {call.name}</p>
         )
       }
       options={options}

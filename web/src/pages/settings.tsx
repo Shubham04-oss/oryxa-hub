@@ -118,10 +118,18 @@ export function SettingsView(props: {
   tab?: SettingsTab;
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
+  // Once connections have settled at least once, keep the Apps tab mounted during a Try again
+  // reload so retrying on error never jumps the person to You and back.
+  const [appsSeen, setAppsSeen] = useState(
+    () => props.apps?.state === "ready" || props.apps?.state === "unreachable",
+  );
+  if (!appsSeen && (props.apps?.state === "ready" || props.apps?.state === "unreachable")) {
+    setAppsSeen(true);
+  }
   const showApps =
     props.apps !== undefined &&
     props.apps.state !== "not-available" &&
-    (props.apps.state !== "loading" || props.tab === "apps");
+    (props.apps.state !== "loading" || appsSeen || props.tab === "apps");
   const person = props.person?.id ?? "";
   const [saved, setSaved] = useState<Profile>();
   const [active, setActive] = useState<SettingsTab>(() =>

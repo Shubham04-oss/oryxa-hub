@@ -1,6 +1,7 @@
 // The person's connected apps (Gmail, Google Calendar, Slack, Notion, Linear), as the hub keeps
 // them. Return paths for in-tab OAuth live only in sessionStorage for this person, and clear on sign-out.
 import { safeUrl } from "../markdown.tsx";
+import { isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
 
 export type AppId = "gmail" | "googlecalendar" | "slack" | "notion" | "linear";
@@ -22,10 +23,10 @@ const APP_NAMES: Record<AppId, string> = {
 };
 
 export const isAppId = (value: unknown): value is AppId =>
-  typeof value === "string" && value in APP_NAMES;
+  typeof value === "string" && Object.hasOwn(APP_NAMES, value);
 
 /** A plain display name for an app id, or the id itself if unknown. */
-export const appName = (app: string): string => APP_NAMES[app as AppId] ?? app;
+export const appName = (app: string): string => (isAppId(app) ? APP_NAMES[app] : app);
 
 /** The person's apps and their connection state. Throws NotAvailable when apps are unconfigured. */
 export async function listConnections(): Promise<ConnectedApp[]> {
@@ -56,9 +57,14 @@ export function completeConnection(sessionUri: string): Promise<{ app: string }>
   return run;
 }
 
-/** Disconnects an app for this person. */
+/** Disconnects an app for this person; 404 connection_not_found means it is already gone. */
 export async function disconnectApp(app: AppId): Promise<void> {
-  await hub<{ ok: true }>("DELETE", `connections/${encodeURIComponent(app)}`);
+  try {
+    await hub<{ ok: true }>("DELETE", `connections/${encodeURIComponent(app)}`);
+  } catch (error) {
+    if (isCode(error, "connection_not_found")) return;
+    throw error;
+  }
 }
 
 const RETURN_PREFIX = "oryxa.connectReturn:";
@@ -72,7 +78,8 @@ function safeReturnPath(value: unknown): string | undefined {
       : "http://localhost";
   try {
     const url = new URL(value, origin);
-    if (url.origin !== origin || url.pathname === "/connected") return undefined;
+    if (url.origin !== origin || url.pathname.startsWith("//") || url.pathname === "/connected")
+      return undefined;
     return url.pathname + url.search + url.hash;
   } catch {
     return undefined;

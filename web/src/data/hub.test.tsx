@@ -6,10 +6,12 @@ import { loadRoster, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
 import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
 import {
+  appName,
   completeConnection,
   consumeConnectReturn,
   disconnectApp,
   forgetConnectReturn,
+  isAppId,
   listConnections,
   rememberConnectReturn,
   startConnection,
@@ -296,6 +298,8 @@ describe("the hub's data routes", () => {
         [200, { url: "https://connect.example/oauth" }],
         [200, { url: "javascript:alert(1)" }],
         [200, { ok: true }],
+        [404, { ok: false, code: "connection_not_found", error: "That app is not connected." }],
+        [502, { ok: false, code: "apps_unavailable", error: "Down." }],
       ],
       "/eve/v1/hub/connections/complete": [
         [200, { app: "gmail" }],
@@ -312,6 +316,12 @@ describe("the hub's data routes", () => {
     expect(await startConnection("gmail")).toEqual({ url: "https://connect.example/oauth" });
     await expect(startConnection("gmail")).rejects.toThrow("invalid_connect_url");
     await disconnectApp("gmail");
+    // 404 connection_not_found means it is already disconnected and resolves cleanly.
+    await disconnectApp("gmail");
+    await expect(disconnectApp("gmail")).rejects.toMatchObject({
+      status: 502,
+      code: "apps_unavailable",
+    });
     expect(await completeConnection("uri_1")).toEqual({ app: "gmail" });
     await expect(completeConnection("uri_2")).rejects.toMatchObject({
       status: 404,
@@ -321,9 +331,15 @@ describe("the hub's data routes", () => {
       ["PUT", "/eve/v1/hub/connections/gmail", {}],
       ["PUT", "/eve/v1/hub/connections/gmail", {}],
       ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
+      ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
+      ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
       ["POST", "/eve/v1/hub/connections/complete", { sessionUri: "uri_1" }],
       ["POST", "/eve/v1/hub/connections/complete", { sessionUri: "uri_2" }],
     ]);
+    expect(isAppId("gmail")).toBe(true);
+    expect(isAppId("constructor")).toBe(false);
+    expect(isAppId("__proto__")).toBe(false);
+    expect(appName("constructor")).toBe("constructor");
   });
 
   it("connections: deduplicates an in-flight completeConnection and allows a fresh retry after failure", async () => {
@@ -352,6 +368,9 @@ describe("the hub's data routes", () => {
 
     for (const unsafe of [
       "//evil.example",
+      "/.//evil.example",
+      "/..//evil.example",
+      "/./\\evil.example",
       "/\t/evil.example",
       "https://evil.example/chat/c1",
       "/connected?session_uri=x",

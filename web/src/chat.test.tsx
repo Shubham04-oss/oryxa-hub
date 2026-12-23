@@ -536,6 +536,73 @@ describe("chat", () => {
     ]);
   });
 
+  it("renders multi-line askWords prompts with only the first line as heading and arguments once in ask-args", async () => {
+    const askWordsPrompt = {
+      interactionId: "q-app-multiline",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      request: {
+        kind: "approval",
+        prompt:
+          "Send an email with Gmail?\nRecipient email: ada@example.com\nSubject: Hello\nBody: Line 1\n  Line 2",
+        options: [
+          { id: "approve", label: "Approve" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+      call: {
+        callId: "c-app-multiline",
+        name: "gmail__GMAIL_SEND_EMAIL",
+        input: {
+          recipient_email: "ada@example.com",
+          subject: "Hello",
+          body: "Line 1\nLine 2",
+        },
+      },
+    } as const;
+    const at = await draw(view({ prompts: [askWordsPrompt] }));
+    const words = at.querySelector(".ask-words") as HTMLElement;
+    expect(words.querySelector("h2")?.textContent).toBe("Send an email with Gmail?");
+    // Structured <dl class="ask-args"> already shows every argument, so no duplicate <p> line is rendered.
+    expect(words.querySelector("p")).toBeNull();
+    const args = at.querySelector("dl.ask-args") as HTMLElement;
+    expect(args).not.toBeNull();
+    expect(at.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
+    expect(at.textContent?.match(/Line 1/g)).toHaveLength(1);
+    expect(at.textContent?.match(/Line 2/g)).toHaveLength(1);
+    expect(args.textContent).toContain("Toada@example.com");
+    expect(args.textContent).toContain("SubjectHello");
+    expect(args.textContent).toContain("BodyLine 1\nLine 2");
+
+    // When title and prompt are both provided alongside structured args, the prompt body is still not duplicated.
+    const withTitle = {
+      ...askWordsPrompt,
+      interactionId: "q-app-title",
+      request: {
+        ...askWordsPrompt.request,
+        title: "Send an email with Gmail?",
+        prompt: "Recipient email: ada@example.com\nSubject: Hello",
+      },
+    } as const;
+    const titledAt = await draw(view({ prompts: [withTitle] }));
+    expect(titledAt.querySelector(".ask-words h2")?.textContent).toBe("Send an email with Gmail?");
+    expect(titledAt.querySelector(".ask-words p")).toBeNull();
+    expect(titledAt.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
+
+    // If no structured input was provided, the prompt's remaining lines still appear so nobody approves blind.
+    const noInput = {
+      ...askWordsPrompt,
+      interactionId: "q-app-empty",
+      call: { ...askWordsPrompt.call, input: {} },
+    } as const;
+    const fallbackAt = await draw(view({ prompts: [noInput] }));
+    expect(fallbackAt.querySelector("dl.ask-args")).toBeNull();
+    expect(fallbackAt.querySelector(".ask-words p")?.textContent).toContain(
+      "Recipient email: ada@example.com",
+    );
+  });
+
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
     const connectMessage = (app: string, name: string, status: string, callId = "conn-1") =>
       ({

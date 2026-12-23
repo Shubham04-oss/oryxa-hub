@@ -247,7 +247,15 @@ const APP_RULES: Record<AppId, readonly Rule[]> = {
   ],
   slack: [
     [
-      /(^|_)(send|sends|post|schedule).*message/,
+      /(^|_)schedule.*message/,
+      "Scheduled a Slack message",
+      "Scheduling a Slack message",
+      "Schedule a Slack message?",
+      "Couldn’t schedule a Slack message",
+      false,
+    ],
+    [
+      /(^|_)(send|sends|post).*message/,
       "Sent a Slack message",
       "Sending a Slack message",
       "Send a Slack message?",
@@ -538,7 +546,7 @@ export function describeAppTool(name: string): AppToolInfo | undefined {
     };
   }
   const [first, ...rest] = tokens;
-  const verb = FALLBACK_VERBS[first];
+  const verb = Object.hasOwn(FALLBACK_VERBS, first) ? FALLBACK_VERBS[first] : undefined;
   const tail = rest.join(" ");
   if (verb) {
     const [past, present, base, readOnly] = verb;
@@ -583,11 +591,55 @@ const labelOf = (call: EveToolPart): string => {
   }
   return call.label;
 };
+function parseJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Composio can answer a refused app call as a completed MCP call with `{ successful: false }`,
+ * either as a plain object, a JSON string, or inside an MCP content array.
+ */
+function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
+  if (depth > 5 || value === null || value === undefined) return false;
+  if (typeof value === "string") {
+    const parsed = parseJson(value);
+    return parsed !== undefined && hasUnsuccessfulFlag(parsed, depth + 1);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasUnsuccessfulFlag(item, depth + 1));
+  }
+  if (typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  if (record.successful === false) return true;
+  if (record.successful === true) return false;
+  if (record.type === "text" && typeof record.text === "string") {
+    return hasUnsuccessfulFlag(record.text, depth + 1);
+  }
+  if (Array.isArray(record.content)) {
+    return hasUnsuccessfulFlag(record.content, depth + 1);
+  }
+  if (record.structuredContent !== undefined) {
+    return hasUnsuccessfulFlag(record.structuredContent, depth + 1);
+  }
+  return false;
+}
+
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
 const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
-const broke = (call: EveToolPart) => call.state === "failed" && !held(call);
+const appCallFailed = (call: EveToolPart) =>
+  call.state === "completed" &&
+  parseAppTool(call.name) !== undefined &&
+  hasUnsuccessfulFlag(call.output);
+const broke = (call: EveToolPart) =>
+  (call.state === "failed" && !held(call)) || appCallFailed(call);
 const declined = (call: EveToolPart) => call.interaction?.outcome === "declined";
 /** It waits for the person: its card says what for, so the row does not say it again. */
 const waits = (call: EveToolPart) =>
@@ -610,7 +662,10 @@ export function profileChanges(
 ): Change[] | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const given = Object.entries(input).filter(([, value]) => value !== undefined);
-  if (!given.length || given.some(([key, value]) => !(key in LABELS) || typeof value !== "string"))
+  if (
+    !given.length ||
+    given.some(([key, value]) => !Object.hasOwn(LABELS, key) || typeof value !== "string")
+  )
     return undefined;
   const next: typeof was = Object.fromEntries(given.map(([key, value]) => [key, value.trim()]));
   const hours = (of: typeof was) =>
@@ -672,7 +727,7 @@ function step(call: EveToolPart, live: boolean): Step {
       meta: declined(call) ? "you said no" : "refused",
       tone: "bad",
     };
-  if (call.state === "failed") {
+  if (broke(call)) {
     const appTool = describeAppTool(call.name);
     if (appTool) return { id, icon: "cross", text: appTool.failed, meta: why(call), tone: "bad" };
     const verb = { web_search: "search", read_page: "read", browser_open: "open" }[call.name];
@@ -721,12 +776,12 @@ const iconOf = (call: EveToolPart): IconName => {
     const { app } = connectTarget(call);
     return app ? appIcon(app) : "apps";
   }
-  return ICONS[call.name] ?? "terminal";
+  return Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal";
 };
 
 /** What finished, as one sentence: counts for what repeats, its own words for the rest. */
 function sentence(calls: readonly EveToolPart[]): string {
-  const done = calls.filter((c) => c.state === "completed");
+  const done = calls.filter((c) => c.state === "completed" && !broke(c));
   const named = (name: string) => done.filter((c) => c.name === name);
   const out: string[] = [];
   const searches = named("web_search").length;
@@ -742,7 +797,7 @@ function sentence(calls: readonly EveToolPart[]): string {
   if (answered) out.push(`you answered ${plural(answered, "question")}`);
   if (answers.includes(YOU_DECIDE)) out.push("you left it to your agent");
   if (answers.includes("")) out.push("asked you a question");
-  const others = done.filter((c) => !(c.name in ICONS) || c.name === "change_profile");
+  const others = done.filter((c) => !Object.hasOwn(ICONS, c.name) || c.name === "change_profile");
   out.push(...new Set(others.map((c) => lower(labelOf(c)))));
   if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
     out.push("with your yes");
@@ -801,7 +856,7 @@ export function toolRow(
     });
   const no = calls.find((c) => c.state === "rejected");
   if (no) {
-    const onlyLooked = calls.every((c) => c.state !== "completed" || isLook(c.name));
+    const onlyLooked = calls.every((c) => c.state !== "completed" || broke(c) || isLook(c.name));
     if (!declined(no))
       return row(upper([did, lower(doing(no)), "refused"].filter(Boolean).join(", ")));
     if (!onlyLooked) return row(`${did}, then you said no`);

@@ -48,7 +48,8 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
   if (typeof value !== "string") return "/";
   try {
     const url = new URL(value, origin);
-    return url.origin === origin ? url.pathname + url.search + url.hash : "/";
+    if (url.origin !== origin || url.pathname.startsWith("//")) return "/";
+    return url.pathname + url.search + url.hash;
   } catch {
     return "/";
   }

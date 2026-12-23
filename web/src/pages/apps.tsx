@@ -229,9 +229,7 @@ export function AppsView(props: {
                           </span>
                         )}
                       </span>
-                      {opening ? (
-                        <Icon name="spinner" size={18} />
-                      ) : item.state === "connected" ? (
+                      {item.state === "connected" ? (
                         <span className="settings-actions">
                           <span className="settings-ok">
                             <Icon name="check" />
@@ -252,7 +250,11 @@ export function AppsView(props: {
                           waiting={props.connecting !== undefined}
                           onClick={() => props.onConnect(item.app)}
                         >
-                          {item.state === "needs_reconnect" ? "Reconnect" : "Connect"}
+                          {opening
+                            ? "Opening…"
+                            : item.state === "needs_reconnect"
+                              ? "Reconnect"
+                              : "Connect"}
                         </Button>
                       )}
                     </div>

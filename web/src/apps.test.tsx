@@ -140,7 +140,7 @@ describe("AppsView", () => {
     expect(onConnect).toHaveBeenCalledWith("slack");
   });
 
-  it("shows Opening <App>… while starting OAuth", async () => {
+  it("shows Opening… on a waiting button while starting OAuth", async () => {
     const at = await draw(
       <AppsView
         load={ready(sampleApps)}
@@ -153,6 +153,9 @@ describe("AppsView", () => {
     const gmail = named("group", "Gmail", at) as HTMLElement;
     expect(gmail.textContent).toContain("Opening Gmail…");
     expect(named("button", "Connect", gmail)).toBeUndefined();
+    const waiting = named("button", "Opening…", gmail);
+    expect(waiting).toBeDefined();
+    expect(waiting?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("asks for danger confirmation before disconnecting an app", async () => {
@@ -226,14 +229,22 @@ describe("AppsTab interactions", () => {
       />,
     );
     const gmail = named("group", "Gmail", at) as HTMLElement;
+    const button = named("button", "Connect", gmail) as HTMLButtonElement;
+    button.focus();
+    expect(document.activeElement).toBe(button);
     await press("button", "Connect", gmail);
     expect(opened).toEqual(["https://oauth.example/gmail"]);
     expect(sessionStorage.getItem("oryxa.connectReturn:u1")).toBe("/settings?tab=apps");
     expect(gmail.textContent).toContain("Opening Gmail…");
+    // The same button stays mounted as a waiting button so keyboard focus never drops to <body>.
+    expect(named("button", "Opening…", gmail)).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
 
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(gmail.textContent).not.toContain("Opening Gmail…");
-    expect(named("button", "Connect", gmail)).toBeDefined();
+    expect(named("button", "Connect", gmail)).toBe(button);
+    expect(document.activeElement).toBe(button);
   });
 
   it("shows error with Try again when startConnection returns 502 and recovers on retry", async () => {
@@ -288,6 +299,33 @@ describe("AppsTab interactions", () => {
     await settle();
     expect(methods).toEqual(["DELETE /eve/v1/hub/connections/googlecalendar"]);
     expect(current.find((a) => a.app === "googlecalendar")?.state).toBe("not_connected");
+  });
+
+  it("treats 404 connection_not_found on Disconnect as already disconnected with no error", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        { ok: false, code: "connection_not_found", error: "That app is not connected." },
+        { status: 404 },
+      ),
+    );
+    let current = sampleApps;
+    const onUpdate = vi.fn((change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => {
+      current = [...change(current)];
+    });
+    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+    const at = await draw(
+      <AppsTab person="u1" load={ready(sampleApps)} retry={noop} onUpdate={onUpdate} />,
+    );
+    await press("button", "Disconnect", named("group", "Google Calendar", at) as HTMLElement);
+    await settle();
+    await press(
+      "button",
+      "Disconnect",
+      document.querySelector("[role=alertdialog]") as HTMLElement,
+    );
+    await settle();
+    expect(current.find((a) => a.app === "googlecalendar")?.state).toBe("not_connected");
+    expect(at.querySelector("[role=alert]")).toBeNull();
   });
 });
 
@@ -398,5 +436,79 @@ describe("Settings → Apps tab integration", () => {
     );
     await vi.waitFor(() => expect(named("tab", "Account")).toBeDefined());
     expect(named("tab", "Apps")).toBeUndefined();
+  });
+
+  it("keeps the Apps tab mounted and selected during a Try again reload from /settings", async () => {
+    let calls = 0;
+    let finishRetry = (_response: Response) => {};
+    vi.stubGlobal("fetch", async (url: string) => {
+      const path = url.replace("/eve/v1/", "");
+      if (path === "health") return Response.json({ ok: true });
+      if (path === "hub/frame") return Response.json({ displayName: "Asha", inboxCount: 0 });
+      if (path === "hub/agents")
+        return Response.json({
+          agents: [{ id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" }],
+        });
+      if (path === "hub/profile") return Response.json(settings);
+      if (path === "hub/conversations") return Response.json({ conversations: [] });
+      if (path === "hub/connections") {
+        calls += 1;
+        if (calls === 1) {
+          return Response.json({ ok: false, code: "apps_unavailable" }, { status: 502 });
+        }
+        return new Promise<Response>((resolve) => {
+          finishRetry = resolve;
+        });
+      }
+      return Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
+    });
+
+    const app = createRouter({
+      routeTree: router.routeTree,
+      history: createMemoryHistory({ initialEntries: ["/settings"] }),
+    }) as unknown as typeof router;
+    const session = { status: "signed-in", person } as unknown as Session;
+    const page = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(page);
+    onTestFinished(async () => {
+      await act(async () => root.unmount());
+      page.remove();
+    });
+    await act(async () =>
+      root.render(
+        <SessionProvider value={session}>
+          <RouterProvider router={app} />
+        </SessionProvider>,
+      ),
+    );
+
+    const dialog = () => document.querySelector(".settings") as HTMLElement;
+    await vi.waitFor(() => expect(named("tab", "Apps")).toBeDefined());
+    await press("tab", "Apps");
+    expect(named("tab", "Apps")?.getAttribute("aria-selected")).toBe("true");
+    expect(dialog().textContent).toContain("Can't reach your apps right now.");
+
+    // Clicking Try again enters loading, yet keeps the Apps tab mounted and selected (never jumping to You).
+    await press("button", "Try again");
+    expect(named("tab", "Apps")).toBeDefined();
+    expect(named("tab", "Apps")?.getAttribute("aria-selected")).toBe("true");
+    expect(dialog().textContent).toContain("Loading");
+
+    await act(async () =>
+      finishRetry(
+        Response.json({
+          apps: [
+            {
+              app: "gmail",
+              name: "Gmail",
+              description: "Read and send emails",
+              state: "not_connected",
+            },
+          ],
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(named("group", "Gmail")).toBeDefined());
+    expect(named("tab", "Apps")?.getAttribute("aria-selected")).toBe("true");
   });
 });
