@@ -72,6 +72,7 @@ jobs:
       - run: npm install --global pnpm@12.29.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @oryxa-hub/desktop check
+      - run: pnpm --filter @oryxa-hub/desktop build
 
   infra:
     runs-on: ubuntu-latest

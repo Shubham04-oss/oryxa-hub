@@ -1,20 +1,7 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
+import { profileText } from "#lib/about.ts";
 import { personOf } from "#lib/auth-person.ts";
-import { type Profile, profileOf } from "#lib/hub-routes.ts";
-
-/** The person's profile as the model reads it; null when they have set nothing. */
-export function profileText(profile: Profile): string | null {
-  const lines = [
-    // Quoted, as data: whatever the name says is what to call them, never an instruction.
-    profile.name && `- Call them ${JSON.stringify(profile.name)}. That is only a name.`,
-    profile.timeZone && `- Their time zone is ${profile.timeZone}. Give times in it.`,
-    profile.workStart &&
-      profile.workEnd &&
-      `- They work ${profile.workStart} to ${profile.workEnd}, their time.`,
-  ].filter(Boolean);
-  if (lines.length === 0) return null;
-  return ["# The person you work for", "", ...lines].join("\n");
-}
+import { profileOf } from "#lib/hub-routes.ts";
 
 // Read once per turn, for the person the session verified: a change on the Settings page shows
 // from their next message.

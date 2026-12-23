@@ -1,0 +1,43 @@
+/* The local agent's window. Everything else is the web app's own look (web/src/tokens.css). */
+.local {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  height: 100dvh;
+}
+
+.local .local-title {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-label);
+}
+
+.local .chat {
+  background: var(--ground);
+  max-width: none;
+}
+
+.local :is(.thread-lines, .chat-foot) {
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
+}
+
+.local-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.local-command {
+  margin: 0;
+  padding: var(--space-3);
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-100);
+  border-radius: var(--radius-sm);
+}

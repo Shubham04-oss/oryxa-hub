@@ -2,6 +2,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Auth } from "./auth.tsx";
+import { renew } from "./data/hub.ts";
 import { isAppPath, router } from "./router.tsx";
 import "./tokens.css";
 
@@ -14,6 +15,13 @@ if (navigator.userAgent.includes("OryxaHubMac/")) document.documentElement.class
 addEventListener("oryxa-hub:navigate", (event) => {
   const to = (event as CustomEvent<unknown>).detail;
   if (isAppPath(to)) router.history.push(to);
+});
+
+// The Mac app reads the hub with this page's sign-in, and asks here when that needs renewing, so
+// there is never a second renewal at once.
+addEventListener("oryxa-hub:renew", (event) => {
+  const { detail: done } = event as CustomEvent<(renewed: boolean) => void>;
+  renew().then(done, () => done(false));
 });
 
 const root = document.getElementById("root");

@@ -12,6 +12,7 @@ import {
   session,
   shell,
 } from "electron";
+import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
   minSize,
   pages,
@@ -24,6 +25,7 @@ import {
   webOrigin,
   windowMode,
 } from "./rules.ts";
+import { serveThisMac } from "./this-mac.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
@@ -59,6 +61,9 @@ function savedPlace() {
   }
 }
 
+/** The web app's window. The local agent has its own (local/window.ts). */
+let hub: BrowserWindow | undefined;
+
 function createWindow(url = origin) {
   const win = new BrowserWindow({
     width: 1280,
@@ -78,8 +83,18 @@ function createWindow(url = origin) {
     vibrancy: "sidebar",
     visualEffectState: "followWindow",
     backgroundColor: "#00000000",
-    // No preload: the page needs nothing from the Mac. The Dock badge is the web's own Badging API.
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    // The preload serves Settings → This Mac and nothing more (mac-preload.ts). The Dock badge is
+    // the web's own Badging API.
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      preload: join(app.getAppPath(), "dist", "mac-preload.cjs"),
+    },
+  });
+  hub = win;
+  win.on("closed", () => {
+    hub = undefined;
   });
   const page = win.webContents;
 
@@ -147,7 +162,7 @@ function createWindow(url = origin) {
 function go(path: string) {
   const url = new URL(path, origin).href;
   if (route(url, origin) !== "window") return;
-  const win = BrowserWindow.getAllWindows()[0];
+  const win = hub;
   if (!win) return void createWindow(url);
   win.show();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
@@ -160,10 +175,27 @@ function go(path: string) {
     .catch(() => win.loadURL(url));
 }
 
+// The web app renews its own sign-in, one renewal at a time (web/src/data/hub.ts), and says whether
+// it could. One that doesn't know the event says nothing.
+const renew = `new Promise((done) => {
+  dispatchEvent(new CustomEvent("oryxa-hub:renew", { detail: done }));
+  setTimeout(done, 5000, false);
+})`;
+
+/** Reads one of the hub's data routes as the person signed in to the web app, by its cookie. */
+async function fromHub(path: string): Promise<unknown> {
+  const read = () => session.defaultSession.fetch(new URL(`/eve/v1/hub/${path}`, origin).href);
+  let answer = await read();
+  if (answer.status === 401 && (await hub?.webContents.executeJavaScript(renew)))
+    answer = await read();
+  if (!answer.ok) throw new Error(`the hub answered ${answer.status}`);
+  return answer.json();
+}
+
 /** The web app's sidebar button, from the menu: the web app listens for this event (frame.tsx). */
 function toggleSidebar() {
-  void BrowserWindow.getAllWindows()[0]
-    ?.webContents.executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
+  void hub?.webContents
+    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
     // no web app in the window to toggle
     .catch(() => undefined);
 }
@@ -209,7 +241,14 @@ function menu() {
     },
     {
       label: "Agents",
-      submenu: [{ label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) }],
+      submenu: [
+        { label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) },
+        {
+          label: "Agent on This Mac",
+          accelerator: "CmdOrCtrl+2",
+          click: () => openLocalAgent(fromHub),
+        },
+      ],
     },
     { role: "windowMenu" },
     // Help keeps only the search field macOS adds to it.
@@ -256,6 +295,13 @@ void app.whenReady().then(() => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
+  serveLocalAgent();
+  serveThisMac(
+    (frame) =>
+      frame !== null &&
+      frame === hub?.webContents.mainFrame &&
+      route(frame.url, origin) === "window",
+  );
   createWindow();
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });
