@@ -506,7 +506,7 @@ left out. A type added to it reaches the audit log once the owner applies infra 
   could not deliver (it carries an `ERROR_CODE` attribute, and the event is replayed from the bus to
   redrive it), and an event the consumer failed to handle five times **(call)**.
 - **Each dead-letter queue has an alarm.** One message in it alarms within five minutes, to the
-  `oryxa-hub-dev-alarms` topic, which the owner subscribes to ([deploy.md](deploy.md), Events)
+  `oryxa-hub-dev-alarms` topic, which the owner subscribes to ([deploy.md](deploy.md), Alarms)
   **(call)**.
 - The bus keeps events for 7 days **(call)**, so a subscriber can be replayed from a point in the
   past after an outage or a fix.

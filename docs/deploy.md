@@ -18,6 +18,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai) and run AWS's own browser (AgentCore Browser, `aws.browser.v1`, paid by use), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
+| Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
 
 The routes the tunnel lets in, and nothing else:
@@ -48,7 +49,7 @@ not checked against a bill:
 | The `hub` task: Fargate Spot, 0.25 vCPU and 1 GB, always on (about $11 without Spot) | about $3.50 |
 | The `hub` task's public IPv4 address | about $3.70 |
 | The `events` task: Fargate Spot, 0.25 vCPU and 0.5 GB, always on, and its public IPv4 address | about $6.50 |
-| Two alarms and their topic | about $0.20 |
+| Seven alarms and their topic | about $0.70 |
 | Nine secrets (seven of ours, the tunnel token, RDS's master password) and one KMS key | about $4.60 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | under $0.25 (below) |
@@ -339,16 +340,33 @@ tofu apply dev.tfplan
 When a change needs both, deploy the hub first: the web app then never calls a route the hub
 does not serve yet.
 
-## Events
+## Alarms
 
-The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
-a subscriber cannot write is retried, and after five tries it moves to that subscriber's
-dead-letter queue, which alarms. Subscribe to the alarms once, and confirm the email AWS sends:
+Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then
+nobody is told:
 
 ```sh
 aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol email \
   --notification-endpoint <your email address>
 ```
+
+| Alarm | What it means | Look at |
+| --- | --- | --- |
+| `oryxa-hub-dev-hub-down` | No hub task has run for five minutes: nobody can reach their agent | The hub's log (step 9), then the service's events: `aws ecs describe-services --cluster oryxa-hub-dev --services hub --query 'services[0].events[:5]'` |
+| `oryxa-hub-dev-events-down` | No `events` task has run for five minutes. The hub still works; events wait in their queues | The same, with `/oryxa-hub-dev/events` and `--services events` |
+| `oryxa-hub-dev-usage-waiting`, `-audit-waiting` | An event has waited 15 minutes: the `events` task runs but its queue is not moving | `/oryxa-hub-dev/events`, and whether the database answers |
+| `oryxa-hub-dev-usage-dead`, `-audit-dead` | An event was given up on | Events, below |
+| `oryxa-hub-dev-database-storage` | Under 5% free. RDS grows the volume by itself at 10%, up to 100 GB, so it did not | The instance's storage and events in the RDS console; raise `max_allocated_storage` if it is at 100 GB |
+
+All but the dead-letter alarms also write when it is over. A deploy leaves the hub without a task for
+about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
+(Tear down), and on a new stack between the first apply and the first deploy.
+
+## Events
+
+The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
+a subscriber cannot write is retried, and after five tries it moves to that subscriber's
+dead-letter queue, which alarms.
 
 When one alarms, look before moving anything (`usage` or `audit`):
 
