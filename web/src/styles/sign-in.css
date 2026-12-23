@@ -1,0 +1,580 @@
+/* Sign in and Sign up on the web, as the design canvas draws them (SignIn.dc.html). */
+.sign-in {
+  display: grid;
+  grid-template: var(--header-height) 1fr / minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.sign-in header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font: 600 13px / 18px var(--font-sans);
+}
+
+.sign-in main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  margin: 0 6px 6px;
+  background: var(--surface-100);
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--surface-300);
+}
+
+.sign-in-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 392px;
+  padding: 0 16px 28px;
+  text-align: center;
+}
+
+.sign-in-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 146px;
+  height: 146px;
+}
+
+.sign-in-orbit {
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #ffffff14;
+}
+
+.sign-in-orbit img {
+  position: absolute;
+  top: -13px;
+  left: 52px;
+}
+
+.sign-in h1 {
+  margin-top: 16px;
+  font: 700 24px / 30px var(--font-sans);
+  text-wrap: balance;
+}
+
+.sign-in-line {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+
+.sign-in-step {
+  width: 100%;
+  margin-top: 22px;
+}
+
+.sign-in-step,
+.sign-in-step form,
+.sign-in-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.sign-in-step form {
+  width: 100%;
+}
+
+.sign-in-step .sign-in-code {
+  gap: 13px;
+}
+
+.sign-in-label {
+  align-self: flex-start;
+  padding-left: 4px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+/* One pill holds the field and its button. */
+.sign-in-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 44px;
+  padding: 0 7px 0 18px;
+  background: #171717;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px #2e2e2e;
+}
+
+.sign-in-field.bad {
+  box-shadow: inset 0 0 0 1px var(--status-refused);
+}
+
+.sign-in-field:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
+}
+
+.sign-in-field input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+/* The code, one box to a digit. They shrink only where a phone is narrower than the six. */
+.sign-in-digits {
+  display: flex;
+  gap: 7px;
+  width: min(299px, 100%);
+}
+
+.sign-in-digits input {
+  flex: 1;
+  min-width: 0;
+  height: 50px;
+  padding: 0;
+  font: 600 20px / 23px var(--font-sans);
+  text-align: center;
+  caret-color: transparent;
+  background: #171717 center / 2px 22px no-repeat;
+  border: 0;
+  border-radius: 14px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px #2e2e2e;
+}
+
+.sign-in-digits.bad input {
+  box-shadow: inset 0 0 0 1.5px var(--status-refused);
+}
+
+.sign-in-digits input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* The browser paints a filled-in address blue; this keeps the pill's own ground and ink. */
+.sign-in-field input:autofill {
+  -webkit-text-fill-color: var(--ink);
+  box-shadow: inset 0 0 0 30px #171717;
+}
+
+/* The caret as drawn, thicker than the browser's own. */
+.sign-in-digits input:focus:not([data-filled]) {
+  background-image: linear-gradient(var(--ink), var(--ink));
+}
+
+/* A filled box is picked whole, and its ring says so. */
+.sign-in-digits input::selection {
+  background: transparent;
+}
+
+.sign-in-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: var(--type-label);
+  color: var(--status-refused);
+  text-align: center;
+}
+
+.sign-in-error .btn {
+  height: 26px;
+  padding: 0 11px;
+}
+
+.sign-in-code > .btn {
+  height: 38px;
+  padding: 0 20px;
+  font-size: 14px;
+}
+
+.sign-in-code > [type="submit"] {
+  width: min(299px, 100%);
+}
+
+.sign-in-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.sign-in-link {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  padding: 0 10px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.sign-in-orgs {
+  width: 100%;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #171717;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px #2e2e2e;
+}
+
+.sign-in-orgs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px 0 6px;
+  font-weight: 500;
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.sign-in-orgs .trunc {
+  flex: 1;
+}
+
+.sign-in-orgs .icon {
+  color: var(--ink-faint);
+}
+
+.sign-in-letter {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font-weight: 600;
+  background: var(--wash-hover);
+  border-radius: 50%;
+}
+
+:is(.sign-in-link, .sign-in-orgs button)[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+@media (hover: hover) {
+  .sign-in-link:hover {
+    color: var(--ink);
+  }
+
+  .sign-in-orgs button:not([aria-disabled="true"]):hover {
+    background: var(--wash);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sign-in-orbit {
+    animation: spin 18s linear infinite;
+  }
+
+  .sign-in-orbit img {
+    animation: spin 18s linear infinite reverse;
+  }
+
+  .sign-in .bob {
+    animation-name: sign-in-bob;
+  }
+
+  .sign-in-digits input:focus:not([data-filled]) {
+    animation: sign-in-caret 1.1s step-end infinite;
+  }
+
+  @keyframes sign-in-bob {
+    50% {
+      translate: 0 -6px;
+    }
+  }
+
+  @keyframes sign-in-caret {
+    50% {
+      background-size: 0 22px;
+    }
+  }
+}
+
+/* The Mac app's. Its new ones are not built yet (the owner's call, 22 Dec), so the values and shared
+   rules the present ones were drawn with stay here, whatever the rest becomes. */
+.auth {
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --type-wordmark: 600 40px / 44px var(--font-sans);
+  --track-wordmark: -0.03em;
+  --type-h1: 700 32px / 38px var(--font-sans);
+  --track-h1: -0.025em;
+  --type-body: 400 15px / 22px var(--font-sans);
+  --type-label: 500 13px / 18px var(--font-sans);
+  --type-caption: 500 12px / 16px var(--font-sans);
+  --type-code: 400 13px / 20px var(--font-mono);
+  --ink-muted: #ababab;
+  --ink-faint: #8c8c8c;
+  --status-refused: #e08a8a;
+  --radius-sm: 8px;
+  --radius-xl: 24px;
+
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+}
+
+.auth .caption {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.auth .error {
+  font: var(--type-label);
+  color: var(--status-refused);
+}
+
+.auth .notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.auth .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  font: var(--type-label);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--wash);
+  border: 0;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.auth .button:where(:hover:not(:disabled)) {
+  background: var(--wash-strong);
+}
+
+.auth .button.solid {
+  color: var(--ink-on-accent);
+  background: var(--ink);
+}
+
+.auth .button.solid:where(:hover:not(:disabled)) {
+  filter: brightness(1.08);
+}
+
+.auth .button.small {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  font: var(--type-caption);
+}
+
+.auth .link-button {
+  padding: 0;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.auth .link-button:where(:hover:not(:disabled)) {
+  color: var(--ink);
+}
+
+.auth :is(.button, .link-button):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.auth .field {
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  font: var(--type-body);
+  color: var(--ink);
+  background: var(--surface-100);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+
+.auth .field:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+.auth .field.code {
+  font: var(--type-code);
+  font-size: 20px;
+  letter-spacing: 0.3em;
+}
+
+.auth-window {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 100dvh;
+  overflow: hidden;
+}
+
+.auth-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 420px;
+  margin: 6px;
+  background: var(--surface-200);
+  border-radius: calc(var(--radius-xl) - 6px);
+}
+
+.auth-art > * {
+  grid-area: 1 / 1;
+}
+
+.orbit {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  border: 1px solid var(--wash-strong);
+  border-radius: 50%;
+}
+
+.orbit > img {
+  position: absolute;
+  top: -20px;
+  left: 110px;
+}
+
+.auth-side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-12) 64px;
+}
+
+.auth-brand {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.wordmark {
+  font: var(--type-wordmark);
+  letter-spacing: var(--track-wordmark);
+}
+
+.auth-brand .caption {
+  grid-column: 1 / -1;
+  margin-top: var(--space-2);
+}
+
+.auth-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 340px;
+}
+
+.auth-step label {
+  margin-top: var(--space-2);
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.auth-swap,
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.org-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.org-list .button {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+/* Sign in and sign up are their own pop-up window in the Mac app (desktop/src/rules.ts): the card
+   is the window, so it fills it, and the window's frost is its ground. */
+.mac-app body:has(.auth) {
+  background: color-mix(in srgb, var(--surface-200) 55%, transparent);
+}
+
+.drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 28px;
+  -webkit-app-region: drag;
+}
+
+@media (max-width: 52rem) {
+  .auth-art {
+    display: none;
+  }
+
+  .auth-side {
+    padding: var(--space-8) var(--space-6);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orbit {
+    animation: orbit 18s linear infinite;
+  }
+
+  .orbit > img {
+    animation: orbit 18s linear infinite reverse;
+  }
+
+  @keyframes orbit {
+    to {
+      rotate: 360deg;
+    }
+  }
+
+  .auth .bob {
+    animation-name: auth-bob;
+  }
+
+  @keyframes auth-bob {
+    50% {
+      translate: 0 -12px;
+    }
+  }
+}

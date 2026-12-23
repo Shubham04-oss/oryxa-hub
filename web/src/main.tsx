@@ -4,10 +4,17 @@ import { createRoot } from "react-dom/client";
 import { Auth } from "./auth.tsx";
 import { renew } from "./data/hub.ts";
 import { isAppPath, router } from "./router.tsx";
-import "./tokens.css";
+import "@fontsource-variable/inter/index.css";
+import "./styles/tokens.css";
+import "./styles/ui.css";
+import "./styles/frame.css";
+import "./styles/chat.css";
+import "./styles/settings.css";
+import "./styles/sign-in.css";
+import "./styles/pages.css";
 
 // The Mac app's window adds " OryxaHubMac/<version>" to the user agent and hides its title bar:
-// tokens.css then leaves room for the window buttons and lets the header drag the window.
+// frame.css then leaves room for the window buttons and lets the header drag the window.
 if (navigator.userAgent.includes("OryxaHubMac/")) document.documentElement.classList.add("mac-app");
 
 // The Mac app's menu sends this (desktop/src/main.ts). Opening the page through the router's own

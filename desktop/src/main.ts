@@ -73,13 +73,13 @@ function createWindow(url = origin) {
     minHeight: minSize.height,
     show: false,
     title: "Oryxa Hub",
-    // The window buttons in the web app's 44px header, as the design places them: 16px in and
-    // centred on it (measured: 14px circles from x 16 to 76). The header leaves them 78px when it
-    // sees OryxaHubMac/ in the user agent (rules.ts).
+    // The window buttons in the web app's 40px header, as the design places them: 16px in and
+    // centred on it (14px circles, 13px down). The header leaves them 86px when it sees
+    // OryxaHubMac/ in the user agent (rules.ts).
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 15 },
+    trafficLightPosition: { x: 16, y: 13 },
     // The Mac's own translucent material, showing where the web app's Mac mode leaves the page
-    // see-through: the sidebar and the header, never the page itself.
+    // see-through: the panel and the header, never the page itself.
     vibrancy: "sidebar",
     visualEffectState: "followWindow",
     backgroundColor: "#00000000",
@@ -192,8 +192,8 @@ async function fromHub(path: string): Promise<unknown> {
   return answer.json();
 }
 
-/** The web app's sidebar button, from the menu: the web app listens for this event (frame.tsx). */
-function toggleSidebar() {
+/** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */
+function togglePanel() {
   void hub?.webContents
     .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
     // no web app in the window to toggle
@@ -230,7 +230,7 @@ function menu() {
         // the page's code is the web app's; inspecting it is for building the app
         ...(app.isPackaged ? [] : [{ role: "toggleDevTools" } as const]),
         { type: "separator" },
-        { label: "Toggle Sidebar", accelerator: "Ctrl+Cmd+S", click: toggleSidebar },
+        { label: "Show or Hide Panel", accelerator: "Ctrl+Cmd+S", click: togglePanel },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -242,7 +242,6 @@ function menu() {
     {
       label: "Agents",
       submenu: [
-        { label: "Agents", accelerator: "CmdOrCtrl+1", click: () => go(pages.agents) },
         {
           label: "Agent on This Mac",
           accelerator: "CmdOrCtrl+2",

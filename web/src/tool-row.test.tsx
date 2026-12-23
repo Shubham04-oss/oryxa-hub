@@ -1,0 +1,430 @@
+// @vitest-environment happy-dom
+// The row of a reply's tool calls: its words, its steps and its links.
+import { describe, expect, it, vi } from "vitest";
+import { draw, press, render } from "./test-kit.tsx";
+import { profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
+
+describe("tool row", () => {
+  type Part = Parameters<typeof toolRow>[0][number];
+  const call = (part: Record<string, unknown>) =>
+    ({ type: "tool", stepIndex: 0, kind: "tool", ...part }) as unknown as Part;
+  const search = (id: string, query: string, results: { title: string; url: string }[] = []) =>
+    call({
+      callId: id,
+      name: "web_search",
+      label: `Searched the web for “${query}”`,
+      state: "completed",
+      input: { query },
+      output: { results: results.map((r) => ({ ...r, snippet: "" })) },
+    });
+  const page = (
+    id: string,
+    url: string,
+    state = "completed",
+    label = "Read Hetzner Cloud prices",
+  ) =>
+    call({
+      callId: id,
+      name: "read_page",
+      label,
+      state,
+      input: { url },
+      output: state === "completed" ? { url, title: "Hetzner Cloud prices", text: "" } : undefined,
+    });
+  const profile = (state: string, label: string, outcome?: string) =>
+    call({
+      callId: "p",
+      name: "change_profile",
+      label,
+      state,
+      input: { name: "Shubham" },
+      interaction: outcome && { status: "settled", outcome },
+    });
+  const says = (parts: readonly Part[], live = false) => toolRow(parts, live)?.says;
+
+  it("folds finished calls into one sentence of counts", () => {
+    const hetzner = "https://www.hetzner.com/cloud";
+    expect(says([search("a", "x"), search("b", "y"), page("c", hetzner)])).toBe(
+      "Searched twice, read 1 page",
+    );
+    const many = [search("a", "x"), search("b", "y"), search("c", "z"), page("d", hetzner)];
+    expect(says([...many, page("e", hetzner)])).toBe("Searched 3 times, read 2 pages");
+    const once = toolRow([search("a", "x")], false);
+    expect(once).toMatchObject({ says: "Searched once", live: false, stack: ["search"] });
+  });
+
+  it("speaks the running call's own words while live, and counts the steps", () => {
+    const reading = page("c", "https://ovhcloud.com", "running", "Reading ovhcloud.com");
+    expect(toolRow([reading], true)).toMatchObject({ says: "Reading ovhcloud.com", live: true });
+    // Alone, there is nothing to count and nothing to open.
+    expect(toolRow([reading], true)).toMatchObject({ tail: undefined, openable: false });
+    expect(toolRow([reading, search("a", "x"), reading], true)).toMatchObject({
+      says: "Reading ovhcloud.com",
+      tail: "Step 3",
+      // The ring turns on the last: what runs now.
+      stack: ["search", "page"],
+    });
+    const searching = call({
+      callId: "s",
+      name: "web_search",
+      label: "Searching the web for “x”",
+      state: "running",
+      input: { query: "x" },
+    });
+    expect(says([searching], true)).toBe("Searching for “x”");
+  });
+
+  it("says what didn't load, and why, in grey", () => {
+    const failed = (message: string) =>
+      call({
+        ...page("c", "https://scaleway.com/en", "failed", "Reading scaleway.com"),
+        error: { name: "Error", code: "tool", message },
+      });
+    // Nothing worked: the row names it.
+    expect(toolRow([failed("The page answered with status 503.")], false)).toMatchObject({
+      says: "Couldn’t read scaleway.com",
+      tail: "It didn’t load",
+      stack: ["cross"],
+    });
+    const some = toolRow(
+      [search("a", "x"), failed("The page took longer than 10 seconds.")],
+      false,
+    );
+    expect(some?.says).toBe("Searched once, 1 didn’t load");
+    expect(some?.steps[1]).toMatchObject({
+      text: "Couldn’t read scaleway.com",
+      meta: "It took too long to answer",
+      tone: "bad",
+    });
+    const lost = call({ callId: "s", name: "web_search", label: "Searching", state: "failed" });
+    expect(toolRow([lost], false)).toMatchObject({
+      says: "Couldn’t search the web",
+      tail: "No answer from the search service",
+    });
+    const sync = call({ callId: "y", name: "sync", label: "Syncing", state: "failed" });
+    expect(says([search("a", "x"), sync])).toBe("Searched once, 1 failed");
+  });
+
+  it("names a page it couldn't read, or says a page when its address isn't one", () => {
+    const failed = (url: string) =>
+      toolRow([page("c", url, "failed", "Reading a page")], false)?.steps[0]?.text;
+    expect(failed("https://www.scaleway.com/en")).toBe("Couldn’t read scaleway.com");
+    expect(failed("hetzner.com/cloud")).toBe("Couldn’t read a page");
+  });
+
+  it("says it was stopped when a call never finished, and by whom", () => {
+    const running = page("c", "https://ovhcloud.com", "running", "Reading ovhcloud.com");
+    const calls = [search("a", "x"), running];
+    expect(toolRow(calls, false)).toMatchObject({ says: "Stopped", tail: "Searched once" });
+    expect(toolRow(calls, false, { byYou: true })?.says).toBe("You stopped it");
+    expect(toolRow(calls, false)?.steps[1]).toMatchObject({
+      text: "Stopped while reading ovhcloud.com",
+      icon: "stop",
+      tone: "bad",
+    });
+    const cancelled = page("c", "https://ovhcloud.com", "cancelled", "Reading ovhcloud.com");
+    expect(toolRow([cancelled], true)).toMatchObject({
+      says: "Stopped",
+      tail: "while reading ovhcloud.com",
+      live: false,
+    });
+  });
+
+  it("leaves what waits for a yes to its card", () => {
+    const asks = profile("approval", "Changing your profile");
+    expect(toolRow([asks], true)).toBeUndefined();
+    expect(says([search("a", "x"), asks], true)).toBe("Searched once");
+    const question = call({ callId: "q", name: "ask_question", label: "Ask", state: "blocked" });
+    expect(toolRow([question], true)).toBeUndefined();
+  });
+
+  it("says the person's answer once given", () => {
+    const yes = toolRow([profile("completed", "Changed your profile", "accepted")], false, {
+      endedAt: () => new Date(2026, 0, 2, 13, 40).toISOString(),
+    });
+    expect(yes).toMatchObject({
+      says: "Changed your profile, with your yes",
+      tail: "13:40",
+      changes: [{ label: "Name", now: "Shubham" }],
+      openable: true,
+    });
+    const no = profile("rejected", "Changing your profile", "declined");
+    expect(toolRow([no], false)).toMatchObject({
+      says: "You said no, so nothing changed",
+      openable: false,
+    });
+    expect(toolRow([no], false)?.steps[0]?.meta).toBe("you said no");
+    // A no after something did change never says that nothing did.
+    const synced = call({
+      callId: "y",
+      name: "sync",
+      label: "Synced accounts",
+      state: "completed",
+    });
+    expect(says([synced, no])).toBe("Synced accounts, then you said no");
+    // Refused by a rule, not by the person.
+    expect(says([profile("rejected", "Changing your profile")])).toBe(
+      "Changing your profile, refused",
+    );
+  });
+
+  it("says what a question was answered with", () => {
+    const asked = (id: string, output: unknown) =>
+      call({
+        callId: id,
+        name: "ask_question",
+        label: "Ask question",
+        state: "completed",
+        input: { question: "Who is it for?" },
+        output,
+      });
+    const customers = asked("a", { status: "answered", answer: "Customers" });
+    const row = toolRow([customers], false);
+    expect(row).toMatchObject({ says: "You answered 1 question", openable: true });
+    expect(row?.steps[0]).toMatchObject({ text: "Who is it for?", meta: "Customers" });
+    const decided = toolRow([asked("b", { status: "answered", answer: "You decide." })], false);
+    expect(decided).toMatchObject({ says: "You left it to your agent", openable: false });
+    expect(says([asked("c", { interrupted: true })])).toBe("Asked you a question");
+  });
+
+  it("names other tools by their label, once each", () => {
+    const sync = (id: string) =>
+      call({ callId: id, name: "sync_accounts", label: "Synced accounts", state: "completed" });
+    expect(says([sync("a"), sync("b")])).toBe("Synced accounts");
+    expect(says([search("s", "x"), sync("a")])).toBe("Searched once, synced accounts");
+  });
+
+  it("lists a search's results by site, and links only http and https", () => {
+    const row = toolRow(
+      [
+        search("a", "x", [
+          { title: "Hetzner Cloud prices", url: "https://www.hetzner.com/cloud" },
+          { title: "Odd", url: "javascript:alert(1)" },
+        ]),
+      ],
+      false,
+    );
+    expect(row?.steps[0]).toMatchObject({ text: "“x”", meta: "2 results" });
+    expect(row?.steps[0]?.results).toEqual([
+      { title: "Hetzner Cloud prices", site: "hetzner.com", href: "https://www.hetzner.com/cloud" },
+      { title: "Odd", site: "", href: undefined },
+    ]);
+    expect(row?.openable).toBe(true);
+    // Nothing found: said, with nothing to open.
+    expect(toolRow([search("a", "x")], false)).toMatchObject({
+      steps: [{ meta: "0 results" }],
+      openable: false,
+    });
+  });
+
+  it("links a page read to its address", () => {
+    const row = toolRow([page("c", "https://www.hetzner.com/cloud")], false);
+    expect(row).toMatchObject({ says: "Read 1 page", openable: true });
+    expect(row?.steps[0]).toMatchObject({
+      text: "Hetzner Cloud prices",
+      meta: "hetzner.com",
+      href: "https://www.hetzner.com/cloud",
+    });
+    const bad = call({
+      ...page("c", "javascript:alert(1)"),
+      output: { url: "javascript:alert(1)", title: "Odd" },
+    });
+    expect(toolRow([bad], false)?.steps[0]?.href).toBeUndefined();
+  });
+
+  it("shows no row for a reply without shown calls", () => {
+    expect(toolRow([{ type: "text", text: "Hi" }], false)).toBeUndefined();
+    const hidden = call({
+      callId: "h",
+      name: "react",
+      label: "React",
+      state: "completed",
+      hidden: true,
+    });
+    const control = call({ callId: "w", name: "eve__task_wait", kind: "control", label: "Wait" });
+    expect(toolRow([hidden, control], false)).toBeUndefined();
+  });
+
+  it("copes with output of another shape", () => {
+    const odd = call({
+      callId: "a",
+      name: "web_search",
+      label: "Searched the web",
+      state: "completed",
+      output: "odd",
+    });
+    expect(toolRow([odd], false)?.steps[0]).toEqual({
+      id: "a",
+      icon: "search",
+      text: "Searched the web",
+    });
+  });
+
+  it("draws the row folded, the live words shimmering, and opens to its steps", async () => {
+    const calls = [
+      search("a", "x", [{ title: "Hetzner Cloud prices", url: "https://www.hetzner.com/cloud" }]),
+      page("c", "https://ovhcloud.com", "running", "Reading ovhcloud.com"),
+    ];
+    const row = toolRow(calls, true);
+    if (!row) throw new Error("no row");
+    const at = await draw(<ToolRow row={row} />);
+    const button = at.querySelector("button");
+    expect(button?.getAttribute("aria-expanded")).toBe("false");
+    expect(button?.textContent).toBe("Reading ovhcloud.comStep 2");
+    expect(at.querySelector(".shimmer")?.textContent).toBe("Reading ovhcloud.com");
+    expect(at.querySelector("ol")).toBeNull();
+    await press("button", "Reading ovhcloud.comStep 2", at);
+    expect(button?.getAttribute("aria-expanded")).toBe("true");
+    expect(at.querySelectorAll("ol > li")).toHaveLength(2);
+    // A search's results stay folded until they are asked for.
+    expect(at.querySelector("a")).toBeNull();
+    await press("button", "“x”1 result", at);
+    expect(at.querySelector("a")?.getAttribute("href")).toBe("https://www.hetzner.com/cloud");
+  });
+
+  it("offers Watch beside the row when the browser is not showing", async () => {
+    const row = toolRow([search("a", "x")], false);
+    if (!row) throw new Error("no row");
+    const onWatch = vi.fn();
+    const at = await draw(<ToolRow row={row} onWatch={onWatch} />);
+    await press("button", "Watch", at);
+    expect(onWatch).toHaveBeenCalledOnce();
+    expect(await render(<ToolRow row={row} />)).not.toContain("Watch");
+  });
+
+  it("folds steps in the browser, and names each when opened", () => {
+    const opened = call({
+      callId: "o",
+      name: "browser_open",
+      label: "Opened hetzner.com",
+      state: "completed",
+      input: { url: "https://www.hetzner.com/cloud" },
+      output: { url: "https://www.hetzner.com/cloud", title: "Hetzner Cloud", browser: "01A" },
+    });
+    const act = (id: string, label: string, state = "completed") =>
+      call({ callId: id, name: "browser_act", label, state, input: {}, output: {} });
+    // One look, and the row says all of it.
+    expect(toolRow([opened], false)).toMatchObject({ says: "Opened hetzner.com", openable: false });
+    expect(says([act("a", "Clicked “Compare plans”")])).toBe("Clicked “Compare plans”");
+    expect(says([opened, act("a", "Clicked “Compare plans”")])).toBe("Used hetzner.com, 2 steps");
+    const several = [
+      opened,
+      act("a", "Clicked “A”"),
+      act("b", "Typed in “B”"),
+      act("c", "Clicked “C”"),
+    ];
+    expect(toolRow(several, false)).toMatchObject({
+      says: "Used hetzner.com, 4 steps",
+      stack: ["globe"],
+    });
+    const acting = { ...act("d", "Clicking “D”", "running"), input: { site: "hetzner.com" } };
+    expect(toolRow([...several, acting as Part], true)).toMatchObject({
+      says: "Clicking “D”",
+      tail: "on hetzner.com",
+    });
+    expect(toolRow(several, false)?.steps.map((s) => [s.text, s.href])).toEqual([
+      ["Opened hetzner.com", "https://www.hetzner.com/cloud"],
+      ["Clicked “A”", undefined],
+      ["Typed in “B”", undefined],
+      ["Clicked “C”", undefined],
+    ]);
+    // Every word it typed, not only where.
+    const typed = call({
+      callId: "t",
+      name: "browser_act",
+      label: "Typed in “Filter”",
+      state: "completed",
+      input: { site: "hetzner.com", action: "type", name: "Filter", text: "2 vCPU" },
+    });
+    expect(toolRow([opened, typed], false)?.steps[1]).toMatchObject({
+      text: "Typed “2 vCPU” in “Filter”",
+      icon: "keys",
+    });
+    const refused = call({
+      callId: "n",
+      name: "browser_act",
+      label: "Clicking “Order”",
+      state: "rejected",
+      interaction: { status: "settled", outcome: "declined" },
+    });
+    expect(says([opened, refused])).toBe("You said no, so it only looked");
+    expect(says([...several, refused])).toBe("Used hetzner.com, 4 steps, then you said no");
+    // The person had the page: nothing broke, the agent waited.
+    const held = call({
+      callId: "h",
+      name: "browser_act",
+      label: "Clicking “Order”",
+      state: "failed",
+      input: {},
+      error: { name: "PageHeld", message: "The person has the page now." },
+    });
+    expect(says([opened, held])).toBe("Opened hetzner.com, waited for you");
+    expect(says([held])).toBe("Waited for you");
+    expect(toolRow([held], false)?.steps[0]).toMatchObject({
+      text: "Clicking “Order”",
+      meta: "waited for you",
+    });
+    const lost = call({ ...opened, state: "failed", output: undefined });
+    expect(toolRow([lost], false)).toMatchObject({
+      says: "Couldn’t open hetzner.com",
+      tail: "It didn’t load",
+    });
+  });
+
+  it("draws each step: results and pages as links to the browser, an odd address as text", async () => {
+    const row = toolRow(
+      [
+        search("s1", "x", [
+          { title: "Hetzner Cloud prices", url: "https://www.hetzner.com/a" },
+          { title: "Odd", url: "javascript:alert(1)" },
+        ]),
+        page("c", "https://www.hetzner.com/cloud"),
+      ],
+      false,
+    );
+    const at = await draw(row && <ToolSteps steps={row.steps} />);
+    await press("button", "“x”2 results", at);
+    const links = [...at.querySelectorAll("a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://www.hetzner.com/a",
+      "https://www.hetzner.com/cloud",
+    ]);
+    for (const link of links) expect(link.getAttribute("target")).toBe("_blank");
+    expect(at.innerHTML).not.toContain("javascript:");
+    expect(at.textContent).toContain("Odd");
+  });
+});
+
+describe("what a change to the profile changes", () => {
+  const was = { name: "", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" };
+
+  it("says each thing, was and now, with the working hours as one", () => {
+    const input = { name: " Shubham ", workStart: "10:00", workEnd: "19:00" };
+    expect(profileChanges(input, was)).toEqual([
+      { label: "Name", was: "Not set", now: "Shubham" },
+      { label: "Work", was: "09:00 to 18:00", now: "10:00 to 19:00" },
+    ]);
+    // What was is only said when it is known.
+    expect(profileChanges({ name: "Shubham" })).toEqual([{ label: "Name", now: "Shubham" }]);
+  });
+
+  it("says one end of the day alone, and what is cleared", () => {
+    expect(profileChanges({ workEnd: "19:00", timeZone: "" }, was)).toEqual([
+      { label: "Time zone", was: "Asia/Kolkata", now: "Not set" },
+      { label: "Work ends", was: "18:00", now: "19:00" },
+    ]);
+    expect(profileChanges({ workStart: "", workEnd: "" }, was)).toEqual([
+      { label: "Work", was: "09:00 to 18:00", now: "Not set" },
+    ]);
+    expect(profileChanges({ workStart: "10:00", workEnd: "" }, was)).toHaveLength(2);
+    expect(profileChanges({ workStart: "10:00", workEnd: "19:00" }, { workEnd: "18:00" })).toEqual([
+      { label: "Work starts", was: "Not set", now: "10:00" },
+      { label: "Work ends", was: "18:00", now: "19:00" },
+    ]);
+  });
+
+  it("says nothing of a change it does not know all of, so the agent's words are shown", () => {
+    for (const odd of [undefined, null, "x", {}, { name: "A", quietStart: "22:00" }, { name: 3 }])
+      expect(profileChanges(odd)).toBeUndefined();
+  });
+});

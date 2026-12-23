@@ -1,0 +1,102 @@
+// @vitest-environment happy-dom
+// The two menus, by pointer and by keyboard.
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { Menu, SearchMenu } from "./menu.tsx";
+import { draw, key, named, press, type } from "./test-kit.tsx";
+
+const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+const rows = (role: string) =>
+  [...document.querySelectorAll(`[role=${role}]`)].map((row) => row.textContent);
+
+describe("a menu", () => {
+  const show = async () => {
+    const picked = vi.fn();
+    await draw(
+      <Menu
+        label="Account"
+        width={184}
+        trigger={<button type="button">Shubham</button>}
+        items={[
+          { id: "settings", name: "Settings", more: "⌘,", onPick: () => picked("settings") },
+          { id: "out", name: "Sign out", ruleAbove: true, onPick: () => picked("out") },
+        ]}
+      />,
+    );
+    return picked;
+  };
+
+  it("opens from its button, runs what is picked, and closes", async () => {
+    const picked = await show();
+    expect(named("menu", "Account")).toBeUndefined();
+    await press("button", "Shubham");
+    expect(named("menu", "Account")).toBeDefined();
+    expect(rows("menuitem")).toEqual(["Settings⌘,", "Sign out"]);
+    expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
+    await press("menuitem", "Sign out");
+    await settle();
+    expect(picked.mock.calls).toEqual([["out"]]);
+    expect(named("menu", "Account")).toBeUndefined();
+  });
+
+  it("Escape closes it, picks nothing, and gives the button the focus back", async () => {
+    const picked = await show();
+    named("button", "Shubham")?.focus();
+    await press("button", "Shubham");
+    await settle();
+    await key(document.activeElement ?? document.body, "Escape");
+    await settle();
+    expect(named("menu", "Account")).toBeUndefined();
+    expect(document.activeElement).toBe(named("button", "Shubham"));
+    expect(picked).not.toHaveBeenCalled();
+  });
+});
+
+describe("a menu to search", () => {
+  const show = async (value = "Asia/Kolkata") => {
+    const picked = vi.fn();
+    await draw(
+      <SearchMenu
+        label="Time zone"
+        width={216}
+        value={value}
+        trigger={<button type="button">Kolkata</button>}
+        items={[
+          { id: "Asia/Kolkata", name: "Kolkata", more: "14:30" },
+          { id: "Asia/Dubai", name: "Dubai", more: "13:00" },
+          { id: "Europe/London", name: "London", more: "09:00" },
+        ]}
+        onPick={picked}
+      />,
+    );
+    await act(async () => [...document.querySelectorAll("button")].at(-1)?.click());
+    await settle();
+    return picked;
+  };
+  const search = () => document.querySelector("input[placeholder=Search]") as HTMLInputElement;
+
+  it("lists everything with the picked one ticked, and gives back the id picked", async () => {
+    const picked = await show();
+    expect(rows("option")).toEqual(["Kolkata14:30", "Dubai13:00", "London09:00"]);
+    expect(document.querySelector("[role=option][aria-selected=true]")?.textContent).toBe(
+      "Kolkata14:30",
+    );
+    await press("option", "Dubai13:00");
+    expect(picked.mock.calls).toEqual([["Asia/Dubai"]]);
+  });
+
+  it("narrows as the person types, and says when nothing is left", async () => {
+    const picked = await show("");
+    await type(search(), "lon");
+    await settle();
+    expect(rows("option")).toEqual(["London09:00"]);
+    await type(search(), "zzz");
+    await settle();
+    expect(rows("option")).toEqual([]);
+    expect(document.body.textContent).toContain("Nothing found");
+    await type(search(), "lon");
+    await key(search(), "ArrowDown");
+    await key(search(), "Enter");
+    expect(picked.mock.calls).toEqual([["Europe/London"]]);
+  });
+});

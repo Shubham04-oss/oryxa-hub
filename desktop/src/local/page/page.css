@@ -1,43 +1,69 @@
-/* The local agent's window. Everything else is the web app's own look (web/src/tokens.css). */
+/* The local agent's window. Everything else is the web app's own look (web/src/styles). */
 .local {
-  display: grid;
-  grid-template-rows: 44px minmax(0, 1fr);
   height: 100dvh;
 }
 
-.local .local-title {
-  flex: 1;
-  min-width: 0;
+.local .app-header {
+  padding-right: 8px;
+}
+
+.local .new-chat {
+  margin-right: 2px;
+}
+
+.local .composer select {
+  align-self: center;
+  height: 26px;
+  padding: 0 6px;
   font: var(--type-label);
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
 }
 
-.local .chat {
-  background: var(--ground);
-  max-width: none;
+.local .chat[data-new] > p {
+  color: var(--ink-muted);
 }
 
-.local :is(.thread-lines, .chat-foot) {
-  width: 100%;
-  max-width: var(--column);
-  margin-inline: auto;
+/* Nothing said yet, only a row or a card. */
+.message-body:empty {
+  display: none;
 }
 
-.local-choice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+/* The browser's own radio and checkbox, drawn as the web app's (.pick-mark). */
+.pick-mark:is(input) {
+  position: relative;
+  margin: 0;
+  appearance: none;
+}
+
+.pick-mark[type="checkbox"] {
+  border-radius: 5px;
+}
+
+.pick-mark:checked {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.pick-mark:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--ink-on-accent);
+  border-width: 0 1.8px 1.8px 0;
+  rotate: 45deg;
+}
+
+.pick-row + .pick-own {
+  box-shadow: var(--line-row);
+}
+
+.pick fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
-}
-
-.local-command {
-  margin: 0;
-  padding: var(--space-3);
-  font: var(--type-code);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--surface-100);
-  border-radius: var(--radius-sm);
 }

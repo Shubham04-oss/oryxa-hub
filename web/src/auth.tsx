@@ -11,6 +11,7 @@ import {
 } from "react";
 import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
+import { forgetNotifications } from "./notify.ts";
 
 export type { Person };
 
@@ -52,9 +53,10 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
   }
 }
 
-/** Ends the session: this browser forgets any conversations it kept first, then the hub's cookie. */
+/** Ends the session: this browser forgets what it kept about the person first, then the hub's cookie. */
 export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetChats();
+  forgetNotifications();
   await api.signOut();
 }
 

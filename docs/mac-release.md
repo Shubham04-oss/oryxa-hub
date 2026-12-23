@@ -127,7 +127,7 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
 2. An unsigned release: macOS refuses it the first time. Open **System Settings → Privacy &
    Security**, choose **Open Anyway** beside Oryxa Hub, and confirm.
 3. Check it: **Oryxa Hub → About Oryxa Hub** shows the version, sign-in shows as the pop-up, chat
-   works, and the menu opens New Chat, Agents and Settings.
+   works, and the menu opens New Chat and Settings.
 
 The first signed release has to be installed by hand once, because an unsigned app can't update
 itself. Its new signature can't open the cookie key the unsigned one kept in the keychain

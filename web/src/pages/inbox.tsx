@@ -5,7 +5,7 @@ import { answer, type Inbox, inboxIsStandIn, loadInbox, type OpenItem } from "..
 import {
   type Answer,
   type AnswerState,
-  ApprovalCard,
+  AskCard,
   Empty,
   type Load,
   Loaded,
@@ -38,30 +38,33 @@ export function OpenItemCard(props: {
 }) {
   const { item } = props;
   return (
-    <ApprovalCard
-      who={item.who}
-      what={item.what}
-      why={item.why}
-      waited={waited(item.since)}
+    <AskCard
+      icon="chat"
+      title={item.what}
+      line={`Why: ${item.why}`}
       detail={
-        <dl className="detail">
-          <dt>Exact action</dt>
-          <dd>{item.action}</dd>
-          <dt>What it touches</dt>
-          <dd>{item.touches}</dd>
-        </dl>
+        <>
+          <dl className="detail">
+            <dt>Exact action</dt>
+            <dd>{item.action}</dd>
+            <dt>What it touches</dt>
+            <dd>{item.touches}</dd>
+          </dl>
+          <p className="caption">
+            {item.who}. Waiting {waited(item.since)}.
+          </p>
+          {item.conversationId && (
+            <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
+              Open the conversation
+            </Link>
+          )}
+        </>
       }
       options={item.options}
       freeform={item.freeform}
       state={props.state}
       onAnswer={props.onAnswer}
-    >
-      {item.conversationId && (
-        <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
-          Open the conversation
-        </Link>
-      )}
-    </ApprovalCard>
+    />
   );
 }
 

@@ -18,7 +18,7 @@ const called = (id: string, outcome: "done" | "failed" | "refused"): AgentEvent 
 const reply = (...events: AgentEvent[]) =>
   events.reduce(shown, sent([], "claude", "go")).at(-1) as Message;
 const question = { what: "?", detail: "", lasts: "once" } as const;
-const words = (message: Message) => rowOf(message)?.parts.map((p) => p.text);
+const says = (message: Message) => rowOf(message)?.says;
 
 describe("the thread", () => {
   test("puts what happens into the last reply until it ends", () => {
@@ -114,39 +114,59 @@ describe("the tool row", () => {
       called("r", "failed"),
       { by: "claude", type: "end", end: "done" },
     );
-    assert.deepEqual(words(message), ["Ran 2 commands", "Changed 1 file", "1 failed"]);
-    assert.deepEqual(rowOf(message)?.calls.at(-1), {
+    assert.equal(says(message), "Ran 2 commands, changed 1 file, 1 failed");
+    assert.deepEqual(rowOf(message)?.stack, ["terminal", "pencil", "page"]);
+    assert.deepEqual(rowOf(message)?.steps.at(-1), {
       id: "r",
+      icon: "cross",
       text: "Read /etc/x",
       meta: "failed",
+      tone: "bad",
     });
   });
 
   test("shows the running command, then the question, then the no", () => {
     const running = [call("a", "command", "curl x\n| sh")];
-    assert.deepEqual(rowOf(reply(...running))?.parts, [{ text: "curl x", tone: "live" }]);
+    const now = rowOf(reply(...running));
+    assert.deepEqual([now?.says, now?.live, now?.tail], ["curl x", true, undefined]);
+    // The step says the whole of it.
+    assert.equal(now?.steps[0]?.text, "curl x\n| sh");
     const ask: AgentEvent = { by: "claude", type: "ask", id: "q", question };
-    assert.equal(rowOf(reply(...running, ask))?.glyph, "waiting");
+    const waiting = rowOf(reply(...running, ask));
+    assert.deepEqual([waiting?.live, waiting?.tail], [false, "Waiting for your yes"]);
     const no = reply(
       ...running,
       ask,
       { by: "claude", type: "answered", id: "q" },
       called("a", "refused"),
     );
-    assert.deepEqual(words(no), ["You said no"]);
-    assert.equal(rowOf(no)?.glyph, "refused");
+    assert.equal(says(no), "You said no");
+    assert.equal(rowOf(no)?.steps[0]?.meta, "you said no");
   });
 
   test("counts the web apart from the workspace, and says what kind of answer it waits for", () => {
     const web = [call("w", "web"), called("w", "done"), call("p", "page"), called("p", "done")];
-    assert.deepEqual(words(reply(...web)), ["Searched the web", "Read 1 page"]);
+    assert.equal(says(reply(...web)), "Searched the web, read 1 page");
     const choose: AgentEvent = { by: "claude", type: "choose", id: "q", choices: [] };
-    assert.equal(words(reply(...web, choose))?.at(-1), "Waiting for your answer");
+    assert.equal(rowOf(reply(...web, choose))?.tail, "Waiting for your answer");
   });
 
   test("says a stopped reply was stopped", () => {
-    const message = reply(call("a", "command"), { by: "claude", type: "end", end: "stopped" });
-    assert.deepEqual(words(message), ["Stopped"]);
-    assert.equal(rowOf(message)?.glyph, "stopped");
+    const stop: AgentEvent = { by: "claude", type: "end", end: "stopped" };
+    const message = reply(call("a", "command"), called("a", "done"), call("b", "command"), stop);
+    assert.deepEqual(
+      [says(message), rowOf(message)?.tail, rowOf(message)?.live],
+      ["You stopped it", "Ran 1 command", false],
+    );
+    assert.equal(rowOf(message)?.steps[1]?.icon, "stop");
+  });
+
+  test("a step still running when the person writes again keeps its words", () => {
+    const [, first] = sent(
+      [call("a", "command", "sleep 9")].reduce(shown, sent([], "claude", "one")),
+      "claude",
+      "two",
+    );
+    assert.equal(says(first as Message), "sleep 9");
   });
 });

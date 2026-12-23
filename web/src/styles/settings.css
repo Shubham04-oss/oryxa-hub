@@ -1,0 +1,594 @@
+/* Settings: one window over the frame, its tabs on the left. Copied from the design canvas
+   (Settings, Day, ClaudeCard). */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: var(--dim);
+}
+
+.settings {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: min(620px, calc(100vw - 32px));
+  height: min(480px, calc(100dvh - 2 * var(--header-height)));
+  margin: auto;
+  overflow: hidden;
+  background: #171717;
+  border-radius: var(--radius-window);
+  box-shadow: var(--line-float);
+}
+
+.mac-app .settings {
+  background: #1c1c1c;
+}
+
+/* A question asked in the window dims the window alone: the rest is dim already. */
+.settings[data-nested-dialog-open]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--dim);
+}
+
+/* The window takes the focus when it opens; its tab shows it. */
+.settings:focus {
+  outline: none;
+}
+
+.settings-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  height: 100%;
+}
+
+.settings-nav {
+  padding: 22px 8px 10px;
+  background: #00000038;
+}
+
+.settings-nav h1 {
+  padding: 0 12px;
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.settings-tab {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.settings-tab[data-active] {
+  color: var(--ink);
+  background: #ffffff1a;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px 20px 0;
+  font: var(--type-label);
+}
+
+/* The one that leaves goes at once: for a frame it would push the next one out of its place. */
+.settings-panel:is([hidden], [data-ending-style]) {
+  display: none;
+}
+
+/* Clear of the close button. */
+.settings-panel > header {
+  flex-shrink: 0;
+  padding-right: 40px;
+}
+
+.settings-panel h3 {
+  padding-left: 4px;
+  margin-bottom: -4px;
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.settings-panel strong {
+  font-weight: 600;
+}
+
+/* Out to the sides by what a focus ring needs, so it is never cut. */
+.settings-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 0 4px 20px;
+  margin: 0 -4px;
+  overflow-y: auto;
+}
+
+.settings-line {
+  min-height: 18px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+
+header > .settings-line {
+  margin-top: 2px;
+}
+
+.settings-note {
+  padding-left: 4px;
+  margin-top: -4px;
+  font: var(--type-caption);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.settings-box {
+  flex-shrink: 0;
+  margin: 0;
+  background: var(--wash-soft);
+  border-radius: var(--radius-card);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 8px 6px 14px;
+}
+
+.settings-row.two-lines {
+  min-height: 50px;
+}
+
+.settings-row + .settings-row {
+  box-shadow: var(--line-row);
+}
+
+.settings-row :is(dt, label) {
+  color: var(--ink-muted);
+}
+
+.settings-row dd {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-role {
+  text-transform: capitalize;
+}
+
+.settings-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-card {
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 13px;
+}
+
+.settings-card strong {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-card .settings-what {
+  gap: 0;
+}
+
+.settings-card a.btn {
+  padding: 0 14px;
+}
+
+.settings-face {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  font: 600 16px / 20px var(--font-sans);
+  background: var(--wash-strong);
+  border-radius: 50%;
+}
+
+.settings-face:has(svg) {
+  background: var(--wash);
+}
+
+.settings-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.logo-claude {
+  fill: var(--claude);
+}
+
+.logo-codex {
+  fill: var(--ink);
+}
+
+.shortcuts .settings-row {
+  min-height: 34px;
+  padding-block: 4px;
+}
+
+.shortcuts dd {
+  padding-right: 0;
+}
+
+.shortcuts kbd {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  font: var(--type-label);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+/* You: the day as a dial, and the same in words. */
+.day {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.day-dial {
+  position: relative;
+  flex-shrink: 0;
+  width: 176px;
+  height: 176px;
+  margin: 2px auto 0;
+}
+
+.day-dial > svg {
+  position: absolute;
+  inset: 0;
+}
+
+.day-ring {
+  stroke: var(--surface-300);
+  stroke-width: 18;
+  stroke-linecap: round;
+}
+
+.day-ring.work {
+  stroke: var(--ink);
+}
+
+.day-ring.quiet {
+  stroke: #6b6b6b;
+}
+
+.day-hour {
+  position: absolute;
+  width: 20px;
+  font: var(--type-caption);
+  color: var(--ink-faint);
+  text-align: center;
+}
+
+.day-planet {
+  position: absolute;
+  top: 55px;
+  left: 55px;
+  display: block;
+}
+
+.day-moon {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.day-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 3px #171717;
+  touch-action: none;
+}
+
+.day-handle::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.day-handle.work,
+.day-handle.quiet::before {
+  background: var(--ink);
+}
+
+.day-handle.quiet {
+  background: #6b6b6b;
+}
+
+.day-handle.work::before {
+  background: #171717;
+}
+
+/* Above the others, which it can lie under: work often starts as the quiet hours end. */
+.day-handle[data-picked] {
+  z-index: 1;
+  box-shadow:
+    0 0 0 3px #171717,
+    0 0 0 5px var(--ink);
+}
+
+.day .settings-row {
+  min-height: 38px;
+  padding-block: 5px;
+}
+
+.day-word,
+.day-times {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+}
+
+.day-times {
+  color: var(--ink-faint);
+}
+
+.day-word:is(.work, .quiet)::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--ink);
+  border-radius: 50%;
+}
+
+.day-word.quiet::before {
+  background: #6b6b6b;
+}
+
+:is(.day-name, .day-time, .day-zone) {
+  height: 28px;
+  font: var(--type-label);
+  color: var(--ink);
+  background: var(--wash);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.day-name {
+  width: 148px;
+  padding: 0 13px;
+  outline: none;
+}
+
+.day-name:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
+}
+
+.day-time {
+  width: 60px;
+  padding: 0;
+  text-align: center;
+}
+
+.day-time[data-picked] {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+.day-zone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 148px;
+  padding: 0 10px 0 13px;
+  white-space: nowrap;
+}
+
+.day-zone[data-popup-open] {
+  background: #ffffff24;
+}
+
+.day-zone > .icon,
+.day-unset {
+  color: var(--ink-muted);
+}
+
+/* Notifications: how one looks, on a desk of its own. */
+.notify-look {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  height: 172px;
+  background:
+    radial-gradient(70% 90% at 96% 10%, #6e6e6e, #0000 70%),
+    radial-gradient(60% 80% at 2% 96%, #565656, #0000 70%), #2a2a2a;
+  border-radius: var(--radius-card);
+}
+
+.notify-one {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(300px, 100% - 16px);
+  padding: 10px 12px;
+  font-weight: 400;
+  background: #3a3a3af2;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+
+/* Switched off, it is still there to see, only faint. */
+.notify-one[data-off] {
+  opacity: 0.35;
+}
+
+.notify-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.notify-title {
+  display: flex;
+  gap: 6px;
+}
+
+.notify-title > strong {
+  flex: 1;
+}
+
+.notify-when {
+  font-size: 12px;
+  color: #c4c4c4;
+}
+
+.notify-body {
+  color: var(--ink-soft);
+}
+
+@media (hover: hover) {
+  .settings-tab:not([data-active]):hover {
+    background: var(--wash);
+  }
+
+  :is(.day-time, .day-zone:not([data-popup-open])):hover {
+    background: var(--wash-strong);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  /* A sheet up to the header: a window this narrow only wastes its edges. */
+  .settings {
+    top: var(--header-height);
+    width: 100%;
+    height: auto;
+    margin: 0;
+    border-radius: var(--radius-window) var(--radius-window) 0 0;
+  }
+
+  .settings-tabs {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    padding-top: 16px;
+  }
+
+  .settings-list {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  /* Inside the tab: a row that scrolls would cut it. */
+  .settings-tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Smaller, and a phone zooms the page in when it is tapped. */
+  :is(.day-name, .day-time, .day-zone) {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings {
+    animation: rise 0.22s var(--ease-out) both;
+  }
+
+  .notify-one {
+    transition: opacity 0.15s ease;
+  }
+
+  .settings-tab,
+  .day-time,
+  .day-zone {
+    transition:
+      background-color 0.12s ease,
+      box-shadow 0.12s ease;
+  }
+
+  .day-planet {
+    animation: day-bob 4.8s ease-in-out infinite;
+  }
+
+  .day-handle {
+    transition: scale 0.15s ease;
+  }
+
+  .day-handle:hover {
+    scale: 1.1;
+  }
+
+  .day-handle:active {
+    scale: 1.15;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+
+  @keyframes day-bob {
+    50% {
+      translate: 0 -5px;
+    }
+  }
+}

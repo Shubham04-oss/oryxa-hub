@@ -41,7 +41,7 @@ describe("the web app's origin", () => {
 
 describe("where a link goes", () => {
   test("keeps the web app's own pages in the window", () => {
-    for (const url of [`${hub}/`, `${hub}/today`, `${hub}/agents/a1?tab=1#top`])
+    for (const url of [`${hub}/`, `${hub}/today`, `${hub}/chat/a1?tab=1#top`])
       assert.equal(route(url, hub), "window", url);
     assert.equal(route("http://localhost:5173/sign-in", devOrigin), "window");
   });
@@ -135,7 +135,6 @@ describe("the menu's pages", () => {
     assert.deepEqual(pages, {
       newChat: "/",
       settings: "/settings",
-      agents: "/agents",
     });
   });
 });

@@ -59,12 +59,11 @@ export function userAgent(base: string, version: string): string {
 export const pages = {
   newChat: "/",
   settings: "/settings",
-  agents: "/agents",
 } as const;
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** The smallest window that keeps the sidebar beside the page: the web app folds it below 768px. */
+/** The smallest window that keeps the panel beside the page: below 768px the web app puts it over it. */
 export const minSize = { width: 800, height: 600 } as const;
 
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */

@@ -1,18 +1,18 @@
 // @vitest-environment happy-dom
-// Settings as a person uses it: the tabs, and on the Mac the Claude and Codex cards, the workspace
-// folder and Open at login. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
+// Settings as a person uses it: the tabs, the notification switches, and on the Mac the Claude and
+// Codex cards, the workspace folder and Open at login. The You tab's own tests are in day.test.tsx. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
+import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession } from "./auth.tsx";
 import type { Settings } from "./data/settings.ts";
 import type { App, Check, ThisMac } from "./data/this-mac.ts";
+import { turnedOn } from "./notify.ts";
 import { SettingsView } from "./pages/settings.tsx";
+import { draw, key, loading, noop, ready, render, unreachable } from "./test-kit.tsx";
 import type { Load } from "./ui.tsx";
 
-// React's own switch for tests that act outside a test library.
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const noop = () => {};
 const person = {
   id: "u1",
   email: "a@example.com",
@@ -21,8 +21,14 @@ const person = {
   standIn: false,
 };
 const settings: Settings = {
-  profile: { name: "Asha", timeZone: "Asia/Kolkata", workStart: "09:00", workEnd: "18:00" },
-  quietHours: { start: "21:00", end: "08:00" },
+  profile: {
+    name: "Asha",
+    timeZone: "Asia/Kolkata",
+    workStart: "09:00",
+    workEnd: "18:00",
+    quietStart: "22:00",
+    quietEnd: "08:00",
+  },
 };
 
 /** A Mac where `app` gives these answers in turn, the last again and again. The other is missing. */
@@ -97,6 +103,8 @@ async function thisMac(bridge: ThisMac) {
 }
 
 beforeEach(() => {
+  // A hub that takes every save: Settings saves by itself.
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
 });
@@ -105,43 +113,49 @@ afterEach(async () => {
   page.remove();
   delete window.thisMac;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("settings tabs", () => {
   it("opens on You, and shows one tab's content at a time", async () => {
     await show();
     expect(named("tab", "You")?.getAttribute("aria-selected")).toBe("true");
-    expect(text()).toContain("What to call you");
+    expect(text()).toContain("Name");
     expect(text()).not.toContain("a@example.com");
     await press("tab", "Account");
     expect(text()).toContain("a@example.com");
-    expect(text()).not.toContain("What to call you");
+    expect(text()).not.toContain("Name");
   });
 
   it("keeps what was typed while the person looks at another tab", async () => {
     await show();
-    await type("What to call you", "Ash");
+    await type("Name", "Ash");
     await press("tab", "Account");
     await press("tab", "You");
-    expect(field("What to call you").value).toBe("Ash");
+    expect(field("Name").value).toBe("Ash");
   });
 
   it("shows a saved name on Account at once", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Response.json({ ok: true })),
-    );
     await show();
-    await type("What to call you", "Noor");
+    field("Name").focus();
+    await type("Name", "Noor");
     await press("tab", "Account");
     expect(text()).toContain("Asha");
-    await press("tab", "You");
-    await press("button", "Save profile");
-    await act(() => vi.waitFor(() => expect(text()).toContain("Saved")));
-    await press("tab", "Account");
-    expect(text()).toContain("Noor");
+    // Leaving the name saves it.
+    await act(async () => field("Name").blur());
+    await act(() => vi.waitFor(() => expect(text()).toContain("Noor")));
     expect(text()).not.toContain("Asha");
-    vi.unstubAllGlobals();
+  });
+
+  it("the arrow keys go the way its tabs are drawn: down a column, or along a row when narrow", async () => {
+    await show();
+    await key(named("tab", "You") as Element, "ArrowDown");
+    expect(document.activeElement).toBe(named("tab", "Notifications"));
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    await show();
+    await key(named("tab", "Notifications") as Element, "ArrowRight");
+    expect(document.activeElement).toBe(named("tab", "Account"));
   });
 
   it("has no This Mac tab in a browser, or in a Mac app without the bridge", async () => {
@@ -151,16 +165,117 @@ describe("settings tabs", () => {
   });
 });
 
-it("Escape in a confirm closes the confirm only: the window under it never hears the key", async () => {
-  const heard = vi.fn();
-  document.addEventListener("keydown", heard);
-  await show();
-  await press("tab", "Account");
-  await press("button", "Delete");
-  const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true });
-  await act(async () => page.querySelector("dialog.confirm input")?.dispatchEvent(key));
-  document.removeEventListener("keydown", heard);
-  expect(heard).not.toHaveBeenCalled();
+describe("notifications", () => {
+  let answer: NotificationPermission;
+  const asks = vi.fn(async () => {
+    browser.permission = answer;
+    return answer;
+  });
+  const browser = { permission: "default" as NotificationPermission, requestPermission: asks };
+  const on = (name: string) => named("switch", name)?.getAttribute("aria-checked");
+  const open = async (load?: Load<Settings>) => {
+    await show(load);
+    await press("tab", "Notifications");
+  };
+
+  beforeEach(() => {
+    browser.permission = "default";
+    asks.mockClear();
+    vi.stubGlobal("Notification", browser);
+  });
+
+  it("starts off, and asks the browser only once a switch is turned on", async () => {
+    answer = "granted";
+    await open();
+    expect([on("Needs your yes"), on("Finished a task")]).toEqual(["false", "false"]);
+    // Both are always there to see; the one that is off is faint.
+    const faint = () =>
+      [...document.querySelectorAll(".notify-one[data-off] strong")].map((one) => one.textContent);
+    expect(faint()).toEqual(["Your agent needs your yes", "Your agent is done"]);
+    expect(asks).not.toHaveBeenCalled();
+    await press("switch", "Needs your yes");
+    expect(asks).toHaveBeenCalledTimes(1);
+    expect([on("Needs your yes"), on("Finished a task")]).toEqual(["true", "false"]);
+    expect(faint()).toEqual(["Your agent is done"]);
+  });
+
+  it("keeps each switch for this person alone, until they sign out", async () => {
+    answer = "granted";
+    await open();
+    await press("switch", "Needs your yes");
+    await press("switch", "Finished a task");
+    await press("switch", "Needs your yes");
+    expect(turnedOn("u1")).toEqual(["finished"]);
+    expect(turnedOn("u2")).toEqual([]);
+    // The browser took its yes back: nothing would show, so nothing says it is on.
+    browser.permission = "denied";
+    expect(turnedOn("u1")).toEqual([]);
+    browser.permission = "granted";
+    await endSession({ signOut: async () => ({ ok: true }) });
+    expect(turnedOn("u1")).toEqual([]);
+  });
+
+  it("says so when the browser refuses, or has no notifications, and stays off", async () => {
+    answer = "denied";
+    await open();
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView");
+    await press("switch", "Finished a task");
+    expect(on("Finished a task")).toBe("false");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+    // It stands under the switches, which a short window has no room for.
+    expect(inView.mock.contexts).toEqual([page.querySelector("[role=alert]")]);
+    answer = "granted";
+    await press("switch", "Finished a task");
+    expect(on("Finished a task")).toBe("true");
+    expect(page.querySelector("[role=alert]")).toBeNull();
+
+    vi.stubGlobal("Notification", undefined);
+    await act(async () => root.render(null));
+    await open();
+    await press("switch", "Needs your yes");
+    expect(on("Needs your yes")).toBe("false");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+  });
+
+  it("says when it is silent: the person's own quiet hours, or that they have none", async () => {
+    await open();
+    expect(text()).toContain("Silent in your quiet hours, 22:00 to 08:00.");
+    await act(async () => root.render(null));
+    const none = { ...settings.profile, quietStart: "", quietEnd: "" };
+    await open({ state: "ready", data: { profile: none } });
+    expect(text()).toContain("You have no quiet hours. Set them in You.");
+  });
+});
+
+it("Escape in a question closes the question only, and the window it was asked in stays", async () => {
+  const closed = vi.fn();
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  await draw(
+    <Dialog.Root open onOpenChange={closed}>
+      <Dialog.Portal>
+        <Dialog.Popup>
+          <SettingsView
+            tab="account"
+            load={{ state: "ready", data: settings }}
+            retry={noop}
+            person={person}
+            deleting="idle"
+            onSignOut={noop}
+            onExport={noop}
+            onDelete={noop}
+          />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>,
+  );
+  await press("button", "Delete", document);
+  await settle();
+  const asked = () => document.querySelector("[role=alertdialog]");
+  expect(asked()?.textContent).toContain("Delete your data?");
+  await key(asked()?.querySelector("input") as Element, "Escape");
+  await settle();
+  expect(asked()).toBeNull();
+  expect(closed).not.toHaveBeenCalled();
 });
 
 describe.each([
@@ -329,5 +444,61 @@ describe("this Mac", () => {
     await thisMac(bridge());
     const keys = [...page.querySelectorAll("dl.shortcuts > div")].map((row) => row.textContent);
     expect(keys).toEqual(["New chat⌘N", "Settings⌘,", "Show or hide the panel⌃⌘S"]);
+  });
+});
+
+describe("settings", () => {
+  const person = {
+    id: "u1",
+    email: "a@example.com",
+    organizationName: "Acme",
+    role: "member",
+    standIn: false,
+  };
+  const unnamed: Settings = { ...settings, profile: { ...settings.profile, name: "" } };
+  const view = (
+    load: Parameters<typeof SettingsView>[0]["load"],
+    deleting: Parameters<typeof SettingsView>[0]["deleting"] = "idle",
+    tab: Parameters<typeof SettingsView>[0]["tab"] = "account",
+  ) =>
+    render(
+      <SettingsView
+        tab={tab}
+        load={load}
+        retry={noop}
+        person={person}
+        deleting={deleting}
+        onSignOut={noop}
+        onExport={noop}
+        onDelete={noop}
+      />,
+    );
+
+  it("renders loading and unreachable, keeping the account and Sign out", async () => {
+    for (const load of [loading, unreachable]) {
+      const html = await view(load);
+      expect(html).toContain("a@example.com");
+      expect(html).toContain("Sign out");
+    }
+    expect(await view(unreachable)).toContain("Cannot reach the hub.");
+  });
+
+  it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
+    const html = await view(ready(unnamed), "idle", "you");
+    for (const what of ["Name", "Work", "09:00", "Quiet", "22:00", "Kolkata"])
+      expect(html).toContain(what);
+    expect(html).not.toContain("Slack");
+    expect(html).not.toContain("later");
+  });
+
+  it("renders who you are to your team, and your data", async () => {
+    const html = await view(ready(settings));
+    for (const what of ["Asha", "a@example.com", "Acme", "member", "Your data"])
+      expect(html).toContain(what);
+  });
+
+  it("renders deleting and a failed delete", async () => {
+    expect(await view(ready(unnamed), "deleting")).toContain("Deleting your data");
+    expect(await view(ready(unnamed), "failed")).toContain("Your data was not deleted.");
   });
 });

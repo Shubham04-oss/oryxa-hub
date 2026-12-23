@@ -6,8 +6,9 @@ import { loadToday, type Today, todayIsStandIn } from "../data/today.ts";
 import {
   type Answer,
   type AnswerState,
+  Button,
   Empty,
-  Icon,
+  IconButton,
   type Load,
   Loaded,
   Mascot,
@@ -56,14 +57,9 @@ export function TodayView(props: {
                 <div className="card line">
                   <p>No brief yet. It arrives at {today.briefTime}.</p>
                   {/* Schedules is not built yet, so changing the time leads nowhere for now. */}
-                  <button
-                    type="button"
-                    className="button small"
-                    disabled
-                    aria-describedby="brief-later"
-                  >
+                  <Button small waiting aria-describedby="brief-later">
                     Change the time
-                  </button>
+                  </Button>
                   <span id="brief-later" className="caption">
                     Schedules arrive later.
                   </span>
@@ -122,14 +118,8 @@ function Waiting(props: {
             <span className="caption" aria-live="polite">
               {at + 1} of {total}
             </span>
-            <button type="button" className="icon-button" onClick={() => step(-1)}>
-              <Icon name="back" />
-              <span className="sr-only">Previous</span>
-            </button>
-            <button type="button" className="icon-button" onClick={() => step(1)}>
-              <Icon name="forward" />
-              <span className="sr-only">Next</span>
-            </button>
+            <IconButton label="Previous" icon="back" onClick={() => step(-1)} />
+            <IconButton label="Next" icon="forward" onClick={() => step(1)} />
           </span>
         )}
       </div>

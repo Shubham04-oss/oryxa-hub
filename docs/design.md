@@ -155,8 +155,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
 | `DELETE agents/:id` | `{ ok }`; marked removed. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
-| `GET profile` | `{ profile: { name, timeZone, workStart, workEnd } }`, unset as `""` | |
-| `PUT profile` | The whole profile: `{ ok }`. `400 invalid_profile` | `profile.changed` |
+| `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Only the web app reads the quiet hours yet | |
+| `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive }] }`, newest first, at most 100 | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
@@ -169,7 +169,7 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 `404 not_configured` without WorkOS.
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
-`paused`, never `working`), an agent's tools, timers and recent activity, quiet hours, export and
+`paused`, never `working`), an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
 person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390); its
 pause is kept but not acted on yet.
@@ -184,9 +184,11 @@ paid for between them.
   types or chooses. Each answers with the page as text: every thing on it by its role and name. When
   each may run is in [auth.md](auth.md), section 3.4. A conversation's steps take turns on its one
   page, and a browser that stopped answering is left for a new one at the next open.
-- **The person watches.** The page shows live in a sidebar at the right of the chat, about 500 px
-  wide, with a button at the header's far right. Amazon's DCV player draws it, straight from AWS: the
-  hub only signs its address. The player's files ship with the web app, under `/dcvjs`.
+- **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
+  wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
+  it, or sit in a small window over the chat. The button at the header's far right hides and shows the
+  panel. Amazon's DCV player draws the page, straight from AWS: the hub only signs its address. The
+  player's files ship with the web app, under `/dcvjs`.
 - **Take over and Give back.** Taking over switches off the agent's connection at AWS, so it can
   neither see nor touch the page until it is given back. Giving it back sends the agent a message, and
   it looks at the page and carries on; while a card waits for the person's yes, their answer does that

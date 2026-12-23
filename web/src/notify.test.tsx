@@ -1,0 +1,139 @@
+// @vitest-environment happy-dom
+// When a notification shows and when it must not. `Shown` stands in for the browser's own.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isQuiet, type Profile } from "./data/settings.ts";
+import { notify, turn } from "./notify.ts";
+
+const profile: Profile = {
+  name: "",
+  timeZone: "Asia/Kolkata",
+  workStart: "",
+  workEnd: "",
+  quietStart: "22:00",
+  quietEnd: "08:00",
+};
+const at = (utc: string) => Date.parse(`2026-12-22T${utc}:00Z`);
+
+describe("quiet hours", () => {
+  it("may run past midnight, in the person's own zone", () => {
+    // 22:00 to 08:00 in Kolkata is 16:30 to 02:30 UTC.
+    expect(isQuiet(profile, at("16:29"))).toBe(false);
+    expect(isQuiet(profile, at("16:30"))).toBe(true);
+    expect(isQuiet(profile, at("20:00"))).toBe(true);
+    expect(isQuiet(profile, at("02:29"))).toBe(true);
+    expect(isQuiet(profile, at("02:30"))).toBe(false);
+    // Tomorrow already in Auckland: 01:00.
+    expect(isQuiet({ ...profile, timeZone: "Pacific/Auckland" }, at("12:00"))).toBe(true);
+  });
+
+  it("may be within a day, or not set at all", () => {
+    const lunch = { ...profile, timeZone: "UTC", quietStart: "12:00", quietEnd: "13:00" };
+    expect([at("11:59"), at("12:00"), at("13:00")].map((t) => isQuiet(lunch, t))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(isQuiet({ ...profile, quietStart: "", quietEnd: "" }, at("20:00"))).toBe(false);
+  });
+});
+
+describe("a notification", () => {
+  const shown: { title: string; body?: string; tag?: string; onclick?: () => void }[] = [];
+  let looking: boolean;
+  let who: string;
+  let hub: () => Response;
+  const yes = {
+    kind: "needs-yes",
+    title: "Your agent needs your yes",
+    body: "Send it?",
+    chatId: "c1",
+    id: "i1",
+  } as const;
+  const done = { ...yes, kind: "finished", title: "Your agent is done" } as const;
+
+  beforeEach(async () => {
+    shown.length = 0;
+    looking = false;
+    who = "u1";
+    hub = () => Response.json({ profile });
+    class Shown {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      constructor(title: string, options?: { body?: string; tag?: string }) {
+        shown.push(Object.assign(this, { title, ...options }));
+      }
+    }
+    vi.stubGlobal("Notification", Shown);
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/auth/me")
+        ? Response.json({ person: who, email: null, organization: { name: "" }, role: "member" })
+        : hub(),
+    );
+    vi.spyOn(document, "hasFocus").mockImplementation(() => looking);
+    // Midday in Kolkata.
+    vi.useFakeTimers({ now: at("06:30"), toFake: ["Date"] });
+    await turn("u1", "needs-yes", true);
+    await turn("u1", "finished", true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+  const titles = async () => {
+    await new Promise((settled) => setTimeout(settled, 5));
+    return shown.map((one) => one.title);
+  };
+
+  it("shows what is turned on, and a click opens its chat", async () => {
+    const opened: unknown[] = [];
+    const open = (event: Event) => opened.push((event as CustomEvent).detail);
+    addEventListener("oryxa-hub:navigate", open);
+    notify(yes);
+    notify(done);
+    expect((await titles()).sort()).toEqual(["Your agent is done", "Your agent needs your yes"]);
+    // Tagged, so the same one from two tabs is one: the browser puts the second in its place.
+    expect(shown[0]).toMatchObject({ body: "Send it?", tag: "i1" });
+    shown[0]?.onclick?.();
+    expect(opened).toEqual(["/chat/c1"]);
+    removeEventListener("oryxa-hub:navigate", open);
+  });
+
+  it("says it is done only when the person is looking elsewhere", async () => {
+    looking = true;
+    notify(done);
+    notify(yes);
+    expect(await titles()).toEqual(["Your agent needs your yes"]);
+  });
+
+  it("stays silent when that kind is off, or it is someone else's browser now", async () => {
+    await turn("u1", "needs-yes", false);
+    notify(yes);
+    expect(await titles()).toEqual([]);
+    who = "u2";
+    notify(done);
+    expect(await titles()).toEqual([]);
+  });
+
+  it("stays silent in quiet hours, and when the hub can't say whether they are", async () => {
+    vi.setSystemTime(at("20:00"));
+    notify(yes);
+    expect(await titles()).toEqual([]);
+    vi.setSystemTime(at("06:30"));
+    hub = () => Response.json({ ok: false, code: "unexpected" }, { status: 503 });
+    notify(yes);
+    expect(await titles()).toEqual([]);
+  });
+
+  it("asks the hub nothing while the browser does not allow notifications", async () => {
+    const asked = vi.fn();
+    vi.stubGlobal("fetch", asked);
+    vi.stubGlobal("Notification", { permission: "denied" });
+    notify(yes);
+    vi.stubGlobal("Notification", undefined);
+    notify(yes);
+    expect(await titles()).toEqual([]);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});

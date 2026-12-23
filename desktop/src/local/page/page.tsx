@@ -1,10 +1,14 @@
 // The local agent's window: a conversation with the AI app on this Mac, in the workspace folder.
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentText } from "../../../../web/src/markdown.tsx";
 import { ToolRow } from "../../../../web/src/tool-row.tsx";
-import { ApprovalCard, Empty, Icon, Mascot } from "../../../../web/src/ui.tsx";
-import "../../../../web/src/tokens.css";
+import { AskCard, Button, Icon, IconButton, Mascot, Notice } from "../../../../web/src/ui.tsx";
+import "@fontsource-variable/inter/index.css";
+import "../../../../web/src/styles/tokens.css";
+import "../../../../web/src/styles/ui.css";
+import "../../../../web/src/styles/frame.css";
+import "../../../../web/src/styles/chat.css";
 import type { Attached } from "../agent.ts";
 import type { App, Check, End } from "../driver.ts";
 import type { Bridge } from "../preload.ts";
@@ -32,6 +36,7 @@ function Local() {
   const [thread, setThread] = useState<readonly Message[]>([]);
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
   // Which reply was told to stop: ending a command can take a moment.
   const [stopping, setStopping] = useState<number>();
   const check = (app: App) => {
@@ -68,124 +73,156 @@ function Local() {
     void localAgent.send(app, text, attached);
   }
 
+  const blank = thread.length === 0;
+  const canSend = ready && !tooBig && (draft.trim() !== "" || files.length > 0);
+
   return (
-    <div className="local">
+    <div className="app local">
       <header className="app-header">
-        <h1 className="local-title">On this Mac</h1>
-        <button
-          type="button"
-          className="button small"
+        <h1 className="app-title trunc">On this Mac</h1>
+        <Button
+          className="new-chat"
           onClick={() => void localAgent.openFolder()}
           title="~/Oryxa/Workspace"
         >
           Open workspace
-        </button>
-        <button
-          type="button"
-          className="icon-button"
+        </Button>
+        <IconButton
+          label="New conversation"
+          icon="plus"
           onClick={() => {
             void localAgent.reset();
             setThread([]);
             setStopping(undefined);
           }}
-        >
-          <Icon name="plus" />
-          <span className="sr-only">New conversation</span>
-        </button>
+        />
       </header>
-      <section className="chat" aria-label="Conversation">
-        {/* Reversed, so the newest line stays in view as a reply streams in. */}
-        <div className="thread" aria-live="polite">
-          <div className="thread-lines">
-            {thread.length === 0 && (
-              <div className="chat-empty">
-                <Mascot size={120} className="mascot" />
-                <Empty>Runs on your {apps[app].program}, in ~/Oryxa/Workspace.</Empty>
+      <main className="app-main">
+        <section className="chat" data-new={blank || undefined} aria-label="Conversation">
+          {blank ? (
+            <>
+              <Mascot size={112} className="mascot bob" />
+              <p>Runs on your {apps[app].program}, in ~/Oryxa/Workspace.</p>
+            </>
+          ) : (
+            // Reversed, so the newest line stays in view as a reply streams in.
+            <div className="thread" role="log">
+              <div className="thread-lines">
+                {thread.map((message) => (
+                  <Line key={message.id} message={message} />
+                ))}
               </div>
-            )}
-            {thread.map((message) => (
-              <Line key={message.id} message={message} />
-            ))}
-          </div>
-        </div>
-        <div className="chat-foot">
-          <Trouble key={app} app={app} state={checks[app]} check={() => check(app)} />
-          {files.length > 0 && (
-            <p className="caption">
-              {tooBig
-                ? "That is over 100 MB. Put big files in the workspace folder instead. "
-                : `Attached: ${files.map(({ name }) => name).join(", ")} `}
-              <button type="button" className="button small" onClick={() => setFiles([])}>
-                Remove
-              </button>
-            </p>
+            </div>
           )}
-          <form
-            className="composer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void send();
-            }}
-          >
-            <input
-              id="files"
-              className="sr-only file-input"
-              type="file"
-              multiple
-              onChange={(e) => {
-                setFiles([...files, ...(e.target.files ?? [])]);
-                e.target.value = "";
-              }}
-            />
-            <label htmlFor="files" className="icon-button" title="Attach a file">
-              <Icon name="attach" />
-              <span className="sr-only">Attach a file</span>
-            </label>
-            <textarea
-              rows={1}
-              aria-label="Message"
-              placeholder="What should it do on this Mac?"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                e.preventDefault();
+          <div className="chat-foot">
+            <Trouble key={app} app={app} state={checks[app]} check={() => check(app)} />
+            {tooBig && (
+              <Notice role="alert">
+                That is over 100 MB. Put big files in the workspace folder instead.
+              </Notice>
+            )}
+            <form
+              className="composer"
+              onSubmit={(event) => {
+                event.preventDefault();
                 void send();
               }}
-            />
-            <select
-              className="button small"
-              aria-label="Who answers"
-              value={app}
-              onChange={(e) => setPicked(e.target.value as App)}
             >
-              {names.map((name) => (
-                <option key={name} value={name}>
-                  {apps[name].name}
-                </option>
-              ))}
-            </select>
-            {working && (
-              <button
-                type="button"
-                className="icon-button stop"
-                disabled={stopping === last.id}
-                onClick={() => {
-                  setStopping(last.id);
-                  void localAgent.stop();
-                }}
-              >
-                <Icon name="stop" />
-                <span className="sr-only">Stop</span>
-              </button>
-            )}
-            <button type="submit" className="send" disabled={!ready}>
-              <Icon name="send" />
-              <span className="sr-only">Send</span>
-            </button>
-          </form>
-        </div>
-      </section>
+              {files.length > 0 && (
+                <ul className="composer-files" aria-label="Attached">
+                  {files.map((file, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: the same file can be attached twice.
+                    <li key={`${index} ${file.name}`}>
+                      <Icon name="page" size={12} />
+                      <span className="trunc">{file.name}</span>
+                      <button
+                        type="button"
+                        className="composer-button"
+                        aria-label={`Remove ${file.name}`}
+                        onClick={() => setFiles(files.filter((_, at) => at !== index))}
+                      >
+                        <Icon name="close" size={11} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="composer-line">
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    setFiles([...files, ...(e.target.files ?? [])]);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="composer-button"
+                  aria-label="Attach a file"
+                  title="Attach a file"
+                  onClick={() => picker.current?.click()}
+                >
+                  <Icon name="plus" size={15} />
+                </button>
+                <textarea
+                  rows={1}
+                  aria-label="Message"
+                  placeholder="What should it do on this Mac?"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    void send();
+                  }}
+                />
+                <select
+                  aria-label="Who answers"
+                  value={app}
+                  onChange={(e) => setPicked(e.target.value as App)}
+                >
+                  {names.map((name) => (
+                    <option key={name} value={name}>
+                      {apps[name].name}
+                    </option>
+                  ))}
+                </select>
+                <div className="composer-acts">
+                  {working && (
+                    <button
+                      type="button"
+                      className="composer-button stop"
+                      aria-label="Stop"
+                      title="Stop"
+                      disabled={stopping === last.id}
+                      onClick={() => {
+                        setStopping(last.id);
+                        void localAgent.stop();
+                      }}
+                    >
+                      <span aria-hidden="true" />
+                    </button>
+                  )}
+                  {(canSend || !working) && (
+                    <button
+                      type="submit"
+                      className="composer-button send"
+                      aria-label="Send"
+                      title="Send"
+                      aria-disabled={!canSend}
+                    >
+                      <Icon name="send" size={15} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }
@@ -200,47 +237,47 @@ function Trouble(props: { app: App; state: Check | undefined; check: () => void 
   if (status === "ready") return null;
   if (status === "limit")
     return (
-      <p className="notice">
+      <Notice>
         {endOf("limit", app)} {until && `It comes back ${when(until)}.`}
-      </p>
+      </Notice>
     );
-  const again = (
-    <button type="button" className="button small" onClick={check}>
-      Check again
-    </button>
-  );
   if (status === "signed_out")
-    return (
-      <p className="notice" role="alert">
-        {program} is signed out.{" "}
-        <button
-          type="button"
-          className="button small"
-          disabled={signingIn}
-          onClick={() => {
+    return signingIn ? (
+      <Notice>Finish signing in, in your browser.</Notice>
+    ) : (
+      <Notice
+        role="alert"
+        loud={{
+          label: "Sign in",
+          onPick: () => {
             setSigningIn(true);
             void localAgent.signIn(app).then(() => {
               setSigningIn(false);
               check();
             });
-          }}
-        >
-          {signingIn ? "Finish in your browser" : "Sign in"}
-        </button>
-      </p>
+          },
+        }}
+      >
+        {program} is signed out.
+      </Notice>
+    );
+  if (status === "too_old")
+    return (
+      <Notice role="alert" loud={{ label: "Check again", onPick: check }}>
+        {program} is too old. Update it, then check again.
+      </Notice>
     );
   return (
-    <p className="notice" role="alert">
-      {status === "too_old"
-        ? `${program} is too old. Update it, then check again. `
-        : `This needs ${program}, which isn't on this Mac. `}
-      {status === "not_installed" && (
-        <a className="button small" href={get} target="_blank" rel="noreferrer">
-          Install {program}
-        </a>
-      )}{" "}
-      {again}
-    </p>
+    <Notice
+      role="alert"
+      quiet={{
+        label: `Install ${program}`,
+        onPick: () => window.open(get, "_blank", "noreferrer"),
+      }}
+      loud={{ label: "Check again", onPick: check }}
+    >
+      This needs {program}, which isn't on this Mac.
+    </Notice>
   );
 }
 
@@ -262,23 +299,42 @@ function Line({ message }: { message: Message }) {
   const row = rowOf(message);
   const end = message.end === "stopped" && row ? undefined : message.end;
   const said = end && endOf(end, message.by);
-  return (
-    <article className="message" data-role={mine ? "user" : "agent"}>
-      <header className="message-head">
-        {mine ? (
-          <span className="sr-only">You</span>
-        ) : (
-          <>
-            <Mascot size={22} />
-            <span className="message-who">Your agent, on {apps[message.by].name}</span>
-          </>
+  if (mine)
+    return (
+      <article className="message" data-role="user">
+        <span className="sr-only">You</span>
+        {message.text && <p className="message-mine">{message.text}</p>}
+        {message.files && message.files.length > 0 && (
+          <ul className="message-files" aria-label="Attached">
+            {message.files.map((name, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: two files can have one name.
+              <li key={`${index} ${name}`}>
+                <Icon name="page" size={12} />
+                <span className="trunc">{name}</span>
+              </li>
+            ))}
+          </ul>
         )}
-      </header>
-      {row && (
-        <div className="tools">
-          <ToolRow row={row} />
-        </div>
-      )}
+      </article>
+    );
+  return (
+    <article className="message" data-role="agent">
+      <span className="sr-only">Your agent, on {apps[message.by].name}</span>
+      {row && <ToolRow row={row} />}
+      <div className="message-body">
+        {message.text && <AgentText text={message.text} />}
+        {!message.end && !message.text && !row && !message.asks.length && (
+          <p className="loading" data-text="Working">
+            Working
+          </p>
+        )}
+        {said && (
+          <p className="caption" role="status">
+            {said}
+            {message.end === "limit" && message.until && ` It comes back ${when(message.until)}.`}
+          </p>
+        )}
+      </div>
       {message.asks.length > 0 && (
         <div className="message-cards">
           {message.asks.map((ask) =>
@@ -290,11 +346,11 @@ function Line({ message }: { message: Message }) {
                 onAnswer={(answer) => void localAgent.answer(ask.id, answer)}
               />
             ) : (
-              <ApprovalCard
+              <AskCard
                 key={ask.id}
-                who="Your agent"
-                what={ask.question.what}
-                detail={<pre className="local-command">{ask.question.detail}</pre>}
+                icon={ask.question.lasts === "once" ? "terminal" : "globe"}
+                title={ask.question.what}
+                code={ask.question.detail}
                 options={[
                   {
                     id: "yes",
@@ -310,25 +366,6 @@ function Line({ message }: { message: Message }) {
           )}
         </div>
       )}
-      <div className="message-body">
-        {mine ? message.text && <p>{message.text}</p> : <AgentText text={message.text} />}
-        {message.files?.map((name) => (
-          <p key={name} className="file">
-            File: {name}
-          </p>
-        ))}
-        {!message.end && !message.text && !row && !message.asks.length && (
-          <p className="loading" data-text="Working">
-            Working
-          </p>
-        )}
-        {said && (
-          <p className="caption" role="status">
-            {said}
-            {message.end === "limit" && message.until && ` It comes back ${when(message.until)}.`}
-          </p>
-        )}
-      </div>
     </article>
   );
 }

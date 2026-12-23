@@ -1,0 +1,157 @@
+/* The one home for design values, copied from the owner's design canvas (web/README.md names it),
+   then the element rules that use only them. Dark only, in neutral greys and black. Red is for what
+   can't be undone or went wrong, and nothing else has a colour. */
+:root {
+  color-scheme: dark;
+
+  /* Grounds, from the back to the front */
+  --ground: #000000;
+  --surface-100: #0b0b0b;
+  --surface-200: #141414;
+  --surface-300: #262626;
+  --card: #1a1a1a;
+  --question: #242424;
+  --menu: #272727f5;
+  /* What a question or the settings window dims behind it. */
+  --dim: #0000008c;
+
+  /* Fills on any ground, from the quietest */
+  --wash-soft: #ffffff0a;
+  --wash: #ffffff12;
+  --wash-hover: #ffffff14;
+  --wash-strong: #ffffff1f;
+
+  /* Ink */
+  --ink: #f2f2f2;
+  --ink-soft: #d6d6d6;
+  --ink-muted: #ababab;
+  --ink-faint: #949494;
+  --ink-on-accent: #000000;
+  --focus: #f2f2f2;
+  --status-refused: #ff9c94;
+  --danger: #d4373c;
+  --danger-hover: #c93238;
+  /* Claude's own colour, on its logo and nowhere else. */
+  --claude: #d97757;
+
+  /* Hairlines, never a shadow: on a card, on what floats, and between two rows. */
+  --line-card: inset 0 0 0 1px #ffffff1a;
+  --line-float: 0 0 0 1px #00000073, inset 0 0 0 1px #ffffff24;
+  --line-row: inset 0 1px 0 #ffffff14;
+
+  /* Type. Inter comes with the app, so no other site sees a visit. */
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --type-h1: 700 26px / 32px var(--font-sans);
+  --track-h1: -0.025em;
+  --type-h2: 600 17px / 23px var(--font-sans);
+  --track-h2: -0.015em;
+  --type-h3: 600 15px / 20px var(--font-sans);
+  --track-h3: -0.01em;
+  --type-body: 400 14px / 20px var(--font-sans);
+  --type-label: 500 13px / 18px var(--font-sans);
+  --type-caption: 500 12px / 16px var(--font-sans);
+  --type-code: 400 13px / 18px var(--font-mono);
+
+  /* Space */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Radius: a box inside a card, a menu or card, a question or window, a button. */
+  --radius-box: 10px;
+  --radius-card: 14px;
+  --radius-window: 18px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --header-height: 40px;
+  --column: 720px;
+  /* Room for the Mac window's buttons when its title bar is hidden. */
+  --mac-buttons: 86px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Elements */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--ink);
+  background: var(--surface-200);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Digits keep one width, so a count that grows moves nothing. Every `font` sets that back, so this
+   wins over them. Not in the Mac app's sign-in, which keeps the look it has. */
+:not(.auth, .auth *),
+:not(.auth, .auth *)::before,
+:not(.auth, .auth *)::after {
+  /* biome-ignore lint/complexity/noImportantStyles: nothing less wins over a later `font`. */
+  font-variant-numeric: tabular-nums !important;
+}
+
+h1 {
+  font: var(--type-h1);
+  letter-spacing: var(--track-h1);
+  margin: 0;
+}
+
+h2 {
+  font: var(--type-h2);
+  letter-spacing: var(--track-h2);
+  margin: 0;
+}
+
+h3 {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+  margin: 0;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::placeholder {
+  color: var(--ink-faint);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-300) transparent;
+}

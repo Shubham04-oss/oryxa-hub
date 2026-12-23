@@ -1,0 +1,414 @@
+// The panel on the right: the person's agent, and one thing about it at a time. Its conversations, its
+// browser, what it may do and what its job is.
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import { Tabs } from "@base-ui/react/tabs";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import type { ChatSummary } from "./data/chats.ts";
+import { type Draft, useDraft } from "./draft.ts";
+import { type MainAgent, useMainAgent } from "./main-agent.tsx";
+import { catchFocus, type PanelView, usePanel } from "./panel.tsx";
+import { Question } from "./question.tsx";
+import { type Day, Sessions } from "./sessions.tsx";
+import { site } from "./tool-row.tsx";
+import {
+  Button,
+  Icon,
+  IconButton,
+  type IconName,
+  inView,
+  Mascot,
+  Notice,
+  NotSaved,
+  Switch,
+} from "./ui.tsx";
+
+const views: Record<PanelView, { name: string; icon: IconName }> = {
+  sessions: { name: "Sessions", icon: "sessions" },
+  browser: { name: "Browser", icon: "globe" },
+  permission: { name: "Permission", icon: "shield" },
+  job: { name: "Job", icon: "job" },
+};
+
+/** What the agent is doing, in the words the panel says it with. */
+export function stateOf(
+  agent: MainAgent,
+  reachable: boolean,
+  doing: "working" | "waiting" | undefined,
+): "Cannot be reached" | "Off" | "Waiting" | "Working" | "Idle" {
+  if (!reachable || agent.state === "unreachable") return "Cannot be reached";
+  if (agent.state === "paused") return "Off";
+  if (doing === "waiting") return "Waiting";
+  return doing === "working" || agent.state === "working" ? "Working" : "Idle";
+}
+
+/** What the person has typed about their agent. The frame holds it, so it outlives a closed panel. */
+export function useAgentDrafts() {
+  const agent = useMainAgent();
+  return {
+    name: useDraft(agent.name === "Your agent" ? "" : agent.name, (text) =>
+      // The hub always has a name. "Main" is the one it gives, which is said as "Your agent".
+      agent.change({ name: text.trim() || "Main" }),
+    ),
+    job: useDraft(agent.job, (text) => agent.change({ job: text })),
+    instructions: useDraft(agent.instructions, (text) => agent.change({ instructions: text })),
+  };
+}
+
+export function AgentPanel(props: {
+  drafts: ReturnType<typeof useAgentDrafts>;
+  /** False when the hub did not answer. */
+  reachable: boolean;
+  /** The person's conversations, newest first; unset until the hub answers. */
+  chats?: readonly ChatSummary[];
+  /** The conversation that is open. */
+  chatId?: string;
+  /** The person's own; this browser's until they give one. */
+  timeZone?: string;
+}) {
+  const agent = useMainAgent();
+  const panel = usePanel();
+  const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
+  const { page, view, watching } = panel;
+  const { name, job, instructions } = props.drafts;
+  const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
+  // The Mac's menu can hide the panel while the person types in it, and React says nothing of a
+  // field that goes away with the keyboard in it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on the way out; it reads only refs.
+  useEffect(
+    () => () => {
+      for (const draft of [name, job, instructions]) draft.field.onBlur();
+    },
+    [],
+  );
+  return (
+    <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
+      {!watching && <Face agent={agent} state={state} name={name} />}
+      <div className={watching ? "panel-bar" : "panel-pick"}>
+        <Switcher />
+        {watching && <Address />}
+      </div>
+      <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
+        {view === "sessions" && (
+          <Sessions
+            chats={props.chats}
+            chatId={props.chatId}
+            timeZone={props.timeZone}
+            folded={folded}
+            onFold={(day, fold) =>
+              setFolded((was) =>
+                fold ? new Set([...was, day]) : new Set([...was].filter((d) => d !== day)),
+              )
+            }
+          />
+        )}
+        {view === "browser" && (watching ? <PageSlot /> : <NoPage />)}
+        {view === "permission" && <Permissions agent={agent} />}
+        {view === "job" && <Job ready={agent.ready} job={job} instructions={instructions} />}
+      </Tabs.Panel>
+    </Tabs.Root>
+  );
+}
+
+// Mounted because the person asked to rename, so the keyboard goes there.
+const takeFocus = (el: HTMLElement | null) => el?.focus();
+
+function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name: Draft }) {
+  const { agent, state, name } = props;
+  const pencil = useRef<HTMLButtonElement>(null);
+  const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
+  return (
+    <>
+      <div className="face" data-off={state === "Off" || undefined}>
+        <Mascot size={68} className={`mascot ${move}`} />
+        <IconButton
+          label="Rename"
+          icon="pencil"
+          ref={pencil}
+          disabled={!agent.ready}
+          onClick={() => (name.held ? name.send() : name.hold(name.text))}
+        />
+      </div>
+      {name.held ? (
+        <form
+          className="face-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            // Leaving the field is what saves it.
+            pencil.current?.focus();
+          }}
+        >
+          <input
+            ref={takeFocus}
+            aria-label="Name"
+            placeholder="Your agent"
+            maxLength={40}
+            value={name.text}
+            onChange={(event) => name.hold(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              name.hold(undefined);
+              pencil.current?.focus();
+            }}
+            {...name.field}
+          />
+          {name.failed && <NotSaved />}
+        </form>
+      ) : (
+        <h2 className="face-name trunc" title={agent.name}>
+          {agent.name}
+        </h2>
+      )}
+      <p className="face-state" data-state={state}>
+        {state}
+      </p>
+    </>
+  );
+}
+
+/** One button that says what the panel shows, and opens into one for each thing it can show. */
+function Switcher() {
+  const { view, pick } = usePanel();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // What was pressed goes away, so the keyboard moves to what took its place.
+  const turn = (on: boolean) => {
+    flushSync(() => setOpen(on));
+    box.current?.querySelector<HTMLElement>(on ? "[aria-selected=true]" : "button")?.focus();
+  };
+  return (
+    <div ref={box}>
+      {open ? (
+        <Tabs.List
+          className="switcher"
+          aria-label="What to show"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") turn(false);
+          }}
+        >
+          {Object.entries(views).map(([id, { name, icon }]) => (
+            <Tabs.Tab
+              key={id}
+              value={id}
+              aria-label={name}
+              title={name}
+              onClick={() => {
+                pick(id as PanelView);
+                turn(false);
+              }}
+            >
+              <Icon name={icon} />
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      ) : (
+        <Button
+          small
+          aria-expanded={false}
+          aria-label={`Showing ${views[view].name}. Switch`}
+          onClick={() => turn(true)}
+        >
+          <Icon name={views[view].icon} />
+          {views[view].name}
+          <span className="switch-more">
+            <Icon name="chevron" size={12} />
+          </span>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Where the page is, and the two other places it can be shown in. */
+function Address() {
+  const { page, wide, setWide, setPip } = usePanel();
+  if (!page) return null;
+  return (
+    <>
+      <p className="address trunc">
+        {/* The address is the agent's last step's: the person may have moved on from it since. */}
+        <strong>{page.mine ? `Last on ${site(page.url)}` : site(page.url)}</strong>
+        {!page.mine && pathOf(page.url)}
+      </p>
+      <IconButton label="Small window" icon="pip" ref={catchFocus} onClick={() => setPip(true)} />
+      <IconButton
+        label={wide ? "Back beside the chat" : "Expand"}
+        icon={wide ? "shrink" : "expand"}
+        onClick={() => setWide(!wide)}
+      />
+    </>
+  );
+}
+
+function pathOf(url: string): string {
+  try {
+    const { pathname } = new URL(url);
+    return pathname === "/" ? "" : pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** The chat draws the page here (browser-pane.tsx): it knows which one, and who has it. */
+function PageSlot() {
+  const { setSlot } = usePanel();
+  const slot = useCallback((el: HTMLElement | null) => setSlot("browser", el), [setSlot]);
+  return <div className="page-slot" ref={slot} />;
+}
+
+function NoPage() {
+  const { page, pip, setPip } = usePanel();
+  if (page?.state === "closed")
+    return (
+      <PanelCard title="This browser has closed" line="Ask your agent to open the page again." />
+    );
+  if (page && pip)
+    return (
+      <PanelCard title="In the small window" line={`${site(page.url)} is still live there.`}>
+        <Button small onClick={() => setPip(false)}>
+          Bring it back
+        </Button>
+      </PanelCard>
+    );
+  return (
+    <PanelCard title="No page open" line="When your agent opens one, you can watch it here." />
+  );
+}
+
+function PanelCard(props: { title: string; line: string; children?: ReactNode }) {
+  return (
+    <div className="panel-card">
+      <h3>{props.title}</h3>
+      <p>{props.line}</p>
+      {props.children}
+    </div>
+  );
+}
+
+function Permissions({ agent }: { agent: MainAgent }) {
+  const [asking, setAsking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const id = useId();
+  const change = (next: Parameters<MainAgent["change"]>[0]) =>
+    agent.change(next).then(
+      () => setFailed(false),
+      () => setFailed(true),
+    );
+  const on = !agent.off;
+  const mac = document.documentElement.classList.contains("mac-app");
+  const choice = (value: MainAgent["permission"], label: string, lines: string[]) => (
+    <Radio.Root
+      value={value}
+      className="permission"
+      aria-labelledby={`${id}-${value}`}
+      aria-describedby={`${id}-${value}-line`}
+    >
+      <span className="permission-words">
+        <span id={`${id}-${value}`}>{label}</span>
+        <span id={`${id}-${value}-line`} className="caption">
+          {lines.map((line) => (
+            <span key={line}>{line} </span>
+          ))}
+        </span>
+      </span>
+      <span className="permission-tick">
+        <Icon name="check" size={12} />
+      </span>
+    </Radio.Root>
+  );
+  return (
+    <>
+      <h3 id={id}>Before it changes something</h3>
+      <RadioGroup
+        className="permissions"
+        aria-labelledby={id}
+        disabled={!agent.ready}
+        value={agent.ready ? agent.permission : null}
+        // More freedom is asked about first; less is given at once.
+        onValueChange={(value) =>
+          value === "do_anything" ? setAsking(true) : void change({ permission: "ask" })
+        }
+      >
+        {choice("ask", "Ask me first", ["It waits for your yes."])}
+        {choice("do_anything", "Do anything", [
+          "It acts without asking you.",
+          ...(mac ? ["On this Mac it still asks before leaving its folder."] : []),
+        ])}
+      </RadioGroup>
+      {agent.ready && (
+        <div className="on-off">
+          <span className="on-off-says">{on ? "Your agent is on" : "Your agent is off"}</span>
+          <Switch
+            label="Your agent"
+            on={on}
+            onChange={(turnOn) => void change({ state: turnOn ? "idle" : "paused" })}
+          />
+        </div>
+      )}
+      {failed && (
+        <p className="panel-line">
+          <NotSaved />
+        </p>
+      )}
+      {asking && (
+        <Question
+          title="Let it do anything?"
+          line="It will make changes without asking you first."
+          no="Keep asking"
+          yes="Allow"
+          onNo={() => setAsking(false)}
+          onYes={() => {
+            setAsking(false);
+            void change({ permission: "do_anything" });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Job(props: { ready: boolean; job: Draft; instructions: Draft }) {
+  const { ready, job, instructions } = props;
+  // Closed until the hub has said what is there: a box that only looks empty would be typed over.
+  const field = (draft: Draft) => ({
+    disabled: !ready,
+    value: draft.text,
+    onChange: (event: { target: { value: string } }) => draft.type(event.target.value),
+    ...draft.field,
+  });
+  return (
+    <>
+      <label className="job">
+        Job
+        <input placeholder="In a few words" maxLength={500} {...field(job)} />
+      </label>
+      <label className="job">
+        Instructions
+        <textarea
+          rows={6}
+          placeholder="How you like things done"
+          maxLength={20_000}
+          {...field(instructions)}
+        />
+      </label>
+      {job.failed || instructions.failed ? (
+        <Notice
+          role="alert"
+          ref={inView}
+          loud={{
+            label: "Try again",
+            onPick: () => {
+              job.send();
+              instructions.send();
+            },
+          }}
+        >
+          Did not save.
+        </Notice>
+      ) : (
+        <p className="panel-line caption">A change holds from your next message.</p>
+      )}
+    </>
+  );
+}

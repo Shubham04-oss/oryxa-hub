@@ -1,8 +1,7 @@
 # web
 
-The hub's web app, in the owner's design (the claude.ai design artifact "Oryxa Hub home"). React 19
-on Vite, with TanStack Router, our own sign-in and sign-up screens, and `useEveAgent` from
-`eve/react` for chat.
+The hub's web app, in the owner's design (see "The design"). React 19 on Vite, with TanStack Router,
+our own sign-in and sign-up screens, and `useEveAgent` from `eve/react` for chat.
 
 ## Run it
 
@@ -36,7 +35,7 @@ The hub's routes live behind one module, `src/data/auth.ts`:
 | `POST /eve/v1/auth/code/verify` | Sign in / Continue; answers `done`, `name_team` or `choose_organization` |
 | `POST /eve/v1/auth/team` | Name your team |
 | `POST /eve/v1/auth/organization` | Choose an organization |
-| `GET /eve/v1/auth/me` | Who is signed in: drives the frame and keys the conversations kept here |
+| `GET /eve/v1/auth/me` | Who is signed in: drives the frame, and keys what this browser keeps |
 | `POST /eve/v1/auth/refresh` | Renewing the session after the agent answers `401 invalid_token` |
 | `POST /eve/v1/auth/sign-out` | Sign out |
 
@@ -66,35 +65,65 @@ and the top-level `code` of the JSON body.
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
-Only Chat calls the hub today, so these are handled there. Pages move to the same handling when
-their data modules call the hub.
+Chat calls eve's own routes and handles these in `src/pages/chat.tsx`. Every other page calls the
+hub's data routes through `src/data/hub.ts`, which renews a session once, for everyone who waits.
 
-## Conversations in the browser
+## What this browser keeps
 
-Until the hub can list conversations, this browser keeps each conversation's text and its eve
-session cursor in `localStorage`, keyed by the signed-in person. Signing out removes that person's
-conversations (before telling the hub), so the next person on the same browser sees none of them.
+The hub keeps the conversations, the profile and the agent. The browser keeps only:
+
+| What | Where | Gone when |
+| --- | --- | --- |
+| A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
+| Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
+| Which notifications the person turned on here | `localStorage`, for that person | They sign out |
+| The panel's width, and whether it is open | `localStorage`, for that person | Never: it says nothing about them |
+
+## The design
+
+The owner's design canvas, [Oryxa Hub: web and Mac](https://claude.ai/artifact/3YuEm6S9brzxcUqK9tvrwT),
+is the design truth: sizes, colours, words and icon paths are copied from its source, not judged by
+eye. This app follows version `1797951402-7b7b`. What the canvas draws with no data behind it is left
+out, never filled with samples. The Mac app's sign-in screens are not built yet and keep the look
+they have, whose values and rules stay in `src/styles/sign-in.css`.
 
 ## Dependencies beyond React and the router
 
-- `@base-ui/react`: how controls behave (windows, tabs, switches): keyboard, focus and screen
-  readers. It ships no styles, so every look stays in `src/tokens.css`. The owner's choice, 22 Dec;
-  no second component library beside it.
+- `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
+  code): keyboard, focus and screen readers. It ships no styles, so every look stays in
+  `src/styles/`. The owner's choice, 22 Dec; no second component library beside it.
+- `react-resizable-panels`: the panel's edge, dragged or moved by keys. A splitter that also works for
+  touch, the keyboard and screen readers is much more than a pointer handler.
+- `motion`: dragging the browser's small window, held inside the app's own.
+- `@fontsource-variable/inter`: Inter, the canvas's typeface, served with the app, so no third party
+  sees a visit.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
 
 ## Where to restyle
 
-`src/tokens.css` is the one home for design values: the Oryxa Hub design system's tokens (dark only,
-in neutral greys and black, never blue, by the owner's call on 19 Dec; gold only for what needs you),
-then the rules that use them. Motion runs only when the person has not
-asked for less. The shared pieces (approval card, agent-state marker, run-mode and permission
-controls, switch, empty line, "cannot reach the hub", confirm dialog) live once in `src/ui.tsx`.
+`src/styles/` holds every look, one file per part. `src/main.tsx` imports them in this order, and a
+later one may lean on an earlier one:
 
-Type is Inter when it is installed and the system face otherwise (San Francisco on a Mac). No web
-font is loaded, so no third party sees a visit.
+| File | What |
+| --- | --- |
+| `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
+| `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
+| `frame.css` | The header, the page, the panel beside it, the agent's browser and its small window |
+| `chat.css` | The thread, the tool row, a question's choices and the message box |
+| `settings.css` | The settings window and the day dial |
+| `sign-in.css` | Sign in and Sign up |
+| `pages.css` | Today and Inbox, both hidden |
 
-The pictures in `public/` are the design's own, copied byte for byte from the artifact's assets:
+Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; nothing else has
+a colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
+Motion runs only when the person has not asked for less.
+
+The shared pieces are in `src/ui.tsx` (buttons, icons, notices, the card that asks), `src/menu.tsx`
+and `src/question.tsx`. A link that does a button's work takes the button's classes, `btn do small`.
+
+The pictures in `public/` are the design's own, copied byte for byte from the assets of its first
+canvas, "Oryxa Hub home":
 
 | File | What | Artifact asset |
 | --- | --- | --- |
@@ -105,25 +134,37 @@ The pictures in `public/` are the design's own, copied byte for byte from the ar
 ## Inside the Mac app
 
 The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides its title bar.
-`src/main.tsx` then marks `<html class="mac-app">`, and `tokens.css` leaves 78px at the header's left
+`src/main.tsx` then marks `<html class="mac-app">`, and `src/styles/frame.css` leaves 86px at the header's left
 for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
 Sign up, which have no header, get a thin strip along the top to drag by.
 
 Signed in, the page's background is see-through there, so the window's own translucent material
-shows through the sidebar and the header; the page (`.app-main`) stays solid. The frame sets the Dock
+shows through the panel and the header; the page (`.app-main`) stays solid. The frame sets the Dock
 badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
-checks it), and opens or closes the sidebar on the app's View → Toggle Sidebar, which sends an
-`oryxa-hub:toggle-sidebar` event. See `desktop/README.md`.
+checks it), and shows or hides the panel on the app's View → Show or Hide Panel, which sends an
+`oryxa-hub:toggle-sidebar` event. A page the app's menu opens arrives as `oryxa-hub:navigate`, which
+a click on a notification sends too. See `desktop/README.md`.
 
 ## Layout
 
 ```
-src/auth.tsx      who is signed in, as the hub's `me` answers
-src/router.tsx    the routes; "/" opens a new conversation
-src/frame.tsx     header and sidebar: navigation, the main agent, its chats, account
-src/pages/        one file per page; each exports a page and a view that takes its state
-src/data/         one module per page (stand-ins until the hub serves them), and auth.ts
-public/           the design's pictures (see "Where to restyle")
+src/auth.tsx           who is signed in, as the hub's `me` answers
+src/router.tsx         the routes; "/" opens a new conversation, and Settings opens over the last one
+src/frame.tsx          the header, the page and the panel beside it
+src/main-agent.tsx     the person's main agent, loaded once and shared
+src/panel.tsx          what the panel shows and how wide it is, for whoever asks it to
+src/agent-panel.tsx    the panel itself: the agent, then one of its four views
+src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
+src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
+                       small-window.tsx; live-view.tsx is Amazon's player
+src/tool-row.tsx       what the agent did, in one line that opens into its steps
+src/composer.tsx       the message box; choice.tsx is a question with its choices
+src/day.tsx            the day dial in Settings
+src/notify.ts          the browser's notifications: a yes is needed, a task is done
+src/pages/             one file per page; each exports a page and a view that takes its state
+src/data/              one module for each thing the hub keeps, and auth.ts
+src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it
+public/                the design's pictures (see "Where to restyle")
 ```
 
 Settings has a This Mac tab there, when the app gives the page its bridge, `window.thisMac`
@@ -138,12 +179,13 @@ without the bridge, has no such tab.
 | Who is signed in: email, organization name | Real (`me`) |
 | Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
-| List of older conversations | Stand-in: kept in this browser, per person, cleared on sign-out |
-| Your chosen name, inbox count, agent state | Stand-in |
-| Agents, Agent | Stand-in |
+| List of older conversations | Real |
+| The agent: its name, job, instructions, permission, on or off | Real: the hub keeps them. Its turns read only the permission so far, so the rest is kept but not acted on, and only this app holds a message back while it is off |
+| The agent's live browser, Take over, Give back | Real |
+| Inbox count | Always 0 until the hub serves the inbox |
 | Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
-| Settings: profile, account, Sign out, This Mac | Real |
-| Settings: quiet hours | Stand-in |
+| Settings: profile, working and quiet hours, account, Sign out, This Mac | Real |
+| Notifications | Real, from this browser while the app is open; silent in the quiet hours |
 | Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |
 
-Stand-in data is marked on screen. It lives in memory and resets on reload.
+The hidden pages' stand-in data is marked on screen, lives in memory and resets on reload.

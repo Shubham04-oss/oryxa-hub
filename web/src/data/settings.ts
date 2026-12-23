@@ -1,49 +1,73 @@
-// The person's own profile, reach, quiet hours and data.
+// The person's own profile, as the hub keeps it, and their data.
 import { NotAvailable } from "../ui.tsx";
 import { frameChanged } from "./frame.ts";
 import { hub } from "./hub.ts";
-import { pause } from "./stand-in.ts";
 
+/** Times are "HH:MM". What the person has not set is "", and the page shows it so. */
 export type Profile = {
   name: string;
   timeZone: string;
   workStart: string;
   workEnd: string;
+  quietStart: string;
+  quietEnd: string;
 };
 
-export type QuietHours = { start: string; end: string };
-
-export type Settings = {
-  profile: Profile;
-  quietHours: QuietHours;
-};
-
-// ponytail: quiet hours stay in this module's memory: the hub has no home for them until the owner
-// confirms them. Export and delete are not designed yet (ORY-377).
-let quietHours: QuietHours = { start: "21:00", end: "08:00" };
-let lastName: string | null = null;
+export type Settings = { profile: Profile };
 
 export async function loadSettings(): Promise<Settings> {
-  const { profile } = await hub<{ profile: Profile }>("GET", "profile");
-  lastName = profile.name || null;
+  const { profile } = await hub<Settings>("GET", "profile");
+  // A hub that is behind this page, or rolled back, knows no quiet hours.
   return {
-    // A suggestion until saved: the hub holds no time zone until the person gives one.
-    profile: { ...profile, timeZone: profile.timeZone || browserTimeZone() },
-    quietHours: { ...quietHours },
+    profile: { ...profile, quietStart: profile.quietStart ?? "", quietEnd: profile.quietEnd ?? "" },
   };
 }
 
-const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
 export async function saveProfile(profile: Profile): Promise<void> {
   await hub("PUT", "profile", profile);
-  lastName = profile.name.trim() || null;
   frameChanged();
 }
 
-export async function saveQuietHours(next: QuietHours): Promise<void> {
-  await pause();
-  quietHours = next;
+const unsaved = new EventTarget();
+
+/** What a person set did not save, and Settings is no longer there to say so; or it now has. */
+export function leaveUnsaved(person: string, profile?: Profile) {
+  unsaved.dispatchEvent(new CustomEvent("change", { detail: { person, profile } }));
+}
+
+/** Hears of this person's own, never of whoever was signed in before. */
+export function onUnsaved(person: string, hear: (profile?: Profile) => void) {
+  const listen = (event: Event) => {
+    const { detail } = event as CustomEvent<{ person: string; profile?: Profile }>;
+    if (detail.person === person) hear(detail.profile);
+  };
+  unsaved.addEventListener("change", listen);
+  return () => unsaved.removeEventListener("change", listen);
+}
+
+/** "14:30" in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
+export function timeIn(zone: string, at = Date.now()): string {
+  const read = (timeZone?: string) =>
+    new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
+    }).format(at);
+  try {
+    return read(zone || undefined);
+  } catch {
+    return read();
+  }
+}
+
+/** Whether it is the person's quiet hours, which may run past midnight. */
+export function isQuiet({ timeZone, quietStart, quietEnd }: Profile, at = Date.now()): boolean {
+  if (!quietStart || !quietEnd) return false;
+  const now = timeIn(timeZone, at);
+  return quietStart <= quietEnd
+    ? quietStart <= now && now < quietEnd
+    : quietStart <= now || now < quietEnd;
 }
 
 /** The settings on this page as one file: not yet all of the person's data. */
@@ -55,9 +79,3 @@ export async function exportData(): Promise<Blob> {
 export async function deleteData(): Promise<void> {
   throw new NotAvailable();
 }
-
-/**
- * The name the person chose, as last loaded or saved here; null until they choose one.
- * @deprecated The frame reads it from the hub (`loadFrame`).
- */
-export const chosenName = () => lastName;

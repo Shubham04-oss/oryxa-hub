@@ -10,11 +10,7 @@ export type Frame = {
   displayName: string | null;
   /** Always 0 until the hub serves the inbox. */
   inboxCount: number;
-  /** The main agent's; "working" once the hub reads whether a turn is running. */
-  agentState: "working" | "idle" | "paused";
 };
-
-export const frameIsStandIn = false;
 
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */
 export function dockBadge(count: unknown): number | undefined {
@@ -24,6 +20,17 @@ export function dockBadge(count: unknown): number | undefined {
 }
 
 export const loadFrame = () => hub<Frame>("GET", "frame");
+
+/** The person's own time zone, or unset: none given yet, or one this browser does not know. */
+export async function loadTimeZone(): Promise<string | undefined> {
+  const { profile } = await hub<{ profile: { timeZone: string } }>("GET", "profile");
+  if (!profile.timeZone) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: profile.timeZone }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Real: the agent's own health route, through the same origin as every other agent call. */
 export async function hubReachable(): Promise<boolean> {

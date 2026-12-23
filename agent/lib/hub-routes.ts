@@ -50,11 +50,20 @@ type AgentRow = {
 const AGENT_COLUMNS =
   "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused";
 
-type ProfileRow = { name: string; time_zone: string; work_start: string; work_end: string };
+type ProfileRow = {
+  name: string;
+  time_zone: string;
+  work_start: string;
+  work_end: string;
+  quiet_start: string;
+  quiet_end: string;
+};
 // Unset is '', as the web app's form holds it.
 const PROFILE_COLUMNS = `pr.name, coalesce(p.time_zone, '') as time_zone,
   coalesce(to_char(pr.work_start, 'HH24:MI'), '') as work_start,
-  coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end`;
+  coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
+  coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
+  coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end`;
 
 type ConversationRow = {
   id: string;
@@ -171,11 +180,14 @@ const isTimeZone = (zone: string) => {
   }
 };
 
-const profileOut = (row: ProfileRow | undefined): Profile => ({
+const profileOut = (row: ProfileRow | undefined) => ({
   name: row?.name ?? "",
   timeZone: row?.time_zone ?? "",
   workStart: row?.work_start ?? "",
   workEnd: row?.work_end ?? "",
+  // Only the web app reads these yet, so the agent's `Profile` leaves them out.
+  quietStart: row?.quiet_start ?? "",
+  quietEnd: row?.quiet_end ?? "",
 });
 
 /** The verified person's own main agent, as they set it up. */
@@ -213,15 +225,23 @@ export async function saveProfile(
        for update of pr`,
     );
     if (!current) throw new Error("the person has no profile row");
-    const profile = profileIn(next(profileOut(current)));
+    const profile = { ...current, ...profileIn(next(profileOut(current))) };
     const fields = PROFILE_FIELDS.filter((field) => profile[field] !== current[field]);
     if (fields.length === 0) return { fields, changedAt: "" };
     const [row] = await query<{ changed_at: string }>(
       `update profile set name = $2, work_start = nullif($3, '')::time,
-         work_end = nullif($4, '')::time, updated_at = now()
+         work_end = nullif($4, '')::time, quiet_start = nullif($5, '')::time,
+         quiet_end = nullif($6, '')::time, updated_at = now()
        where person_id = $1
        returning ${CHANGED_AT}`,
-      [person.personId, profile.name, profile.work_start, profile.work_end],
+      [
+        person.personId,
+        profile.name,
+        profile.work_start,
+        profile.work_end,
+        profile.quiet_start,
+        profile.quiet_end,
+      ],
     );
     // person's policy shows the whole organization, so the id picks this person's row.
     if (fields.includes("time_zone")) {
@@ -244,15 +264,17 @@ export async function saveProfile(
   };
 }
 
-/** The whole profile, as the Settings page saves it, checked. */
-export function profileIn(input: Record<string, unknown>): ProfileRow {
+/** The whole profile, as the Settings page saves it, checked; without quiet hours if it has none. */
+export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
   const bad = (message: string) => refuse(400, "invalid_profile", message);
-  if (!strictKeys(input, ["name", "timeZone", "workStart", "workEnd"])) {
-    throw bad("A profile is a name, a time zone and working hours.");
+  if (!strictKeys(input, ["name", "timeZone", "workStart", "workEnd", "quietStart", "quietEnd"])) {
+    throw bad("A profile is a name, a time zone, working hours and quiet hours.");
   }
   const text = (key: string) => {
     const value = input[key];
-    if (typeof value !== "string") throw bad("A profile is a name, a time zone and working hours.");
+    if (typeof value !== "string") {
+      throw bad("A profile is a name, a time zone, working hours and quiet hours.");
+    }
     return value.trim();
   };
   const profile = {
@@ -270,7 +292,14 @@ export function profileIn(input: Record<string, unknown>): ProfileRow {
   for (const time of [profile.work_start, profile.work_end]) {
     if (time && !TIME.test(time)) throw bad("Working hours are times, such as 09:00.");
   }
-  return profile;
+  // An older page or Mac app sends no quiet hours: the ones the person has stay.
+  if (!("quietStart" in input || "quietEnd" in input)) return profile;
+  const quiet = { quiet_start: text("quietStart"), quiet_end: text("quietEnd") };
+  for (const time of [quiet.quiet_start, quiet.quiet_end]) {
+    if (time && !TIME.test(time)) throw bad("Quiet hours are times, such as 22:00.");
+  }
+  if (!quiet.quiet_start !== !quiet.quiet_end) throw bad("Quiet hours need a start and an end.");
+  return { ...profile, ...quiet };
 }
 
 /** A new conversation's title: its first line, as the web app cuts it. */

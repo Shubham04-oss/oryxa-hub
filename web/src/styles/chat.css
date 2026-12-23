@@ -1,0 +1,736 @@
+/* The chat, copied from the design canvas (Main, Composer, ToolRow, Choice): the thread, then the box
+   under it, or the box alone in the middle of a new one. */
+.chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 0 28px 16px;
+}
+
+/* An icon's line is as heavy as what it is in says: the smaller it is drawn, the heavier. */
+:is(.chat, .chat-foot) {
+  stroke-width: 2;
+}
+
+:is(.chat, .chat-foot) .icon {
+  stroke-width: inherit;
+}
+
+.chat[data-new] {
+  align-items: center;
+  justify-content: safe center;
+  gap: 22px;
+  padding-bottom: 46px;
+}
+
+.chat[data-new] > h1 {
+  text-align: center;
+}
+
+/* Wider than the column by its padding, so the planet has room at the left; it fades at both ends. */
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-height: 0;
+  margin: 0 -28px;
+  overflow-y: auto;
+  -webkit-mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+
+.thread-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 22px 28px 28px;
+}
+
+.message {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.message[data-role="user"] {
+  align-items: flex-end;
+  align-self: flex-end;
+  max-width: 78%;
+}
+
+.message[data-role="agent"] {
+  margin-left: 16px;
+}
+
+.message-mine {
+  max-width: 100%;
+  padding: 8px 13px;
+  white-space: pre-wrap;
+  background: #1f1f1f;
+  border-radius: 14px 14px 6px 14px;
+}
+
+.message-files,
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-files {
+  justify-content: flex-end;
+}
+
+:is(.message-files, .composer-files) {
+  font: var(--type-label);
+}
+
+:is(.message-files, .composer-files) > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+:is(.message-files, .composer-files) > li > .icon {
+  color: var(--ink-muted);
+}
+
+.message-files > li {
+  height: 26px;
+  padding: 0 11px 0 9px;
+}
+
+/* The agent's planet, by the newest line while the panel is hidden. */
+.planet {
+  position: absolute;
+  top: -5px;
+  left: -40px;
+}
+
+.message-cards > .planet {
+  top: 17px;
+}
+
+.message:has(> .tools) > .planet {
+  top: -3px;
+}
+
+/* A card stands apart from what was said before it, as a line of its own would. */
+.message-cards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:is(.tools, .message-body) ~ .message-cards {
+  margin-top: 16px;
+}
+
+/* Clear of the fade when Show brings it back. */
+.message-cards > [data-interaction] {
+  scroll-margin: 28px;
+}
+
+.message-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.message-body > * {
+  max-width: 100%;
+  margin: 0;
+}
+
+.message-body :is(h1, h2, h3, h4, h5, h6) {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+.message-body :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 1.25em;
+}
+
+.message-body li > :is(ul, ol) {
+  margin: 6px 0 0;
+}
+
+.message-body blockquote {
+  padding-left: 13px;
+  color: var(--ink-muted);
+  box-shadow: inset 2px 0 0 var(--surface-300);
+}
+
+.message-body code {
+  padding: 1px 4px;
+  font: var(--type-code);
+  background: var(--wash);
+  border-radius: 4px;
+}
+
+.message-body pre {
+  overflow-x: auto;
+  padding: 10px 13px;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.message-body pre code {
+  padding: 0;
+  background: none;
+}
+
+.message-body table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.message-body :is(th, td) {
+  padding: 4px 8px;
+  text-align: start;
+  border: 1px solid var(--surface-300);
+}
+
+/* The tool row: every call a reply made as one quiet sentence, which opens to one line per step. Red
+   never, as a reply's failure says itself. */
+.tools {
+  min-width: 0;
+  font: var(--type-label);
+  stroke-width: 2.2;
+}
+
+.tool-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tool-row,
+.tool-call,
+.tool-result {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  font: var(--type-label);
+  color: var(--ink);
+  text-align: start;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.tool-row {
+  gap: 8px;
+  height: 28px;
+  margin: 0 0 0 -6px;
+  padding: 0 10px 0 6px;
+  color: var(--ink-soft);
+}
+
+.tool-stack {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.tool-stack > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  background: #2a2a2a;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--surface-100);
+}
+
+.tool-stack > span + span {
+  margin-left: -3px;
+}
+
+.tool-ring {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.tool-tail,
+.tools :is(button, a, dd) > .icon {
+  flex-shrink: 0;
+  color: var(--ink-faint);
+}
+
+/* Where there is no room for both, the step's own words keep more of it. */
+.tool-row > .tool-tail {
+  flex-shrink: 4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tools button > .icon {
+  transition: rotate 0.15s ease;
+}
+
+.tools button[data-panel-open] > .icon {
+  rotate: 180deg;
+}
+
+.tool-watch {
+  height: 26px;
+  padding: 0 11px;
+}
+
+.tool-steps {
+  display: flex;
+  flex-direction: column;
+  max-width: 620px;
+  margin: 6px 0 13px;
+  padding: 0;
+  list-style: none;
+}
+
+.tool-steps > li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.tool-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tool-step {
+  min-width: 0;
+}
+
+/* The line down to the next step. */
+.tool-steps > li:not(:last-child) > .tool-rail::after {
+  flex: 1;
+  width: 1px;
+  min-height: 10px;
+  margin: 4px 0;
+  content: "";
+  background: #333333;
+}
+
+.tool-steps > li:not(:last-child) > .tool-step {
+  padding-bottom: 8px;
+}
+
+.tool-mark {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--ink-soft);
+  background: var(--surface-300);
+  border-radius: 50%;
+}
+
+li[data-tone="bad"] .tool-mark {
+  color: var(--ink-muted);
+  background: none;
+  box-shadow: inset 0 0 0 1.5px #7a7a7a;
+}
+
+.tool-call {
+  gap: 6px;
+  width: fit-content;
+  min-height: 24px;
+}
+
+a.tool-call {
+  stroke-width: 2.4;
+}
+
+:is(button, a).tool-call {
+  height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
+}
+
+.tool-results {
+  margin: 6px 0;
+  padding: 6px;
+  list-style: none;
+  background: #161616;
+  border-radius: var(--radius-card);
+}
+
+.tool-result {
+  justify-content: space-between;
+  gap: 13px;
+  height: 28px;
+  padding: 0 10px;
+}
+
+.tool-site {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.tool-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 584px;
+  margin: 6px 0 13px;
+  padding: 10px 14px;
+  background: #161616;
+  border-radius: var(--radius-card);
+}
+
+.tool-changes > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 13px;
+}
+
+:is(.tool-changes, .ask-rows) dt {
+  color: var(--ink-muted);
+}
+
+:is(.tool-changes, .ask-rows) dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+:is(.tool-changes, .ask-rows) del {
+  color: var(--ink-faint);
+}
+
+/* What a yes changes, in the card that asks. */
+.ask-rows {
+  margin: 0;
+  padding: 4px 0;
+  font: var(--type-label);
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.ask-rows > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 13px;
+}
+
+.ask-rows dt {
+  flex: 1 0 auto;
+}
+
+.ask-rows dd {
+  justify-content: flex-end;
+}
+
+/* A question with choices, in the same card. */
+.pick {
+  gap: 16px;
+}
+
+.pick-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pick-list {
+  overflow: hidden;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 8px 13px;
+  font: var(--type-label);
+  transition: background-color 0.12s ease;
+}
+
+:is(.pick-row + .pick-row, [role="radiogroup"] + .pick-own) {
+  box-shadow: var(--line-row);
+}
+
+.pick-row:has(:focus-visible) {
+  border-radius: var(--radius-box);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.pick-words {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  min-width: 0;
+  color: var(--ink-muted);
+}
+
+.pick-words > :first-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pick-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: transparent;
+  stroke-width: 2.4;
+  border-radius: 50%;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px #7a7a7a;
+}
+
+.pick-mark[data-checked] {
+  color: var(--ink-on-accent);
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.pick-own {
+  display: block;
+  width: 100%;
+  height: 36px;
+  padding: 0 13px;
+  font: 400 13px / 18px var(--font-sans);
+  background: none;
+  border: 0;
+  border-radius: 0 0 var(--radius-box) var(--radius-box);
+  outline: none;
+}
+
+.pick-own:first-child {
+  border-radius: var(--radius-box);
+}
+
+.pick .pick-own:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+}
+
+/* The box, and above it what waits or went wrong. */
+.chat-foot {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 10px;
+  /* Its own, since the panel sets smaller type and holds this while the browser fills the page. */
+  font: var(--type-body);
+}
+
+.chat[data-new] > .chat-foot {
+  width: 100%;
+  max-width: 600px;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  background: #171717;
+  border-radius: 22px;
+  box-shadow: var(--line-card);
+  transition: box-shadow 0.15s ease;
+}
+
+.composer:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
+}
+
+.composer-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 0 17px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.composer-waiting > .trunc {
+  flex: 1;
+}
+
+.composer-waiting > .btn {
+  height: 26px;
+  padding: 0 11px;
+}
+
+.composer-files {
+  padding: 10px 10px 0;
+}
+
+.composer-files > li {
+  height: 28px;
+  padding: 0 2px 0 10px;
+}
+
+.composer-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 7px;
+}
+
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 188px;
+  margin: 0;
+  padding: 5px 4px;
+  resize: none;
+  background: none;
+  border: 0;
+  outline: none;
+  field-sizing: content;
+}
+
+.composer-acts {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.composer-button {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    scale 0.15s ease;
+}
+
+.composer-files .composer-button {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2.4;
+}
+
+.composer-button.stop {
+  color: var(--ink);
+  background: #ffffff0d;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+
+.composer-button.stop > span {
+  width: 11px;
+  height: 11px;
+  background: currentColor;
+  border-radius: 3px;
+}
+
+.composer-button.send {
+  color: var(--ink-on-accent);
+  stroke-width: 2.2;
+  background: var(--ink);
+}
+
+.composer-button.send[aria-disabled="true"] {
+  color: var(--ink-faint);
+  background: var(--wash);
+}
+
+/* What happens now, its words lit from left to right. */
+.shimmer {
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--ink-muted) 40%, #ffffff 50%, var(--ink-muted) 60%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+@media (hover: hover) {
+  :is(button, a):is(.tool-row, .tool-call, .tool-result):hover {
+    background-color: var(--wash);
+  }
+
+  .pick-row:hover {
+    background: #ffffff0d;
+  }
+
+  .composer-button:not(.send, :disabled):hover {
+    background: var(--wash-strong);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .chat {
+    padding: 0 12px 12px;
+  }
+
+  .thread {
+    margin: 0 -12px;
+  }
+
+  .thread-lines {
+    padding: 22px 12px 28px;
+  }
+
+  /* No room for where or which step: the open row says it. */
+  .tool-row:has(.tool-ring) > .tool-tail {
+    display: none;
+  }
+
+  /* No margin to stand in, so the lines make room for the planet. */
+  .thread:has(.planet) .message[data-role="agent"] {
+    margin-left: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-button:not(:disabled, [aria-disabled="true"]):active {
+    scale: 0.94;
+  }
+
+  .shimmer {
+    animation: shimmer 2s linear infinite;
+  }
+}

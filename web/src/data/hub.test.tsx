@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotAvailable } from "../ui.tsx";
-import { loadAgent, loadRoster, removeAgent, saveAgent } from "./agents.ts";
+import { loadRoster, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
-import { listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
-import { frameChanges, loadFrame } from "./frame.ts";
+import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
+import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
 
@@ -98,48 +98,49 @@ describe("the hub's data routes", () => {
     await expect(hub("GET", "profile")).rejects.toMatchObject({ code: "person_removed" });
   });
 
-  it("agents: an unknown one is not found; a change and a removal go to that agent", async () => {
+  it("agents: a change goes to that agent, and the frame hears of it once it is saved", async () => {
     const calls = fakeHub({
-      "/eve/v1/hub/agents/nope": [[404, { ok: false, code: "agent_not_found", error: "No." }]],
       "/eve/v1/hub/agents/a1": [
         [200, { ok: true, agent: { ...row, state: "paused" } }],
-        [200, { ok: true }],
+        [404, { ok: false, code: "agent_not_found", error: "No." }],
       ],
     });
     let changed = 0;
     const count = () => changed++;
     frameChanges.addEventListener("change", count);
-    expect(await loadAgent("nope")).toEqual({ agent: null, laptopPaired: false });
-    expect(changed).toBe(0);
-    expect(await saveAgent("a1", { state: "paused" })).toEqual({
-      ...row,
-      state: "paused",
-      uses: [],
-      timers: [],
-      lately: [],
+    expect(await saveAgent("a1", { state: "paused" })).toEqual({ ...row, state: "paused" });
+    expect(changed).toBe(1);
+    await expect(saveAgent("a1", { state: "idle" })).rejects.toMatchObject({
+      code: "agent_not_found",
     });
-    await removeAgent("a1");
-    expect(changed).toBe(2);
+    expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);
-    expect(calls.slice(1).map(({ method, body }) => [method, body])).toEqual([
+    expect(calls.map(({ method, body }) => [method, body])).toEqual([
       ["PATCH", { state: "paused" }],
-      ["DELETE", undefined],
+      ["PATCH", { state: "idle" }],
     ]);
   });
 
-  it("settings: the profile is the hub's; the time zone is suggested until one is saved", async () => {
-    const profile = { name: "", timeZone: "", workStart: "", workEnd: "" };
+  it("the person's time zone is theirs, or unset when they gave none this browser knows", async () => {
+    const zones = ["Asia/Kolkata", "", "Mars/Olympus_Mons"];
+    fakeHub({ "/eve/v1/hub/profile": zones.map((timeZone) => [200, { profile: { timeZone } }]) });
+    expect([await loadTimeZone(), await loadTimeZone(), await loadTimeZone()]).toEqual([
+      expect.stringMatching(/^Asia\/(Kolkata|Calcutta)$/),
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("settings: the profile is the hub's, quiet hours too; what is not set stays so", async () => {
+    const quiet = { quietStart: "22:00", quietEnd: "08:00" };
+    const profile = { name: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
     const calls = fakeHub({
       "/eve/v1/hub/profile": [
         [200, { profile }],
         [200, { ok: true }],
       ],
     });
-    const settings = await loadSettings();
-    expect(settings.profile).toEqual({
-      ...profile,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
+    expect((await loadSettings()).profile).toEqual(profile);
     let changed = 0;
     const count = () => changed++;
     frameChanges.addEventListener("change", count);
@@ -147,6 +148,30 @@ describe("the hub's data routes", () => {
     expect(calls[1]).toMatchObject({ method: "PUT", body: { ...profile, name: "Ada" } });
     expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);
+  });
+
+  it("a hub from before quiet hours has none set, rather than something odd", async () => {
+    const profile = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
+    fakeHub({ "/eve/v1/hub/profile": [[200, { profile }]] });
+    expect(await loadSettings()).toEqual({ profile: { ...profile, quietStart: "", quietEnd: "" } });
+  });
+
+  it("conversations: one whose first message still waits in this tab is listed, to its own person", async () => {
+    const at = (hour: number) => new Date(Date.UTC(2026, 11, 22, hour)).toISOString();
+    const listed = { id: "c2", title: "Hire", lastActive: at(10) };
+    const answer = [200, { conversations: [listed] }] as [number, unknown];
+    fakeHub({ "/eve/v1/hub/conversations": [answer, answer, answer] });
+    const wait = (id: string, hour: number, text: string) =>
+      keepHeld("p1", id, [{ id: `${id} ${hour}`, at: at(hour), text, files: [] }]);
+    wait("c1", 9, "Draft the update\nfor the board");
+    wait("c2", 11, "More of the same");
+    const own = { id: "c1", title: "Draft the update", lastActive: at(9) };
+    expect(await listChats("p1")).toEqual([listed, own]);
+    wait("c1", 12, "Draft the update\nfor the board");
+    expect(await listChats("p1")).toEqual([{ ...own, lastActive: at(12) }, listed]);
+    expect(await listChats("p")).toEqual([listed]);
+    keepHeld("p1", "c1", []);
+    keepHeld("p1", "c2", []);
   });
 
   it("conversations: listed, opened from eve's session, started and recorded on the hub", async () => {
@@ -164,7 +189,7 @@ describe("the hub's data routes", () => {
         [200, { conversation: { ...conversation, session: "ses_2" } }],
       ],
     });
-    expect(await listChats()).toEqual(list);
+    expect(await listChats("p1")).toEqual(list);
     // Not in this person's list, or not started yet: it opens empty.
     expect(await loadChat("c1")).toEqual({});
     expect(await loadChat("c2")).toEqual({});

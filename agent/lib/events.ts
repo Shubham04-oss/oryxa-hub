@@ -36,7 +36,14 @@ export const AGENT_FIELDS = [
   "paused_at",
 ] as const;
 /** What a person may change on their profile, as `profile.changed` names it. */
-export const PROFILE_FIELDS = ["name", "time_zone", "work_start", "work_end"] as const;
+export const PROFILE_FIELDS = [
+  "name",
+  "time_zone",
+  "work_start",
+  "work_end",
+  "quiet_start",
+  "quiet_end",
+] as const;
 /** How an approval ended: the person's yes or no, or eve's word for why it ended without one. */
 const DECISIONS = [
   "approved",

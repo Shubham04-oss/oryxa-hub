@@ -10,17 +10,18 @@ nothing from `web/`, and the Mac keeps only what a browser profile keeps (cookie
 What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
 
 - **The window.** Dark always (`nativeTheme.themeSource`). The Mac's own translucent material
-  (`vibrancy: "sidebar"`) shows through the web app's sidebar and header; the page itself stays
-  solid. The window buttons sit in the web app's 44px header, centred on it, 16px from the left;
-  the header leaves them 78px. The window opens where it was last, moved back onto a screen that
+  (`vibrancy: "sidebar"`) shows through the web app's panel and header; the page itself stays
+  solid. The window buttons sit in the web app's 40px header, centred on it, 16px from the left;
+  the header leaves them 86px. The window opens where it was last, moved back onto a screen that
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
-  800×600, below which the web app folds its sidebar away.
+  800×600, which keeps the panel beside the page.
 - **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
-  Window), Edit, View (Reload, Toggle Sidebar ⌃⌘S, zoom, Full Screen), Agents
-  (Agents ⌘1, Agent on This Mac ⌘2), Window and Help. macOS names the app menu after the app, so the design's "oryxa"
-  reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
-  `src/rules.ts`), the way a link inside it does, so nothing reloads. Toggle Sidebar sends the page
-  an `oryxa-hub:toggle-sidebar` event, which the web app's frame listens for.
+  Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Agents (Agent on This
+  Mac ⌘2), Window and Help. macOS names the app menu after the app, so the design's "oryxa" reads
+  "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
+  `src/rules.ts`), the way a link inside it does, so nothing reloads. Show or Hide Panel sends the
+  page an `oryxa-hub:toggle-sidebar` event, named for what stood there before, which the web app's
+  frame listens for.
 - **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
@@ -129,8 +130,8 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
   (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
   (never whose they are), their sign-ins, the workspace folder, and opening at login. It is a page from the network, so that
   bridge never carries a command, a file or a message to the agent, and `src/this-mac.ts` answers only
-  the web app's own top page. Main sends the page three fixed scripts: the menu's page items, Toggle
-  Sidebar, and a request to renew its sign-in, so the app can read the agent's settings as the person.
+  the web app's own top page. Main sends the page three fixed scripts: the menu's page items, Show or
+  Hide Panel, and a request to renew its sign-in, so the app can read the agent's settings as the person.
   In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
@@ -195,6 +196,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A tray icon, and a menu item to check for updates or restart into one now.
 - The hub's own chats on the person's Claude or Codex (the hybrid run mode, milestone 2).
 - ⌘K search: the design draws it, but there is no screen for it yet.
-- Native notifications: the web app sends none yet.
+- Notifications while the app is closed: the web app sends them, through the web's own API, only
+  while its window is open.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
   tries again.

@@ -33,7 +33,10 @@ type Answer = {
   agents?: Agent[];
   agent?: Agent;
   laptopPaired?: boolean;
-  profile?: { name: string; timeZone: string; workStart: string; workEnd: string };
+  profile?: Record<
+    "name" | "timeZone" | "workStart" | "workEnd" | "quietStart" | "quietEnd",
+    string
+  >;
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
   url?: string;
@@ -353,10 +356,23 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
   test("the profile: saved whole, the time zone on the person, the chosen name in the frame", async () => {
     const ada = await newPerson();
-    assert.deepEqual((await ada.call("GET", "profile")).body, {
-      profile: { name: "", timeZone: "", workStart: "", workEnd: "" },
-    });
-    const profile = { name: "Ada", timeZone: "Asia/Kolkata", workStart: "09:30", workEnd: "18:00" };
+    const unset = {
+      name: "",
+      timeZone: "",
+      workStart: "",
+      workEnd: "",
+      quietStart: "",
+      quietEnd: "",
+    };
+    assert.deepEqual((await ada.call("GET", "profile")).body, { profile: unset });
+    const profile = {
+      name: "Ada",
+      timeZone: "Asia/Kolkata",
+      workStart: "09:30",
+      workEnd: "18:00",
+      quietStart: "22:00",
+      quietEnd: "07:30",
+    };
     assert.deepEqual((await ada.call("PUT", "profile", profile)).body, { ok: true });
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile });
     assert.equal((await ada.call("GET", "frame")).body.displayName, "Ada");
@@ -380,15 +396,51 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(
       events.map(({ id, time, ...rest }) => rest),
       [
-        { ...who, data: { fields: ["name", "time_zone", "work_start", "work_end"] } },
+        {
+          ...who,
+          data: {
+            fields: ["name", "time_zone", "work_start", "work_end", "quiet_start", "quiet_end"],
+          },
+        },
         { ...who, data: { fields: ["name", "work_end"] } },
       ],
     );
-    assert.doesNotMatch(JSON.stringify(events), /Ada|Kolkata|09:30/);
+    assert.doesNotMatch(JSON.stringify(events), /Ada|Kolkata|09:30|22:00/);
+  });
+
+  test("quiet hours: an older page's save leaves them as they are, and empty ones clear them", async () => {
+    const ada = await newPerson();
+    const older = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
+    await ada.call("PUT", "profile", { ...older, quietStart: "22:00", quietEnd: "07:30" });
+    published();
+
+    assert.deepEqual((await ada.call("PUT", "profile", { ...older, name: "Ada L" })).body, {
+      ok: true,
+    });
+    const kept = { ...older, name: "Ada L", quietStart: "22:00", quietEnd: "07:30" };
+    assert.deepEqual((await ada.call("GET", "profile")).body.profile, kept);
+
+    await ada.call("PUT", "profile", { ...kept, quietEnd: "08:00" });
+    const cleared = { ...kept, quietStart: "", quietEnd: "" };
+    await ada.call("PUT", "profile", cleared);
+    assert.deepEqual((await ada.call("GET", "profile")).body.profile, cleared);
+    assert.deepEqual(
+      published().map(({ data }) => data),
+      [{ fields: ["name"] }, { fields: ["quiet_end"] }, { fields: ["quiet_start", "quiet_end"] }],
+    );
+    // The table keeps the rule too: a start and an end, or neither.
+    await assert.rejects(
+      superuser(`update profile set quiet_start = '22:00' where person_id = '${ada.person}'`),
+      /profile_quiet_hours/,
+    );
   });
 
   test("a profile the hub does not take is refused, and changes nothing", async () => {
     const ada = await newPerson();
+    const quiet = { quietStart: "22:00", quietEnd: "07:30" };
+    const saved = { name: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
+    await ada.call("PUT", "profile", saved);
+    published();
     const fine = { name: "Ada", timeZone: "UTC", workStart: "", workEnd: "" };
     for (const wrong of [
       {},
@@ -401,11 +453,23 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       { ...fine, timeZone: "Asia/Kolkata; drop table person" },
       { ...fine, workStart: "9am" },
       { ...fine, workEnd: "24:00" },
+      { ...fine, ...quiet, quietStart: "10pm" },
+      { ...fine, ...quiet, quietEnd: "24:00" },
+      { ...fine, ...quiet, quietEnd: null },
+      // One without the other, whether the other is empty or not there at all.
+      { ...fine, quietStart: "23:00", quietEnd: "" },
+      { ...fine, quietStart: "", quietEnd: "08:00" },
+      { ...fine, quietStart: "23:00" },
+      { ...fine, quietEnd: "" },
     ]) {
       const refused = await ada.call("PUT", "profile", wrong);
-      assert.deepEqual([refused.status, refused.body.code], [400, "invalid_profile"]);
+      assert.deepEqual(
+        [refused.status, refused.body.code],
+        [400, "invalid_profile"],
+        JSON.stringify(wrong),
+      );
     }
-    assert.equal((await ada.call("GET", "profile")).body.profile?.name, "");
+    assert.deepEqual((await ada.call("GET", "profile")).body.profile, saved);
     assert.deepEqual(published(), []);
   });
 

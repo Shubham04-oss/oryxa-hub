@@ -23,7 +23,7 @@ export function openLocalAgent(fromHub: (route: string) => Promise<unknown>) {
     show: false,
     title: "Agent on This Mac",
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 15 },
+    trafficLightPosition: { x: 16, y: 13 },
     vibrancy: "sidebar",
     visualEffectState: "followWindow",
     backgroundColor: "#00000000",

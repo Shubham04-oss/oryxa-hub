@@ -1,5 +1,5 @@
 // What the page shows, worked out from the agent's events.
-import type { Row } from "../../../web/src/tool-row.tsx";
+import type { Row, Step } from "../../../web/src/tool-row.tsx";
 import type { AgentEvent } from "./agent.ts";
 import type { App, Call, Choice, End, Question } from "./driver.ts";
 
@@ -82,49 +82,64 @@ function step(reply: Message, event: AgentEvent): Message {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const said = {
-  command: (n: number) => `Ran ${plural(n, "command")}`,
-  write: (n: number) => `Changed ${plural(n, "file")}`,
-  read: (n: number) => `Read ${plural(n, "file")}`,
-  search: (n: number) => (n === 1 ? "Searched the workspace" : `Searched the workspace ${n} times`),
-  web: (n: number) => (n === 1 ? "Searched the web" : `Searched the web ${n} times`),
-  page: (n: number) => `Read ${plural(n, "page")}`,
+  web: (n: number) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
+  page: (n: number) => `read ${plural(n, "page")}`,
+  command: (n: number) => `ran ${plural(n, "command")}`,
+  write: (n: number) => `changed ${plural(n, "file")}`,
+  read: (n: number) => `read ${plural(n, "file")}`,
+  search: (n: number) => (n === 1 ? "searched the workspace" : `searched the workspace ${n} times`),
 };
-const notes = { failed: "failed", refused: "you said no" } as const;
+const icons = {
+  web: "search",
+  page: "page",
+  command: "terminal",
+  write: "pencil",
+  read: "page",
+  search: "search",
+} as const;
+const firstLine = (text: string) => text.split("\n")[0] ?? "";
 
-/** The web app's tool row (ORY-387) for a reply's calls: folded into counts, one line per call. */
+/** The web app's tool row for a reply's calls: folded into one sentence, one line per call. */
 export function rowOf({ calls, asks, end }: Message): Row | undefined {
-  if (calls.length === 0) return undefined;
-  const parts: Row["parts"] = [];
-  for (const kind of ["web", "page", "command", "write", "read", "search"] as const) {
+  const last = calls.at(-1);
+  if (!last) return undefined;
+  const did = Object.entries(said).flatMap(([kind, words]) => {
     const n = calls.filter((c) => c.kind === kind && c.outcome === "done").length;
-    if (n) parts.push({ text: said[kind](n), tone: "plain" });
-  }
+    return n ? [words(n)] : [];
+  });
   const failed = calls.filter((c) => c.outcome === "failed").length;
-  if (failed) parts.push({ text: `${failed} failed`, tone: "plain" });
-  const refused = calls.some((c) => c.outcome === "refused");
-  if (refused) parts.push({ text: "You said no", tone: "plain" });
+  if (failed) did.push(`${failed} failed`);
+  if (calls.some((c) => c.outcome === "refused")) did.push("you said no");
+  const sentence = did.join(", ").replace(/^./, (first) => first.toUpperCase());
 
-  const running = calls.findLast((c) => c.outcome === "running");
-  let glyph: Row["glyph"] = refused ? "refused" : "done";
+  const step = ({ id, kind, text, outcome }: Message["calls"][number]): Step => {
+    if (outcome === "failed") return { id, icon: "cross", text, meta: "failed", tone: "bad" };
+    if (outcome === "refused") return { id, icon: "cross", text, meta: "you said no", tone: "bad" };
+    if (outcome === "done") return { id, icon: icons[kind], text };
+    return end === "stopped"
+      ? { id, icon: "stop", text, tone: "bad" }
+      : { id, icon: icons[kind], text, ...(!end && { tone: "live" as const }) };
+  };
+  const row = (says: string, rest: Partial<Row> = {}): Row => ({
+    says,
+    live: false,
+    stack: [...new Set(calls.map(({ kind }) => icons[kind]))],
+    steps: calls.map(step),
+    openable: true,
+    ...rest,
+  });
   if (asks.length) {
     const choosing = asks.every((ask) => "choices" in ask);
-    parts.push({ text: `Waiting for your ${choosing ? "answer" : "yes"}`, tone: "gold" });
-    glyph = "waiting";
-  } else if (running && !end) {
-    parts.push({ text: running.text.split("\n")[0] ?? "", tone: "live" });
-    glyph = "running";
-  } else if (end === "stopped") {
-    parts.push({ text: "Stopped", tone: "plain" });
-    glyph = "stopped";
+    return row(sentence || firstLine(last.text), {
+      tail: `Waiting for your ${choosing ? "answer" : "yes"}`,
+    });
   }
-  return {
-    glyph,
-    parts,
-    calls: calls.map(({ id, text, outcome }) => ({
-      id,
-      text,
-      ...(outcome in notes && { meta: notes[outcome as keyof typeof notes] }),
-    })),
-    openable: true,
-  };
+  const running = end ? undefined : calls.findLast((c) => c.outcome === "running");
+  if (running)
+    return row(firstLine(running.text), {
+      live: true,
+      ...(calls.length > 1 && { tail: `Step ${calls.length}` }),
+    });
+  if (end === "stopped") return row("You stopped it", sentence ? { tail: sentence } : {});
+  return row(sentence || firstLine(last.text));
 }
