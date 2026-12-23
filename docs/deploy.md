@@ -320,6 +320,8 @@ aws logs tail /oryxa-hub-dev/hub --since 30m       # eve and cloudflared
 aws logs tail /oryxa-hub-dev/migrate --since 30m
 ```
 
+In the hub's log, `(words left out)` stands for text that could have held what someone wrote.
+
 A hub that stops at once with `Missing settings: ...` is missing a value from step 5, or has some
 of Slack's settings and not all.
 
@@ -372,8 +374,9 @@ Then send the agent a message and look in PostHog, on the EU cloud:
 
 - **Tracing:** one `invoke_agent oryxa-hub` per turn, with its model and tool calls under it. Open one
   and check that it shows ids, names and numbers, and none of what you wrote.
-- **Error tracking:** the hub's errors, grouped by where they were logged. To read one in full, search
-  its `eve_error_id` in the hub's log:
+- **Error tracking:** the hub's errors, grouped by where they were logged. For its code and its place in
+  the code, search its `eve_error_id` in the hub's log. No message is kept in either
+  ([design.md](design.md), section 10); `eve dev` shows them whole:
 
 ```sh
 aws logs tail /oryxa-hub-dev/hub --since 24h --filter-pattern '"<eve_error_id>"'
