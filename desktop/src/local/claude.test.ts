@@ -211,12 +211,18 @@ test("says it searched only when it did, and any other tool by its own name", ()
   };
   assert.deepEqual(shown("Grep", { pattern: "TODO" }), ["search", "Search for TODO"]);
   assert.deepEqual(shown("Glob", { pattern: "*.md" }), ["search", "Search for *.md"]);
+  assert.deepEqual(shown("Grep", {}), ["search", "Search"]);
+  assert.deepEqual(shown("Glob", { pattern: "   " }), ["search", "Search"]);
   for (const [tool, text] of [
     ["mcp__oryxa__linear__create_issue", "Linear: create issue"],
     ["mcp__oryxa__web_search", "Web search"],
     ["mcp__github__search_issues", "Github: search issues"],
+    ["mcp__github__createPR", "Github: create PR"],
     ["mcp__oryxa-notes__add", "Oryxa-notes: add"],
     ["NotebookEdit", "Notebook edit"],
+    ["createPR", "Create PR"],
+    ["getHTTPResponse", "Get HTTP response"],
+    ["HTMLParser", "HTML parser"],
     ["Skill", "Skill"],
   ] as const) {
     // An input that looks like a search's changes nothing.

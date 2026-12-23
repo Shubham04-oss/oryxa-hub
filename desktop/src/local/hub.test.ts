@@ -99,3 +99,21 @@ test("a hub that never answers is one that can't be reached", async () => {
   await agent.refresh();
   assert.deepEqual(agent.now(), unknown);
 });
+
+test("a fast newer refresh does not wait behind an earlier stalled one", async () => {
+  const { get, say } = answering();
+  const agent = signedInAgent(get, 10_000);
+  const started = performance.now();
+  // First refresh stalls; second answers right away.
+  void agent.refresh();
+  const latest = agent.refresh();
+  say(1, { ...main, name: "Nova" });
+  await latest;
+  assert.ok(performance.now() - started < 1_000, "should not wait for the stalled 10s timeout");
+  assert.match(agent.now().about, /Nova/);
+  // When the earlier stalled refresh eventually answers, it is ignored.
+  say(0, anns);
+  await new Promise(setImmediate);
+  assert.match(agent.now().about, /Nova/);
+  assert.equal(agent.now().permission, "ask");
+});

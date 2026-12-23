@@ -72,7 +72,9 @@ const named = (tool: string) =>
     .replace(/^mcp__(oryxa__)?/, "")
     .replaceAll("__", ": ")
     .replaceAll("_", " ")
-    .replace(/([a-z])([A-Z])/g, (_, end, start) => `${end} ${start.toLowerCase()}`)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/ ([A-Z])(?![A-Z])/g, (_, first) => ` ${first.toLowerCase()}`)
     .replace(/^./, (first) => first.toUpperCase());
 
 export function callOf(
@@ -89,8 +91,10 @@ export function callOf(
   if (tool === "WebSearch")
     return { id, kind: "web", text: `Search the web for ${field(input, "query")}` };
   if (tool === "WebFetch") return { id, kind: "page", text: `Read ${field(input, "url")}` };
-  if (tool === "Glob" || tool === "Grep")
-    return { id, kind: "search", text: `Search for ${field(input, "pattern")}` };
+  if (tool === "Glob" || tool === "Grep") {
+    const pattern = field(input, "pattern");
+    return { id, kind: "search", text: pattern.trim() ? `Search for ${pattern}` : "Search" };
+  }
   return { id, kind: "tool", text: named(tool) };
 }
 

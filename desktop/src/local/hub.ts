@@ -31,19 +31,41 @@ export async function agentOnHub(get: (route: string) => Promise<unknown>): Prom
  */
 export function signedInAgent(get: (route: string) => Promise<unknown>, patience = 15_000) {
   let agent = unknown;
-  let settled = Promise.resolve();
+  let latest = 0;
+  let pending: { promise: Promise<void>; done: () => void } | undefined;
+  let cancel: AbortController | undefined;
   return {
     now: () => agent,
-    /** Once every look at the hub begun by now is over. */
-    settled: () => settled,
+    /** Once the latest look at the hub begun by now is over. */
+    settled: () => pending?.promise ?? Promise.resolve(),
     refresh() {
-      const late = setTimeout(patience, unknown, { ref: false });
-      const read = Promise.race([agentOnHub(get), late]).catch(() => unknown);
-      // In the order they began, so that an older answer never replaces a newer one.
-      settled = settled.then(async () => {
-        agent = await read;
-      });
-      return settled;
+      const seq = ++latest;
+      // Supersede any earlier look's timer so a fast newer refresh never waits behind a stalled one.
+      cancel?.abort();
+      const controller = new AbortController();
+      cancel = controller;
+      if (!pending) {
+        let done = () => {};
+        const promise = new Promise<void>((resolve) => {
+          done = resolve;
+        });
+        pending = { promise, done };
+      }
+      const waiting = pending.promise;
+      const late = setTimeout(patience, unknown, { ref: false, signal: controller.signal }).catch(
+        () => unknown,
+      );
+      const read = agentOnHub(get).catch(() => unknown);
+      void Promise.race([read, late])
+        .finally(() => controller.abort())
+        .then((next) => {
+          if (seq !== latest) return;
+          agent = next;
+          const finished = pending;
+          pending = undefined;
+          finished?.done();
+        });
+      return waiting;
     },
   };
 }

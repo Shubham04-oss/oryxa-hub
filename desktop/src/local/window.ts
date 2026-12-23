@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { app, BrowserWindow, type IpcMainInvokeEvent, ipcMain, shell } from "electron";
 import { minSize, route } from "../rules.ts";
 import { driverOf, drivers, openWorkspace, workspace } from "../this-mac.ts";
-import { type Attached, type LocalAgent, localAgent, sendingAfter } from "./agent.ts";
+import {
+  type AgentEvent,
+  type Attached,
+  type LocalAgent,
+  localAgent,
+  sendingAfter,
+} from "./agent.ts";
 import type { App } from "./driver.ts";
 import { signedInAgent } from "./hub.ts";
 
@@ -38,12 +44,10 @@ export function openLocalAgent(fromHub: (route: string) => Promise<unknown>) {
   win = opened;
   const page = opened.webContents;
   const onHub = signedInAgent(fromHub);
-  const mine = sendingAfter(
-    onHub.settled,
-    localAgent(drivers, workspace, onHub.now, (event) => {
-      if (!page.isDestroyed()) page.send("local:event", event);
-    }),
-  );
+  const show = (event: AgentEvent) => {
+    if (!page.isDestroyed()) page.send("local:event", event);
+  };
+  const mine = sendingAfter(onHub.settled, localAgent(drivers, workspace, onHub.now, show), show);
   agent = mine;
   // On each return to this window, so a sign-out, or a change made on the Agent page, holds from the
   // next message.

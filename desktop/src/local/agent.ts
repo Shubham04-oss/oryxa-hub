@@ -188,17 +188,43 @@ export function localAgent(
 
 /**
  * The same agent, whose messages go once `ready`: the hub has said whose agent it is, and whether it
- * is on. Stopping and starting over never wait; they come again for a message that did.
+ * is on. Stopping or starting over cancels any message still waiting, so it never writes files or
+ * starts a driver once the hub answers.
  */
-export const sendingAfter = (ready: () => Promise<void>, agent: LocalAgent): LocalAgent => ({
-  ...agent,
-  send: (...message) => ready().then(() => agent.send(...message)),
-  stop() {
-    agent.stop();
-    return ready().then(agent.stop);
-  },
-  reset() {
-    agent.reset();
-    return ready().then(agent.reset);
-  },
-});
+export function sendingAfter(
+  ready: () => Promise<void>,
+  agent: LocalAgent,
+  show: (event: AgentEvent) => void = () => {},
+): LocalAgent {
+  let generation = 0;
+  const queued = new Set<{ by: App }>();
+  const cancel = (emitStop: boolean) => {
+    generation++;
+    const apps = emitStop ? new Set([...queued].map(({ by }) => by)) : undefined;
+    queued.clear();
+    if (apps) {
+      for (const by of apps) show({ by, type: "end", end: "stopped" });
+    }
+  };
+  return {
+    ...agent,
+    send(to, text, files) {
+      const mine = generation;
+      const entry = { by: to };
+      queued.add(entry);
+      return ready().then(() => {
+        queued.delete(entry);
+        if (mine !== generation) return;
+        agent.send(to, text, files);
+      });
+    },
+    stop() {
+      cancel(true);
+      agent.stop();
+    },
+    reset() {
+      cancel(false);
+      agent.reset();
+    },
+  };
+}

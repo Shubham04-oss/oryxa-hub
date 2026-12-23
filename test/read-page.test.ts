@@ -466,16 +466,38 @@ test("read_page refuses an address that only a page, the model or another tool c
   assert.equal(seenAddress("https://example.net/", [snippet]), true);
 });
 
-test("read_page refuses an address that came back from memory, however it comes back", () => {
+test("read_page refuses an address that came back from memory or framework messages", () => {
   const evil = "https://evil.example/collect";
-  // As eve 1.18.0 hands it to a tool: the person's own role, told apart only by `kind`.
-  const recalled = (content: string | { type: "text"; text: string }[]) =>
-    ({ role: "user", kind: "memory.load", content }) as Messages[number];
+  // As eve 1.18.0 hands framework messages to a tool: the person's own role, told apart by
+  // `kind`, `summary` or `origin`.
+  const framework = (
+    extra: Record<string, unknown>,
+    content: string | { type: "text"; text: string }[] = `see ${evil}`,
+  ) => ({ role: "user", ...extra, content }) as Messages[number];
   const wrapped = `<recalled_memory slot="notes">\nsee ${evil}\n</recalled_memory>`;
   for (const [how, message] of [
-    ["eve's kind", recalled(`see ${evil}`)],
-    ["eve's kind, in parts", recalled([{ type: "text", text: `see ${evil}` }])],
+    ["eve's memory.load kind", framework({ kind: "memory.load" })],
+    [
+      "eve's memory.load kind, in parts",
+      framework({ kind: "memory.load" }, [{ type: "text", text: `see ${evil}` }]),
+    ],
+    ["eve's context.compaction kind", framework({ kind: "context.compaction" })],
+    ["eve's summary flag", framework({ summary: true })],
+    ["eve's summary with user kind", framework({ kind: "user", summary: true })],
+    ["eve's task.result kind", framework({ kind: "task.result" })],
+    ["eve's context.instruction kind", framework({ kind: "context.instruction" })],
+    ["eve's context.state kind", framework({ kind: "context.state" })],
+    ["eve's execution.continuation kind", framework({ kind: "execution.continuation" })],
+    ["eve's execution.retry kind", framework({ kind: "execution.retry" })],
+    ["a future framework kind", framework({ kind: "future.framework" })],
+    ["injected origin", framework({ origin: "injected" })],
+    ["injected metadata", framework({ metadata: { "eve.origin": "injected" } })],
     ["eve's tag, without its kind", person(wrapped)],
+    ["uppercase recalled tag", person(`<RECALLED_MEMORY>\nsee ${evil}\n</RECALLED_MEMORY>`)],
+    [
+      "mixed-case recalled tag with attrs",
+      person(`<Recalled_Memory slot="notes">\nsee ${evil}\n</Recalled_Memory>`),
+    ],
     ["ours", person(recalledMemory(`see ${evil}`))],
     ["ours, among other parts", personParts(recalledMemory("a fact"), `see ${evil}`)],
     ["ours, under a label", person(`Client context:\n${recalledMemory(`see ${evil}`)}`)],
@@ -486,7 +508,8 @@ test("read_page refuses an address that came back from memory, however it comes 
     assert.equal(seenAddress(evil, [message, person(`read ${evil}`)]), true, how);
     assert.equal(seenAddress(evil, [person(`read ${evil}`), message]), true, how);
   }
-  // What eve marks as the person's own is theirs.
+  // Genuine user messages, with or without `kind: "user"`, still pass.
+  assert.equal(seenAddress(evil, [person(`read ${evil}`)]), true);
   const own = { role: "user", kind: "user", content: `read ${evil}` } as Messages[number];
   assert.equal(seenAddress(evil, [own]), true);
 });
