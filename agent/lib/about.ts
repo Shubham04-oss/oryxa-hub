@@ -33,3 +33,27 @@ export function profileText(profile: Profile): string | null {
   if (lines.length === 0) return null;
   return ["# The person you work for", "", ...lines].join("\n");
 }
+
+type AppLine = { name: string; description: string };
+
+/** What the agent can use this turn, as the model reads it, so it never claims anything else. */
+export function capabilitiesText(apps: {
+  connected: readonly AppLine[];
+  connectable: readonly AppLine[];
+}): string {
+  const listed = (lines: readonly AppLine[]) =>
+    lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
+  return [
+    "# What you can use",
+    "",
+    "- Always: search the web, read web pages, use the browser beside the chat, and change the person's profile.",
+    apps.connected.length > 0
+      ? `- Their connected apps: ${listed(apps.connected)}.`
+      : "- They have connected no apps.",
+    apps.connectable.length > 0 &&
+      `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
+    "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
+  ]
+    .filter((line) => line !== false)
+    .join("\n");
+}

@@ -66,7 +66,10 @@ resource "aws_ecs_task_definition" "hub" {
     image        = local.hub_image
     portMappings = [{ containerPort = 3000, protocol = "tcp" }]
     environment  = [for k, v in local.hub_environment : { name = k, value = v }]
-    secrets      = [for k, s in aws_secretsmanager_secret.hub : { name = local.secrets[k][1], valueFrom = s.arn }]
+    secrets = concat(
+      [for k, s in aws_secretsmanager_secret.hub : { name = local.secrets[k][1], valueFrom = s.arn }],
+      var.composio_apps ? [{ name = "COMPOSIO_API_KEY", valueFrom = aws_secretsmanager_secret.composio_api_key.arn }] : [],
+    )
     # eve's public health route on loopback; the image has no curl, so node fetches it.
     healthCheck = {
       command     = ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/eve/v1/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

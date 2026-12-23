@@ -120,6 +120,7 @@ run "edge_forwards_only_the_web_apps_routes" {
         "/eve/v1/session/ses_0abc/cancel", "/eve/v1/session/ses_0abc/descendants/stream",
         "/eve/v1/auth/code/start", "/eve/v1/auth/code/verify", "/eve/v1/auth/me", "/eve/v1/auth/sign-out",
         "/eve/v1/hub/frame", "/eve/v1/hub/agents/0193c5a2-0000-7000-8000-000000000001", "/eve/v1/hub/profile",
+        "/eve/v1/hub/connections", "/eve/v1/hub/connections/gmail", "/eve/v1/hub/connections/complete",
       ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
     error_message = "The web app's routes must reach the hub: health, conversations, sign-in and data."
@@ -529,6 +530,67 @@ run "sign_in_secrets_reach_only_the_hub" {
       || strcontains(jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), arn)
     ])
     error_message = "Only the hub container may read the WorkOS API key and the session secret."
+  }
+}
+
+# A task that names a secret with no value never starts, so by default nothing names Composio's.
+run "the_hub_starts_without_composios_key" {
+  override_resource {
+    target = aws_secretsmanager_secret.composio_api_key
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/composio-api-key" }
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.composio_api_key.name == "oryxa-hub-dev/hub/composio-api-key"
+    error_message = "The empty secret must exist, so the owner can set its value before turning apps on."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        aws_ecs_task_definition.hub.container_definitions,
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.execution["hub"].policy,
+        aws_iam_role_policy.execution["migrate"].policy,
+        aws_iam_role_policy.execution["events"].policy,
+      ] : strcontains(text, "composio-api-key") || strcontains(text, "COMPOSIO_API_KEY")
+    ])
+    error_message = "With composio_apps off, no task and no role may name Composio's key."
+  }
+}
+
+run "composios_key_reaches_only_the_hub" {
+  variables {
+    composio_apps = true
+  }
+  override_resource {
+    target = aws_secretsmanager_secret.composio_api_key
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/composio-api-key" }
+  }
+  assert {
+    condition = contains(
+      [for s in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].secrets : "${s.name} ${s.valueFrom}"],
+      "COMPOSIO_API_KEY arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/composio-api-key",
+    )
+    error_message = "With composio_apps on, the hub container reads the key from Secrets Manager."
+  }
+  assert {
+    condition = contains(
+      jsondecode(aws_iam_role_policy.execution["hub"].policy).Statement[3].Resource,
+      "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/composio-api-key",
+    )
+    error_message = "The hub's execution role must be allowed to read the key it injects."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), # cloudflared
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.execution["migrate"].policy,
+        aws_iam_role_policy.execution["events"].policy,
+      ] : strcontains(text, "composio-api-key") || strcontains(text, "COMPOSIO_API_KEY")
+    ])
+    error_message = "Only the hub container may read Composio's key: never cloudflared, migrate or events."
   }
 }
 

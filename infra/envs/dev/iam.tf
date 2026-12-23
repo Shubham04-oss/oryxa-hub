@@ -7,7 +7,11 @@ locals {
   # consumers' URL; migrate sees only that password and the URLs whose passwords it sets; the event
   # subscribers see only their own URL.
   execution_secrets = {
-    hub = concat(values(aws_secretsmanager_secret.hub)[*].arn, [aws_secretsmanager_secret.tunnel_token.arn])
+    hub = concat(
+      values(aws_secretsmanager_secret.hub)[*].arn,
+      [aws_secretsmanager_secret.tunnel_token.arn],
+      var.composio_apps ? [aws_secretsmanager_secret.composio_api_key.arn] : [],
+    )
     migrate = [
       local.db_master_secret_arn,
       aws_secretsmanager_secret.hub["database-url"].arn,
