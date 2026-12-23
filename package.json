@@ -24,6 +24,7 @@
     "@ai-sdk/openai-compatible": "3.0.107",
     "@aws-sdk/client-bedrock-agentcore": "3.1193.0",
     "@aws-sdk/client-eventbridgev2": "3.1193.0",
+    "@aws-sdk/client-sesv2": "3.1193.0",
     "@aws-sdk/client-sqs": "3.1193.0",
     "@opentelemetry/exporter-trace-otlp-proto": "0.223.1",
     "@smithy/signature-v4": "5.7.6",

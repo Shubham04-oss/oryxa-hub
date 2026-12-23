@@ -90,9 +90,12 @@ the web app's `Origin`, or it is `403 cross_site_request`.
 Hop by hop:
 
 1. **A code.** The person types their email. `code/start` checks its shape and the limits, answers
-   `200`, and only then asks WorkOS to create a Magic Auth code, which WorkOS emails. A known and an
-   unknown address get the same answer in the same time, so the route says nothing about who has
-   an account. A WorkOS failure here shows only as no email arriving.
+   `200`, and only then asks WorkOS to create a Magic Auth code. WorkOS emails it, or, once our own
+   email is set up (`HUB_EMAIL_FROM` and `HUB_EMAIL_SET_ARN`, ORY-397), the hub does: WorkOS's answer
+   holds the code, and `agent/lib/email.ts` sends it through Amazon SES, in plain text. It publishes
+   no event, as nobody is known yet. A known and an unknown address get the same answer in the same
+   time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
+   shows only as no email arriving.
 2. **Checking the code.** `code/verify` authenticates with WorkOS (Magic Auth: sign-in or sign-up).
    What comes back decides the next step:
    - in one organization: the session starts (step 5);
@@ -149,16 +152,18 @@ Hop by hop:
    the cookie is cleared: `401 sign_in_required`.
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
-10. **Limits.** Per address and per caller, over ten minutes: 3 code requests per address and 10
-    per caller; 5 code checks per address and 30 per caller. Then `429 slow_down`. Addresses are
+10. **Limits.** Over ten minutes: 3 code requests per address and 10 per caller; 5 code checks per
+    address and 30 per caller. Then `429 slow_down`. Once the hub sends the codes itself, also 100
+    code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
+    flood can then keep new sign-ins out for some minutes. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
     reports. These are counted in the process's memory, so a restart resets them. The edge counts
     too: a Cloudflare rate rule on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address,
     then blocks that address for 10 seconds (`infra/envs/dev/edge.tf`; the Free plan's limits)
     **(call)**.
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
-    by its kind and status only. The database holds no email address: `me` reads it from the
-    sealed cookie. The organization's name is stored (`org.name`): it is not personal data.
+    by its kind and status only, and an SES failure by its kind. The database holds no email address:
+    `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. The organization's name is stored (`org.name`): it is not personal data.
 12. **Without WorkOS.** `WORKOS_CLIENT_ID` unset: the agent's routes take the local caller under
     `eve dev`, `me` answers `200` with `standIn: true` there, and the other auth routes answer
     `404 not_configured`. Deployed, the hub refuses to start without the WorkOS settings.
@@ -230,7 +235,8 @@ forwarded.
 - The Fargate task has one IAM role. It may: read its own secrets, read and write its AgentCore
   Memory resource, publish to the one event bus, call AgentCore Web Search (`web_search`, in
   `ap-northeast-1`), start, find, drive, show and hand over sessions of AWS's own browser
-  (`aws.browser.v1`), and manage schedules in its own schedule group. Nothing else.
+  (`aws.browser.v1`), send email as `signin@<domain>` once `own_email` is on, and manage schedules in
+  its own schedule group. Nothing else.
 - Each event consumer has its own role, with insert rights on its one table.
 
 ### 3.6 eve to the database
@@ -329,7 +335,9 @@ The operator public key is configuration, not a secret.
 - The cookies are `HttpOnly`, `Secure`, `SameSite=Strict`, host-only and sealed; a pending sign-in
   expires in minutes, and neither cookie opens as the other.
 - Asking for a code answers the same, as fast, for a known and an unknown address.
-- Code requests and checks are limited per address and per caller.
+- Code requests and checks are limited per address and per caller, and code requests in all.
+- With our own email set up, the hub sends the very code WorkOS made, to the address that asked; an
+  SES failure changes no answer (`test/email.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 

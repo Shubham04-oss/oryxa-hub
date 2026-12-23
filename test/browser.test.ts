@@ -366,7 +366,7 @@ describe("on real pages", { skip: !chrome && "no Chromium on this machine" }, ()
       { stdio: "ignore" },
     );
     const portFile = join(profile, "DevToolsActivePort");
-    // Up to a minute: a busy CI machine has taken over ten seconds to start Chrome.
+    // Usually a second; on a busy CI machine it has taken fourteen.
     for (let i = 0; i < 600 && !existsSync(portFile); i++)
       await new Promise((r) => setTimeout(r, 100));
     const [port, path] = readFileSync(portFile, "utf8").split("\n");
