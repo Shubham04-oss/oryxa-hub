@@ -9,7 +9,14 @@ import { forgetChats } from "./data/chats.ts";
 import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
-import { ChatView, Conversation, classify, retryOnExpired, waitingFor } from "./pages/chat.tsx";
+import {
+  ChatView,
+  Conversation,
+  classify,
+  formatToolArgs,
+  retryOnExpired,
+  waitingFor,
+} from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, render, type } from "./test-kit.tsx";
 
@@ -460,6 +467,136 @@ describe("chat", () => {
     expect(failed).toContain("Your answer did not go through. Try again.");
     // The buttons stay, so the person can answer again.
     expect(failed).toContain("Approve");
+  });
+
+  it("renders qualified app approval cards with plain-language titles and full structured arguments", async () => {
+    const longBody = `Hi Alice,\n\n${"Paragraph detail. ".repeat(40)}End of email.`;
+    const gmailPrompt = {
+      interactionId: "q-app-1",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      request: {
+        kind: "approval",
+        prompt: "Allow gmail__GMAIL_SEND_EMAIL?",
+        options: [
+          { id: "approve", label: "Approve" },
+          { id: "deny", label: "Deny" },
+        ],
+      },
+      call: {
+        callId: "c-app-1",
+        name: "gmail__GMAIL_SEND_EMAIL",
+        input: {
+          recipient_email: "alice@example.com",
+          cc: ["bob@example.com", "carol@example.com"],
+          subject: "Q4 update",
+          body: longBody,
+          is_html: false,
+          metadata: { thread: 42 },
+        },
+      },
+    } as const;
+    const html = await chat({ prompts: [gmailPrompt] });
+    // Raw tool name is replaced with a plain-language title and never shown as "Action: gmail__...".
+    expect(html).toContain("Send an email?");
+    expect(html).not.toContain("gmail__GMAIL_SEND_EMAIL");
+    expect(html).toContain("alice@example.com");
+    expect(html).toContain("bob@example.com, carol@example.com");
+    expect(html).toContain("Q4 update");
+    // Every word of the full body is rendered with zero silent truncation.
+    expect(html).toContain(longBody);
+    expect(html).toContain("End of email.");
+    expect(html).toContain("<dt>HTML</dt><dd>No</dd>");
+    expect(html).toContain("&quot;thread&quot;: 42");
+
+    // When eve supplies a plain-language approval prompt, it is preserved cleanly.
+    const linearPrompt = {
+      ...gmailPrompt,
+      interactionId: "q-app-2",
+      request: {
+        ...gmailPrompt.request,
+        prompt: "Create Linear issue in Engineering?",
+      },
+      call: {
+        callId: "c-app-2",
+        name: "linear__LINEAR_CREATE_LINEAR_ISSUE",
+        input: { title: "Fix OAuth return", priority: 2, team_id: "ENG" },
+      },
+    } as const;
+    const linearHtml = await chat({ prompts: [linearPrompt] });
+    expect(linearHtml).toContain("Create Linear issue in Engineering?");
+    expect(linearHtml).toContain("<dt>Title</dt><dd>Fix OAuth return</dd>");
+    expect(linearHtml).toContain("<dt>Priority</dt><dd>2</dd>");
+    expect(linearHtml).toContain("<dt>Team</dt><dd>ENG</dd>");
+
+    expect(formatToolArgs({ customField: "x", nested_item: null, omitted: undefined })).toEqual([
+      { key: "customField", label: "Custom field", value: "x", code: false },
+      { key: "nested_item", label: "Nested item", value: "None", code: false },
+    ]);
+  });
+
+  it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
+    const connectMessage = (app: string, name: string, status: string, callId = "conn-1") =>
+      ({
+        id: `m-${callId}`,
+        role: "assistant",
+        parts: [
+          {
+            type: "tool",
+            callId,
+            stepIndex: 0,
+            kind: "tool",
+            name: "connect_app",
+            label: "connect_app",
+            state: "completed",
+            input: { app },
+            output: { app, name, status },
+          },
+        ],
+      }) as const;
+
+    const notConnected = await chat({
+      messages: [sent, connectMessage("gmail", "Gmail", "not_connected")],
+    });
+    expect(notConnected).toContain("Connect Gmail to do this");
+    expect(notConnected).toContain("Connect");
+    expect(notConnected).toContain("Not now");
+    expect(notConnected).toContain("In the Mac app, your own Claude or Codex sees what it reads.");
+
+    const reconnect = await chat({
+      messages: [sent, connectMessage("slack", "Slack", "needs_reconnect")],
+    });
+    expect(reconnect).toContain("Sign in to Slack again to continue");
+    expect(reconnect).toContain("Reconnect");
+    expect(reconnect).toContain("Not now");
+
+    const readyCard = await chat({
+      messages: [sent, connectMessage("gmail", "Gmail", "not_connected")],
+      appStates: { gmail: "connected" },
+    });
+    expect(readyCard).toContain("Gmail is connected");
+    expect(readyCard).toContain("Carry on");
+    expect(readyCard).not.toContain("Not now");
+
+    // Already connected or unavailable outputs render no connect card.
+    expect(
+      await chat({ messages: [sent, connectMessage("gmail", "Gmail", "connected")] }),
+    ).not.toContain("Connect Gmail to do this");
+    expect(
+      await chat({ messages: [sent, connectMessage("gmail", "Gmail", "unavailable")] }),
+    ).not.toContain("Connect Gmail to do this");
+
+    // Once the person has replied afterwards, older connect cards go away.
+    expect(
+      await chat({
+        messages: [
+          sent,
+          connectMessage("gmail", "Gmail", "not_connected"),
+          { id: "m-later", role: "user", parts: [{ type: "text", text: "Gmail is connected." }] },
+        ],
+      }),
+    ).not.toContain("Connect Gmail to do this");
   });
 
   it("renders each failure", async () => {
@@ -1124,5 +1261,107 @@ describe("the hub's sign-in answers", () => {
       ).rejects.toBe(error);
       expect(calls, code).toEqual(["run"]);
     }
+  });
+});
+
+describe("in-chat connect_app flow", () => {
+  const connectReply = {
+    id: "m-connect",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool",
+        callId: "conn-1",
+        stepIndex: 0,
+        kind: "tool",
+        name: "connect_app",
+        label: "connect_app",
+        state: "completed",
+        input: { app: "gmail" },
+        output: { app: "gmail", name: "Gmail", status: "not_connected" },
+      },
+    ],
+  };
+
+  it("opens OAuth on Connect, refreshes on focus, and sends '<Name> is connected.' on Carry on", async () => {
+    let appState: "not_connected" | "connected" = "not_connected";
+    const opened: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = url.replace("/eve/v1/", "");
+      if (path === "hub/connections" && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          apps: [{ app: "gmail", name: "Gmail", description: "Email", state: appState }],
+        });
+      }
+      if (path === "hub/connections/gmail" && init?.method === "PUT") {
+        return Response.json({ url: "https://oauth.example/gmail" });
+      }
+      const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
+      const me = { person: "p1", organization: { name: "Acme" }, role: "member" };
+      return Response.json({ ...me, agent, agents: [agent], ok: true });
+    });
+
+    const session = {
+      person: { id: "p1" },
+      reload: vi.fn(),
+      refresh: async () => true,
+      expire: noop,
+      signOut: noop,
+    } as unknown as Session;
+    const send = vi.fn(async () => ({ sessionId: "s1" }));
+    eve.now = {
+      messages: [connectReply],
+      status: "idle",
+      view: {},
+      send,
+      cancel: vi.fn(async () => {}),
+    };
+    const at = await draw(
+      <SessionProvider value={session}>
+        <MainAgentProvider>
+          <PanelProvider>
+            <Conversation id="c1" saved={{}} reopen={noop} openUrl={(url) => opened.push(url)} />
+          </PanelProvider>
+        </MainAgentProvider>
+      </SessionProvider>,
+    );
+
+    expect(at.textContent).toContain("Connect Gmail to do this");
+    await press("button", "Connect", at);
+    expect(opened).toEqual(["https://oauth.example/gmail"]);
+    expect(sessionStorage.getItem("oryxa.connectReturn:p1")).toBe("/chat/c1");
+    expect(at.textContent).toContain("Opening Gmail…");
+
+    // User finishes OAuth and returns focus to this tab.
+    appState = "connected";
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await vi.waitFor(() => expect(at.textContent).toContain("Gmail is connected"));
+
+    await press("button", "Carry on", at);
+    expect(send).toHaveBeenCalledExactlyOnceWith("Gmail is connected.");
+    expect(at.textContent).not.toContain("Carry on");
+  });
+
+  it("dismisses the connect card on Not now and reports startConnection errors", async () => {
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = url.replace("/eve/v1/", "");
+      if (path === "hub/connections" && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          apps: [{ app: "gmail", name: "Gmail", description: "Email", state: "not_connected" }],
+        });
+      }
+      if (path === "hub/connections/gmail" && init?.method === "PUT") {
+        return Response.json({ ok: false, code: "apps_unavailable" }, { status: 502 });
+      }
+      const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
+      const me = { person: "p1", organization: { name: "Acme" }, role: "member" };
+      return Response.json({ ...me, agent, agents: [agent], ok: true });
+    });
+
+    const { at } = await open({ messages: [connectReply] });
+    await press("button", "Connect", at);
+    await vi.waitFor(() => expect(at.textContent).toContain("Can't reach your apps right now."));
+    await press("button", "Not now", at);
+    expect(at.textContent).not.toContain("Connect Gmail to do this");
   });
 });

@@ -2,7 +2,9 @@
 // the design canvas draws it (ToolRow).
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
+import { type AppId, appName, isAppId } from "./data/connections.ts";
 import { safeUrl } from "./markdown.tsx";
+import { appIcon } from "./pages/apps.tsx";
 import { Button, Icon, type IconName } from "./ui.tsx";
 
 type Part = EveMessage["parts"][number];
@@ -71,7 +73,516 @@ const ICONS: Record<string, IconName> = {
 };
 const PAGES = new Set(["read_page", "browser_open"]);
 /** What only looks: a yes is never needed for it, and a no undoes none of it. */
-const LOOKS = new Set(["web_search", ...PAGES]);
+const LOOKS = new Set(["web_search", "connect_app", ...PAGES]);
+
+export type AppToolInfo = {
+  app: AppId;
+  icon: IconName;
+  past: string;
+  present: string;
+  ask: string;
+  failed: string;
+  readOnly: boolean;
+};
+
+const APP_PREFIX: Record<AppId, RegExp> = {
+  gmail: /^gmail_/i,
+  googlecalendar: /^google_?calendar_/i,
+  slack: /^slack_/i,
+  notion: /^notion_/i,
+  linear: /^linear_/i,
+};
+
+/** Splits a qualified app tool name such as `gmail__GMAIL_FETCH_EMAILS` into its app and action. */
+export function parseAppTool(name: string): { app: AppId; action: string } | undefined {
+  const sep = name.indexOf("__");
+  if (sep <= 0) return undefined;
+  const app = name.slice(0, sep);
+  const action = name.slice(sep + 2);
+  if (!isAppId(app) || !action) return undefined;
+  return { app, action };
+}
+
+type Rule = [
+  match: RegExp,
+  past: string,
+  present: string,
+  ask: string,
+  failed: string,
+  readOnly: boolean,
+];
+
+const APP_RULES: Record<AppId, readonly Rule[]> = {
+  gmail: [
+    [
+      /(^|_)send_draft(_|$)/,
+      "Sent an email draft",
+      "Sending an email draft",
+      "Send an email draft?",
+      "Couldn’t send an email draft",
+      false,
+    ],
+    [
+      /(^|_)reply(_|$)/,
+      "Replied to an email",
+      "Replying to an email",
+      "Reply to an email?",
+      "Couldn’t reply to an email",
+      false,
+    ],
+    [
+      /(^|_)forward(_|$)/,
+      "Forwarded an email",
+      "Forwarding an email",
+      "Forward an email?",
+      "Couldn’t forward an email",
+      false,
+    ],
+    [
+      /(^|_)send(_|$)/,
+      "Sent an email",
+      "Sending an email",
+      "Send an email?",
+      "Couldn’t send an email",
+      false,
+    ],
+    [
+      /(^|_)(create.*draft|draft.*create|new_draft)(_|$)/,
+      "Created an email draft",
+      "Creating an email draft",
+      "Create an email draft?",
+      "Couldn’t create an email draft",
+      false,
+    ],
+    [
+      /(^|_)(delete|trash)(_|$)/,
+      "Deleted an email",
+      "Deleting an email",
+      "Delete an email?",
+      "Couldn’t delete an email",
+      false,
+    ],
+    [
+      /^(list|get|fetch).*label/,
+      "Checked Gmail labels",
+      "Checking Gmail labels",
+      "Check Gmail labels?",
+      "Couldn’t check Gmail labels",
+      true,
+    ],
+    [
+      /(^|_)(label|modify|archive)(_|$)/,
+      "Updated email labels",
+      "Updating email labels",
+      "Update email labels?",
+      "Couldn’t update email labels",
+      false,
+    ],
+    [
+      /(^|_)(fetch_message_by|get_message|get_thread|read)(_|$)/,
+      "Read an email",
+      "Reading an email",
+      "Read an email?",
+      "Couldn’t read an email",
+      true,
+    ],
+    [
+      /(^|_)(fetch_emails|list_messages|list_threads|list_drafts|search|find)(_|$)/,
+      "Searched your Gmail",
+      "Searching your Gmail",
+      "Search your Gmail?",
+      "Couldn’t search your Gmail",
+      true,
+    ],
+    [
+      /(^|_)(get_profile|get_attachment)(_|$)/,
+      "Checked your Gmail",
+      "Checking your Gmail",
+      "Check your Gmail?",
+      "Couldn’t check your Gmail",
+      true,
+    ],
+  ],
+  googlecalendar: [
+    [
+      /(^|_)(create|quick_add|insert)(_|$)/,
+      "Created a calendar event",
+      "Creating a calendar event",
+      "Create a calendar event?",
+      "Couldn’t create a calendar event",
+      false,
+    ],
+    [
+      /(^|_)(update|patch|move)(_|$)/,
+      "Updated a calendar event",
+      "Updating a calendar event",
+      "Update a calendar event?",
+      "Couldn’t update a calendar event",
+      false,
+    ],
+    [
+      /(^|_)(delete|remove|cancel)(_|$)/,
+      "Deleted a calendar event",
+      "Deleting a calendar event",
+      "Delete a calendar event?",
+      "Couldn’t delete a calendar event",
+      false,
+    ],
+    [
+      /(^|_)get_event(_|$)/,
+      "Read a calendar event",
+      "Reading a calendar event",
+      "Read a calendar event?",
+      "Couldn’t read a calendar event",
+      true,
+    ],
+    [
+      /(^|_)(find|list|events|free|busy|get_calendar)(_|$)/,
+      "Checked Google Calendar",
+      "Checking Google Calendar",
+      "Check Google Calendar?",
+      "Couldn’t check Google Calendar",
+      true,
+    ],
+  ],
+  slack: [
+    [
+      /(^|_)(send|sends|post|schedule).*message/,
+      "Sent a Slack message",
+      "Sending a Slack message",
+      "Send a Slack message?",
+      "Couldn’t send a Slack message",
+      false,
+    ],
+    [
+      /(^|_)update.*message/,
+      "Updated a Slack message",
+      "Updating a Slack message",
+      "Update a Slack message?",
+      "Couldn’t update a Slack message",
+      false,
+    ],
+    [
+      /(^|_)delete.*message/,
+      "Deleted a Slack message",
+      "Deleting a Slack message",
+      "Delete a Slack message?",
+      "Couldn’t delete a Slack message",
+      false,
+    ],
+    [
+      /(remove|delete).*reaction/,
+      "Removed a Slack reaction",
+      "Removing a Slack reaction",
+      "Remove a Slack reaction?",
+      "Couldn’t remove a Slack reaction",
+      false,
+    ],
+    [
+      /(^|_)reaction(_|$)/,
+      "Added a Slack reaction",
+      "Adding a Slack reaction",
+      "Add a Slack reaction?",
+      "Couldn’t add a Slack reaction",
+      false,
+    ],
+    [
+      /(^|_)create_channel(_|$)/,
+      "Created a Slack channel",
+      "Creating a Slack channel",
+      "Create a Slack channel?",
+      "Couldn’t create a Slack channel",
+      false,
+    ],
+    [
+      /(^|_)invite(_|$)/,
+      "Invited someone in Slack",
+      "Inviting someone in Slack",
+      "Invite someone in Slack?",
+      "Couldn’t invite someone in Slack",
+      false,
+    ],
+    [
+      /(^|_)search(_|$)/,
+      "Searched Slack",
+      "Searching Slack",
+      "Search Slack?",
+      "Couldn’t search Slack",
+      true,
+    ],
+    [
+      /(^|_)(history|replies|messages)(_|$)/,
+      "Read Slack messages",
+      "Reading Slack messages",
+      "Read Slack messages?",
+      "Couldn’t read Slack messages",
+      true,
+    ],
+    [
+      /(^|_)(channel|channels|user|users)(_|$)/,
+      "Checked Slack",
+      "Checking Slack",
+      "Check Slack?",
+      "Couldn’t check Slack",
+      true,
+    ],
+  ],
+  notion: [
+    [
+      /(fetch|get|list|read).*comment/,
+      "Read Notion comments",
+      "Reading Notion comments",
+      "Read Notion comments?",
+      "Couldn’t read Notion comments",
+      true,
+    ],
+    [
+      /(^|_)comment(_|$)/,
+      "Commented in Notion",
+      "Commenting in Notion",
+      "Comment in Notion?",
+      "Couldn’t comment in Notion",
+      false,
+    ],
+    [
+      /(^|_)(insert_row|create_row)(_|$)/,
+      "Added a row in Notion",
+      "Adding a row in Notion",
+      "Add a row in Notion?",
+      "Couldn’t add a row in Notion",
+      false,
+    ],
+    [
+      /(^|_)create(_|$)/,
+      "Created a Notion page",
+      "Creating a Notion page",
+      "Create a Notion page?",
+      "Couldn’t create a Notion page",
+      false,
+    ],
+    [
+      /(^|_)(update|append|add_page_content|add_content)(_|$)/,
+      "Updated a Notion page",
+      "Updating a Notion page",
+      "Update a Notion page?",
+      "Couldn’t update a Notion page",
+      false,
+    ],
+    [
+      /(^|_)(archive|delete|remove)(_|$)/,
+      "Archived a Notion page",
+      "Archiving a Notion page",
+      "Archive a Notion page?",
+      "Couldn’t archive a Notion page",
+      false,
+    ],
+    [
+      /(^|_)(search|query)(_|$)/,
+      "Searched Notion",
+      "Searching Notion",
+      "Search Notion?",
+      "Couldn’t search Notion",
+      true,
+    ],
+    [
+      /(^|_)(fetch|get|read|list)(_|$)/,
+      "Read a Notion page",
+      "Reading a Notion page",
+      "Read a Notion page?",
+      "Couldn’t read a Notion page",
+      true,
+    ],
+  ],
+  linear: [
+    [
+      /(list|get|fetch|read).*comment/,
+      "Read Linear comments",
+      "Reading Linear comments",
+      "Read Linear comments?",
+      "Couldn’t read Linear comments",
+      true,
+    ],
+    [
+      /(^|_)comment(_|$)/,
+      "Commented in Linear",
+      "Commenting in Linear",
+      "Comment in Linear?",
+      "Couldn’t comment in Linear",
+      false,
+    ],
+    [
+      /(^|_)create.*issue/,
+      "Created an issue in Linear",
+      "Creating an issue in Linear",
+      "Create an issue in Linear?",
+      "Couldn’t create an issue in Linear",
+      false,
+    ],
+    [
+      /(^|_)update.*issue/,
+      "Updated an issue in Linear",
+      "Updating an issue in Linear",
+      "Update an issue in Linear?",
+      "Couldn’t update an issue in Linear",
+      false,
+    ],
+    [
+      /(^|_)(delete|archive|remove).*issue/,
+      "Deleted an issue in Linear",
+      "Deleting an issue in Linear",
+      "Delete an issue in Linear?",
+      "Couldn’t delete an issue in Linear",
+      false,
+    ],
+    [
+      /(^|_)(list|search|find|get_all).*issue/,
+      "Searched Linear issues",
+      "Searching Linear issues",
+      "Search Linear issues?",
+      "Couldn’t search Linear issues",
+      true,
+    ],
+    [
+      /(^|_)(get|fetch|read).*issue/,
+      "Read a Linear issue",
+      "Reading a Linear issue",
+      "Read a Linear issue?",
+      "Couldn’t read a Linear issue",
+      true,
+    ],
+    [
+      /(^|_)create(_|$)/,
+      "Created an item in Linear",
+      "Creating an item in Linear",
+      "Create an item in Linear?",
+      "Couldn’t create an item in Linear",
+      false,
+    ],
+    [
+      /(^|_)(update|edit)(_|$)/,
+      "Updated Linear",
+      "Updating Linear",
+      "Update Linear?",
+      "Couldn’t update Linear",
+      false,
+    ],
+    [
+      /(^|_)(delete|archive|remove)(_|$)/,
+      "Deleted an item in Linear",
+      "Deleting an item in Linear",
+      "Delete an item in Linear?",
+      "Couldn’t delete an item in Linear",
+      false,
+    ],
+    [
+      /(^|_)(list|get|fetch|search|find)(_|$)/,
+      "Checked Linear",
+      "Checking Linear",
+      "Check Linear?",
+      "Couldn’t check Linear",
+      true,
+    ],
+  ],
+};
+
+const FALLBACK_VERBS: Record<
+  string,
+  readonly [past: string, present: string, base: string, readOnly: boolean]
+> = {
+  create: ["Created", "Creating", "create", false],
+  add: ["Added", "Adding", "add", false],
+  insert: ["Added", "Adding", "add", false],
+  update: ["Updated", "Updating", "update", false],
+  edit: ["Updated", "Updating", "update", false],
+  modify: ["Updated", "Updating", "update", false],
+  patch: ["Updated", "Updating", "update", false],
+  set: ["Updated", "Updating", "set", false],
+  delete: ["Deleted", "Deleting", "delete", false],
+  remove: ["Removed", "Removing", "remove", false],
+  archive: ["Archived", "Archiving", "archive", false],
+  trash: ["Deleted", "Deleting", "delete", false],
+  send: ["Sent", "Sending", "send", false],
+  post: ["Posted", "Posting", "post", false],
+  search: ["Searched", "Searching", "search", true],
+  find: ["Searched", "Searching", "search", true],
+  query: ["Searched", "Searching", "search", true],
+  get: ["Checked", "Checking", "check", true],
+  fetch: ["Checked", "Checking", "check", true],
+  list: ["Checked", "Checking", "check", true],
+  read: ["Read", "Reading", "read", true],
+};
+
+/** Plain-English wording and icon for a qualified app tool call, never exposing raw tool ids. */
+export function describeAppTool(name: string): AppToolInfo | undefined {
+  const parsed = parseAppTool(name);
+  if (!parsed) return undefined;
+  const { app, action } = parsed;
+  const icon = appIcon(app);
+  const slug = action.replace(APP_PREFIX[app], "").toLowerCase();
+  for (const [match, past, present, ask, failed, readOnly] of APP_RULES[app]) {
+    if (match.test(slug)) return { app, icon, past, present, ask, failed, readOnly };
+  }
+  const tokens = slug
+    .split(/[^a-z0-9]+/i)
+    .filter((token) => token && token !== app && token !== "googlecalendar");
+  const title = appName(app);
+  if (!tokens.length) {
+    return {
+      app,
+      icon,
+      past: `Used ${title}`,
+      present: `Using ${title}`,
+      ask: `Use ${title}?`,
+      failed: `Couldn’t use ${title}`,
+      readOnly: false,
+    };
+  }
+  const [first, ...rest] = tokens;
+  const verb = FALLBACK_VERBS[first];
+  const tail = rest.join(" ");
+  if (verb) {
+    const [past, present, base, readOnly] = verb;
+    const what = tail ? `${tail} in ${title}` : title;
+    return {
+      app,
+      icon,
+      past: `${past} ${what}`,
+      present: `${present} ${what}`,
+      ask: `${upper(base)} ${what}?`,
+      failed: `Couldn’t ${base} ${what}`,
+      readOnly,
+    };
+  }
+  const phrase = `${tokens.join(" ")} in ${title}`;
+  return {
+    app,
+    icon,
+    past: `Used ${title}`,
+    present: `Using ${title}`,
+    ask: `${upper(phrase)}?`,
+    failed: `Couldn’t ${phrase}`,
+    readOnly: false,
+  };
+}
+
+const isLook = (name: string) => LOOKS.has(name) || (describeAppTool(name)?.readOnly ?? false);
+
+const connectTarget = (call: EveToolPart): { app?: AppId; name?: string } => {
+  const rawApp = field(call.output, "app") ?? field(call.input, "app");
+  const app = isAppId(rawApp) ? rawApp : undefined;
+  const outName = words(call.output, "name");
+  return { app, name: outName || (app ? appName(app) : undefined) };
+};
+
+const labelOf = (call: EveToolPart): string => {
+  const appTool = describeAppTool(call.name);
+  if (appTool) return appTool.past;
+  if (call.name === "connect_app") {
+    const { name } = connectTarget(call);
+    return name ? `Checked ${name}` : "Checked your apps";
+  }
+  return call.label;
+};
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
 const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
@@ -127,7 +638,14 @@ export function profileChanges(
 /** What a call says while it runs. */
 const doing = (call: EveToolPart) => {
   const query = call.name === "web_search" && words(call.input, "query");
-  return query ? `Searching for “${query}”` : call.label;
+  if (query) return `Searching for “${query}”`;
+  const appTool = describeAppTool(call.name);
+  if (appTool) return appTool.present;
+  if (call.name === "connect_app") {
+    const { name } = connectTarget(call);
+    return name ? `Checking ${name}` : "Checking your apps";
+  }
+  return call.label;
 };
 
 function why({ name, error }: EveToolPart): string {
@@ -140,7 +658,7 @@ function step(call: EveToolPart, live: boolean): Step {
   const { callId: id, input, output } = call;
   const action = words(input, "action");
   const icon = call.name === "browser_act" ? (action === "type" ? "keys" : "tap") : iconOf(call);
-  const plain = { id, icon, text: call.label } as const;
+  const plain = { id, icon, text: labelOf(call) } as const;
   if (unfinished(call) || call.state === "cancelled")
     return live && call.state !== "cancelled"
       ? { ...plain, text: doing(call), tone: "live" }
@@ -150,13 +668,16 @@ function step(call: EveToolPart, live: boolean): Step {
     return {
       ...plain,
       icon: "cross",
+      text: describeAppTool(call.name)?.present ?? call.label,
       meta: declined(call) ? "you said no" : "refused",
       tone: "bad",
     };
   if (call.state === "failed") {
+    const appTool = describeAppTool(call.name);
+    if (appTool) return { id, icon: "cross", text: appTool.failed, meta: why(call), tone: "bad" };
     const verb = { web_search: "search", read_page: "read", browser_open: "open" }[call.name];
     const what = call.name === "web_search" ? "the web" : siteOf(call) || "a page";
-    const text = verb ? `Couldn’t ${verb} ${what}` : call.label;
+    const text = verb ? `Couldn’t ${verb} ${what}` : labelOf(call);
     return { id, icon: "cross", text, meta: why(call), tone: "bad" };
   }
   const found = field(output, "results");
@@ -193,7 +714,15 @@ function step(call: EveToolPart, live: boolean): Step {
   return plain;
 }
 
-const iconOf = (call: EveToolPart): IconName => ICONS[call.name] ?? "terminal";
+const iconOf = (call: EveToolPart): IconName => {
+  const appTool = describeAppTool(call.name);
+  if (appTool) return appTool.icon;
+  if (call.name === "connect_app") {
+    const { app } = connectTarget(call);
+    return app ? appIcon(app) : "apps";
+  }
+  return ICONS[call.name] ?? "terminal";
+};
 
 /** What finished, as one sentence: counts for what repeats, its own words for the rest. */
 function sentence(calls: readonly EveToolPart[]): string {
@@ -214,7 +743,7 @@ function sentence(calls: readonly EveToolPart[]): string {
   if (answers.includes(YOU_DECIDE)) out.push("you left it to your agent");
   if (answers.includes("")) out.push("asked you a question");
   const others = done.filter((c) => !(c.name in ICONS) || c.name === "change_profile");
-  out.push(...new Set(others.map((c) => lower(c.label))));
+  out.push(...new Set(others.map((c) => lower(labelOf(c)))));
   if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
     out.push("with your yes");
   const failed = calls.filter(broke);
@@ -272,9 +801,9 @@ export function toolRow(
     });
   const no = calls.find((c) => c.state === "rejected");
   if (no) {
-    const onlyLooked = calls.every((c) => c.state !== "completed" || LOOKS.has(c.name));
+    const onlyLooked = calls.every((c) => c.state !== "completed" || isLook(c.name));
     if (!declined(no))
-      return row(upper([did, lower(no.label), "refused"].filter(Boolean).join(", ")));
+      return row(upper([did, lower(doing(no)), "refused"].filter(Boolean).join(", ")));
     if (!onlyLooked) return row(`${did}, then you said no`);
     const so = no.name === "browser_act" ? "it only looked" : "nothing changed";
     return row(`You said no, so ${so}`);

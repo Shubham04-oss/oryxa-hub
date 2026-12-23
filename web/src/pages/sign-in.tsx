@@ -147,7 +147,7 @@ function CodeFlowPage({ mode }: { mode: Mode }) {
   const [typed, setTyped] = useState({ email: "", code: "", name: "" });
 
   useEffect(() => {
-    if (session.status === "signed-in") void navigate({ to: returnTo, replace: true });
+    if (session.status === "signed-in") void navigate({ href: returnTo, replace: true });
   }, [session.status, returnTo, navigate]);
 
   const [gate] = useState(oneAtATime);

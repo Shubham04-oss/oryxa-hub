@@ -4,7 +4,7 @@ import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
@@ -27,16 +27,34 @@ import {
   titleOf,
   touchChat,
 } from "../data/chats.ts";
+import {
+  type AppId,
+  type AppState,
+  appName,
+  isAppId,
+  listConnections,
+  rememberConnectReturn,
+  startConnection,
+} from "../data/connections.ts";
 import { hub } from "../data/hub.ts";
 import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
-import { ChangeWords, profileChanges, type Row, ToolRow, toolRow } from "../tool-row.tsx";
+import {
+  ChangeWords,
+  describeAppTool,
+  field,
+  profileChanges,
+  type Row,
+  ToolRow,
+  toolRow,
+} from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
   AskCard,
+  Button,
   Icon,
   type IconName,
   Loaded,
@@ -44,6 +62,7 @@ import {
   Notice,
   useLoad,
 } from "../ui.tsx";
+import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
 export type Failure =
   "failed" | "stranded" | "unreachable" | "expired" | "signed-out" | "no-organization" | "removed";
@@ -134,8 +153,11 @@ export function Conversation(props: {
   saved: SavedChat;
   /** Opens it again as the hub has it now. */
   reopen: () => void;
+  /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
+  openUrl?: (url: string) => void;
 }) {
   const { id, saved } = props;
+  const openUrl = props.openUrl ?? ((url: string) => window.location.assign(url));
   const session = useSession();
   const person = session.person?.id ?? "";
   const navigate = useNavigate();
@@ -170,6 +192,10 @@ export function Conversation(props: {
   const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
+  const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
+  const [connectingApp, setConnectingApp] = useState<AppId>();
+  const [connectFailed, setConnectFailed] = useState<AppId>();
+  const [dismissedConnects, setDismissedConnects] = useState<ReadonlySet<string>>(() => new Set());
   // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
   // the hub does not act on a pause yet (data/agents.ts).
   const { off } = main;
@@ -320,6 +346,34 @@ export function Conversation(props: {
   const browser = lastBrowser(agent.messages);
   const asking = prompts.some((p) => p.call?.name === "browser_act");
 
+  // Refresh app connection states on mount and whenever this window regains focus while a
+  // connect_app card is waiting in the thread, so returning from OAuth switches it to Carry on.
+  const pendingConnectApps = pendingConnectAppIds(agent.messages, dismissedConnects);
+  const pendingConnectKey = pendingConnectApps.join(",");
+  useEffect(() => {
+    if (!pendingConnectKey) return;
+    let live = true;
+    const refresh = () => {
+      void listConnections().then(
+        (apps) => {
+          if (!live) return;
+          setAppStates(Object.fromEntries(apps.map((item) => [item.app, item.state])));
+        },
+        () => undefined,
+      );
+    };
+    refresh();
+    const onFocus = () => {
+      setConnectingApp(undefined);
+      refresh();
+    };
+    addEventListener("focus", onFocus);
+    return () => {
+      live = false;
+      removeEventListener("focus", onFocus);
+    };
+  }, [pendingConnectKey]);
+
   return (
     <>
       <ChatView
@@ -334,6 +388,29 @@ export function Conversation(props: {
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
+        appStates={appStates}
+        connectingApp={connectingApp}
+        connectFailed={connectFailed}
+        dismissedConnects={dismissedConnects}
+        onConnectApp={(app) => {
+          setConnectFailed(undefined);
+          setConnectingApp(app);
+          void startConnection(app).then(
+            ({ url }) => {
+              rememberConnectReturn(person, `/chat/${id}`);
+              openUrl(url);
+            },
+            () => {
+              setConnectingApp(undefined);
+              setConnectFailed(app);
+            },
+          );
+        }}
+        onDismissConnect={(callId) => setDismissedConnects((prev) => new Set([...prev, callId]))}
+        onCarryOn={(name, callId) => {
+          setDismissedConnects((prev) => new Set([...prev, callId]));
+          say({ text: `${name} is connected.`, files: [] });
+        }}
         held={held.filter((m) => m.id !== going)}
         lost={lost}
         off={off}
@@ -411,7 +488,20 @@ const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
-function wordsOf({ request: { title, prompt } }: Prompt): { title: string; line?: string } {
+function wordsOf({ request: { title, prompt }, call }: Prompt): { title: string; line?: string } {
+  const appTool = call ? describeAppTool(call.name) : undefined;
+  const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
+  if (appTool) {
+    if (title && !hasRaw(title)) {
+      return { title, line: prompt && !hasRaw(prompt) ? prompt : undefined };
+    }
+    if (prompt && !hasRaw(prompt)) {
+      const [, asks, rest] =
+        /^(.*?\?)\s+([\s\S]+)$/.exec(prompt) ?? /^(.*)\n([\s\S]+)$/.exec(prompt) ?? [];
+      return asks ? { title: asks, line: rest } : { title: prompt };
+    }
+    return { title: appTool.ask };
+  }
   if (title) return { title, line: prompt };
   const [, asks, rest] =
     /^(.*?\?)\s+([\s\S]+)$/.exec(prompt) ?? /^(.*)\n([\s\S]+)$/.exec(prompt) ?? [];
@@ -419,6 +509,212 @@ function wordsOf({ request: { title, prompt } }: Prompt): { title: string; line?
 }
 
 const icons: Record<string, IconName> = { browser_act: "globe", change_profile: "person" };
+
+const ARG_LABELS: Record<string, string> = {
+  recipient_email: "To",
+  to: "To",
+  cc: "Cc",
+  bcc: "Bcc",
+  subject: "Subject",
+  body: "Body",
+  message_body: "Body",
+  text: "Message",
+  channel: "Channel",
+  channel_id: "Channel",
+  title: "Title",
+  summary: "Summary",
+  description: "Description",
+  start_datetime: "Start",
+  start_time: "Start",
+  start: "Start",
+  end_datetime: "End",
+  end_time: "End",
+  end: "End",
+  attendees: "Attendees",
+  location: "Location",
+  team_id: "Team",
+  assignee_id: "Assignee",
+  priority: "Priority",
+  state_id: "Status",
+  parent_id: "Parent",
+  page_id: "Page",
+  database_id: "Database",
+  issue_id: "Issue",
+  thread_id: "Thread",
+  message_id: "Message ID",
+  event_id: "Event ID",
+  calendar_id: "Calendar",
+  is_html: "HTML",
+};
+
+function formatArgKey(key: string): string {
+  const known = ARG_LABELS[key] ?? ARG_LABELS[key.toLowerCase()];
+  if (known) return known;
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/_+/g, " ")
+    .trim()
+    .toLowerCase();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : key;
+}
+
+type ArgRow = { key: string; label: string; value: string; code: boolean };
+
+/** Formats every structured tool argument in full so nobody approves an app action blind. */
+export function formatToolArgs(input: unknown): ArgRow[] {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    const rows: ArgRow[] = [];
+    for (const [key, val] of Object.entries(input)) {
+      if (val === undefined) continue;
+      const label = formatArgKey(key);
+      if (typeof val === "string") rows.push({ key, label, value: val, code: false });
+      else if (typeof val === "number") rows.push({ key, label, value: String(val), code: false });
+      else if (typeof val === "boolean")
+        rows.push({ key, label, value: val ? "Yes" : "No", code: false });
+      else if (val === null) rows.push({ key, label, value: "None", code: false });
+      else if (
+        Array.isArray(val) &&
+        val.every(
+          (item) =>
+            typeof item === "string" || typeof item === "number" || typeof item === "boolean",
+        )
+      ) {
+        rows.push({ key, label, value: val.map(String).join(", "), code: false });
+      } else {
+        rows.push({ key, label, value: JSON.stringify(val, null, 2), code: true });
+      }
+    }
+    return rows;
+  }
+  if (input === undefined || input === null) return [];
+  return [
+    {
+      key: "input",
+      label: "Details",
+      value: typeof input === "string" ? input : JSON.stringify(input, null, 2),
+      code: typeof input !== "string",
+    },
+  ];
+}
+
+function AppToolArgs({ input }: { input: unknown }) {
+  const rows = formatToolArgs(input);
+  if (!rows.length) return null;
+  return (
+    <dl className="ask-args">
+      {rows.map((row) => (
+        <div key={row.key}>
+          <dt>{row.label}</dt>
+          <dd>{row.code ? <pre>{row.value}</pre> : row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+type ConnectPrompt = {
+  callId: string;
+  app: AppId;
+  name: string;
+  status: "not_connected" | "needs_reconnect";
+};
+
+function connectCardsFor(
+  messages: readonly EveMessage[],
+  index: number,
+  dismissed?: ReadonlySet<string>,
+): ConnectPrompt[] {
+  // Once the person has sent a later message, older connect prompts are no longer waiting.
+  if (messages.slice(index + 1).some((m) => m.role === "user")) return [];
+  const message = messages[index];
+  if (!message || message.role === "user") return [];
+  const out: ConnectPrompt[] = [];
+  for (const part of message.parts) {
+    if (part.type !== "tool" || part.name !== "connect_app" || part.state !== "completed") continue;
+    if (dismissed?.has(part.callId)) continue;
+    const status = field(part.output, "status");
+    const rawApp = field(part.output, "app") ?? field(part.input, "app");
+    if ((status !== "not_connected" && status !== "needs_reconnect") || !isAppId(rawApp)) continue;
+    const rawName = field(part.output, "name");
+    const name = typeof rawName === "string" && rawName ? rawName : appName(rawApp);
+    out.push({ callId: part.callId, app: rawApp, name, status });
+  }
+  return out;
+}
+
+function pendingConnectAppIds(
+  messages: readonly EveMessage[],
+  dismissed?: ReadonlySet<string>,
+): AppId[] {
+  const apps = new Set<AppId>();
+  for (let i = 0; i < messages.length; i++) {
+    for (const card of connectCardsFor(messages, i, dismissed)) apps.add(card.app);
+  }
+  return [...apps];
+}
+
+function ConnectCard(props: {
+  prompt: ConnectPrompt;
+  connected: boolean;
+  opening: boolean;
+  failed: boolean;
+  onConnect: () => void;
+  onDismiss: () => void;
+  onCarryOn: () => void;
+}) {
+  const titleId = useId();
+  const { app, name, status } = props.prompt;
+  if (props.connected) {
+    return (
+      <section className="ask" aria-labelledby={titleId}>
+        <div className="ask-head">
+          <span className="ask-icon">
+            <Icon name="check" size={15} />
+          </span>
+          <div className="ask-words">
+            <h2 id={titleId}>{name} is connected</h2>
+          </div>
+        </div>
+        <div className="ask-buttons">
+          <Button kind="do" onClick={props.onCarryOn}>
+            Carry on
+          </Button>
+        </div>
+      </section>
+    );
+  }
+  const title =
+    status === "needs_reconnect"
+      ? `Sign in to ${name} again to continue`
+      : `Connect ${name} to do this`;
+  const action = status === "needs_reconnect" ? "Reconnect" : "Connect";
+  return (
+    <section className="ask" aria-labelledby={titleId} aria-busy={props.opening}>
+      <div className="ask-head">
+        <span className="ask-icon">
+          <Icon name={appIcon(app)} size={15} />
+        </span>
+        <div className="ask-words">
+          <h2 id={titleId}>{title}</h2>
+          <p>{APP_PRIVACY_NOTE}</p>
+        </div>
+      </div>
+      <div className="ask-buttons">
+        <Button kind="do" waiting={props.opening} onClick={props.onConnect}>
+          {props.opening ? `Opening ${name}…` : action}
+        </Button>
+        <Button waiting={props.opening} onClick={props.onDismiss}>
+          Not now
+        </Button>
+      </div>
+      {props.failed && (
+        <p className="error" role="alert">
+          Can't reach your apps right now.
+        </p>
+      )}
+    </section>
+  );
+}
 
 /** What the profile says now beside what a yes makes it. Without the hub's answer, only the new. */
 function ProfileRows({ input }: { input: unknown }) {
@@ -460,14 +756,17 @@ function PromptCard(props: {
       />
     );
   const profile = call?.name === "change_profile" && profileChanges(call.input);
+  const appTool = call ? describeAppTool(call.name) : undefined;
   return (
     <AskCard
-      icon={icons[call?.name ?? ""] ?? "chat"}
+      icon={appTool ? appTool.icon : (icons[call?.name ?? ""] ?? "chat")}
       title={title}
       line={profile ? undefined : line}
       detail={
         profile ? (
           <ProfileRows input={call.input} />
+        ) : appTool ? (
+          <AppToolArgs input={call?.input} />
         ) : (
           // One this page knows says all of it above; of any other, its name is part of what is asked.
           call && !(call.name in icons) && <p className="caption">Action: {call.name}</p>
@@ -495,6 +794,14 @@ export function ChatView(props: {
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
+  /** Live connection states for apps with an inline connect_app card. */
+  appStates?: Partial<Record<AppId, AppState>>;
+  connectingApp?: AppId;
+  connectFailed?: AppId;
+  dismissedConnects?: ReadonlySet<string>;
+  onConnectApp?: (app: AppId) => void;
+  onDismissConnect?: (callId: string) => void;
+  onCarryOn?: (appName: string, callId: string) => void;
   /** Sent while the agent is off, and waiting here until it is on. */
   held: readonly Message[];
   /** The files too big to keep in this tab, which the person has to attach again. */
@@ -574,7 +881,7 @@ export function ChatView(props: {
     (message.metadata?.turnId === undefined
       ? message === last
       : message.metadata.turnId === props.liveTurn);
-  const lines = messages.flatMap((message) => {
+  const lines = messages.flatMap((message, msgIndex) => {
     const turnId = message.metadata?.turnId;
     const row = toolRow(message.parts, isLive(message), {
       byYou: turnId !== undefined && props.byYou?.(turnId),
@@ -582,13 +889,22 @@ export function ChatView(props: {
     });
     const calls = callsIn(message);
     const cards = inline.filter((p) => p.call && calls.has(p.call.callId));
+    const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     // Nothing to show yet, or only what its card said.
-    if (!row && !cards.length && !says) return [];
+    if (!row && !cards.length && !connectCards.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some((p) => p.type === "tool" && p.name.startsWith("browser_"));
     const goesOn = turnId !== undefined && turnId === props.liveTurn;
-    return [{ message, row, cards, onWatch: onSite && goesOn ? props.onWatch : undefined }];
+    return [
+      {
+        message,
+        row,
+        cards,
+        connectCards,
+        onWatch: onSite && goesOn ? props.onWatch : undefined,
+      },
+    ];
   });
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed")
@@ -664,7 +980,7 @@ export function ChatView(props: {
         // Reversed, so the newest line stays in view as a reply streams in.
         <div className="thread" role="log" ref={thread}>
           <div className="thread-lines">
-            {lines.map(({ message, row, cards, onWatch }, index) =>
+            {lines.map(({ message, row, cards, connectCards, onWatch }, index) =>
               message.role === "user" ? (
                 <Mine
                   key={message.id}
@@ -684,11 +1000,25 @@ export function ChatView(props: {
                   planet={
                     index === lines.length - 1 && !thinking && !held.length ? planet : undefined
                   }
-                  cards={cards.map((p) => (
-                    <div key={p.interactionId} data-interaction={p.interactionId}>
-                      {card(p)}
-                    </div>
-                  ))}
+                  cards={[
+                    ...cards.map((p) => (
+                      <div key={p.interactionId} data-interaction={p.interactionId}>
+                        {card(p)}
+                      </div>
+                    )),
+                    ...connectCards.map((c) => (
+                      <ConnectCard
+                        key={`connect-${c.callId}`}
+                        prompt={c}
+                        connected={props.appStates?.[c.app] === "connected"}
+                        opening={props.connectingApp === c.app}
+                        failed={props.connectFailed === c.app}
+                        onConnect={() => props.onConnectApp?.(c.app)}
+                        onDismiss={() => props.onDismissConnect?.(c.callId)}
+                        onCarryOn={() => props.onCarryOn?.(c.name, c.callId)}
+                      />
+                    )),
+                  ]}
                 />
               ),
             )}

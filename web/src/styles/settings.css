@@ -244,6 +244,13 @@ header > .settings-line {
   font-weight: 600;
 }
 
+.settings-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
 .logo-claude {
   fill: var(--claude);
 }

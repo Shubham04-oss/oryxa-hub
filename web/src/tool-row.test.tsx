@@ -2,7 +2,7 @@
 // The row of a reply's tool calls: its words, its steps and its links.
 import { describe, expect, it, vi } from "vitest";
 import { draw, press, render } from "./test-kit.tsx";
-import { profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
+import { describeAppTool, profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
 
 describe("tool row", () => {
   type Part = Parameters<typeof toolRow>[0][number];
@@ -368,6 +368,122 @@ describe("tool row", () => {
     expect(toolRow([lost], false)).toMatchObject({
       says: "Couldn’t open hetzner.com",
       tail: "It didn’t load",
+    });
+  });
+
+  it("formats qualified app tool calls with plain-English verbs and recognizable app icons", () => {
+    const appCall = (id: string, name: string, state = "completed", interaction?: object) =>
+      call({
+        callId: id,
+        name,
+        label: name,
+        state,
+        input: {},
+        interaction,
+      });
+
+    expect(toolRow([appCall("1", "gmail__GMAIL_FETCH_EMAILS")], false)).toMatchObject({
+      says: "Searched your Gmail",
+      stack: ["mail"],
+    });
+    expect(toolRow([appCall("2", "notion__NOTION_FETCH_PAGE")], false)).toMatchObject({
+      says: "Read a Notion page",
+      stack: ["notion"],
+    });
+    expect(toolRow([appCall("3", "linear__LINEAR_CREATE_LINEAR_ISSUE")], false)).toMatchObject({
+      says: "Created an issue in Linear",
+      stack: ["linear"],
+    });
+    expect(
+      toolRow(
+        [
+          appCall("4", "gmail__GMAIL_SEND_EMAIL", "completed", {
+            status: "settled",
+            outcome: "accepted",
+          }),
+        ],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Sent an email, with your yes",
+      stack: ["mail"],
+    });
+    expect(
+      toolRow([appCall("5", "googlecalendar__GOOGLECALENDAR_LIST_EVENTS")], false),
+    ).toMatchObject({
+      says: "Checked Google Calendar",
+      stack: ["calendar"],
+    });
+    expect(
+      toolRow([appCall("6", "slack__SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL")], false),
+    ).toMatchObject({
+      says: "Sent a Slack message",
+      stack: ["slack"],
+    });
+
+    // Live, failed, declined and multi-app turns all stay in plain English.
+    expect(toolRow([appCall("7", "gmail__GMAIL_FETCH_EMAILS", "running")], true)).toMatchObject({
+      says: "Searching your Gmail",
+      live: true,
+      stack: ["mail"],
+    });
+    expect(toolRow([appCall("8", "gmail__GMAIL_SEND_EMAIL", "failed")], false)).toMatchObject({
+      says: "Couldn’t send an email",
+      tail: "It didn’t work",
+      stack: ["cross"],
+    });
+    expect(
+      toolRow(
+        [
+          appCall("9", "gmail__GMAIL_FETCH_EMAILS"),
+          appCall("10", "gmail__GMAIL_SEND_EMAIL", "rejected", {
+            status: "settled",
+            outcome: "declined",
+          }),
+        ],
+        false,
+      )?.says,
+    ).toBe("You said no, so nothing changed");
+    expect(
+      toolRow(
+        [appCall("11", "gmail__GMAIL_FETCH_EMAILS"), appCall("12", "notion__NOTION_FETCH_PAGE")],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Searched your Gmail, read a Notion page",
+      stack: ["mail", "notion"],
+    });
+
+    // Unknown actions under an app prefix still format cleanly instead of exposing raw names.
+    const fallback = describeAppTool("gmail__GMAIL_SET_VACATION_RESPONDER");
+    expect(fallback).toMatchObject({
+      app: "gmail",
+      icon: "mail",
+      past: "Updated vacation responder in Gmail",
+      present: "Updating vacation responder in Gmail",
+      ask: "Set vacation responder in Gmail?",
+    });
+    expect(describeAppTool("web_search")).toBeUndefined();
+
+    // connect_app shows plain-English status and the app's icon.
+    const connect = call({
+      callId: "c1",
+      name: "connect_app",
+      label: "connect_app",
+      state: "completed",
+      input: { app: "gmail" },
+      output: { app: "gmail", name: "Gmail", status: "not_connected" },
+    });
+    expect(toolRow([connect], false)).toMatchObject({
+      says: "Checked Gmail",
+      stack: ["mail"],
+    });
+    expect(
+      toolRow([{ ...connect, state: "running", output: undefined } as unknown as Part], true),
+    ).toMatchObject({
+      says: "Checking Gmail",
+      live: true,
+      stack: ["mail"],
     });
   });
 

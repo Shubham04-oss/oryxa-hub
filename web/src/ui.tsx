@@ -140,12 +140,16 @@ export function Mascot(props: { kind?: "main" | "specialist"; size: number; clas
   );
 }
 
-// One path each on a 24 by 24 grid, copied from the canvas; only `back`, for Today, is ours.
+// One path each on a 24 by 24 grid, copied from the canvas; only `back`, `apps` and the app marks
+// are ours.
 const icons = {
   alert: "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+  apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   arrow: "M5 12h14M13 6l6 6-6 6",
   back: "M15 6l-6 6 6 6",
   bell: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4",
+  calendar:
+    "M4 6h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM16 3v4M8 3v4M2 11h20",
   card: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM3 10h18M7 15h4",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
   check: "M5 12.5l4.5 4.5L19 7.5",
@@ -158,7 +162,10 @@ const icons = {
     "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
   job: "M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8M4 13h16",
   keys: "M4 7h16v10H4zM8 14h8M8 10.5h.01M12 10.5h.01M16 10.5h.01",
+  linear: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM6.5 14.5l3 3M5.5 11l7.5 7.5M8.5 8.5l7 7",
   mac: "M5 6h14v10H5zM2 19h20",
+  mail: "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM2 8l10 6 10-6",
+  notion: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 16V8l6 8V8",
   open: "M8 7h9v9M17 7L7 17",
   page: "M7 3h7l5 5v13H7zM14 3v5h5",
   panel: "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM14.5 4v16",
@@ -175,6 +182,7 @@ const icons = {
   shrink: "M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6",
   side: "M4 5h16v14H4zM14 5v14",
   "sign-out": "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M9 16l-4-4 4-4M5 12h10",
+  slack: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18",
   spinner: "M12 2a10 10 0 0 1 10 10",
   stop: "M8 8h8v8H8z",
   tap: "M9 4l10 8-4.5 1L17 18l-2.5 1.2L12 14.5 9 17z",

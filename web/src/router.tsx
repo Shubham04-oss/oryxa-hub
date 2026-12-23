@@ -9,7 +9,8 @@ import {
 import { newChatId } from "./data/chats.ts";
 import { AppFrame } from "./frame.tsx";
 import { ChatPage } from "./pages/chat.tsx";
-import { SettingsPage } from "./pages/settings.tsx";
+import { ConnectedPage } from "./pages/connected.tsx";
+import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -38,6 +39,19 @@ const signUp = createRoute({
   component: SignUpPage,
 });
 
+const connected = createRoute({
+  getParentRoute: () => root,
+  path: "/connected",
+  validateSearch: (search: Record<string, unknown>): { session_uri?: string } => ({
+    session_uri: text(search.session_uri),
+  }),
+  component: ConnectedPage,
+});
+
+const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } => ({
+  tab: isSettingsTab(search.tab) ? search.tab : undefined,
+});
+
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
 const chat = createRoute({ getParentRoute: () => app, id: "chat", component: ChatPage });
@@ -55,12 +69,17 @@ const routes = [
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),
-    createRoute({ getParentRoute: () => chat, path: "/settings", component: SettingsPage }),
+    createRoute({
+      getParentRoute: () => chat,
+      path: "/settings",
+      validateSearch: settingsSearch,
+      component: SettingsPage,
+    }),
   ]),
 ] as const;
 
 export const router = createRouter({
-  routeTree: root.addChildren([signIn, signUp, app.addChildren(routes)]),
+  routeTree: root.addChildren([signIn, signUp, connected, app.addChildren(routes)]),
 });
 
 /** A page of this app that the Mac app's menu may open: a path on this site, nothing else. */
