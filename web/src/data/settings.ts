@@ -15,7 +15,13 @@ export type Profile = {
 
 export type Settings = { profile: Profile };
 
-export const loadSettings = () => hub<Settings>("GET", "profile");
+export async function loadSettings(): Promise<Settings> {
+  const { profile } = await hub<Settings>("GET", "profile");
+  // A hub that is behind this page, or rolled back, knows no quiet hours.
+  return {
+    profile: { ...profile, quietStart: profile.quietStart ?? "", quietEnd: profile.quietEnd ?? "" },
+  };
+}
 
 export async function saveProfile(profile: Profile): Promise<void> {
   await hub("PUT", "profile", profile);

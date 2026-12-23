@@ -150,6 +150,12 @@ describe("the hub's data routes", () => {
     frameChanges.removeEventListener("change", count);
   });
 
+  it("a hub from before quiet hours has none set, rather than something odd", async () => {
+    const profile = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
+    fakeHub({ "/eve/v1/hub/profile": [[200, { profile }]] });
+    expect(await loadSettings()).toEqual({ profile: { ...profile, quietStart: "", quietEnd: "" } });
+  });
+
   it("conversations: one whose first message still waits in this tab is listed, to its own person", async () => {
     const at = (hour: number) => new Date(Date.UTC(2026, 11, 22, hour)).toISOString();
     const listed = { id: "c2", title: "Hire", lastActive: at(10) };
