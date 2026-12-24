@@ -35,6 +35,15 @@
     "appId": "in.oryxa.hub",
     "productName": "Oryxa Hub",
     "copyright": "Oryxa AI Private Limited",
+    "protocols": [
+      {
+        "name": "Oryxa Hub",
+        "schemes": [
+          "oryxa"
+        ],
+        "role": "Viewer"
+      }
+    ],
     "files": [
       "dist/**/*",
       "package.json",

@@ -42,6 +42,30 @@ export function route(url: string, origin: string): Route {
   return "refuse";
 }
 
+/** The pages an oryxa:// link may open, and the one value each takes. */
+const links: Record<string, readonly string[]> = {
+  connected: ["session_uri"],
+  invite: ["token", "invitation_token"],
+};
+
+/**
+ * The web app's page an oryxa:// link opens, or none. Any page or app can send one, so it names a
+ * page above with one value and nothing else, and the path is built afresh, never cut from the link.
+ */
+export function deepLink(url: string): string | undefined {
+  const link = parse(url);
+  if (link?.protocol !== "oryxa:" || !Object.hasOwn(links, link.hostname)) return undefined;
+  if (!["", "/"].includes(link.pathname)) return undefined;
+  if (link.username || link.password || link.port || link.hash) return undefined;
+  const [param, ...more] = link.searchParams;
+  if (!param || more.length > 0) return undefined;
+  const [name, value] = param;
+  if (!links[link.hostname]?.includes(name)) return undefined;
+  // the hub's own limits for a session_uri (agent/lib/hub-routes.ts)
+  if (!value || value.length > 2000 || /\p{Cc}/u.test(value)) return undefined;
+  return `/${link.hostname}?${new URLSearchParams({ [name]: value })}`;
+}
+
 /** A permission is granted only to the web app's own pages, and only from the list above. */
 export function permits(permission: string, requestingUrl: string, origin: string): boolean {
   return allowed.has(permission) && parse(requestingUrl)?.origin === origin;
@@ -69,11 +93,14 @@ export const minSize = { width: 800, height: 600 } as const;
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
 export const popup = { width: 920, height: 680 } as const;
 
+/** The pages for someone who isn't in yet. */
+const outside = new Set(["/sign-in", "/sign-up", "/invite"]);
+
 /** Which window a page of the web app shows in: the sign-in pop-up, or the app's own window. */
 export function windowMode(url: string, origin: string): "popup" | "app" {
   try {
     const { origin: at, pathname } = new URL(url);
-    return at === origin && (pathname === "/sign-in" || pathname === "/sign-up") ? "popup" : "app";
+    return at === origin && outside.has(pathname) ? "popup" : "app";
   } catch {
     return "app";
   }

@@ -126,6 +126,16 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
   Look-alike hosts, the same host over plain http, and the same host on another port are other
   sites. Server redirects are judged in the same way. Only the window's main frame is guarded:
   frames inside the page are the web app's business, as they are in a browser.
+- **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts two:
+  `oryxa://connected?session_uri=…` (an app sign-in that ended in the browser) and
+  `oryxa://invite?token=…` or `?invitation_token=…`. Any site or app can send one, so anything beyond
+  that one value, up to 2,000 characters with no control characters, is dropped silently, and the
+  web app's path is built from the parsed value. Who is signed in still decides what the value can do.
+  A link that starts the app waits for its first window. The value works once, so it is never logged:
+  the built app turns off Node's printed warnings, which name an address that fails to load. A page in
+  the window can't open an `oryxa:` link.
+- **The pop-up.** Sign in, sign up and `/invite` show at the pop-up's size; every other page is the
+  app's window.
 - **Permissions.** Only notifications, copying to the clipboard (`clipboard-sanitized-write`) and
   full screen are granted, and only to the web app's origin. Camera, microphone, location,
   clipboard reading, screen capture, devices and everything else are refused.
@@ -136,7 +146,7 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
   (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
   (never whose they are), their sign-ins, the workspace folder, and opening at login. It is a page from the network, so that
   bridge never carries a command, a file or a message to the agent, and `src/this-mac.ts` answers only
-  the web app's own top page. Main sends the page three fixed scripts: the menu's page items, Show or
+  the web app's own top page. Main sends the page three fixed scripts: a page to open (the menu's, or a link's), Show or
   Hide Panel, and a request to renew its sign-in, so the app can read the agent's settings as the person.
   In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.

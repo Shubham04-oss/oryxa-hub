@@ -14,6 +14,7 @@ import {
 } from "electron";
 import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
+  deepLink,
   minSize,
   pages,
   permits,
@@ -34,6 +35,9 @@ const built: { hubWebOrigin?: string; updateFeed?: string } = JSON.parse(
   readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
 );
 const origin = webOrigin(app.isPackaged ? built.hubWebOrigin : process.env.HUB_WEB_ORIGIN);
+// Electron warns with the whole address of a page that didn't load, which may hold a link's one-time
+// token. Node's own listener is what prints warnings.
+if (app.isPackaged) process.removeAllListeners("warning");
 // Where the window was last, so it opens there again.
 const placeFile = join(app.getPath("userData"), "window.json");
 
@@ -158,21 +162,25 @@ function createWindow(url = origin) {
   return win;
 }
 
-/** Opens one of the web app's pages from the menu, through the web app's own router. */
+/** Opens one of the web app's pages, from the menu or a link, through the web app's own router. */
 function go(path: string) {
   const url = new URL(path, origin).href;
   if (route(url, origin) !== "window") return;
   const win = hub;
   if (!win) return void createWindow(url);
+  if (win.isMinimized()) win.restore();
   win.show();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
-  // and Back and closing Settings know the page the person came from. A page that isn't the web
-  // app's yet (still loading, or failed) loads the address instead.
+  // and Back and closing Settings know the page the person came from. This waits for a page still
+  // loading; Chromium's own error page, where the web app didn't load, loads the address instead.
   win.webContents
     .executeJavaScript(
-      `dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: ${JSON.stringify(path)} }))`,
+      `if (location.origin !== ${JSON.stringify(origin)}) throw new Error("not the web app");
+      dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: ${JSON.stringify(path)} }))`,
     )
-    .catch(() => win.loadURL(url));
+    .catch(() => win.loadURL(url))
+    // still out of reach: View → Reload tries the same address again
+    .catch(() => undefined);
 }
 
 // The web app renews its own sign-in, one renewal at a time (web/src/data/hub.ts), and says whether
@@ -282,6 +290,19 @@ app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
 
+// An oryxa:// link, from the browser or another app. macOS sends the one that starts the app before
+// the app is ready, so this listens from the first line and the link waits for the first window. It
+// carries a one-time token: a link that is refused is dropped without a word.
+let started = false;
+let waiting: string | undefined;
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  const path = deepLink(url);
+  if (!path) return;
+  if (started) go(path);
+  else waiting = path;
+});
+
 void app.whenReady().then(() => {
   // The design is dark only.
   nativeTheme.themeSource = "dark";
@@ -301,6 +322,9 @@ void app.whenReady().then(() => {
       frame === hub?.webContents.mainFrame &&
       route(frame.url, origin) === "window",
   );
-  createWindow();
+  // Only the built app: from `pnpm start` this would register Electron itself.
+  if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
+  started = true;
+  createWindow(waiting && new URL(waiting, origin).href);
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });

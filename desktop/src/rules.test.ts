@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
+  deepLink,
   devOrigin,
   minSize,
   pages,
@@ -70,11 +71,117 @@ describe("where a link goes", () => {
       "data:text/html,hi",
       "mailto:someone@example.com",
       "slack://open",
+      // our own links come in from macOS (deepLink), never from a page in the window
+      "oryxa://connected?session_uri=abc",
       "about:blank",
       "",
       "not a url",
     ])
       assert.equal(route(url, hub), "refuse", url);
+  });
+});
+
+describe("an oryxa:// link", () => {
+  test("opens the page it names, with its one value", () => {
+    for (const [link, path] of [
+      ["oryxa://connected?session_uri=abc_123", "/connected?session_uri=abc_123"],
+      ["oryxa://connected/?session_uri=abc_123", "/connected?session_uri=abc_123"],
+      ["oryxa://invite?token=abc", "/invite?token=abc"],
+      ["oryxa://invite?invitation_token=abc", "/invite?invitation_token=abc"],
+      [
+        `oryxa://connected?session_uri=${"a".repeat(2000)}`,
+        `/connected?session_uri=${"a".repeat(2000)}`,
+      ],
+    ] as const) {
+      assert.equal(deepLink(link), path, link);
+      assert.equal(route(new URL(path, hub).href, hub), "window", path);
+    }
+  });
+
+  test("keeps the value whole, and inside its own parameter", () => {
+    for (const value of [
+      "https://a.test/s?x=1&y=2#z",
+      "a+b/c==",
+      "a b",
+      "%2e%2e/",
+      "é✓",
+      "'\"</",
+    ]) {
+      const path = deepLink(`oryxa://connected?session_uri=${encodeURIComponent(value)}`);
+      assert.ok(path, value);
+      const url = new URL(path, hub);
+      assert.equal(url.pathname, "/connected");
+      assert.deepEqual([...url.searchParams], [["session_uri", value]]);
+      assert.equal(url.hash, "");
+    }
+  });
+
+  test("is refused when it is anything else", () => {
+    for (const link of [
+      // other schemes
+      "https://connected?session_uri=a",
+      "http://connected?session_uri=a",
+      "file://connected?session_uri=a",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "oryxa-hub://connected?session_uri=a",
+      // no host, or one that is not on the list
+      "oryxa:",
+      "oryxa://",
+      "oryxa://?session_uri=a",
+      "oryxa:connected?session_uri=a",
+      "oryxa:///connected?session_uri=a",
+      "oryxa://settings?session_uri=a",
+      "oryxa://CONNECTED?session_uri=a",
+      "oryxa://connected.evil.test?session_uri=a",
+      "oryxa://hub.example.com/connected?session_uri=a",
+      // names every object has
+      "oryxa://__proto__?session_uri=a",
+      "oryxa://constructor?name=a",
+      "oryxa://toString?length=a",
+      "oryxa://connected?__proto__=a",
+      "oryxa://connected?constructor=a",
+      // a path
+      "oryxa://connected/settings?session_uri=a",
+      "oryxa://connected/../settings?session_uri=a",
+      "oryxa://connected//evil.test?session_uri=a",
+      "oryxa://connected/%2e%2e/settings?session_uri=a",
+      // a user, a password, a port, a fragment
+      "oryxa://user@connected?session_uri=a",
+      "oryxa://user:secret@connected?session_uri=a",
+      "oryxa://:secret@connected?session_uri=a",
+      "oryxa://connected:8080?session_uri=a",
+      "oryxa://connected?session_uri=a#top",
+      // no value, more than one, or another page's
+      "oryxa://connected",
+      "oryxa://connected?",
+      "oryxa://connected?session_uri",
+      "oryxa://connected?session_uri=",
+      "oryxa://connected?session_uri=a&session_uri=b",
+      "oryxa://connected?session_uri=a&next=/settings",
+      "oryxa://connected?SESSION_URI=a",
+      "oryxa://connected?token=a",
+      "oryxa://invite?session_uri=a",
+      "oryxa://invite?token=a&invitation_token=b",
+      // too long, or with control characters
+      `oryxa://connected?session_uri=${"a".repeat(2001)}`,
+      "oryxa://connected?session_uri=a%00b",
+      "oryxa://connected?session_uri=a%0Ab",
+      "oryxa://connected?session_uri=a%0D%0Ab",
+      "oryxa://connected?session_uri=a%7Fb",
+      "oryxa://connected?session_uri=a%C2%85b",
+      // not a link at all
+      "",
+      "connected?session_uri=a",
+      "/connected?session_uri=a",
+      "not a url",
+    ])
+      assert.equal(deepLink(link), undefined, link);
+  });
+
+  test("is macOS's to send to the built app", () => {
+    const { build } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    assert.deepEqual(build.protocols, [{ name: "Oryxa Hub", schemes: ["oryxa"], role: "Viewer" }]);
   });
 });
 
@@ -192,8 +299,14 @@ describe("the window's saved place", () => {
 });
 
 describe("which window a page shows in", () => {
-  test("sign in and sign up are the pop-up, at the design's size", () => {
-    for (const path of ["/sign-in", "/sign-up", "/sign-in?returnTo=%2Fchat%2Fx"]) {
+  test("sign in, sign up and an invitation are the pop-up, at the design's size", () => {
+    for (const path of [
+      "/sign-in",
+      "/sign-up",
+      "/sign-in?returnTo=%2Fchat%2Fx",
+      "/invite",
+      "/invite?token=abc",
+    ]) {
       assert.equal(windowMode(`${devOrigin}${path}`, devOrigin), "popup", path);
     }
     assert.deepEqual(popup, { width: 920, height: 680 });
@@ -204,6 +317,8 @@ describe("which window a page shows in", () => {
       `${devOrigin}/`,
       `${devOrigin}/settings`,
       `${devOrigin}/sign-ins`,
+      `${devOrigin}/invites`,
+      `${devOrigin}/connected?session_uri=abc`,
       `${devOrigin}/chat/sign-in`,
       "https://evil.test/sign-in",
       "http://localhost:5174/sign-in",
