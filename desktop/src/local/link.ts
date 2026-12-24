@@ -295,6 +295,8 @@ export function macLink({
    * answers starts the next. The agent may give up on one, but the next still waits for the hub.
    */
   function use(chat: Chat, tool: string, input: unknown, signal: AbortSignal): Promise<Answer> {
+    if (signal.aborted) return Promise.resolve(NOT_RUN);
+    let started = false;
     const answer = chat.calls.then(
       () =>
         new Promise<Answer>((done) => {
@@ -305,14 +307,16 @@ export function macLink({
           // The hub takes only named values, and says itself what is missing.
           const named = typeof input === "object" && input && !Array.isArray(input) ? input : {};
           chat.call = { id, done, held: [] };
+          started = true;
           add(run, { type: "call", call: id, tool, input: named as Record<string, never> });
         }),
     );
     chat.calls = answer;
-    const late = new Promise<Answer>((done) => {
-      signal.addEventListener("abort", () => done(UNKNOWN), { once: true });
+    return new Promise((done) => {
+      const late = () => done(started ? UNKNOWN : NOT_RUN);
+      signal.addEventListener("abort", late, { once: true });
+      void answer.then(done).finally(() => signal.removeEventListener("abort", late));
     });
-    return Promise.race([answer, late]);
   }
 
   /** Stops waiting for what the hub's tool answers, though it may have run. */
@@ -441,7 +445,11 @@ export function macLink({
       chat.call = undefined;
       chat.run = run;
       chat.seen = down.at;
-      for (const news of held) add(run, news);
+      // One that broke off before the answer never got it. Only its end is told: the hub takes
+      // anything else said in this step as word that it did.
+      const last = held.at(-1);
+      const died = run.over && last?.type === "end" && last.end !== "done";
+      for (const news of died ? [last] : held) add(run, news);
       const { output, isError } = down;
       const words = typeof output === "string" ? output : JSON.stringify(output);
       return done({ output: words ?? "", isError });
@@ -481,8 +489,9 @@ export function macLink({
       // Dialled again meanwhile, perhaps as someone else: the newer line says who.
       if (ok && body && line === mine) {
         const who = headers.get("x-oryxa-person");
-        if (who !== person) {
-          // Nothing of the last person's goes on, or comes in on their line.
+        // Nothing of the last person's goes on, or comes in on their line. A hub that doesn't say who
+        // it is may mean someone else.
+        if (!who || who !== person) {
           before?.abort.abort();
           closeAll();
           person = who;

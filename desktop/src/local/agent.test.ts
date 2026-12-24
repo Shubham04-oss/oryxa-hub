@@ -486,6 +486,18 @@ describe("the hub's tools", () => {
   });
 });
 
+test("new tools are a no to what the old conversation was still asking, before it goes", async () => {
+  const { agent, opened, hub, did, events } = setUp();
+  agent.send("codex", "go");
+  const answer = opened[0]?.ask(question).then((yes) => did.push(`said ${yes}`));
+  const run = async () => assert.fail("nothing calls it");
+  hub.tools = [{ name: "eve__tool", description: "", inputSchema: {}, run }];
+  agent.send("codex", "again");
+  assert.equal(events.at(-1)?.type, "answered", "its dialog closes");
+  await answer;
+  assert.deepEqual(did, ["codex 1 send go", "codex 1 close", "codex 2 send again", "said false"]);
+});
+
 test("a question outlives a finished reply, but not one that broke off", async () => {
   const { agent, opened, events } = setUp();
   agent.send("codex", "go");

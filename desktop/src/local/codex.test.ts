@@ -475,6 +475,26 @@ describe("a conversation with Codex", () => {
     });
   });
 
+  test("one that was replaced runs nothing of the hub's and asks for nothing", async () => {
+    const run = async () => assert.fail("a call of an old Codex's");
+    const tool = { name: "eve__tool", description: "", inputSchema: {}, run };
+    const { started, send, asked } = await open(
+      () => true,
+      () => [tool],
+    );
+    const old = await send("one");
+    await begin(old);
+    await finish(old, "failed", "unauthorized");
+    await send("two");
+    assert.equal(started.length, 2);
+    for (const [method, params] of [
+      ["item/tool/call", { tool: "eve__tool", arguments: {} }],
+      ["item/commandExecution/requestApproval", { command: "ls" }],
+    ] as const)
+      assert.equal((await old.asks(method, params))(), undefined, method);
+    assert.deepEqual(asked, []);
+  });
+
   test("stop interrupts, even when the reply had not begun", async () => {
     const { session, send, ends } = await open(() => false);
     const child = await send("go");
@@ -555,7 +575,7 @@ describe("a conversation with Codex", () => {
     session.close();
     assert.equal(child.killed, true);
     const answer = await child.asks("item/commandExecution/requestApproval", { command: "ls" });
-    assert.deepEqual(answer()?.result, { decision: "decline" });
+    assert.equal(answer(), undefined);
     assert.deepEqual([events, asked], [[], []]);
   });
 });

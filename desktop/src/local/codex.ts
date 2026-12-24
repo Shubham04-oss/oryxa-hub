@@ -415,6 +415,8 @@ export function codex(
         });
         const read = reader(folder);
         const hear = async ({ id, method, params = {} }: Message & { method: string }) => {
+          // One already replaced, or closed, asks for nothing and says nothing any more.
+          if (live !== self) return;
           if (id !== undefined) {
             if (method === "item/tool/call") return link.write({ id, result: await hubs(params) });
             const answers = /^item\/(commandExecution|fileChange)\/requestApproval$/.test(method);
@@ -426,7 +428,7 @@ export function codex(
           if (method === "item/started" && item?.type === "fileChange")
             changing.set(item.id, item.changes);
           // A helper's own work is part of the call that started it.
-          if (live !== self || params.threadId !== conversation) return;
+          if (params.threadId !== conversation) return;
           if (method === "turn/started") {
             turn = params.turn?.id;
             busy = true;

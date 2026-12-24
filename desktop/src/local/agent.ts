@@ -180,7 +180,10 @@ export function localAgent(
       // Say they connected an app since. Its new side is told all that was said, its own words too,
       // and what the old one left running ends with it.
       const outgrown = known && drivers[to].keepsTools && known.offered !== offered;
-      if (outgrown) known.session.close();
+      if (outgrown) {
+        sayNo();
+        known.session.close();
+      }
       const side = known && !outgrown ? known : { session: open(to), seen: 0, offered };
       sides.set(to, side);
       const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;

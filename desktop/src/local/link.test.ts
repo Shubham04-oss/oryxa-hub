@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -463,6 +464,52 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(await second, { output: "two", isError: false });
     });
 
+    test("one given up on while it still waited its turn never ran, and says so", async () => {
+      const { use, called, calls, lines } = await calling();
+      // As Codex's own stop does: every call of the reply at once.
+      const reply = new AbortController();
+      const [first, second] = [use(email, reply.signal), use(email, reply.signal)];
+      const call = await called();
+      reply.abort();
+      lines[0]?.down({ type: "stop", turn: nth.turn });
+      assert.deepEqual([await first, await second], [unknown, notRun]);
+      assert.deepEqual(await use(email, reply.signal), notRun);
+      lines[0]?.down(result(2, call));
+      await settle();
+      assert.equal(calls().length, 1);
+    });
+
+    test("one that is over leaves nothing behind on the reply it was part of", async () => {
+      const { use, called, lines } = await calling();
+      const { signal } = new AbortController();
+      const answer = use(email, signal);
+      const call = await called();
+      assert.equal(getEventListeners(signal, "abort").length, 1);
+      lines[0]?.down(result(2, call));
+      await answer;
+      await settle();
+      assert.equal(getEventListeners(signal, "abort").length, 0);
+    });
+
+    test("an agent that died before the answer came says only that, in the answer's step", async () => {
+      for (const end of ["failed", "done"] as const) {
+        const { use, called, emit, events, lines } = await calling();
+        emit({ type: "call", call: { id: "s1", kind: "command", text: "make" } });
+        void use();
+        const call = await called();
+        emit({ type: "called", id: "s1", outcome: "done" });
+        emit({ type: "text", text: "Not sure it went out." });
+        emit({ type: "end", end });
+        await settle();
+        lines[0]?.down(result(2, call));
+        await until(() => events().at(-1)?.type === "end");
+        const second = events().flatMap((e) => (e.at === 2 ? [e.type] : []));
+        // The hub takes any other word in that step as a sign that the agent had the answer. One that
+        // finished by itself did say all it had to, and the person reads it.
+        assert.deepEqual(second, end === "failed" ? ["end"] : ["stepped", "text", "end"], end);
+      }
+    });
+
     test("an agent that ended meanwhile ends the step the answer starts", async () => {
       const { use, called, emit, events, lines, did } = await calling();
       void use();
@@ -627,6 +674,14 @@ describe("this Mac's end of the line", () => {
     emit({ type: "text", text: "Hello" });
     await until(() => events().length === 1);
     assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "Hello" }]);
+  });
+
+  test("a hub that doesn't say whose line it is may mean anyone: nothing goes on", async () => {
+    const { begin, link, hub, did } = setUp();
+    hub.person = "";
+    await begin();
+    link.signedIn();
+    await until(() => did.at(-1) === "claude 1 close");
   });
 
   test("another Mac on the line stops the work here, until the person comes back", async () => {

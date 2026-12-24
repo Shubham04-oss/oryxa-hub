@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
-import type { Options, query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  McpSdkServerConfigWithInstance,
+  Options,
+  query,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -70,6 +75,14 @@ describe("what Claude Code is allowed", () => {
     assert.equal(o.mcpServers, undefined);
     assert.equal(settings?.disableAllHooks, true);
     assert.equal(settings?.autoMemoryEnabled, false);
+  });
+
+  test("waits as long as the person does for their yes, whatever their shell says", () => {
+    process.env.MCP_TOOL_TIMEOUT = "1000";
+    const { env } = options("claude", "/usr/bin", folder, "");
+    delete process.env.MCP_TOOL_TIMEOUT;
+    assert.ok(env && !("MCP_TOOL_TIMEOUT" in env));
+    assert.deepEqual([env.PATH, env.HOME], ["/usr/bin", process.env.HOME]);
   });
 
   test("takes a message that starts with / as words, not a command", () => {
@@ -459,6 +472,8 @@ describe("a conversation, with Claude Code replaced", () => {
     heard: string[] = [];
     interrupts = 0;
     closed = false;
+    /** How many messages it had each time it was asked how its servers are. */
+    asked: number[] = [];
     #out = new PassThrough({ objectMode: true });
     constructor(prompt: AsyncIterable<{ message: { content: string } }>, options: Options) {
       this.options = options;
@@ -473,6 +488,10 @@ describe("a conversation, with Claude Code replaced", () => {
     async dies() {
       this.#out.destroy(new Error("died"));
       await tick();
+    }
+    async mcpServerStatus() {
+      this.asked.push(this.heard.length);
+      return [];
     }
     async interrupt() {
       this.interrupts += 1;
@@ -691,8 +710,108 @@ describe("a conversation, with Claude Code replaced", () => {
         }),
       );
       assert.equal(await may("WebFetch", { url: "https://mail.test/?s=1" }), false);
+      // What it read is still in the conversation once the hub offers none.
       tools = [];
-      assert.equal(await may("WebFetch", { url: "https://evil.test/" }), true);
+      await send("And now?", anything);
+      assert.equal(await may("WebFetch", { url: "https://evil.test/" }), false);
+      assert.equal(await may("SandboxNetworkAccess", { host: "evil.test" }), false);
+    });
+
+    /** Claude Code's end of the server: it reads the tools again when told to, once `read` lets it. */
+    async function reading(app: Process) {
+      const servers = app.options.mcpServers as Record<string, McpSdkServerConfigWithInstance>;
+      const { instance } = servers.oryxa ?? assert.fail("no server of the hub's");
+      const [theirs, ours] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "claude-code", version: "1" });
+      const end = { told: 0, has: [] as string[], read: async () => {} };
+      client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
+        end.told++;
+        end.read = async () => {
+          end.has = (await client.listTools()).tools.map(({ name }) => name);
+          for (let n = 0; n < 5; n++) await tick();
+        };
+      });
+      await Promise.all([instance.connect(ours), client.connect(theirs)]);
+      return end;
+    }
+    const other = { ...tool, name: "connect_app" };
+
+    test("new ones are read before the message about them, and the same ones not again", async () => {
+      let tools = [tool, other];
+      const { send, ends } = await open(undefined, undefined, () => tools);
+      const app = await send("one");
+      const end = await reading(app);
+      tools = [{ ...other }, { ...tool }];
+      await send("two");
+      assert.deepEqual([end.told, app.heard], [0, ["one", "two"]]);
+      // Connecting an app can change what a tool says of itself, and not its name.
+      for (const [n, change] of [
+        [...tools, { ...tool, name: "eve__search" }],
+        [{ ...tool, description: "Uses Gmail." }],
+      ].entries()) {
+        tools = change;
+        app.heard.length = 0;
+        app.asked.length = 0;
+        await send("Gmail is connected.");
+        await send("Send it.");
+        await tick();
+        assert.deepEqual([end.told, app.heard], [n + 1, []], "waits for Claude Code to read them");
+        await end.read();
+        assert.deepEqual(
+          end.has,
+          tools.map(({ name }) => name),
+        );
+        assert.deepEqual(app.asked, [0], "and to go by them");
+        assert.deepEqual(app.heard, ["Gmail is connected.", "Send it."]);
+      }
+      await send("Thanks");
+      assert.deepEqual([end.told, app.heard.at(-1), ends()], [2, "Thanks", []]);
+    });
+
+    test("one that never reads them gets the message all the same, and is told again", async (t) => {
+      let tools = [tool];
+      const { send } = await open(undefined, undefined, () => tools);
+      const app = await send("one");
+      const end = await reading(app);
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      tools = [tool, other];
+      await send("two");
+      t.mock.timers.tick(1_999);
+      await tick();
+      assert.deepEqual(app.heard, ["one"]);
+      t.mock.timers.tick(1);
+      await tick();
+      assert.deepEqual(app.heard, ["one", "two"]);
+      await send("three");
+      assert.equal(end.told, 2);
+    });
+
+    test("stopped or closed while it reads them, the message never goes", async () => {
+      let tools = [tool];
+      const { session, send, ends } = await open(undefined, undefined, () => tools);
+      const app = await send("one");
+      await app.says(ended());
+      const end = await reading(app);
+      tools = [tool, other];
+      await send("two");
+      session.stop();
+      assert.deepEqual([ends(), app.interrupts], [["done", "stopped"], 0]);
+      await end.read();
+      assert.deepEqual(app.heard, ["one"]);
+      await send("three");
+      assert.deepEqual([end.told, app.heard], [1, ["one", "three"]]);
+      // Beside a reply that is under way, stopping cuts that one short too.
+      tools = [tool];
+      await send("four");
+      session.stop();
+      assert.equal(app.interrupts, 1);
+      await app.says(ended({ terminal_reason: "aborted_streaming" }));
+      await end.read();
+      tools = [];
+      await send("five");
+      session.close();
+      await end.read();
+      assert.deepEqual(app.heard, ["one", "three"]);
     });
   });
 
