@@ -17,8 +17,8 @@ import "./styles/pages.css";
 // frame.css then leaves room for the window buttons and lets the header drag the window.
 if (navigator.userAgent.includes("OryxaHubMac/")) document.documentElement.classList.add("mac-app");
 
-// The Mac app's menu sends this (desktop/src/main.ts). Opening the page through the router's own
-// history keeps Back, and closing Settings, returning to the page the person was on.
+// The Mac app's menu and its oryxa:// links send this (desktop/src/main.ts). Opening the page through
+// the router's own history keeps Back, and closing Settings, returning to the page the person was on.
 addEventListener("oryxa-hub:navigate", (event) => {
   const to = (event as CustomEvent<unknown>).detail;
   if (isAppPath(to)) router.history.push(to);
