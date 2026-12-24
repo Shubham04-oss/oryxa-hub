@@ -73,7 +73,8 @@ generic specialist. Built-in specialist types can be added later as their own fo
 
 Two simple controls per agent:
 
-- **Run mode:** `cloud`, `hybrid` or `local`. Only `cloud` executes until the laptop worker exists.
+- **Run mode:** `cloud`, `hybrid` or `local`. Only `cloud` executes until the laptop worker exists. The
+  main agent has none to choose: in the Mac app its chat can run on the Mac (section 4).
 - **Permission level:** `ask` (asks its owner before anything that changes something) or
   `do_anything`. Reading never asks.
 
@@ -93,9 +94,39 @@ Two simple controls per agent:
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
 [desktop/README.md](../desktop/README.md)) reads the main agent's name, job, instructions and
-permission, and the person's profile, from it. Its conversations and files stay on that Mac for now, and
-the hub knows nothing of them. The laptop worker, when it exists, receives
-one turn with its context, returns the reply, and keeps nothing.
+permission, and the person's profile, from it. What is said in that agent's own window (⌘2), and its
+files, stay on that Mac, and the hub knows nothing of them.
+
+**The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
+by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:
+the turn, its steps and its reply are saved, streamed and replayed like any other. Only the model
+differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back what it says.
+
+- **The line** (`agent/lib/mac-link.ts`). The Mac app dials out to `GET mac/link` and holds it open; the
+  hub never calls a Mac. A turn, a tool's result or a stop goes down it. What happens on the Mac comes
+  back in small posts to `POST mac/events`, numbered within a step, so one that arrives twice counts
+  once. A comment every 25 seconds keeps the line alive. A person has one line: a second Mac takes it
+  over, and the first waits until its person comes back to it.
+- **A line that drops.** The Mac has 60 seconds to come back. The hub then asks again for the step it
+  waits on, and the Mac tells it again from its log without doing it twice. After that, or when the app
+  itself restarted, the reply ends by saying that the Mac stopped answering.
+- **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
+  As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
+  test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30`, which is not set yet, it took about 30 seconds.
+- **No fallback.** A message that asks for the Mac while it is not connected is refused with
+  `409 mac_not_connected`. It never goes to the paid gateway instead.
+- **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
+  tells its agent what it has not seen. The cloud's model gets the same conversation without the Mac's
+  steps.
+- **What reaches the hub** is the reply, and each step as one line of at most 300 characters. Files, and
+  what a command prints or writes, stay on the Mac.
+
+Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them;
+the hub's own tools are not offered to the Mac's agent yet (ORY-404); an attached file is only named to
+it; and what it says unasked, once a reply is over, reaches no chat.
+
+The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
+nothing.
 
 ## 5. A turn
 
@@ -103,7 +134,8 @@ one turn with its context, returns the reply, and keeps nothing.
    forwards only the web app's routes. (From Slack, once it is on: Slack signs the webhook.)
 2. eve checks the session cookie (or Slack's signature), maps the caller to a person, and attaches
    that person's identity to the turn ([auth.md](auth.md)).
-3. eve recalls that person's memory, loads their profile, and runs the model through the gateway.
+3. eve recalls that person's memory, loads their profile, and runs the model through the gateway, or,
+   for a message sent to the person's Mac, on their own Claude or Codex there (section 4).
 4. A tool that changes something, on an agent set to `ask`, pauses for the person's approval. The
    wait is durable and can last days.
 5. The reply streams to the web app (or is posted to the Slack thread). eve saves what is worth
@@ -170,6 +202,13 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
 | `GET browser/:id` | `{ url, control }`: the live picture's address, good for five minutes to connect with, and who has the page (`agent` or `person`). `404 browser_not_found` when it ended or is someone else's | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `400 invalid_mac` | |
+| `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
+
+The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
+session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
+sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app does not send it
+yet.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
