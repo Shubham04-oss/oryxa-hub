@@ -143,8 +143,16 @@ Signed in, the page's background is see-through there, so the window's own trans
 shows through the panel and the header; the page (`.app-main`) stays solid. The frame sets the Dock
 badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
 checks it), and shows or hides the panel on the app's View → Show or Hide Panel, which sends an
-`oryxa-hub:toggle-sidebar` event. A page the app's menu opens arrives as `oryxa-hub:navigate`, which
-a click on a notification sends too. See `desktop/README.md`.
+`oryxa-hub:toggle-sidebar` event. A page the app's menu or an `oryxa://` link opens arrives as
+`oryxa-hub:navigate`, query included, which a click on a notification sends too. See
+`desktop/README.md`.
+
+Connecting an app from the Mac app signs in to it in the system browser, which comes back to
+`/connected` there, often signed out of the hub. So a tab that didn't start the connection (no
+`oryxa.connectReturn`) spends nothing by itself: it tries `oryxa://connected?session_uri=…` once, and
+offers "Open Oryxa Hub" and "Finish in this browser". The second finishes there, signing in first if it
+must; `finish=here` in the address keeps that choice through Sign in. The Mac app, and a tab that did
+start it, finish at once.
 
 ## Layout
 

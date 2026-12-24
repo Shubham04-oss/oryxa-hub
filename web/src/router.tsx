@@ -42,8 +42,10 @@ const signUp = createRoute({
 const connected = createRoute({
   getParentRoute: () => root,
   path: "/connected",
-  validateSearch: (search: Record<string, unknown>): { session_uri?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { session_uri?: string; finish?: "here" } => ({
     session_uri: text(search.session_uri),
+    // the person chose this browser over the Mac app, then had to sign in (pages/connected.tsx)
+    finish: search.finish === "here" ? "here" : undefined,
   }),
   component: ConnectedPage,
 });
