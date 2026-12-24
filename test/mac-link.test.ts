@@ -390,9 +390,10 @@ describe("what a prompt asks of the Mac", () => {
   });
 
   test("eve's word on the connected apps is about the agent, and nobody said it", () => {
-    const listing =
-      "Your connections have more tools than are loaded here. Find them: eve__search.";
-    const changed = "The catalog changed.\nYou have more tools than are loaded here: eve__search.";
+    const find =
+      "than are loaded here. Before saying you have no tool for a task, look for one with eve__search, which searches your own catalog, not the web.";
+    const listing = `Your connections have more tools ${find} Call them with eve__tool({ name, input }).`;
+    const changed = `The catalog changed.\nYou have more tools and skills ${find}`;
     const asked = askedIn([
       { role: "system", content: "You are Atlas." },
       user("One"),
@@ -415,12 +416,29 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1", { type: "text", value: "Connected" });
     const mid = askedIn([user("One"), call("c1", "c1"), done, user(changed)]);
     assert.equal("call" in mid && mid.output, "Connected");
+    const empty = "The catalog changed. It is empty now: eve__search finds nothing.";
+    for (const word of [listing, changed, empty]) assert.equal(isCatalog(word), true, word);
     // A person's own words are theirs, however alike.
-    assert.equal(isCatalog("The catalog changed. Tell the team."), false);
+    for (const theirs of [
+      "The catalog changed. Tell the team.",
+      "The catalog changed. Can eve__search find it?",
+      `${empty} Why?`,
+      "The catalog changed.\nYou have more tools than are loaded here. Try eve__search.",
+      `Why does it say this? ${listing}`,
+    ])
+      assert.equal(isCatalog(theirs), false, theirs);
     // The sentences are eve's own: an upgrade that rewords them must be noticed.
     const eve = dirname(createRequire(import.meta.url).resolve("eve/package.json"));
     const said = readFileSync(join(eve, "dist/src/execution/catalog/listing.js"), "utf8");
-    for (const words of ["`The catalog changed.", "than are loaded here."])
+    for (const words of [
+      ...[
+        "`The catalog changed. It is empty now: ",
+        " finds nothing.`",
+        "[`The catalog changed.`,",
+      ],
+      ...["`Your connections have more tools`:`You have more ", " than are loaded here."],
+      ...[" Before saying you have no tool for a task, look for one with ", ", which searches"],
+    ])
       assert.ok(said.includes(words), words);
   });
 
@@ -807,6 +825,29 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     return parts;
   }
 
+  /** Two of the hub's tools, as eve gives them to a model. */
+  const OFFERED = ["change_profile", "eve__tool"].map((name) => ({
+    ...{ type: "function" as const, name, inputSchema: {} },
+  }));
+  /** A prompt whose last word is what the hub's tool answered to the Mac's call `c1`. */
+  const answered = (said: string, output: object = { type: "json", value: { successful: true } }) =>
+    [
+      user(said),
+      {
+        role: "assistant",
+        content: [
+          {
+            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
+            providerOptions: { mac: { call: "c1" } },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [{ type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output }],
+      },
+    ] as Prompt;
+
   test("the Mac's words and steps come out as the AI SDK's own parts", async () => {
     const { mac, model, say } = await onTheirMac();
     const search = { type: "function", name: "web_search", inputSchema: {} } as const;
@@ -949,24 +990,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   test("a tool that ran without the Mac hearing of it is never called a plain failure", async () => {
-    const after = (output: object): Prompt => [
-      user("Email Bob"),
-      {
-        role: "assistant",
-        content: [
-          {
-            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
-            providerOptions: { mac: { call: "c1" } },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          { type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output },
-        ] as Extract<Prompt[number], { role: "tool" }>["content"],
-      },
-    ];
+    const after = (output: object) => answered("Email Bob", output);
     const ran = { type: "json", value: { successful: true } };
     const words = async (output: object, ...said: Record<string, unknown>[]) => {
       const { model, say, next } = await onTheirMac();
@@ -1000,9 +1024,114 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.ok(notice?.type === "text-delta" && notice.delta.endsWith(MAY_HAVE_RUN));
   });
 
+  test("a step from before a tool's answer, told late, is no sign that the Mac's agent got it", async () => {
+    // The email went out while `s1` still ran: `s1` ended, and then the agent died, both before the
+    // answer came down.
+    const { model, say, next } = await onTheirMac();
+    const first = partsOf(await model.doStream({ prompt: [user("Email Bob")], tools: OFFERED }));
+    say({ type: "step", step: "s1", kind: "command", text: "make" });
+    say({
+      type: "call",
+      call: "c1",
+      tool: "eve__tool",
+      input: { name: "gmail__GMAIL_SEND_EMAIL" },
+    });
+    await first;
+    const words = async (...said: Record<string, unknown>[]) => {
+      next(2);
+      const reply = model.doGenerate({ prompt: answered("Email Bob"), tools: OFFERED });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      for (const event of said) say(event);
+      return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    };
+    const late = { type: "stepped", step: "s1", outcome: "done" };
+    const failed = { type: "end", end: "failed" };
+    assert.equal(
+      await words(late, failed),
+      `Claude could not finish this on your Mac. ${MAY_HAVE_RUN}`,
+    );
+    // One that began after the answer came from an agent that had it.
+    const since = { type: "step", step: "s2", kind: "command", text: "ls" };
+    assert.ok(!(await words(late, since, failed)).includes(MAY_HAVE_RUN));
+  });
+
+  const TOOLS = [
+    ...["eve__search", "eve__tool", "connect_app", "change_profile"],
+    ...["browser_open", "browser_look", "browser_act"],
+  ];
+  /** The hub's own, some of which are still to come: the Mac's agent has a shell, files and the web. */
+  const KEPT = [
+    ...["web_search", "read_page", "bash", "read_file", "write_file", "edit_file"],
+    ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
+  ];
+
+  test("the Mac is offered only the hub's tools on the list for it", async () => {
+    const { mac, model } = await onTheirMac();
+    const tools = [...KEPT, ...TOOLS].map((name) => ({ ...OFFERED[0], name }));
+    void partsOf(await model.doStream({ prompt: [user("Hi")], tools }));
+    await settle();
+    const [down] = mac.asked();
+    assert.ok(down?.type === "turn");
+    assert.deepEqual(
+      down.tools.map(({ name }) => name),
+      TOOLS,
+    );
+  });
+
+  /** What comes of one call the Mac sends up, on a turn's first step and on the one after an answer. */
+  async function calling(tool: string, input: object = {}, names = [...KEPT, ...TOOLS]) {
+    const tools = names.map((name) => ({ ...OFFERED[0], name }));
+    const each = [];
+    for (const prompt of [[user("Hi")], answered("Hi")]) {
+      const { mac, model, say, next } = await onTheirMac();
+      if (prompt.length > 1) next(2);
+      const reply = partsOf(await model.doStream({ prompt, tools }));
+      say({ type: "call", call: "c2", tool, input });
+      const parts = await reply;
+      await settle();
+      each.push({
+        called: parts.flatMap((part) => (part.type === "tool-call" ? [part.toolName] : [])),
+        said: parts.map((part) => (part.type === "text-delta" ? part.delta : "")).join(""),
+        finish: parts.flatMap((part) =>
+          part.type === "finish" ? [part.finishReason.unified] : [],
+        ),
+        stopped: mac.asked().some(({ type }) => type === "stop"),
+      });
+    }
+    return each;
+  }
+  const BROKE = "Claude could not finish this on your Mac.";
+  const refused = [BROKE, `${BROKE} ${MAY_HAVE_RUN}`].map((said) => ({
+    ...{ called: [], said, finish: ["stop"], stopped: true },
+  }));
+
+  test("a call to any other tool of the hub's runs nothing, and stops the Mac's agent", async () => {
+    for (const name of KEPT) assert.deepEqual(await calling(name), refused, name);
+    // On the list, but not one that this turn has.
+    assert.deepEqual(await calling("browser_open", {}, ["connect_app"]), refused);
+    // eve runs a tool by its name for `eve__tool`, those in the model's own list too.
+    for (const name of KEPT.filter((name) => !name.startsWith("gmail__")))
+      assert.deepEqual(await calling("eve__tool", { name, input: {} }), refused, name);
+  });
+
+  test("a call to one on the list is eve's to run, with an app's behind eve__tool", async () => {
+    const ran = (name: string) =>
+      Array(2).fill({ called: [name], said: "", finish: ["tool-calls"], stopped: false });
+    for (const name of TOOLS) assert.deepEqual(await calling(name), ran(name), name);
+    for (const name of [
+      "gmail__GMAIL_SEND_EMAIL",
+      "linear__LINEAR_SEARCH_ISSUES",
+      // The connection itself, and one that eve will not find: it says so to the agent.
+      "gmail",
+      "gmail__GMAIL_DELETE_EVERYTHING",
+      "connect_app",
+    ])
+      assert.deepEqual(await calling("eve__tool", { name }), ran("eve__tool"), name);
+  });
+
   test("a command still running beside a call to the hub's tool did not fail", async () => {
     const { model, say } = await onTheirMac();
-    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")], tools: OFFERED }));
     say({ type: "step", step: "s1", kind: "command", text: "make" });
     say({ type: "call", call: "c1", tool: "change_profile", input: {} });
     const step = (await reply).find(({ type }) => type === "tool-result");

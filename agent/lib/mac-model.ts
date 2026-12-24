@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { LanguageModel } from "ai";
 import type { SessionAuthContext } from "eve/context";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
+import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
@@ -29,8 +30,17 @@ type Part =
 export const KEEP_ALIVE_MS = 5 * 60_000;
 /** How much earlier conversation goes along: as much as the Mac tells its agent. */
 const MOST_HISTORY = 30_000;
-/** The Mac's own AI app searches and reads the web itself. */
-const NOT_OFFERED = new Set(["web_search", "read_page"]);
+/** How eve runs a tool that is not in the model's list, such as every one of a connected app's. */
+const BY_NAME = "eve__tool";
+/**
+ * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has a shell, files and
+ * the web, so a tool the hub gains later stays out until it is added here.
+ */
+const FOR_MAC = new Set([
+  ...["eve__search", BY_NAME, "connect_app", "change_profile"],
+  ...["browser_open", "browser_look", "browser_act"],
+]);
+const isOfferedToMac = (name: string) => FOR_MAC.has(name);
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
 export const INTERRUPTED =
   "An infrastructure failure interrupted your previous attempt at this step before its results were saved.";
@@ -40,8 +50,10 @@ export const INTERRUPTED =
  * messages, and unmarked, so only its words tell it apart.
  */
 export const isCatalog = (text: string) =>
-  /^(The catalog changed\.|You(r connections)? have more .*than are loaded here\.)/.test(text) &&
-  text.includes("eve__search");
+  text === "The catalog changed. It is empty now: eve__search finds nothing." ||
+  /^(The catalog changed\.\n)?You(r connections)? have more [^\n.]+ than are loaded here\. Before saying you have no tool for a task, look for one with eve__search,/.test(
+    text,
+  );
 
 const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
@@ -173,8 +185,9 @@ function clock(at: string, timeZone: string): string | undefined {
   }
 }
 
+type Ending = Pick<Extract<Up, { type: "end" }>, "end" | "until">;
 /** The end of a reply that broke off, as the person reads it; nothing after a whole one. */
-async function lastWords(app: Seat, person: Person, event: Extract<Up, { type: "end" }>) {
+async function lastWords(app: Seat, person: Person, event: Ending) {
   const name = NAMES[app];
   if (event.end === "done") return "";
   if (event.end === "stopped") return `${name} was stopped on your Mac.`;
@@ -245,6 +258,7 @@ function writer(emit: (part: Part) => void) {
   return {
     // A blank thought resets the AI SDK's clock, and eve keeps none that is only blank.
     stillHere: () => write("reasoning", " "),
+    isRunning: (step: string) => steps.has(step),
     hear(event: Exclude<Up, { type: "end" }>) {
       if (event.type === "text") return write("text", event.text);
       if (event.type === "stepped") return stepped(event.step, event.outcome);
@@ -292,6 +306,23 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
 
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
     const { at, about, ...asked } = askedIn(prompt);
+    const offered = tools.flatMap((tool): HubTool[] => {
+      if (tool.type !== "function" || !isOfferedToMac(tool.name)) return [];
+      const { name, description = "", inputSchema } = tool;
+      return [{ name, description, inputSchema }];
+    });
+    const names = new Set(offered.map(({ name }) => name));
+    /**
+     * Whether the Mac may call this. What it sends is checked, not only what it was sent: eve would
+     * run any tool of the hub's. By name too, so that one has to be an app's, which eve holds to its
+     * own list, or one it was offered. A call that names none is eve's to answer.
+     */
+    const mayCall = ({ tool, input: { name } }: Extract<Up, { type: "call" }>) =>
+      names.has(tool) &&
+      (tool !== BY_NAME ||
+        typeof name !== "string" ||
+        names.has(name) ||
+        isApp(name.split("__", 1)[0]));
     let step: Step;
     /** One of the hub's tools ran, and nothing shows yet that the Mac's agent knows. */
     let untold = false;
@@ -300,11 +331,6 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
       untold = ran;
       step = { type: "result", turn, at, ...answer };
     } else {
-      const offered = tools.flatMap((tool): HubTool[] => {
-        if (tool.type !== "function" || NOT_OFFERED.has(tool.name)) return [];
-        const { name, description = "", inputSchema } = tool;
-        return [{ name, description, inputSchema }];
-      });
       const permission = await permissionOf(person);
       const agent = { about, permission, tools: offered };
       step = { type: "turn", session, turn, at, app, ...asked, ...agent };
@@ -338,6 +364,8 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
         // Without it the turn is recorded as plain `claude`, which reads like a model of the gateway's.
         controller.enqueue({ type: "response-metadata", modelId: `mac/${app}` });
         listen();
+        const breakOff = (how: Ending) =>
+          void lastWords(app, person, how).then(close, () => close(""));
         // The events come in with the Mac's own requests, and eve reads the turn's context to check a
         // call to one of its tools.
         const hear = AsyncLocalStorage.bind((event: Heard) => {
@@ -345,9 +373,14 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
           if (event.type === "lost") return close(ASLEEP);
           if (event.type === "end") {
             mac.done();
-            return void lastWords(app, person, event).then(close, () => close(""));
+            return breakOff(event);
           }
-          untold = false;
+          if (event.type === "call" && !mayCall(event)) {
+            mac.stop();
+            return breakOff({ end: "failed" });
+          }
+          // The end of a step from before the answer says nothing of whether the agent got it.
+          if (event.type !== "stepped" || reply.isRunning(event.step)) untold = false;
           reply.hear(event);
           if (event.type !== "call") return;
           mac.called();

@@ -155,8 +155,8 @@ describe("their apps, on their own Mac", needsDatabase, () => {
   type Fact = { type: string; data: Record<string, unknown> };
   type Asked = { interactionId: string; request: { prompt: string } };
 
-  /** A chat whose first message goes to the person's Mac, which then uses one Gmail action. */
-  async function using(action: string, input: object, permission: "ask" | "do_anything") {
+  /** A chat whose first message goes to the person's Mac, which then uses one tool by its name. */
+  async function using(name: string, input: object, permission: "ask" | "do_anything") {
     await db.superuser(`update agent set permission = '${permission}'`);
     const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY };
     const began = await hub("POST", "session", { message: "Go on" }, seat);
@@ -182,7 +182,7 @@ describe("their apps, on their own Mac", needsDatabase, () => {
       assert.equal(heard.status, 200);
       return down;
     };
-    const call = { name: `gmail__${action}`, input };
+    const call = { name, input };
     const first = await step(1, { type: "call", call: "c1", tool: "eve__tool", input: call });
     return {
       first: first as Extract<Down, { type: "turn" }>,
@@ -208,16 +208,16 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     };
   }
 
-  const SEND = "GMAIL_SEND_EMAIL";
-  const DRAFT = "GMAIL_CREATE_EMAIL_DRAFT";
+  const SEND = "gmail__GMAIL_SEND_EMAIL";
+  const DRAFT = "gmail__GMAIL_CREATE_EMAIL_DRAFT";
   const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 
   test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
     const turn = await using(SEND, email, "do_anything");
-    const names = turn.first.tools.map(({ name }) => name);
-    for (const name of ["eve__search", "eve__tool", "connect_app", "change_profile"])
-      assert.ok(names.includes(name), name);
-    for (const name of ["web_search", "read_page"]) assert.ok(!names.includes(name), name);
+    assert.deepEqual(turn.first.tools.map(({ name }) => name).sort(), [
+      ...["browser_act", "browser_look", "browser_open", "change_profile", "connect_app"],
+      ...["eve__search", "eve__tool"],
+    ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
     // The hub's key and the app's address are nothing the Mac needs.
@@ -238,10 +238,10 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     );
     assert.deepEqual(
       composio.used.map(({ tool, input }) => [tool, input]),
-      [[SEND, email]],
+      [["GMAIL_SEND_EMAIL", email]],
     );
     const used = await turn.event("tool.used");
-    assert.equal("tool" in used.data && used.data.tool, `gmail__${SEND}`);
+    assert.equal("tool" in used.data && used.data.tool, SEND);
     assert.equal("outcome" in used.data && used.data.outcome, "ok");
     const { data } = await turn.event("turn.completed");
     assert.deepEqual("body" in data && [data.body, data.model], ["local", "mac/claude"]);
@@ -264,6 +264,14 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     await turn.event("turn.completed");
     assert.equal(composio.used.length, 1);
     assert.ok(!turn.facts.some(({ type }) => type === "interaction.opened"));
+  });
+
+  test("a tool of the hub's that the Mac was not offered runs for nobody, by its name either", async () => {
+    const turn = await using("web_search", { query: "x" }, "do_anything");
+    const stop = await until("a stop", () => downs.find(({ type }) => type === "stop"));
+    assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
+    await turn.event("turn.completed");
+    assert.ok(!events.some(({ type }) => type === "tool.used"));
   });
 
   test("stopped while the card is open, nothing runs and the Mac stops waiting", async () => {
