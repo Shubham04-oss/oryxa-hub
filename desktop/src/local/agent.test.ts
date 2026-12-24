@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { type AgentEvent, type Attached, localAgent, missed, sendingAfter } from "./agent.ts";
-import type { Agent, App, Driver, Opening } from "./driver.ts";
+import type { Agent, App, Driver, HubTool, Opening } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
 function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Workspace")) {
@@ -14,6 +14,7 @@ function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Wo
   const driver = (app: App): Driver => ({
     check: async () => ({ status: "ready" }),
     signIn: async () => undefined,
+    ...(app === "codex" && { keepsTools: true }),
     open(opening) {
       opened.push(opening);
       const n = app === "claude" ? `${opened.length}` : `codex ${opened.length}`;
@@ -31,9 +32,22 @@ function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Wo
   const now: Agent = { about: "", permission: "ask", paused: false };
   const show = (event: AgentEvent) => events.push(event);
   const drivers = { claude: driver("claude"), codex: driver("codex") };
-  const agent = localAgent(drivers, folder, () => ({ ...now }), show);
-  return { agent, did, heard, opened, events, folder, now, show };
+  /** The hub's tools, once the test sets any. */
+  const hub: { tools?: HubTool[] } = {};
+  const offered = () => hub.tools ?? [];
+  const agent = localAgent(drivers, folder, () => ({ ...now }), show, offered);
+  return { agent, did, heard, opened, events, folder, now, show, hub };
 }
+const idle: Agent = { about: "", permission: "ask", paused: false };
+/** An AI app that only notes what it was opened with. */
+const spy = (opened: Opening[]): Driver => ({
+  check: async () => ({ status: "ready" }),
+  signIn: async () => undefined,
+  open(opening) {
+    opened.push(opening);
+    return { send: () => {}, stop: () => {}, close: () => {} };
+  },
+});
 const question = { what: "Run this?", detail: "ls", lasts: "once" } as const;
 const choices = [
   { question: "Which?", options: [{ label: "A", description: "" }], many: false },
@@ -414,6 +428,74 @@ describe("switching between the person's AI apps", () => {
     assert.ok(told.length < 31_000);
     assert.ok(told.includes("END") && !told.includes("START"));
   });
+});
+
+describe("the hub's tools", () => {
+  const tool = (name: string): HubTool => ({
+    ...{ name, description: "", inputSchema: {} },
+    run: async () => ({ output: "", isError: false }),
+  });
+
+  test("are offered as they are at each message, and not at all in the app's own window", () => {
+    const { agent, opened, hub, folder } = setUp();
+    agent.send("claude", "one");
+    assert.deepEqual(opened[0]?.tools?.(), []);
+    hub.tools = [tool("change_profile")];
+    assert.deepEqual(opened[0]?.tools?.(), hub.tools);
+
+    const drivers = { claude: spy(opened), codex: spy(opened) };
+    const plain = localAgent(
+      drivers,
+      folder,
+      () => ({ ...idle }),
+      () => {},
+    );
+    plain.send("claude", "one");
+    assert.ok(opened[1] && !("tools" in opened[1]));
+  });
+
+  test("new ones begin a new conversation in an app that keeps its own, told all of the old", () => {
+    const { agent, did, heard, opened, hub } = setUp();
+    hub.tools = [tool("change_profile"), tool("connect_app")];
+    agent.send("codex", "Send Bob an email");
+    opened[0]?.emit({ type: "text", text: "Connect Gmail first." });
+    // The same ones in another order are the same.
+    hub.tools.reverse();
+    agent.send("codex", "How?");
+    hub.tools = [...hub.tools, tool("eve__tool")];
+    agent.send("codex", "Done, send it");
+    agent.send("codex", "Thanks");
+    assert.deepEqual(did, [
+      "codex 1 send Send Bob an email",
+      "codex 1 send How?",
+      "codex 1 close",
+      "codex 2 send Done, send it",
+      "codex 2 send Thanks",
+    ]);
+    assert.match(
+      heard[2] ?? "",
+      /Them: Send Bob an email\n\nThe other: Connect Gmail first\.\n\nThem: How\?/,
+    );
+    assert.equal(heard[3], "", "and only once");
+    // Claude takes them as they come.
+    agent.send("claude", "And you?");
+    hub.tools = [];
+    agent.send("claude", "Still?");
+    const claudes = did.filter((line) => line.startsWith("3 "));
+    assert.deepEqual(claudes, ["3 send And you?", "3 send Still?"]);
+  });
+});
+
+test("new tools are a no to what the old conversation was still asking, before it goes", async () => {
+  const { agent, opened, hub, did, events } = setUp();
+  agent.send("codex", "go");
+  const answer = opened[0]?.ask(question).then((yes) => did.push(`said ${yes}`));
+  const run = async () => assert.fail("nothing calls it");
+  hub.tools = [{ name: "eve__tool", description: "", inputSchema: {}, run }];
+  agent.send("codex", "again");
+  assert.equal(events.at(-1)?.type, "answered", "its dialog closes");
+  await answer;
+  assert.deepEqual(did, ["codex 1 send go", "codex 1 close", "codex 2 send again", "said false"]);
 });
 
 test("a question outlives a finished reply, but not one that broke off", async () => {

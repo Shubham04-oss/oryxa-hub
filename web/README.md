@@ -65,6 +65,8 @@ and the top-level `code` of the JSON body.
 | `403 person_removed` | "Not available." and only Sign out; no retry |
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
+| `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
+| `409 agent_paused` | "Your agent is off." with "Turn on"; the message stays in the box |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
 Chat calls eve's own routes and handles these in `src/pages/chat.tsx`. Every other page calls the
@@ -79,6 +81,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
+| Who answers in the Mac app: Claude, Codex or our cloud (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | The panel's width, and whether it is open | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
@@ -150,6 +153,12 @@ checks it), and shows or hides the panel on the app's View → Show or Hide Pane
 `oryxa-hub:navigate`, query included, which a click on a notification sends too. See
 `desktop/README.md`.
 
+The message box has a pick of who answers, once the person's own Claude or Codex is ready there
+(`SeatPicker` in `src/composer.tsx`): Claude, Codex or our cloud, which it is until they pick. A message
+for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
+app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
+an app without the bridge (see "Layout"), shows no pick and never sends the header.
+
 Connecting an app from the Mac app signs in to it in the system browser, which comes back to
 `/connected` there, often signed out of the hub. So a tab that didn't start the connection (no
 `oryxa.connectReturn`) spends nothing by itself: it tries `oryxa://connected?session_uri=…` once, and
@@ -170,7 +179,8 @@ src/sessions.tsx       its conversations by day; draft.ts saves its text fields 
 src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
-src/composer.tsx       the message box; choice.tsx is a question with its choices
+src/composer.tsx       the message box, and who answers in the Mac app; choice.tsx is a question with its
+                       choices
 src/day.tsx            the day dial in Settings
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
 src/pages/             one file per page; each exports a page and a view that takes its state
@@ -191,8 +201,9 @@ without the bridge, has no such tab.
 | Who is signed in: email, organization name | Real (`me`) |
 | Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
+| Who answers (Claude, Codex or our cloud), in the Mac app | Real |
 | List of older conversations | Real |
-| The agent: its name, job, instructions, permission, on or off | Real: the hub keeps them. Its turns read only the permission so far, so the rest is kept but not acted on, and only this app holds a message back while it is off |
+| The agent: its name, job, instructions, permission, on or off | Real: the hub keeps them. Its turns read only the permission so far, so the rest is kept but not acted on. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count | Always 0 until the hub serves the inbox |
 | Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |

@@ -12,6 +12,8 @@ export type MenuItem = {
   more?: string;
   icon?: IconName;
   ruleAbove?: boolean;
+  /** Set on every row of a menu that picks one: whether it is this one now. */
+  picked?: boolean;
   onPick(): void;
 };
 
@@ -38,10 +40,19 @@ export function Menu(props: {
             {props.items.map((item) => (
               <Fragment key={item.id}>
                 {item.ruleAbove && <BaseMenu.Separator className="menu-rule" />}
-                <BaseMenu.Item className="menu-row" label={item.name} onClick={item.onPick}>
+                <BaseMenu.Item
+                  className="menu-row"
+                  label={item.name}
+                  onClick={item.onPick}
+                  {...(item.picked !== undefined && {
+                    role: "menuitemradio",
+                    "aria-checked": item.picked,
+                  })}
+                >
                   {item.icon && <Icon name={item.icon} />}
                   <span className="menu-name">{item.name}</span>
                   {item.more && <span className="menu-more">{item.more}</span>}
+                  {item.picked && <Icon name="check" size={13} />}
                 </BaseMenu.Item>
               </Fragment>
             ))}

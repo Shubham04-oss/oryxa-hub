@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -348,6 +349,182 @@ describe("this Mac's end of the line", () => {
     await until(() => lines.length === 2);
   });
 
+  describe("the hub's own tools", () => {
+    const inputSchema = { type: "object", properties: { name: { type: "string", minLength: 3 } } };
+    const tools = [{ name: "eve__tool", description: "Uses an app.", inputSchema }];
+    const email = { name: "gmail__SEND", input: { to: "bob@example.com" } };
+    const unknown = {
+      output: "This action may already have run — check before trying again.",
+      isError: true,
+    };
+    const notRun = { output: "This action was not run.", isError: true };
+    const result = (at: number, call: string, output: unknown = { sent: true }): Down => ({
+      ...{ type: "result", turn: nth.turn, at, call, output, isError: false },
+    });
+
+    async function calling() {
+      const kit = setUp();
+      await kit.begin({ tools });
+      const use = (input: unknown = email, signal = new AbortController().signal) => {
+        const tool = kit.opened[0]?.opening.tools?.()[0];
+        return tool ? tool.run(input, signal) : assert.fail("no tool was offered");
+      };
+      const calls = () => kit.events().flatMap((e) => (e.type === "call" ? [e] : []));
+      const called = async (n = 1) => {
+        await until(() => calls().length === n);
+        return calls()[n - 1]?.call ?? "";
+      };
+      return { ...kit, use, calls, called };
+    }
+
+    test("one is called there, and what it answers comes back to the agent here", async () => {
+      const { opened, emit, use, called, events, lines, posts } = await calling();
+      const [offered] = opened[0]?.opening.tools?.() ?? [];
+      assert.deepEqual({ ...offered, run: undefined }, { ...tools[0], run: undefined });
+      emit({ type: "text", text: "Sending." });
+      // The hub shows its own tool in the chat, so it isn't shown a second time.
+      emit({ type: "call", call: { id: "c1", kind: "tool", text: "Eve: tool" } });
+      const answer = use();
+      const call = await called();
+      assert.deepEqual(events(), [
+        { ...nth, n: 1, type: "text", text: "Sending." },
+        { ...nth, n: 2, type: "call", call, tool: "eve__tool", input: email },
+      ]);
+      // The hub's step ended on the call: what is said meanwhile belongs to the next.
+      emit({ type: "text", text: "Meanwhile" });
+      await settle();
+      assert.equal(events().length, 2);
+      posts.length = 0;
+      lines[0]?.down(result(2, call));
+      assert.deepEqual(await answer, { output: '{"sent":true}', isError: false });
+      emit({ type: "text", text: ", sent." });
+      emit({ type: "end", end: "done" });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(events(), [
+        { turn: nth.turn, at: 2, n: 1, type: "text", text: "Meanwhile" },
+        { turn: nth.turn, at: 2, n: 2, type: "text", text: ", sent." },
+        { turn: nth.turn, at: 2, n: 3, type: "end", end: "done" },
+      ]);
+      // On a new line the hub asks for that step again: told again, not done again.
+      posts.length = 0;
+      lines[0]?.down(result(2, call));
+      await until(() => events().length === 3);
+    });
+
+    test("two at once go one after the other, since each ends a step of the hub's", async () => {
+      const { use, called, calls, lines } = await calling();
+      const [first, second] = [use({ n: 1 }), use("not an object")];
+      const one = await called();
+      await settle();
+      assert.equal(calls().length, 1);
+      lines[0]?.down(result(2, one, "one"));
+      assert.deepEqual(await first, { output: "one", isError: false });
+      const two = await called(2);
+      assert.deepEqual([calls()[1]?.at, calls()[1]?.n, calls()[1]?.input], [2, 1, {}]);
+      lines[0]?.down(result(3, two, "two"));
+      assert.deepEqual(await second, { output: "two", isError: false });
+    });
+
+    test("one cut short may have run, and one that waited behind it did not", async () => {
+      for (const cut of ["stop", "replaced", "next", "person", "close"] as const) {
+        const { use, called, calls, lines, link, hub, did, emit } = await calling();
+        const [first, second] = [use(), use()];
+        await called();
+        if (cut === "stop") lines[0]?.down({ type: "stop", turn: nth.turn });
+        if (cut === "replaced") lines[0]?.down({ type: "replaced" });
+        if (cut === "next") lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3, text: "Wait" }));
+        if (cut === "person") {
+          hub.person = "person-2";
+          link.signedIn();
+        }
+        if (cut === "close") link.close();
+        await until(() => did.length > 1);
+        assert.deepEqual(await first, unknown, cut);
+        assert.deepEqual(await second, notRun, cut);
+        assert.equal(calls().length, 1, cut);
+        if (cut !== "next") continue;
+        // The next message's step is its own, whatever still comes for the last one's call.
+        emit({ type: "end", end: "stopped" });
+        await until(() => did.includes("claude 1 send Wait"));
+      }
+    });
+
+    test("an agent that gives up on one waits for the hub before it calls another", async () => {
+      const { use, called, calls, lines } = await calling();
+      const given = new AbortController();
+      const first = use(email, given.signal);
+      const call = await called();
+      given.abort();
+      assert.deepEqual(await first, unknown);
+      const second = use();
+      await settle();
+      assert.equal(calls().length, 1);
+      lines[0]?.down(result(2, call));
+      lines[0]?.down(result(3, await called(2), "two"));
+      assert.deepEqual(await second, { output: "two", isError: false });
+    });
+
+    test("one given up on while it still waited its turn never ran, and says so", async () => {
+      const { use, called, calls, lines } = await calling();
+      // As Codex's own stop does: every call of the reply at once.
+      const reply = new AbortController();
+      const [first, second] = [use(email, reply.signal), use(email, reply.signal)];
+      const call = await called();
+      reply.abort();
+      lines[0]?.down({ type: "stop", turn: nth.turn });
+      assert.deepEqual([await first, await second], [unknown, notRun]);
+      assert.deepEqual(await use(email, reply.signal), notRun);
+      lines[0]?.down(result(2, call));
+      await settle();
+      assert.equal(calls().length, 1);
+    });
+
+    test("one that is over leaves nothing behind on the reply it was part of", async () => {
+      const { use, called, lines } = await calling();
+      const { signal } = new AbortController();
+      const answer = use(email, signal);
+      const call = await called();
+      assert.equal(getEventListeners(signal, "abort").length, 1);
+      lines[0]?.down(result(2, call));
+      await answer;
+      await settle();
+      assert.equal(getEventListeners(signal, "abort").length, 0);
+    });
+
+    test("an agent that died before the answer came says only that, in the answer's step", async () => {
+      for (const end of ["failed", "done"] as const) {
+        const { use, called, emit, events, lines } = await calling();
+        emit({ type: "call", call: { id: "s1", kind: "command", text: "make" } });
+        void use();
+        const call = await called();
+        emit({ type: "called", id: "s1", outcome: "done" });
+        emit({ type: "text", text: "Not sure it went out." });
+        emit({ type: "end", end });
+        await settle();
+        lines[0]?.down(result(2, call));
+        await until(() => events().at(-1)?.type === "end");
+        const second = events().flatMap((e) => (e.at === 2 ? [e.type] : []));
+        // The hub takes any other word in that step as a sign that the agent had the answer. One that
+        // finished by itself did say all it had to, and the person reads it.
+        assert.deepEqual(second, end === "failed" ? ["end"] : ["stepped", "text", "end"], end);
+      }
+    });
+
+    test("an agent that ended meanwhile ends the step the answer starts", async () => {
+      const { use, called, emit, events, lines, did } = await calling();
+      void use();
+      const call = await called();
+      emit({ type: "end", end: "failed" });
+      await settle();
+      assert.equal(events().at(-1)?.type, "call");
+      lines[0]?.down(result(2, call));
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(events().at(-1), { ...nth, at: 2, n: 1, type: "end", end: "failed" });
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3, text: "Again" }));
+      await until(() => did.includes("claude 1 send Again"));
+    });
+  });
+
   test("the line comes back by itself, later each time it is refused", async () => {
     const { link, lines, answers, hub } = setUp();
     mock.method(Math, "random", () => 1);
@@ -497,6 +674,14 @@ describe("this Mac's end of the line", () => {
     emit({ type: "text", text: "Hello" });
     await until(() => events().length === 1);
     assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "Hello" }]);
+  });
+
+  test("a hub that doesn't say whose line it is may mean anyone: nothing goes on", async () => {
+    const { begin, link, hub, did } = setUp();
+    hub.person = "";
+    await begin();
+    link.signedIn();
+    await until(() => did.at(-1) === "claude 1 close");
   });
 
   test("another Mac on the line stops the work here, until the person comes back", async () => {

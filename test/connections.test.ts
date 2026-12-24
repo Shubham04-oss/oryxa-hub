@@ -809,12 +809,29 @@ describe("a person's connected apps", needsDatabase, () => {
       }
     });
 
-    test("a turn on the person's own Mac opens none: its agent could not use them", async () => {
+    test("a turn on the person's own Mac gets the same apps, guarded the same", async () => {
       await ada.connect("gmail");
       const { attributes, ...cloud } = caller(ada.person);
       const onMac = { ...cloud, attributes: { ...attributes, mac_seat: "claude" } };
-      assert.equal(await resolved(connections, onMac), null);
-      assert.ok(await resolved(connections, caller(ada.person)));
+      const [mac, inCloud] = [
+        await resolved<Record<string, Connection>>(connections, onMac),
+        await resolved<Record<string, Connection>>(connections, caller(ada.person)),
+      ];
+      assert.deepEqual(Object.keys(mac), ["gmail"]);
+      assert.deepEqual(JSON.stringify(mac), JSON.stringify(inCloud));
+      assert.equal(mac.gmail?.approval.request, askForApps);
+      // The agent is told so, and what only that Mac has.
+      const about = JSON.stringify(await resolved(capabilities, onMac));
+      assert.match(about, /Their connected apps: Gmail/);
+      assert.match(about, /On their Mac, where you are running/);
+      const elsewhere = JSON.stringify(await resolved(capabilities, caller(ada.person)));
+      assert.doesNotMatch(elsewhere, /their Mac/);
+      // Where it runs loosens nothing: sending asks on do anything too.
+      await permit(ada.person, "do_anything");
+      assert.equal(await asks(onMac, CHANGE), "approved");
+      assert.equal(await asks(onMac, SEND), "user-approval");
+      await permit(ada.person, "ask");
+      assert.equal(await asks(onMac, CHANGE), "user-approval");
     });
 
     test("nobody, nothing connected or no key: no connections, and no error", async () => {

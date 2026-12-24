@@ -2,7 +2,14 @@
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
 import { homedir } from "node:os";
 import { PassThrough } from "node:stream";
-import { type Options, type Query, query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  createSdkMcpServer,
+  type Options,
+  type Query,
+  query,
+  type SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
 import type {
   Agent,
@@ -11,6 +18,7 @@ import type {
   Choice,
   Driver,
   End,
+  HubTool,
   Opening,
   Question,
   TurnEvent,
@@ -21,11 +29,13 @@ export const oldest = "2.1.327";
 
 /** What Claude Code is allowed. The workspace is open to it; everything else needs a yes. */
 export function options(claude: string, path: string, folder: string, about: string): Options {
+  // Theirs would cut short a call of the hub's that waits for the person's yes.
+  const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
   return {
     pathToClaudeCodeExecutable: claude,
     cwd: folder,
     // Fewer silent retries than its own 10, which leave the person waiting for minutes.
-    env: { ...process.env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
+    env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
     tools: [
       ...["Bash", "Read", "Write", "Edit", "Glob", "Grep"],
       ...["WebSearch", "WebFetch", "AskUserQuestion"],
@@ -60,6 +70,42 @@ export function options(claude: string, path: string, folder: string, about: str
     extraArgs: { "disable-slash-commands": null },
     includePartialMessages: true,
   };
+}
+
+/** Claude Code puts the server's name before each of its tools'. */
+const HUB = "oryxa";
+const isHubs = (tool: string) => tool.startsWith(`mcp__${HUB}__`);
+
+/**
+ * The hub's tools as a server of Claude Code's that runs in this process: a call comes here, and
+ * goes on to the hub from here, so Claude Code holds nothing that could sign in anywhere. `read` is
+ * called each time Claude Code reads the list of them.
+ */
+export function hubServer(tools: () => readonly HubTool[], read = () => {}) {
+  const config = createSdkMcpServer({ name: HUB, tools: [], alwaysLoad: true });
+  const { server } = config.instance;
+  server.registerCapabilities({ tools: { listChanged: true } });
+  // By hand, since the SDK's own `tool` takes Zod and would lose part of a JSON Schema.
+  server.setRequestHandler(ListToolsRequestSchema, () => {
+    read();
+    return {
+      tools: tools().map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema: { ...inputSchema, type: "object" as const },
+        // The server's `alwaysLoad` reaches only the tools given to it above.
+        _meta: { "anthropic/alwaysLoad": true },
+      })),
+    };
+  });
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+    const tool = tools().find(({ name }) => name === params.name);
+    const { output, isError } = tool
+      ? await tool.run(params.arguments ?? {}, signal)
+      : { output: "There is no such tool any more.", isError: true };
+    return { content: [{ type: "text", text: output }], isError };
+  });
+  return config;
 }
 
 const field = (input: Record<string, unknown>, key: string) =>
@@ -231,6 +277,16 @@ export function reader(folder: string, refused: ReadonlySet<string>, given = new
 
 /** How long Claude Code gets to stop by itself before its process is ended. */
 const patience = 5_000;
+/** How long a message waits for Claude Code to read the hub's new tools, which takes it milliseconds. */
+const READING_MS = 2_000;
+
+/** All that a model reads of the hub's tools, whatever their order: the same means nothing changed. */
+const listOf = (tools: readonly HubTool[] = []) =>
+  JSON.stringify(
+    tools
+      .map(({ name, description, inputSchema }) => [name, description, inputSchema] as const)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
 export function claude(sdk: typeof query = query): Driver {
@@ -283,10 +339,20 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose }: Opening) {
+    open({ folder, emit, ask, choose, tools }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
       // at once, and what the agent leaves running lives on between them.
-      let live: { query: Query; inbox: PassThrough } | undefined;
+      type Live = {
+        query: Query;
+        inbox: PassThrough;
+        hub?: ReturnType<typeof hubServer>;
+        /** The hub's tools as it was last told of them (`listOf`), and what waits for it to read them. */
+        offered: string;
+        read?: () => void;
+        /** Messages that wait until it has read the hub's new tools. `alone`: it was at no reply. */
+        held?: { alone: boolean; write: (() => void)[] };
+      };
+      let live: Live | undefined;
       const refused = new Set<string>();
       // Sites the person said yes to, and pages they or a search named. Reading one of those pages
       // tells its site nothing; an address the agent made up could carry what it knows out.
@@ -333,9 +399,15 @@ export function claude(sdk: typeof query = query): Driver {
       /** Whether Claude Code may do something it won't do alone. */
       async function may(tool: string, input: Record<string, unknown>, title?: string) {
         if (tool === "WebSearch" || isHeld(tool, input)) return true;
+        // The hub asks for its own, in the chat.
+        if (tools && isHubs(tool)) return true;
         const site = siteOf(tool, input);
         if (site) {
-          if (agent.permission === "do_anything" || sites.has(site)) return true;
+          // With the hub's tools it reads what strangers write, such as an email, and one could have
+          // it carry the workspace out: then a new site needs a yes on "do anything" too. So in every
+          // chat of the hub's, whatever it offers now: what was read earlier is still there.
+          const open = agent.permission === "do_anything" && !tools;
+          if (open || sites.has(site)) return true;
           if (tool === "WebFetch" && given.has(new URL(input.url as string).href)) return true;
         }
         // On "do anything" too: a command outside the sandbox can reach everything on this Mac.
@@ -346,13 +418,17 @@ export function claude(sdk: typeof query = query): Driver {
 
       function start(app: { claude: string; path: string }) {
         const inbox = new PassThrough({ objectMode: true });
-        const session = {
+        const hub = tools && hubServer(tools, () => session.read?.());
+        const session: Live = {
           inbox,
+          offered: listOf(tools?.()),
+          ...(hub && { hub }),
           query: sdk({
             prompt: inbox,
             options: {
               ...options(app.claude, app.path, folder, agent.about),
               ...(conversation && { resume: conversation }),
+              ...(hub && { mcpServers: { [HUB]: hub } }),
               canUseTool: async (tool, input, { title, toolUseID }) => {
                 if (closed) return { behavior: "deny", message: "The conversation is over." };
                 if (tool === "AskUserQuestion") {
@@ -381,6 +457,20 @@ export function claude(sdk: typeof query = query): Driver {
         live = undefined;
       }
 
+      /** Has Claude Code read the hub's tools again, and says once it goes by them. */
+      async function refresh(to: Live, offered: string) {
+        const read = new Promise<void>((done) => {
+          to.read = done;
+        });
+        await to.hub?.instance.server.sendToolListChanged();
+        await read;
+        // The answer is on its way to it now. It takes things in order, so once it answers this, which
+        // starts nothing, it has the list. (Its own `reconnectMcpServer` refuses a server like ours.)
+        await new Promise(setImmediate);
+        await to.query.mcpServerStatus();
+        to.offered = offered;
+      }
+
       return {
         send(text, now, before = "") {
           // Claude Code keeps the instructions a conversation began with, so new ones come with the
@@ -388,17 +478,41 @@ export function claude(sdk: typeof query = query): Driver {
           const changed = (live || conversation) && now.about !== agent.about;
           agent = now;
           for (const url of addresses(text)) given.add(url);
+          const alone = !busy;
           busy = true;
           if (!live && !found) return tell({ type: "end", end: "failed" });
           live ??= start(found as { claude: string; path: string });
+          const to = live;
           const said = before + text;
-          live.inbox.write({
-            type: "user",
-            message: { role: "user", content: changed ? changedTo(now.about, said) : said },
-            parent_tool_use_id: null,
-          });
+          const write = () =>
+            void to.inbox.write({
+              type: "user",
+              message: { role: "user", content: changed ? changedTo(now.about, said) : said },
+              parent_tool_use_id: null,
+            });
+          if (to.held) return void to.held.write.push(write);
+          // Others may be on offer by now, say after they connected an app. This message may well be
+          // about them, so they come first.
+          const offered = listOf(tools?.());
+          if (to.offered === offered) return write();
+          const held = { alone, write: [write] };
+          to.held = held;
+          const go = () => {
+            clearTimeout(late);
+            // Stopped, closed or died meanwhile.
+            if (to.held !== held || live !== to) return;
+            to.held = undefined;
+            for (const one of held.write) one();
+          };
+          // Too late, or refused, it goes all the same, and the next one tries again.
+          const late = setTimeout(go, READING_MS);
+          refresh(to, offered).then(go, go);
         },
         stop() {
+          const held = live?.held;
+          if (live) live.held = undefined;
+          // Claude Code never had it, so there is nothing there to interrupt.
+          if (held && (held.alone || !busy)) return tell({ type: "end", end: "stopped" });
           if (!live || !busy || stopping) return;
           stopping = setTimeout(() => live?.query.close(), patience);
           live.query.interrupt().catch(() => undefined);

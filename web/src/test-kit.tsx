@@ -91,6 +91,27 @@ export const key = (on: Element, name: string) =>
     on.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
   });
 
+/** A browser that will not write or remove what it keeps: full, or told not to. For this test alone. */
+export function keepsNothing() {
+  const no = () => {
+    throw new DOMException("no room", "QuotaExceededError");
+  };
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    const kept = globalThis[name];
+    const stuck = {
+      getItem: (key: string) => kept.getItem(key),
+      key: (n: number) => kept.key(n),
+      length: kept.length,
+      setItem: no,
+      removeItem: no,
+    };
+    Object.defineProperty(globalThis, name, { value: stuck, configurable: true, writable: true });
+    onTestFinished(() => {
+      Object.defineProperty(globalThis, name, { value: kept, configurable: true, writable: true });
+    });
+  }
+}
+
 export const noop = () => {};
 export const loading = { state: "loading" } as const;
 export const unreachable = { state: "unreachable" } as const;

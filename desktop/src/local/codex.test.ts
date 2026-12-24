@@ -17,7 +17,7 @@ import { describe, test } from "node:test";
 import { setTimeout as nap } from "node:timers/promises";
 import { bare, callsOf, codex, config, oldest, programs, reader } from "./codex.ts";
 import { isOld } from "./common.ts";
-import type { Agent, Answers, Choice, Question, TurnEvent } from "./driver.ts";
+import type { Agent, Answers, Choice, HubTool, Question, TurnEvent } from "./driver.ts";
 
 const folder = "/Users/ann/Oryxa/Workspace";
 
@@ -202,7 +202,10 @@ describe("a conversation with Codex", () => {
     return { home: join(at, "ours"), own: join(at, "theirs"), at };
   }
 
-  async function open(answer: (asked: Question | Choice[]) => boolean | Answers | undefined) {
+  async function open(
+    answer: (asked: Question | Choice[]) => boolean | Answers | undefined,
+    tools?: () => readonly HubTool[],
+  ) {
     const { home, own, at } = install();
     const started: Process[] = [];
     const start = (() => {
@@ -223,6 +226,7 @@ describe("a conversation with Codex", () => {
       emit: (event) => events.push(event),
       ask: async (question) => (await reply(question)) === true,
       choose: async (choices) => (await reply(choices)) as Answers | undefined,
+      ...(tools && { tools }),
     });
     const send = async (text: string, agent = asks, before?: string) => {
       session.send(text, agent, before);
@@ -377,6 +381,120 @@ describe("a conversation with Codex", () => {
     assert.deepEqual(said(child), ["go"]);
   });
 
+  describe("with the hub's tools", () => {
+    const inputSchema = { type: "object", properties: { name: { type: "string", minLength: 3 } } };
+    const tool = (run: HubTool["run"]): HubTool => ({
+      ...{ name: "eve__tool", description: "Uses an app.", inputSchema, run },
+    });
+    const call = { threadId: "t1", turnId: "u1", callId: "c1", namespace: null, tool: "eve__tool" };
+    const text = (said: string) => [{ type: "inputText", text: said }];
+
+    test("offers them when a conversation starts and when it is taken up again", async () => {
+      const offered = tool(async () => ({ output: "", isError: false }));
+      const { driver, send, started } = await open(
+        () => false,
+        () => [offered],
+      );
+      // It goes by the first list for good, so whoever opens it has to begin anew for another.
+      assert.equal(driver.keepsTools, true);
+      const child = await send("one");
+      const { name, description } = offered;
+      const dynamicTools = [{ type: "function", name, description, inputSchema }];
+      assert.deepEqual(child.of("thread/start")[0]?.dynamicTools, dynamicTools);
+      await begin(child);
+      child.kill();
+      const next = await send("two");
+      assert.equal(started.length, 2);
+      assert.deepEqual(next.of("thread/resume")[0]?.dynamicTools, dynamicTools);
+    });
+
+    test("in the app's own window there are none", async () => {
+      const { send } = await open(() => false);
+      const child = await send("one");
+      assert.ok(!("dynamicTools" in (child.of("thread/start")[0] ?? {})));
+      const answer = await child.asks("item/tool/call", { ...call, arguments: {} });
+      assert.deepEqual(answer()?.result, {
+        contentItems: text("There is no such tool any more."),
+        success: false,
+      });
+    });
+
+    test("a call goes to the hub, and what it answers goes back as Codex expects it", async () => {
+      const given: unknown[] = [];
+      let isError = false;
+      const { send, asked } = await open(
+        () => false,
+        () => [
+          tool(async (input) => {
+            given.push(input);
+            return { output: "Sent.", isError };
+          }),
+        ],
+      );
+      const child = await send("go");
+      await begin(child);
+      const input = { name: "gmail__SEND" };
+      let answer = await child.asks("item/tool/call", { ...call, arguments: input });
+      assert.deepEqual(answer()?.result, { contentItems: text("Sent."), success: true });
+      isError = true;
+      answer = await child.asks("item/tool/call", { ...call, arguments: null });
+      assert.deepEqual(answer()?.result, { contentItems: text("Sent."), success: false });
+      assert.deepEqual(given, [input, {}]);
+      assert.deepEqual(asked, [], "the hub asks for its own");
+    });
+
+    test("one is given up when the reply stops or ends, and none runs once closed", async () => {
+      const signals: AbortSignal[] = [];
+      const { session, send } = await open(
+        () => false,
+        () => [
+          tool((_, signal) => {
+            signals.push(signal);
+            return new Promise(() => {});
+          }),
+        ],
+      );
+      const child = await send("go");
+      await begin(child);
+      await child.asks("item/tool/call", { ...call, arguments: {} });
+      assert.equal(signals[0]?.aborted, false);
+      session.stop();
+      assert.equal(signals[0]?.aborted, true);
+      await finish(child, "interrupted");
+      await send("again");
+      await begin(child);
+      await child.asks("item/tool/call", { ...call, arguments: {} });
+      child.kill();
+      await nap(5);
+      assert.equal(signals[1]?.aborted, true);
+      const next = await send("once more");
+      await begin(next);
+      session.close();
+      await next.asks("item/tool/call", { ...call, arguments: {} });
+      assert.equal(signals.length, 2);
+    });
+  });
+
+  test("one that was replaced runs nothing of the hub's and asks for nothing", async () => {
+    const run = async () => assert.fail("a call of an old Codex's");
+    const tool = { name: "eve__tool", description: "", inputSchema: {}, run };
+    const { started, send, asked } = await open(
+      () => true,
+      () => [tool],
+    );
+    const old = await send("one");
+    await begin(old);
+    await finish(old, "failed", "unauthorized");
+    await send("two");
+    assert.equal(started.length, 2);
+    for (const [method, params] of [
+      ["item/tool/call", { tool: "eve__tool", arguments: {} }],
+      ["item/commandExecution/requestApproval", { command: "ls" }],
+    ] as const)
+      assert.equal((await old.asks(method, params))(), undefined, method);
+    assert.deepEqual(asked, []);
+  });
+
   test("stop interrupts, even when the reply had not begun", async () => {
     const { session, send, ends } = await open(() => false);
     const child = await send("go");
@@ -457,7 +575,7 @@ describe("a conversation with Codex", () => {
     session.close();
     assert.equal(child.killed, true);
     const answer = await child.asks("item/commandExecution/requestApproval", { command: "ls" });
-    assert.deepEqual(answer()?.result, { decision: "decline" });
+    assert.equal(answer(), undefined);
     assert.deepEqual([events, asked], [[], []]);
   });
 });

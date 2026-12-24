@@ -15,7 +15,7 @@ import {
   SignInPage,
   start,
 } from "./pages/sign-in.tsx";
-import { draw, named, noop, press, render, type } from "./test-kit.tsx";
+import { draw, keepsNothing, named, noop, press, render, type } from "./test-kit.tsx";
 
 describe("returning after sign-in", () => {
   it("returns only to a place on this origin", () => {
@@ -776,6 +776,7 @@ describe("nothing secret in browser storage", () => {
     localStorage.setItem("oryxa.chats:p1:index", "[]");
     localStorage.setItem("oryxa.chats:p1:chat:c1", "{}");
     localStorage.setItem("oryxa.chats:p2:index", "[]");
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     localStorage.setItem("someone-else's", "kept");
     const { api, calls } = fakeHub();
     await endSession(api);
@@ -791,5 +792,13 @@ describe("nothing secret in browser storage", () => {
     });
     await expect(endSession(down.api)).rejects.toThrow();
     expect(localStorage.getItem("oryxa.chats:p1:index")).toBeNull();
+  });
+
+  it("sign-out still reaches the hub in a browser that will not touch what it keeps", async () => {
+    localStorage.setItem("oryxa.chats:p1:index", "[]");
+    keepsNothing();
+    const { api, calls } = fakeHub();
+    await endSession(api);
+    expect(calls).toEqual(["signOut()"]);
   });
 });

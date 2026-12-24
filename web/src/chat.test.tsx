@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
+import { forgetSeat, keptSeat, type ThisMac } from "./data/this-mac.ts";
 import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
@@ -18,7 +19,7 @@ import {
   waitingFor,
 } from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, render, type } from "./test-kit.tsx";
+import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
 
@@ -192,6 +193,7 @@ describe("chat", () => {
       held={[]}
       off={false}
       onTurnOn={noop}
+      onOurCloud={noop}
       planet={false}
       messages={[]}
       working={false}
@@ -1039,6 +1041,223 @@ describe("while your agent is off", () => {
   });
 });
 
+describe("who answers", () => {
+  const text = "What changed in the plan?";
+  /** The Mac app's window, on a Mac where these apps can answer. */
+  function onMac(...ready: string[]) {
+    const check = vi.fn(async (app: string) => ({
+      status: ready.includes(app) ? ("ready" as const) : ("signed_out" as const),
+    }));
+    window.thisMac = { check } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    return { check, ready };
+  }
+  const pill = (at: ParentNode) => at.querySelector(".composer-seat")?.textContent;
+  const pick = async (at: ParentNode, now: string, next: string) => {
+    await press("button", `Who answers: ${now}`, at);
+    await press("menuitemradio", next);
+  };
+  const say = async (at: ParentNode, words = text) => {
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, words);
+    await press("button", "Send", at);
+  };
+  /** The hub refuses the first message with this code, and takes the next. */
+  async function refusing(code: string) {
+    const { ClientError } = await import("eve/client");
+    const no = new ClientError(409, JSON.stringify({ ok: false, code, error: "message" }));
+    // eve keeps what went wrong with a message as its own error too, until the next one goes.
+    const send = async (..._: unknown[]) => {
+      eve.now.error = undefined;
+      eve.redraw();
+      return { sessionId: "s1" };
+    };
+    return vi.fn(send).mockImplementationOnce(async () => {
+      eve.now.error = no;
+      throw no;
+    });
+  }
+
+  it("a browser has no pick, and says nothing of one, whatever is kept there", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    const { at } = await open();
+    expect(pill(at)).toBeUndefined();
+    await say(at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("the Mac app has none either until one of the person's own apps can answer", async () => {
+    const mac = onMac();
+    const { at } = await open();
+    expect(pill(at)).toBeUndefined();
+    // Signed in to it since, in the browser.
+    mac.ready.push("codex");
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(pill(at)).toBe("Our cloud");
+    await press("button", "Who answers: Our cloud", at);
+    const rows = [...document.querySelectorAll("[role=menuitemradio]")];
+    expect(rows.map((row) => [row.textContent, row.getAttribute("aria-checked")])).toEqual([
+      ["Codex", "false"],
+      ["Our cloud", "true"],
+    ]);
+  });
+
+  it("copes with an app that will not say", async () => {
+    const mac = onMac("claude");
+    mac.check.mockRejectedValueOnce(new Error("not the web app's page"));
+    const { at } = await open();
+    expect(pill(at)).toBeUndefined();
+  });
+
+  it("our cloud answers until the person picks, and each message says who they picked", async () => {
+    onMac("claude", "codex");
+    const { at } = await open();
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+    await pick(at, "Our cloud", "Claude");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+    await pick(at, "Claude", "Codex");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "codex" } });
+    await pick(at, "Codex", "Our cloud");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+  });
+
+  it("is remembered for that person alone, until they sign out", async () => {
+    onMac("claude");
+    const first = await open();
+    await pick(first.at, "Our cloud", "Claude");
+    await first.leave();
+    expect(pill((await open()).at)).toBe("Claude");
+    hub.person = "p2";
+    expect(pill((await open()).at)).toBe("Our cloud");
+    hub.person = "p1";
+    forgetSeat();
+    expect(pill((await open()).at)).toBe("Our cloud");
+    // Nobody's pick is nobody's.
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "", seat: "claude" }));
+    expect(keptSeat("")).toBe("cloud");
+  });
+
+  it("the one picked stays there to move off, when it can no longer answer", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac();
+    const { at } = await open();
+    await pick(at, "Claude", "Our cloud");
+    expect(pill(at)).toBeUndefined();
+    await say(at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("409 mac_not_connected: says so, and our cloud answers only once the person says so", async () => {
+    onMac("claude");
+    const { at } = await open({ send: await refusing("mac_not_connected") });
+    await pick(at, "Our cloud", "Claude");
+    await say(at);
+    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.querySelector("textarea")?.value).toBe(text);
+    expect(eve.now.send).toHaveBeenCalledOnce();
+    await press("button", "Carry on in our cloud", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+    expect(pill(at)).toBe("Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.querySelector("textarea")?.value).toBe("");
+  });
+
+  it("the pick counts in a browser that keeps nothing, and is the one shown", async () => {
+    onMac("claude");
+    keepsNothing();
+    const { at } = await open();
+    await pick(at, "Our cloud", "Claude");
+    expect(pill(at)).toBe("Claude");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+  });
+
+  it("what is shown is what answers, whatever another window picked since", async () => {
+    onMac("claude", "codex");
+    const { at } = await open();
+    await pick(at, "Our cloud", "Claude");
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "codex" }));
+    expect(pill(at)).toBe("Claude");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+  });
+
+  it("Carry on in our cloud does so even when the browser cannot keep that", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac("claude");
+    const { at } = await open({ send: await refusing("mac_not_connected") });
+    await say(at);
+    keepsNothing();
+    await press("button", "Carry on in our cloud", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+    expect(pill(at)).toBe("Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+  });
+
+  it("picking our cloud by hand answers the notice about the Mac, and keeps the message", async () => {
+    onMac("claude", "codex");
+    const { at } = await open({ send: await refusing("mac_not_connected") });
+    await pick(at, "Our cloud", "Claude");
+    await say(at);
+    // Codex is on the same Mac.
+    await pick(at, "Claude", "Codex");
+    expect(at.textContent).toContain("isn't connected");
+    await pick(at, "Codex", "Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.querySelector("textarea")?.value).toBe(text);
+    expect(eve.now.send).toHaveBeenCalledOnce();
+  });
+
+  it("the box gets the keyboard when the pick goes with the app that could not answer", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac();
+    const { at } = await open();
+    await act(async () => named("button", "Who answers: Claude", at)?.focus());
+    await press("button", "Who answers: Claude", at);
+    await act(async () => named("menuitemradio", "Our cloud")?.focus());
+    await press("menuitemradio", "Our cloud");
+    expect(pill(at)).toBeUndefined();
+    await vi.waitFor(() => expect(document.activeElement).toBe(at.querySelector("textarea")));
+  });
+
+  it("the box gets the keyboard once Turn on has worked and its notice is gone", async () => {
+    const { at } = await open({ send: await refusing("agent_paused") });
+    hub.state = "paused";
+    await say(at);
+    await act(async () => named("button", "Turn on", at)?.focus());
+    await press("button", "Turn on", at);
+    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(document.activeElement).toBe(at.querySelector("textarea"));
+  });
+
+  it("409 agent_paused: says it is off, keeps the message, and Turn on turns it on", async () => {
+    const { at } = await open({ send: await refusing("agent_paused") });
+    hub.state = "paused";
+    await say(at);
+    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.querySelector("textarea")?.value).toBe(text);
+    await press("button", "Turn on", at);
+    expect(hub.state).toBe("idle");
+    expect(at.textContent).not.toContain("Your agent is off.");
+    await press("button", "Send", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("says so when it cannot be turned on", async () => {
+    const { at } = await open({ send: await refusing("agent_paused") });
+    await say(at);
+    hub.down = true;
+    await press("button", "Turn on", at);
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    expect(at.querySelector("textarea")?.value).toBe(text);
+  });
+});
+
 describe("beside the panel", () => {
   const clicking = {
     id: "m",
@@ -1223,6 +1442,8 @@ describe("the hub's sign-in answers", () => {
     expect(classify(await hub(503, "auth_unavailable"))).toBe("unreachable");
     expect(classify(await hub(401, "unauthorized"))).toBe("signed-out");
     expect(classify(await hub(403, "cross_site_request"))).toBe("unreachable");
+    expect(classify(await hub(409, "mac_not_connected"))).toBe("no-mac");
+    expect(classify(await hub(409, "agent_paused"))).toBe("off");
   });
 
   it("401 invalid_token: refreshes once and retries", async () => {

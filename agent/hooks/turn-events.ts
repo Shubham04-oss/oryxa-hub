@@ -1,6 +1,8 @@
 import { failure, runs, turn } from "eve/events";
 import { defineHook } from "eve/hooks";
+import { personOf } from "#lib/auth-person.ts";
 import { publish, turnEvent } from "#lib/events.ts";
+import { turnOver } from "#lib/mac-link.ts";
 
 // Every settled turn becomes one event; what follows from it (usage, audit) subscribes to the bus.
 export default defineHook({
@@ -8,6 +10,9 @@ export default defineHook({
     async "turn.settled"(event, ctx) {
       const turnId = event.data.turnId;
       try {
+        const person = personOf(ctx.session.auth.current);
+        // Under the name macModel gives it (agent/lib/mac-model.ts).
+        if (person) turnOver(person, `${ctx.session.id}.${turnId}`);
         const observed = turn(ctx.view, turnId);
         const built =
           observed &&

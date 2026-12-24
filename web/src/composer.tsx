@@ -1,7 +1,9 @@
 // The box you type in, as the design canvas draws it (Composer): files above the words, Stop while
 // your agent answers, and Send once there is something to send.
-import { type RefObject, useId, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { FilePart } from "./data/chats.ts";
+import type { App, Seat, ThisMac } from "./data/this-mac.ts";
+import { Menu } from "./menu.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 export function Composer(props: {
@@ -15,6 +17,8 @@ export function Composer(props: {
   /** A turn is running that can be stopped. */
   canStop: boolean;
   onStop(): void;
+  /** Who answers, where the person can pick (`SeatPicker`). */
+  seat?: ReactNode;
   /** Nothing can be sent now. */
   blocked: boolean;
   /** A card in the conversation waits for the person, out of view. */
@@ -108,6 +112,7 @@ export function Composer(props: {
           }}
         />
         <div className="composer-acts">
+          {props.seat}
           {props.canStop && (
             <button
               type="button"
@@ -133,6 +138,72 @@ export function Composer(props: {
         </div>
       </div>
     </form>
+  );
+}
+
+const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
+
+// Which of the person's own apps can answer, by the Mac that said so: every conversation draws its
+// own box, and none should wait a second for its picker.
+// ponytail: one that stops being ready stays listed until the window reloads; its reply says why.
+const found = new WeakMap<ThisMac, readonly App[]>();
+
+/** Who answers the next message. Not there until one of the person's own apps can. */
+export function SeatPicker(props: { mac: ThisMac; seat: Seat; onPick(seat: Seat): void }) {
+  const { mac, seat } = props;
+  const [ready, setReady] = useState(() => found.get(mac) ?? []);
+  useEffect(() => {
+    let live = true;
+    const look = () => {
+      for (const app of ["claude", "codex"] as const) {
+        if (found.get(mac)?.includes(app)) continue;
+        mac.check(app).then(
+          ({ status }) => {
+            if (status !== "ready") return;
+            const now = [...(found.get(mac) ?? []).filter((was) => was !== app), app];
+            found.set(mac, now);
+            if (live) setReady(now);
+          },
+          () => undefined,
+        );
+      }
+    };
+    look();
+    // Installing one, or signing in to it, happens outside this window.
+    addEventListener("focus", look);
+    return () => {
+      live = false;
+      removeEventListener("focus", look);
+    };
+  }, [mac]);
+  // The one picked is always there, so the person can always see it and move off it.
+  const offered = (["claude", "codex", "cloud"] as const).filter(
+    (one) => one === "cloud" || one === seat || ready.includes(one),
+  );
+  if (offered.length < 2) return null;
+  return (
+    <Menu
+      label="Who answers"
+      side="top"
+      width={150}
+      trigger={
+        <button
+          type="button"
+          className="composer-seat"
+          aria-label={`Who answers: ${seats[seat]}`}
+          title="Who answers"
+        >
+          {seats[seat]}
+          <Icon name="chevron" size={11} />
+        </button>
+      }
+      items={offered.map((one) => ({
+        id: one,
+        name: seats[one],
+        picked: one === seat,
+        onPick: () => props.onPick(one),
+      }))}
+    />
   );
 }
 

@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice } from "../choice.tsx";
-import { Composer } from "../composer.tsx";
+import { Composer, SeatPicker } from "../composer.tsx";
 import { whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
@@ -38,6 +38,7 @@ import {
   startConnection,
 } from "../data/connections.ts";
 import { hub } from "../data/hub.ts";
+import { keepSeat, keptSeat, type Seat } from "../data/this-mac.ts";
 import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
@@ -67,7 +68,15 @@ import {
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
 export type Failure =
-  "failed" | "stranded" | "unreachable" | "expired" | "signed-out" | "no-organization" | "removed";
+  | "failed"
+  | "stranded"
+  | "unreachable"
+  | "expired"
+  | "signed-out"
+  | "no-organization"
+  | "removed"
+  | "no-mac"
+  | "off";
 
 /**
  * What went wrong, from the hub's answer. eve's ClientError carries the HTTP status and the body's
@@ -85,6 +94,8 @@ export function classify(error: unknown): Failure {
     if (status === 403 && code === "person_removed") return "removed";
     if (status === 503 && code === "auth_unavailable") return "unreachable";
     if (code === "session_stranded") return "stranded";
+    if (status === 409 && code === "mac_not_connected") return "no-mac";
+    if (status === 409 && code === "agent_paused") return "off";
     return "failed";
   }
   if (TurnFailedError.is(error) || SessionFailedError.is(error)) return "failed";
@@ -193,6 +204,23 @@ export function Conversation(props: {
   const [files, setFiles] = useState<FilePart[]>(kept.files);
   const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
+  // eve keeps what went wrong with a message until the next one; this one has been put right since.
+  const [settled, setSettled] = useState<unknown>();
+  const streamFailure = agent.error && agent.error !== settled ? classify(agent.error) : undefined;
+  /** Takes away the notice about this, and no other. */
+  const settle = (failure: Failure) => {
+    setSendFailure((now) => (now === failure ? undefined : now));
+    if (streamFailure === failure) setSettled(agent.error);
+  };
+  const [seat, setSeat] = useState(() => keptSeat(person));
+  // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
+  const seatRef = useRef(seat);
+  const pickSeat = (next: Seat) => {
+    seatRef.current = next;
+    setSeat(next);
+    keepSeat(person, next);
+    if (next === "cloud") settle("no-mac");
+  };
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
   const [connectingApp, setConnectingApp] = useState<AppId>();
@@ -202,8 +230,7 @@ export function Conversation(props: {
   const [giveBackFailed, setGiveBackFailed] = useState(false);
   const [givenBackCalls, setGivenBackCalls] = useState<ReadonlySet<string>>(() => new Set());
   const [givenBackSeq, setGivenBackSeq] = useState(0);
-  // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
-  // the hub does not act on a pause yet (data/agents.ts).
+  // Until the hub has said how the agent is, a message goes, and the hub refuses it if it is off.
   const { off } = main;
   // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
   const [held, setHeld] = useState<readonly Held[]>(kept.held);
@@ -234,9 +261,12 @@ export function Conversation(props: {
       await touchChat(id, firstLineOf(message));
       const delivery = await authed(() => {
         leaving();
+        // The one shown, a pick made just before included. For our cloud nothing is said.
+        const seat = seatRef.current;
         // eve refuses words that are empty, so files alone go alone.
         return agent.send(
           files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text,
+          ...(seat === "cloud" ? [] : [{ headers: { "x-oryxa-seat": seat } }]),
         );
       });
       record(delivery.sessionId);
@@ -301,13 +331,19 @@ export function Conversation(props: {
     })();
   });
 
+  /** Sends what is in the box: what was typed, or what came back to it. */
+  const sendBox = () => {
+    setDraft("");
+    setFiles([]);
+    say({ text: draft.trim(), files });
+  };
+
   function authed<T>(run: () => Promise<T>): Promise<T> {
     return retryOnExpired(run, session.refresh, session.expire);
   }
 
   // A stream or catch-up refused for an expired token: refresh once and catch up again; refused
   // a second time, sign in again.
-  const streamFailure = agent.error ? classify(agent.error) : undefined;
   const seen = useRef<unknown>(undefined);
   const refusals = useRef(0);
   useEffect(() => {
@@ -446,7 +482,18 @@ export function Conversation(props: {
         turnOnFailed={turnOnFailed}
         onTurnOn={() => {
           setTurnOnFailed(false);
-          main.change({ state: "idle" }).catch(() => setTurnOnFailed(true));
+          main.change({ state: "idle" }).then(
+            () => settle("off"),
+            () => {
+              setTurnOnFailed(true);
+              setSendFailure((now) => (now === "off" ? "unreachable" : now));
+            },
+          );
+        }}
+        seat={window.thisMac && <SeatPicker mac={window.thisMac} seat={seat} onPick={pickSeat} />}
+        onOurCloud={() => {
+          pickSeat("cloud");
+          if (draft.trim() || files.length) sendBox();
         }}
         failure={sendFailure ?? streamFailure}
         planet={!panel.open}
@@ -462,18 +509,12 @@ export function Conversation(props: {
         files={files}
         onAttach={(more) => setFiles((now) => [...now, ...more])}
         onRemove={(index) => setFiles((now) => now.filter((_, n) => n !== index))}
-        onSend={() => {
-          setDraft("");
-          setFiles([]);
-          say({ text: draft.trim(), files });
-        }}
+        onSend={sendBox}
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
             if (!draft.trim() && !files.length) return setSendFailure(undefined);
-            setDraft("");
-            setFiles([]);
-            return say({ text: draft.trim(), files });
+            return sendBox();
           }
           if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
           const last = textOf(agent.messages.findLast((m) => m.role === "user"));
@@ -959,6 +1000,10 @@ export function ChatView(props: {
   off: boolean;
   turnOnFailed?: boolean;
   onTurnOn: () => void;
+  /** Who answers, where the person can pick. */
+  seat?: ReactNode;
+  /** Their Mac cannot be reached: our cloud answers from now on, this message first. */
+  onOurCloud: () => void;
   failure?: Failure;
   /** The panel that shows the agent is hidden, so its planet stands here. */
   planet: boolean;
@@ -1081,7 +1126,13 @@ export function ChatView(props: {
       {/* A card about no call in the conversation waits here, above the box. */}
       {prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
       {props.failure && (
-        <FailureNotice failure={props.failure} onRetry={props.onRetry} onNew={props.onNew} />
+        <FailureNotice
+          failure={props.failure}
+          onRetry={props.onRetry}
+          onNew={props.onNew}
+          onTurnOn={props.onTurnOn}
+          onOurCloud={props.onOurCloud}
+        />
       )}
       {props.lost && props.lost.length > 0 && (
         <Notice role="alert">
@@ -1099,6 +1150,7 @@ export function ChatView(props: {
         onSend={props.onSend}
         canStop={props.canStop}
         onStop={props.onStop}
+        seat={props.seat}
         blocked={blocked}
         waiting={
           awayPrompt && {
@@ -1225,7 +1277,13 @@ export function waitingFor(prompt: Prompt): string {
   return `Waiting for your yes: ${title.charAt(0).toLowerCase()}${title.slice(1).replace(/\?$/, "")}`;
 }
 
-function FailureNotice(props: { failure: Failure; onRetry: () => void; onNew: () => void }) {
+function FailureNotice(props: {
+  failure: Failure;
+  onRetry: () => void;
+  onNew: () => void;
+  onTurnOn: () => void;
+  onOurCloud: () => void;
+}) {
   const again = { label: "Try again", onPick: props.onRetry };
   switch (props.failure) {
     case "failed":
@@ -1251,6 +1309,19 @@ function FailureNotice(props: { failure: Failure; onRetry: () => void; onNew: ()
       return (
         <Notice role="alert">
           Your account is not part of an organization yet. Ask your admin to add you.
+        </Notice>
+      );
+    case "no-mac":
+      return (
+        <Notice role="alert" loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
+          Your Mac app isn't connected right now.
+        </Notice>
+      );
+    // The hub knew before this page did: it was turned off somewhere else.
+    case "off":
+      return (
+        <Notice role="alert" icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
+          Your agent is off.
         </Notice>
       );
     case "expired":
