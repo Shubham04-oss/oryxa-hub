@@ -89,7 +89,10 @@ export const catchFocus = (el: HTMLElement | null) => {
 export function useFocusKept(catches: (() => void) | undefined) {
   const here = useRef(false);
   useEffect(() => {
-    if (here.current && document.activeElement === document.body) catches?.();
+    if (here.current && catches && document.activeElement === document.body) {
+      here.current = false;
+      catches();
+    }
   });
   return {
     onFocus: (event: FocusEvent) => {

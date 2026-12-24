@@ -237,6 +237,18 @@ describe("saving by itself", () => {
     await settled();
     expect(sent).toEqual([{ ...asha, timeZone: "America/New_York" }]);
   });
+
+  it("autosaves Role / Title, trimmed, alongside Name", async () => {
+    await show({ ...asha, title: "Design" });
+    const inputs = [...page.querySelectorAll<HTMLInputElement>("input")];
+    const titleInput = inputs[1];
+    expect(titleInput.value).toBe("Design");
+    await act(async () => titleInput.focus());
+    await type(titleInput, "  Product Design  ");
+    await act(async () => titleInput.blur());
+    await settled();
+    expect(sent).toEqual([{ ...asha, title: "Product Design" }]);
+  });
 });
 
 describe("time zones", () => {

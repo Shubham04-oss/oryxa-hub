@@ -31,8 +31,10 @@ The hub's routes live behind one module, `src/data/auth.ts`:
 
 | Route | Used for |
 | --- | --- |
-| `POST /eve/v1/auth/code/start` | Send code, Send a new code |
-| `POST /eve/v1/auth/code/verify` | Sign in / Continue; answers `done`, `name_team` or `choose_organization` |
+| `POST /eve/v1/auth/code/start` | Send code, Send a new code (optional `invitationToken`) |
+| `POST /eve/v1/auth/code/verify` | Sign in / Continue (optional `invitationToken`); answers `done`, `name_team` or `choose_organization` |
+| `POST /eve/v1/auth/invite/lookup` | Look up an invitation by token in the JSON body on `/invite` |
+| `POST /eve/v1/auth/invite/accept` | Accept a pending invitation for a signed-in person whose email matches |
 | `POST /eve/v1/auth/team` | Name your team |
 | `POST /eve/v1/auth/organization` | Choose an organization |
 | `GET /eve/v1/auth/me` | Who is signed in: drives the frame, and keys what this browser keeps |
@@ -193,8 +195,10 @@ without the bridge, has no such tab.
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count | Always 0 until the hub serves the inbox |
 | Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
-| Settings: profile, working and quiet hours, account, Sign out, This Mac | Real |
+| Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
+| Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
+| Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |
 | Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |
 

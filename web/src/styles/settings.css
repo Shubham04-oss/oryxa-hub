@@ -11,8 +11,8 @@
   position: fixed;
   inset: 0;
   z-index: 30;
-  width: min(620px, calc(100vw - 32px));
-  height: min(480px, calc(100dvh - 2 * var(--header-height)));
+  width: min(720px, calc(100vw - 32px));
+  height: min(540px, calc(100dvh - 2 * var(--header-height)));
   margin: auto;
   overflow: hidden;
   background: #171717;
@@ -51,6 +51,7 @@
 
 .settings-nav {
   padding: 22px 8px 10px;
+  overflow-y: auto;
   background: #00000038;
 }
 
@@ -67,6 +68,17 @@
   flex-direction: column;
   gap: 2px;
   margin-top: 12px;
+}
+
+.settings-group {
+  padding: 10px 12px 4px;
+  font: var(--type-caption);
+  font-weight: 600;
+  color: var(--ink-faint);
+}
+
+.settings-group:first-child {
+  padding-top: 0;
 }
 
 .settings-tab {
@@ -508,6 +520,320 @@ header > .settings-line {
   color: var(--ink-soft);
 }
 
+/* Team, Organization, and Usage & Audit tabs. */
+.team-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.team-invite-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.team-invite-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.team-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.team-feedback.error {
+  color: var(--status-refused);
+}
+
+.team-row {
+  flex-wrap: wrap;
+}
+
+.team-face {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.team-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.team-tag {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.team-meta {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-role-trigger {
+  gap: 4px;
+}
+
+.team-role-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.team-role-text {
+  padding: 0 4px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.team-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.team-collapse-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  font: var(--type-label);
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.team-collapse-trigger > .icon {
+  rotate: -90deg;
+}
+
+.team-collapse-trigger[data-panel-open] > .icon {
+  rotate: 0deg;
+}
+
+.team-collapse-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-collapse-panel[hidden] {
+  display: none;
+}
+
+.org-name-row {
+  flex-wrap: wrap;
+}
+
+.org-name-controls {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+  max-width: 300px;
+}
+
+.org-label {
+  color: var(--ink-muted);
+}
+
+.org-picker {
+  width: 196px;
+}
+
+.activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-head h3 {
+  margin-bottom: 0;
+}
+
+.activity-audit-head {
+  margin-top: 8px;
+}
+
+.activity-ranges {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  background: var(--wash-soft);
+  border: 0;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--line-card);
+}
+
+.activity-range {
+  height: 24px;
+  padding: 0 10px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.activity-range[aria-pressed="true"] {
+  color: var(--ink);
+  background: #ffffff1a;
+}
+
+.activity-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.activity-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--wash-soft);
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-card);
+}
+
+.activity-stat dt {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.activity-stat dd {
+  margin: 0;
+  font: 600 15px / 20px var(--font-sans);
+}
+
+.activity-table-wrap {
+  overflow-x: auto;
+}
+
+.activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-caption);
+}
+
+.activity-table th,
+.activity-table td {
+  padding: 8px 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.activity-table th {
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.activity-table th:first-child,
+.activity-table td:first-child {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.activity-table tbody tr {
+  box-shadow: var(--line-row);
+}
+
+.activity-table.activity-daily th,
+.activity-table.activity-daily td {
+  padding: 6px 10px;
+}
+
+.activity-bar-cell {
+  width: 28%;
+  min-width: 72px;
+}
+
+.activity-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.activity-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: var(--radius-pill);
+}
+
+.activity-removed {
+  color: var(--ink-faint);
+}
+
+.activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-filter {
+  width: auto;
+  min-width: 128px;
+  max-width: 180px;
+}
+
+.activity-log {
+  padding: 0;
+  list-style: none;
+}
+
+.activity-event {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+
+.activity-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+@media (hover: hover) {
+  .team-collapse-trigger:hover,
+  .activity-range:not([aria-pressed="true"]):hover {
+    color: var(--ink);
+  }
+}
+
 @media (hover: hover) {
   .settings-tab:not([data-active]):hover {
     background: var(--wash);
@@ -542,6 +868,22 @@ header > .settings-line {
     overflow-x: auto;
   }
 
+  .settings-group {
+    display: none;
+  }
+
+  .team-invite-row {
+    flex-wrap: wrap;
+  }
+
+  .team-row .settings-what {
+    flex-basis: 160px;
+  }
+
+  .org-name-controls {
+    max-width: none;
+  }
+
   /* Inside the tab: a row that scrolls would cut it. */
   .settings-tab:focus-visible {
     outline-offset: -2px;
@@ -568,6 +910,10 @@ header > .settings-line {
     transition:
       background-color 0.12s ease,
       box-shadow 0.12s ease;
+  }
+
+  .team-collapse-trigger > .icon {
+    transition: rotate 0.14s ease;
   }
 
   .day-planet {

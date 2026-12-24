@@ -13,6 +13,11 @@
   font: 600 13px / 18px var(--font-sans);
 }
 
+/* Room for macOS's traffic lights when /invite renders inside the Mac app. */
+.mac-app .sign-in header {
+  padding-left: var(--mac-buttons);
+}
+
 .sign-in main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

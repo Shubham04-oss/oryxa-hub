@@ -10,6 +10,7 @@ import { newChatId } from "./data/chats.ts";
 import { AppFrame } from "./frame.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { ConnectedPage } from "./pages/connected.tsx";
+import { InvitePage } from "./pages/invite.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 
@@ -50,6 +51,18 @@ const connected = createRoute({
   component: ConnectedPage,
 });
 
+const invite = createRoute({
+  getParentRoute: () => root,
+  path: "/invite",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { token?: string; invitation_token?: string } => ({
+    token: text(search.token),
+    invitation_token: text(search.invitation_token),
+  }),
+  component: InvitePage,
+});
+
 const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } => ({
   tab: isSettingsTab(search.tab) ? search.tab : undefined,
 });
@@ -81,7 +94,7 @@ const routes = [
 ] as const;
 
 export const router = createRouter({
-  routeTree: root.addChildren([signIn, signUp, connected, app.addChildren(routes)]),
+  routeTree: root.addChildren([signIn, signUp, connected, invite, app.addChildren(routes)]),
 });
 
 /** A page of this app that the Mac app's menu may open: a path on this site, nothing else. */
