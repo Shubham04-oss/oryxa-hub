@@ -1,5 +1,5 @@
 // Organization settings, ownership transfer, usage ledger, and audit log (/eve/v1/hub/org/*).
-// Role-gated reads convert 403 forbidden / insufficient_role into NotAvailable.
+// Role-gated reads convert 403 forbidden into NotAvailable.
 import { NotAvailable } from "../ui.tsx";
 import { isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
@@ -67,8 +67,7 @@ export type AuditQuery = {
   limit?: number;
 };
 
-const roleDenied = (error: unknown) =>
-  isCode(error, "forbidden") || isCode(error, "insufficient_role");
+const roleDenied = (error: unknown) => isCode(error, "forbidden");
 
 /** Current organization details and member/invitation counts (owner and admin only). */
 export async function getOrg(): Promise<OrgInfo> {

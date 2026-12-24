@@ -1,5 +1,5 @@
 // Team directory, roles, member lifecycle, and invitations (/eve/v1/hub/team/*).
-// Role-gated reads map 403 forbidden / insufficient_role to NotAvailable so useLoad shows "Not available.".
+// Role-gated reads map 403 forbidden to NotAvailable so useLoad shows "Not available.".
 import { NotAvailable } from "../ui.tsx";
 import { HubError, isCode, type Role } from "./auth.ts";
 import { hub } from "./hub.ts";
@@ -34,8 +34,7 @@ export type TeamInvitation = {
   expiresAt: string;
 };
 
-const roleDenied = (error: unknown) =>
-  isCode(error, "forbidden") || isCode(error, "insufficient_role");
+const roleDenied = (error: unknown) => isCode(error, "forbidden");
 
 /** Reads a string field carried on a structured HubError body (such as personId or invitationId). */
 export function errorId(error: unknown, key: "personId" | "invitationId"): string | undefined {

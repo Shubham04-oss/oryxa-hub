@@ -1,11 +1,12 @@
 // Settings → Organization (owner and admin only): rename the organization and, for owners,
 // transfer ownership to another active teammate with typed confirmation.
-import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isCode, type Role } from "../data/auth.ts";
 import { getOrg, type OrgInfo, renameOrg, transferOwnership } from "../data/org.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
 import { SearchMenu } from "../menu.tsx";
+import { useFocusKept } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import { Button, Empty, Icon, inView, type Load, Loaded, Switch, useLoad } from "../ui.tsx";
 import { memberDisplayName, roleLabel } from "./team.tsx";
@@ -71,7 +72,7 @@ export function OrgTab(props: { person?: Person; onReloadSession?: () => void })
       setNameError(
         isCode(error, "invalid_name")
           ? "An organization name is 1 to 100 characters."
-          : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+          : isCode(error, "forbidden")
             ? "You do not have permission to rename this organization."
             : "Did not save. Try again.",
       );
@@ -90,17 +91,19 @@ export function OrgTab(props: { person?: Person; onReloadSession?: () => void })
       setTargetId("");
       setTransferDone(true);
       props.onReloadSession?.();
-      void listMembers("active").then(
-        (res) => setMembers(res.members),
-        () => undefined,
-      );
+      if (!stepDown) {
+        void listMembers("active").then(
+          (res) => setMembers(res.members),
+          () => undefined,
+        );
+      }
     } catch (error) {
       setTransferError(
         isCode(error, "cannot_transfer_to_self")
           ? "Choose another active teammate."
           : isCode(error, "member_not_found")
             ? "That teammate is no longer active."
-            : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+            : isCode(error, "forbidden")
               ? "Only an owner can transfer ownership."
               : "Could not transfer ownership. Try again.",
       );
@@ -165,8 +168,21 @@ export function OrgView(props: {
 }) {
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const nameId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const transferStatusRef = useRef<HTMLParagraphElement>(null);
   const isOwner = props.viewerRole === "owner";
   const stepDown = props.stepDown ?? true;
+  const transferKept = useFocusKept(() =>
+    (transferStatusRef.current ?? headingRef.current)?.focus(),
+  );
+
+  // Keep focus on the visible status line if stepping down to Admin unmounts the transfer controls.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks focus when isOwner flips to false.
+  useEffect(() => {
+    if (props.transferDone && document.activeElement === document.body) {
+      transferStatusRef.current?.focus();
+    }
+  }, [props.transferDone, isOwner]);
 
   const eligible = useMemo(
     () => (props.members ?? []).filter((m) => m.id !== props.viewerId && m.status === "active"),
@@ -191,10 +207,12 @@ export function OrgView(props: {
   return (
     <>
       <header>
-        <h2>Organization</h2>
+        <h2 ref={headingRef} tabIndex={-1}>
+          Organization
+        </h2>
         <p className="settings-line">Name and ownership for your team.</p>
       </header>
-      <div className="settings-scroll">
+      <div className="settings-scroll" {...transferKept}>
         <Loaded load={props.load} retry={props.retry}>
           {(org) => {
             const dirty = props.name.trim() !== org.name;
@@ -301,17 +319,25 @@ export function OrgView(props: {
                         </div>
                       </div>
                     )}
-                    {props.transferDone && (
-                      <p className="settings-note" role="status">
-                        Ownership transferred.
-                      </p>
-                    )}
-                    {props.transferError && (
-                      <p className="error" role="alert" ref={inView}>
-                        {props.transferError}
-                      </p>
-                    )}
                   </>
+                )}
+                {props.transferDone && (
+                  <p
+                    className="settings-note"
+                    role="status"
+                    tabIndex={-1}
+                    ref={(el) => {
+                      transferStatusRef.current = el;
+                      inView(el);
+                    }}
+                  >
+                    Ownership transferred.
+                  </p>
+                )}
+                {props.transferError && (
+                  <p className="error" role="alert" ref={inView}>
+                    {props.transferError}
+                  </p>
                 )}
               </>
             );

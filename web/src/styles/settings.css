@@ -769,6 +769,32 @@ header > .settings-line {
   box-shadow: var(--line-row);
 }
 
+.activity-table.activity-daily th,
+.activity-table.activity-daily td {
+  padding: 6px 10px;
+}
+
+.activity-bar-cell {
+  width: 28%;
+  min-width: 72px;
+}
+
+.activity-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.activity-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: var(--radius-pill);
+}
+
 .activity-removed {
   color: var(--ink-faint);
 }
@@ -848,6 +874,10 @@ header > .settings-line {
 
   .team-invite-row {
     flex-wrap: wrap;
+  }
+
+  .team-row .settings-what {
+    flex-basis: 160px;
   }
 
   .org-name-controls {

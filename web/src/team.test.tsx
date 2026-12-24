@@ -295,7 +295,7 @@ describe("TeamTab interactions", () => {
     await type(emailInput(), "rate@example.com");
     await press("button", "Send invite", page);
     await vi.waitFor(() =>
-      expect(page.textContent).toContain("Too many invites sent. Wait a few minutes."),
+      expect(page.textContent).toContain("Too many invites sent. Try again later."),
     );
 
     // 5. happy path invite creation
@@ -362,12 +362,21 @@ describe("TeamTab interactions", () => {
     // Removed members must NOT be fetched until the collapsible is opened.
     expect(urls).not.toContain("GET /eve/v1/hub/team/members?status=removed");
 
-    // Revoke pending invitation via confirmation dialog.
+    // Revoke pending invitation via confirmation dialog and keep focus off <body>.
+    const revokeBtn = named(
+      "button",
+      "Revoke",
+      named("group", "new@example.com", page),
+    ) as HTMLButtonElement;
+    await act(async () => revokeBtn.focus());
     await press("button", "Revoke", named("group", "new@example.com", page));
     await settle();
     await press("button", "Revoke", document.querySelector("[role=alertdialog]") as HTMLElement);
     await settle();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    expect(page.textContent).toContain("Revoked invitation.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe("Revoked invitation.");
     expect(urls).toContain("DELETE /eve/v1/hub/team/invitations/inv1");
 
     // Expand Removed members → lazy-loads removed list → Reactivate via confirmation dialog.
@@ -375,6 +384,12 @@ describe("TeamTab interactions", () => {
     await vi.waitFor(() => expect(page.textContent).toContain("Sam"));
     expect(urls).toContain("GET /eve/v1/hub/team/members?status=removed");
 
+    const reactivateBtn = named(
+      "button",
+      "Reactivate",
+      named("group", "Sam", page),
+    ) as HTMLButtonElement;
+    await act(async () => reactivateBtn.focus());
     await press("button", "Reactivate", named("group", "Sam", page));
     await settle();
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
@@ -383,5 +398,58 @@ describe("TeamTab interactions", () => {
     await settle();
     expect(urls).toContain("POST /eve/v1/hub/team/members/p9/reactivate");
     await vi.waitFor(() => expect(page.textContent).toContain("No removed members."));
+    expect(page.textContent).toContain("Reactivated Sam.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe("Reactivated Sam.");
+  });
+
+  it("preserves keyboard focus and announces status on Remove member and treats 404 on Revoke as already revoked", async () => {
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/eve/v1/hub/team/members" && (init?.method ?? "GET") === "GET") {
+        return Response.json(directory);
+      }
+      if (url === "/eve/v1/hub/team/members/p2" && init?.method === "DELETE") {
+        return Response.json({ ok: true });
+      }
+      if (url === "/eve/v1/hub/team/invitations" && (init?.method ?? "GET") === "GET") {
+        return Response.json({ invitations: [pendingInvite] });
+      }
+      if (url === "/eve/v1/hub/team/invitations/inv1" && init?.method === "DELETE") {
+        return Response.json({ ok: false, code: "invitation_not_found" }, { status: 404 });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+
+    // Remove member: button unmounts, polite status appears and receives focus.
+    const removeBtn = named("button", "Remove", named("group", "Noor", page)) as HTMLButtonElement;
+    await act(async () => removeBtn.focus());
+    await press("button", "Remove", named("group", "Noor", page));
+    await settle();
+    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await settle();
+    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeUndefined());
+    expect(page.textContent).toContain("Removed Noor.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe("Removed Noor.");
+
+    // Revoke returning 404 invitation_not_found drops the row with calm status and zero alert errors.
+    const revokeBtn = named(
+      "button",
+      "Revoke",
+      named("group", "new@example.com", page),
+    ) as HTMLButtonElement;
+    await act(async () => revokeBtn.focus());
+    await press("button", "Revoke", named("group", "new@example.com", page));
+    await settle();
+    await press("button", "Revoke", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await settle();
+    await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.textContent).toContain("Invitation already revoked.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe("Invitation already revoked.");
   });
 });

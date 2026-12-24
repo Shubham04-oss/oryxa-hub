@@ -102,6 +102,7 @@ export function InvitePage() {
   const search = useSearch({ strict: false }) as { token?: string; invitation_token?: string };
   const arrived = search.token ?? search.invitation_token ?? readInviteToken();
   const [token, setToken] = useState(arrived);
+  const currentTokenRef = useRef(token);
   const [lookup, setLookup] = useState<LookupState>(() =>
     arrived ? { state: "loading" } : { state: "invalid" },
   );
@@ -115,16 +116,22 @@ export function InvitePage() {
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<InviteError>();
-  const [gate] = useState(oneAtATime);
+  const gateRef = useRef(oneAtATime());
 
   // Handle a new deep link arriving while this page is already open.
   if (arrived && arrived !== token) {
+    currentTokenRef.current = arrived;
+    gateRef.current = oneAtATime();
     setToken(arrived);
     setLookup({ state: "loading" });
     setStep("ready");
+    setOrganizations([]);
     setCode("");
     setResent(false);
+    setBusy(false);
     setError(undefined);
+  } else {
+    currentTokenRef.current = token;
   }
 
   // Strip the invitation token from the address bar immediately so it stays out of history/screenshots.
@@ -150,11 +157,12 @@ export function InvitePage() {
       setLookup({ state: "invalid" });
       return;
     }
+    const requestToken = token;
     let live = true;
     setLookup({ state: "loading" });
-    authApi.lookupInvite(token).then(
+    authApi.lookupInvite(requestToken).then(
       (result) => {
-        if (!live) return;
+        if (!live || currentTokenRef.current !== requestToken) return;
         if (result.state === "accepted") {
           setLookup({ state: "accepted", organizationName: result.organizationName });
         } else {
@@ -167,7 +175,7 @@ export function InvitePage() {
         }
       },
       (err) => {
-        if (!live) return;
+        if (!live || currentTokenRef.current !== requestToken) return;
         if (isCode(err, "invitation_invalid")) {
           setLookup({ state: "invalid" });
           return;
@@ -225,18 +233,22 @@ export function InvitePage() {
 
   const sendCode = (isResend: boolean) => {
     if (!token || lookup.state !== "pending") return;
-    void gate(async () => {
+    const requestToken = token;
+    const email = lookup.email;
+    void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
       try {
-        await authApi.startCode(lookup.email, token);
+        await authApi.startCode(email, requestToken);
+        if (currentTokenRef.current !== requestToken) return;
         setStep("code");
         setResent(isResend);
         if (isResend) setCode("");
       } catch (err) {
+        if (currentTokenRef.current !== requestToken) return;
         handleAuthError(err);
       } finally {
-        setBusy(false);
+        if (currentTokenRef.current === requestToken) setBusy(false);
       }
     });
   };
@@ -248,11 +260,14 @@ export function InvitePage() {
       setError("invalid_code");
       return;
     }
-    void gate(async () => {
+    const requestToken = token;
+    const email = lookup.email;
+    void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
       try {
-        const next = await authApi.verifyCode(lookup.email, normalized, token);
+        const next = await authApi.verifyCode(email, normalized, requestToken);
+        if (currentTokenRef.current !== requestToken) return;
         if (next.next === "choose_organization") {
           setOrganizations(next.organizations);
           setStep("organization");
@@ -260,21 +275,25 @@ export function InvitePage() {
         }
         finish();
       } catch (err) {
+        if (currentTokenRef.current !== requestToken) return;
         handleAuthError(err);
       } finally {
-        setBusy(false);
+        if (currentTokenRef.current === requestToken) setBusy(false);
       }
     });
   };
 
   const chooseOrganization = (organizationId: string) => {
-    void gate(async () => {
+    const requestToken = token;
+    void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
       try {
         await authApi.chooseOrganization(organizationId);
+        if (currentTokenRef.current !== requestToken) return;
         finish();
       } catch (err) {
+        if (currentTokenRef.current !== requestToken) return;
         if (isCode(err, "sign_in_required")) {
           setStep("ready");
           setError("unreachable");
@@ -282,20 +301,23 @@ export function InvitePage() {
         }
         handleAuthError(err);
       } finally {
-        setBusy(false);
+        if (currentTokenRef.current === requestToken) setBusy(false);
       }
     });
   };
 
   const acceptSignedIn = () => {
     if (!token || lookup.state !== "pending") return;
-    void gate(async () => {
+    const requestToken = token;
+    void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
       try {
-        await authApi.acceptInvite(token);
+        await authApi.acceptInvite(requestToken);
+        if (currentTokenRef.current !== requestToken) return;
         finish();
       } catch (err) {
+        if (currentTokenRef.current !== requestToken) return;
         if (err instanceof HubError && err.status === 401) {
           // Session expired while on the invite page: switch smoothly to signed-out code flow
           // while keeping the in-memory token intact.
@@ -304,7 +326,7 @@ export function InvitePage() {
         }
         handleAuthError(err);
       } finally {
-        setBusy(false);
+        if (currentTokenRef.current === requestToken) setBusy(false);
       }
     });
   };
@@ -441,14 +463,29 @@ export function InviteView(props: {
   const { screen, code, busy, macLink } = props;
   const fieldId = useId();
   const errorId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const stepRef = useRef<HTMLDivElement>(null);
+  const prevKindRef = useRef(screen.kind);
 
-  // Move focus to the code boxes when entering the code step or after resending.
+  // Move focus on every step transition (and on code resend), so unmounting a pressed control
+  // like "Sign out and switch account" never drops focus to <body>.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on step transition or resend, not per digit.
   useEffect(() => {
-    if (screen.kind !== "signed-out-code") return;
-    const fields = stepRef.current?.querySelectorAll("input");
-    if (fields?.length) fields[code.length % CODE_LENGTH]?.focus();
+    const changed = prevKindRef.current !== screen.kind;
+    prevKindRef.current = screen.kind;
+    if (screen.kind === "signed-out-code") {
+      const fields = stepRef.current?.querySelectorAll("input");
+      if (fields?.length) {
+        fields[code.length % CODE_LENGTH]?.focus();
+        return;
+      }
+    }
+    if (!changed) return;
+    if (stepRef.current?.contains(document.activeElement)) return;
+    const primary = stepRef.current?.querySelector<HTMLElement>(
+      "input:not([readonly]), button, a[href]",
+    );
+    (primary ?? headingRef.current)?.focus();
   }, [screen.kind, screen.kind === "signed-out-code" ? screen.resent : undefined]);
 
   const screenError = "error" in screen ? screen.error : undefined;
@@ -495,7 +532,9 @@ export function InviteView(props: {
             <Mascot size={100} className="mascot bob" />
           </div>
           <div role="status">
-            <h1>{title}</h1>
+            <h1 ref={headingRef} tabIndex={-1}>
+              {title}
+            </h1>
             {line && <p className="sign-in-line">{line}</p>}
           </div>
 

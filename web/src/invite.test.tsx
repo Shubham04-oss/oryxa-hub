@@ -404,9 +404,13 @@ describe("InvitePage", () => {
     );
     expect(window.location.search).toBe("");
 
+    const switchBtn = named("button", "Sign out and switch account", page) as HTMLButtonElement;
+    await act(async () => switchBtn.focus());
     await press("button", "Sign out and switch account", page);
     expect(signOutSpy).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(named("button", "Send sign-in code", page)).toBeDefined());
+    // Unmounting "Sign out and switch account" moves focus onto the new step's primary button.
+    expect(document.activeElement).toBe(named("button", "Send sign-in code", page));
 
     // The stripped token is still held in memory and sent on Send sign-in code.
     await press("button", "Send sign-in code", page);
@@ -416,6 +420,95 @@ describe("InvitePage", () => {
     expect(sent).toContainEqual({
       url: "/eve/v1/auth/code/start",
       body: { email: "bob@example.com", invitationToken: "tok_switch" },
+    });
+  });
+
+  it("ignores stale in-flight invite responses when a second /invite?token= arrives mid-flight", async () => {
+    let finishFirstStartCode: (res: Response) => void = noop;
+    let finishOldLookup: (res: Response) => void = noop;
+    const sent: { url: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      sent.push({ url, body });
+      if (url === "/eve/v1/auth/invite/lookup" && body.token === "tok_old") {
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            state: "pending",
+            organizationName: "OldCo",
+            email: "old@example.com",
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          }),
+        );
+      }
+      if (url === "/eve/v1/auth/invite/lookup" && body.token === "tok_slow") {
+        return new Promise<Response>((resolve) => {
+          finishOldLookup = resolve;
+        });
+      }
+      if (url === "/eve/v1/auth/invite/lookup" && body.token === "tok_new") {
+        return Promise.resolve(
+          Response.json({
+            ok: true,
+            state: "pending",
+            organizationName: "NewCo",
+            email: "new@example.com",
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          }),
+        );
+      }
+      if (url === "/eve/v1/auth/code/start" && body.invitationToken === "tok_old") {
+        return new Promise<Response>((resolve) => {
+          finishFirstStartCode = resolve;
+        });
+      }
+      if (url === "/eve/v1/auth/code/start" && body.invitationToken === "tok_new") {
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      return Promise.resolve(Response.json({ ok: true }));
+    });
+
+    const { app, page, reloadSpy } = await openInvite("/invite?token=tok_old");
+    await vi.waitFor(() => expect(page.textContent).toContain("Join OldCo"));
+
+    // Start an in-flight startCode request for tok_old that hangs.
+    await press("button", "Send sign-in code", page);
+    expect(page.textContent).toContain("Sending");
+
+    // A slow lookup arrives, then is immediately superseded by tok_new.
+    await act(async () => {
+      await app.navigate({ to: "/invite", search: { token: "tok_slow" } });
+    });
+    await act(async () => {
+      await app.navigate({ to: "/invite", search: { token: "tok_new" } });
+    });
+    await vi.waitFor(() => expect(page.textContent).toContain("Join NewCo"));
+    expect(page.querySelector<HTMLInputElement>("input")?.value).toBe("new@example.com");
+
+    // Late tok_old startCode and late tok_slow lookup resolve — neither may corrupt tok_new.
+    await act(async () => {
+      finishFirstStartCode(Response.json({ ok: true }));
+      finishOldLookup(
+        Response.json(
+          { ok: false, code: "invitation_invalid", error: "Invalid." },
+          { status: 404 },
+        ),
+      );
+      await Promise.resolve();
+    });
+    expect(page.textContent).toContain("Join NewCo");
+    expect(named("button", "Send sign-in code", page)).toBeDefined();
+    expect(page.textContent).not.toContain("We sent a 6-digit code");
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    // tok_new is not blocked by tok_old's gate and can send its own code cleanly.
+    await press("button", "Send sign-in code", page);
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("We sent a 6-digit code to new@example.com."),
+    );
+    expect(sent).toContainEqual({
+      url: "/eve/v1/auth/code/start",
+      body: { email: "new@example.com", invitationToken: "tok_new" },
     });
   });
 });

@@ -193,12 +193,36 @@ describe("the hub's data routes", () => {
     frameChanges.removeEventListener("change", count);
   });
 
-  it("a hub from before title or quiet hours has none set, rather than something odd", async () => {
+  it("a hub from before title or quiet hours omits title on load and save until edited", async () => {
     const profile = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
-    fakeHub({ "/eve/v1/hub/profile": [[200, { profile }]] });
-    expect(await loadSettings()).toEqual({
-      profile: { ...profile, title: "", quietStart: "", quietEnd: "" },
+    const calls = fakeHub({
+      "/eve/v1/hub/profile": [
+        [200, { profile }],
+        [200, { ok: true }],
+        [200, { ok: true }],
+      ],
     });
+    const loaded = await loadSettings();
+    expect(loaded).toEqual({
+      profile: { ...profile, quietStart: "", quietEnd: "" },
+    });
+    expect("title" in loaded.profile).toBe(false);
+
+    // Saving another field without editing title must omit title so an older hub never 400s.
+    await saveProfile({ ...loaded.profile, name: "Noor" });
+    expect(calls[1]?.body).toEqual({
+      name: "Noor",
+      timeZone: "",
+      workStart: "",
+      workEnd: "",
+      quietStart: "",
+      quietEnd: "",
+    });
+    expect(Object.hasOwn(calls[1].body as object, "title")).toBe(false);
+
+    // Once title is explicitly set/edited, it is included in the PUT payload.
+    await saveProfile({ ...loaded.profile, title: "Design" });
+    expect(calls[2]?.body).toMatchObject({ title: "Design" });
   });
 
   it("conversations: one whose first message still waits in this tab is listed, to its own person", async () => {
@@ -498,7 +522,6 @@ describe("the hub's data routes", () => {
       "/eve/v1/hub/team/members": [[200, { members: [member], emailsUnavailable: false }]],
       "/eve/v1/hub/team/members?status=removed": [
         [403, { ok: false, code: "forbidden", error: "No." }],
-        [403, { ok: false, code: "insufficient_role", error: "No." }],
       ],
       "/eve/v1/hub/team/members/m1": [
         [200, { ok: true, member: { id: "m1", role: "admin" } }],
@@ -520,7 +543,6 @@ describe("the hub's data routes", () => {
     });
 
     expect(await listMembers()).toEqual({ members: [member], emailsUnavailable: false });
-    await expect(listMembers("removed")).rejects.toBeInstanceOf(NotAvailable);
     await expect(listMembers("removed")).rejects.toBeInstanceOf(NotAvailable);
     expect(await changeMemberRole("m1", "admin")).toEqual({ id: "m1", role: "admin" });
     await expect(changeMemberRole("m1", "member")).rejects.toMatchObject({
@@ -547,7 +569,6 @@ describe("the hub's data routes", () => {
 
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ["GET", "/eve/v1/hub/team/members", undefined],
-      ["GET", "/eve/v1/hub/team/members?status=removed", undefined],
       ["GET", "/eve/v1/hub/team/members?status=removed", undefined],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "admin" }],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "member" }],
@@ -597,7 +618,7 @@ describe("the hub's data routes", () => {
       "/eve/v1/hub/org/transfer-ownership": [[200, { ok: true, owner: "m2", selfRole: "admin" }]],
       "/eve/v1/hub/org/usage?from=2026-12-01&to=2026-12-24": [
         [200, usage],
-        [403, { ok: false, code: "insufficient_role", error: "No." }],
+        [403, { ok: false, code: "forbidden", error: "No." }],
       ],
       "/eve/v1/hub/org/audit?type=member.removed&personId=m1&before=cur_0&limit=25": [
         [200, audit],

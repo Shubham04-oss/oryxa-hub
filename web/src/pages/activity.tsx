@@ -5,6 +5,7 @@ import { appName } from "../data/connections.ts";
 import { type AuditEvent, type AuditPage, getAudit, getUsage, type OrgUsage } from "../data/org.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
 import { SearchMenu } from "../menu.tsx";
+import { useFocusKept } from "../panel.tsx";
 import { Button, Empty, Icon, inView, type Load, Loaded, NotAvailable, Notice } from "../ui.tsx";
 import { memberDisplayName, roleLabel } from "./team.tsx";
 
@@ -39,6 +40,7 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "turn.failed", name: "Turn failed", more: "Chat" },
   { id: "tool.used", name: "Tool used", more: "Chat" },
   { id: "conversation.started", name: "Conversation started", more: "Chat" },
+  { id: "conversation.changed", name: "Conversation updated", more: "Chat" },
   { id: "browser.handed", name: "Browser handed over", more: "Browser" },
 ];
 
@@ -134,6 +136,17 @@ export function formatAuditEvent(
     default:
       return event.type.replaceAll(".", " ");
   }
+}
+
+function formatDay(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(ms);
 }
 
 function formatTimestamp(iso: string, timeZone?: string): string {
@@ -291,6 +304,43 @@ export function ActivityView(props: {
   onPersonFilterChange: (personId: string) => void;
   onLoadMore: () => void;
 }) {
+  const auditHeadingRef = useRef<HTMLHeadingElement>(null);
+  const auditListRef = useRef<HTMLUListElement>(null);
+  const loadMoreBtnRef = useRef<HTMLButtonElement>(null);
+  const prevAuditRef = useRef({ ready: false, count: 0, hasCursor: false });
+
+  const focusAfterLoadMore = () => {
+    if (loadMoreBtnRef.current) {
+      loadMoreBtnRef.current.focus();
+      return;
+    }
+    const newlyAdded = auditListRef.current?.children[prevAuditRef.current.count] as
+      | HTMLElement
+      | undefined;
+    (newlyAdded ?? auditListRef.current ?? auditHeadingRef.current)?.focus();
+  };
+  const loadMoreKept = useFocusKept(focusAfterLoadMore);
+
+  const auditReady = props.auditLoad.state === "ready";
+  const auditCount = props.auditLoad.state === "ready" ? props.auditLoad.data.events.length : 0;
+  const hasCursor = props.auditLoad.state === "ready" && Boolean(props.auditLoad.data.nextCursor);
+
+  // When "Load older" reaches the last page and unmounts, keep focus on the newly appended audit rows.
+  useEffect(() => {
+    const prev = prevAuditRef.current;
+    if (
+      prev.ready &&
+      auditReady &&
+      prev.hasCursor &&
+      !hasCursor &&
+      document.activeElement === document.body
+    ) {
+      const newlyAdded = auditListRef.current?.children[prev.count] as HTMLElement | undefined;
+      (newlyAdded ?? auditListRef.current ?? auditHeadingRef.current)?.focus();
+    }
+    prevAuditRef.current = { ready: auditReady, count: auditCount, hasCursor };
+  }, [auditReady, auditCount, hasCursor]);
+
   const memberMap = useMemo(() => {
     const map = new Map<string, TeamMember>();
     for (const m of props.members ?? []) map.set(m.id, m);
@@ -341,8 +391,16 @@ export function ActivityView(props: {
         <Loaded load={props.usageLoad} retry={props.retryUsage}>
           {(usage) => {
             const empty =
-              usage.totals.turns === 0 && usage.byPerson.length === 0 && usage.byModel.length === 0;
+              usage.totals.turns === 0 &&
+              usage.byDay.length === 0 &&
+              usage.byPerson.length === 0 &&
+              usage.byModel.length === 0;
             if (empty) return <Empty>No usage recorded in this period.</Empty>;
+            const maxDayTokens = Math.max(
+              0,
+              ...usage.byDay.map((row) => row.inputTokens + row.outputTokens),
+            );
+            const maxDayTurns = Math.max(0, ...usage.byDay.map((row) => row.turns));
             return (
               <>
                 <dl className="activity-stats">
@@ -367,6 +425,54 @@ export function ActivityView(props: {
                     <dd>{formatCount(usage.totals.cacheWriteTokens)}</dd>
                   </div>
                 </dl>
+
+                {usage.byDay.length > 0 && (
+                  <div className="settings-box activity-table-wrap">
+                    <table className="activity-table activity-daily" aria-label="Daily usage">
+                      <thead>
+                        <tr>
+                          <th scope="col">Day</th>
+                          <th scope="col">Trend</th>
+                          <th scope="col">Turns</th>
+                          <th scope="col">Total</th>
+                          <th scope="col">Input</th>
+                          <th scope="col">Output</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {usage.byDay.map((row) => {
+                          const totalTokens = row.inputTokens + row.outputTokens;
+                          const ratio =
+                            maxDayTokens > 0
+                              ? totalTokens / maxDayTokens
+                              : maxDayTurns > 0
+                                ? row.turns / maxDayTurns
+                                : 0;
+                          const width =
+                            ratio > 0 ? `${Math.max(2, Math.round(ratio * 100))}%` : "0%";
+                          return (
+                            <tr key={row.day}>
+                              <td>
+                                <time dateTime={row.day} title={row.day}>
+                                  {formatDay(row.day)}
+                                </time>
+                              </td>
+                              <td className="activity-bar-cell">
+                                <span className="activity-bar" aria-hidden="true">
+                                  <span className="activity-bar-fill" style={{ width }} />
+                                </span>
+                              </td>
+                              <td>{formatCount(row.turns)}</td>
+                              <td>{formatCount(totalTokens)}</td>
+                              <td>{formatCount(row.inputTokens)}</td>
+                              <td>{formatCount(row.outputTokens)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 {usage.byPerson.length > 0 && (
                   <div className="settings-box activity-table-wrap">
@@ -437,7 +543,9 @@ export function ActivityView(props: {
         </Loaded>
 
         <div className="activity-head activity-audit-head">
-          <h3>Audit log</h3>
+          <h3 ref={auditHeadingRef} tabIndex={-1}>
+            Audit log
+          </h3>
           <div className="activity-filters">
             <SearchMenu
               label="Event filter"
@@ -486,7 +594,7 @@ export function ActivityView(props: {
               <Empty>No activity matching these filters.</Empty>
             ) : (
               <>
-                <ul className="settings-box activity-log">
+                <ul ref={auditListRef} tabIndex={-1} className="settings-box activity-log">
                   {page.events.map((event) => {
                     const actor = event.personId ? memberMap.get(event.personId) : undefined;
                     const actorName = !event.personId
@@ -495,7 +603,11 @@ export function ActivityView(props: {
                         ? `${memberDisplayName(actor)}${actor.status === "removed" ? " (Removed)" : ""}`
                         : "Teammate";
                     return (
-                      <li key={event.id} className="settings-row two-lines activity-event">
+                      <li
+                        key={event.id}
+                        tabIndex={-1}
+                        className="settings-row two-lines activity-event"
+                      >
                         <span className="settings-what">
                           <span>{formatAuditEvent(event, memberMap)}</span>
                           <span className="caption">
@@ -506,22 +618,29 @@ export function ActivityView(props: {
                     );
                   })}
                 </ul>
-                {props.loadMoreFailed && (
-                  <Notice
-                    role="alert"
-                    ref={inView}
-                    loud={{ label: "Try again", onPick: props.onLoadMore }}
-                  >
-                    Could not load older activity.
-                  </Notice>
-                )}
-                {page.nextCursor && (
-                  <div className="activity-more">
-                    <Button small waiting={props.loadingMore} onClick={props.onLoadMore}>
-                      {props.loadingMore ? "Loading" : "Load older"}
-                    </Button>
-                  </div>
-                )}
+                <div style={{ display: "contents" }} {...loadMoreKept}>
+                  {props.loadMoreFailed && (
+                    <Notice
+                      role="alert"
+                      ref={inView}
+                      loud={{ label: "Try again", onPick: props.onLoadMore }}
+                    >
+                      Could not load older activity.
+                    </Notice>
+                  )}
+                  {page.nextCursor && (
+                    <div className="activity-more">
+                      <Button
+                        ref={loadMoreBtnRef}
+                        small
+                        waiting={props.loadingMore}
+                        onClick={props.onLoadMore}
+                      >
+                        {props.loadingMore ? "Loading" : "Load older"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </>
             )
           }

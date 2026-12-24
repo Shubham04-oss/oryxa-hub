@@ -18,19 +18,23 @@ export type Settings = { profile: Profile };
 
 export async function loadSettings(): Promise<Settings> {
   const { profile } = await hub<Settings>("GET", "profile");
+  const { title, ...rest } = profile;
   // A hub that is behind this page, or rolled back, knows no title or quiet hours.
+  // Omit title when the hub did not send it so saving other fields won't 400 on an older hub.
   return {
     profile: {
-      ...profile,
-      title: profile.title ?? "",
-      quietStart: profile.quietStart ?? "",
-      quietEnd: profile.quietEnd ?? "",
+      ...rest,
+      ...(typeof title === "string" ? { title } : {}),
+      quietStart: rest.quietStart ?? "",
+      quietEnd: rest.quietEnd ?? "",
     },
   };
 }
 
 export async function saveProfile(profile: Profile): Promise<void> {
-  await hub("PUT", "profile", profile);
+  const { title, ...rest } = profile;
+  const payload: Profile = title !== undefined ? { ...rest, title } : rest;
+  await hub("PUT", "profile", payload);
   frameChanged();
 }
 

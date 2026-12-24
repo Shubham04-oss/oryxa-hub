@@ -2,12 +2,17 @@
 // Settings → Organization & Usage & Audit: org rename with session reload, owner-only transfer
 // ownership with typed "transfer" confirmation, usage 7d/30d/90d ranges + tables + "(Removed)" tag,
 // audit log plain-English formatting, event & teammate filters, and keyset pagination ("Load older").
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Person } from "./auth.tsx";
 import type { AuditEvent, OrgInfo, OrgUsage } from "./data/org.ts";
 import type { TeamMember } from "./data/team.ts";
-import { ActivityTab, ActivityView, formatAuditEvent } from "./pages/activity.tsx";
+import {
+  ActivityTab,
+  ActivityView,
+  AUDIT_EVENT_OPTIONS,
+  formatAuditEvent,
+} from "./pages/activity.tsx";
 import { OrgTab, OrgView } from "./pages/org.tsx";
 import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
 
@@ -115,7 +120,24 @@ const sampleUsage: OrgUsage = {
       cacheWriteTokens: 12_300,
     },
   ],
-  byDay: [],
+  byDay: [
+    {
+      day: "2026-12-22",
+      turns: 10,
+      inputTokens: 30_500,
+      outputTokens: 9_200,
+      cachedTokens: 20_000,
+      cacheWriteTokens: 2_300,
+    },
+    {
+      day: "2026-12-23",
+      turns: 32,
+      inputTokens: 90_000,
+      outputTokens: 25_000,
+      cachedTokens: 68_000,
+      cacheWriteTokens: 10_000,
+    },
+  ],
 };
 
 const sampleEvents: AuditEvent[] = [
@@ -142,6 +164,16 @@ const sampleEvents: AuditEvent[] = [
 ];
 
 const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+
+function StepDownHarness() {
+  const [person, setPerson] = useState<Person>(owner);
+  return (
+    <OrgTab
+      person={person}
+      onReloadSession={() => setPerson((cur) => ({ ...cur, role: "admin" }))}
+    />
+  );
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -265,10 +297,61 @@ describe("Organization tab", () => {
       body: { targetPersonId: "p2", demoteSelfTo: "owner" },
     });
   });
+
+  it("keeps 'Ownership transferred.' visible and preserves focus on the default step-down to Admin", async () => {
+    const calls: { method: string; url: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, url, body });
+      if (url === "/eve/v1/hub/org") return Response.json({ organization: orgInfo });
+      if (url === "/eve/v1/hub/team/members")
+        return Response.json({ members, emailsUnavailable: false });
+      if (url === "/eve/v1/hub/org/transfer-ownership") {
+        return Response.json({ ok: true, owner: "p2", selfRole: body.demoteSelfTo });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const page = await draw(<StepDownHarness />);
+    await vi.waitFor(() =>
+      expect(named("combobox", "New owner, choose teammate", page)).toBeDefined(),
+    );
+
+    await press("combobox", "New owner, choose teammate", page);
+    await settle();
+    const noorOption = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
+      el.textContent?.startsWith("Noor"),
+    );
+    await act(async () => noorOption?.click());
+    await settle();
+
+    // Leave "Step down to Admin after transferring" enabled (the default).
+    const transferBtn = named("button", "Transfer ownership", page) as HTMLButtonElement;
+    await act(async () => transferBtn.focus());
+    await press("button", "Transfer ownership", page);
+    await settle();
+
+    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
+    await type(dialog.querySelector("input") as HTMLInputElement, "transfer");
+    await press("button", "Transfer ownership", dialog);
+    await settle();
+
+    await vi.waitFor(() => expect(page.textContent).not.toContain("Transfer ownership"));
+    const status = page.querySelector<HTMLElement>('[role="status"]');
+    expect(status?.textContent).toBe("Ownership transferred.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(status);
+    expect(calls).toContainEqual({
+      method: "POST",
+      url: "/eve/v1/hub/org/transfer-ownership",
+      body: { targetPersonId: "p2", demoteSelfTo: "admin" },
+    });
+  });
 });
 
 describe("Usage & Audit tab", () => {
-  it("renders usage counters, teammate breakdown with (Removed) tag, model breakdown, and empty states", async () => {
+  it("renders usage counters, daily usage trend (byDay), teammate & model breakdowns, and empty states", async () => {
     const html = await render(
       <ActivityView
         range={30}
@@ -290,6 +373,21 @@ describe("Usage & Audit tab", () => {
     expect(html).toContain("34,200");
     expect(html).toContain("88,000");
     expect(html).toContain("12,300");
+    // Daily usage trend appears between summary counters and breakdowns.
+    expect(html).toContain('aria-label="Daily usage"');
+    expect(html).toContain('dateTime="2026-12-22"');
+    expect(html).toContain('dateTime="2026-12-23"');
+    expect(html).toContain("39,700");
+    expect(html).toContain("115,000");
+    expect(html).toContain("width:35%");
+    expect(html).toContain("width:100%");
+    const statsIdx = html.indexOf("activity-stats");
+    const dailyIdx = html.indexOf("activity-daily");
+    const teammateIdx = html.indexOf(">Teammate<");
+    expect(statsIdx).toBeGreaterThan(-1);
+    expect(dailyIdx).toBeGreaterThan(statsIdx);
+    expect(teammateIdx).toBeGreaterThan(dailyIdx);
+
     expect(html).toContain("Asha");
     expect(html).toContain("Sam");
     expect(html).toContain("(Removed)");
@@ -312,6 +410,7 @@ describe("Usage & Audit tab", () => {
           },
           byPerson: [],
           byModel: [],
+          byDay: [],
         })}
         retryUsage={noop}
         onRangeChange={noop}
@@ -326,8 +425,16 @@ describe("Usage & Audit tab", () => {
       />,
     );
     expect(emptyHtml).toContain("No usage recorded in this period.");
+    expect(emptyHtml).not.toContain("activity-daily");
     expect(emptyHtml).toContain("No activity matching these filters.");
     expect(emptyHtml).not.toContain("Load older");
+  });
+
+  it("includes conversation.changed and all 25 event types in the audit filter", () => {
+    const ids = AUDIT_EVENT_OPTIONS.map((opt) => opt.id);
+    expect(ids).toContain("conversation.changed");
+    // "all" + all 25 HubEvent types = 26 filter options.
+    expect(new Set(ids).size).toBe(26);
   });
 
   it("formats audit event types into clear plain English", () => {
@@ -415,10 +522,14 @@ describe("Usage & Audit tab", () => {
     expect(toMs - fromMs).toBeLessThanOrEqual(90 * 24 * 3600 * 1000);
     expect(toMs - fromMs).toBeGreaterThanOrEqual(89 * 24 * 3600 * 1000);
 
-    // Load older appends page 2 via ?before=cur_1 and hides Load older when nextCursor is null.
+    // Load older appends page 2 via ?before=cur_1, hides Load older when nextCursor is null, and keeps focus off body.
+    const loadOlderBtn = named("button", "Load older", page) as HTMLButtonElement;
+    await act(async () => loadOlderBtn.focus());
     await press("button", "Load older", page);
     await vi.waitFor(() => expect(page.textContent).toContain("Updated organization (name)"));
     expect(named("button", "Load older", page)).toBeUndefined();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain("Updated organization (name)");
     expect(urls).toContain("/eve/v1/hub/org/audit?before=cur_1");
 
     // Pick event filter "Member removed" → requests ?type=member.removed.

@@ -1,7 +1,7 @@
 // Settings → Team: active teammate directory for all roles; inline invitations, role management,
 // member removal, pending invitations, and collapsible removed members for owners and admins.
 import { Collapsible } from "@base-ui/react/collapsible";
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole, isCode, type Role } from "../data/auth.ts";
 import {
@@ -20,6 +20,7 @@ import {
   type TeamMember,
 } from "../data/team.ts";
 import { Menu } from "../menu.tsx";
+import { useFocusKept } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import {
   Button,
@@ -67,11 +68,18 @@ function formatRemovedDate(iso: string | null): string {
 
 export type InviteFeedback =
   | { kind: "sent"; email: string }
+  | { kind: "status"; message: string }
   | { kind: "error"; message: string; reactivatePersonId?: string; resendInvitationId?: string };
 
 export type TeamActionError = {
   scope: "member" | "invitation" | "removed";
   message: string;
+};
+
+export type TeamActionStatus = {
+  scope: "member" | "invitation" | "removed";
+  message: string;
+  id: number;
 };
 
 export function TeamPage() {
@@ -103,7 +111,14 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
   const [revokingId, setRevokingId] = useState<string>();
   const [reactivatingId, setReactivatingId] = useState<string>();
   const [actionError, setActionError] = useState<TeamActionError>();
+  const [actionStatus, setActionStatus] = useState<TeamActionStatus>();
   const [resentId, setResentId] = useState<string>();
+  const statusSeq = useRef(0);
+
+  const announce = useCallback((scope: TeamActionStatus["scope"], message: string) => {
+    statusSeq.current += 1;
+    setActionStatus({ scope, message, id: statusSeq.current });
+  }, []);
 
   // Load pending invitations only for owner/admin.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when role or explicit retry changes.
@@ -152,6 +167,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
 
   const handleChangeRole = async (id: string, role: Role) => {
     setActionError(undefined);
+    setActionStatus(undefined);
     setRoleBusyId(id);
     try {
       const updated = await changeMemberRole(id, role);
@@ -163,7 +179,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
     } catch (error) {
       const message = isCode(error, "last_owner")
         ? "An organization must keep at least one owner."
-        : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+        : isCode(error, "forbidden")
           ? "You do not have permission to change roles."
           : isCode(error, "member_not_found")
             ? "This member is no longer active."
@@ -175,7 +191,10 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
   };
 
   const handleRemove = async (id: string) => {
+    const target =
+      membersLoad.state === "ready" ? membersLoad.data.members.find((m) => m.id === id) : undefined;
     setActionError(undefined);
+    setActionStatus(undefined);
     setRemovingId(id);
     try {
       await removeMember(id);
@@ -183,13 +202,14 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
         ...dir,
         members: dir.members.filter((m) => m.id !== id),
       }));
+      announce("member", `Removed ${target ? memberDisplayName(target) : "member"}.`);
       if (removedLoad?.state === "ready") loadRemoved();
     } catch (error) {
       const message = isCode(error, "last_owner")
         ? "An organization must keep at least one owner."
         : isCode(error, "cannot_remove_self")
           ? "You cannot remove yourself."
-          : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+          : isCode(error, "forbidden")
             ? "You do not have permission to remove this member."
             : "Could not remove member. Try again.";
       setActionError({ scope: "member", message });
@@ -238,11 +258,11 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       } else if (isCode(error, "slow_down")) {
         setInviteFeedback({
           kind: "error",
-          message: "Too many invites sent. Wait a few minutes.",
+          message: "Too many invites sent. Try again later.",
         });
       } else if (isCode(error, "invalid_email")) {
         setInviteFeedback({ kind: "error", message: "Enter a valid email address." });
-      } else if (isCode(error, "forbidden") || isCode(error, "insufficient_role")) {
+      } else if (isCode(error, "forbidden")) {
         setInviteFeedback({
           kind: "error",
           message: "You do not have permission to send that invite.",
@@ -257,6 +277,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
 
   const handleResend = async (id: string, fromConflict = false) => {
     setActionError(undefined);
+    setActionStatus(undefined);
     setResendingId(id);
     setResentId(undefined);
     try {
@@ -278,10 +299,10 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       }
     } catch (error) {
       const message = isCode(error, "slow_down")
-        ? "Too many invites sent. Wait a few minutes."
+        ? "Too many invites sent. Try again later."
         : isCode(error, "invitation_not_found")
           ? "This invitation is no longer pending."
-          : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+          : isCode(error, "forbidden")
             ? "You do not have permission to resend this invitation."
             : "Could not resend invitation. Try again.";
       if (fromConflict) setInviteFeedback({ kind: "error", message });
@@ -294,6 +315,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
 
   const handleRevoke = async (id: string) => {
     setActionError(undefined);
+    setActionStatus(undefined);
     setRevokingId(id);
     try {
       await revokeInvitation(id);
@@ -302,16 +324,28 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
           ? { state: "ready", data: cur.data.filter((inv) => inv.id !== id) }
           : cur,
       );
+      announce("invitation", "Revoked invitation.");
     } catch (error) {
+      if (isCode(error, "invitation_not_found")) {
+        // Already revoked or gone: drop the row cleanly without flashing an error.
+        setInvitesLoad((cur) =>
+          cur.state === "ready"
+            ? { state: "ready", data: cur.data.filter((inv) => inv.id !== id) }
+            : cur,
+        );
+        announce("invitation", "Invitation already revoked.");
+        refreshActive();
+        return;
+      }
       const message = isCode(error, "invitation_already_accepted")
         ? "This invitation was already accepted."
         : isCode(error, "invitation_rotated")
           ? "This invitation was just resent. Try again."
-          : isCode(error, "forbidden") || isCode(error, "insufficient_role")
+          : isCode(error, "forbidden")
             ? "You do not have permission to revoke this invitation."
             : "Could not revoke invitation. Try again.";
       setActionError({ scope: "invitation", message });
-      if (isCode(error, "invitation_already_accepted") || isCode(error, "invitation_not_found")) {
+      if (isCode(error, "invitation_already_accepted")) {
         setInvitesAttempt((n) => n + 1);
         refreshActive();
       }
@@ -321,7 +355,10 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
   };
 
   const handleReactivate = async (id: string, fromConflict = false) => {
+    const target =
+      removedLoad?.state === "ready" ? removedLoad.data.find((m) => m.id === id) : undefined;
     setActionError(undefined);
+    setActionStatus(undefined);
     setReactivatingId(id);
     try {
       await reactivateMember(id, "member");
@@ -331,17 +368,19 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
           : cur,
       );
       refreshActive();
+      const name = target ? memberDisplayName(target) : "member";
       if (fromConflict) {
         setInviteEmail("");
-        setInviteFeedback(undefined);
+        setInviteFeedback({ kind: "status", message: `Reactivated ${name}.` });
+      } else {
+        announce("removed", `Reactivated ${name}.`);
       }
     } catch (error) {
-      const message =
-        isCode(error, "member_already_active") || isCode(error, "already_active")
-          ? "This member is already active."
-          : isCode(error, "forbidden") || isCode(error, "insufficient_role")
-            ? "You do not have permission to reactivate this member."
-            : "Could not reactivate member. Try again.";
+      const message = isCode(error, "member_already_active")
+        ? "This member is already active."
+        : isCode(error, "forbidden")
+          ? "You do not have permission to reactivate this member."
+          : "Could not reactivate member. Try again.";
       if (fromConflict) setInviteFeedback({ kind: "error", message });
       else setActionError({ scope: "removed", message });
     } finally {
@@ -372,6 +411,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       reactivatingId={reactivatingId}
       resentId={resentId}
       actionError={actionError}
+      actionStatus={actionStatus}
       onInviteEmailChange={(value) => {
         setInviteEmail(value);
         if (inviteFeedback) setInviteFeedback(undefined);
@@ -409,6 +449,7 @@ export function TeamView(props: {
   reactivatingId?: string;
   resentId?: string;
   actionError?: TeamActionError;
+  actionStatus?: TeamActionStatus;
   onInviteEmailChange?: (value: string) => void;
   onInviteRoleChange?: (role: InviteRole) => void;
   onSendInvite?: () => void;
@@ -422,6 +463,50 @@ export function TeamView(props: {
   const [confirmRevoke, setConfirmRevoke] = useState<TeamInvitation>();
   const [confirmReactivate, setConfirmReactivate] = useState<TeamMember>();
   const emailFieldId = useId();
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const inviteFeedbackRef = useRef<HTMLParagraphElement>(null);
+  const membersHeadingRef = useRef<HTMLHeadingElement>(null);
+  const memberStatusRef = useRef<HTMLParagraphElement>(null);
+  const invitesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const inviteStatusRef = useRef<HTMLParagraphElement>(null);
+  const removedTriggerRef = useRef<HTMLButtonElement>(null);
+  const removedStatusRef = useRef<HTMLParagraphElement>(null);
+
+  const inviteFormKept = useFocusKept(() =>
+    (inviteFeedbackRef.current ?? emailInputRef.current)?.focus(),
+  );
+  const membersKept = useFocusKept(() =>
+    (memberStatusRef.current ?? membersHeadingRef.current)?.focus(),
+  );
+  const invitesKept = useFocusKept(() =>
+    (inviteStatusRef.current ?? invitesHeadingRef.current)?.focus(),
+  );
+  const removedKept = useFocusKept(() =>
+    (removedStatusRef.current ?? removedTriggerRef.current)?.focus(),
+  );
+
+  // Move focus to the polite status line (or section heading) when a confirmed row action unmounts its button.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focuses once per status announcement.
+  useEffect(() => {
+    if (!props.actionStatus || document.activeElement !== document.body) return;
+    const target =
+      props.actionStatus.scope === "member"
+        ? (memberStatusRef.current ?? membersHeadingRef.current)
+        : props.actionStatus.scope === "invitation"
+          ? (inviteStatusRef.current ?? invitesHeadingRef.current)
+          : (removedStatusRef.current ?? removedTriggerRef.current);
+    target?.focus();
+  }, [props.actionStatus?.id]);
+
+  // Keep focus inside the invite form when an inline conflict button (Reactivate / Resend) unmounts.
+  useEffect(() => {
+    if (
+      (props.inviteFeedback?.kind === "sent" || props.inviteFeedback?.kind === "status") &&
+      document.activeElement === document.body
+    ) {
+      (inviteFeedbackRef.current ?? emailInputRef.current)?.focus();
+    }
+  }, [props.inviteFeedback]);
 
   const isOwner = props.viewerRole === "owner";
   const canManage = isAdminRole(props.viewerRole);
@@ -463,12 +548,18 @@ export function TeamView(props: {
                 {canManage && (
                   <>
                     <h3>Invite teammate</h3>
-                    <form className="settings-box team-invite" noValidate onSubmit={submitInvite}>
+                    <form
+                      className="settings-box team-invite"
+                      noValidate
+                      onSubmit={submitInvite}
+                      {...inviteFormKept}
+                    >
                       <div className="team-invite-row">
                         <label htmlFor={emailFieldId} className="sr-only">
                           Teammate email
                         </label>
                         <input
+                          ref={emailInputRef}
                           id={emailFieldId}
                           type="email"
                           className="field"
@@ -510,8 +601,23 @@ export function TeamView(props: {
                         </Button>
                       </div>
                       {props.inviteFeedback?.kind === "sent" && (
-                        <p className="team-feedback" role="status">
+                        <p
+                          className="team-feedback"
+                          role="status"
+                          tabIndex={-1}
+                          ref={inviteFeedbackRef}
+                        >
                           Invitation sent to {props.inviteFeedback.email}.
+                        </p>
+                      )}
+                      {props.inviteFeedback?.kind === "status" && (
+                        <p
+                          className="team-feedback"
+                          role="status"
+                          tabIndex={-1}
+                          ref={inviteFeedbackRef}
+                        >
+                          {props.inviteFeedback.message}
                         </p>
                       )}
                       {props.inviteFeedback?.kind === "error" && (
@@ -553,105 +659,123 @@ export function TeamView(props: {
                   </>
                 )}
 
-                <h3>Members ({directory.members.length})</h3>
+                <h3 ref={membersHeadingRef} tabIndex={-1}>
+                  Members ({directory.members.length})
+                </h3>
                 {directory.emailsUnavailable && (
                   <p className="settings-note">Email unavailable right now.</p>
                 )}
-                {directory.members.length === 0 ? (
-                  <Empty>No active teammates.</Empty>
-                ) : (
-                  <div className="settings-box">
-                    {directory.members.map((member) => {
-                      const name = memberDisplayName(member);
-                      const isSelf = member.id === props.viewerId;
-                      const soleSelfOwner = isSelf && member.role === "owner" && ownerCount <= 1;
-                      const canRemove =
-                        (isOwner && !isSelf) ||
-                        (props.viewerRole === "admin" && member.role === "member");
-                      const subtitleParts = [
-                        member.title,
-                        member.email ?? (directory.emailsUnavailable ? "Email unavailable" : null),
-                        member.timeZone,
-                      ].filter(Boolean);
+                <div style={{ display: "contents" }} {...membersKept}>
+                  {directory.members.length === 0 ? (
+                    <Empty>No active teammates.</Empty>
+                  ) : (
+                    <div className="settings-box">
+                      {directory.members.map((member) => {
+                        const name = memberDisplayName(member);
+                        const isSelf = member.id === props.viewerId;
+                        const soleSelfOwner = isSelf && member.role === "owner" && ownerCount <= 1;
+                        const canRemove =
+                          (isOwner && !isSelf) ||
+                          (props.viewerRole === "admin" && member.role === "member");
+                        const subtitleParts = [
+                          member.title,
+                          member.email ??
+                            (directory.emailsUnavailable ? "Email unavailable" : null),
+                          member.timeZone,
+                        ].filter(Boolean);
 
-                      return (
-                        // biome-ignore lint/a11y/useSemanticElements: a member card, not a form fieldset.
-                        <div
-                          key={member.id}
-                          className="settings-row settings-card team-row"
-                          role="group"
-                          aria-label={name}
-                        >
-                          <span className="settings-face team-face" aria-hidden="true">
-                            {name.slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="settings-what">
-                            <span className="team-name-line">
-                              <strong className="trunc">{name}</strong>
-                              {isSelf && <span className="team-tag">You</span>}
+                        return (
+                          // biome-ignore lint/a11y/useSemanticElements: a member card, not a form fieldset.
+                          <div
+                            key={member.id}
+                            className="settings-row settings-card team-row"
+                            role="group"
+                            aria-label={name}
+                          >
+                            <span className="settings-face team-face" aria-hidden="true">
+                              {name.slice(0, 1).toUpperCase()}
                             </span>
-                            {subtitleParts.length > 0 && (
-                              <span className="team-meta">{subtitleParts.join(" · ")}</span>
-                            )}
-                          </span>
-                          <span className="settings-actions">
-                            {isOwner ? (
-                              soleSelfOwner ? (
+                            <span className="settings-what">
+                              <span className="team-name-line">
+                                <strong className="trunc">{name}</strong>
+                                {isSelf && <span className="team-tag">You</span>}
+                              </span>
+                              {subtitleParts.length > 0 && (
+                                <span className="team-meta">{subtitleParts.join(" · ")}</span>
+                              )}
+                            </span>
+                            <span className="settings-actions">
+                              {isOwner ? (
+                                soleSelfOwner ? (
+                                  <Button
+                                    small
+                                    waiting
+                                    className="team-role-trigger"
+                                    aria-label={`Role for ${name}: Owner`}
+                                  >
+                                    Owner
+                                  </Button>
+                                ) : (
+                                  <Menu
+                                    label={`Role for ${name}`}
+                                    width={140}
+                                    side="bottom"
+                                    trigger={
+                                      <Button
+                                        small
+                                        waiting={props.roleBusyId === member.id}
+                                        className="team-role-trigger"
+                                        aria-label={`Role for ${name}: ${roleLabel(member.role)}`}
+                                      >
+                                        {roleLabel(member.role)}
+                                        <Icon name="chevron" size={12} />
+                                      </Button>
+                                    }
+                                    items={(["owner", "admin", "member"] as const).map((role) => ({
+                                      id: role,
+                                      name: roleLabel(role),
+                                      icon: member.role === role ? "check" : undefined,
+                                      onPick: () => {
+                                        if (role !== member.role)
+                                          props.onChangeRole?.(member.id, role);
+                                      },
+                                    }))}
+                                  />
+                                )
+                              ) : (
+                                <span className="team-role-text">{roleLabel(member.role)}</span>
+                              )}
+                              {canRemove && (
                                 <Button
                                   small
-                                  waiting
-                                  className="team-role-trigger"
-                                  aria-label={`Role for ${name}: Owner`}
+                                  kind="danger-quiet"
+                                  waiting={props.removingId === member.id}
+                                  onClick={() => setConfirmRemove(member)}
                                 >
-                                  Owner
+                                  Remove
                                 </Button>
-                              ) : (
-                                <Menu
-                                  label={`Role for ${name}`}
-                                  width={140}
-                                  side="bottom"
-                                  trigger={
-                                    <Button
-                                      small
-                                      waiting={props.roleBusyId === member.id}
-                                      className="team-role-trigger"
-                                      aria-label={`Role for ${name}: ${roleLabel(member.role)}`}
-                                    >
-                                      {roleLabel(member.role)}
-                                      <Icon name="chevron" size={12} />
-                                    </Button>
-                                  }
-                                  items={(["owner", "admin", "member"] as const).map((role) => ({
-                                    id: role,
-                                    name: roleLabel(role),
-                                    icon: member.role === role ? "check" : undefined,
-                                    onPick: () => {
-                                      if (role !== member.role)
-                                        props.onChangeRole?.(member.id, role);
-                                    },
-                                  }))}
-                                />
-                              )
-                            ) : (
-                              <span className="team-role-text">{roleLabel(member.role)}</span>
-                            )}
-                            {canRemove && (
-                              <Button
-                                small
-                                kind="danger-quiet"
-                                waiting={props.removingId === member.id}
-                                onClick={() => setConfirmRemove(member)}
-                              >
-                                Remove
-                              </Button>
-                            )}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
 
+                {props.actionStatus?.scope === "member" && (
+                  <p
+                    className="settings-note"
+                    role="status"
+                    tabIndex={-1}
+                    ref={(el) => {
+                      memberStatusRef.current = el;
+                      inView(el);
+                    }}
+                  >
+                    {props.actionStatus.message}
+                  </p>
+                )}
                 {props.actionError?.scope === "member" && (
                   <p className="error" role="alert" ref={inView}>
                     {props.actionError.message}
@@ -660,65 +784,82 @@ export function TeamView(props: {
 
                 {canManage && props.invitesLoad && props.invitesLoad.state !== "not-available" && (
                   <>
-                    <h3>Pending invitations</h3>
+                    <h3 ref={invitesHeadingRef} tabIndex={-1}>
+                      Pending invitations
+                    </h3>
                     {props.invitesLoad.state === "loading" && <Loading />}
                     {props.invitesLoad.state === "unreachable" && (
                       <Unreachable onRetry={props.retryInvites ?? (() => {})} />
                     )}
-                    {props.invitesLoad.state === "ready" &&
-                      (props.invitesLoad.data.length === 0 ? (
-                        <Empty>No pending invitations.</Empty>
-                      ) : (
-                        <div className="settings-box">
-                          {props.invitesLoad.data.map((inv) => {
-                            const inviter = inviterNames.get(inv.invitedBy);
-                            const canManageInvite = isOwner || inv.role === "member";
-                            const meta = [
-                              roleLabel(inv.role),
-                              inviter ? `Invited by ${inviter}` : null,
-                              expiresIn(inv.expiresAt),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ");
-                            return (
-                              // biome-ignore lint/a11y/useSemanticElements: an invitation row, not a fieldset.
-                              <div
-                                key={inv.id}
-                                className="settings-row two-lines team-row"
-                                role="group"
-                                aria-label={inv.email}
-                              >
-                                <span className="settings-what">
-                                  <strong className="trunc">{inv.email}</strong>
-                                  <span className="caption">
-                                    {meta}
-                                    {props.resentId === inv.id ? " · Resent" : ""}
+                    <div style={{ display: "contents" }} {...invitesKept}>
+                      {props.invitesLoad.state === "ready" &&
+                        (props.invitesLoad.data.length === 0 ? (
+                          <Empty>No pending invitations.</Empty>
+                        ) : (
+                          <div className="settings-box">
+                            {props.invitesLoad.data.map((inv) => {
+                              const inviter = inviterNames.get(inv.invitedBy);
+                              const canManageInvite = isOwner || inv.role === "member";
+                              const meta = [
+                                roleLabel(inv.role),
+                                inviter ? `Invited by ${inviter}` : null,
+                                expiresIn(inv.expiresAt),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ");
+                              return (
+                                // biome-ignore lint/a11y/useSemanticElements: an invitation row, not a fieldset.
+                                <div
+                                  key={inv.id}
+                                  className="settings-row two-lines team-row"
+                                  role="group"
+                                  aria-label={inv.email}
+                                >
+                                  <span className="settings-what">
+                                    <strong className="trunc">{inv.email}</strong>
+                                    <span className="caption">
+                                      {meta}
+                                      {props.resentId === inv.id ? " · Resent" : ""}
+                                    </span>
                                   </span>
-                                </span>
-                                {canManageInvite && (
-                                  <span className="settings-actions">
-                                    <Button
-                                      small
-                                      waiting={props.resendingId === inv.id}
-                                      onClick={() => props.onResend?.(inv.id, false)}
-                                    >
-                                      Resend
-                                    </Button>
-                                    <Button
-                                      small
-                                      kind="danger-quiet"
-                                      waiting={props.revokingId === inv.id}
-                                      onClick={() => setConfirmRevoke(inv)}
-                                    >
-                                      Revoke
-                                    </Button>
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ))}
+                                  {canManageInvite && (
+                                    <span className="settings-actions">
+                                      <Button
+                                        small
+                                        waiting={props.resendingId === inv.id}
+                                        onClick={() => props.onResend?.(inv.id, false)}
+                                      >
+                                        Resend
+                                      </Button>
+                                      <Button
+                                        small
+                                        kind="danger-quiet"
+                                        waiting={props.revokingId === inv.id}
+                                        onClick={() => setConfirmRevoke(inv)}
+                                      >
+                                        Revoke
+                                      </Button>
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
+                    </div>
+                    {props.actionStatus?.scope === "invitation" && (
+                      <p
+                        className="settings-note"
+                        role="status"
+                        tabIndex={-1}
+                        ref={(el) => {
+                          inviteStatusRef.current = el;
+                          inView(el);
+                        }}
+                      >
+                        {props.actionStatus.message}
+                      </p>
+                    )}
                     {props.actionError?.scope === "invitation" && (
                       <p className="error" role="alert" ref={inView}>
                         {props.actionError.message}
@@ -733,11 +874,11 @@ export function TeamView(props: {
                     open={props.removedOpen ?? false}
                     onOpenChange={(open) => props.onToggleRemoved?.(open)}
                   >
-                    <Collapsible.Trigger className="team-collapse-trigger">
+                    <Collapsible.Trigger ref={removedTriggerRef} className="team-collapse-trigger">
                       <Icon name="chevron" size={13} />
                       Removed members
                     </Collapsible.Trigger>
-                    <Collapsible.Panel className="team-collapse-panel">
+                    <Collapsible.Panel className="team-collapse-panel" {...removedKept}>
                       {!props.removedLoad || props.removedLoad.state === "loading" ? (
                         <Loading />
                       ) : props.removedLoad.state === "unreachable" ? (
@@ -783,6 +924,19 @@ export function TeamView(props: {
                             );
                           })}
                         </div>
+                      )}
+                      {props.actionStatus?.scope === "removed" && (
+                        <p
+                          className="settings-note"
+                          role="status"
+                          tabIndex={-1}
+                          ref={(el) => {
+                            removedStatusRef.current = el;
+                            inView(el);
+                          }}
+                        >
+                          {props.actionStatus.message}
+                        </p>
                       )}
                       {props.actionError?.scope === "removed" && (
                         <p className="error" role="alert" ref={inView}>
