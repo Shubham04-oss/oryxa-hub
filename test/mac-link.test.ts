@@ -7,6 +7,7 @@ import { after, afterEach, before, describe, mock, test } from "node:test";
 import { streamText, tool } from "ai";
 import * as z from "zod";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { transaction } from "#lib/db.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import {
   askMac,
@@ -66,6 +67,31 @@ function macOn(stream: ReadableStream<Uint8Array>) {
   return mac;
 }
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** A line, and its controller: closed or failed by it, a response goes without telling the hub. */
+function untold(open: () => ReadableStream<Uint8Array>) {
+  const { ReadableStream: real } = globalThis;
+  const Real: new (source: UnderlyingDefaultSource) => ReadableStream = real;
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  globalThis.ReadableStream = class extends Real {
+    constructor(source: UnderlyingDefaultSource) {
+      super({
+        ...source,
+        start(own) {
+          controller = own as typeof controller;
+          return source.start?.(own);
+        },
+      });
+    }
+  } as unknown as typeof real;
+  try {
+    open();
+  } finally {
+    globalThis.ReadableStream = real;
+  }
+  assert.ok(controller);
+  return controller;
+}
 const turnStep = (turn = "ses_a.turn_1", at = 1): Step => ({
   type: "turn",
   session: "ses_a",
@@ -191,6 +217,82 @@ describe("the line to a person's Mac", () => {
     assert.deepEqual(second.asked(), []);
     assert.equal(isLive(ada, OTHER_KEY), true);
     await third.leave();
+  });
+
+  test("a response that went without a word is a Mac that left, and never an error", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    for (const gone of ["close", "error"] as const) {
+      const ada = someone();
+      const line = untold(() => openLink(ada, KEY));
+      const heard: string[] = [];
+      askMac(ada, turnStep(), ({ type }) => heard.push(type));
+      line[gone]();
+      // Thrown in a timer, it would end the hub.
+      assert.doesNotThrow(() => mock.timers.tick(HEARTBEAT_MS), gone);
+      assert.equal(isLive(ada, KEY), false, gone);
+      assert.deepEqual(heard, []);
+      const enqueue = mock.method(line, "enqueue");
+      mock.timers.tick(GRACE_MS);
+      assert.deepEqual(heard, ["lost"], gone);
+      assert.equal(enqueue.mock.callCount(), 0, "its heartbeat stopped");
+    }
+  });
+
+  test("a line that went without a word loses no step and no stop", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    untold(() => openLink(ada, KEY)).close();
+    const asked = askMac(ada, turnStep(), () => {});
+    assert.equal(isLive(ada, KEY), false);
+    const back = untold(() => openLink(ada, KEY));
+    back.close();
+    asked.stop();
+    const mac = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(mac.asked(), [{ type: "stop", turn: "ses_a.turn_1" }]);
+    mock.timers.tick(GRACE_MS * 2);
+    assert.equal(isLive(ada, KEY), true);
+  });
+
+  test("a line already gone is replaced like any other, and what waited is sent", async () => {
+    for (const key of [KEY, OTHER_KEY])
+      for (const gone of ["close", "error"] as const) {
+        const ada = someone();
+        // Owed since before there was a line at all.
+        askMac(ada, turnStep("t_owed"), () => {}).stop();
+        const heard: string[] = [];
+        const line = untold(() => openLink(ada, KEY));
+        askMac(ada, turnStep(), ({ type }) => heard.push(type));
+        askMac(ada, turnStep("t_stopped"), () => {});
+        line[gone]();
+        const mac = macOn(openLink(ada, key));
+        await settle();
+        assert.equal(mac.frames[0], ": ping");
+        assert.equal(isLive(ada, key), true);
+        // The same app goes on with both; another Mac can't, and is told of neither.
+        const same = key === KEY;
+        assert.deepEqual(
+          mac.asked(),
+          same ? [turnStep(), turnStep("t_stopped")] : [],
+          `${gone} ${same}`,
+        );
+        assert.deepEqual(heard, same ? [] : ["lost"]);
+      }
+  });
+
+  test("a turn stopped while no Mac is there is stopped once one is", async () => {
+    const ada = someone();
+    askMac(ada, turnStep(), () => {}).stop();
+    const mac = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(mac.asked(), [{ type: "stop", turn: "ses_a.turn_1" }]);
+    // Nothing is left of an old line that could undo the new one.
+    const step = askMac(ada, turnStep("t", 1), () => {});
+    step.done();
+    step.stop();
+    await settle();
+    assert.equal(isLive(ada, KEY), true);
+    assert.equal(mac.asked().length, 2);
   });
 
   test("stopping an old step leaves the one that took its place alone", async () => {
@@ -388,8 +490,14 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   }
   type Headers = Record<string, string>;
   const context = { params: {}, waitUntil: () => {} };
-  const dial = (headers: Headers) =>
-    hub.openMacLink(new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", { headers }), context);
+  const dial = (headers: Headers, signal?: AbortSignal) =>
+    hub.openMacLink(
+      new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", {
+        headers: { origin: WEB, ...headers },
+        ...(signal && { signal }),
+      }),
+      context,
+    );
   async function send(headers: Headers, body: unknown) {
     const response = await hub.macEvents(
       new Request("http://127.0.0.1:3000/eve/v1/hub/mac/events", {
@@ -416,11 +524,30 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(line.status, 200);
     assert.deepEqual(
       ["content-type", "cache-control", "x-accel-buffering"].map((name) => line.headers.get(name)),
-      ["text/event-stream", "no-cache, no-transform", "no"],
+      ["text/event-stream", "no-store, no-transform", "no"],
     );
+    // Whose line it is, so the app ends the last person's work before it takes this one's.
+    assert.equal(line.headers.get("x-oryxa-person"), person.personId);
     assert.equal(isLive(person, KEY), true);
     await line.body?.cancel();
     assert.equal(isLive(person, KEY), false);
+  });
+
+  test("a request from elsewhere, or one already gone, never takes a live Mac's line", async () => {
+    const { cookie, person } = await newPerson();
+    const mac = macOn((await dial({ cookie, "x-oryxa-mac": KEY })).body as never);
+    const other = { cookie, "x-oryxa-mac": OTHER_KEY };
+    for (const origin of ["", "https://evil.example"])
+      assert.equal((await dial({ ...other, origin })).status, 403, origin);
+    await dial(other, AbortSignal.abort());
+    // One that goes while the hub looks up who it is.
+    const leaving = new AbortController();
+    const late = dial(other, leaving.signal);
+    leaving.abort();
+    await late;
+    await settle();
+    assert.deepEqual([isLive(person, KEY), isLive(person, OTHER_KEY)], [true, false]);
+    assert.deepEqual([mac.closed(), mac.asked()], [false, []]);
   });
 
   test("events come from the web app's origin, with the key of the person's own line", async () => {
@@ -650,6 +777,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     };
     assert.deepEqual(await reply, [
       { type: "stream-start", warnings: [] },
+      { type: "response-metadata", modelId: "mac/claude" },
       { type: "text-start", id: "1" },
       { type: "text-delta", id: "1", delta: "On " },
       { type: "text-delta", id: "1", delta: "it." },
@@ -711,6 +839,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "end", end: "done" });
     await reading;
     assert.equal(await result.text, "Done, Ada.");
+    // What eve records as the turn's model (docs/schema.md, `turn.completed`).
+    assert.equal((await result.response).modelId, "mac/claude");
     assert.ok(!parts.includes("error"), parts.join(" "));
     const [first] = await result.steps;
     assert.equal(first?.finishReason, "tool-calls");
@@ -748,6 +878,31 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     }
   });
 
+  test("a time zone that can't be read still ends the reply, in UTC", async () => {
+    const { person, model, say } = await onTheirMac();
+    await transaction(person, (query) =>
+      query("update person set time_zone = 'Mars/Olympus' where id = $1", [person.personId]),
+    );
+    const reply = model.doGenerate({ prompt: [user("Hi")] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    say({ type: "end", end: "limit", until: "2026-12-24T12:30:00.000Z" });
+    const [part] = (await reply).content;
+    assert.equal(
+      part?.type === "text" && part.text,
+      "Your Claude plan is used up until 24 Dec 2026, 12:30 UTC.",
+    );
+  });
+
+  test("a reply of nothing but spaces is an empty one", async () => {
+    const { model, say } = await onTheirMac();
+    const reply = model.doGenerate({ prompt: [user("Hi")] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    say({ type: "text", text: " \n " });
+    say({ type: "end", end: "done" });
+    const said = (await reply).content.map((part) => (part.type === "text" ? part.text : ""));
+    assert.equal(said.at(-1), "Done.");
+  });
+
   test("a Mac that falls asleep ends the reply after a minute, without failing it", async () => {
     mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     const { mac, model, say } = await onTheirMac();
@@ -759,11 +914,11 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(
       parts.map(({ type }) => type),
       [
-        ...["stream-start", "text-start", "text-delta", "text-end"],
+        ...["stream-start", "response-metadata", "text-start", "text-delta", "text-end"],
         ...["text-start", "text-delta", "text-end", "finish"],
       ],
     );
-    const [, , , , , notice, , finish] = parts;
+    const [, , , , , , notice, , finish] = parts;
     assert.match(notice?.type === "text-delta" ? notice.delta : "", /Your Mac stopped answering/);
     assert.equal(finish?.type === "finish" && finish.finishReason.unified, "stop");
   });

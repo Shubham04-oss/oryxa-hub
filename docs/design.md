@@ -202,7 +202,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
 | `GET browser/:id` | `{ url, control }`: the live picture's address, good for five minutes to connect with, and who has the page (`agent` or `person`). `404 browser_not_found` when it ended or is someone else's | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `400 invalid_mac` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 
 The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
@@ -211,7 +211,7 @@ sends that message to the person's Mac, or answers `409 mac_not_connected`. The 
 yet.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
-`403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
+`403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
 `404 not_configured` without WorkOS; the `connections` routes also without Composio's key.
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or

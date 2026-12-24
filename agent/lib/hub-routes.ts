@@ -223,6 +223,8 @@ export async function refuseWhenOff(person: Person | null): Promise<void> {
 const SEAT_HEADER = "x-oryxa-seat";
 /** Set by the Mac app's own process, never by a page (desktop/src/rules.ts). */
 const MAC_HEADER = "x-oryxa-mac";
+/** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
+const PERSON_HEADER = "x-oryxa-person";
 const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
 
 /**
@@ -739,13 +741,18 @@ export function hubHandlers(
 
     /** The Mac app's line, held open: turns for the person's own Claude or Codex come down it. */
     openMacLink: route(async (request, person) => {
+      // A GET that changes something: it takes the line from the Mac that has it.
+      if (request.headers.get("origin") !== settings?.webOrigin) throw crossSite();
       const macKey = request.headers.get(MAC_HEADER) ?? "";
       if (!MAC_KEY.test(macKey)) throw refuse(400, "invalid_mac", "Only the Mac app opens this.");
+      // Gone while the hub looked up who it is: it must not take the line from a Mac that is there.
+      if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
       return new Response(openLink(person, macKey), {
         headers: {
           "content-type": "text/event-stream",
-          "cache-control": "no-cache, no-transform",
+          "cache-control": "no-store, no-transform",
           "x-accel-buffering": "no",
+          [PERSON_HEADER]: person.personId,
         },
       });
     }),

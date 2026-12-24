@@ -84,7 +84,8 @@ export const MAC_KEY = /^[0-9A-Za-z]{32,128}$/;
 
 type Owner = { readonly orgId: string; readonly personId: string };
 type Heard = Up | { type: "lost" };
-type Line = { macKey: string; send: (down: Down) => void; close: () => void };
+/** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
+type Line = { macKey: string; send: (down: Down) => boolean; close: () => void };
 type Waiting = {
   step: Step;
   hear: (event: Heard) => void;
@@ -106,13 +107,19 @@ type LiveLink = {
 // Mac could be on different ones, and Postgres would have to carry the messages between them.
 const links = new Map<string, LiveLink>();
 
-function linkOf({ orgId, personId }: Owner): LiveLink {
-  const key = `${orgId}:${personId}`;
-  const known = links.get(key);
+const keyOf = ({ orgId, personId }: Owner) => `${orgId}:${personId}`;
+
+function linkOf(person: Owner): LiveLink {
+  const known = links.get(keyOf(person));
   if (known) return known;
   const link: LiveLink = { waiting: new Map(), owed: new Set() };
-  links.set(key, link);
+  links.set(keyOf(person), link);
   return link;
+}
+
+/** Forgets a person's link once it holds nothing. Only for the one in `links`, never an old one. */
+function tidy(person: Owner, { line, waiting, owed }: LiveLink) {
+  if (!line && waiting.size === 0 && owed.size === 0) links.delete(keyOf(person));
 }
 
 const same = (a: string, b: string) => {
@@ -122,7 +129,7 @@ const same = (a: string, b: string) => {
 
 /** The person's line, if this request came from the Mac at the other end of it. */
 function lineOf(person: Owner, macKey: string | null): Line | undefined {
-  const line = links.get(`${person.orgId}:${person.personId}`)?.line;
+  const line = links.get(keyOf(person))?.line;
   return line && macKey && same(line.macKey, macKey) ? line : undefined;
 }
 export const isLive = (person: Owner, macKey: string | null) =>
@@ -145,21 +152,39 @@ export function openLink(person: Owner, macKey: string): ReadableStream<Uint8Arr
   let hangUp = () => {};
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      const write = (text: string) => controller.enqueue(encoder.encode(text));
+      let closed = false;
+      const write = (text: string) => {
+        if (closed) return false;
+        try {
+          controller.enqueue(encoder.encode(text));
+          return true;
+        } catch {
+          // The response went without a word (ERR_INVALID_STATE): the Mac is off the line.
+          hangUp();
+          return false;
+        }
+      };
       const heartbeat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS).unref();
       hangUp = () => {
+        closed = true;
         clearInterval(heartbeat);
         // Replaced: the turns are the new line's now.
         if (link.line !== line) return;
         link.line = undefined;
         for (const [turn, waiting] of link.waiting) waitForMac(link, turn, waiting);
+        tidy(person, link);
       };
       const line: Line = {
         macKey,
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
-          clearInterval(heartbeat);
-          controller.close();
+          if (closed) return;
+          hangUp();
+          try {
+            controller.close();
+          } catch {
+            // Gone already.
+          }
         },
       };
 
@@ -220,14 +245,16 @@ export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) 
   const done = () => {
     clearTimeout(waiting.timer);
     // A later step of the same turn may have taken its place: that one goes on.
-    return link.waiting.get(turn) === waiting && link.waiting.delete(turn);
+    if (link.waiting.get(turn) !== waiting) return;
+    link.waiting.delete(turn);
+    tidy(person, link);
   };
   return {
     done,
     stop() {
-      if (!done()) return;
-      if (link.line) link.line.send({ type: "stop", turn });
-      else link.owed.add(turn);
+      if (link.waiting.get(turn) !== waiting) return;
+      if (!link.line?.send({ type: "stop", turn })) link.owed.add(turn);
+      done();
     },
   };
 }

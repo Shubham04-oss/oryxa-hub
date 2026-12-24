@@ -147,6 +147,16 @@ export const withoutMacSteps = (prompt: Prompt): Prompt =>
     return content.length > 0 ? [{ ...message, content } as typeof message] : [];
   });
 
+/** A moment as the person reads it, or none: not every saved time zone is one this Node knows. */
+function clock(at: string, timeZone: string): string | undefined {
+  try {
+    const how = { dateStyle: "medium", timeStyle: "short", timeZone } as const;
+    return new Intl.DateTimeFormat("en-GB", how).format(new Date(at));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The end of a reply that broke off, as the person reads it; nothing after a whole one. */
 async function lastWords(app: Seat, person: Person, event: Extract<Up, { type: "end" }>) {
   const name = NAMES[app];
@@ -155,14 +165,12 @@ async function lastWords(app: Seat, person: Person, event: Extract<Up, { type: "
   if (event.end === "signed_out")
     return `${name} is signed out on your Mac. Sign in from Settings → This Mac, then ask again.`;
   if (event.end !== "limit") return `${name} could not finish this on your Mac.`;
-  if (!event.until) return `Your ${name} plan is used up for now.`;
+  const { until } = event;
+  if (!until) return `Your ${name} plan is used up for now.`;
   const { timeZone } = await profileOf(person).catch(() => ({ timeZone: "" }));
-  const back = new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: timeZone || "UTC",
-  }).format(new Date(event.until));
-  return `Your ${name} plan is used up until ${back}${timeZone ? "" : " UTC"}.`;
+  const utc = clock(until, "UTC");
+  const back = (timeZone && clock(until, timeZone)) || (utc && `${utc} UTC`);
+  return `Your ${name} plan is used up ${back ? `until ${back}` : "for now"}.`;
 }
 const ASLEEP =
   "Your Mac stopped answering, so I had to stop here. It may be asleep or offline. Open Oryxa Hub on it and ask again.";
@@ -199,7 +207,8 @@ function writer(emit: (part: Part) => void) {
       open = { kind, id: `${++ids}` };
       emit({ type: `${kind}-start`, id: open.id });
     }
-    if (kind === "text") empty = false;
+    // eve counts a reply of only spaces as an empty one.
+    if (kind === "text" && delta.trim()) empty = false;
     emit({ type: `${kind}-delta`, id: open.id, delta });
   }
   function stepped(toolCallId: string, outcome: "done" | "failed" | "refused") {
@@ -288,7 +297,7 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
         let quiet: NodeJS.Timeout | undefined;
         const listen = () => {
           clearInterval(quiet);
-          quiet = setInterval(() => reply.stillHere(), KEEP_ALIVE_MS);
+          quiet = setInterval(() => reply.stillHere(), KEEP_ALIVE_MS).unref();
         };
         const end = () => {
           over = true;
@@ -303,13 +312,15 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
           controller.close();
         };
         controller.enqueue({ type: "stream-start", warnings: [] });
+        // Without it the turn is recorded as plain `claude`, which reads like a model of the gateway's.
+        controller.enqueue({ type: "response-metadata", modelId: `mac/${app}` });
         listen();
         const mac = askMac(person, step, (event) => {
           listen();
           if (event.type === "lost") return close(ASLEEP);
           if (event.type === "end") {
             mac.done();
-            return void lastWords(app, person, event).then(close);
+            return void lastWords(app, person, event).then(close, () => close(""));
           }
           reply.hear(event);
           if (event.type !== "call") return;

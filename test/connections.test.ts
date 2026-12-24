@@ -809,6 +809,14 @@ describe("a person's connected apps", needsDatabase, () => {
       }
     });
 
+    test("a turn on the person's own Mac opens none: its agent could not use them", async () => {
+      await ada.connect("gmail");
+      const { attributes, ...cloud } = caller(ada.person);
+      const onMac = { ...cloud, attributes: { ...attributes, mac_seat: "claude" } };
+      assert.equal(await resolved(connections, onMac), null);
+      assert.ok(await resolved(connections, caller(ada.person)));
+    });
+
     test("nobody, nothing connected or no key: no connections, and no error", async () => {
       const logged = await errors(async () => {
         for (const who of [null, standInCaller, caller(ada.person)]) {
