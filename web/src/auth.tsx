@@ -11,6 +11,7 @@ import {
 } from "react";
 import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
+import { forgetConnectReturn } from "./data/connections.ts";
 import { forgetNotifications } from "./notify.ts";
 
 export type { Person };
@@ -47,7 +48,8 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
   if (typeof value !== "string") return "/";
   try {
     const url = new URL(value, origin);
-    return url.origin === origin ? url.pathname + url.search + url.hash : "/";
+    if (url.origin !== origin || url.pathname.startsWith("//")) return "/";
+    return url.pathname + url.search + url.hash;
   } catch {
     return "/";
   }
@@ -57,6 +59,7 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
 export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetChats();
   forgetNotifications();
+  forgetConnectReturn();
   await api.signOut();
 }
 

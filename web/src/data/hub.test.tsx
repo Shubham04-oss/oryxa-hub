@@ -1,8 +1,21 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { endSession } from "../auth.tsx";
 import { NotAvailable } from "../ui.tsx";
 import { loadRoster, saveAgent } from "./agents.ts";
 import { HubError } from "./auth.ts";
 import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
+import {
+  appName,
+  completeConnection,
+  consumeConnectReturn,
+  disconnectApp,
+  forgetConnectReturn,
+  isAppId,
+  listConnections,
+  rememberConnectReturn,
+  startConnection,
+} from "./connections.ts";
 import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
@@ -39,8 +52,16 @@ const row = {
 };
 
 describe("the hub's data routes", () => {
-  beforeEach(() => vi.unstubAllGlobals());
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    localStorage.clear();
+  });
 
   it("asks the route same-origin, so the session cookie goes along and no token does", async () => {
     const calls = fakeHub({
@@ -228,5 +249,143 @@ describe("the hub's data routes", () => {
     const calls = fakeHub({});
     await expect(deleteData()).rejects.toBeInstanceOf(NotAvailable);
     expect(calls).toEqual([]);
+  });
+
+  it("supports POST through hub() and renews expired sessions once", async () => {
+    const calls = fakeHub({
+      "/eve/v1/hub/connections/complete": [expired, [200, { app: "gmail" }]],
+      "/eve/v1/auth/refresh": [renewed],
+    });
+    expect(
+      await hub<{ app: string }>("POST", "connections/complete", { sessionUri: "u1" }),
+    ).toEqual({ app: "gmail" });
+    expect(calls).toEqual([
+      {
+        url: "/eve/v1/hub/connections/complete",
+        method: "POST",
+        body: { sessionUri: "u1" },
+        credentials: "same-origin",
+      },
+      {
+        url: "/eve/v1/auth/refresh",
+        method: "POST",
+        body: undefined,
+        credentials: "same-origin",
+      },
+      {
+        url: "/eve/v1/hub/connections/complete",
+        method: "POST",
+        body: { sessionUri: "u1" },
+        credentials: "same-origin",
+      },
+    ]);
+  });
+
+  it("connections: lists, starts, completes and disconnects apps, and maps not_configured to NotAvailable", async () => {
+    const appRow = {
+      app: "gmail",
+      name: "Gmail",
+      description: "Read and send email",
+      state: "not_connected",
+    };
+    const calls = fakeHub({
+      "/eve/v1/hub/connections": [
+        [200, { apps: [appRow] }],
+        [404, { ok: false, code: "not_configured", error: "No." }],
+        [502, { ok: false, code: "apps_unavailable", error: "Down." }],
+      ],
+      "/eve/v1/hub/connections/gmail": [
+        [200, { url: "https://connect.example/oauth" }],
+        [200, { url: "javascript:alert(1)" }],
+        [200, { ok: true }],
+        [404, { ok: false, code: "connection_not_found", error: "That app is not connected." }],
+        [502, { ok: false, code: "apps_unavailable", error: "Down." }],
+      ],
+      "/eve/v1/hub/connections/complete": [
+        [200, { app: "gmail" }],
+        [404, { ok: false, code: "link_expired", error: "Expired." }],
+      ],
+    });
+    expect(await listConnections()).toEqual([appRow]);
+    await expect(listConnections()).rejects.toBeInstanceOf(NotAvailable);
+    await expect(listConnections()).rejects.toMatchObject({
+      status: 502,
+      code: "apps_unavailable",
+    });
+
+    expect(await startConnection("gmail")).toEqual({ url: "https://connect.example/oauth" });
+    await expect(startConnection("gmail")).rejects.toThrow("invalid_connect_url");
+    await disconnectApp("gmail");
+    // 404 connection_not_found means it is already disconnected and resolves cleanly.
+    await disconnectApp("gmail");
+    await expect(disconnectApp("gmail")).rejects.toMatchObject({
+      status: 502,
+      code: "apps_unavailable",
+    });
+    expect(await completeConnection("uri_1")).toEqual({ app: "gmail" });
+    await expect(completeConnection("uri_2")).rejects.toMatchObject({
+      status: 404,
+      code: "link_expired",
+    });
+    expect(calls.slice(3).map(({ method, url, body }) => [method, url, body])).toEqual([
+      ["PUT", "/eve/v1/hub/connections/gmail", {}],
+      ["PUT", "/eve/v1/hub/connections/gmail", {}],
+      ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
+      ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
+      ["DELETE", "/eve/v1/hub/connections/gmail", undefined],
+      ["POST", "/eve/v1/hub/connections/complete", { sessionUri: "uri_1" }],
+      ["POST", "/eve/v1/hub/connections/complete", { sessionUri: "uri_2" }],
+    ]);
+    expect(isAppId("gmail")).toBe(true);
+    expect(isAppId("constructor")).toBe(false);
+    expect(isAppId("__proto__")).toBe(false);
+    expect(appName("constructor")).toBe("constructor");
+  });
+
+  it("connections: deduplicates an in-flight completeConnection and allows a fresh retry after failure", async () => {
+    const calls = fakeHub({
+      "/eve/v1/hub/connections/complete": [
+        [502, { ok: false, code: "apps_unavailable", error: "Down." }],
+        [200, { app: "slack" }],
+      ],
+    });
+    const first = completeConnection("same_uri");
+    const second = completeConnection("same_uri");
+    expect(second).toBe(first);
+    await expect(first).rejects.toMatchObject({ status: 502, code: "apps_unavailable" });
+    expect(calls).toHaveLength(1);
+    expect(await completeConnection("same_uri")).toEqual({ app: "slack" });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("connections: remembers return paths per person in sessionStorage and clears them on sign-out", async () => {
+    rememberConnectReturn("p1", "/chat/c1");
+    rememberConnectReturn("p2", "/settings?tab=apps");
+    expect(sessionStorage.getItem("oryxa.connectReturn:p1")).toBe("/chat/c1");
+    expect(consumeConnectReturn("p1")).toBe("/chat/c1");
+    expect(consumeConnectReturn("p1")).toBeUndefined();
+    expect(consumeConnectReturn("p2")).toBe("/settings?tab=apps");
+
+    for (const unsafe of [
+      "//evil.example",
+      "/.//evil.example",
+      "/..//evil.example",
+      "/./\\evil.example",
+      "/\t/evil.example",
+      "https://evil.example/chat/c1",
+      "/connected?session_uri=x",
+    ]) {
+      rememberConnectReturn("p1", unsafe);
+      expect(consumeConnectReturn("p1"), unsafe).toBeUndefined();
+    }
+
+    rememberConnectReturn("p1", "/chat/c1");
+    rememberConnectReturn("p2", "/settings");
+    forgetConnectReturn();
+    expect(sessionStorage.length).toBe(0);
+
+    rememberConnectReturn("p1", "/chat/c9");
+    await endSession({ signOut: async () => ({ ok: true }) });
+    expect(sessionStorage.getItem("oryxa.connectReturn:p1")).toBeNull();
   });
 });

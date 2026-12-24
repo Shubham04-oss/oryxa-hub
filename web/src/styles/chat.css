@@ -460,6 +460,49 @@ a.tool-call {
   justify-content: flex-end;
 }
 
+/* Structured arguments for an app action: every field shown in full, scrolling when long. */
+.ask-args {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  font: var(--type-label);
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.ask-args > div {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 6px 13px;
+}
+
+.ask-args > div + div {
+  box-shadow: var(--line-row);
+}
+
+.ask-args dt {
+  color: var(--ink-muted);
+}
+
+.ask-args dd {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-args pre {
+  margin: 0;
+  font: var(--type-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A question with choices, in the same card. */
 .pick {
   gap: 16px;
