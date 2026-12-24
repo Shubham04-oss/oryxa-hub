@@ -46,9 +46,12 @@ Conventions:
 create table org (
   id         uuid primary key default uuidv7(),
   name       text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 ```
+
+`updated_at` was added in `0008_team_and_invitations.sql` (ORY-405).
 
 ### `slack_install`: which Slack workspace is which organization
 
@@ -88,15 +91,49 @@ a token leaves it empty.
 
 ```sql
 create table person (
-  id         uuid primary key default uuidv7(),
-  org_id     uuid not null references org (id),
-  role       text not null default 'member' check (role in ('owner', 'member')),
-  time_zone  text,                              -- an IANA name, once the person gives one
-  removed_at timestamptz,
-  created_at timestamptz not null default now(),
-  unique (id, org_id)                           -- the target of every (person_id, org_id) key
+  id           uuid primary key default uuidv7(),
+  org_id       uuid not null references org (id),
+  role         text not null default 'member' check (role in ('owner', 'admin', 'member')),
+  display_name text not null default '' check (char_length(display_name) <= 100),
+  title        text not null default '' check (char_length(title) <= 100),
+  time_zone    text,                              -- an IANA name, once the person gives one
+  removed_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  unique (id, org_id)                             -- the target of every (person_id, org_id) key
 );
 ```
+
+`0008_team_and_invitations.sql` (ORY-405) added the `admin` role, `display_name` (backfilled from
+`profile.name`, which stays synced for older readers), `title` and `updated_at`, so the team
+directory and Settings read the same person fields while private profile notes remain in `profile`.
+
+### `org_invitation`: team invitations and intended roles
+
+```sql
+create table org_invitation (
+  id                   uuid primary key default uuidv7(),
+  org_id               uuid not null references org (id),
+  workos_invitation_id text not null unique,
+  role                 text not null default 'member' check (role in ('admin', 'member')),
+  invited_by           uuid not null,
+  accepted_person_id   uuid,
+  revoked_by           uuid,
+  created_at           timestamptz not null default now(),
+  accepted_at          timestamptz,
+  revoked_at           timestamptz,
+  updated_at           timestamptz not null default now(),
+  foreign key (invited_by, org_id) references person (id, org_id),
+  foreign key (accepted_person_id, org_id) references person (id, org_id),
+  foreign key (revoked_by, org_id) references person (id, org_id),
+  constraint org_invitation_one_outcome check (accepted_at is null or revoked_at is null)
+);
+```
+
+Added in `0008_team_and_invitations.sql` (ORY-405). Links each WorkOS invitation id to the hub role
+(`member` or `admin`) it grants on acceptance, without ever storing email addresses or invitation
+tokens in Postgres. Org-scoped RLS lets `hub_app` select, insert and update rows for `app.org_id`,
+never delete.
 
 ### `identity`: how a person arrives
 
@@ -301,7 +338,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent`, `schedule`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -328,11 +365,12 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 
 | Tables | A row is visible when |
 | --- | --- |
-| `org`, `person`, `identity` | its organization is `app.org_id` |
+| `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
 | `profile`, `agent`, `schedule`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
-| `usage_ledger`, `audit_log` | never, for `hub_app` |
+| `usage_ledger` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and either `person_id = app.person_id` or `app.person_id` is an active `owner` or `admin` in `app.org_id` |
+| `audit_log` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and `app.person_id` is an active `owner` or `admin` in `app.org_id` |
 
 ```sql
 create function app_org() returns uuid language sql stable
@@ -462,6 +500,15 @@ whose write is gone fails it too.
 | `approval.decided` | `tool`, `decision` | audit | Yes |
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
 | `browser.handed` | `to`: `person` or `agent` | audit | Yes |
+| `invitation.created` | `invitation`, `role` (`admin` or `member`) | audit | Yes |
+| `invitation.resent` | `invitation` | audit | Yes |
+| `invitation.revoked` | `invitation` | audit | Yes |
+| `invitation.accepted` | `invitation` (optional), `role` (`admin` or `member`) | audit | Yes |
+| `member.role_changed` | `target`, `from`, `to` | audit | Yes |
+| `member.removed` | `target` | audit | Yes |
+| `member.reactivated` | `target`, `role` (`admin` or `member`) | audit | Yes |
+| `org.changed` | `fields`: `["name"]` | audit | Yes |
+| `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
 | `memory.written`, `memory.removed` | `slot` | audit | Later |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
 | `brief.sent` | `items` | audit | Later |

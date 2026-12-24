@@ -17,7 +17,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
-| Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send the sign-in code as `signin@<domain>` (see Email) |
+| Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send sign-in codes and team invitations as `signin@<domain>` (see Email) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai) and run AWS's own browser (AgentCore Browser, `aws.browser.v1`, paid by use), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
@@ -208,7 +208,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_SESSION_SECRET` | Secret `oryxa-hub-dev/hub/session-secret` |
 | `COMPOSIO_API_KEY` | Secret `oryxa-hub-dev/hub/composio-api-key`, only while `composio_apps` is true. Unset, people cannot connect apps |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
-| `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes |
+| `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
 | `HUB_BROWSER_REGION` | `region`, through the task definition. Unset, as under `eve dev`, the browser says it is not set up |
@@ -441,9 +441,9 @@ this). Upgrade eve on purpose, in its own PR.
 
 ## Email
 
-WorkOS emails the sign-in codes until `own_email` is on. Then the hub sends them from
-`signin@<domain>` through SES in Mumbai, at about $0.10 per 1,000. In this order, so that nobody is
-ever left without a code:
+WorkOS emails sign-in codes and team invitations until `own_email` is on. Then the hub sends both
+from `signin@<domain>` through SES in Mumbai, at about $0.10 per 1,000. In this order, so that
+nobody is ever left without an email:
 
 1. **Check SES**, in the hub's account. The first should print `true` and `SUCCESS`, the second `true`
    (out of the sandbox, where SES sends to verified addresses only):
@@ -455,11 +455,15 @@ aws sesv2 get-account --query ProductionAccessEnabled
 ```
 
 2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy.
-3. **Sign in once.** Two emails arrive, WorkOS's and ours, with the same code. Check that ours is not in
-   spam. If it does not arrive, the hub's log says `a one-time code was not sent`, and why.
-4. **Turn WorkOS's off:** in its dashboard, in the environment the hub uses, Emails, Configuration.
+3. **Sign in once and test an invitation.** Two emails arrive, WorkOS's and ours, with the same code
+   (and link for invitations). Check that ours is not in spam. If it does not arrive, the hub's log
+   says `a one-time code was not sent` or `an invitation email was not sent`, and why.
+4. **Turn WorkOS's off:** in its dashboard, in the environment the hub uses, Emails, Configuration,
+   turn off **both** sign-in (Magic Auth) emails and **invitation emails** so teammates do not
+   receive duplicate emails.
 
-To go back, turn WorkOS's emails on again first, then set `own_email = false`, apply and deploy.
+To go back, turn WorkOS's emails (both sign-in and invitations) on again first, then set
+`own_email = false`, apply and deploy.
 
 If someone says no code arrives, SES may hold their address since an earlier email bounced:
 

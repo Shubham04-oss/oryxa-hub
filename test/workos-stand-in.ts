@@ -26,6 +26,40 @@ export type StandInOptions = {
 
 type User = { id: string; email: string };
 type Org = { id: string; name: string };
+type Membership = {
+  id: string;
+  userId: string;
+  organizationId: string;
+  status: "active" | "inactive" | "pending";
+  role: { slug: string };
+  createdAt: string;
+  updatedAt: string;
+};
+type InvitationRecord = {
+  id: string;
+  email: string;
+  organizationId: string | null;
+  inviterUserId: string | null;
+  acceptedUserId: string | null;
+  roleSlug: string | null;
+  token: string;
+  state: "pending" | "accepted" | "expired" | "revoked";
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+type SessionRecord = {
+  id: string;
+  userId: string;
+  organizationId?: string;
+  status: "active" | "expired" | "revoked";
+  expiresAt: string;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
 
 const newId = (prefix: string) => `${prefix}_01${randomBytes(12).toString("hex").toUpperCase()}`;
 const stamp = () => new Date().toISOString();
@@ -49,19 +83,121 @@ const orgJson = (org: Org) => ({
   created_at: stamp(),
   updated_at: stamp(),
 });
+const listJson = (data: unknown[]) => ({
+  object: "list",
+  data,
+  list_metadata: { before: null, after: null },
+});
 
 export async function startWorkosStandIn(options: StandInOptions = {}) {
   const keys = await generateKeyPair("RS256");
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: "stand-in", alg: "RS256", use: "sig" };
-  const users = new Map<string, User>(); // by email
+  const users = new Map<string, User>(); // by lowercase email
+  const usersById = new Map<string, User>();
   const orgs = new Map<string, Org>();
-  const members = new Set<string>(); // `${user id} ${org id}`
+  const memberships = new Map<string, Membership>(); // by membership id
+  const invitations = new Map<string, InvitationRecord>(); // by invitation id
+  const sessions = new Map<string, SessionRecord>(); // by session id
   const codes = new Map<string, string>(); // email -> the last code
   const refreshTokens = new Map<string, { user: User; org?: string; sid: string }>();
   const pending = new Map<string, User>();
   const revoked = new Set<string>(); // session ids
+  const failPaths = new Set<string>(); // optional fault injection for tests
+  const hooks: {
+    beforeRoute?: (info: { method: string; path: string }) => void | Promise<void>;
+    afterRoute?: (info: { method: string; path: string; status: number }) => void | Promise<void>;
+  } = {};
   let url = "";
   const issuer = () => `${url}/user_management/${CLIENT_ID}`;
+
+  const ensureUser = (rawEmail: string): User => {
+    const email = rawEmail.toLowerCase();
+    const existing = users.get(email);
+    if (existing) return existing;
+    const created: User = { id: newId("user"), email };
+    users.set(email, created);
+    usersById.set(created.id, created);
+    return created;
+  };
+
+  const findMembership = (userId: string, organizationId: string) =>
+    [...memberships.values()].find(
+      (m) => m.userId === userId && m.organizationId === organizationId,
+    );
+
+  const ensureActiveMembership = (userId: string, organizationId: string): Membership => {
+    const existing = findMembership(userId, organizationId);
+    const now = stamp();
+    if (existing) {
+      existing.status = "active";
+      existing.updatedAt = now;
+      return existing;
+    }
+    const created: Membership = {
+      id: newId("om"),
+      userId,
+      organizationId,
+      status: "active",
+      role: { slug: "member" },
+      createdAt: now,
+      updatedAt: now,
+    };
+    memberships.set(created.id, created);
+    return created;
+  };
+
+  const isActiveMember = (userId: string, organizationId: string) =>
+    findMembership(userId, organizationId)?.status === "active";
+
+  const membershipJson = (m: Membership) => {
+    const user = usersById.get(m.userId);
+    const org = orgs.get(m.organizationId);
+    return {
+      object: "organization_membership",
+      id: m.id,
+      user_id: m.userId,
+      organization_id: m.organizationId,
+      organization_name: org?.name,
+      status: m.status,
+      role: m.role,
+      created_at: m.createdAt,
+      updated_at: m.updatedAt,
+      ...(user ? { user: userJson(user) } : {}),
+    };
+  };
+
+  const invitationJson = (inv: InvitationRecord) => ({
+    object: "invitation",
+    id: inv.id,
+    email: inv.email,
+    state: inv.state,
+    accepted_at: inv.acceptedAt,
+    revoked_at: inv.revokedAt,
+    expires_at: inv.expiresAt,
+    organization_id: inv.organizationId,
+    inviter_user_id: inv.inviterUserId,
+    accepted_user_id: inv.acceptedUserId,
+    role_slug: inv.roleSlug,
+    token: inv.token,
+    accept_invitation_url: `${url}/accept-invitation?token=${inv.token}`,
+    created_at: inv.createdAt,
+    updated_at: inv.updatedAt,
+  });
+
+  const sessionJson = (s: SessionRecord) => ({
+    object: "session",
+    id: s.id,
+    user_id: s.userId,
+    ip_address: "127.0.0.1",
+    user_agent: "stand-in",
+    ...(s.organizationId ? { organization_id: s.organizationId } : {}),
+    auth_method: "MagicAuth",
+    status: s.status,
+    expires_at: s.expiresAt,
+    ended_at: s.endedAt,
+    created_at: s.createdAt,
+    updated_at: s.updatedAt,
+  });
 
   /**
    * An access token as WorkOS signs one; `claims` overrides any of it, for tests of bad tokens.
@@ -77,12 +213,28 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
       .setExpirationTime(expires)
       .sign(keys.privateKey);
 
-  const orgsOf = (user: User) =>
-    [...orgs.values()].filter((o) => members.has(`${user.id} ${o.id}`));
+  const orgsOf = (user: User) => [...orgs.values()].filter((o) => isActiveMember(user.id, o.id));
 
   async function session(user: User, org: string | undefined, sid = newId("session")) {
     const refresh = newId("rt");
     refreshTokens.set(refresh, { user, org, sid });
+    const now = stamp();
+    const existing = sessions.get(sid);
+    if (existing) {
+      existing.organizationId = org;
+      existing.updatedAt = now;
+    } else {
+      sessions.set(sid, {
+        id: sid,
+        userId: user.id,
+        organizationId: org,
+        status: "active",
+        expiresAt: new Date(Date.now() + 30 * 24 * 3600_000).toISOString(),
+        endedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
     return {
       user: userJson(user),
       organization_id: org,
@@ -129,8 +281,25 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
       }
       codes.delete(email);
       // Magic Auth signs a new address up.
-      const user = users.get(email) ?? { id: newId("user"), email };
-      users.set(email, user);
+      const user = ensureUser(email);
+      if (body.invitation_token) {
+        const inv = [...invitations.values()].find((i) => i.token === body.invitation_token);
+        if (
+          inv?.state !== "pending" ||
+          !inv.organizationId ||
+          Date.parse(inv.expiresAt) <= Date.now() ||
+          inv.email.toLowerCase() !== email
+        ) {
+          return [400, { code: "invalid_invitation", message: "The invitation is not valid." }];
+        }
+        const now = stamp();
+        inv.state = "accepted";
+        inv.acceptedAt = now;
+        inv.acceptedUserId = user.id;
+        inv.updatedAt = now;
+        ensureActiveMembership(user.id, inv.organizationId);
+        return [200, await session(user, inv.organizationId)];
+      }
       return signedIn(user);
     }
     if (body.grant_type === "refresh_token") {
@@ -138,13 +307,13 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
       refreshTokens.delete(body.refresh_token); // rotated
       if (!held || revoked.has(held.sid)) return invalidGrant("The session has ended.");
       const org = body.organization_id ?? held.org;
-      if (org && !members.has(`${held.user.id} ${org}`)) return invalidGrant("Not a member.");
+      if (org && !isActiveMember(held.user.id, org)) return invalidGrant("Not a member.");
       return [200, await session(held.user, org, held.sid)];
     }
     if (body.grant_type === "urn:workos:oauth:grant-type:organization-selection") {
       const user = pending.get(body.pending_authentication_token);
       pending.delete(body.pending_authentication_token);
-      if (!user || !members.has(`${user.id} ${body.organization_id}`)) {
+      if (!user || !isActiveMember(user.id, body.organization_id)) {
         return invalidGrant("No such pending sign-in.");
       }
       return [200, await session(user, body.organization_id)];
@@ -155,6 +324,7 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
   async function route(
     method: string,
     path: string,
+    search: URLSearchParams,
     body: Record<string, string>,
     authorized: boolean,
   ): Promise<[number, unknown]> {
@@ -166,6 +336,10 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
     }
     if (method === "GET" && path === `/sso/jwks/${CLIENT_ID}`) return [200, { keys: [jwk] }];
     if (!authorized) return [401, { message: "Unauthorized" }];
+
+    for (const prefix of failPaths) {
+      if (path.startsWith(prefix)) return [503, { message: "Service unavailable" }];
+    }
 
     if (method === "POST" && path === "/user_management/magic_auth") {
       const email = String(body.email).toLowerCase();
@@ -189,6 +363,8 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
       ];
     }
     if (method === "POST" && path === "/user_management/authenticate") return authenticate(body);
+
+    // Organizations
     if (method === "POST" && path === "/organizations") {
       const org = { id: newId("org"), name: String(body.name) };
       orgs.set(org.id, org);
@@ -198,24 +374,179 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
       const org = orgs.get(decodeURIComponent(path.slice("/organizations/".length)));
       return org ? [200, orgJson(org)] : [404, { message: "Not found" }];
     }
+    if (method === "PUT" && path.startsWith("/organizations/")) {
+      const org = orgs.get(decodeURIComponent(path.slice("/organizations/".length)));
+      if (!org) return [404, { message: "Not found" }];
+      if (typeof body.name === "string") org.name = body.name;
+      return [200, orgJson(org)];
+    }
+
+    // Users & user sessions
+    if (method === "GET" && path === "/user_management/users") {
+      const emailFilter = search.get("email")?.toLowerCase();
+      const orgFilter = search.get("organization_id");
+      const matched = [...users.values()].filter((u) => {
+        if (emailFilter && u.email.toLowerCase() !== emailFilter) return false;
+        if (
+          orgFilter &&
+          ![...memberships.values()].some(
+            (m) => m.userId === u.id && m.organizationId === orgFilter,
+          )
+        ) {
+          return false;
+        }
+        return true;
+      });
+      return [200, listJson(matched.map(userJson))];
+    }
+    const userSessionsMatch = /^\/user_management\/users\/([^/]+)\/sessions$/.exec(path);
+    if (method === "GET" && userSessionsMatch) {
+      const userId = decodeURIComponent(userSessionsMatch[1] as string);
+      const matched = [...sessions.values()].filter((s) => s.userId === userId);
+      return [200, listJson(matched.map(sessionJson))];
+    }
+    if (method === "GET" && path.startsWith("/user_management/users/")) {
+      const userId = decodeURIComponent(path.slice("/user_management/users/".length));
+      const user = usersById.get(userId);
+      return user ? [200, userJson(user)] : [404, { message: "Not found" }];
+    }
+
+    // Organization memberships
     if (method === "POST" && path === "/user_management/organization_memberships") {
       if (!orgs.has(body.organization_id)) return [404, { message: "No such organization" }];
-      members.add(`${body.user_id} ${body.organization_id}`);
-      const membership = { object: "organization_membership", id: newId("om"), status: "active" };
-      return [
-        201,
-        {
-          ...membership,
-          user_id: body.user_id,
-          organization_id: body.organization_id,
-          role: { slug: "member" },
-          created_at: stamp(),
-          updated_at: stamp(),
-        },
-      ];
+      const membership = ensureActiveMembership(body.user_id, body.organization_id);
+      return [201, membershipJson(membership)];
     }
+    if (method === "GET" && path === "/user_management/organization_memberships") {
+      const orgFilter = search.get("organization_id");
+      const userFilter = search.get("user_id");
+      const statusesParam = search.get("statuses");
+      const allowedStatuses = statusesParam
+        ? new Set(statusesParam.split(",").filter(Boolean))
+        : new Set(["active", "pending"]);
+      const matched = [...memberships.values()].filter((m) => {
+        if (orgFilter && m.organizationId !== orgFilter) return false;
+        if (userFilter && m.userId !== userFilter) return false;
+        if (!allowedStatuses.has(m.status)) return false;
+        return true;
+      });
+      return [200, listJson(matched.map(membershipJson))];
+    }
+    const membershipAction =
+      /^\/user_management\/organization_memberships\/([^/]+)\/(deactivate|reactivate)$/.exec(path);
+    if (method === "PUT" && membershipAction) {
+      const m = memberships.get(decodeURIComponent(membershipAction[1] as string));
+      if (!m) return [404, { message: "Not found" }];
+      m.status = membershipAction[2] === "deactivate" ? "inactive" : "active";
+      m.updatedAt = stamp();
+      return [200, membershipJson(m)];
+    }
+
+    // Invitations (match by_token and action routes before bare /:id)
+    if (method === "POST" && path === "/user_management/invitations") {
+      if (body.organization_id && !orgs.has(body.organization_id)) {
+        return [404, { message: "No such organization" }];
+      }
+      const now = stamp();
+      const days = Number(body.expires_in_days ?? 7) || 7;
+      const inv: InvitationRecord = {
+        id: newId("invitation"),
+        email: String(body.email).toLowerCase(),
+        organizationId: body.organization_id ?? null,
+        inviterUserId: body.inviter_user_id ?? null,
+        acceptedUserId: null,
+        roleSlug: body.role_slug ?? null,
+        token: newId("tok"),
+        state: "pending",
+        expiresAt: new Date(Date.now() + days * 24 * 3600_000).toISOString(),
+        acceptedAt: null,
+        revokedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      invitations.set(inv.id, inv);
+      return [201, invitationJson(inv)];
+    }
+    if (method === "GET" && path === "/user_management/invitations") {
+      const orgFilter = search.get("organization_id");
+      const emailFilter = search.get("email")?.toLowerCase();
+      const matched = [...invitations.values()].filter((inv) => {
+        if (orgFilter && inv.organizationId !== orgFilter) return false;
+        if (emailFilter && inv.email.toLowerCase() !== emailFilter) return false;
+        return true;
+      });
+      return [200, listJson(matched.map(invitationJson))];
+    }
+    if (method === "GET" && path.startsWith("/user_management/invitations/by_token/")) {
+      const token = decodeURIComponent(path.slice("/user_management/invitations/by_token/".length));
+      const inv = [...invitations.values()].find((i) => i.token === token);
+      return inv ? [200, invitationJson(inv)] : [404, { message: "Not found" }];
+    }
+    const inviteAction = /^\/user_management\/invitations\/([^/]+)\/(accept|revoke|resend)$/.exec(
+      path,
+    );
+    if (method === "POST" && inviteAction) {
+      const inv = invitations.get(decodeURIComponent(inviteAction[1] as string));
+      if (!inv) return [404, { message: "Not found" }];
+      const action = inviteAction[2];
+      const now = stamp();
+      if (action === "accept") {
+        if (inv.state !== "pending" || Date.parse(inv.expiresAt) <= Date.now()) {
+          return [400, { message: "Invitation is not pending" }];
+        }
+        const user = ensureUser(inv.email);
+        inv.state = "accepted";
+        inv.acceptedAt = now;
+        inv.acceptedUserId = user.id;
+        inv.updatedAt = now;
+        if (inv.organizationId) ensureActiveMembership(user.id, inv.organizationId);
+        return [200, invitationJson(inv)];
+      }
+      if (action === "revoke") {
+        if (inv.state !== "pending") return [400, { message: "Invitation is not pending" }];
+        inv.state = "revoked";
+        inv.revokedAt = now;
+        inv.updatedAt = now;
+        return [200, invitationJson(inv)];
+      }
+      if (action === "resend") {
+        if (inv.state !== "pending") return [400, { message: "Invitation is not pending" }];
+        // Real WorkOS revokes the old invitation and creates a new one with a new id and token.
+        inv.state = "revoked";
+        inv.revokedAt = now;
+        inv.updatedAt = now;
+        const fresh: InvitationRecord = {
+          ...inv,
+          id: newId("invitation"),
+          token: newId("tok"),
+          state: "pending",
+          revokedAt: null,
+          acceptedAt: null,
+          acceptedUserId: null,
+          expiresAt: new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
+          createdAt: now,
+          updatedAt: now,
+        };
+        invitations.set(fresh.id, fresh);
+        return [200, invitationJson(fresh)];
+      }
+    }
+    if (method === "GET" && path.startsWith("/user_management/invitations/")) {
+      const inv = invitations.get(
+        decodeURIComponent(path.slice("/user_management/invitations/".length)),
+      );
+      return inv ? [200, invitationJson(inv)] : [404, { message: "Not found" }];
+    }
+
+    // Sessions
     if (method === "POST" && path === "/user_management/sessions/revoke") {
       revoked.add(body.session_id);
+      const record = sessions.get(body.session_id);
+      if (record) {
+        record.status = "revoked";
+        record.endedAt = stamp();
+        record.updatedAt = stamp();
+      }
       return [200, {}];
     }
     return [404, { message: "Not found" }];
@@ -224,14 +555,18 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
   const server = createServer(async (request, response) => {
     let raw = "";
     for await (const chunk of request) raw += chunk;
-    const path = new URL(request.url ?? "/", "http://stand-in").pathname;
+    const parsedUrl = new URL(request.url ?? "/", "http://stand-in");
     const authorized = request.headers.authorization === `Bearer ${API_KEY}`;
+    const method = request.method ?? "GET";
+    if (hooks.beforeRoute) await hooks.beforeRoute({ method, path: parsedUrl.pathname });
     const [status, body] = await route(
-      request.method ?? "GET",
-      path,
+      method,
+      parsedUrl.pathname,
+      parsedUrl.searchParams,
       raw ? JSON.parse(raw) : {},
       authorized,
     );
+    if (hooks.afterRoute) await hooks.afterRoute({ method, path: parsedUrl.pathname, status });
     response.writeHead(status, { "content-type": "application/json" });
     response.end(JSON.stringify(body));
   });
@@ -245,16 +580,89 @@ export async function startWorkosStandIn(options: StandInOptions = {}) {
     /** The last code "emailed" to an address. */
     codeFor: (email: string) => codes.get(email.toLowerCase()),
     revoked,
+    orgs,
+    users,
+    memberships,
+    invitations,
+    sessions,
+    failPaths,
+    hooks,
+    /** Accepts a pending WorkOS invitation directly (as if clicked via WorkOS's own email link). */
+    acceptInvitation(invitationId: string) {
+      const inv = invitations.get(invitationId);
+      if (!inv) throw new Error(`no such invitation: ${invitationId}`);
+      const now = stamp();
+      const user = ensureUser(inv.email);
+      inv.state = "accepted";
+      inv.acceptedAt = now;
+      inv.acceptedUserId = user.id;
+      inv.updatedAt = now;
+      if (inv.organizationId) ensureActiveMembership(user.id, inv.organizationId);
+      return { inv, user };
+    },
     /** A person who already belongs to these organizations, as if invited earlier. */
     member(email: string, ...orgNames: string[]) {
-      const user = users.get(email) ?? { id: newId("user"), email };
-      users.set(email, user);
+      const user = ensureUser(email);
       const joined = orgNames.map((name) => ({ id: newId("org"), name }));
       for (const org of joined) {
         orgs.set(org.id, org);
-        members.add(`${user.id} ${org.id}`);
+        ensureActiveMembership(user.id, org.id);
       }
       return { userId: user.id, orgs: joined };
+    },
+    /** Adds an existing user to an existing WorkOS organization. */
+    joinOrg(email: string, organizationId: string) {
+      const user = ensureUser(email);
+      const membership = ensureActiveMembership(user.id, organizationId);
+      return { userId: user.id, membershipId: membership.id };
+    },
+    /** Creates an organization directly in WorkOS. */
+    addOrg(name: string) {
+      const org = { id: newId("org"), name };
+      orgs.set(org.id, org);
+      return org;
+    },
+    /** Creates an invitation directly in WorkOS, returning its record (including token). */
+    addInvitation(input: {
+      email: string;
+      organizationId: string;
+      expiresAt?: string;
+      state?: InvitationRecord["state"];
+    }) {
+      const now = stamp();
+      const inv: InvitationRecord = {
+        id: newId("invitation"),
+        email: input.email.toLowerCase(),
+        organizationId: input.organizationId,
+        inviterUserId: null,
+        acceptedUserId: null,
+        roleSlug: null,
+        token: newId("tok"),
+        state: input.state ?? "pending",
+        expiresAt: input.expiresAt ?? new Date(Date.now() + 7 * 24 * 3600_000).toISOString(),
+        acceptedAt: input.state === "accepted" ? now : null,
+        revokedAt: input.state === "revoked" ? now : null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      invitations.set(inv.id, inv);
+      return inv;
+    },
+    /** Adds an active session directly for a user in an organization. */
+    addSession(userId: string, organizationId?: string) {
+      const now = stamp();
+      const record: SessionRecord = {
+        id: newId("session"),
+        userId,
+        organizationId,
+        status: "active",
+        expiresAt: new Date(Date.now() + 30 * 24 * 3600_000).toISOString(),
+        endedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      sessions.set(record.id, record);
+      return record;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

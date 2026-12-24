@@ -75,11 +75,13 @@ under `/eve/v1/auth/`, JSON in and out:
 
 | Route | Body | Answers |
 | --- | --- | --- |
-| `POST code/start` | `{ email }` | `200 { ok: true }` always. `400 invalid_email`, `429 slow_down` |
-| `POST code/verify` | `{ email, code }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `429 slow_down`, `503 auth_unavailable` |
-| `POST team` | `{ name }` | Needs the pending cookie. `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `403 sign_up_closed`, `503 auth_unavailable` |
-| `POST organization` | `{ organizationId }` | Needs the pending cookie. `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_organization`, `401 sign_in_required`, `403 person_removed`, `503 auth_unavailable` |
-| `GET me` | | `200 { person, email, organization: { name }, role, standIn: false }`. `401 sign_in_required`, `401 invalid_token` (refresh, then retry), `403 person_removed`, `503 auth_unavailable` |
+| `POST code/start` | `{ email, invitationToken? }` | `200 { ok: true }` always (validates an optional `invitationToken` against the email first). `400 invalid_email`, `403 email_mismatch`, `404 invitation_invalid`, `429 slow_down` |
+| `POST code/verify` | `{ email, code, invitationToken? }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 email_mismatch`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
+| `POST invite/lookup` | `{ token }` | `200 { ok: true, state: "pending", organizationName, email, expiresAt }` or `200 { ok: true, state: "accepted", organizationName }`. `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
+| `POST invite/accept` | `{ token }` | Needs the session cookie. Verifies the signed-in email matches the invitation, accepts it in WorkOS, switches org and rotates the session cookie: `200 { ok: true, next: "done" }`. `401 sign_in_required`, `401 invalid_token`, `403 email_mismatch`, `404 invitation_invalid`, `503 auth_unavailable` |
+| `POST team` | `{ name }` | Needs the pending cookie (never a `choose_organization` or pending-invite cookie). `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `403 sign_up_closed`, `503 auth_unavailable` |
+| `POST organization` | `{ organizationId }` | Needs the pending cookie (existing multi-org membership or multiple pending invitations). `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_organization`, `401 sign_in_required`, `403 person_removed`, `503 auth_unavailable` |
+| `GET me` | | `200 { person, email, organization: { id, name }, role, standIn: false }`. `401 sign_in_required`, `401 invalid_token` (refresh, then retry), `403 person_removed`, `503 auth_unavailable` |
 | `POST refresh` | | `200 { ok: true }` and a renewed session cookie. `401 sign_in_required`, `503 auth_unavailable` |
 | `POST sign-out` | | `200 { ok: true }`; both cookies cleared and the WorkOS session revoked |
 
@@ -96,13 +98,23 @@ Hop by hop:
    no event, as nobody is known yet. A known and an unknown address get the same answer in the same
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
-2. **Checking the code.** `code/verify` authenticates with WorkOS (Magic Auth: sign-in or sign-up).
-   What comes back decides the next step:
+2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
+   sign-in or sign-up). What comes back decides the next step:
+   - with an explicit `invitationToken`: validates the token and email, accepts the invitation in
+     WorkOS, and enters that organization directly with the role recorded in `org_invitation`;
    - in one organization: the session starts (step 5);
-   - in none, a new person: a pending sign-in, and the web app asks for a team name, but only if
-     the address may sign up (step 3); otherwise `403 sign_up_closed` and no pending sign-in;
+   - in none, a new person: checks WorkOS for pending invitations for that email **before**
+     `HUB_SIGNUP_ALLOW` — one pending invitation is auto-accepted, two or more return
+     `choose_organization` (and cannot create a new team via `POST team`). Only with zero pending
+     invitations does `HUB_SIGNUP_ALLOW` decide whether `name_team` or `403 sign_up_closed` follows;
    - in several: WorkOS answers `organization_selection_required` with the organizations; a pending
      sign-in, and the web app shows them.
+   An already signed-in person accepting an invitation link uses `POST invite/lookup` to preview
+   the invitation and `POST invite/accept` to switch organizations and rotate their session cookie.
+   If an invitation was already accepted outside the hub (for instance via WorkOS's own email link
+   while `own_email = false`) or after a rotated refresh token, `personFor` checks WorkOS for an
+   accepted invitation matching the user when creating their new `person` row so the invited
+   `admin` role is still applied and `org_invitation` is marked accepted.
    A wrong or expired code is `400 invalid_code` (codes last 10 minutes). If WorkOS asks for a step
    this cut lacks (MFA, SSO, email verification), it is `403 sign_in_method_unsupported`.
 3. **Naming a team** (sign-up). `team` creates the WorkOS organization with that name, makes the
@@ -153,7 +165,8 @@ Hop by hop:
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
 10. **Limits.** Over ten minutes: 3 code requests per address and 10 per caller; 5 code checks per
-    address and 30 per caller. Then `429 slow_down`. Once the hub sends the codes itself, also 100
+    address and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
+    `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
     flood can then keep new sign-ins out for some minutes. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve

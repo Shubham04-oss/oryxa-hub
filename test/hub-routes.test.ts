@@ -34,7 +34,7 @@ type Answer = {
   agent?: Agent;
   laptopPaired?: boolean;
   profile?: Record<
-    "name" | "timeZone" | "workStart" | "workEnd" | "quietStart" | "quietEnd",
+    "name" | "title" | "timeZone" | "workStart" | "workEnd" | "quietStart" | "quietEnd",
     string
   >;
   conversations?: Conversation[];
@@ -355,10 +355,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     });
   });
 
-  test("the profile: saved whole, the time zone on the person, the chosen name in the frame", async () => {
+  test("the profile: saved whole, display name and title on person, the chosen name in the frame", async () => {
     const ada = await newPerson();
     const unset = {
       name: "",
+      title: "",
       timeZone: "",
       workStart: "",
       workEnd: "",
@@ -368,6 +369,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile: unset });
     const profile = {
       name: "Ada",
+      title: "Staff Engineer",
       timeZone: "Asia/Kolkata",
       workStart: "09:30",
       workEnd: "18:00",
@@ -377,10 +379,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual((await ada.call("PUT", "profile", profile)).body, { ok: true });
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile });
     assert.equal((await ada.call("GET", "frame")).body.displayName, "Ada");
-    const [person] = await superuser<{ time_zone: string }>(
-      `select time_zone from person where id = '${ada.person}'`,
+    const [person] = await superuser<{ display_name: string; title: string; time_zone: string }>(
+      `select display_name, title, time_zone from person where id = '${ada.person}'`,
     );
-    assert.equal(person?.time_zone, "Asia/Kolkata");
+    assert.deepEqual(person, {
+      display_name: "Ada",
+      title: "Staff Engineer",
+      time_zone: "Asia/Kolkata",
+    });
 
     // The same again changes nothing; clearing a field sets it back to unset.
     await ada.call("PUT", "profile", profile);
@@ -392,6 +398,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     });
     assert.equal((await ada.call("GET", "frame")).body.displayName, null);
 
+    // An older page omitting title keeps the existing title intact.
+    const { title: _omitted, ...withoutTitle } = { ...profile, name: "Ada L", workEnd: "" };
+    assert.deepEqual((await ada.call("PUT", "profile", withoutTitle)).body, { ok: true });
+    assert.equal((await ada.call("GET", "profile")).body.profile?.title, "Staff Engineer");
+
     const events = published();
     const who = { version: 1, org: ada.org, person: ada.person, type: "profile.changed" };
     assert.deepEqual(
@@ -400,13 +411,22 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         {
           ...who,
           data: {
-            fields: ["name", "time_zone", "work_start", "work_end", "quiet_start", "quiet_end"],
+            fields: [
+              "name",
+              "title",
+              "time_zone",
+              "work_start",
+              "work_end",
+              "quiet_start",
+              "quiet_end",
+            ],
           },
         },
         { ...who, data: { fields: ["name", "work_end"] } },
+        { ...who, data: { fields: ["name"] } },
       ],
     );
-    assert.doesNotMatch(JSON.stringify(events), /Ada|Kolkata|09:30|22:00/);
+    assert.doesNotMatch(JSON.stringify(events), /Ada|Staff|Kolkata|09:30|22:00/);
   });
 
   test("quiet hours: an older page's save leaves them as they are, and empty ones clear them", async () => {
@@ -418,7 +438,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual((await ada.call("PUT", "profile", { ...older, name: "Ada L" })).body, {
       ok: true,
     });
-    const kept = { ...older, name: "Ada L", quietStart: "22:00", quietEnd: "07:30" };
+    const kept = { ...older, name: "Ada L", title: "", quietStart: "22:00", quietEnd: "07:30" };
     assert.deepEqual((await ada.call("GET", "profile")).body.profile, kept);
 
     await ada.call("PUT", "profile", { ...kept, quietEnd: "08:00" });
@@ -439,7 +459,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("a profile the hub does not take is refused, and changes nothing", async () => {
     const ada = await newPerson();
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
-    const saved = { name: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
+    const saved = { name: "", title: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
     await ada.call("PUT", "profile", saved);
     published();
     const fine = { name: "Ada", timeZone: "UTC", workStart: "", workEnd: "" };
@@ -449,6 +469,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       { ...fine, extra: true },
       { ...fine, name: 7 },
       { ...fine, name: "x".repeat(101) },
+      { ...fine, title: 7 },
+      { ...fine, title: "x".repeat(101) },
+      { ...fine, title: "bad\ttitle" },
       { ...fine, timeZone: "Mars/Olympus" },
       { ...fine, timeZone: "+05:30" },
       { ...fine, timeZone: "Asia/Kolkata; drop table person" },

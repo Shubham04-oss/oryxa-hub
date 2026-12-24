@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 /** Each write, as `file: statement table`, with the event it publishes or why it needs none. */
 const WRITES: [write: string, publishes: string][] = [
+  ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],
   ["agent/lib/auth-person.ts: insert into workos_org", "part of org.created: its WorkOS twin"],
   ["agent/lib/auth-person.ts: insert into person", "person.created"],
@@ -25,13 +26,38 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
   ["agent/lib/hub-routes.ts: update agent", "agent.removed"],
   ["agent/lib/hub-routes.ts: update profile", "profile.changed"],
-  ["agent/lib/hub-routes.ts: update person", "part of profile.changed: the time zone"],
+  [
+    "agent/lib/hub-routes.ts: update person",
+    "part of profile.changed: display_name, title and time_zone",
+  ],
   [
     "agent/lib/hub-routes.ts: update conversation",
     "none: when it was last active marks a message, which its turn's events record",
   ],
   ["agent/lib/hub-routes.ts: insert into conversation", "conversation.started"],
   ["agent/lib/hub-routes.ts: update conversation", "conversation.changed"],
+  ["agent/lib/team-routes.ts: update person", "member.role_changed"],
+  ["agent/lib/team-routes.ts: update person", "member.removed"],
+  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
+  [
+    "agent/lib/team-routes.ts: update schedule",
+    "part of member.removed: disables the removed member's schedules",
+  ],
+  [
+    "agent/lib/team-routes.ts: update connection",
+    "connection.disconnected for live connections; pending ones publish nothing",
+  ],
+  ["agent/lib/team-routes.ts: update person", "member.reactivated"],
+  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
+  ["agent/lib/team-routes.ts: insert into org_invitation", "invitation.created"],
+  ["agent/lib/team-routes.ts: update org_invitation", "invitation.resent"],
+  ["agent/lib/team-routes.ts: update org_invitation", "invitation.revoked"],
+  ["agent/lib/team-routes.ts: update org", "org.changed"],
+  ["agent/lib/team-routes.ts: update person", "ownership.transferred"],
+  [
+    "agent/lib/team-routes.ts: update person",
+    "part of ownership.transferred: demotes previous owner to admin",
+  ],
 ];
 
 // A statement that changes rows, and its table. `update` must have its `set`, so a hash's

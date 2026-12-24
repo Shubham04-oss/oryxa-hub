@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
+import pg from "pg";
 import { type Scope, transaction } from "#lib/db.ts";
 import { migrate } from "../scripts/db-migrate.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase, rebootstrap } from "./hub-db.ts";
@@ -12,6 +14,7 @@ const TABLES = [
   "conversation",
   "identity",
   "org",
+  "org_invitation",
   "person",
   "profile",
   "schedule",
@@ -251,6 +254,7 @@ describe("the hub's database", needsDatabase, () => {
     await transaction(nobody, async (query) => {
       for (const table of [
         "org",
+        "org_invitation",
         "person",
         "identity",
         "profile",
@@ -258,6 +262,8 @@ describe("the hub's database", needsDatabase, () => {
         "schedule",
         "conversation",
         "connection",
+        "usage_ledger",
+        "audit_log",
       ]) {
         assert.deepEqual(await query(`select 1 from ${table}`), [], table);
       }
@@ -276,15 +282,19 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("the hub cannot delete rows, nor read or write the ledger and the audit log", async () => {
+  test("the hub cannot delete rows, nor write to the ledger and the audit log", async () => {
     for (const sql of [
       "delete from agent",
       "delete from person",
       "delete from conversation",
       "delete from connection",
-      "select 1 from usage_ledger",
-      "select 1 from audit_log",
+      "delete from org_invitation",
+      "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
+      "update usage_ledger set input_tokens = 0",
+      "delete from usage_ledger",
       "insert into audit_log (event_id, occurred_at, org_id, type) values (uuidv7(), now(), uuidv7(), 'x')",
+      "update audit_log set type = 'x'",
+      "delete from audit_log",
     ]) {
       await assert.rejects(
         transaction({ orgId: orgA, personId: a1 }, (query) => query(sql)),
@@ -292,6 +302,110 @@ describe("the hub's database", needsDatabase, () => {
         sql,
       );
     }
+  });
+
+  test("org_invitation enforces org RLS and single-outcome constraint", async () => {
+    const [invId] = await transaction({ orgId: orgA, personId: a1 }, (query) =>
+      query<{ id: string }>(
+        "insert into org_invitation (org_id, workos_invitation_id, role, invited_by) values ($1, 'inv_rls_1', 'admin', $2) returning id",
+        [orgA, a1],
+      ),
+    );
+    assert.ok(invId?.id);
+    // Org B cannot see or update Org A's invitation.
+    await transaction({ orgId: orgB, personId: b1 }, async (query) => {
+      assert.deepEqual(await query("select id from org_invitation"), []);
+      assert.deepEqual(
+        await query("update org_invitation set revoked_at = now() where id = $1 returning id", [
+          invId.id,
+        ]),
+        [],
+      );
+    });
+    // Cannot set both accepted_at and revoked_at.
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          "update org_invitation set accepted_at = now(), accepted_person_id = $2, revoked_at = now(), revoked_by = $2 where id = $1",
+          [invId.id, a1],
+        ),
+      ),
+      /org_invitation_one_outcome/,
+    );
+  });
+
+  test("usage_ledger and audit_log RLS: members see only own usage & zero audit; admins/owners see only own org", async () => {
+    // Promote a1 to owner, add an admin aAdmin and keep a2 as member in orgA; promote b1 to owner in orgB.
+    const [aAdmin, evA1, evA2, evB1, audA, audB] = await uuids(6);
+    await addPerson(orgA, aAdmin, false);
+    await db.superuser(`update person set role = 'owner' where id in ('${a1}', '${b1}')`);
+    await db.superuser(`update person set role = 'admin' where id = '${aAdmin}'`);
+
+    await as(db.url("hub_events"), async (client) => {
+      const insertUsage = `insert into usage_ledger (event_id, occurred_at, org_id, person_id,
+          session_id, turn_id, body, model, input_tokens, output_tokens)
+        values ($1, now(), $2, $3, 's', 't', 'cloud', 'm', 10, 5)`;
+      await client.query(insertUsage, [evA1, orgA, a1]);
+      await client.query(insertUsage, [evA2, orgA, a2]);
+      await client.query(insertUsage, [evB1, orgB, b1]);
+      const insertAudit = `insert into audit_log (event_id, occurred_at, org_id, person_id, type)
+        values ($1, now(), $2, $3, 'org.changed')`;
+      await client.query(insertAudit, [audA, orgA, a1]);
+      await client.query(insertAudit, [audB, orgB, b1]);
+    });
+
+    // Member a2 sees ONLY their own usage_ledger row and ZERO audit_log rows.
+    await transaction({ orgId: orgA, personId: a2 }, async (query) => {
+      assert.deepEqual(
+        (await query<{ event_id: string }>("select event_id from usage_ledger")).map(
+          (r) => r.event_id,
+        ),
+        [evA2],
+      );
+      assert.deepEqual(await query("select event_id from audit_log"), []);
+    });
+
+    // Owner a1 and Admin aAdmin see ALL orgA rows and ZERO orgB rows.
+    for (const actor of [a1, aAdmin]) {
+      await transaction({ orgId: orgA, personId: actor }, async (query) => {
+        const usageIds = (
+          await query<{ event_id: string }>("select event_id from usage_ledger")
+        ).map((r) => r.event_id);
+        assert.ok(usageIds.includes(evA1));
+        assert.ok(usageIds.includes(evA2));
+        assert.ok(!usageIds.includes(evB1));
+        const auditIds = (await query<{ event_id: string }>("select event_id from audit_log")).map(
+          (r) => r.event_id,
+        );
+        assert.ok(auditIds.includes(audA));
+        assert.ok(!auditIds.includes(audB));
+      });
+    }
+
+    // Org B owner sees ZERO orgA rows.
+    await transaction({ orgId: orgB, personId: b1 }, async (query) => {
+      assert.deepEqual(
+        (await query<{ event_id: string }>("select event_id from usage_ledger")).map(
+          (r) => r.event_id,
+        ),
+        [evB1],
+      );
+      assert.deepEqual(
+        (await query<{ event_id: string }>("select event_id from audit_log")).map(
+          (r) => r.event_id,
+        ),
+        [audB],
+      );
+    });
+
+    // Removed admin loses audit_log visibility and org-wide usage visibility immediately.
+    await db.superuser(`update person set removed_at = now() where id = '${aAdmin}'`);
+    await transaction({ orgId: orgA, personId: aAdmin }, async (query) => {
+      assert.deepEqual(await query("select event_id from audit_log"), []);
+      assert.deepEqual(await query("select event_id from usage_ledger"), []);
+    });
+    // Restore roles for any later tests in this suite.
+    await db.superuser(`update person set removed_at = null where id = '${aAdmin}'`);
   });
 
   test("the event consumers may insert into the ledger and the audit log, and nothing else", async () => {
@@ -371,5 +485,83 @@ describe("the hub's database", needsDatabase, () => {
       query("select content from profile"),
     );
     assert.deepEqual(rows, [{ content: "" }]);
+  });
+
+  test("0008 backfills person.display_name from profile.name as non-superuser hub_migrate and keeps force RLS", async () => {
+    const adminUrl = process.env.HUB_TEST_DATABASE_URL as string;
+    const admin = new pg.Client(adminUrl);
+    await admin.connect();
+    const { hostname, port } = new URL(adminUrl);
+    const scratch = `hub_backfill_${process.pid}_${Date.now()}`;
+    const migratorUrl = `postgres://hub_migrate:${"7e57".repeat(8)}@${hostname}:${port || 5432}/${scratch}`;
+    const appUrl = `postgres://hub_app:${"7e57".repeat(8)}@${hostname}:${port || 5432}/${scratch}`;
+    try {
+      await admin.query(`create database ${scratch} owner hub_migrate`);
+      await as(migratorUrl, async (migrator) => {
+        await migrator.query(
+          "create table schema_migrations (name text primary key, applied_at timestamptz not null default now())",
+        );
+        for (const file of [
+          "0001_schema.sql",
+          "0002_workos_org.sql",
+          "0003_event_subscribers.sql",
+          "0004_profile_fields.sql",
+          "0005_conversations.sql",
+          "0006_quiet_hours.sql",
+        ]) {
+          await migrator.query(
+            readFileSync(new URL(`../db/migrations/${file}`, import.meta.url), "utf8"),
+          );
+          await migrator.query("insert into schema_migrations (name) values ($1)", [file]);
+        }
+        // Seed an existing person + profile.name before applying 0008.
+        const [seeded] = (
+          await migrator.query<{ o: string; p: string }>("select uuidv7() as o, uuidv7() as p")
+        ).rows;
+        assert.ok(seeded);
+        await as(appUrl, async (app) => {
+          await app.query("begin");
+          await app.query(
+            "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+            [seeded.o, seeded.p],
+          );
+          await app.query("insert into org (id, name) values ($1, 'Pre0008')", [seeded.o]);
+          await app.query("insert into person (id, org_id, role) values ($1, $2, 'owner')", [
+            seeded.p,
+            seeded.o,
+          ]);
+          await app.query("insert into profile (person_id, org_id, name) values ($1, $2, 'Ada')", [
+            seeded.p,
+            seeded.o,
+          ]);
+          await app.query("commit");
+        });
+        // Run migrate() to apply 0008 and 0009 (and any intermediate migrations) as non-superuser hub_migrate.
+        const applied = await migrate(migrator);
+        assert.ok(applied.includes("0008_team_and_invitations.sql"), String(applied));
+        assert.ok(applied.includes("0009_admin_usage_audit_read.sql"), String(applied));
+        // Backfill worked and force RLS is still enabled on every table!
+        await as(appUrl, async (app) => {
+          await app.query("begin");
+          await app.query(
+            "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+            [seeded.o, seeded.p],
+          );
+          const { rows } = await app.query<{ display_name: string }>(
+            "select display_name from person where id = $1",
+            [seeded.p],
+          );
+          await app.query("commit");
+          assert.deepEqual(rows, [{ display_name: "Ada" }]);
+        });
+        const { rows: unforced } = await migrator.query(
+          "select relname from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relname <> 'schema_migrations' and not (relrowsecurity and relforcerowsecurity)",
+        );
+        assert.deepEqual(unforced, []);
+      });
+    } finally {
+      await admin.query(`drop database if exists ${scratch} with (force)`);
+      await admin.end();
+    }
   });
 });

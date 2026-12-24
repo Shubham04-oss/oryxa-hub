@@ -1,7 +1,9 @@
 import { hkdfSync } from "node:crypto";
+import type { WorkOS } from "@workos-inc/node";
 import { type AuthFn, ForbiddenError, HttpError, UnauthenticatedError } from "eve/channels/auth";
 import type { JWTPayload, JWTVerifyGetKey } from "jose";
 import { type Person, personFor } from "#lib/auth-person.ts";
+import { eventId, publish } from "#lib/events.ts";
 
 /** What the hub needs to sign people in with WorkOS (docs/auth.md, section 3.2). */
 export type WorkosSettings = {
@@ -101,6 +103,96 @@ export const refused = (message: string) =>
 export const unavailable = () =>
   new HttpError(503, { code: "auth_unavailable", message: "Sign-in cannot be checked right now." });
 
+/** Lazy WorkOS client factory bound to one set of settings. */
+export function workosClient(settings: WorkosSettings): () => Promise<WorkOS> {
+  let client: Promise<WorkOS> | undefined;
+  return () => {
+    client ??= import("@workos-inc/node").then(({ WorkOS }) => {
+      const url = new URL(settings.apiUrl);
+      return new WorkOS(settings.apiKey, {
+        clientId: settings.clientId,
+        apiHostname: url.hostname,
+        https: url.protocol === "https:",
+        // 0, not undefined, so the SDK never reads a port from its own environment variables.
+        port: Number(url.port) || 0,
+      });
+    });
+    return client;
+  };
+}
+
+/** What is safe to log about a WorkOS failure: its kind, never its message, which may name a person. */
+export const describeWorkosError = (reason: unknown) => {
+  const { name, status } = (reason ?? {}) as { name?: string; status?: number };
+  return `${name ?? "Error"}${status ? ` ${status}` : ""}`;
+};
+
+/**
+ * Finds accepted WorkOS invitation ids for this user in this organization, newest first, so an
+ * invitation accepted outside the hub (or after a rotated refresh token) still grants its role.
+ */
+export async function findAcceptedWorkosInvitationIds(
+  workos: () => Promise<WorkOS>,
+  workosOrgId: string,
+  userId: string,
+  verifiedEmail?: string,
+): Promise<string[]> {
+  try {
+    const w = await workos();
+    const email = verifiedEmail ? verifiedEmail.trim().toLowerCase() : null;
+    const matchesUser = (
+      inv: {
+        organizationId: string | null;
+        state: string;
+        acceptedUserId: string | null;
+        email: string;
+      },
+      userEmail: string | null,
+    ) =>
+      inv.organizationId === workosOrgId &&
+      inv.state === "accepted" &&
+      (inv.acceptedUserId === userId ||
+        (inv.acceptedUserId === null &&
+          userEmail !== null &&
+          inv.email.toLowerCase() === userEmail));
+    const sortNewest = <T extends { acceptedAt: Date | null; createdAt: Date }>(list: T[]) =>
+      list.sort(
+        (a, b) =>
+          (b.acceptedAt?.getTime() ?? b.createdAt.getTime()) -
+          (a.acceptedAt?.getTime() ?? a.createdAt.getTime()),
+      );
+
+    if (email) {
+      const byEmail = await (
+        await w.userManagement.listInvitations({ organizationId: workosOrgId, email })
+      ).autoPagination();
+      const matched = sortNewest(byEmail.filter((inv) => matchesUser(inv, email)));
+      if (matched.length > 0) return matched.map((inv) => inv.id);
+    }
+
+    const all = await (
+      await w.userManagement.listInvitations({ organizationId: workosOrgId })
+    ).autoPagination();
+    let resolvedEmail = email;
+    let matched = sortNewest(all.filter((inv) => matchesUser(inv, resolvedEmail)));
+    if (matched.length === 0 && !resolvedEmail) {
+      const user = await w.userManagement.getUser(userId).catch((reason: unknown) => {
+        if ((reason as { status?: number } | null)?.status === 404) return null;
+        throw reason;
+      });
+      if (user?.emailVerified && user.email) {
+        resolvedEmail = user.email.toLowerCase();
+        matched = sortNewest(all.filter((inv) => matchesUser(inv, resolvedEmail)));
+      }
+    }
+    return matched.map((inv) => inv.id);
+  } catch (reason) {
+    if ((reason as { status?: number } | null)?.status === 404) return [];
+    console.error("workos: unavailable:", describeWorkosError(reason));
+    throw unavailable();
+  }
+}
+
 /** Checks a WorkOS AuthKit access token the way WorkOS says to, and returns its claims. */
 function verifier(settings: WorkosSettings): (token: string) => Promise<JWTPayload> {
   const discovery = `${settings.apiUrl}/user_management/${settings.clientId}/.well-known/openid-configuration`;
@@ -166,6 +258,7 @@ export type PendingData = {
   rt?: string;
   pat?: string;
   orgs?: { id: string; name: string }[];
+  invites?: { id: string; organizationId: string; organizationName: string }[];
 };
 
 /**
@@ -219,6 +312,7 @@ function sealer(secret: string) {
 export function sessions(settings: WorkosSettings) {
   const verify = verifier(settings);
   const cookies = sealer(settings.sessionSecret);
+  const workos = workosClient(settings);
   return {
     verify,
     cookies,
@@ -231,7 +325,26 @@ export function sessions(settings: WorkosSettings) {
           message: "Sign in through an organization.",
         });
       }
-      return personFor(claims.org_id, claims.sub as string);
+      const workosOrgId = claims.org_id;
+      const userId = claims.sub as string;
+      return personFor(workosOrgId, userId, "", {
+        findAcceptedInvitationIds: () =>
+          findAcceptedWorkosInvitationIds(workos, workosOrgId, userId, session.em),
+        onInvitationAccepted: ({ invitationId, workosInvitationId, role, person }) => {
+          void publish({
+            id: eventId("invitation.accepted", invitationId ?? workosInvitationId, person.personId),
+            version: 1,
+            time: new Date().toISOString(),
+            org: person.orgId,
+            person: person.personId,
+            type: "invitation.accepted",
+            data: {
+              ...(invitationId ? { invitation: invitationId } : {}),
+              role,
+            },
+          });
+        },
+      });
     },
   };
 }

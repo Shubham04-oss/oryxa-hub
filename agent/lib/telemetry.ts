@@ -70,7 +70,11 @@ export const HUB_LINES = new Set([
   "turn event not built",
   "workos: a one-time code was not sent:",
   "workos: a session was not revoked:",
+  "workos: an invitation email was not sent:",
   "workos: cannot check tokens:",
+  "workos: membership was not deactivated:",
+  "workos: sessions were not listed:",
+  "workos: team directory emails unavailable:",
   "workos: unavailable:",
 ]);
 const UNHANDLED = new Set(["unhandledRejection", "uncaughtException"]);

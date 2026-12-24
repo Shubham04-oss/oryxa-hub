@@ -182,7 +182,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
   beforeEach(async () => {
     await db.superuser("update agent set permission = 'ask'");
     await db.superuser("update profile set name = ''");
-    await db.superuser("update person set time_zone = null");
+    await db.superuser("update person set display_name = '', title = '', time_zone = null");
     rmSync(join(dir, ".eve"), { recursive: true, force: true });
   });
 
@@ -231,6 +231,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     // Half a working day is kept as the person gave it; nothing else of the profile moved.
     assert.deepEqual(await profileOf(ada), {
       name: "Ada",
+      title: "",
       timeZone: "",
       workStart: "09:30",
       workEnd: "",

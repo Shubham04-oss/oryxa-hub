@@ -9,6 +9,8 @@ export default defineChannel({
   routes: [
     POST("/eve/v1/auth/code/start", auth.codeStart),
     POST("/eve/v1/auth/code/verify", auth.codeVerify),
+    POST("/eve/v1/auth/invite/lookup", auth.inviteLookup),
+    POST("/eve/v1/auth/invite/accept", auth.inviteAccept),
     POST("/eve/v1/auth/team", auth.team),
     POST("/eve/v1/auth/organization", auth.organization),
     GET("/eve/v1/auth/me", auth.me),

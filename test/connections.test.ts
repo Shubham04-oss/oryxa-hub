@@ -832,7 +832,7 @@ describe("a person's connected apps", needsDatabase, () => {
       const logged = await errors(async () => {
         assert.equal(await resolved(connections, caller(ada.person)), null);
         // An id that is none of ours, so the database refuses the scope.
-        const nobody = { orgId: "x", personId: "y", role: "member" };
+        const nobody: Person = { orgId: "x", personId: "y", role: "member" };
         assert.equal(await resolved(connections, caller(nobody)), null);
       });
       const line = [

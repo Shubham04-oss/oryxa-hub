@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, test } from "node:test";
 import { authHandlers, limiter } from "#lib/auth-routes.ts";
+import { sendInvitation } from "#lib/email.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
@@ -122,4 +123,34 @@ test("a flood of new addresses from everywhere stops at a ceiling, which passes"
   assert.ok(allow("verify", "a1@example.com", "caller 1"));
   now += 10 * 60_000;
   assert.ok(ask(101));
+});
+
+test("sendInvitation sends plain text with the invite link when SES is configured, and skips otherwise", async () => {
+  await sendInvitation({
+    to: "invitee@example.com",
+    organizationName: "Acme",
+    inviterName: "Ada",
+    webOrigin: WEB,
+    token: "tok_secret_123",
+  });
+  assert.equal(seen.length, 0);
+
+  turnOn();
+  await sendInvitation({
+    to: "invitee@example.com",
+    organizationName: "Acme\r\nInjected",
+    inviterName: "Ada",
+    webOrigin: WEB,
+    token: "tok_secret_123",
+  });
+  assert.equal(seen.length, 1);
+  const sent = JSON.parse(seen[0]?.body ?? "{}");
+  assert.equal(sent.FromEmailAddress, FROM);
+  assert.deepEqual(sent.Destination, { ToAddresses: ["invitee@example.com"] });
+  assert.equal(sent.ConfigurationSetName, "oryxa-hub-dev");
+  assert.equal(sent.Content.Simple.Body.Html, undefined);
+  assert.ok(!sent.Content.Simple.Subject.Data.includes("\r"));
+  assert.ok(!sent.Content.Simple.Subject.Data.includes("\n"));
+  assert.ok(sent.Content.Simple.Body.Text.Data.includes(`${WEB}/invite?token=tok_secret_123`));
+  assert.ok(!sent.Content.Simple.Subject.Data.includes("tok_secret_123"));
 });
