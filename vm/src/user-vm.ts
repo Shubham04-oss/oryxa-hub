@@ -1,0 +1,777 @@
+// Per-person Durable Object + Cloudflare Container manager: SQLite replay protection, per-boot
+// daemon token auth, control handover, encrypted R2 snapshots (workspace + browser profile),
+// periodic backups, graceful sleep backup, and epoch-fenced hard wipe.
+import { Container, type StopParams } from "@cloudflare/containers";
+import {
+  checkOutboundUrl,
+  extractLiveTicketProtocol,
+  type JtiStore,
+  verifyControlRequest,
+  verifyLiveTicket,
+  vmIdFor,
+} from "./auth.ts";
+import { decryptSnapshot, encryptSnapshot, type SnapshotPurpose } from "./crypto.ts";
+
+export interface Env {
+  USER_VM: DurableObjectNamespace;
+  VM_STORAGE: R2Bucket;
+  HUB_SANDBOX_SECRET: string;
+  HUB_DOMAIN?: string;
+  VM_LOCATION_HINT?: string;
+}
+
+export type Control = "agent" | "person";
+
+const BACKUP_INTERVAL_SECONDS = 5 * 60;
+const WIPE_CLOSE_CODE = 4003;
+
+function json(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function randomDaemonToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += (bytes[i] as number).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+export class UserVm extends Container<Env> {
+  override defaultPort = 8080;
+  override sleepAfter = "10m";
+  override enableInternet = true;
+  override pingEndpoint = "container/health";
+
+  readonly #activeLiveClients = new Set<WebSocket>();
+  readonly #inFlightBackups = new Set<Promise<void>>();
+  readonly #jtiStore: JtiStore;
+  #backupScheduled = false;
+  #restoredInMemory = false;
+  #restorePromise: Promise<void> | null = null;
+  #bootGeneration = 0;
+  #inFlightBootGeneration: number | null = null;
+  #daemonToken: string | null = null;
+  #wipeEpoch = 0;
+  #schemaReady = false;
+
+  constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
+    super(ctx, env);
+    this.#jtiStore = {
+      consume: (jti, expiresAtSec, nowSec) => this.#consumeJti(jti, expiresAtSec, nowSec),
+    };
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.#ensureSchema();
+      this.#wipeEpoch = Number(this.#getMeta("wipe_epoch") ?? "0") || 0;
+      const persistedToken = this.#getMeta("daemon_token");
+      if (persistedToken) {
+        this.#daemonToken = persistedToken;
+        this.envVars = this.#buildEnvVars(persistedToken);
+        if (this.#isContainerRunning() && this.#getMeta("restored_boot_token") === persistedToken) {
+          this.#restoredInMemory = true;
+        }
+      }
+    });
+  }
+
+  #ensureSchema(): void {
+    if (this.#schemaReady) return;
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS vm_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS used_jti (
+        jti TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_used_jti_expires ON used_jti (expires_at);
+    `);
+    this.#schemaReady = true;
+  }
+
+  #getMeta(key: string): string | null {
+    const rows = this.ctx.storage.sql
+      .exec<{ value: string }>("SELECT value FROM vm_meta WHERE key = ?", key)
+      .toArray();
+    return rows[0]?.value ?? null;
+  }
+
+  #setMeta(key: string, value: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO vm_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    );
+  }
+
+  #deleteMeta(key: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM vm_meta WHERE key = ?", key);
+  }
+
+  #consumeJti(jti: string, expiresAtSec: number, nowSec: number): boolean {
+    this.ctx.storage.sql.exec("DELETE FROM used_jti WHERE expires_at <= ?", nowSec);
+    const existing = this.ctx.storage.sql
+      .exec<{ jti: string }>("SELECT jti FROM used_jti WHERE jti = ?", jti)
+      .toArray();
+    if (existing.length > 0) return false;
+    this.ctx.storage.sql.exec(
+      "INSERT INTO used_jti (jti, expires_at) VALUES (?, ?)",
+      jti,
+      expiresAtSec,
+    );
+    return true;
+  }
+
+  #control(): Control {
+    return this.#getMeta("control") === "person" ? "person" : "agent";
+  }
+
+  #currentWipeEpoch(): number {
+    const persisted = Number(this.#getMeta("wipe_epoch") ?? "0") || 0;
+    if (persisted > this.#wipeEpoch) this.#wipeEpoch = persisted;
+    return this.#wipeEpoch;
+  }
+
+  #bumpWipeEpoch(): number {
+    const next = this.#currentWipeEpoch() + 1;
+    this.#wipeEpoch = next;
+    this.#setMeta("wipe_epoch", String(next));
+    return next;
+  }
+
+  #isContainerRunning(): boolean {
+    return this.ctx.container?.running === true;
+  }
+
+  #buildEnvVars(daemonToken: string): Record<string, string> {
+    return {
+      DAEMON_TOKEN: daemonToken,
+      ...(this.env.HUB_DOMAIN ? { HUB_DOMAIN: this.env.HUB_DOMAIN } : {}),
+    };
+  }
+
+  #requireDaemonToken(): string {
+    const token = this.#daemonToken ?? this.#getMeta("daemon_token");
+    if (!token) {
+      throw new Error("Container daemon token is not initialized.");
+    }
+    this.#daemonToken = token;
+    return token;
+  }
+
+  /** Creates a Request to the container daemon authenticated with this boot's DAEMON_TOKEN. */
+  #daemonRequest(path: string, init: RequestInit = {}): Request {
+    const headers = new Headers(init.headers);
+    headers.set("x-daemon-token", this.#requireDaemonToken());
+    return new Request(`http://container${path}`, { ...init, headers });
+  }
+
+  /** Always drain containerFetch bodies to EOF so Cloudflare's inflight counter returns to 0 cleanly. */
+  async #drainResponse(res: Response): Promise<void> {
+    try {
+      await res.arrayBuffer();
+    } catch {
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Body may already be consumed or closed.
+      }
+    }
+  }
+
+  #r2Prefix(orgId: string, personId: string): string {
+    return `vms/${orgId}/${personId}/`;
+  }
+
+  #snapshotKey(orgId: string, personId: string, purpose: SnapshotPurpose): string {
+    return `${this.#r2Prefix(orgId, personId)}${purpose}.tar.zst.enc`;
+  }
+
+  /** Binds this Durable Object instance to a single verified `(orgId, personId)` principal. */
+  #bindPrincipal(orgId: string, personId: string): boolean {
+    const existingOrg = this.#getMeta("org_id");
+    const existingPerson = this.#getMeta("person_id");
+    if (existingOrg && existingPerson) {
+      return existingOrg === orgId && existingPerson === personId;
+    }
+    this.#setMeta("org_id", orgId);
+    this.#setMeta("person_id", personId);
+    this.#setMeta("wiped", "0");
+    return true;
+  }
+
+  /**
+   * Reset in-memory restore state when the container stops while no newer boot is in flight.
+   * Never wipe DAEMON_TOKEN or `#restorePromise` here: `@cloudflare/containers`'
+   * `startAndWaitForPorts()` invokes pending `onStop()` callbacks via `syncPendingStoppedEvents()`
+   * right as a new boot starts with a freshly generated token.
+   */
+  override onStop(_params: StopParams): void {
+    if (this.#inFlightBootGeneration !== null || this.#restorePromise !== null) {
+      return;
+    }
+    this.#restoredInMemory = false;
+    this.#deleteMeta("restored_boot_token");
+  }
+
+  /** Ensures container is running with a per-boot DAEMON_TOKEN and restores R2 before serving. */
+  async #ensureReady(orgId: string, personId: string): Promise<void> {
+    // Coalesce concurrent boots FIRST before inspecting container state, rotating DAEMON_TOKEN,
+    // or clearing restore state so simultaneous requests share one boot, token, and R2 restore.
+    if (this.#restorePromise) return this.#restorePromise;
+
+    const running = this.#isContainerRunning();
+    const hasToken = Boolean(this.#daemonToken ?? this.#getMeta("daemon_token"));
+    if (running && hasToken && this.#restoredInMemory) {
+      return;
+    }
+
+    const bootGen = ++this.#bootGeneration;
+    this.#inFlightBootGeneration = bootGen;
+
+    let readyTask!: Promise<void>;
+    readyTask = this.#bootAndRestore(orgId, personId, bootGen).finally(() => {
+      if (this.#restorePromise === readyTask) {
+        this.#restorePromise = null;
+      }
+      if (this.#inFlightBootGeneration === bootGen) {
+        this.#inFlightBootGeneration = null;
+      }
+    });
+
+    this.#restorePromise = readyTask;
+    return readyTask;
+  }
+
+  async #bootAndRestore(orgId: string, personId: string, bootGen: number): Promise<void> {
+    try {
+      let bootToken: string;
+      if (!this.#isContainerRunning()) {
+        this.#restoredInMemory = false;
+        this.#deleteMeta("restored_boot_token");
+        bootToken = randomDaemonToken();
+        this.#daemonToken = bootToken;
+        this.#setMeta("daemon_token", bootToken);
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
+      } else if (!this.#daemonToken && !this.#getMeta("daemon_token")) {
+        // Running container with unknown token (should not happen): restart cleanly with a fresh token.
+        this.#restoredInMemory = false;
+        this.#deleteMeta("restored_boot_token");
+        await this.destroy().catch(() => {});
+        if (this.#bootGeneration !== bootGen) {
+          throw new Error("Container boot superseded.");
+        }
+        bootToken = randomDaemonToken();
+        this.#daemonToken = bootToken;
+        this.#setMeta("daemon_token", bootToken);
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
+      } else {
+        bootToken = this.#requireDaemonToken();
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts();
+        if (this.#bootGeneration !== bootGen) {
+          throw new Error("Container boot superseded.");
+        }
+        if (this.#getMeta("restored_boot_token") === bootToken) {
+          this.#restoredInMemory = true;
+          return;
+        }
+      }
+
+      if (this.#bootGeneration !== bootGen) {
+        throw new Error("Container boot superseded.");
+      }
+
+      await this.#restoreFromR2(orgId, personId);
+
+      if (this.#bootGeneration !== bootGen) {
+        throw new Error("Container boot superseded.");
+      }
+
+      // Only mark restored AFTER both R2 restores succeed with res.ok === true!
+      this.#restoredInMemory = true;
+      this.#setMeta("restored_boot_token", bootToken);
+
+      const ctrlRes = await this.containerFetch(
+        this.#daemonRequest("/browser/control", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ control: this.#control() }),
+        }),
+      );
+      await this.#drainResponse(ctrlRes);
+    } catch (error) {
+      if (this.#bootGeneration === bootGen) {
+        this.#restoredInMemory = false;
+        if (!this.#isContainerRunning()) {
+          this.#daemonToken = null;
+          this.#deleteMeta("daemon_token");
+          this.#deleteMeta("restored_boot_token");
+        }
+      }
+      throw error;
+    }
+  }
+
+  async #restoreSnapshot(
+    orgId: string,
+    personId: string,
+    purpose: SnapshotPurpose,
+  ): Promise<void> {
+    const obj = await this.env.VM_STORAGE.get(this.#snapshotKey(orgId, personId, purpose));
+    if (!obj) return;
+    const encrypted = new Uint8Array(await obj.arrayBuffer());
+    const plaintext = await decryptSnapshot(
+      encrypted,
+      this.env.HUB_SANDBOX_SECRET,
+      orgId,
+      personId,
+      purpose,
+    );
+    const res = await this.containerFetch(
+      this.#daemonRequest(`/backup/restore?target=${purpose}`, {
+        method: "POST",
+        headers: { "content-type": "application/zstd" },
+        body: plaintext.slice().buffer,
+      }),
+    );
+    const ok = res.ok;
+    const status = res.status;
+    await this.#drainResponse(res);
+    if (!ok) {
+      throw new Error(`Failed to restore ${purpose} snapshot (status ${status}).`);
+    }
+  }
+
+  async #restoreFromR2(orgId: string, personId: string): Promise<void> {
+    await this.#restoreSnapshot(orgId, personId, "workspace");
+    await this.#restoreSnapshot(orgId, personId, "browser-profile");
+  }
+
+  async #backupSnapshot(
+    orgId: string,
+    personId: string,
+    purpose: SnapshotPurpose,
+  ): Promise<void> {
+    // Never back up an un-restored or wiped container — prevents empty containers clobbering R2.
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1" || !this.#isContainerRunning()) {
+      return;
+    }
+    const epoch = this.#currentWipeEpoch();
+    const task = (async () => {
+      const res = await this.containerFetch(
+        this.#daemonRequest("/backup/export", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: purpose }),
+        }),
+      );
+      if (!res.ok || res.status === 204) {
+        await this.#drainResponse(res);
+        return;
+      }
+      const plaintext = new Uint8Array(await res.arrayBuffer());
+      if (plaintext.byteLength === 0) return;
+      const encrypted = await encryptSnapshot(
+        plaintext,
+        this.env.HUB_SANDBOX_SECRET,
+        orgId,
+        personId,
+        purpose,
+      );
+      // Epoch + tombstone fence right before R2 write so a concurrent hard wipe is always final.
+      if (
+        !this.#restoredInMemory ||
+        this.#getMeta("wiped") === "1" ||
+        this.#currentWipeEpoch() !== epoch
+      ) {
+        return;
+      }
+      await this.env.VM_STORAGE.put(this.#snapshotKey(orgId, personId, purpose), encrypted, {
+        httpMetadata: { contentType: "application/octet-stream" },
+      });
+      if (
+        purpose === "workspace" &&
+        this.#getMeta("wiped") !== "1" &&
+        this.#currentWipeEpoch() === epoch
+      ) {
+        this.#setMeta("dirty", "0");
+      }
+    })();
+
+    this.#inFlightBackups.add(task);
+    try {
+      await task;
+    } finally {
+      this.#inFlightBackups.delete(task);
+    }
+  }
+
+  async #backupAll(): Promise<void> {
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1") return;
+    const orgId = this.#getMeta("org_id");
+    const personId = this.#getMeta("person_id");
+    if (!orgId || !personId) return;
+    await this.#backupSnapshot(orgId, personId, "workspace");
+    await this.#backupSnapshot(orgId, personId, "browser-profile");
+  }
+
+  async #markDirtyAndScheduleBackup(): Promise<void> {
+    this.#setMeta("dirty", "1");
+    if (this.#backupScheduled) return;
+    this.#backupScheduled = true;
+    // Use `@cloudflare/containers` scheduler so we never clobber the internal sleepAfter alarm.
+    await this.schedule(BACKUP_INTERVAL_SECONDS, "periodicBackup", {});
+  }
+
+  /** Periodic 5-minute backup callback invoked by `@cloudflare/containers` scheduler. */
+  async periodicBackup(): Promise<void> {
+    this.#backupScheduled = false;
+    this.ctx.storage.sql.exec(
+      "DELETE FROM used_jti WHERE expires_at <= ?",
+      Math.floor(Date.now() / 1000),
+    );
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1") return;
+    const dirty = this.#getMeta("dirty") === "1";
+    const browserActive = this.#getMeta("browser_active") === "1";
+    if (!dirty && !browserActive) return;
+    await this.#backupAll();
+    if (browserActive && this.#getMeta("wiped") !== "1") {
+      this.#backupScheduled = true;
+      await this.schedule(BACKUP_INTERVAL_SECONDS, "periodicBackup", {});
+    }
+  }
+
+  /** Graceful backup before the container sleeps after `sleepAfter` (10m) inactivity. */
+  override async onActivityExpired(): Promise<void> {
+    if (this.#restoredInMemory && this.#getMeta("wiped") !== "1") {
+      await this.#backupAll().catch(() => {});
+    }
+    if (this.#inFlightBootGeneration === null && this.#restorePromise === null) {
+      this.#restoredInMemory = false;
+    }
+    await super.onActivityExpired();
+  }
+
+  /**
+   * Hard wipe: records durable `wiped = 1` tombstone + bumps monotonic `wipe_epoch` (preserving
+   * `used_jti` and `container_schedules`!), closes live sockets with 4003, destroys container
+   * without backup, waits for any in-flight backups to settle, and purges all R2 objects.
+   */
+  async #hardWipe(orgId: string, personId: string): Promise<Response> {
+    this.#bumpWipeEpoch();
+    this.#setMeta("wiped", "1");
+    this.#setMeta("dirty", "0");
+    this.#setMeta("browser_active", "0");
+    this.#setMeta("control", "agent");
+    this.#deleteMeta("daemon_token");
+    this.#deleteMeta("restored_boot_token");
+
+    this.#bootGeneration += 1;
+    this.#inFlightBootGeneration = null;
+    this.#backupScheduled = false;
+    this.#restoredInMemory = false;
+    this.#restorePromise = null;
+    this.#daemonToken = null;
+    this.deleteSchedules("periodicBackup");
+
+    for (const ws of this.#activeLiveClients) {
+      try {
+        ws.close(WIPE_CLOSE_CODE, "VM wiped");
+      } catch {
+        // Ignore already-closed sockets.
+      }
+    }
+    this.#activeLiveClients.clear();
+
+    await this.destroy().catch(() => {});
+    if (this.#inFlightBackups.size > 0) {
+      await Promise.allSettled([...this.#inFlightBackups]);
+    }
+
+    const prefix = this.#r2Prefix(orgId, personId);
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await this.env.VM_STORAGE.list({ prefix, cursor });
+      if (page.objects.length > 0) {
+        await this.env.VM_STORAGE.delete(page.objects.map((obj) => obj.key));
+      }
+      if (!page.truncated) break;
+      cursor = page.cursor;
+    }
+
+    return json(200, { ok: true });
+  }
+
+  async #handleLiveUpgrade(request: Request, url: URL): Promise<Response> {
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+      return json(426, {
+        ok: false,
+        code: "upgrade_required",
+        error: "WebSocket upgrade required.",
+      });
+    }
+    if (url.search) {
+      return json(400, {
+        ok: false,
+        code: "query_not_allowed",
+        error: "Pass ticket in Sec-WebSocket-Protocol only.",
+      });
+    }
+    const vmId = url.pathname.slice("/live/".length);
+    const extracted = extractLiveTicketProtocol(request.headers.get("sec-websocket-protocol"));
+    if (!extracted) {
+      return json(401, { ok: false, code: "missing_ticket", error: "Missing live-view ticket." });
+    }
+    const verified = await verifyLiveTicket({
+      ticket: extracted.ticket,
+      expectedVmId: vmId,
+      secret: this.env.HUB_SANDBOX_SECRET,
+      jtiStore: this.#jtiStore,
+    });
+    if (!verified.ok) {
+      return json(401, { ok: false, code: verified.code, error: verified.error });
+    }
+    if (!this.#bindPrincipal(verified.orgId, verified.personId)) {
+      return json(403, {
+        ok: false,
+        code: "principal_mismatch",
+        error: "VM belongs to another principal.",
+      });
+    }
+    if (this.#getMeta("wiped") === "1") {
+      return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
+    }
+
+    await this.#ensureReady(verified.orgId, verified.personId);
+    const upstreamResponse = await super.fetch(
+      this.#daemonRequest("/display", {
+        headers: { Upgrade: "websocket", Connection: "Upgrade" },
+      }),
+    );
+    const upstreamSocket = upstreamResponse.webSocket;
+    if (!upstreamSocket) {
+      await this.#drainResponse(upstreamResponse);
+      return json(502, {
+        ok: false,
+        code: "display_unavailable",
+        error: "Display stream unavailable.",
+      });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+    server.accept();
+    upstreamSocket.accept();
+    this.#activeLiveClients.add(server);
+
+    const cleanup = () => {
+      this.#activeLiveClients.delete(server);
+      try {
+        upstreamSocket.close();
+      } catch {
+        // Ignore already-closed upstream.
+      }
+    };
+    server.addEventListener("message", (event) => {
+      upstreamSocket.send(event.data);
+    });
+    upstreamSocket.addEventListener("message", (event) => {
+      server.send(event.data);
+    });
+    server.addEventListener("close", cleanup);
+    server.addEventListener("error", cleanup);
+    upstreamSocket.addEventListener("close", () => {
+      this.#activeLiveClients.delete(server);
+      try {
+        server.close();
+      } catch {
+        // Ignore already-closed client.
+      }
+    });
+
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { "sec-websocket-protocol": extracted.protocol },
+    });
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    this.#ensureSchema();
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/live/")) {
+      return this.#handleLiveUpgrade(request, url);
+    }
+
+    const isExecWsUpgrade =
+      request.method === "GET" &&
+      url.pathname === "/v1/exec/ws" &&
+      (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+
+    const rawBody = isExecWsUpgrade ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
+    const verified = await verifyControlRequest({
+      method: request.method,
+      path: `${url.pathname}${url.search}`,
+      headers: request.headers,
+      body: rawBody,
+      secret: this.env.HUB_SANDBOX_SECRET,
+      jtiStore: this.#jtiStore,
+    });
+    if (!verified.ok) {
+      return json(401, { ok: false, code: verified.code, error: verified.error });
+    }
+    if (!this.#bindPrincipal(verified.orgId, verified.personId)) {
+      return json(403, {
+        ok: false,
+        code: "principal_mismatch",
+        error: "VM belongs to another principal.",
+      });
+    }
+
+    const { orgId, personId } = verified;
+    if (request.method === "DELETE" && url.pathname === "/v1/vm") {
+      return this.#hardWipe(orgId, personId);
+    }
+
+    // A brand-new authenticated control-plane request after a wipe starts fresh cleanly under a
+    // new wipe_epoch while preserving used_jti and container_schedules.
+    if (this.#getMeta("wiped") === "1") {
+      this.#bumpWipeEpoch();
+      this.#setMeta("wiped", "0");
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/browser/status") {
+      return json(200, {
+        ok: true,
+        vmId: await vmIdFor(orgId, personId),
+        control: this.#control(),
+      });
+    }
+
+    await this.#ensureReady(orgId, personId);
+
+    if (isExecWsUpgrade) {
+      await this.#markDirtyAndScheduleBackup();
+      return super.fetch(
+        this.#daemonRequest("/exec/ws", {
+          headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        }),
+      );
+    }
+
+    const daemonPath = url.pathname.replace(/^\/v1/, "");
+
+    if (request.method === "PUT" && url.pathname === "/v1/browser/control") {
+      const parsed = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as { control?: unknown };
+      if (parsed.control !== "agent" && parsed.control !== "person") {
+        return json(400, {
+          ok: false,
+          code: "invalid_control",
+          error: "Control must be agent or person.",
+        });
+      }
+      const prev = this.#control();
+      const changed = prev !== parsed.control;
+      this.#setMeta("control", parsed.control);
+      const ctrlRes = await this.containerFetch(
+        this.#daemonRequest("/browser/control", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ control: parsed.control }),
+        }),
+      );
+      const ctrlOk = ctrlRes.ok;
+      await this.#drainResponse(ctrlRes);
+      if (!ctrlOk) {
+        return json(502, {
+          ok: false,
+          code: "control_failed",
+          error: "Failed to update browser control state.",
+        });
+      }
+      // Giving control back to the agent immediately persists the user's fresh browser cookies/profile.
+      if (parsed.control === "agent" && changed) {
+        await this.#backupSnapshot(orgId, personId, "browser-profile");
+      }
+      return json(200, { ok: true, changed, control: parsed.control });
+    }
+
+    if (
+      url.pathname === "/v1/browser/open" ||
+      url.pathname === "/v1/browser/look" ||
+      url.pathname === "/v1/browser/act"
+    ) {
+      if (this.#control() === "person") {
+        return json(409, {
+          ok: false,
+          code: "page_held",
+          error:
+            "The person has the page now. Say what you are waiting for and stop: they will give it back.",
+        });
+      }
+      if (url.pathname === "/v1/browser/open") {
+        const parsed = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as { url?: unknown };
+        if (typeof parsed.url !== "string") {
+          return json(400, { ok: false, code: "invalid_url", error: "A URL is required." });
+        }
+        try {
+          checkOutboundUrl(parsed.url, { hubDomain: this.env.HUB_DOMAIN });
+        } catch (error) {
+          return json(400, {
+            ok: false,
+            code: "egress_refused",
+            error: error instanceof Error ? error.message : "URL refused.",
+          });
+        }
+      }
+      this.#setMeta("browser_active", "1");
+    }
+
+    const forwardHeaders = new Headers();
+    const contentType = request.headers.get("content-type");
+    if (contentType) forwardHeaders.set("content-type", contentType);
+    const accept = request.headers.get("accept");
+    if (accept) forwardHeaders.set("accept", accept);
+
+    const requestBootGen = this.#bootGeneration;
+    const response = await this.containerFetch(
+      this.#daemonRequest(`${daemonPath}${url.search}`, {
+        method: request.method,
+        headers: forwardHeaders,
+        body: rawBody.byteLength > 0 ? rawBody : undefined,
+      }),
+    );
+
+    if (
+      !this.#isContainerRunning() &&
+      this.#bootGeneration === requestBootGen &&
+      this.#inFlightBootGeneration === null &&
+      this.#restorePromise === null
+    ) {
+      this.#restoredInMemory = false;
+      this.#deleteMeta("restored_boot_token");
+    }
+
+    if (
+      url.pathname === "/v1/exec" ||
+      url.pathname === "/v1/fs/write" ||
+      url.pathname === "/v1/fs/mkdir" ||
+      url.pathname === "/v1/fs/remove"
+    ) {
+      await this.#markDirtyAndScheduleBackup();
+    } else if (url.pathname === "/v1/browser/close") {
+      this.#setMeta("browser_active", "0");
+    }
+
+    return response;
+  }
+}

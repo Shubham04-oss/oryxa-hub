@@ -140,6 +140,36 @@ variable "composio_apps" {
   default     = false
 }
 
+variable "cloudflare_sandbox" {
+  type        = bool
+  description = "Enable per-person Cloudflare Container VMs: creates the R2 bucket, /live/* Worker route, and injects HUB_SANDBOX_URL and HUB_SANDBOX_SECRET into the hub container only."
+  default     = false
+}
+
+variable "sandbox_url" {
+  type        = string
+  description = "HUB_SANDBOX_URL: https URL of the Cloudflare Worker that manages per-person VMs; empty while cloudflare_sandbox is off."
+  default     = ""
+  validation {
+    condition     = var.sandbox_url == "" || can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$", var.sandbox_url))
+    error_message = "sandbox_url must be empty or start with https://."
+  }
+  validation {
+    condition     = !var.cloudflare_sandbox || var.sandbox_url != ""
+    error_message = "sandbox_url must be set when cloudflare_sandbox is true."
+  }
+}
+
+variable "sandbox_worker_name" {
+  type        = string
+  description = "Cloudflare Worker script name serving /live/* for per-person VMs (vm/wrangler.jsonc)."
+  default     = "oryxa-hub-dev-vm"
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9_-]{0,62}$", var.sandbox_worker_name))
+    error_message = "sandbox_worker_name must be a valid Cloudflare Worker script name."
+  }
+}
+
 # The first apply has no image yet: the service fails to start until the first deploy.
 variable "image_tag" {
   type    = string

@@ -1,0 +1,96 @@
+# Oryxa Hub Per-Person VM Worker (`vm/`)
+
+Standalone Cloudflare Worker + SQLite Durable Object (`UserVm`) + Cloudflare Container (`standard-1`)
+providing each verified person with an isolated persistent workspace (`/workspace`), command runner,
+and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
+
+## Architecture
+
+- **Worker (`src/index.ts`)**: Authenticates Hub control-plane RPCs (including `/v1/exec/ws` live
+  streaming upgrades) with HMAC-SHA256 + 30s clock skew + replay protection, authenticates
+  `/live/:vmId` WebSocket upgrades with single-use 60s HKDF-SHA256 (`"live-view"`) JWS tickets
+  passed via `Sec-WebSocket-Protocol: oryxa-live.<jwt>`, and routes strictly to
+  `USER_VM.idFromName("${orgId}:${personId}")`.
+- **Durable Object (`src/user-vm.ts`)**: SQLite-backed `UserVm` extending `@cloudflare/containers`
+  `Container` (`instance_type: "standard-1"`, `sleepAfter: "10m"`, `locationHint: "apac"`).
+  Passes a fresh per-boot 32-byte hex `DAEMON_TOKEN` to the container, tracks `control`
+  (`"agent" | "person"`), burned `jti`s, dirty workspace state, active live-view WebSockets,
+  periodic 5-minute backups, immediate encrypted browser-profile backups on Give Back
+  (`control: "agent"`), graceful backup on `onActivityExpired`, and epoch-fenced hard wipe on
+  `DELETE /v1/vm` (preserving `used_jti` and `container_schedules`).
+- **Container Daemon (`daemon/server.ts`, `daemon/rfb.ts`)**: Runs as non-root user `vm` on `:8080`
+  (owning `/home/vm/.oryxa/browser-profile` with mode `700`), requires constant-time
+  `x-daemon-token` on every route except `/health`, spawns `/exec` and `/exec/ws` commands as
+  unprivileged user `agent` (failing closed when `network: "offline"` isolation is unavailable),
+  aborts in-flight browser steps on Take Over, and enforces strict RFB 3.8 + noVNC framing on
+  `/display`.
+- **R2 Persistence** (both snapshots encrypted with per-user, per-purpose HKDF-SHA256 + AES-256-GCM
+  with AAD `${orgId}:${personId}:${purpose}`):
+  - `vms/${orgId}/${personId}/workspace.tar.zst.enc`
+  - `vms/${orgId}/${personId}/browser-profile.tar.zst.enc`
+
+## Owner Deployment Runbook
+
+Only the owner deploys Cloudflare Workers and applies OpenTofu infrastructure (`docs/deploy.md`).
+Ensure your `CLOUDFLARE_API_TOKEN` includes **Account, Workers R2 Storage, Edit** in addition to the
+permissions listed in `docs/deploy.md`.
+
+**Order matters:** the R2 bucket must exist before `wrangler deploy`, and the Worker must exist
+before OpenTofu attaches the `hub.<domain>/live/*` route.
+
+1. **Ensure the empty AWS secret container exists** (already created by `tofu apply` even while
+   `cloudflare_sandbox = false`):
+
+   ```sh
+   cd infra/envs/dev
+   tofu plan -var-file=dev.tfvars -out=dev.tfplan
+   tofu apply dev.tfplan
+   ```
+
+2. **Generate the shared secret** (32+ bytes, never commit or paste in Linear) **and store it in
+   AWS Secrets Manager BEFORE flipping `cloudflare_sandbox = true`**:
+
+   ```sh
+   SECRET=$(openssl rand -base64 48)
+   aws secretsmanager put-secret-value \
+     --secret-id oryxa-hub-dev/hub/sandbox-secret \
+     --secret-string "$SECRET"
+   ```
+
+3. **Create the R2 bucket FIRST** (set `cloudflare_sandbox = true`, `sandbox_url`, and
+   `sandbox_worker_name` in `infra/envs/dev/dev.tfvars`, then target only the R2 bucket so OpenTofu
+   owns it before `wrangler deploy`):
+
+   ```hcl
+   # infra/envs/dev/dev.tfvars
+   cloudflare_sandbox  = true
+   sandbox_url         = "https://oryxa-hub-dev-vm.<your-subdomain>.workers.dev"
+   sandbox_worker_name = "oryxa-hub-dev-vm"
+   ```
+
+   ```sh
+   cd infra/envs/dev
+   tofu apply -var-file=dev.tfvars -target='cloudflare_r2_bucket.vms[0]'
+   ```
+
+4. **Install Worker dependencies, upload `HUB_SANDBOX_SECRET`, and deploy the Worker + Container**
+   (Docker must be running locally for container builds):
+
+   ```sh
+   cd vm
+   pnpm install --frozen-lockfile
+   printf '%s' "$SECRET" | pnpm exec wrangler secret put HUB_SANDBOX_SECRET
+   unset SECRET
+   pnpm exec wrangler deploy
+   ```
+
+5. **Attach the Cloudflare `/live/*` route and inject ECS env/secret** with a full OpenTofu apply:
+
+   ```sh
+   cd infra/envs/dev
+   tofu plan -var-file=dev.tfvars -out=dev.tfplan
+   tofu apply dev.tfplan
+   ```
+
+   This attaches `hub.<domain>/live/*` to the deployed `oryxa-hub-dev-vm` Worker and injects
+   `HUB_SANDBOX_URL` + `HUB_SANDBOX_SECRET` into the `hub` ECS container only.

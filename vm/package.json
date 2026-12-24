@@ -1,0 +1,25 @@
+{
+  "name": "oryxa-hub-vm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "tsc --noEmit && node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "26.6.12",
+    "@types/ws": "8.18.2",
+    "playwright-core": "1.66.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.177.0",
+    "ws": "8.23.4"
+  }
+}

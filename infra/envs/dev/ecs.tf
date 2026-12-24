@@ -17,7 +17,7 @@ locals {
   # cloudflare/cloudflared:2026.10.7, multi-arch index; ECS picks the linux/amd64 image.
   cloudflared_image = "docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba"
   hub_image         = "${aws_ecr_repository.hub.repository_url}:${var.image_tag}"
-  hub_environment = {
+  hub_environment = merge({
     PORT                     = "3000"
     HUB_AI_GATEWAY_URL       = var.ai_gateway_url
     HUB_MODEL                = var.model_default
@@ -34,7 +34,7 @@ locals {
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
-  }
+  }, var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {})
   logs = {
     for stream in ["hub", "cloudflared", "migrate", "events"] : stream => {
       logDriver = "awslogs"
@@ -69,6 +69,7 @@ resource "aws_ecs_task_definition" "hub" {
     secrets = concat(
       [for k, s in aws_secretsmanager_secret.hub : { name = local.secrets[k][1], valueFrom = s.arn }],
       var.composio_apps ? [{ name = "COMPOSIO_API_KEY", valueFrom = aws_secretsmanager_secret.composio_api_key.arn }] : [],
+      var.cloudflare_sandbox ? [{ name = "HUB_SANDBOX_SECRET", valueFrom = aws_secretsmanager_secret.sandbox_secret.arn }] : [],
     )
     # eve's public health route on loopback; the image has no curl, so node fetches it.
     healthCheck = {

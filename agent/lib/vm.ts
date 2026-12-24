@@ -1,0 +1,1027 @@
+// Hub client for per-person Cloudflare Sandbox VMs: HMAC-SHA256 control-plane RPCs and
+// 60-second single-use HKDF-SHA256 live-view tickets. Zero new npm dependencies.
+import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import * as z from "zod";
+import { urlSetting } from "#lib/auth.ts";
+import type { Person } from "#lib/auth-person.ts";
+import { PageRefused } from "#lib/read-page.ts";
+
+export const MIN_SANDBOX_SECRET_LENGTH = 32;
+export const MAX_LIVE_TICKET_TTL_SECONDS = 60;
+export const LIVE_PROTOCOL_PREFIX = "oryxa-live.";
+const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
+
+export type VmControl = "agent" | "person";
+
+export type VmSettings = {
+  /** Base origin of the Cloudflare VM Worker (or local stand-in). */
+  readonly url: string;
+  /** Shared >=32-char secret for control-plane HMAC-SHA256 and HKDF("live-view") JWS tickets. */
+  readonly secret: string;
+  /** Origin serving `/live/:vmId` (e.g. `https://hub.oryxa.in`); defaults to `url`. */
+  readonly liveOrigin?: string;
+};
+
+/** The VM backend is not configured, unreachable, or answered unexpectedly. Never leaks secrets. */
+export class VmUnavailable extends Error {
+  override name = "VmUnavailable";
+  readonly status?: number;
+  readonly code?: string;
+  constructor(
+    message = "The sandbox VM is unavailable.",
+    options?: { status?: number; code?: string },
+  ) {
+    super(message);
+    this.status = options?.status;
+    this.code = options?.code;
+  }
+}
+
+/** The person currently holds control of the browser page; the agent must pause and wait. */
+export class VmPageHeld extends PageRefused {
+  override name = "VmPageHeld";
+  constructor(
+    message = "The person has the page now. Say what you are waiting for and stop: they will give it back.",
+  ) {
+    super(message);
+  }
+}
+
+/** A sandbox filesystem path operation was refused (directory read, path escape, etc.). */
+export class VmPathError extends Error {
+  override name = "VmPathError";
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Reads optional `HUB_SANDBOX_URL` and `HUB_SANDBOX_SECRET`; returns null when both are unset. */
+export function vmFromEnv(env: NodeJS.ProcessEnv = process.env): VmSettings | null {
+  const rawUrl = env.HUB_SANDBOX_URL?.trim() ?? "";
+  const secret = env.HUB_SANDBOX_SECRET ?? "";
+  if (!rawUrl && !secret) return null;
+  if (!rawUrl) throw new Error("HUB_SANDBOX_URL is not set");
+  if (!secret) throw new Error("HUB_SANDBOX_SECRET is not set");
+  if (secret.length < MIN_SANDBOX_SECRET_LENGTH) {
+    throw new Error(`HUB_SANDBOX_SECRET is shorter than ${MIN_SANDBOX_SECRET_LENGTH} characters`);
+  }
+  const url = urlSetting("HUB_SANDBOX_URL", rawUrl).origin;
+  const rawLive = env.HUB_WEB_ORIGIN?.trim();
+  const liveOrigin = rawLive ? urlSetting("HUB_WEB_ORIGIN", rawLive).origin : undefined;
+  return { url, secret, liveOrigin };
+}
+
+/** Deterministic, non-reversible VM identifier for one verified person in an organization. */
+export function vmIdFor(person: Pick<Person, "orgId" | "personId">): string {
+  if (!ID_PATTERN.test(person.orgId) || !ID_PATTERN.test(person.personId)) {
+    throw new VmUnavailable("Invalid principal identifier.");
+  }
+  const digest = createHash("sha256")
+    .update(`oryxa-vm-v1:${person.orgId}:${person.personId}`)
+    .digest("hex");
+  return `vm_${digest.slice(0, 32)}`;
+}
+
+/** Signs one Hub -> VM control-plane request using the exact canonical HMAC-SHA256 contract. */
+export function signControlHeaders(params: {
+  secret: string;
+  person: Pick<Person, "orgId" | "personId">;
+  method: string;
+  path: string;
+  body: Uint8Array | string;
+  timestampSec?: number;
+  jti?: string;
+}): Record<string, string> {
+  if (params.secret.length < MIN_SANDBOX_SECRET_LENGTH) {
+    throw new VmUnavailable("Sandbox secret is misconfigured.");
+  }
+  if (!ID_PATTERN.test(params.person.orgId) || !ID_PATTERN.test(params.person.personId)) {
+    throw new VmUnavailable("Invalid principal identifier.");
+  }
+  const timestamp = String(params.timestampSec ?? Math.floor(Date.now() / 1000));
+  const jti = params.jti ?? randomBytes(18).toString("base64url");
+  const bodySha256 = createHash("sha256").update(params.body).digest("hex");
+  const canonical = [
+    params.method.toUpperCase(),
+    params.path,
+    timestamp,
+    jti,
+    params.person.orgId,
+    params.person.personId,
+    bodySha256,
+  ].join("\n");
+  const signature = createHmac("sha256", params.secret).update(canonical).digest("base64url");
+  return {
+    "x-oryxa-timestamp": timestamp,
+    "x-oryxa-jti": jti,
+    "x-oryxa-org-id": params.person.orgId,
+    "x-oryxa-person-id": params.person.personId,
+    "x-oryxa-signature": signature,
+  };
+}
+
+export type VmLiveTicket = {
+  readonly ticket: string;
+  readonly protocol: string;
+  readonly vmId: string;
+  readonly expiresAt: number;
+};
+
+export type VmLiveUrl = VmLiveTicket & {
+  /** WebSocket address (`wss://.../live/:vmId`). Never carries the ticket in the query string. */
+  readonly url: string;
+};
+
+/** Mints a single-use <=60s JWS ticket for `/live/:vmId` signed with HKDF-SHA256 ("live-view"). */
+export function liveTicket(
+  settings: Pick<VmSettings, "secret">,
+  person: Pick<Person, "orgId" | "personId">,
+  vmId?: string,
+  options: { ttlSeconds?: number; nowSec?: number; jti?: string } = {},
+): VmLiveTicket {
+  if (settings.secret.length < MIN_SANDBOX_SECRET_LENGTH) {
+    throw new VmUnavailable("Sandbox secret is misconfigured.");
+  }
+  const expectedVmId = vmIdFor(person);
+  const resolvedVmId = vmId ?? expectedVmId;
+  if (resolvedVmId !== expectedVmId) {
+    throw new VmUnavailable("Requested VM does not belong to this person.");
+  }
+  const ttl = options.ttlSeconds ?? MAX_LIVE_TICKET_TTL_SECONDS;
+  if (!Number.isInteger(ttl) || ttl < 1 || ttl > MAX_LIVE_TICKET_TTL_SECONDS) {
+    throw new RangeError(
+      `Live-view ticket TTL must be between 1 and ${MAX_LIVE_TICKET_TTL_SECONDS}s.`,
+    );
+  }
+  const iat = options.nowSec ?? Math.floor(Date.now() / 1000);
+  const exp = iat + ttl;
+  const jti = options.jti ?? randomBytes(18).toString("base64url");
+
+  const headerPart = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString(
+    "base64url",
+  );
+  const payloadPart = Buffer.from(
+    JSON.stringify({
+      purpose: "live-view",
+      vmId: resolvedVmId,
+      orgId: person.orgId,
+      personId: person.personId,
+      jti,
+      iat,
+      exp,
+    }),
+  ).toString("base64url");
+  const signingInput = `${headerPart}.${payloadPart}`;
+  const key = Buffer.from(hkdfSync("sha256", settings.secret, "", "live-view", 32));
+  const sig = createHmac("sha256", key).update(signingInput).digest("base64url");
+  const ticket = `${signingInput}.${sig}`;
+  return {
+    ticket,
+    protocol: `${LIVE_PROTOCOL_PREFIX}${ticket}`,
+    vmId: resolvedVmId,
+    expiresAt: exp,
+  };
+}
+
+export type VmExecOptions = {
+  readonly command: string;
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly stdin?: Uint8Array | string;
+  readonly network?: "offline" | "online";
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+};
+
+export type VmExecResult = {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+};
+
+export type VmExecStream = {
+  readonly stdout: ReadableStream<Uint8Array>;
+  readonly stderr: ReadableStream<Uint8Array>;
+  wait(): Promise<{ readonly exitCode: number }>;
+  kill(): Promise<void>;
+};
+
+export type VmExecInteractiveStream = VmExecStream & {
+  readonly stdin: WritableStream<Uint8Array>;
+};
+
+export type VmStat = {
+  readonly exists: boolean;
+  readonly isFile: boolean;
+  readonly isDirectory: boolean;
+  readonly size: number;
+  readonly mtimeMs: number;
+};
+
+export type VmDirEntry = {
+  readonly name: string;
+  readonly isFile: boolean;
+  readonly isDirectory: boolean;
+  readonly size: number;
+};
+
+export type VmBrowserPage = {
+  readonly url: string;
+  readonly title: string;
+  readonly text: string;
+  readonly truncated: boolean;
+};
+
+export type VmBrowserAct = {
+  readonly site: string;
+  readonly action: "click" | "type" | "select";
+  readonly role: string;
+  readonly name: string;
+  readonly nth?: number;
+  readonly text?: string;
+  readonly enter?: boolean;
+};
+
+const execResultSchema = z.object({
+  exitCode: z.number().int(),
+  stdout: z.string(),
+  stderr: z.string(),
+});
+
+const readFileSchema = z.object({
+  contentBase64: z.string(),
+  size: z.number().int().nonnegative(),
+});
+
+const statSchema = z.object({
+  exists: z.boolean(),
+  isFile: z.boolean(),
+  isDirectory: z.boolean(),
+  size: z.number().int().nonnegative(),
+  mtimeMs: z.number(),
+});
+
+const listDirSchema = z.object({
+  entries: z.array(
+    z.object({
+      name: z.string(),
+      isFile: z.boolean(),
+      isDirectory: z.boolean(),
+      size: z.number().int().nonnegative(),
+    }),
+  ),
+});
+
+const browserPageSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  text: z.string(),
+  truncated: z.boolean(),
+});
+
+const handOverSchema = z.object({
+  changed: z.boolean(),
+  control: z.enum(["agent", "person"]),
+});
+
+const browserStatusSchema = z.object({
+  vmId: z.string(),
+  control: z.enum(["agent", "person"]),
+});
+
+function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function errorCodeFromBody(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as { code?: unknown };
+    return typeof parsed.code === "string" && /^[\w-]{1,64}$/.test(parsed.code)
+      ? parsed.code
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeRefusalMessage(code: string | undefined): string {
+  switch (code) {
+    case "egress_refused":
+      return "That address cannot be opened from the sandbox browser.";
+    case "path_outside_sandbox":
+      return "Path is outside allowed sandbox directories.";
+    case "is_directory":
+      return "Path is a directory.";
+    default:
+      return "The sandbox refused the request.";
+  }
+}
+
+/** Creates a typed Hub client for one VM backend configuration. */
+export function vmClient(settings: VmSettings) {
+  const baseOrigin = urlSetting("HUB_SANDBOX_URL", settings.url).origin;
+  if (settings.secret.length < MIN_SANDBOX_SECRET_LENGTH) {
+    throw new VmUnavailable("Sandbox secret is misconfigured.");
+  }
+
+  async function rpc<T>(params: {
+    person: Pick<Person, "orgId" | "personId">;
+    method: "GET" | "POST" | "PUT" | "DELETE";
+    path: string;
+    body?: Record<string, unknown>;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    accept404?: true;
+    parse: (data: unknown) => T;
+  }): Promise<T | null> {
+    const rawBody = params.body === undefined ? "" : JSON.stringify(params.body);
+    const authHeaders = signControlHeaders({
+      secret: settings.secret,
+      person: params.person,
+      method: params.method,
+      path: params.path,
+      body: rawBody,
+    });
+    const signal = combineSignals(params.timeoutMs ?? 30_000, params.signal);
+
+    let response: Response;
+    try {
+      response = await fetch(`${baseOrigin}${params.path}`, {
+        method: params.method,
+        headers: {
+          ...authHeaders,
+          ...(rawBody ? { "content-type": "application/json" } : {}),
+        },
+        body: rawBody || undefined,
+        // Never follow redirects so HMAC headers can never leak to another origin.
+        redirect: "error",
+        signal,
+      });
+    } catch (error) {
+      if (params.signal?.aborted) throw params.signal.reason ?? new Error("Aborted");
+      const name = error instanceof Error ? error.name : "Error";
+      throw new VmUnavailable(`Sandbox VM request failed (${name}).`);
+    }
+
+    if (params.accept404 && response.status === 404) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+
+    const text = await response.text().catch(() => "");
+    if (!response.ok) {
+      const code = errorCodeFromBody(text);
+      if (response.status === 409 && code === "page_held") {
+        throw new VmPageHeld();
+      }
+      if (code === "egress_refused" || code === "page_refused") {
+        throw new PageRefused(safeRefusalMessage(code));
+      }
+      if (code === "is_directory" || code === "path_outside_sandbox") {
+        throw new VmPathError(code, safeRefusalMessage(code));
+      }
+      throw new VmUnavailable(`Sandbox VM answered with status ${response.status}.`, {
+        status: response.status,
+        code,
+      });
+    }
+
+    try {
+      return params.parse(text ? JSON.parse(text) : undefined);
+    } catch {
+      throw new VmUnavailable("Sandbox VM answered with an unexpected payload.");
+    }
+  }
+
+  function execPayload(options: VmExecOptions): Record<string, unknown> {
+    const stdinBase64 =
+      options.stdin === undefined
+        ? undefined
+        : typeof options.stdin === "string"
+          ? Buffer.from(options.stdin, "utf8").toString("base64")
+          : Buffer.from(options.stdin).toString("base64");
+    return {
+      command: options.command,
+      ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.env ? { env: options.env } : {}),
+      ...(stdinBase64 !== undefined ? { stdinBase64 } : {}),
+      network: options.network ?? "offline",
+      ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    };
+  }
+
+  return {
+    vmIdFor,
+
+    liveTicket(
+      person: Pick<Person, "orgId" | "personId">,
+      vmId?: string,
+      options?: { ttlSeconds?: number; nowSec?: number; jti?: string },
+    ): VmLiveTicket {
+      return liveTicket(settings, person, vmId, options);
+    },
+
+    browserLiveUrl(
+      person: Pick<Person, "orgId" | "personId">,
+      options?: { origin?: string; ttlSeconds?: number; nowSec?: number; jti?: string },
+    ): VmLiveUrl {
+      const originUrl = new URL(options?.origin ?? settings.liveOrigin ?? baseOrigin);
+      const wsProtocol = originUrl.protocol === "http:" ? "ws:" : "wss:";
+      const minted = liveTicket(settings, person, undefined, options);
+      // Never embed the ticket in the URL query string — callers send `protocol` via Sec-WebSocket-Protocol.
+      return {
+        ...minted,
+        url: `${wsProtocol}//${originUrl.host}/live/${minted.vmId}`,
+      };
+    },
+
+    async exec(
+      person: Pick<Person, "orgId" | "personId">,
+      options: VmExecOptions,
+    ): Promise<VmExecResult> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/exec",
+        body: execPayload(options),
+        timeoutMs: Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000),
+        signal: options.signal,
+        parse: (data) => execResultSchema.parse(data),
+      });
+      return result as VmExecResult;
+    },
+
+    /** Starts a streaming command execution supporting NDJSON chunks and abort/kill. */
+    async execStream(
+      person: Pick<Person, "orgId" | "personId">,
+      options: VmExecOptions,
+    ): Promise<VmExecStream> {
+      const abort = new AbortController();
+      const onCallerAbort = () => abort.abort(options.signal?.reason);
+      if (options.signal) {
+        if (options.signal.aborted) abort.abort(options.signal.reason);
+        else options.signal.addEventListener("abort", onCallerAbort, { once: true });
+      }
+      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const timeout = AbortSignal.timeout(ceilingMs);
+      const signal = AbortSignal.any([abort.signal, timeout]);
+
+      const rawBody = JSON.stringify(execPayload(options));
+      const authHeaders = signControlHeaders({
+        secret: settings.secret,
+        person,
+        method: "POST",
+        path: "/v1/exec",
+        body: rawBody,
+      });
+
+      let response: Response;
+      try {
+        response = await fetch(`${baseOrigin}/v1/exec`, {
+          method: "POST",
+          headers: {
+            ...authHeaders,
+            "content-type": "application/json",
+            accept: "application/x-ndjson, application/json",
+          },
+          body: rawBody,
+          redirect: "error",
+          signal,
+        });
+      } catch (error) {
+        options.signal?.removeEventListener("abort", onCallerAbort);
+        if (options.signal?.aborted) throw options.signal.reason ?? new Error("Aborted");
+        const name = error instanceof Error ? error.name : "Error";
+        throw new VmUnavailable(`Sandbox VM exec failed (${name}).`);
+      }
+
+      if (!response.ok) {
+        options.signal?.removeEventListener("abort", onCallerAbort);
+        const text = await response.text().catch(() => "");
+        const code = errorCodeFromBody(text);
+        if (code === "path_outside_sandbox") {
+          throw new VmPathError(code, safeRefusalMessage(code));
+        }
+        throw new VmUnavailable(`Sandbox VM answered with status ${response.status}.`, {
+          status: response.status,
+          code,
+        });
+      }
+
+      let outController!: ReadableStreamDefaultController<Uint8Array>;
+      let errController!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({
+        start(controller) {
+          outController = controller;
+        },
+      });
+      const stderr = new ReadableStream<Uint8Array>({
+        start(controller) {
+          errController = controller;
+        },
+      });
+
+      const contentType = response.headers.get("content-type") ?? "";
+      let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      const done = (async (): Promise<{ readonly exitCode: number }> => {
+        try {
+          if (contentType.includes("application/x-ndjson") && response.body) {
+            const reader = response.body.getReader();
+            activeReader = reader;
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let exitCode = 0;
+            for (;;) {
+              const { value, done: streamDone } = await reader.read();
+              if (streamDone) break;
+              buffer += decoder.decode(value, { stream: true });
+              let nl = buffer.indexOf("\n");
+              while (nl >= 0) {
+                const line = buffer.slice(0, nl).trim();
+                buffer = buffer.slice(nl + 1);
+                if (line) {
+                  const frame = JSON.parse(line) as {
+                    stream?: "stdout" | "stderr";
+                    data?: string;
+                    exitCode?: number;
+                  };
+                  if (frame.stream === "stdout" && typeof frame.data === "string") {
+                    outController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+                  } else if (frame.stream === "stderr" && typeof frame.data === "string") {
+                    errController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+                  } else if (typeof frame.exitCode === "number") {
+                    exitCode = frame.exitCode;
+                  }
+                }
+                nl = buffer.indexOf("\n");
+              }
+            }
+            return { exitCode };
+          }
+          const parsed = execResultSchema.parse(await response.json());
+          if (parsed.stdout) outController.enqueue(new TextEncoder().encode(parsed.stdout));
+          if (parsed.stderr) errController.enqueue(new TextEncoder().encode(parsed.stderr));
+          return { exitCode: parsed.exitCode };
+        } catch (error) {
+          if (abort.signal.aborted) return { exitCode: 137 };
+          throw error;
+        } finally {
+          options.signal?.removeEventListener("abort", onCallerAbort);
+          try {
+            outController.close();
+          } catch {
+            // Stream already closed.
+          }
+          try {
+            errController.close();
+          } catch {
+            // Stream already closed.
+          }
+        }
+      })();
+
+      return {
+        stdout,
+        stderr,
+        wait: () => done,
+        async kill() {
+          abort.abort();
+          await activeReader?.cancel().catch(() => {});
+          await done.catch(() => {});
+        },
+      };
+    },
+
+    /** Starts a live bidirectional streaming command over WebSocket `/v1/exec/ws` (supports live stdin). */
+    async execInteractive(
+      person: Pick<Person, "orgId" | "personId">,
+      options: VmExecOptions,
+    ): Promise<VmExecInteractiveStream> {
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? new Error("Aborted");
+      }
+      const path = "/v1/exec/ws";
+      const authHeaders = signControlHeaders({
+        secret: settings.secret,
+        person,
+        method: "GET",
+        path,
+        body: "",
+      });
+      const base = new URL(baseOrigin);
+      const wsProtocol = base.protocol === "http:" ? "ws:" : "wss:";
+      const wsUrl = `${wsProtocol}//${base.host}${path}`;
+
+      // Node 24/26 built-in WebSocket (undici) accepts custom handshake headers in the second argument.
+      const ws = new WebSocket(wsUrl, {
+        headers: authHeaders,
+      } as unknown as string[]);
+
+      let outController!: ReadableStreamDefaultController<Uint8Array>;
+      let errController!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({
+        start(controller) {
+          outController = controller;
+        },
+      });
+      const stderr = new ReadableStream<Uint8Array>({
+        start(controller) {
+          errController = controller;
+        },
+      });
+
+      let resolveStarted!: () => void;
+      let rejectStarted!: (err: Error) => void;
+      let startedSettled = false;
+      const started = new Promise<void>((res, rej) => {
+        resolveStarted = () => {
+          if (startedSettled) return;
+          startedSettled = true;
+          res();
+        };
+        rejectStarted = (err) => {
+          if (startedSettled) return;
+          startedSettled = true;
+          rej(err);
+        };
+      });
+
+      let resolveExit!: (result: { readonly exitCode: number }) => void;
+      let exitSettled = false;
+      const done = new Promise<{ readonly exitCode: number }>((res) => {
+        resolveExit = (result) => {
+          if (exitSettled) return;
+          exitSettled = true;
+          res(result);
+        };
+      });
+
+      const closeStreams = () => {
+        try {
+          outController.close();
+        } catch {
+          // Stream already closed.
+        }
+        try {
+          errController.close();
+        } catch {
+          // Stream already closed.
+        }
+      };
+
+      const sendKillAndClose = () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "kill" }));
+          } catch {
+            // Socket closing.
+          }
+        }
+        try {
+          ws.close();
+        } catch {
+          // Already closed.
+        }
+      };
+
+      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const timer = setTimeout(sendKillAndClose, ceilingMs);
+      timer.unref?.();
+
+      const onCallerAbort = () => sendKillAndClose();
+      options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+      const cleanupListeners = () => {
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onCallerAbort);
+      };
+
+      ws.addEventListener("open", () => {
+        ws.send(
+          JSON.stringify({
+            type: "start",
+            ...execPayload(options),
+          }),
+        );
+      });
+
+      ws.addEventListener("message", (event) => {
+        const text = typeof event.data === "string" ? event.data : String(event.data);
+        let frame: {
+          type?: string;
+          data?: string;
+          exitCode?: number;
+          code?: string;
+          error?: string;
+        };
+        try {
+          frame = JSON.parse(text) as typeof frame;
+        } catch {
+          return;
+        }
+        if (frame.type === "started") {
+          resolveStarted();
+        } else if (frame.type === "stdout" && typeof frame.data === "string") {
+          outController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+        } else if (frame.type === "stderr" && typeof frame.data === "string") {
+          errController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+        } else if (frame.type === "exit") {
+          cleanupListeners();
+          closeStreams();
+          resolveExit({ exitCode: typeof frame.exitCode === "number" ? frame.exitCode : 137 });
+        } else if (frame.type === "error") {
+          const code = typeof frame.code === "string" ? frame.code : undefined;
+          const err =
+            code === "path_outside_sandbox"
+              ? new VmPathError(code, safeRefusalMessage(code))
+              : new VmUnavailable(frame.error ?? "Sandbox VM exec error.", { code });
+          cleanupListeners();
+          rejectStarted(err);
+          closeStreams();
+          resolveExit({ exitCode: 126 });
+        }
+      });
+
+      ws.addEventListener("error", () => {
+        cleanupListeners();
+        rejectStarted(new VmUnavailable("Sandbox VM interactive exec connection failed."));
+        closeStreams();
+        resolveExit({ exitCode: 137 });
+      });
+
+      ws.addEventListener("close", () => {
+        cleanupListeners();
+        rejectStarted(new VmUnavailable("Sandbox VM closed interactive exec stream before start."));
+        closeStreams();
+        resolveExit({ exitCode: 137 });
+      });
+
+      await started;
+
+      const stdin = new WritableStream<Uint8Array>({
+        write(chunk) {
+          if (ws.readyState !== WebSocket.OPEN) {
+            throw new Error("Interactive exec stdin is closed.");
+          }
+          ws.send(JSON.stringify({ type: "stdin", data: Buffer.from(chunk).toString("base64") }));
+        },
+        close() {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "stdin_eof" }));
+          }
+        },
+        abort() {
+          sendKillAndClose();
+        },
+      });
+
+      return {
+        stdin,
+        stdout,
+        stderr,
+        wait: () => done,
+        async kill() {
+          sendKillAndClose();
+          await done;
+        },
+      };
+    },
+
+    async readFile(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<Uint8Array | null> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/read",
+        body: { path },
+        signal: options?.signal,
+        accept404: true,
+        parse: (data) => readFileSchema.parse(data),
+      });
+      if (result === null) return null;
+      return new Uint8Array(Buffer.from(result.contentBase64, "base64"));
+    },
+
+    async writeFile(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      content: Uint8Array | string,
+      options?: { signal?: AbortSignal },
+    ): Promise<void> {
+      const bytes =
+        typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
+      await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/write",
+        body: { path, contentBase64: bytes.toString("base64") },
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+
+    async writeFiles(
+      person: Pick<Person, "orgId" | "personId">,
+      files: readonly { readonly path: string; readonly content: Uint8Array }[],
+      options?: { signal?: AbortSignal },
+    ): Promise<void> {
+      if (files.length === 0) return;
+      await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/write",
+        body: {
+          files: files.map((file) => ({
+            path: file.path,
+            contentBase64: Buffer.from(file.content).toString("base64"),
+          })),
+        },
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+
+    async stat(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<VmStat> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/stat",
+        body: { path },
+        signal: options?.signal,
+        parse: (data) => statSchema.parse(data),
+      });
+      return result as VmStat;
+    },
+
+    async listDir(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<VmDirEntry[]> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/list",
+        body: { path },
+        signal: options?.signal,
+        parse: (data) => listDirSchema.parse(data).entries,
+      });
+      return result as VmDirEntry[];
+    },
+
+    async mkdir(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<void> {
+      await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/mkdir",
+        body: { path },
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+
+    async remove(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { force?: boolean; recursive?: boolean; signal?: AbortSignal },
+    ): Promise<void> {
+      await rpc({
+        person,
+        method: "POST",
+        path: "/v1/fs/remove",
+        body: {
+          path,
+          force: Boolean(options?.force),
+          recursive: Boolean(options?.recursive),
+        },
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+
+    async browserOpen(
+      person: Pick<Person, "orgId" | "personId">,
+      url: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<VmBrowserPage> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/browser/open",
+        body: { url },
+        timeoutMs: 60_000,
+        signal: options?.signal,
+        parse: (data) => browserPageSchema.parse(data),
+      });
+      return result as VmBrowserPage;
+    },
+
+    async browserLook(
+      person: Pick<Person, "orgId" | "personId">,
+      options?: { signal?: AbortSignal },
+    ): Promise<VmBrowserPage> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/browser/look",
+        body: {},
+        timeoutMs: 60_000,
+        signal: options?.signal,
+        parse: (data) => browserPageSchema.parse(data),
+      });
+      return result as VmBrowserPage;
+    },
+
+    async browserAct(
+      person: Pick<Person, "orgId" | "personId">,
+      act: VmBrowserAct,
+      options?: { signal?: AbortSignal },
+    ): Promise<VmBrowserPage> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/browser/act",
+        body: act,
+        timeoutMs: 60_000,
+        signal: options?.signal,
+        parse: (data) => browserPageSchema.parse(data),
+      });
+      return result as VmBrowserPage;
+    },
+
+    async browserHandOver(
+      person: Pick<Person, "orgId" | "personId">,
+      control: VmControl,
+      options?: { signal?: AbortSignal },
+    ): Promise<{ readonly changed: boolean; readonly control: VmControl }> {
+      const result = await rpc({
+        person,
+        method: "PUT",
+        path: "/v1/browser/control",
+        body: { control },
+        signal: options?.signal,
+        parse: (data) => handOverSchema.parse(data),
+      });
+      return result as { readonly changed: boolean; readonly control: VmControl };
+    },
+
+    async browserStatus(
+      person: Pick<Person, "orgId" | "personId">,
+      options?: { signal?: AbortSignal },
+    ): Promise<{ readonly vmId: string; readonly control: VmControl }> {
+      const result = await rpc({
+        person,
+        method: "GET",
+        path: "/v1/browser/status",
+        signal: options?.signal,
+        parse: (data) => browserStatusSchema.parse(data),
+      });
+      return result as { readonly vmId: string; readonly control: VmControl };
+    },
+
+    async browserClose(
+      person: Pick<Person, "orgId" | "personId">,
+      options?: { signal?: AbortSignal },
+    ): Promise<void> {
+      await rpc({
+        person,
+        method: "POST",
+        path: "/v1/browser/close",
+        body: {},
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+
+    async wipeVm(
+      person: Pick<Person, "orgId" | "personId">,
+      options?: { signal?: AbortSignal },
+    ): Promise<void> {
+      await rpc({
+        person,
+        method: "DELETE",
+        path: "/v1/vm",
+        signal: options?.signal,
+        parse: () => undefined,
+      });
+    },
+  };
+}
+
+export type VmClient = ReturnType<typeof vmClient>;

@@ -11,6 +11,7 @@ locals {
       values(aws_secretsmanager_secret.hub)[*].arn,
       [aws_secretsmanager_secret.tunnel_token.arn],
       var.composio_apps ? [aws_secretsmanager_secret.composio_api_key.arn] : [],
+      var.cloudflare_sandbox ? [aws_secretsmanager_secret.sandbox_secret.arn] : [],
     )
     migrate = [
       local.db_master_secret_arn,

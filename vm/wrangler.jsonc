@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "oryxa-hub-dev-vm",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "containers": [
+    {
+      "class_name": "UserVm",
+      "image": "./Dockerfile",
+      "instance_type": "standard-1",
+      "max_instances": 100
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_VM",
+        "class_name": "UserVm"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserVm"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "VM_STORAGE",
+      "bucket_name": "oryxa-hub-dev-vms"
+    }
+  ],
+  "vars": {
+    "HUB_DOMAIN": "oryxa.in",
+    "VM_LOCATION_HINT": "apac"
+  }
+  // Secrets (never commit values — set with `wrangler secret put`):
+  //   HUB_SANDBOX_SECRET  Shared >=32-char HMAC/HKDF master secret matching AWS Secrets Manager
+}

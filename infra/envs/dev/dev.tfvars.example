@@ -25,6 +25,12 @@ signup_allow     = "you@example.com, example.com" # who may sign up: addresses a
 # the hub does not start (docs/deploy.md, Connected apps).
 # composio_apps = true
 
+# Per-person Cloudflare Container VMs (vm/README.md). Deploy vm/ with wrangler and set the matching
+# HUB_SANDBOX_SECRET value in AWS Secrets Manager before enabling.
+# cloudflare_sandbox  = true
+# sandbox_url         = "https://oryxa-hub-dev-vm.<account-subdomain>.workers.dev"
+# sandbox_worker_name = "oryxa-hub-dev-vm"
+
 # The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
 # github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
 
