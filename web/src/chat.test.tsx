@@ -1722,4 +1722,72 @@ describe("in-chat PageHeld browser recovery", () => {
     const { at } = await open({ messages: [heldReply, laterUser] });
     expect(at.textContent).not.toContain("You have the browser right now");
   });
+
+  it("works cleanly beside SeatPicker and FailureNotice, preserving focus and Mac seat fallback", async () => {
+    const { ClientError } = await import("eve/client");
+    const noMac = new ClientError(
+      409,
+      JSON.stringify({ ok: false, code: "mac_not_connected", error: "not connected" }),
+    );
+    window.thisMac = {
+      check: vi.fn(async (app: string) => ({
+        status: app === "claude" ? ("ready" as const) : ("signed_out" as const),
+      })),
+    } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+
+    const handCalls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = url.replace("/eve/v1/", "");
+      if (path === "hub/browser/current" && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          url: "wss://hub.example/live/vm_0123456789abcdef0123456789abcdef",
+          protocol: "oryxa-live.ticket",
+          control: "person",
+        });
+      }
+      if (path === "hub/browser/current" && init?.method === "PUT") {
+        handCalls.push(String(init.body ?? ""));
+        return Response.json({ ok: true });
+      }
+      const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
+      const me = { person: "p1", organization: { name: "Acme" }, role: "member" };
+      return Response.json({ ...me, agent, agents: [agent], ok: true });
+    });
+
+    const send = vi
+      .fn(async (..._: unknown[]) => ({ sessionId: "s1" }))
+      .mockImplementationOnce(async () => {
+        eve.now.error = noMac;
+        throw noMac;
+      });
+    const { at } = await open({ messages: [heldReply], send }, <PanelProbe />);
+
+    // Pick Claude on the Mac alongside the PageHeldCard.
+    await press("button", "Who answers: Our cloud", at);
+    await press("menuitemradio", "Claude");
+    expect(at.querySelector(".composer-seat")?.textContent).toBe("Claude");
+    expect(at.querySelectorAll("section.ask")).toHaveLength(1);
+
+    // Give back hands control back, sends to Claude, and on 409 shows FailureNotice with fallback.
+    const giveBackBtn = named("button", "Give back", at) as HTMLElement;
+    await act(async () => giveBackBtn.focus());
+    await press("button", "Give back", at);
+    await vi.waitFor(() => expect(handCalls).toEqual(['{"control":"agent"}']));
+    expect(send).toHaveBeenCalledWith("The page is yours again.", {
+      headers: { "x-oryxa-seat": "claude" },
+    });
+    expect(at.textContent).not.toContain("You have the browser right now");
+    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.querySelector("textarea")?.value).toBe("The page is yours again.");
+    // Focus safely returns to the composer when PageHeldCard unmounts.
+    expect(document.activeElement).toBe(at.querySelector("textarea"));
+
+    // Carrying on in our cloud clears the notice and sends without x-oryxa-seat.
+    eve.now.error = undefined;
+    await press("button", "Carry on in our cloud", at);
+    expect(send).toHaveBeenLastCalledWith("The page is yours again.");
+    expect(at.querySelector(".composer-seat")?.textContent).toBe("Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+  });
 });

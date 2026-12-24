@@ -665,6 +665,78 @@ describe("tool row", () => {
     expect(says([mac("write", "Edit a.ts"), no])).toBe("Edited a.ts, then you said no");
   });
 
+  it("formats cloud VM steps (bash, read_file, write_file, edit_file) alongside Mac and app steps", () => {
+    const cloud = (
+      id: string,
+      name: "bash" | "read_file" | "write_file" | "edit_file",
+      label: string,
+      state = "completed",
+      interaction?: object,
+    ) => call({ callId: id, name, label, state, input: {}, interaction });
+
+    expect(toolRow([cloud("b1", "bash", "Running a command", "running")], true)).toMatchObject({
+      says: "Running a command",
+      live: true,
+      stack: ["terminal"],
+    });
+    expect(toolRow([cloud("b1", "bash", "Ran a command")], false)).toMatchObject({
+      says: "Ran a command",
+      stack: ["terminal"],
+    });
+    expect(
+      toolRow(
+        [
+          cloud("b1", "bash", "Ran a networked command", "completed", {
+            status: "settled",
+            outcome: "accepted",
+          }),
+        ],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Ran a networked command, with your yes",
+      stack: ["terminal"],
+    });
+    expect(
+      toolRow([cloud("b1", "bash", "Ran a command"), cloud("b2", "bash", "Ran a command")], false),
+    ).toMatchObject({ says: "Ran 2 commands", stack: ["terminal"] });
+
+    expect(
+      toolRow(
+        [
+          cloud("r1", "read_file", "Read /workspace/a.ts"),
+          cloud("w1", "write_file", "Write /workspace/b.ts"),
+          cloud("e1", "edit_file", "Edit /workspace/a.ts"),
+        ],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Read /workspace/a.ts, wrote /workspace/b.ts, edited /workspace/a.ts",
+      stack: ["page", "pencil"],
+      openable: true,
+    });
+    expect(
+      says([
+        cloud("r1", "read_file", "Read /workspace/a.ts"),
+        cloud("r2", "read_file", "Read /workspace/b.ts"),
+        cloud("e1", "edit_file", "Edit /workspace/a.ts"),
+        cloud("e2", "edit_file", "Edit /workspace/b.ts"),
+      ]),
+    ).toBe("Read 2 files, edited 2 files");
+
+    // read_file only looks, while edit_file changes something.
+    const declinedBash = cloud("bn", "bash", "Running a networked command", "rejected", {
+      status: "settled",
+      outcome: "declined",
+    });
+    expect(says([cloud("r1", "read_file", "Read /workspace/a.ts"), declinedBash])).toBe(
+      "You said no, so nothing changed",
+    );
+    expect(says([cloud("e1", "edit_file", "Edit /workspace/a.ts"), declinedBash])).toBe(
+      "Edited /workspace/a.ts, then you said no",
+    );
+  });
+
   it("ignores prototype property names like constructor__x instead of throwing", () => {
     expect(isAppId("constructor")).toBe(false);
     expect(isAppId("toString")).toBe(false);

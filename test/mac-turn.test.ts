@@ -220,6 +220,7 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
+    assert.doesNotMatch(turn.first.about, /Using your cloud computer|\/workspace/);
     // The hub's key and the app's address are nothing the Mac needs.
     assert.doesNotMatch(JSON.stringify(turn.first), new RegExp(composio.settings.apiKey));
     assert.ok(!JSON.stringify(turn.first).includes(composio.url));
@@ -267,10 +268,20 @@ describe("their apps, on their own Mac", needsDatabase, () => {
   });
 
   test("a tool of the hub's that the Mac was not offered runs for nobody, by its name either", async () => {
-    const turn = await using("web_search", { query: "x" }, "do_anything");
-    const stop = await until("a stop", () => downs.find(({ type }) => type === "stop"));
-    assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
-    await turn.event("turn.completed");
+    for (const [tool, input] of [
+      ["web_search", { query: "x" }],
+      ["bash", { command: "id" }],
+      ["read_file", { filePath: "/workspace/a.txt" }],
+      ["write_file", { filePath: "/workspace/a.txt", content: "x" }],
+      ["edit_file", { path: "/workspace/a.txt", edits: [{ oldText: "a", newText: "b" }] }],
+    ] as const) {
+      const turn = await using(tool, input, "do_anything");
+      const stop = await until(`a stop for ${tool}`, () =>
+        downs.find((one) => one.type === "stop" && one.turn === turn.first.turn),
+      );
+      assert.deepEqual(stop, { type: "stop", turn: turn.first.turn }, tool);
+      await turn.event("turn.completed");
+    }
     assert.ok(!events.some(({ type }) => type === "tool.used"));
   });
 

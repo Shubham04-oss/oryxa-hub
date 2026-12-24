@@ -590,7 +590,11 @@ function wordsOf({ request: { title, prompt }, call }: Prompt): { title: string;
   return asks ? { title: asks, line: rest } : { title: prompt };
 }
 
-const icons: Record<string, IconName> = { browser_act: "globe", change_profile: "person" };
+const icons: Record<string, IconName> = {
+  bash: "terminal",
+  browser_act: "globe",
+  change_profile: "person",
+};
 
 const ARG_LABELS: Record<string, string> = {
   recipient_email: "To",

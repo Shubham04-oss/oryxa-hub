@@ -52,15 +52,25 @@ export function capabilitiesText(apps: {
     "# What you can use",
     "",
     "- Always: search the web, read web pages, use the browser beside the chat, and change the person's profile.",
-    apps.onMac &&
-      "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there.",
+    apps.onMac
+      ? "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there."
+      : "- On your cloud computer: read, write and edit files in `/workspace`, and run `bash` commands there.",
     apps.connected.length > 0
       ? `- Their connected apps: ${listed(apps.connected)}.`
       : "- They have connected no apps.",
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
+    ...(apps.onMac
+      ? []
+      : [
+          "",
+          "# Using your cloud computer",
+          "",
+          "- Your cloud computer has its own persistent `/workspace` folder for this person. Use `read_file`, `write_file`, `edit_file` and `bash` for code, files, scripts and data analysis there.",
+          "- `bash` runs offline by default. Set `network: true` only when a command needs the internet, and keep the command clear and exact so the person can read what they are approving.",
+        ]),
   ]
-    .filter(Boolean)
+    .filter((line): line is string => typeof line === "string")
     .join("\n");
 }
