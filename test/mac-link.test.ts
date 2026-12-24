@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { after, afterEach, before, describe, mock, test } from "node:test";
 import { streamText, tool } from "ai";
 import * as z from "zod";
+import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { transaction } from "#lib/db.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
@@ -18,9 +19,17 @@ import {
   isLive,
   openLink,
   type Step,
+  turnOver,
   type Up,
 } from "#lib/mac-link.ts";
-import { askedIn, INTERRUPTED, KEEP_ALIVE_MS, macModel, withoutMacSteps } from "#lib/mac-model.ts";
+import {
+  askedIn,
+  INTERRUPTED,
+  isCatalog,
+  KEEP_ALIVE_MS,
+  macModel,
+  withoutMacSteps,
+} from "#lib/mac-model.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -308,6 +317,31 @@ describe("the line to a person's Mac", () => {
       [1, 2, "stop", 3],
     );
   });
+
+  test("a turn that ends while the Mac waits for a tool's answer stops the Mac's agent", async () => {
+    const ada = someone();
+    const mac = macOn(openLink(ada, KEY));
+    const stops = () => mac.asked().filter(({ type }) => type === "stop").length;
+    // Answered, or never on a call: the Mac's agent is not left waiting.
+    askMac(ada, turnStep("t1", 1), () => {}).called();
+    askMac(ada, turnStep("t1", 2), () => {}).done();
+    for (const turn of ["t1", "t2"]) turnOver(ada, turn);
+    turnOver(someone(), "t1");
+    await settle();
+    assert.equal(stops(), 0);
+    askMac(ada, turnStep("t3"), () => {}).called();
+    turnOver(ada, "t3");
+    turnOver(ada, "t3");
+    await settle();
+    assert.equal(stops(), 1);
+    // With the Mac away it is told once back.
+    askMac(ada, turnStep("t4"), () => {}).called();
+    await mac.leave();
+    turnOver(ada, "t4");
+    const back = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(back.asked(), [{ type: "stop", turn: "t4" }]);
+  });
 });
 
 type Prompt = Parameters<typeof askedIn>[0];
@@ -355,33 +389,69 @@ describe("what a prompt asks of the Mac", () => {
     );
   });
 
-  test("an answer to the Mac's own call goes back under the Mac's id for it", () => {
-    const call = (id: string, mac?: string): Prompt[number] => ({
-      role: "assistant",
-      content: [
-        {
-          ...{ type: "tool-call", toolCallId: id, toolName: "change_profile", input: {} },
-          ...(mac && { providerOptions: { mac: { call: mac } } }),
-        },
+  test("eve's word on the connected apps is about the agent, and nobody said it", () => {
+    const listing =
+      "Your connections have more tools than are loaded here. Find them: eve__search.";
+    const changed = "The catalog changed.\nYou have more tools than are loaded here: eve__search.";
+    const asked = askedIn([
+      { role: "system", content: "You are Atlas." },
+      user("One"),
+      user(listing),
+      agentSaid("Yes."),
+      user("Two"),
+      user(changed),
+    ]);
+    assert.deepEqual(asked, {
+      // Counted without it: the same step whether or not it is there.
+      at: 2,
+      about: `You are Atlas.\n\n${changed}`,
+      text: "Two",
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 1, who: "agent", text: "Yes." },
       ],
     });
-    type Output = Extract<
-      Extract<Prompt[number], { role: "tool" }>["content"][number],
-      { type: "tool-result" }
-    >["output"];
-    const answer = (id: string, output: Output): Prompt[number] => ({
-      role: "tool",
-      content: [{ type: "tool-result", toolCallId: id, toolName: "change_profile", output }],
-    });
+    // It may come in the middle of a turn, and the tool's answer is still what is asked.
+    const done = answer("c1", { type: "text", value: "Connected" });
+    const mid = askedIn([user("One"), call("c1", "c1"), done, user(changed)]);
+    assert.equal("call" in mid && mid.output, "Connected");
+    // A person's own words are theirs, however alike.
+    assert.equal(isCatalog("The catalog changed. Tell the team."), false);
+    // The sentences are eve's own: an upgrade that rewords them must be noticed.
+    const eve = dirname(createRequire(import.meta.url).resolve("eve/package.json"));
+    const said = readFileSync(join(eve, "dist/src/execution/catalog/listing.js"), "utf8");
+    for (const words of ["`The catalog changed.", "than are loaded here."])
+      assert.ok(said.includes(words), words);
+  });
+
+  type Output = Extract<
+    Extract<Prompt[number], { role: "tool" }>["content"][number],
+    { type: "tool-result" }
+  >["output"];
+  const call = (id: string, mac?: string): Prompt[number] => ({
+    role: "assistant",
+    content: [
+      {
+        ...{ type: "tool-call", toolCallId: id, toolName: "change_profile", input: {} },
+        ...(mac && { providerOptions: { mac: { call: mac } } }),
+      },
+    ],
+  });
+  const answer = (id: string, output: Output): Prompt[number] => ({
+    role: "tool",
+    content: [{ type: "tool-result", toolCallId: id, toolName: "change_profile", output }],
+  });
+
+  test("an answer to the Mac's own call goes back under the Mac's id for it", () => {
     // eve renames a call whose id it has seen.
     const prompt = [user("One"), call("c1_2", "c1")];
-    for (const [output, said, isError] of [
-      [{ type: "json", value: { ok: true } }, { ok: true }, false],
-      [{ type: "error-text", value: "It broke" }, "It broke", true],
-      [{ type: "execution-denied" }, "The person said no.", true],
+    for (const [output, said, isError, ran] of [
+      [{ type: "json", value: { ok: true } }, { ok: true }, false, true],
+      [{ type: "error-text", value: "It broke" }, "It broke", true, true],
+      [{ type: "execution-denied" }, "The person said no.", true, false],
     ] as const)
       assert.deepEqual(askedIn([...prompt, answer("c1_2", output as Output)]), {
-        ...{ at: 2, about: "", call: "c1", output: said, isError },
+        ...{ at: 2, about: "", call: "c1", output: said, isError, ran },
       });
     // Words of theirs meanwhile come first, and the cloud's calls were never the Mac's.
     const done = answer("c1_2", { type: "text", value: "Done" });
@@ -876,6 +946,67 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       const [part] = content;
       assert.match(part?.type === "text" ? part.text : "", words);
     }
+  });
+
+  test("a tool that ran without the Mac hearing of it is never called a plain failure", async () => {
+    const after = (output: object): Prompt => [
+      user("Email Bob"),
+      {
+        role: "assistant",
+        content: [
+          {
+            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
+            providerOptions: { mac: { call: "c1" } },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          { type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output },
+        ] as Extract<Prompt[number], { role: "tool" }>["content"],
+      },
+    ];
+    const ran = { type: "json", value: { successful: true } };
+    const words = async (output: object, ...said: Record<string, unknown>[]) => {
+      const { model, say, next } = await onTheirMac();
+      next(2);
+      const reply = model.doGenerate({ prompt: after(output) });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      for (const event of said) say(event);
+      return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    };
+    const failed = { type: "end", end: "failed" };
+    // The app was opened again meanwhile, so it knows nothing of the call.
+    const lost = await words(ran, failed);
+    assert.equal(lost, `Claude could not finish this on your Mac. ${MAY_HAVE_RUN}`);
+    // It never ran, or the Mac's agent went on from the answer.
+    const said = { type: "text", text: "Sent. " };
+    for (const told of [
+      await words({ type: "execution-denied" }, failed),
+      await words(ran, said, failed),
+      await words(ran, said, { type: "end", end: "done" }),
+    ])
+      assert.ok(!told.includes(MAY_HAVE_RUN), told);
+
+    // The same for a Mac that is gone.
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const { mac, model } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: after(ran) }));
+    await mac.leave();
+    mock.timers.tick(GRACE_MS);
+    const notice = (await reply).find(({ type }) => type === "text-delta");
+    assert.match(notice?.type === "text-delta" ? notice.delta : "", /stopped answering/);
+    assert.ok(notice?.type === "text-delta" && notice.delta.endsWith(MAY_HAVE_RUN));
+  });
+
+  test("a command still running beside a call to the hub's tool did not fail", async () => {
+    const { model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    say({ type: "step", step: "s1", kind: "command", text: "make" });
+    say({ type: "call", call: "c1", tool: "change_profile", input: {} });
+    const step = (await reply).find(({ type }) => type === "tool-result");
+    assert.equal(step?.type === "tool-result" && step.result, "done");
   });
 
   test("a time zone that can't be read still ends the reply, in UTC", async () => {

@@ -83,7 +83,7 @@ export const upBody = z.strictObject({ events: z.array(up).min(1).max(200) });
 export const MAC_KEY = /^[0-9A-Za-z]{32,128}$/;
 
 type Owner = { readonly orgId: string; readonly personId: string };
-type Heard = Up | { type: "lost" };
+export type Heard = Up | { type: "lost" };
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
 type Line = { macKey: string; send: (down: Down) => boolean; close: () => void };
 type Waiting = {
@@ -99,6 +99,8 @@ type LiveLink = {
   line?: Line;
   /** The step each turn waits on. */
   waiting: Map<string, Waiting>;
+  /** Turns whose agent waits there for what one of the hub's tools answers. */
+  called: Set<string>;
   /** Turns to stop once the Mac is back. */
   owed: Set<string>;
 };
@@ -112,14 +114,14 @@ const keyOf = ({ orgId, personId }: Owner) => `${orgId}:${personId}`;
 function linkOf(person: Owner): LiveLink {
   const known = links.get(keyOf(person));
   if (known) return known;
-  const link: LiveLink = { waiting: new Map(), owed: new Set() };
+  const link: LiveLink = { waiting: new Map(), called: new Set(), owed: new Set() };
   links.set(keyOf(person), link);
   return link;
 }
 
 /** Forgets a person's link once it holds nothing. Only for the one in `links`, never an old one. */
-function tidy(person: Owner, { line, waiting, owed }: LiveLink) {
-  if (!line && waiting.size === 0 && owed.size === 0) links.delete(keyOf(person));
+function tidy(person: Owner, { line, waiting, called, owed }: LiveLink) {
+  if (!line && waiting.size + called.size + owed.size === 0) links.delete(keyOf(person));
 }
 
 const same = (a: string, b: string) => {
@@ -230,11 +232,13 @@ export function deliver(person: Owner, macKey: string | null, events: readonly U
 /**
  * Asks the person's Mac for one step of a turn. `hear` gets each of its events once and in order,
  * or `lost` when the Mac stays away. `done` ends the wait; `stop` also cuts the Mac's work short.
+ * `called` ends it on a call to one of the hub's tools, whose answer is the turn's next step.
  */
 export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) {
   const link = linkOf(person);
   const { turn } = step;
   const waiting: Waiting = { step, hear, next: 1 };
+  link.called.delete(turn);
   clearTimeout(link.waiting.get(turn)?.timer);
   link.waiting.set(turn, waiting);
   if (link.line) {
@@ -251,10 +255,29 @@ export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) 
   };
   return {
     done,
+    called() {
+      if (link.waiting.get(turn) === waiting) link.called.add(turn);
+      done();
+    },
     stop() {
       if (link.waiting.get(turn) !== waiting) return;
-      if (!link.line?.send({ type: "stop", turn })) link.owed.add(turn);
+      tellToStop(link, turn);
       done();
     },
   };
+}
+
+function tellToStop(link: LiveLink, turn: string) {
+  if (!link.line?.send({ type: "stop", turn })) link.owed.add(turn);
+}
+
+/**
+ * A turn is over. If its agent on the Mac still waits for an answer, none is coming: the turn was
+ * stopped while the person was asked, or they went on in the cloud.
+ */
+export function turnOver(person: Owner, turn: string) {
+  const link = links.get(keyOf(person));
+  if (!link?.called.delete(turn)) return;
+  tellToStop(link, turn);
+  tidy(person, link);
 }

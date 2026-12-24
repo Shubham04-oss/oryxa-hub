@@ -1,11 +1,14 @@
 // The person's own Claude or Codex, on their Mac, in the model's place: eve asks it as it asks any
 // model, and the answer comes over the Mac's line (mac-link.ts, docs/design.md, section 4).
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { LanguageModel } from "ai";
 import type { SessionAuthContext } from "eve/context";
+import { MAY_HAVE_RUN } from "#lib/about.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
   askMac,
+  type Heard,
   type HubTool,
   type Said,
   SEATS,
@@ -31,6 +34,14 @@ const NOT_OFFERED = new Set(["web_search", "read_page"]);
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
 export const INTERRUPTED =
   "An infrastructure failure interrupted your previous attempt at this step before its results were saved.";
+
+/**
+ * eve's own word on the connected apps and how their tools are found. It comes among the person's
+ * messages, and unmarked, so only its words tell it apart.
+ */
+export const isCatalog = (text: string) =>
+  /^(The catalog changed\.|You(r connections)? have more .*than are loaded here\.)/.test(text) &&
+  text.includes("eve__search");
 
 const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
@@ -67,10 +78,9 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
-type Asked = { at: number; about: string } & (
-  | { text: string; history: Said[] }
-  | { call: string; output: unknown; isError: boolean }
-);
+/** What a call of the Mac's came to. `ran` is false when the person, or a rule, said no. */
+type Answered = { call: string; output: unknown; isError: boolean; ran: boolean };
+type Asked = { at: number; about: string } & ({ text: string; history: Said[] } | Answered);
 
 /** What a prompt asks of the Mac: the person's newest words, or the answer to its own tool call. */
 export function askedIn(prompt: Prompt): Asked {
@@ -79,13 +89,18 @@ export function askedIn(prompt: Prompt): Asked {
   const said: Said[] = [];
   /** The person's newest message, while nothing answers it yet. */
   let latest: Said | undefined;
-  let answered: { call: string; output: unknown; isError: boolean } | undefined;
+  let answered: Answered | undefined;
+  let catalog = "";
   let at = 0;
   for (const message of prompt) {
     if (message.role === "system") about.push(message.content);
     if (message.role === "user") {
       const text = textIn(message.content);
       if (text.startsWith(INTERRUPTED)) continue;
+      if (isCatalog(text)) {
+        catalog = text;
+        continue;
+      }
       at++;
       // ponytail: only names of files: the Mac's agent gets the files themselves in a later build.
       const files = message.content.flatMap((part) =>
@@ -113,6 +128,7 @@ export function askedIn(prompt: Prompt): Asked {
                 ? textIn(output.value)
                 : output.value,
           isError: output.type.startsWith("error") || output.type === "execution-denied",
+          ran: output.type !== "execution-denied",
         };
       }
     }
@@ -124,7 +140,7 @@ export function askedIn(prompt: Prompt): Asked {
       if (text) said.push({ at, who: "agent", text });
     }
   }
-  const asked = { at, about: about.join("\n\n") };
+  const asked = { at, about: [...about, catalog].filter(Boolean).join("\n\n") };
   if (!latest && answered) return { ...asked, ...answered };
   // Nothing new was said, as when eve asks again: the person's last words, then.
   latest ??= said.filter(({ who }) => who === "person").at(-1);
@@ -220,8 +236,9 @@ function writer(emit: (part: Part) => void) {
   }
   function finish(unified: "stop" | "tool-calls") {
     shut();
-    // eve would wait for the answer to a step left open.
-    for (const id of [...steps.keys()]) stepped(id, "failed");
+    // eve would wait for the answer to a step left open. One beside a call to the hub's tool did not
+    // break off: it goes on there meanwhile.
+    for (const id of [...steps.keys()]) stepped(id, unified === "stop" ? "failed" : "done");
     emit({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
   }
 
@@ -276,8 +293,13 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
     const { at, about, ...asked } = askedIn(prompt);
     let step: Step;
-    if ("call" in asked) step = { type: "result", turn, at, ...asked };
-    else {
+    /** One of the hub's tools ran, and nothing shows yet that the Mac's agent knows. */
+    let untold = false;
+    if ("call" in asked) {
+      const { ran, ...answer } = asked;
+      untold = ran;
+      step = { type: "result", turn, at, ...answer };
+    } else {
       const offered = tools.flatMap((tool): HubTool[] => {
         if (tool.type !== "function" || NOT_OFFERED.has(tool.name)) return [];
         const { name, description = "", inputSchema } = tool;
@@ -307,7 +329,8 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
         /** Closes the reply on these words, unless it was cut short meanwhile. */
         const close = (words: string) => {
           if (over) return;
-          reply.close(words);
+          // The person reads it, and so does whichever agent goes on from here.
+          reply.close(words && untold ? `${words} ${MAY_HAVE_RUN}` : words);
           end();
           controller.close();
         };
@@ -315,19 +338,23 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
         // Without it the turn is recorded as plain `claude`, which reads like a model of the gateway's.
         controller.enqueue({ type: "response-metadata", modelId: `mac/${app}` });
         listen();
-        const mac = askMac(person, step, (event) => {
+        // The events come in with the Mac's own requests, and eve reads the turn's context to check a
+        // call to one of its tools.
+        const hear = AsyncLocalStorage.bind((event: Heard) => {
           listen();
           if (event.type === "lost") return close(ASLEEP);
           if (event.type === "end") {
             mac.done();
             return void lastWords(app, person, event).then(close, () => close(""));
           }
+          untold = false;
           reply.hear(event);
           if (event.type !== "call") return;
-          mac.done();
+          mac.called();
           end();
           controller.close();
         });
+        const mac = askMac(person, step, hear);
         leave = () => {
           end();
           mac.stop();

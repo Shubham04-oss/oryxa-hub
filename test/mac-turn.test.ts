@@ -1,0 +1,277 @@
+// A turn on the person's own Mac that uses their connected apps, through the whole hub: a real
+// `eve dev` with its approvals and hooks, and the Mac's end of the line played here. Only WorkOS,
+// Composio and the event bus are stand-ins.
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, afterEach, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
+import type { HubEvent } from "#lib/events.ts";
+import type { Down } from "#lib/mac-link.ts";
+import { startComposioStandIn } from "./composio-stand-in.ts";
+import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
+
+const WEB = "https://app.test";
+const KEY = "a1".repeat(32);
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+async function until<T>(what: string, find: () => T | undefined): Promise<T> {
+  for (let n = 0; n < 400; n++) {
+    const found = find();
+    if (found) return found;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return assert.fail(`never: ${what}`);
+}
+
+/** Reads a stream piece by piece until it ends or is cut off. */
+async function read(response: Response, between: string, each: (piece: string) => void) {
+  const text = new TextDecoder();
+  let rest = "";
+  try {
+    for await (const chunk of response.body ?? []) {
+      const pieces = (rest + text.decode(chunk, { stream: true })).split(between);
+      rest = pieces.pop() ?? "";
+      for (const piece of pieces) if (piece.trim()) each(piece);
+    }
+  } catch {
+    // Cut off as the test ends.
+  }
+}
+
+describe("their apps, on their own Mac", needsDatabase, () => {
+  let db: HubDatabase;
+  let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
+  let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
+  let bus: Server;
+  let eve: ChildProcess | undefined;
+  let url = "";
+  let headers: Record<string, string>;
+  const events: HubEvent[] = [];
+  const downs: Down[] = [];
+  const over = new AbortController();
+
+  const hub = (method: string, path: string, body?: object, more = {}) =>
+    fetch(`${url}/eve/v1/${path}`, {
+      method,
+      headers: { ...headers, "content-type": "application/json", ...more },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+
+  before(async () => {
+    db = await freshHubDatabase();
+    workos = await startWorkosStandIn({ quiet: true });
+    composio = await startComposioStandIn();
+    bus = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      // CBOR keeps strings as plain UTF-8, so the event is in there as it was written.
+      const sent = Buffer.concat(chunks).toString("utf8");
+      events.push(JSON.parse(sent.slice(sent.indexOf('{"id"'), sent.lastIndexOf("}}") + 2)));
+      response.writeHead(200, {
+        "content-type": "application/cbor",
+        "smithy-protocol": "rpc-v2-cbor",
+      });
+      // An empty map: no failed entries.
+      response.end(Buffer.from([0xa0]));
+    });
+    await new Promise<void>((resolve) => bus.listen(0, "127.0.0.1", resolve));
+
+    const sessionSecret = "a test secret that is long enough to use";
+    const settings = { clientId: CLIENT_ID, apiKey: API_KEY, apiUrl: workos.url, sessionSecret };
+    const at = await workos.sign({ sub: "user_ada", org_id: "org_01MACTURN", sid: "session_ada" });
+    const { cookies } = sessions({ ...settings, webOrigin: WEB, signUpAllow: ["example.com"] });
+    const sealed = await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" });
+    headers = { cookie: `${SESSION_COOKIE}=${sealed}`, origin: WEB };
+
+    // A group of its own, so all of it can be ended.
+    eve = spawn(process.execPath, ["node_modules/eve/bin/eve.js", "dev", "--no-ui", "--port=0"], {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        EVE_TELEMETRY_DISABLED: "1",
+        HUB_DATABASE_URL: db.url("hub_app"),
+        WORKOS_CLIENT_ID: CLIENT_ID,
+        WORKOS_API_KEY: API_KEY,
+        WORKOS_API_URL: workos.url,
+        HUB_SESSION_SECRET: sessionSecret,
+        HUB_WEB_ORIGIN: WEB,
+        HUB_SIGNUP_ALLOW: "example.com",
+        COMPOSIO_API_KEY: composio.settings.apiKey,
+        COMPOSIO_API_URL: composio.settings.apiUrl,
+        // Never asked: every turn here is the Mac's.
+        HUB_MODEL: "dynamic/any-route",
+        HUB_MODEL_CONTEXT_TOKENS: "128000",
+        HUB_AI_GATEWAY_URL: "http://127.0.0.1:9/compat",
+        HUB_AI_GATEWAY_KEY: "none",
+        HUB_EVENT_BUS_ARN: "arn:aws:events:ap-south-1:123456789012:event-bus/test",
+        AWS_ENDPOINT_URL_EVENTBRIDGEV2: `http://127.0.0.1:${(bus.address() as AddressInfo).port}`,
+        AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
+        AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
+      },
+    });
+    let said = "";
+    for (const stream of [eve.stdout, eve.stderr])
+      stream?.on("data", (data) => {
+        said += data;
+      });
+    url = await until("a hub that is ready", () => /ready at (http\S+)/.exec(said)?.[1]).catch(() =>
+      assert.fail(`eve dev did not start:\n${said}`),
+    );
+
+    const connecting = (await (await hub("PUT", "hub/connections/gmail")).json()) as {
+      url: string;
+    };
+    const sessionUri = composio.finish(connecting.url);
+    const connected = await hub("POST", "hub/connections/complete", { sessionUri });
+    assert.equal(connected.status, 200);
+    const line = await fetch(`${url}/eve/v1/hub/mac/link`, {
+      headers: { ...headers, "x-oryxa-mac": KEY },
+      signal: over.signal,
+    });
+    void read(line, "\n\n", (frame) => {
+      if (frame.startsWith("data: ")) downs.push(JSON.parse(frame.slice(6)));
+    });
+  });
+  after(async () => {
+    over.abort();
+    if (eve?.pid) process.kill(-eve.pid, "SIGKILL");
+    await workos?.close();
+    await composio?.close();
+    bus?.close();
+    await db?.drop();
+  });
+  afterEach(() => {
+    events.length = 0;
+    downs.length = 0;
+    composio.used.length = 0;
+  });
+
+  type Fact = { type: string; data: Record<string, unknown> };
+  type Asked = { interactionId: string; request: { prompt: string } };
+
+  /** A chat whose first message goes to the person's Mac, which then uses one Gmail action. */
+  async function using(action: string, input: object, permission: "ask" | "do_anything") {
+    await db.superuser(`update agent set permission = '${permission}'`);
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY };
+    const began = await hub("POST", "session", { message: "Go on" }, seat);
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const facts: Fact[] = [];
+    const stream = await fetch(`${url}/eve/v1/session/${sessionId}/stream`, {
+      headers,
+      signal: over.signal,
+    });
+    void read(stream, "\n", (line) => facts.push(...(JSON.parse(line).facts ?? [])));
+    const step = async (at: number, ...said: object[]) => {
+      const down = await until(`step ${at}`, () =>
+        downs.find((one) => "at" in one && one.at === at && one.turn.startsWith(sessionId)),
+      );
+      const { turn } = down as Extract<Down, { at: number }>;
+      const numbered = said.map((event, n) => ({ turn, at, n: n + 1, ...event }));
+      const heard = await hub(
+        "POST",
+        "hub/mac/events",
+        { events: numbered },
+        { "x-oryxa-mac": KEY },
+      );
+      assert.equal(heard.status, 200);
+      return down;
+    };
+    const call = { name: `gmail__${action}`, input };
+    const first = await step(1, { type: "call", call: "c1", tool: "eve__tool", input: call });
+    return {
+      first: first as Extract<Down, { type: "turn" }>,
+      /** The card in the chat, once eve has put it there. */
+      asked: () =>
+        until("a question", () => facts.find(({ type }) => type === "interaction.opened")).then(
+          ({ data }) => data as Asked,
+        ),
+      // An answer names no seat: the turn keeps its own.
+      answer: async ({ interactionId }: Asked, optionId: "approve" | "deny") => {
+        const answers = [{ interactionId, optionId }];
+        assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+      },
+      cancel: () => hub("POST", `session/${sessionId}/cancel`, {}),
+      facts,
+      /** What came back down, answered by the last words of the reply. */
+      finish: () =>
+        step(2, { type: "text", text: "All done." }, { type: "end", end: "done" }) as Promise<
+          Extract<Down, { type: "result" }>
+        >,
+      event: (type: HubEvent["type"]) =>
+        until(type, () => events.find((one) => one.type === type && one.session === sessionId)),
+    };
+  }
+
+  const SEND = "GMAIL_SEND_EMAIL";
+  const DRAFT = "GMAIL_CREATE_EMAIL_DRAFT";
+  const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
+
+  test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
+    const turn = await using(SEND, email, "do_anything");
+    const names = turn.first.tools.map(({ name }) => name);
+    for (const name of ["eve__search", "eve__tool", "connect_app", "change_profile"])
+      assert.ok(names.includes(name), name);
+    for (const name of ["web_search", "read_page"]) assert.ok(!names.includes(name), name);
+    assert.match(turn.first.about, /Their connected apps: Gmail/);
+    assert.match(turn.first.about, /On their Mac/);
+    // The hub's key and the app's address are nothing the Mac needs.
+    assert.doesNotMatch(JSON.stringify(turn.first), new RegExp(composio.settings.apiKey));
+    assert.ok(!JSON.stringify(turn.first).includes(composio.url));
+
+    const card = await turn.asked();
+    assert.match(card.request.prompt, /^Send an email with Gmail\?\nRecipient email: bob@/);
+    assert.deepEqual(composio.used, [], "nothing before the yes");
+    await turn.answer(card, "approve");
+    const down = await turn.finish();
+    assert.deepEqual(
+      { ...down, turn: "" },
+      {
+        ...{ type: "result", turn: "", at: 2, call: "c1", isError: false },
+        output: { successful: true, data: { from: "the stand-in" } },
+      },
+    );
+    assert.deepEqual(
+      composio.used.map(({ tool, input }) => [tool, input]),
+      [[SEND, email]],
+    );
+    const used = await turn.event("tool.used");
+    assert.equal("tool" in used.data && used.data.tool, `gmail__${SEND}`);
+    assert.equal("outcome" in used.data && used.data.outcome, "ok");
+    const { data } = await turn.event("turn.completed");
+    assert.deepEqual("body" in data && [data.body, data.model], ["local", "mac/claude"]);
+    await turn.event("approval.decided");
+  });
+
+  test("a change asks on ask, and a no is told to the Mac and runs nothing", async () => {
+    const turn = await using(DRAFT, email, "ask");
+    await turn.answer(await turn.asked(), "deny");
+    const down = await turn.finish();
+    assert.deepEqual([down.type, down.call, down.isError], ["result", "c1", true]);
+    await turn.event("turn.completed");
+    assert.deepEqual(composio.used, []);
+    assert.ok(!events.some(({ type }) => type === "tool.used"));
+  });
+
+  test("the same change on do anything runs unasked", async () => {
+    const turn = await using(DRAFT, email, "do_anything");
+    assert.equal((await turn.finish()).isError, false);
+    await turn.event("turn.completed");
+    assert.equal(composio.used.length, 1);
+    assert.ok(!turn.facts.some(({ type }) => type === "interaction.opened"));
+  });
+
+  test("stopped while the card is open, nothing runs and the Mac stops waiting", async () => {
+    const turn = await using(SEND, email, "ask");
+    await turn.asked();
+    assert.equal((await turn.cancel()).status, 202);
+    const stop = await until("a stop", () => downs.find(({ type }) => type === "stop"));
+    assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
+    assert.deepEqual(composio.used, []);
+  });
+});
