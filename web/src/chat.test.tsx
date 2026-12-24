@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
-import { forgetSeat, type ThisMac } from "./data/this-mac.ts";
+import { forgetSeat, keptSeat, type ThisMac } from "./data/this-mac.ts";
 import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
@@ -19,7 +19,7 @@ import {
   waitingFor,
 } from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, render, type } from "./test-kit.tsx";
+import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
 
@@ -1065,7 +1065,16 @@ describe("who answers", () => {
   async function refusing(code: string) {
     const { ClientError } = await import("eve/client");
     const no = new ClientError(409, JSON.stringify({ ok: false, code, error: "message" }));
-    return vi.fn(async (..._: unknown[]) => ({ sessionId: "s1" })).mockRejectedValueOnce(no);
+    // eve keeps what went wrong with a message as its own error too, until the next one goes.
+    const send = async (..._: unknown[]) => {
+      eve.now.error = undefined;
+      eve.redraw();
+      return { sessionId: "s1" };
+    };
+    return vi.fn(send).mockImplementationOnce(async () => {
+      eve.now.error = no;
+      throw no;
+    });
   }
 
   it("a browser has no pick, and says nothing of one, whatever is kept there", async () => {
@@ -1126,6 +1135,9 @@ describe("who answers", () => {
     hub.person = "p1";
     forgetSeat();
     expect(pill((await open()).at)).toBe("Our cloud");
+    // Nobody's pick is nobody's.
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "", seat: "claude" }));
+    expect(keptSeat("")).toBe("cloud");
   });
 
   it("the one picked stays there to move off, when it can no longer answer", async () => {
@@ -1152,6 +1164,75 @@ describe("who answers", () => {
     expect(pill(at)).toBe("Our cloud");
     expect(at.textContent).not.toContain("isn't connected");
     expect(at.querySelector("textarea")?.value).toBe("");
+  });
+
+  it("the pick counts in a browser that keeps nothing, and is the one shown", async () => {
+    onMac("claude");
+    keepsNothing();
+    const { at } = await open();
+    await pick(at, "Our cloud", "Claude");
+    expect(pill(at)).toBe("Claude");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+  });
+
+  it("what is shown is what answers, whatever another window picked since", async () => {
+    onMac("claude", "codex");
+    const { at } = await open();
+    await pick(at, "Our cloud", "Claude");
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "codex" }));
+    expect(pill(at)).toBe("Claude");
+    await say(at);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+  });
+
+  it("Carry on in our cloud does so even when the browser cannot keep that", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac("claude");
+    const { at } = await open({ send: await refusing("mac_not_connected") });
+    await say(at);
+    keepsNothing();
+    await press("button", "Carry on in our cloud", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+    expect(pill(at)).toBe("Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+  });
+
+  it("picking our cloud by hand answers the notice about the Mac, and keeps the message", async () => {
+    onMac("claude", "codex");
+    const { at } = await open({ send: await refusing("mac_not_connected") });
+    await pick(at, "Our cloud", "Claude");
+    await say(at);
+    // Codex is on the same Mac.
+    await pick(at, "Claude", "Codex");
+    expect(at.textContent).toContain("isn't connected");
+    await pick(at, "Codex", "Our cloud");
+    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.querySelector("textarea")?.value).toBe(text);
+    expect(eve.now.send).toHaveBeenCalledOnce();
+  });
+
+  it("the box gets the keyboard when the pick goes with the app that could not answer", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac();
+    const { at } = await open();
+    await act(async () => named("button", "Who answers: Claude", at)?.focus());
+    await press("button", "Who answers: Claude", at);
+    await act(async () => named("menuitemradio", "Our cloud")?.focus());
+    await press("menuitemradio", "Our cloud");
+    expect(pill(at)).toBeUndefined();
+    await vi.waitFor(() => expect(document.activeElement).toBe(at.querySelector("textarea")));
+  });
+
+  it("the box gets the keyboard once Turn on has worked and its notice is gone", async () => {
+    const { at } = await open({ send: await refusing("agent_paused") });
+    hub.state = "paused";
+    await say(at);
+    await act(async () => named("button", "Turn on", at)?.focus());
+    await press("button", "Turn on", at);
+    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(document.activeElement).toBe(at.querySelector("textarea"));
   });
 
   it("409 agent_paused: says it is off, keeps the message, and Turn on turns it on", async () => {

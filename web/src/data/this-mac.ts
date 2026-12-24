@@ -37,7 +37,7 @@ const KEY = "oryxa.seat";
 
 /** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
 export function keptSeat(person: string): Seat {
-  if (!window.thisMac) return "cloud";
+  if (!window.thisMac || !person) return "cloud";
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
     const known = kept?.seat === "claude" || kept?.seat === "codex";
@@ -47,13 +47,18 @@ export function keptSeat(person: string): Seat {
   }
 }
 
+/** A browser that keeps nothing forgets it with the page: the pick still counts until then. */
 export function keepSeat(person: string, seat: Seat): void {
-  localStorage.setItem(KEY, JSON.stringify({ person, seat }));
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ person, seat }));
+  } catch {}
 }
 
-/** Called on sign-out. */
+/** Called on sign-out, which nothing here may stop. */
 export function forgetSeat(): void {
-  localStorage.removeItem(KEY);
+  try {
+    localStorage.removeItem(KEY);
+  } catch {}
 }
 
 /** The sign-ins under way, so leaving the tab or Settings doesn't lose one or start a second. */

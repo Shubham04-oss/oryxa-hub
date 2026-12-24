@@ -567,6 +567,104 @@ describe("tool row", () => {
     }
   });
 
+  // As the hub sends it (agent/lib/mac-model.ts): the words are the input, and the output a word.
+  const mac = (kind: string, text: string, state = "completed", outcome = "done") =>
+    call({
+      callId: `${kind} ${text}`,
+      name: `mac_${kind}`,
+      label: `Mac ${kind}`,
+      state,
+      input: { text },
+      output: state === "completed" ? outcome : undefined,
+      error: state === "failed" ? { code: "ACTION_RESULT_FAILED", message: outcome } : undefined,
+    });
+
+  it("says a step on the Mac in its own words, running and done, each kind with its icon", () => {
+    for (const [kind, text, icon, done] of [
+      ["command", "Pnpm test --run", "terminal", "Ran Pnpm test --run"],
+      ["read", "Read src/app.ts", "page", "Read src/app.ts"],
+      ["write", "Edit src/app.ts", "pencil", "Edited src/app.ts"],
+      ["write", "Write notes.md", "pencil", "Wrote notes.md"],
+      ["write", "Delete old.ts", "pencil", "Deleted old.ts"],
+      ["write", "Edit a.ts, and move it to b.ts", "pencil", "Edited a.ts, and moved it to b.ts"],
+      ["search", "Search for keepSeat", "search", "Searched for keepSeat"],
+      ["web", "Search the web for eve", "globe", "Searched the web for eve"],
+      ["page", "Read https://eve.dev", "globe", "Read https://eve.dev"],
+      ["tool", "Figma: get file", "mac", "Used Figma: get file"],
+    ] as const) {
+      expect(toolRow([mac(kind, text, "running")], true)).toMatchObject({
+        says: text,
+        live: true,
+        stack: [icon],
+      });
+      expect(toolRow([mac(kind, text)], false)).toMatchObject({ says: done, stack: [icon] });
+    }
+    // Nothing to say it with: eve's own label.
+    expect(says([mac("write", "", "running")], true)).toBe("Mac write");
+    expect(says([mac("write", "")])).toBe("Mac write");
+  });
+
+  it("tells steps on the Mac beside the hub's own, and each one when opened", async () => {
+    const issue = call({
+      callId: "i",
+      name: "linear__LINEAR_CREATE_LINEAR_ISSUE",
+      label: "LINEAR_CREATE_LINEAR_ISSUE",
+      state: "completed",
+      input: {},
+      output: { successful: true },
+    });
+    const calls = [mac("write", "Edit src/app.ts"), mac("command", "pnpm test"), issue];
+    const row = toolRow(calls, false);
+    expect(row).toMatchObject({
+      says: "Ran pnpm test, edited src/app.ts, created an issue in Linear",
+      stack: ["pencil", "terminal", "linear"],
+      openable: true,
+    });
+    const at = await draw(row && <ToolSteps steps={row.steps} />);
+    expect([...at.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "Edited src/app.ts",
+      "pnpm test",
+      "Created an issue in Linear",
+    ]);
+    const next = toolRow([...calls, mac("read", "Read docs/plan.md", "running")], true);
+    expect(next).toMatchObject({ says: "Read docs/plan.md", tail: "Step 4", live: true });
+  });
+
+  it("counts several steps of one kind on the Mac, and one said twice as one", () => {
+    expect(
+      says([
+        mac("command", "pnpm test"),
+        mac("command", "pnpm build"),
+        mac("write", "Edit a.ts"),
+        mac("write", "Edit a.ts"),
+        mac("search", "Search for a"),
+        mac("search", "Search for b"),
+      ]),
+    ).toBe("Ran 2 commands, edited a.ts, searched files twice");
+  });
+
+  it("names the step on the Mac that failed, was refused or was stopped", () => {
+    expect(toolRow([mac("command", "pnpm test", "failed", "failed")], false)).toMatchObject({
+      says: "pnpm test",
+      tail: "It didn’t work",
+      stack: ["cross"],
+    });
+    expect(toolRow([mac("write", "Edit a.ts", "failed", "refused")], false)).toMatchObject({
+      says: "Edit a.ts",
+      tail: "It wasn’t allowed",
+    });
+    const cut = [mac("read", "Read a.ts"), mac("command", "Make all", "running")];
+    expect(toolRow(cut, false)).toMatchObject({ says: "Stopped", tail: "Read a.ts" });
+    expect(toolRow(cut, false)?.steps[1]?.text).toBe("Stopped at Make all");
+  });
+
+  it("knows what only looked on the Mac when the person then says no", () => {
+    const no = profile("rejected", "Changing your profile", "declined");
+    const looked = [mac("read", "Read a.ts"), mac("search", "Search for a"), no];
+    expect(says(looked)).toBe("You said no, so nothing changed");
+    expect(says([mac("write", "Edit a.ts"), no])).toBe("Edited a.ts, then you said no");
+  });
+
   it("ignores prototype property names like constructor__x instead of throwing", () => {
     expect(isAppId("constructor")).toBe(false);
     expect(isAppId("toString")).toBe(false);

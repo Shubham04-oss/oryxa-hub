@@ -202,10 +202,22 @@ export function Conversation(props: {
   const [files, setFiles] = useState<FilePart[]>(kept.files);
   const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
+  // eve keeps what went wrong with a message until the next one; this one has been put right since.
+  const [settled, setSettled] = useState<unknown>();
+  const streamFailure = agent.error && agent.error !== settled ? classify(agent.error) : undefined;
+  /** Takes away the notice about this, and no other. */
+  const settle = (failure: Failure) => {
+    setSendFailure((now) => (now === failure ? undefined : now));
+    if (streamFailure === failure) setSettled(agent.error);
+  };
   const [seat, setSeat] = useState(() => keptSeat(person));
+  // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
+  const seatRef = useRef(seat);
   const pickSeat = (next: Seat) => {
-    keepSeat(person, next);
+    seatRef.current = next;
     setSeat(next);
+    keepSeat(person, next);
+    if (next === "cloud") settle("no-mac");
   };
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
@@ -243,8 +255,8 @@ export function Conversation(props: {
       await touchChat(id, firstLineOf(message));
       const delivery = await authed(() => {
         leaving();
-        // As it is kept now, so a pick made just before counts. For our cloud nothing is said.
-        const seat = keptSeat(person);
+        // The one shown, a pick made just before included. For our cloud nothing is said.
+        const seat = seatRef.current;
         // eve refuses words that are empty, so files alone go alone.
         return agent.send(
           files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text,
@@ -326,7 +338,6 @@ export function Conversation(props: {
 
   // A stream or catch-up refused for an expired token: refresh once and catch up again; refused
   // a second time, sign in again.
-  const streamFailure = agent.error ? classify(agent.error) : undefined;
   const seen = useRef<unknown>(undefined);
   const refusals = useRef(0);
   useEffect(() => {
@@ -443,7 +454,7 @@ export function Conversation(props: {
         onTurnOn={() => {
           setTurnOnFailed(false);
           main.change({ state: "idle" }).then(
-            () => setSendFailure((now) => (now === "off" ? undefined : now)),
+            () => settle("off"),
             () => {
               setTurnOnFailed(true);
               setSendFailure((now) => (now === "off" ? "unreachable" : now));
@@ -454,7 +465,6 @@ export function Conversation(props: {
         onOurCloud={() => {
           pickSeat("cloud");
           if (draft.trim() || files.length) sendBox();
-          else setSendFailure(undefined);
         }}
         failure={sendFailure ?? streamFailure}
         planet={!panel.open}
