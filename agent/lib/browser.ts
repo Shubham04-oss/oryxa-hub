@@ -22,11 +22,6 @@ export class PageHeld extends PageRefused {
   }
 }
 
-/** Nothing answers: the page is stuck, which leaves no way in for a step. */
-export class Stuck extends Error {
-  override name = "Stuck";
-}
-
 /**
  * This conversation's browser VM id and each yes to acting on a site (agent/lib/permission.ts).
  */
@@ -98,8 +93,10 @@ function backend() {
   return vmClient(settings);
 }
 
-function isOwnVm(person: Person, id: string): boolean {
-  return VM_ID.test(id) && id === vmIdFor(person);
+function resolveOwnVmId(person: Person, id: string): string | undefined {
+  const own = vmIdFor(person);
+  if (id === "current") return own;
+  return VM_ID.test(id) && id === own ? own : undefined;
 }
 
 /**
@@ -108,10 +105,11 @@ function isOwnVm(person: Person, id: string): boolean {
  * Returns undefined when the id is not theirs.
  */
 export async function liveView(person: Person, id: string): Promise<LiveView | undefined> {
-  if (!isOwnVm(person, id)) return undefined;
+  const ownId = resolveOwnVmId(person, id);
+  if (!ownId) return undefined;
   const vm = backend();
   const status = await vm.browserStatus(person);
-  if (status.vmId !== id) return undefined;
+  if (status.vmId !== ownId) return undefined;
   const live = vm.browserLiveUrl(person);
   return { url: live.url, protocol: live.protocol, control: status.control };
 }
@@ -125,7 +123,7 @@ export async function handOver(
   id: string,
   to: Control,
 ): Promise<boolean | undefined> {
-  if (!isOwnVm(person, id)) return undefined;
+  if (!resolveOwnVmId(person, id)) return undefined;
   const vm = backend();
   const { changed } = await vm.browserHandOver(person, to);
   return changed;
@@ -140,11 +138,7 @@ type Call = Pick<ToolContext, "session" | "abortSignal">;
  */
 export function inOurWords(error: unknown): Error {
   if (error instanceof VmPageHeld) return new PageHeld();
-  if (
-    error instanceof PageRefused ||
-    error instanceof BrowserUnavailable ||
-    error instanceof Stuck
-  ) {
+  if (error instanceof PageRefused || error instanceof BrowserUnavailable) {
     return error;
   }
   if (error instanceof VmUnavailable) {

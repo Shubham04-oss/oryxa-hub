@@ -24,6 +24,7 @@ declare module "@novnc/novnc" {
 
     constructor(target: HTMLElement, urlOrChannel: string | WebSocket, options?: RFBOptions);
     clipboardPasteFrom(text: string): void;
+    sendKey(keysym: number, code: string, down?: boolean): void;
     disconnect(): void;
     focus(options?: FocusOptions): void;
     blur(): void;

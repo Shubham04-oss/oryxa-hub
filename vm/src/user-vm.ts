@@ -24,6 +24,8 @@ export type Control = "agent" | "person";
 
 const BACKUP_INTERVAL_SECONDS = 5 * 60;
 const WIPE_CLOSE_CODE = 4003;
+export const CONTROL_MAX_MS = 30 * 60 * 1000;
+export const CONTROL_DISCONNECT_GRACE_MS = 60 * 1000;
 
 function json(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -128,8 +130,74 @@ export class UserVm extends Container<Env> {
     return true;
   }
 
+  protected nowMs(): number {
+    return Date.now();
+  }
+
   #control(): Control {
     return this.#getMeta("control") === "person" ? "person" : "agent";
+  }
+
+  #resetControlMeta(): void {
+    this.#setMeta("control", "agent");
+    this.#deleteMeta("control_expires_at");
+    this.#deleteMeta("control_disconnected_at");
+    this.deleteSchedules("expireAbandonedControl");
+  }
+
+  /**
+   * Automatically returns browser control to the agent when a Take over expires (30 min hard cap)
+   * or has had zero connected live-view viewers for >= 60s.
+   */
+  async #expireControlIfNeeded(): Promise<boolean> {
+    if (this.#control() !== "person") return false;
+    const now = this.nowMs();
+    const expiresAt = Number(this.#getMeta("control_expires_at") ?? "0") || 0;
+    const disconnectedAt = Number(this.#getMeta("control_disconnected_at") ?? "0") || 0;
+    const hardExpired = expiresAt === 0 || now >= expiresAt;
+    const idleExpired =
+      this.#activeLiveClients.size === 0 &&
+      disconnectedAt > 0 &&
+      now - disconnectedAt >= CONTROL_DISCONNECT_GRACE_MS;
+
+    if (!hardExpired && !idleExpired) {
+      if (this.#activeLiveClients.size === 0 && disconnectedAt === 0) {
+        this.#setMeta("control_disconnected_at", String(now));
+        void this.schedule(
+          Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
+          "expireAbandonedControl",
+          {},
+        ).catch(() => {});
+      }
+      return false;
+    }
+
+    this.#resetControlMeta();
+    if (this.#isContainerRunning() && this.#restoredInMemory && this.#daemonToken) {
+      try {
+        const ctrlRes = await this.containerFetch(
+          this.#daemonRequest("/browser/control", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ control: "agent" }),
+          }),
+        );
+        await this.#drainResponse(ctrlRes);
+      } catch {
+        // Best-effort sync to running daemon; next boot also syncs control.
+      }
+      const orgId = this.#getMeta("org_id");
+      const personId = this.#getMeta("person_id");
+      if (orgId && personId) {
+        await this.#backupSnapshot(orgId, personId, "browser-profile").catch(() => {});
+      }
+    }
+    return true;
+  }
+
+  /** Scheduled callback invoked after live-view disconnect grace or max takeover duration. */
+  async expireAbandonedControl(): Promise<void> {
+    await this.#expireControlIfNeeded();
   }
 
   #currentWipeEpoch(): number {
@@ -218,6 +286,9 @@ export class UserVm extends Container<Env> {
     }
     this.#restoredInMemory = false;
     this.#deleteMeta("restored_boot_token");
+    if (this.#control() === "person") {
+      this.#resetControlMeta();
+    }
   }
 
   /** Ensures container is running with a per-boot DAEMON_TOKEN and restores R2 before serving. */
@@ -455,6 +526,9 @@ export class UserVm extends Container<Env> {
     if (this.#restoredInMemory && this.#getMeta("wiped") !== "1") {
       await this.#backupAll().catch(() => {});
     }
+    if (this.#control() === "person") {
+      this.#resetControlMeta();
+    }
     if (this.#inFlightBootGeneration === null && this.#restorePromise === null) {
       this.#restoredInMemory = false;
     }
@@ -471,7 +545,7 @@ export class UserVm extends Container<Env> {
     this.#setMeta("wiped", "1");
     this.#setMeta("dirty", "0");
     this.#setMeta("browser_active", "0");
-    this.#setMeta("control", "agent");
+    this.#resetControlMeta();
     this.#deleteMeta("daemon_token");
     this.#deleteMeta("restored_boot_token");
 
@@ -551,6 +625,7 @@ export class UserVm extends Container<Env> {
       return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
     }
 
+    await this.#expireControlIfNeeded();
     await this.#ensureReady(verified.orgId, verified.personId);
     const upstreamResponse = await super.fetch(
       this.#daemonRequest("/display", {
@@ -572,9 +647,22 @@ export class UserVm extends Container<Env> {
     server.accept();
     upstreamSocket.accept();
     this.#activeLiveClients.add(server);
+    this.#deleteMeta("control_disconnected_at");
+
+    const markLiveDisconnected = () => {
+      if (!this.#activeLiveClients.delete(server)) return;
+      if (this.#activeLiveClients.size === 0 && this.#control() === "person") {
+        this.#setMeta("control_disconnected_at", String(this.nowMs()));
+        void this.schedule(
+          Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
+          "expireAbandonedControl",
+          {},
+        ).catch(() => {});
+      }
+    };
 
     const cleanup = () => {
-      this.#activeLiveClients.delete(server);
+      markLiveDisconnected();
       try {
         upstreamSocket.close();
       } catch {
@@ -590,7 +678,7 @@ export class UserVm extends Container<Env> {
     server.addEventListener("close", cleanup);
     server.addEventListener("error", cleanup);
     upstreamSocket.addEventListener("close", () => {
-      this.#activeLiveClients.delete(server);
+      markLiveDisconnected();
       try {
         server.close();
       } catch {
@@ -642,25 +730,66 @@ export class UserVm extends Container<Env> {
       return this.#hardWipe(orgId, personId);
     }
 
-    // A brand-new authenticated control-plane request after a wipe starts fresh cleanly under a
-    // new wipe_epoch while preserving used_jti and container_schedules.
-    if (this.#getMeta("wiped") === "1") {
+    const isWiped = this.#getMeta("wiped") === "1";
+
+    // Read-only status and cleanup/stop calls must NEVER clear `wiped` or wake a wiped/sleeping VM.
+    if (request.method === "GET" && url.pathname === "/v1/browser/status") {
+      if (!isWiped) await this.#expireControlIfNeeded();
+      return json(200, {
+        ok: true,
+        vmId: await vmIdFor(orgId, personId),
+        control: isWiped ? "agent" : this.#control(),
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/v1/browser/close") {
+      if (isWiped || !this.#isContainerRunning()) {
+        this.#setMeta("browser_active", "0");
+        return json(200, { ok: true });
+      }
+    }
+
+    let isCleanupRemove = false;
+    if (request.method === "POST" && url.pathname === "/v1/fs/remove") {
+      const parsedRemove = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as {
+        cleanupOnly?: unknown;
+      };
+      isCleanupRemove = parsedRemove.cleanupOnly === true;
+      if (isWiped || (isCleanupRemove && !this.#isContainerRunning())) {
+        return json(200, { ok: true, skipped: true });
+      }
+    }
+
+    if (request.method === "PUT" && url.pathname === "/v1/browser/control") {
+      const parsedControl = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as {
+        control?: unknown;
+      };
+      if (parsedControl.control !== "agent" && parsedControl.control !== "person") {
+        return json(400, {
+          ok: false,
+          code: "invalid_control",
+          error: "Control must be agent or person.",
+        });
+      }
+      if (isWiped && parsedControl.control === "agent") {
+        return json(200, { ok: true, changed: false, control: "agent" });
+      }
+    }
+
+    // Only an authenticated active-work call after a wipe provisions a fresh container under a
+    // new wipe_epoch (preserving used_jti and container_schedules).
+    if (isWiped) {
       this.#bumpWipeEpoch();
       this.#setMeta("wiped", "0");
     }
 
-    if (request.method === "GET" && url.pathname === "/v1/browser/status") {
-      return json(200, {
-        ok: true,
-        vmId: await vmIdFor(orgId, personId),
-        control: this.#control(),
-      });
-    }
-
+    const requestWipeEpoch = this.#currentWipeEpoch();
     await this.#ensureReady(orgId, personId);
 
     if (isExecWsUpgrade) {
-      await this.#markDirtyAndScheduleBackup();
+      if (this.#getMeta("wiped") !== "1" && this.#currentWipeEpoch() === requestWipeEpoch) {
+        await this.#markDirtyAndScheduleBackup();
+      }
       return super.fetch(
         this.#daemonRequest("/exec/ws", {
           headers: { Upgrade: "websocket", Connection: "Upgrade" },
@@ -679,9 +808,28 @@ export class UserVm extends Container<Env> {
           error: "Control must be agent or person.",
         });
       }
+      await this.#expireControlIfNeeded();
       const prev = this.#control();
       const changed = prev !== parsed.control;
-      this.#setMeta("control", parsed.control);
+      if (parsed.control === "person") {
+        const now = this.nowMs();
+        this.#setMeta("control", "person");
+        this.#setMeta("control_expires_at", String(now + CONTROL_MAX_MS));
+        this.deleteSchedules("expireAbandonedControl");
+        if (this.#activeLiveClients.size === 0) {
+          this.#setMeta("control_disconnected_at", String(now));
+          await this.schedule(
+            Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
+            "expireAbandonedControl",
+            {},
+          );
+        } else {
+          this.#deleteMeta("control_disconnected_at");
+          await this.schedule(Math.ceil(CONTROL_MAX_MS / 1000), "expireAbandonedControl", {});
+        }
+      } else {
+        this.#resetControlMeta();
+      }
       const ctrlRes = await this.containerFetch(
         this.#daemonRequest("/browser/control", {
           method: "PUT",
@@ -699,7 +847,12 @@ export class UserVm extends Container<Env> {
         });
       }
       // Giving control back to the agent immediately persists the user's fresh browser cookies/profile.
-      if (parsed.control === "agent" && changed) {
+      if (
+        parsed.control === "agent" &&
+        changed &&
+        this.#getMeta("wiped") !== "1" &&
+        this.#currentWipeEpoch() === requestWipeEpoch
+      ) {
         await this.#backupSnapshot(orgId, personId, "browser-profile");
       }
       return json(200, { ok: true, changed, control: parsed.control });
@@ -710,6 +863,7 @@ export class UserVm extends Container<Env> {
       url.pathname === "/v1/browser/look" ||
       url.pathname === "/v1/browser/act"
     ) {
+      await this.#expireControlIfNeeded();
       if (this.#control() === "person") {
         return json(409, {
           ok: false,
@@ -761,14 +915,17 @@ export class UserVm extends Container<Env> {
       this.#deleteMeta("restored_boot_token");
     }
 
+    const wipeUnchanged =
+      this.#getMeta("wiped") !== "1" && this.#currentWipeEpoch() === requestWipeEpoch;
     if (
-      url.pathname === "/v1/exec" ||
-      url.pathname === "/v1/fs/write" ||
-      url.pathname === "/v1/fs/mkdir" ||
-      url.pathname === "/v1/fs/remove"
+      wipeUnchanged &&
+      (url.pathname === "/v1/exec" ||
+        url.pathname === "/v1/fs/write" ||
+        url.pathname === "/v1/fs/mkdir" ||
+        (url.pathname === "/v1/fs/remove" && !isCleanupRemove))
     ) {
       await this.#markDirtyAndScheduleBackup();
-    } else if (url.pathname === "/v1/browser/close") {
+    } else if (wipeUnchanged && url.pathname === "/v1/browser/close") {
       this.#setMeta("browser_active", "0");
     }
 

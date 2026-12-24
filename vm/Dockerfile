@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     jq \
     openbox \
+    procps \
     python3 \
     python3-pip \
     python3-venv \
@@ -59,7 +60,8 @@ RUN userdel -r node 2>/dev/null || true \
     && chmod -R a+rX,go-w /opt/oryxa-daemon \
     && printf 'Defaults:vm !requiretty, env_reset, !env_keep\nvm ALL=(agent:agent) NOPASSWD: /usr/bin/env, /usr/bin/kill, /usr/bin/tar, /usr/local/bin/node /opt/oryxa-daemon/daemon/fs-helper.ts\n' > /etc/sudoers.d/oryxa-vm \
     && chmod 0440 /etc/sudoers.d/oryxa-vm \
-    && visudo -cf /etc/sudoers.d/oryxa-vm
+    && visudo -cf /etc/sudoers.d/oryxa-vm \
+    && test -x /usr/bin/kill
 
 USER vm
 WORKDIR /workspace

@@ -21,6 +21,7 @@ export type BashOutput = {
   stdout: string;
   stderr: string;
   truncated: boolean;
+  timedOut?: boolean;
 };
 
 /** Offline commands run inside the person's isolated VM without asking; networked commands follow `askFirst`. */
@@ -89,21 +90,32 @@ export default defineTool({
         if (!settings) throw new SandboxUnavailable();
 
         const cwd = input.cwd ? resolveWorkspacePath(input.cwd) : WORKSPACE_ROOT;
-        const signal = AbortSignal.any([ctx.abortSignal, AbortSignal.timeout(COMMAND_TIMEOUT_MS)]);
+        const offlineSignal = AbortSignal.any([
+          ctx.abortSignal,
+          AbortSignal.timeout(COMMAND_TIMEOUT_MS),
+        ]);
 
-        const raw =
+        // For networked commands, let the daemon enforce COMMAND_TIMEOUT_MS while vmClient's fetch
+        // timeout sits 10s higher so partial stdout/stderr + timedOut: true return cleanly.
+        const raw: {
+          exitCode: number;
+          stdout: string;
+          stderr: string;
+          truncated?: boolean;
+          timedOut?: boolean;
+        } =
           input.network === true
             ? await vmClient(settings).exec(person, {
                 command: input.command,
                 cwd,
                 network: "online",
                 timeoutMs: COMMAND_TIMEOUT_MS,
-                signal,
+                signal: ctx.abortSignal,
               })
             : await (await ctx.getSandbox()).run({
                 command: input.command,
                 workingDirectory: cwd,
-                signal,
+                signal: offlineSignal,
               });
 
         const stdout = cap(raw.stdout);
@@ -112,7 +124,8 @@ export default defineTool({
           exitCode: raw.exitCode,
           stdout: stdout.text,
           stderr: stderr.text,
-          truncated: stdout.truncated || stderr.truncated,
+          truncated: stdout.truncated || stderr.truncated || Boolean(raw.truncated),
+          ...(raw.timedOut ? { timedOut: true } : {}),
         };
       },
       () => ({}),
@@ -123,6 +136,7 @@ export default defineTool({
     if (output.stderr) parts.push(`[stderr]\n${output.stderr}`);
     if (parts.length === 0) parts.push("(no output)");
     if (output.truncated) parts.push("[output truncated]");
+    if (output.timedOut) parts.push("[command timed out]");
     if (output.exitCode !== 0) {
       parts.push(`[exit code: ${output.exitCode}]`);
       return toolOutput.errorText(parts.join("\n"));

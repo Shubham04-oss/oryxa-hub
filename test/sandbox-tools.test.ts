@@ -24,7 +24,7 @@ import {
 } from "#lib/cf-sandbox.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
-import { vmClient } from "#lib/vm.ts";
+import { VM_MAX_READ_FILE_BYTES, VmPathError, vmClient } from "#lib/vm.ts";
 import { environment as hubSandboxEnv } from "#sandbox.ts";
 import bashTool from "#tools/bash.ts";
 import editFileTool from "#tools/edit_file.ts";
@@ -624,5 +624,46 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
         ["edit_file", "unavailable"],
       ],
     );
+  });
+
+  test("caps runaway `yes` output in both offline and networked bash and refuses >2 MiB read_file cleanly", async () => {
+    const runBash = bashTool.execute as (
+      input: { command: string; cwd?: string; network?: boolean },
+      ctx: ToolContext,
+    ) => Promise<{ exitCode: number; stdout: string; stderr: string; truncated: boolean }>;
+    const runRead = readFileTool.execute as (
+      input: { filePath: string },
+      ctx: ToolContext,
+    ) => Promise<{ content: string; path: string }>;
+
+    const offlineYes = await runBash({ command: "yes" }, await toolCtx(ada, "call_yes_off"));
+    assert.equal(offlineYes.truncated, true);
+    assert.equal(offlineYes.stdout.length, 50_000);
+    const offlineModel = bashTool.toModelOutput?.(offlineYes, {} as never) as { value: string };
+    assert.match(offlineModel.value, /\[output truncated\]/);
+
+    const onlineYes = await runBash(
+      { command: "yes", network: true },
+      await toolCtx(ada, "call_yes_on"),
+    );
+    assert.equal(onlineYes.truncated, true);
+    assert.equal(onlineYes.stdout.length, 50_000);
+
+    // Create a >2 MiB file inside /workspace and verify read_file refuses it cleanly as VmPathError (refused).
+    await runBash(
+      {
+        command: `python3 -c 'open("huge.txt","wb").write(b"a"*(${VM_MAX_READ_FILE_BYTES}+2048))'`,
+      },
+      await toolCtx(ada, "call_mkbig"),
+    );
+    await assert.rejects(
+      runRead({ filePath: "huge.txt" }, await toolCtx(ada, "call_read_big")),
+      (err: unknown) => err instanceof VmPathError && err.code === "file_too_large",
+    );
+    const lastEvent = logged().at(-1);
+    assert.equal(lastEvent?.type, "tool.used");
+    if (lastEvent?.type === "tool.used") {
+      assert.deepEqual([lastEvent.data.tool, lastEvent.data.outcome], ["read_file", "refused"]);
+    }
   });
 });

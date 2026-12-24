@@ -312,6 +312,7 @@ export function cloudflareSandboxImplementation(options: CloudflareSandboxEnviro
         .remove({ orgId: state.orgId, personId: state.personId }, tempDir, {
           force: true,
           recursive: true,
+          cleanupOnly: true,
           signal: endOptions.signal,
         })
         .catch(() => {});

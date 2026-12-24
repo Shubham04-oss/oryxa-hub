@@ -224,12 +224,15 @@ function Switcher() {
 function Address() {
   const { page, wide, setWide, setPip } = usePanel();
   if (!page) return null;
+  const host = site(page.url);
   return (
     <>
       <p className="address trunc">
         {/* The address is the agent's last step's: the person may have moved on from it since. */}
-        <strong>{page.mine ? `Last on ${site(page.url)}` : site(page.url)}</strong>
-        {!page.mine && pathOf(page.url)}
+        <strong>
+          {page.mine ? (host ? `Last on ${host}` : "Your browser") : host || "Browser"}
+        </strong>
+        {!page.mine && host && pathOf(page.url)}
       </p>
       <IconButton label="Small window" icon="pip" ref={catchFocus} onClick={() => setPip(true)} />
       <IconButton
@@ -263,14 +266,19 @@ function NoPage() {
     return (
       <PanelCard title="This browser has closed" line="Ask your agent to open the page again." />
     );
-  if (page && pip)
+  if (page && pip) {
+    const host = site(page.url);
     return (
-      <PanelCard title="In the small window" line={`${site(page.url)} is still live there.`}>
+      <PanelCard
+        title="In the small window"
+        line={host ? `${host} is still live there.` : "Your browser is still live there."}
+      >
         <Button small onClick={() => setPip(false)}>
           Bring it back
         </Button>
       </PanelCard>
     );
+  }
   return (
     <PanelCard title="No page open" line="When your agent opens one, you can watch it here." />
   );

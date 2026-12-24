@@ -23,7 +23,7 @@ const EVES = [
   "toolName",
   "toolCallId",
 ];
-const OURS = ["id", "type", "session", "turn", "interactionId", "name", "error"];
+const OURS = ["id", "personId", "type", "session", "turn", "interactionId", "name", "error"];
 const FRAME =
   /^ {4}at ((?:[\w$.<>[\] ]{1,128} \()?(?:node:|file:\/\/\/|\/)[^\s()]{1,300}:\d+:\d+\)?)/;
 // Node's own codes (ENOTFOUND, ERR_INVALID_URL), which eve prints among an error's other fields.

@@ -1,11 +1,12 @@
 // Per-user container daemon listening on :8080 inside Cloudflare Containers.
 // Provides /health, /exec, /exec/ws, /fs/*, /browser/*, /backup/*, and /display (RFB WebSocket bridge).
 import { type ChildProcess, spawn } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, createConnection, type Socket } from "node:net";
+import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,7 +40,18 @@ const DEFAULT_HUB_DOMAIN = process.env.HUB_DOMAIN;
 const MAX_CHARS = 50_000;
 const STEP_MS = 10_000;
 export const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
+export const EXEC_MAX_STREAM_BYTES = 512 * 1024;
+export const EXEC_RUNAWAY_BYTES = 4 * 1024 * 1024;
+const FS_MAX_BODY_BYTES = 12 * 1024 * 1024;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BLOCKED_EXEC_ENV_KEYS = new Set([
+  "DAEMON_TOKEN",
+  "ORYXA_DAEMON_TOKEN",
+  "XAUTHORITY",
+  "DISPLAY",
+  "BASH_ENV",
+  "ENV",
+]);
 const FS_WORKER_TIMEOUT_MS = 60_000;
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
@@ -78,6 +90,10 @@ export class OfflineIsolationError extends Error {
 
 export class UnsafeArchiveError extends Error {
   override name = "UnsafeArchiveError";
+}
+
+export class PayloadTooLargeError extends Error {
+  override name = "PayloadTooLargeError";
 }
 
 /** Constant-time check for the per-boot daemon secret passed in `x-daemon-token`. */
@@ -229,10 +245,65 @@ export function buildChromiumLaunchArgs(): string[] {
   ];
 }
 
-/** Builds Xvnc arguments bound strictly to a vm-only 0600 Unix socket with all TCP disabled. */
-export function buildXvncArgs(vncSocketPath: string, display = ":99"): string[] {
+function encodeXauthorityRecord(
+  family: number,
+  address: string,
+  displayNum: string,
+  cookie: Buffer,
+): Buffer {
+  const addrBuf = Buffer.from(address, "utf8");
+  const numBuf = Buffer.from(displayNum, "utf8");
+  const nameBuf = Buffer.from("MIT-MAGIC-COOKIE-1", "ascii");
+  const out = Buffer.alloc(
+    2 + 2 + addrBuf.length + 2 + numBuf.length + 2 + nameBuf.length + 2 + cookie.length,
+  );
+  let offset = 0;
+  out.writeUInt16BE(family, offset);
+  offset += 2;
+  out.writeUInt16BE(addrBuf.length, offset);
+  offset += 2;
+  addrBuf.copy(out, offset);
+  offset += addrBuf.length;
+  out.writeUInt16BE(numBuf.length, offset);
+  offset += 2;
+  numBuf.copy(out, offset);
+  offset += numBuf.length;
+  out.writeUInt16BE(nameBuf.length, offset);
+  offset += 2;
+  nameBuf.copy(out, offset);
+  offset += nameBuf.length;
+  out.writeUInt16BE(cookie.length, offset);
+  offset += 2;
+  cookie.copy(out, offset);
+  return out;
+}
+
+/**
+ * Encodes a 16-byte MIT-MAGIC-COOKIE-1 secret into standard binary Xauthority format with both
+ * FamilyLocal (256) and FamilyWild (65535) entries so Xvnc enforces auth on `:99` while vm-owned
+ * openbox/Chromium clients authenticate cleanly regardless of hostname resolution.
+ */
+export function encodeXauthority(cookie: Buffer, display = ":99", host = hostname()): Buffer {
+  if (cookie.length !== 16) {
+    throw new RangeError("MIT-MAGIC-COOKIE-1 cookie must be exactly 16 bytes.");
+  }
+  const displayNum = display.replace(/^:/, "");
+  return Buffer.concat([
+    encodeXauthorityRecord(256, host, displayNum, cookie),
+    encodeXauthorityRecord(65535, "", displayNum, cookie),
+  ]);
+}
+
+/** Builds Xvnc arguments bound strictly to a vm-only 0600 Unix socket, MIT-MAGIC-COOKIE-1 auth, and zero TCP. */
+export function buildXvncArgs(
+  vncSocketPath: string,
+  xauthPath: string,
+  display = ":99",
+): string[] {
   return [
     display,
+    "-auth",
+    xauthPath,
     "-geometry",
     "1280x800",
     "-depth",
@@ -265,6 +336,7 @@ export type DaemonOptions = {
   readonly tempRoot?: string;
   readonly browserProfileDir?: string;
   readonly vncSocketPath?: string;
+  readonly xauthPath?: string;
   readonly execUser?: string;
   readonly hubDomain?: string;
   readonly unshareBin?: string;
@@ -295,14 +367,17 @@ async function readBodyBytes(req: IncomingMessage, maxBytes = 64 * 1024 * 1024):
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > maxBytes) throw new Error("Request body too large.");
+    if (total > maxBytes) throw new PayloadTooLargeError("Request body too large.");
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
 }
 
-async function readJson<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
-  const raw = await readBodyBytes(req, 16 * 1024 * 1024);
+async function readJson<T = Record<string, unknown>>(
+  req: IncomingMessage,
+  maxBytes = 16 * 1024 * 1024,
+): Promise<T> {
+  const raw = await readBodyBytes(req, maxBytes);
   if (raw.length === 0) return {} as T;
   return JSON.parse(raw.toString("utf8")) as T;
 }
@@ -351,13 +426,14 @@ function buildSafeExecEnv(
   };
   for (const [key, value] of Object.entries(callerEnv)) {
     if (!ENV_KEY_PATTERN.test(key)) continue;
-    if (key === "DAEMON_TOKEN" || key === "ORYXA_DAEMON_TOKEN") continue;
+    if (BLOCKED_EXEC_ENV_KEYS.has(key)) continue;
     if (typeof value !== "string" || value.includes("\0")) continue;
     env[key] = value;
   }
-  // Never leak DAEMON_TOKEN into child processes.
-  delete env.DAEMON_TOKEN;
-  delete env.ORYXA_DAEMON_TOKEN;
+  // Never leak daemon tokens, X11 authority, or bash startup-hook env vars into child shells.
+  for (const key of BLOCKED_EXEC_ENV_KEYS) {
+    delete env[key];
+  }
   if (network === "offline") {
     delete env.HTTP_PROXY;
     delete env.HTTPS_PROXY;
@@ -389,6 +465,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   const vncSocketPath = resolve(
     options.vncSocketPath ?? resolve(dirname(browserProfileDir), "vnc.sock"),
   );
+  const xauthPath = resolve(options.xauthPath ?? resolve(dirname(vncSocketPath), "Xauthority"));
   const execUser = options.execUser !== undefined ? options.execUser || undefined : DEFAULT_EXEC_USER;
   const hubDomain = options.hubDomain ?? DEFAULT_HUB_DOMAIN;
   const unshareBin = options.unshareBin ?? "/usr/bin/unshare";
@@ -560,13 +637,25 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   function killProcessGroup(child: ChildProcess): void {
     if (!child.pid) return;
     if (execUser) {
-      // When daemon runs as `vm` and child runs as `agent`, signal via sudo as `agent`.
+      // Signal the process group as `agent` first so `sudo` stays alive long enough to reap its
+      // own `agent` children cleanly (avoiding zombies under PID 1), then fall back if stuck.
       const killer = spawn(
         "sudo",
         ["-n", "-u", execUser, "-g", execUser, "--", "/usr/bin/kill", "-KILL", "--", `-${child.pid}`],
         { stdio: "ignore" },
       );
       killer.on("error", () => {});
+      const fallback = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Already exited.
+          }
+        }
+      }, 500);
+      fallback.unref();
+      return;
     }
     try {
       process.kill(-child.pid, "SIGKILL");
@@ -623,10 +712,12 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     let child: ChildProcess;
     if (execUser) {
       const envArgs = Object.entries(safeEnv).map(([k, v]) => `${k}=${v}`);
+      // Use --noprofile --norc so user-writable ~/.bash_profile or ~/.bashrc never execute
+      // implicitly on an approved networked command.
       const targetArgs =
         params.network === "offline"
-          ? [unshareBin, "-rn", "--", bashBin, "-lc", params.command]
-          : [bashBin, "-lc", params.command];
+          ? [unshareBin, "-rn", "--", bashBin, "--noprofile", "--norc", "-c", params.command]
+          : [bashBin, "--noprofile", "--norc", "-c", params.command];
       // Use `env -C <cwd>` so chdir executes AFTER sudo drops to `agent` (works on 0700 dirs).
       child = spawn(
         "sudo",
@@ -648,14 +739,18 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       );
     } else if (params.network === "offline") {
       // Fail closed: invoke unshare -rn directly with ZERO fallback to plain bash.
-      child = spawn(unshareBin, ["-rn", "--", bashBin, "-lc", params.command], {
-        cwd: params.cwd,
-        env: safeEnv,
-        detached: true,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      child = spawn(
+        unshareBin,
+        ["-rn", "--", bashBin, "--noprofile", "--norc", "-c", params.command],
+        {
+          cwd: params.cwd,
+          env: safeEnv,
+          detached: true,
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+      );
     } else {
-      child = spawn(bashBin, ["-lc", params.command], {
+      child = spawn(bashBin, ["--noprofile", "--norc", "-c", params.command], {
         cwd: params.cwd,
         env: safeEnv,
         detached: true,
@@ -675,6 +770,45 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   function resolveExecTimeout(raw?: number): number {
     if (typeof raw !== "number" || !Number.isFinite(raw)) return EXEC_MAX_TIMEOUT_MS;
     return Math.min(Math.max(Math.trunc(raw), 1_000), EXEC_MAX_TIMEOUT_MS);
+  }
+
+  /** Caps stdout/stderr per exec to 512 KiB each and kills runaway output floods (e.g. `yes`). */
+  function createExecOutputLimiter(onRunaway: () => void) {
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let totalRawBytes = 0;
+    let truncated = false;
+    let killedRunaway = false;
+
+    return {
+      get truncated() {
+        return truncated;
+      },
+      accept(stream: "stdout" | "stderr", chunk: Buffer): Buffer | null {
+        totalRawBytes += chunk.length;
+        const used = stream === "stdout" ? stdoutBytes : stderrBytes;
+        const remaining = EXEC_MAX_STREAM_BYTES - used;
+        let accepted: Buffer | null = null;
+        if (remaining <= 0) {
+          truncated = true;
+        } else if (chunk.length > remaining) {
+          truncated = true;
+          accepted = chunk.subarray(0, remaining);
+          if (stream === "stdout") stdoutBytes = EXEC_MAX_STREAM_BYTES;
+          else stderrBytes = EXEC_MAX_STREAM_BYTES;
+        } else {
+          accepted = chunk;
+          if (stream === "stdout") stdoutBytes += chunk.length;
+          else stderrBytes += chunk.length;
+        }
+        if (totalRawBytes >= EXEC_RUNAWAY_BYTES && !killedRunaway) {
+          killedRunaway = true;
+          truncated = true;
+          onRunaway();
+        }
+        return accepted;
+      },
+    };
   }
 
   async function handleExec(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -721,25 +855,37 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     }
 
     let finished = false;
+    let timedOut = false;
     const onDisconnect = () => {
       if (!finished) killProcessGroup(child);
     };
-    const timer = setTimeout(onDisconnect, timeoutMs);
+    const timer = setTimeout(() => {
+      if (!finished) {
+        timedOut = true;
+        killProcessGroup(child);
+      }
+    }, timeoutMs);
     timer.unref();
     res.on("close", onDisconnect);
     req.socket?.on("close", onDisconnect);
+
+    const limiter = createExecOutputLimiter(() => {
+      if (!finished) killProcessGroup(child);
+    });
 
     if (streaming) {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.flushHeaders();
       child.stdout?.on("data", (chunk: Buffer) => {
-        if (!res.writableEnded) {
-          res.write(`${JSON.stringify({ stream: "stdout", data: chunk.toString("base64") })}\n`);
+        const slice = limiter.accept("stdout", chunk);
+        if (slice && !res.writableEnded) {
+          res.write(`${JSON.stringify({ stream: "stdout", data: slice.toString("base64") })}\n`);
         }
       });
       child.stderr?.on("data", (chunk: Buffer) => {
-        if (!res.writableEnded) {
-          res.write(`${JSON.stringify({ stream: "stderr", data: chunk.toString("base64") })}\n`);
+        const slice = limiter.accept("stderr", chunk);
+        if (slice && !res.writableEnded) {
+          res.write(`${JSON.stringify({ stream: "stderr", data: slice.toString("base64") })}\n`);
         }
       });
       const finishStream = (exitCode: number) => {
@@ -747,7 +893,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         finished = true;
         clearTimeout(timer);
         if (!res.writableEnded) {
-          res.write(`${JSON.stringify({ exitCode })}\n`);
+          res.write(`${JSON.stringify({ exitCode, truncated: limiter.truncated, timedOut })}\n`);
           res.end();
         }
       };
@@ -758,8 +904,14 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
-    child.stdout?.on("data", (chunk: Buffer) => outChunks.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => errChunks.push(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const slice = limiter.accept("stdout", chunk);
+      if (slice) outChunks.push(slice);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const slice = limiter.accept("stderr", chunk);
+      if (slice) errChunks.push(slice);
+    });
     const exitCode = await new Promise<number>((resolveExit) => {
       child.once("close", (code) => resolveExit(code ?? 137));
       child.once("error", () => resolveExit(127));
@@ -772,6 +924,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       exitCode,
       stdout: Buffer.concat(outChunks).toString("utf8"),
       stderr: Buffer.concat(errChunks).toString("utf8"),
+      truncated: limiter.truncated,
+      timedOut,
     });
   }
 
@@ -840,18 +994,28 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             network,
           });
           child = spawned;
+          let timedOut = false;
           timer = setTimeout(() => {
-            if (child === spawned) killProcessGroup(spawned);
+            if (child === spawned) {
+              timedOut = true;
+              killProcessGroup(spawned);
+            }
           }, timeoutMs);
           timer.unref();
+
+          const limiter = createExecOutputLimiter(() => {
+            if (child === spawned) killProcessGroup(spawned);
+          });
 
           sendWs({ type: "started" });
 
           spawned.stdout?.on("data", (chunk: Buffer) => {
-            sendWs({ type: "stdout", data: chunk.toString("base64") });
+            const slice = limiter.accept("stdout", chunk);
+            if (slice) sendWs({ type: "stdout", data: slice.toString("base64") });
           });
           spawned.stderr?.on("data", (chunk: Buffer) => {
-            sendWs({ type: "stderr", data: chunk.toString("base64") });
+            const slice = limiter.accept("stderr", chunk);
+            if (slice) sendWs({ type: "stderr", data: slice.toString("base64") });
           });
           const onExit = (exitCode: number) => {
             if (timer) {
@@ -859,7 +1023,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
               timer = null;
             }
             if (child === spawned) child = null;
-            sendWs({ type: "exit", exitCode });
+            sendWs({ type: "exit", exitCode, truncated: limiter.truncated, timedOut });
             if (ws.readyState === ws.OPEN) ws.close(1000, "Done");
           };
           spawned.once("close", (code) => onExit(code ?? 137));
@@ -913,7 +1077,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     if (!op) {
       return sendJson(res, 404, { ok: false, code: "not_found", error: "Unknown fs endpoint." });
     }
-    const body = await readJson<Record<string, unknown>>(req);
+    const body = await readJson<Record<string, unknown>>(req, FS_MAX_BODY_BYTES);
     const result = await runFsOp(op, body);
     sendJson(res, result.status, result.body);
   }
@@ -968,17 +1132,33 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       env[k] = v;
     }
     env.DISPLAY = ":99";
+    env.XAUTHORITY = xauthPath;
     return env;
   }
 
   async function launchBrowserStack(): Promise<BrowserContext> {
     const vncStateDir = dirname(vncSocketPath);
+    const xauthDir = dirname(xauthPath);
     await mkdir(vncStateDir, { recursive: true, mode: 0o700 });
     await chmod(vncStateDir, 0o700).catch(() => {});
+    if (xauthDir !== vncStateDir) {
+      await mkdir(xauthDir, { recursive: true, mode: 0o700 });
+      await chmod(xauthDir, 0o700).catch(() => {});
+    }
 
     if (!xvncProc || xvncProc.exitCode !== null) {
       await rm(vncSocketPath, { force: true }).catch(() => {});
-      const proc = spawn("Xvnc", buildXvncArgs(vncSocketPath, ":99"), { stdio: "ignore" });
+      await rm(xauthPath, { force: true }).catch(() => {});
+      // Mint a fresh per-boot 16-byte MIT-MAGIC-COOKIE-1 file strictly owned 0600 by `vm` so
+      // `agent` processes can never connect to `/tmp/.X11-unix/X99`.
+      const cookie = randomBytes(16);
+      await writeFile(xauthPath, encodeXauthority(cookie, ":99"), { mode: 0o600 });
+      await chmod(xauthPath, 0o600);
+      const xvncEnv = buildBrowserEnv();
+      const proc = spawn("Xvnc", buildXvncArgs(vncSocketPath, xauthPath, ":99"), {
+        env: xvncEnv,
+        stdio: "ignore",
+      });
       xvncProc = proc;
       proc.on("error", () => {});
       for (let i = 0; i < 60; i++) {
@@ -1086,6 +1266,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     xvncProc = null;
     activeTabId = undefined;
     await rm(vncSocketPath, { force: true }).catch(() => {});
+    await rm(xauthPath, { force: true }).catch(() => {});
   }
 
   async function tabIdOf(page: Page): Promise<string> {
@@ -1554,6 +1735,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     } catch (error) {
       if (error instanceof PathRefused) {
         return sendJson(res, 403, { ok: false, code: "path_outside_sandbox", error: error.message });
+      }
+      if (error instanceof PayloadTooLargeError) {
+        return sendJson(res, 413, { ok: false, code: "payload_too_large", error: error.message });
       }
       if (error instanceof OfflineIsolationError) {
         return sendJson(res, 503, {

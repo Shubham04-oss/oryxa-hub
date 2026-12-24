@@ -558,14 +558,20 @@ export function teamHandlers(
       try {
         activeVm = vmFromEnv();
       } catch (reason) {
-        console.error("sandbox: wipe failed:", reason instanceof Error ? reason.name : "Error");
+        console.error("sandbox: wipe failed:", {
+          personId: targetId,
+          error: reason instanceof Error ? reason.name : "Error",
+        });
       }
       if (activeVm) {
         try {
           await vmClient(activeVm).wipeVm({ orgId: person.orgId, personId: targetId });
           sandboxWiped = true;
         } catch (reason) {
-          console.error("sandbox: wipe failed:", reason instanceof Error ? reason.name : "Error");
+          console.error("sandbox: wipe failed:", {
+            personId: targetId,
+            error: reason instanceof Error ? reason.name : "Error",
+          });
         }
       }
 

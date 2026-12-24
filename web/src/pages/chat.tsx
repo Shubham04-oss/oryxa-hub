@@ -11,6 +11,7 @@ import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice } from "../choice.tsx";
 import { Composer } from "../composer.tsx";
 import { whoIsSignedIn } from "../data/auth.ts";
+import { handBrowser } from "../data/browser.ts";
 import {
   type FilePart,
   firstLineOf,
@@ -45,6 +46,7 @@ import {
   ChangeWords,
   describeAppTool,
   field,
+  isPageHeld,
   profileChanges,
   type Row,
   ToolRow,
@@ -196,6 +198,10 @@ export function Conversation(props: {
   const [connectingApp, setConnectingApp] = useState<AppId>();
   const [connectFailed, setConnectFailed] = useState<AppId>();
   const [dismissedConnects, setDismissedConnects] = useState<ReadonlySet<string>>(() => new Set());
+  const [givingBack, setGivingBack] = useState(false);
+  const [giveBackFailed, setGiveBackFailed] = useState(false);
+  const [givenBackCalls, setGivenBackCalls] = useState<ReadonlySet<string>>(() => new Set());
+  const [givenBackSeq, setGivenBackSeq] = useState(0);
   // ponytail: until the hub has said how the agent is, a message goes. Only this page keeps to it:
   // the hub does not act on a pause yet (data/agents.ts).
   const { off } = main;
@@ -344,6 +350,11 @@ export function Conversation(props: {
   useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
   const running = activeTurn(agent.view);
   const browser = lastBrowser(agent.messages);
+  const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
+  // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
+  // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
+  const activeBrowser =
+    browser ?? (heldBrowser ? { id: "current", url: heldBrowser.url } : undefined);
   const asking = prompts.some((p) => p.call?.name === "browser_act");
 
   // Refresh app connection states on mount and whenever this window regains focus while a
@@ -411,6 +422,24 @@ export function Conversation(props: {
           setDismissedConnects((prev) => new Set([...prev, callId]));
           say({ text: `${name} is connected.`, files: [] });
         }}
+        givenBackCalls={givenBackCalls}
+        givingBack={givingBack}
+        giveBackFailed={giveBackFailed}
+        onGiveBack={(callId) => {
+          const targetId = activeBrowser?.id ?? "current";
+          setGivingBack(true);
+          setGiveBackFailed(false);
+          void handBrowser(targetId, "agent")
+            .then(
+              () => {
+                setGivenBackCalls((prev) => new Set([...prev, callId]));
+                setGivenBackSeq((n) => n + 1);
+                if (!prompts.length) say({ text: "The page is yours again.", files: [] });
+              },
+              () => setGiveBackFailed(true),
+            )
+            .finally(() => setGivingBack(false));
+        }}
         held={held.filter((m) => m.id !== going)}
         lost={lost}
         off={off}
@@ -461,12 +490,13 @@ export function Conversation(props: {
           );
         }}
       />
-      {browser && (
+      {activeBrowser && (
         <AgentBrowser
-          key={browser.id}
-          at={browser}
+          key={activeBrowser.id}
+          at={activeBrowser}
           using={working}
           asking={asking}
+          givenBackSeq={givenBackSeq}
           // The agent stopped to wait for the page, so it needs a word to carry on. One that is
           // waiting for any yes carries on with that, and a message would take its question away.
           onGivenBack={() => {
@@ -731,6 +761,102 @@ function ConnectCard(props: {
   );
 }
 
+type HeldBrowserPrompt = {
+  callId: string;
+  url: string;
+};
+
+function heldUrlOf(input: unknown): string {
+  const url = field(input, "url");
+  if (typeof url === "string" && url.trim()) return url.trim();
+  const rawSite = field(input, "site");
+  if (typeof rawSite === "string" && rawSite.trim()) {
+    return rawSite.includes("://") ? rawSite.trim() : `https://${rawSite.trim()}`;
+  }
+  return "";
+}
+
+/**
+ * Returns the latest unresolved PageHeld browser step in `messages[index]`, or undefined once the
+ * person has sent a later message or a later browser step succeeded.
+ */
+function heldBrowserFor(
+  messages: readonly EveMessage[],
+  index: number,
+  givenBack?: ReadonlySet<string>,
+): HeldBrowserPrompt | undefined {
+  if (messages.slice(index + 1).some((m) => m.role === "user")) return undefined;
+  const message = messages[index];
+  if (!message || message.role === "user") return undefined;
+  // If any later assistant message already completed a browser step, this PageHeld is stale.
+  for (const later of messages.slice(index + 1)) {
+    if (
+      later.parts.some(
+        (p) => p.type === "tool" && p.name.startsWith("browser_") && p.state === "completed",
+      )
+    ) {
+      return undefined;
+    }
+  }
+  for (const part of message.parts.toReversed()) {
+    if (part.type !== "tool" || !part.name.startsWith("browser_")) continue;
+    if (part.state === "completed") return undefined;
+    if (isPageHeld(part)) {
+      if (givenBack?.has(part.callId)) return undefined;
+      return { callId: part.callId, url: heldUrlOf(part.input) };
+    }
+  }
+  return undefined;
+}
+
+function latestHeldBrowser(
+  messages: readonly EveMessage[],
+  givenBack?: ReadonlySet<string>,
+): HeldBrowserPrompt | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const held = heldBrowserFor(messages, i, givenBack);
+    if (held) return held;
+  }
+  return undefined;
+}
+
+function PageHeldCard(props: {
+  giving: boolean;
+  failed: boolean;
+  onGiveBack: () => void;
+  onOpenBrowser?: () => void;
+}) {
+  const titleId = useId();
+  return (
+    <section className="ask" aria-labelledby={titleId} aria-busy={props.giving}>
+      <div className="ask-head">
+        <span className="ask-icon">
+          <Icon name="globe" size={15} />
+        </span>
+        <div className="ask-words">
+          <h2 id={titleId}>You have the browser right now</h2>
+          <p>Give it back so your agent can continue, or open the live view to finish up.</p>
+        </div>
+      </div>
+      <div className="ask-buttons">
+        <Button kind="do" waiting={props.giving} onClick={props.onGiveBack}>
+          Give back
+        </Button>
+        {props.onOpenBrowser && (
+          <Button waiting={props.giving} onClick={props.onOpenBrowser}>
+            Open live view
+          </Button>
+        )}
+      </div>
+      {props.failed && (
+        <p className="error" role="alert">
+          That did not work. Try again.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** What the profile says now beside what a yes makes it. Without the hub's answer, only the new. */
 function ProfileRows({ input }: { input: unknown }) {
   const [now] = useLoad(() => hub<{ profile: Record<string, string> }>("GET", "profile"));
@@ -821,6 +947,11 @@ export function ChatView(props: {
   onConnectApp?: (app: AppId) => void;
   onDismissConnect?: (callId: string) => void;
   onCarryOn?: (appName: string, callId: string) => void;
+  /** Call ids whose PageHeld browser step has already been handed back in this view. */
+  givenBackCalls?: ReadonlySet<string>;
+  givingBack?: boolean;
+  giveBackFailed?: boolean;
+  onGiveBack?: (callId: string) => void;
   /** Sent while the agent is off, and waiting here until it is on. */
   held: readonly Message[];
   /** The files too big to keep in this tab, which the person has to attach again. */
@@ -909,9 +1040,10 @@ export function ChatView(props: {
     const calls = callsIn(message);
     const cards = inline.filter((p) => p.call && calls.has(p.call.callId));
     const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
+    const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     // Nothing to show yet, or only what its card said.
-    if (!row && !cards.length && !connectCards.length && !says) return [];
+    if (!row && !cards.length && !connectCards.length && !heldBrowserCard && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some((p) => p.type === "tool" && p.name.startsWith("browser_"));
     const goesOn = turnId !== undefined && turnId === props.liveTurn;
@@ -921,6 +1053,7 @@ export function ChatView(props: {
         row,
         cards,
         connectCards,
+        heldBrowserCard,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
@@ -999,7 +1132,7 @@ export function ChatView(props: {
         // Reversed, so the newest line stays in view as a reply streams in.
         <div className="thread" role="log" ref={thread}>
           <div className="thread-lines">
-            {lines.map(({ message, row, cards, connectCards, onWatch }, index) =>
+            {lines.map(({ message, row, cards, connectCards, heldBrowserCard, onWatch }, index) =>
               message.role === "user" ? (
                 <Mine
                   key={message.id}
@@ -1037,6 +1170,17 @@ export function ChatView(props: {
                         onCarryOn={() => props.onCarryOn?.(c.name, c.callId)}
                       />
                     )),
+                    ...(heldBrowserCard && props.onGiveBack
+                      ? [
+                          <PageHeldCard
+                            key={`held-${heldBrowserCard.callId}`}
+                            giving={Boolean(props.givingBack)}
+                            failed={Boolean(props.giveBackFailed)}
+                            onGiveBack={() => props.onGiveBack?.(heldBrowserCard.callId)}
+                            onOpenBrowser={props.onWatch}
+                          />,
+                        ]
+                      : []),
                   ]}
                 />
               ),

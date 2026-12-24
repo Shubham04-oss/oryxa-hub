@@ -633,6 +633,8 @@ function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
 const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
+export const isPageHeld = (part: Part): part is EveToolPart =>
+  part.type === "tool" && part.name.startsWith("browser_") && part.error?.name === "PageHeld";
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
 const appCallFailed = (call: EveToolPart) =>
   call.state === "completed" &&

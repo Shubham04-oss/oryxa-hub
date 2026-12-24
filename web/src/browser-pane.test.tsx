@@ -136,6 +136,7 @@ describe("where the agent's browser is shown", () => {
   let ticketSeq = 0;
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     picture.connects = 0;
     picture.lastProtocol = "";
@@ -262,26 +263,73 @@ describe("where the agent's browser is shown", () => {
     expect(picture.lastProtocol).not.toBe(firstProtocol);
   });
 
-  it("reconnects automatically with a fresh ticket on drop (e.g. sleep), and fails only if reconnect fails", async () => {
+  it("backs off up to 3 automatic reconnects, stops rapid open->close loops, and resets only after 5s healthy", async () => {
+    vi.useFakeTimers();
     await show();
     await watch();
     expect(picture).toMatchObject({ open: 1, connects: 1 });
     const firstProtocol = picture.lastProtocol;
-    await act(async () => picture.connect());
 
-    // First drop (e.g. container went to sleep) fetches a fresh ticket and reconnects seamlessly.
+    // Rapid connect -> immediate drop (<5s) does NOT reset retry counter: backs off 1s, 2s, 4s, then stops.
+    await act(async () => picture.connect());
     await act(async () => picture.lose());
+    expect(where()).toBe("nowhere");
+
+    // Backoff 1: 1s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(picture.connects).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(where()).toBe("panel");
     expect(picture).toMatchObject({ open: 1, connects: 2 });
     expect(picture.lastProtocol).not.toBe(firstProtocol);
 
-    // If that reconnect ALSO drops before connecting, surface permanent failure with Try again.
+    // Connect then drop immediately again -> Backoff 2: 2s
+    await act(async () => picture.connect());
+    await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_999);
+    });
+    expect(picture.connects).toBe(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(picture.connects).toBe(3);
+
+    // Connect then drop immediately again -> Backoff 3: 4s
+    await act(async () => picture.connect());
+    await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_999);
+    });
+    expect(picture.connects).toBe(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(picture.connects).toBe(4);
+
+    // 4th rapid drop exceeds max 3 retries -> surfaces permanent failure instead of looping forever.
+    await act(async () => picture.connect());
     await act(async () => picture.lose());
     expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
 
+    // Manual Try again resets retries; staying connected >= 5s resets the retry counter cleanly.
     await press("button", "Try again");
     expect(where()).toBe("panel");
-    expect(picture).toMatchObject({ open: 1, connects: 3 });
+    expect(picture.connects).toBe(5);
+    await act(async () => picture.connect());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(where()).toBe("panel");
+    expect(picture.connects).toBe(6);
   });
 
   it("names the site and path, but claims no address the person may have moved on from", async () => {
@@ -360,6 +408,7 @@ describe("where the agent's browser is shown", () => {
   });
 
   it("says there is no page, that it is in the small window, or that it closed", async () => {
+    vi.useFakeTimers();
     let closed = false;
     const { page } = await show(() => (closed ? refused(404, "browser_not_found") : live()));
     const says = () => page.querySelector("aside")?.textContent;
@@ -371,6 +420,9 @@ describe("where the agent's browser is shown", () => {
     expect(where()).toBe("panel");
     closed = true;
     await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
     expect(says()).toContain("This browser has closed");
     expect(says()).toContain("Ask your agent to open the page again.");
     expect(named("button", "Take over")).toBeUndefined();
@@ -378,12 +430,16 @@ describe("where the agent's browser is shown", () => {
   });
 
   it("closed while in the small window, it says so there", async () => {
+    vi.useFakeTimers();
     let closed = false;
     await show(() => (closed ? refused(404, "browser_not_found") : live()));
     await watch();
     await press("button", "Small window");
     closed = true;
     await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
     expect(document.querySelector(".small-window")?.textContent).toContain(
       "This browser has closed.",
     );
@@ -407,11 +463,15 @@ describe("where the agent's browser is shown", () => {
   });
 
   it("lost but not over, it can be tried again", async () => {
+    vi.useFakeTimers();
     let down = false;
     await show(() => (down ? refused(503, "auth_unavailable") : live()));
     await watch();
     down = true;
     await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
     expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
     down = false;
     await press("button", "Try again");

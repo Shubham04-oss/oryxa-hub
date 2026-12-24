@@ -1432,3 +1432,73 @@ describe("in-chat connect_app flow", () => {
     expect(at.textContent).not.toContain("Connect Gmail to do this");
   });
 });
+
+describe("in-chat PageHeld browser recovery", () => {
+  const heldReply = {
+    id: "m-held",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool",
+        callId: "br-held-1",
+        stepIndex: 0,
+        kind: "tool",
+        name: "browser_open",
+        label: "Opening example.com",
+        state: "failed",
+        input: { url: "https://example.com" },
+        error: { name: "PageHeld", message: "The person has the page now." },
+      },
+      {
+        type: "text",
+        id: "t-held",
+        text: "You currently have control of the browser. Give it back when you are ready.",
+      },
+    ],
+  };
+
+  it("offers Give back and Open live view in a chat with PageHeld even without a prior browser step", async () => {
+    const handCalls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = url.replace("/eve/v1/", "");
+      if (path === "hub/browser/current" && (!init?.method || init.method === "GET")) {
+        return Response.json({
+          url: "wss://hub.example/live/vm_0123456789abcdef0123456789abcdef",
+          protocol: "oryxa-live.ticket",
+          control: "person",
+        });
+      }
+      if (path === "hub/browser/current" && init?.method === "PUT") {
+        handCalls.push(String(init.body ?? ""));
+        return Response.json({ ok: true });
+      }
+      const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
+      const me = { person: "p1", organization: { name: "Acme" }, role: "member" };
+      return Response.json({ ...me, agent, agents: [agent], ok: true });
+    });
+
+    const send = vi.fn(async () => ({ sessionId: "s1" }));
+    const { at } = await open({ messages: [heldReply], send }, <PanelProbe />);
+
+    expect(at.textContent).toContain("You have the browser right now");
+    expect(named("button", "Give back", at)).toBeTruthy();
+    expect(named("button", "Open live view", at)).toBeTruthy();
+
+    // Open live view switches the panel straight to the browser view via browser/current.
+    await press("button", "Open live view", at);
+    expect(panel.view).toBe("browser");
+    expect(panel.open).toBe(true);
+
+    // Give back hands control to the agent via PUT hub/browser/current and tells the agent to carry on.
+    await press("button", "Give back", at);
+    await vi.waitFor(() => expect(handCalls).toEqual(['{"control":"agent"}']));
+    expect(send).toHaveBeenCalledExactlyOnceWith("The page is yours again.");
+    expect(at.textContent).not.toContain("You have the browser right now");
+  });
+
+  it("hides PageHeld recovery once a later user message is sent or a later browser step succeeds", async () => {
+    const laterUser = { id: "m-u2", role: "user", parts: [{ type: "text", text: "Continue" }] };
+    const { at } = await open({ messages: [heldReply, laterUser] });
+    expect(at.textContent).not.toContain("You have the browser right now");
+  });
+});

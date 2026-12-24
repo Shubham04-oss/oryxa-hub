@@ -15,7 +15,6 @@ import {
   liveView,
   PageHeld,
   type Seen,
-  Stuck,
   site,
 } from "#lib/browser.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
@@ -185,7 +184,10 @@ test("taking over pauses the agent and giving back resumes it; nobody else can h
   assert.equal(await handOver(ada, ADA_VM, "person"), true);
   assert.equal(await handOver(ada, ADA_VM, "person"), false, "already theirs");
   assert.equal((await liveView(ada, ADA_VM))?.control, "person");
-  assert.equal(await handOver(ada, ADA_VM, "agent"), true);
+  // "current" resolves strictly to the signed-in person's own VM (used by PageHeld recovery in another chat).
+  assert.equal((await liveView(ada, "current"))?.control, "person");
+  assert.equal((await liveView(grace, "current"))?.control, "agent");
+  assert.equal(await handOver(ada, "current", "agent"), true);
   assert.equal((await liveView(ada, ADA_VM))?.control, "agent");
 
   const callsBefore = standIn.calls.length;
@@ -269,8 +271,6 @@ test("only an accepted card is remembered, and only one that asked to approve", 
 
 test("inOurWords scrubs upstream errors, maps VmPageHeld to PageHeld, and preserves safe codes", () => {
   assert.equal(inOurWords(new VmPageHeld()).name, "PageHeld");
-  const stuck = new Stuck("stuck");
-  assert.equal(inOurWords(stuck), stuck);
   assert.match(
     inOurWords(new VmUnavailable("secret-url", { code: "timeout" })).message,
     /took too long/,

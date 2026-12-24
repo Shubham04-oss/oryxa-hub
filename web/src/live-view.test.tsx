@@ -28,6 +28,8 @@ class FakeRFB extends EventTarget {
   viewOnly = false;
   disconnected = 0;
   pasted: string[] = [];
+  keys: [number, string, boolean | undefined][] = [];
+  actions: string[] = [];
 
   constructor(
     target: HTMLElement,
@@ -40,6 +42,12 @@ class FakeRFB extends EventTarget {
 
   clipboardPasteFrom(text: string) {
     this.pasted.push(text);
+    this.actions.push(`paste:${text}`);
+  }
+
+  sendKey(keysym: number, code: string, down?: boolean) {
+    this.keys.push([keysym, code, down]);
+    this.actions.push(`key:${keysym.toString(16)}:${code}:${String(down)}`);
   }
 
   disconnect() {
@@ -205,5 +213,143 @@ describe("the noVNC live picture", () => {
     setDocumentHidden(false);
     expect(onLost).toHaveBeenCalledOnce();
     session.disconnect();
+  });
+
+  it("intercepts Ctrl+V and Cmd+V in capture phase before noVNC canvas, syncs clipboard, then sends Ctrl+V in order", async () => {
+    const onLost = vi.fn();
+    let setControl!: (next: Control) => void;
+    const readText = vi.fn(async () => "host-clipboard-secret");
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { readText },
+    });
+
+    try {
+      const root = await draw(
+        <LiveViewHarness
+          onLost={onLost}
+          bindSetControl={(set) => {
+            setControl = set;
+          }}
+        />,
+      );
+      await act(flush);
+      const rfb = created[0]?.instance;
+      if (!rfb) throw new Error("expected RFB instance");
+      const picture = root.querySelector(".browser-picture") as HTMLElement;
+
+      // Simulate noVNC's canvas child listener that calls preventDefault() on every keydown.
+      const canvas = document.createElement("canvas");
+      const canvasSeen = vi.fn((e: Event) => e.preventDefault());
+      canvas.addEventListener("keydown", canvasSeen);
+      picture.appendChild(canvas);
+
+      // Connect RFB.
+      rfb.dispatchEvent(new CustomEvent("connect"));
+
+      // 1. While viewOnly (control === "agent"), Ctrl+V does NOT intercept or paste anything.
+      expect(rfb.viewOnly).toBe(true);
+      const blockedEv = new KeyboardEvent("keydown", {
+        key: "v",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(blockedEv);
+      await act(flush);
+      expect(readText).not.toHaveBeenCalled();
+      expect(rfb.actions).toEqual([]);
+      expect(canvasSeen).toHaveBeenCalledTimes(1);
+
+      // 2. Flip control to person -> Ctrl+V stops propagation before canvas, syncs clipboard, then sends Ctrl+V in order.
+      await act(async () => setControl("person"));
+      await act(flush);
+      canvasSeen.mockClear();
+
+      const ctrlV = new KeyboardEvent("keydown", {
+        key: "v",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(ctrlV);
+      await act(flush);
+
+      expect(ctrlV.defaultPrevented).toBe(true);
+      expect(canvasSeen).not.toHaveBeenCalled();
+      expect(readText).toHaveBeenCalledTimes(1);
+      expect(rfb.actions).toEqual([
+        "paste:host-clipboard-secret",
+        "key:ffe3:ControlLeft:true",
+        "key:76:KeyV:true",
+        "key:76:KeyV:false",
+        "key:ffe3:ControlLeft:false",
+      ]);
+
+      // 3. Cmd+V (macOS) stops propagation, syncs clipboard, releases Meta, and sends Ctrl+V in order.
+      rfb.actions.length = 0;
+      readText.mockResolvedValueOnce("mac-clipboard-text");
+      const cmdV = new KeyboardEvent("keydown", {
+        key: "V",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(cmdV);
+      await act(flush);
+
+      expect(cmdV.defaultPrevented).toBe(true);
+      expect(canvasSeen).not.toHaveBeenCalled();
+      expect(rfb.actions).toEqual([
+        "paste:mac-clipboard-text",
+        "key:ffeb:MetaLeft:false",
+        "key:ffec:MetaRight:false",
+        "key:ffe3:ControlLeft:true",
+        "key:76:KeyV:true",
+        "key:76:KeyV:false",
+        "key:ffe3:ControlLeft:false",
+      ]);
+
+      // 4. Denied clipboard permission falls back cleanly to VM Ctrl+V without unhandled rejection.
+      rfb.actions.length = 0;
+      readText.mockRejectedValueOnce(new DOMException("Permission denied", "NotAllowedError"));
+      const deniedCtrlV = new KeyboardEvent("keydown", {
+        key: "v",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(deniedCtrlV);
+      await act(flush);
+
+      expect(rfb.actions).toEqual([
+        "key:ffe3:ControlLeft:true",
+        "key:76:KeyV:true",
+        "key:76:KeyV:false",
+        "key:ffe3:ControlLeft:false",
+      ]);
+
+      // 5. Missing navigator.clipboard lets Ctrl+V pass through cleanly to noVNC.
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      rfb.actions.length = 0;
+      canvasSeen.mockClear();
+      const noApiCtrlV = new KeyboardEvent("keydown", {
+        key: "v",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(noApiCtrlV);
+      await act(flush);
+      expect(canvasSeen).toHaveBeenCalledTimes(1);
+      expect(rfb.actions).toEqual([]);
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      } else {
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      }
+    }
   });
 });

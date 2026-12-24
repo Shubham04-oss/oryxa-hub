@@ -1122,7 +1122,9 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       }
       const loggedErrors = errLog.mock.calls.map((c) => c.arguments);
       errLog.mock.restore();
-      assert.deepEqual(loggedErrors, [["sandbox: wipe failed:", "VmUnavailable"]]);
+      assert.deepEqual(loggedErrors, [
+        ["sandbox: wipe failed:", { personId: targetDown.personId, error: "VmUnavailable" }],
+      ]);
       assert.deepEqual(
         published().filter((e) => e.type === "sandbox.wiped"),
         [],

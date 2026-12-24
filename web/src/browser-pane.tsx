@@ -39,12 +39,17 @@ export function lastBrowser(messages: readonly EveMessage[]): BrowserAt | undefi
 type View =
   { state: "loading" | "failed" | "closed" } | { state: "live"; url: string; protocol: string };
 
+const RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000] as const;
+const HEALTHY_RESET_MS = 5_000;
+
 export function AgentBrowser(props: {
   at: BrowserAt;
   /** A turn is running. */
   using: boolean;
   /** An approval to act on a site is waiting. */
   asking: boolean;
+  /** Incremented when control is handed back from outside the browser pane (e.g. PageHeld card). */
+  givenBackSeq?: number;
   onGivenBack: () => void;
 }) {
   const { id, url } = props.at;
@@ -62,9 +67,21 @@ export function AgentBrowser(props: {
   const active = shown && !hidden;
   const activeRef = useRef(active);
   activeRef.current = active;
-  // Allows one seamless reconnect with a fresh single-use ticket (e.g. after container sleep)
-  // before surfacing a permanent failure state.
-  const retriedDrop = useRef(false);
+  // Back off up to 3 automatic reconnects and only reset after 5s of stable connection so a rapid
+  // open->close loop cannot spin indefinitely.
+  const retryCount = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const healthyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearReconnectTimers = useCallback(() => {
+    if (retryTimer.current !== null) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
+    if (healthyTimer.current !== null) {
+      clearTimeout(healthyTimer.current);
+      healthyTimer.current = null;
+    }
+  }, []);
 
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>({ state: "loading" });
@@ -73,10 +90,15 @@ export function AgentBrowser(props: {
   const [handing, setHanding] = useState(false);
   const [handFailed, setHandFailed] = useState(false);
 
+  useEffect(() => {
+    if (props.givenBackSeq) setControl("agent");
+  }, [props.givenBackSeq]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: connects anew once per "Try again".
   useEffect(() => {
     let current = true;
-    retriedDrop.current = false;
+    clearReconnectTimers();
+    retryCount.current = 0;
     const check = () =>
       void loadBrowser(id).then(
         (fresh) => {
@@ -108,39 +130,50 @@ export function AgentBrowser(props: {
     return () => {
       current = false;
       clearInterval(timer);
+      clearReconnectTimers();
       // Shown again, it connects anew with a fresh single-use ticket.
       setView((was) => (was.state === "closed" ? was : { state: "loading" }));
     };
-  }, [id, active, attempt]);
+  }, [id, active, attempt, clearReconnectTimers]);
 
   const onConnect = useCallback(() => {
-    retriedDrop.current = false;
+    if (healthyTimer.current !== null) clearTimeout(healthyTimer.current);
+    healthyTimer.current = setTimeout(() => {
+      retryCount.current = 0;
+      healthyTimer.current = null;
+    }, HEALTHY_RESET_MS);
   }, []);
 
   const onLost = useCallback(() => {
+    clearReconnectTimers();
     if (!activeRef.current) return;
-    if (retriedDrop.current) {
+    if (retryCount.current >= RECONNECT_BACKOFF_MS.length) {
       setView({ state: "failed" });
       loadBrowser(id).catch((error) => {
         if (activeRef.current && isCode(error, "browser_not_found")) setView({ state: "closed" });
       });
       return;
     }
-    retriedDrop.current = true;
+    const delayMs = RECONNECT_BACKOFF_MS[retryCount.current] ?? 4_000;
+    retryCount.current += 1;
     setView({ state: "loading" });
-    loadBrowser(id).then(
-      (fresh) => {
-        if (!activeRef.current) return;
-        setControl(fresh.control);
-        setView({ state: "live", url: fresh.url, protocol: fresh.protocol });
-      },
-      (error) => {
-        if (!activeRef.current) return;
-        if (isCode(error, "browser_not_found")) setView({ state: "closed" });
-        else setView({ state: "failed" });
-      },
-    );
-  }, [id]);
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      if (!activeRef.current) return;
+      loadBrowser(id).then(
+        (fresh) => {
+          if (!activeRef.current) return;
+          setControl(fresh.control);
+          setView({ state: "live", url: fresh.url, protocol: fresh.protocol });
+        },
+        (error) => {
+          if (!activeRef.current) return;
+          if (isCode(error, "browser_not_found")) setView({ state: "closed" });
+          else setView({ state: "failed" });
+        },
+      );
+    }, delayMs);
+  }, [id, clearReconnectTimers]);
 
   const hand = (to: Control) => {
     setHanding(true);
@@ -172,7 +205,8 @@ export function AgentBrowser(props: {
   const place = useCallback((el: HTMLElement | null) => el?.append(host), [host]);
   const composer = useCallback((el: HTMLElement | null) => setSlot("composer", el), [setSlot]);
   const retry = () => {
-    retriedDrop.current = false;
+    clearReconnectTimers();
+    retryCount.current = 0;
     setView({ state: "loading" });
     setAttempt((n) => n + 1);
   };

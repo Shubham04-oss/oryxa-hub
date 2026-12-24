@@ -10,6 +10,13 @@ export const MIN_SANDBOX_SECRET_LENGTH = 32;
 export const MAX_LIVE_TICKET_TTL_SECONDS = 60;
 export const LIVE_PROTOCOL_PREFIX = "oryxa-live.";
 const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
+export const EXEC_FETCH_TIMEOUT_MARGIN_MS = 10_000;
+export const VM_MAX_STREAM_BYTES = 512 * 1024;
+export const VM_MAX_READ_FILE_BYTES = 2 * 1024 * 1024;
+const RPC_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const ERROR_MAX_RESPONSE_BYTES = 64 * 1024;
+const STREAM_MAX_WIRE_BYTES = 2 * 1024 * 1024;
+const STREAM_MAX_LINE_BYTES = 1 * 1024 * 1024;
 
 export type VmControl = "agent" | "person";
 
@@ -201,6 +208,8 @@ export type VmExecResult = {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly truncated?: boolean;
+  readonly timedOut?: boolean;
 };
 
 export type VmExecStream = {
@@ -250,6 +259,8 @@ const execResultSchema = z.object({
   exitCode: z.number().int(),
   stdout: z.string(),
   stderr: z.string(),
+  truncated: z.boolean().optional(),
+  timedOut: z.boolean().optional(),
 });
 
 const readFileSchema = z.object({
@@ -298,6 +309,46 @@ function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+/**
+ * Reads a response body as UTF-8 text while enforcing a hard byte ceiling so an untrusted or
+ * runaway VM response can never OOM the hub process. Cancels the stream immediately on overflow.
+ */
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const rawLength = response.headers.get("content-length");
+  if (rawLength !== null) {
+    const declared = Number(rawLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new VmUnavailable("Sandbox VM response exceeded maximum allowed size.", {
+        status: response.status,
+        code: "response_too_large",
+      });
+    }
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new VmUnavailable("Sandbox VM response exceeded maximum allowed size.", {
+          status: response.status,
+          code: "response_too_large",
+        });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
 function errorCodeFromBody(text: string): string | undefined {
   try {
     const parsed = JSON.parse(text) as { code?: unknown };
@@ -342,6 +393,10 @@ function safeRefusalMessage(code: string | undefined, bodyText = ""): string {
       return "Path is outside allowed sandbox directories.";
     case "is_directory":
       return "Path is a directory.";
+    case "not_a_file":
+      return "Path is not a regular file.";
+    case "file_too_large":
+      return "File is too large to read (limit is 2 MiB). Use bash with head, tail, or sed to read part of it.";
     default:
       return "The sandbox refused the request.";
   }
@@ -398,7 +453,24 @@ export function vmClient(settings: VmSettings) {
       return null;
     }
 
-    const text = await response.text().catch(() => "");
+    let text: string;
+    try {
+      text = await readBoundedText(
+        response,
+        response.ok ? RPC_MAX_RESPONSE_BYTES : ERROR_MAX_RESPONSE_BYTES,
+      );
+    } catch (error) {
+      if (params.signal?.aborted) throw params.signal.reason ?? new Error("Aborted");
+      if (error instanceof VmUnavailable && error.code === "response_too_large") {
+        if (response.ok) throw error;
+        text = "";
+      } else if (response.ok) {
+        const name = error instanceof Error ? error.name : "Error";
+        throw new VmUnavailable(`Sandbox VM response read failed (${name}).`);
+      } else {
+        text = "";
+      }
+    }
     if (!response.ok) {
       const code = errorCodeFromBody(text);
       if (response.status === 409 && code === "page_held") {
@@ -407,7 +479,10 @@ export function vmClient(settings: VmSettings) {
       if (code === "egress_refused" || code === "page_refused") {
         throw new PageRefused(safeRefusalMessage(code, text));
       }
-      if (code === "is_directory" || code === "path_outside_sandbox") {
+      if (response.status === 413 || code === "file_too_large") {
+        throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large", text));
+      }
+      if (code === "is_directory" || code === "path_outside_sandbox" || code === "not_a_file") {
         throw new VmPathError(code, safeRefusalMessage(code, text));
       }
       if (code === "navigation_failed") {
@@ -476,12 +551,16 @@ export function vmClient(settings: VmSettings) {
       person: Pick<Person, "orgId" | "personId">,
       options: VmExecOptions,
     ): Promise<VmExecResult> {
+      // Give the daemon 10s past the command timeout so it returns partial output + timedOut: true.
       const result = await rpc({
         person,
         method: "POST",
         path: "/v1/exec",
         body: execPayload(options),
-        timeoutMs: Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000),
+        timeoutMs: Math.max(
+          (options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + EXEC_FETCH_TIMEOUT_MARGIN_MS,
+          15_000,
+        ),
         signal: options.signal,
         parse: (data) => execResultSchema.parse(data),
       });
@@ -499,7 +578,10 @@ export function vmClient(settings: VmSettings) {
         if (options.signal.aborted) abort.abort(options.signal.reason);
         else options.signal.addEventListener("abort", onCallerAbort, { once: true });
       }
-      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const ceilingMs = Math.max(
+        (options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + EXEC_FETCH_TIMEOUT_MARGIN_MS,
+        15_000,
+      );
       const timeout = AbortSignal.timeout(ceilingMs);
       const signal = AbortSignal.any([abort.signal, timeout]);
 
@@ -534,7 +616,7 @@ export function vmClient(settings: VmSettings) {
 
       if (!response.ok) {
         options.signal?.removeEventListener("abort", onCallerAbort);
-        const text = await response.text().catch(() => "");
+        const text = await readBoundedText(response, ERROR_MAX_RESPONSE_BYTES).catch(() => "");
         const code = errorCodeFromBody(text);
         if (code === "path_outside_sandbox") {
           throw new VmPathError(code, safeRefusalMessage(code));
@@ -558,6 +640,22 @@ export function vmClient(settings: VmSettings) {
         },
       });
 
+      let outBytes = 0;
+      let errBytes = 0;
+      const enqueueBounded = (stream: "stdout" | "stderr", bytes: Uint8Array): void => {
+        const used = stream === "stdout" ? outBytes : errBytes;
+        const remaining = VM_MAX_STREAM_BYTES - used;
+        if (remaining <= 0) return;
+        const slice = bytes.byteLength > remaining ? bytes.subarray(0, remaining) : bytes;
+        if (stream === "stdout") {
+          outBytes += slice.byteLength;
+          outController.enqueue(slice);
+        } else {
+          errBytes += slice.byteLength;
+          errController.enqueue(slice);
+        }
+      };
+
       const contentType = response.headers.get("content-type") ?? "";
       let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       const done = (async (): Promise<{ readonly exitCode: number }> => {
@@ -567,10 +665,12 @@ export function vmClient(settings: VmSettings) {
             activeReader = reader;
             const decoder = new TextDecoder();
             let buffer = "";
-            let exitCode = 0;
+            let wireBytes = 0;
+            let exitCode: number | undefined;
             for (;;) {
               const { value, done: streamDone } = await reader.read();
               if (streamDone) break;
+              wireBytes += value.byteLength;
               buffer += decoder.decode(value, { stream: true });
               let nl = buffer.indexOf("\n");
               while (nl >= 0) {
@@ -583,21 +683,27 @@ export function vmClient(settings: VmSettings) {
                     exitCode?: number;
                   };
                   if (frame.stream === "stdout" && typeof frame.data === "string") {
-                    outController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+                    enqueueBounded("stdout", new Uint8Array(Buffer.from(frame.data, "base64")));
                   } else if (frame.stream === "stderr" && typeof frame.data === "string") {
-                    errController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+                    enqueueBounded("stderr", new Uint8Array(Buffer.from(frame.data, "base64")));
                   } else if (typeof frame.exitCode === "number") {
                     exitCode = frame.exitCode;
                   }
                 }
                 nl = buffer.indexOf("\n");
               }
+              if (wireBytes > STREAM_MAX_WIRE_BYTES || buffer.length > STREAM_MAX_LINE_BYTES) {
+                abort.abort();
+                await reader.cancel().catch(() => {});
+                return { exitCode: exitCode ?? 137 };
+              }
             }
-            return { exitCode };
+            return { exitCode: exitCode ?? 0 };
           }
-          const parsed = execResultSchema.parse(await response.json());
-          if (parsed.stdout) outController.enqueue(new TextEncoder().encode(parsed.stdout));
-          if (parsed.stderr) errController.enqueue(new TextEncoder().encode(parsed.stderr));
+          const rawText = await readBoundedText(response, RPC_MAX_RESPONSE_BYTES);
+          const parsed = execResultSchema.parse(rawText ? JSON.parse(rawText) : undefined);
+          if (parsed.stdout) enqueueBounded("stdout", new TextEncoder().encode(parsed.stdout));
+          if (parsed.stderr) enqueueBounded("stderr", new TextEncoder().encode(parsed.stderr));
           return { exitCode: parsed.exitCode };
         } catch (error) {
           if (abort.signal.aborted) return { exitCode: 137 };
@@ -721,7 +827,10 @@ export function vmClient(settings: VmSettings) {
         }
       };
 
-      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const ceilingMs = Math.max(
+        (options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + EXEC_FETCH_TIMEOUT_MARGIN_MS,
+        15_000,
+      );
       const timer = setTimeout(sendKillAndClose, ceilingMs);
       timer.unref?.();
 
@@ -731,6 +840,23 @@ export function vmClient(settings: VmSettings) {
       const cleanupListeners = () => {
         clearTimeout(timer);
         options.signal?.removeEventListener("abort", onCallerAbort);
+      };
+
+      let wsOutBytes = 0;
+      let wsErrBytes = 0;
+      let wsWireBytes = 0;
+      const enqueueWsBounded = (stream: "stdout" | "stderr", bytes: Uint8Array): void => {
+        const used = stream === "stdout" ? wsOutBytes : wsErrBytes;
+        const remaining = VM_MAX_STREAM_BYTES - used;
+        if (remaining <= 0) return;
+        const slice = bytes.byteLength > remaining ? bytes.subarray(0, remaining) : bytes;
+        if (stream === "stdout") {
+          wsOutBytes += slice.byteLength;
+          outController.enqueue(slice);
+        } else {
+          wsErrBytes += slice.byteLength;
+          errController.enqueue(slice);
+        }
       };
 
       ws.addEventListener("open", () => {
@@ -744,6 +870,11 @@ export function vmClient(settings: VmSettings) {
 
       ws.addEventListener("message", (event) => {
         const text = typeof event.data === "string" ? event.data : String(event.data);
+        wsWireBytes += text.length;
+        if (wsWireBytes > STREAM_MAX_WIRE_BYTES) {
+          sendKillAndClose();
+          return;
+        }
         let frame: {
           type?: string;
           data?: string;
@@ -759,9 +890,9 @@ export function vmClient(settings: VmSettings) {
         if (frame.type === "started") {
           resolveStarted();
         } else if (frame.type === "stdout" && typeof frame.data === "string") {
-          outController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+          enqueueWsBounded("stdout", new Uint8Array(Buffer.from(frame.data, "base64")));
         } else if (frame.type === "stderr" && typeof frame.data === "string") {
-          errController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+          enqueueWsBounded("stderr", new Uint8Array(Buffer.from(frame.data, "base64")));
         } else if (frame.type === "exit") {
           cleanupListeners();
           closeStreams();
@@ -839,7 +970,14 @@ export function vmClient(settings: VmSettings) {
         parse: (data) => readFileSchema.parse(data),
       });
       if (result === null) return null;
-      return new Uint8Array(Buffer.from(result.contentBase64, "base64"));
+      if (result.size > VM_MAX_READ_FILE_BYTES) {
+        throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large"));
+      }
+      const bytes = new Uint8Array(Buffer.from(result.contentBase64, "base64"));
+      if (bytes.byteLength > VM_MAX_READ_FILE_BYTES) {
+        throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large"));
+      }
+      return bytes;
     },
 
     async writeFile(
@@ -931,7 +1069,12 @@ export function vmClient(settings: VmSettings) {
     async remove(
       person: Pick<Person, "orgId" | "personId">,
       path: string,
-      options?: { force?: boolean; recursive?: boolean; signal?: AbortSignal },
+      options?: {
+        force?: boolean;
+        recursive?: boolean;
+        cleanupOnly?: boolean;
+        signal?: AbortSignal;
+      },
     ): Promise<void> {
       await rpc({
         person,
@@ -941,6 +1084,7 @@ export function vmClient(settings: VmSettings) {
           path,
           force: Boolean(options?.force),
           recursive: Boolean(options?.recursive),
+          ...(options?.cleanupOnly ? { cleanupOnly: true } : {}),
         },
         signal: options?.signal,
         parse: () => undefined,
