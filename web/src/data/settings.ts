@@ -6,6 +6,7 @@ import { hub } from "./hub.ts";
 /** Times are "HH:MM". What the person has not set is "", and the page shows it so. */
 export type Profile = {
   name: string;
+  title?: string;
   timeZone: string;
   workStart: string;
   workEnd: string;
@@ -17,9 +18,14 @@ export type Settings = { profile: Profile };
 
 export async function loadSettings(): Promise<Settings> {
   const { profile } = await hub<Settings>("GET", "profile");
-  // A hub that is behind this page, or rolled back, knows no quiet hours.
+  // A hub that is behind this page, or rolled back, knows no title or quiet hours.
   return {
-    profile: { ...profile, quietStart: profile.quietStart ?? "", quietEnd: profile.quietEnd ?? "" },
+    profile: {
+      ...profile,
+      title: profile.title ?? "",
+      quietStart: profile.quietStart ?? "",
+      quietEnd: profile.quietEnd ?? "",
+    },
   };
 }
 

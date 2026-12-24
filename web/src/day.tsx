@@ -156,7 +156,12 @@ export function Day(props: {
     latest.current = { ...latest.current, ...change };
     setShown(latest.current);
   };
-  const settle = () => keep({ ...latest.current, name: latest.current.name.trim() });
+  const settle = () =>
+    keep({
+      ...latest.current,
+      name: latest.current.name.trim(),
+      ...(latest.current.title !== undefined ? { title: latest.current.title.trim() } : {}),
+    });
   const isSet = (edge: Edge) => shown[edge] !== "" && shown[edges[edge].other] !== "";
   /** Its hours, from nothing set to a day to change. */
   const begin = (edge: Edge) => {
@@ -312,6 +317,19 @@ export function Day(props: {
             maxLength={100}
             value={shown.name}
             onChange={(event) => show({ name: event.target.value })}
+            onBlur={settle}
+            onKeyDown={(event) => event.key === "Enter" && settle()}
+          />
+        </div>
+        <div className="settings-row">
+          <label htmlFor={`${id}-title`}>Role / Title</label>
+          <input
+            id={`${id}-title`}
+            className="day-name"
+            maxLength={100}
+            placeholder="e.g. Product Design"
+            value={shown.title ?? ""}
+            onChange={(event) => show({ title: event.target.value })}
             onBlur={settle}
             onKeyDown={(event) => event.key === "Enter" && settle()}
           />

@@ -60,6 +60,8 @@ export function SearchMenu(props: {
   value: string;
   onPick(id: string): void;
   width: number;
+  side?: "top" | "bottom";
+  align?: "start" | "end";
 }) {
   const [byKeys, setByKeys] = useState(false);
   const items = useMemo(
@@ -80,7 +82,12 @@ export function SearchMenu(props: {
     >
       <Combobox.Trigger render={props.trigger} />
       <Combobox.Portal>
-        <Combobox.Positioner className="popup" side="top" align="end" sideOffset={6}>
+        <Combobox.Positioner
+          className="popup"
+          side={props.side ?? "top"}
+          align={props.align ?? "end"}
+          sideOffset={6}
+        >
           <Combobox.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
             <div className="menu-search">
               <Icon name="search" />

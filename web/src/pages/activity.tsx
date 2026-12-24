@@ -1,0 +1,532 @@
+// Settings → Usage & Audit (owner and admin only): organization-wide token/turn usage over 7d,
+// 30d, or 90d, plus the keyset-paginated audit log with event and teammate filters.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { appName } from "../data/connections.ts";
+import { type AuditEvent, type AuditPage, getAudit, getUsage, type OrgUsage } from "../data/org.ts";
+import { listMembers, type TeamMember } from "../data/team.ts";
+import { SearchMenu } from "../menu.tsx";
+import { Button, Empty, Icon, inView, type Load, Loaded, NotAvailable, Notice } from "../ui.tsx";
+import { memberDisplayName, roleLabel } from "./team.tsx";
+
+export type UsageRange = 7 | 30 | 90;
+
+const RANGES: readonly UsageRange[] = [7, 30, 90];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const COUNT = new Intl.NumberFormat();
+
+export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: string }[] = [
+  { id: "all", name: "All activity" },
+  { id: "member.role_changed", name: "Role changed", more: "Team" },
+  { id: "member.removed", name: "Member removed", more: "Team" },
+  { id: "member.reactivated", name: "Member reactivated", more: "Team" },
+  { id: "person.created", name: "Member joined", more: "Team" },
+  { id: "invitation.created", name: "Invitation sent", more: "Invitations" },
+  { id: "invitation.resent", name: "Invitation resent", more: "Invitations" },
+  { id: "invitation.revoked", name: "Invitation revoked", more: "Invitations" },
+  { id: "invitation.accepted", name: "Invitation accepted", more: "Invitations" },
+  { id: "org.changed", name: "Organization renamed", more: "Organization" },
+  { id: "ownership.transferred", name: "Ownership transferred", more: "Organization" },
+  { id: "org.created", name: "Organization created", more: "Organization" },
+  { id: "connection.connected", name: "App connected", more: "Apps" },
+  { id: "connection.disconnected", name: "App disconnected", more: "Apps" },
+  { id: "agent.created", name: "Agent created", more: "Agents" },
+  { id: "agent.changed", name: "Agent updated", more: "Agents" },
+  { id: "agent.removed", name: "Agent removed", more: "Agents" },
+  { id: "profile.changed", name: "Profile updated", more: "Profile" },
+  { id: "approval.requested", name: "Approval requested", more: "Approvals" },
+  { id: "approval.decided", name: "Approval decided", more: "Approvals" },
+  { id: "turn.completed", name: "Turn completed", more: "Chat" },
+  { id: "turn.failed", name: "Turn failed", more: "Chat" },
+  { id: "tool.used", name: "Tool used", more: "Chat" },
+  { id: "conversation.started", name: "Conversation started", more: "Chat" },
+  { id: "browser.handed", name: "Browser handed over", more: "Browser" },
+];
+
+const formatCount = (n: number) => COUNT.format(n);
+
+const fieldList = (value: unknown): string =>
+  Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === "string")
+        .map((field) => field.replaceAll("_", " "))
+        .join(", ")
+    : "";
+
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** Formats one audit log row into plain English using only safe event fields and resolved names. */
+export function formatAuditEvent(
+  event: AuditEvent,
+  members: ReadonlyMap<string, TeamMember>,
+): string {
+  const nameOf = (id: unknown): string => {
+    if (typeof id !== "string" || !id) return "a teammate";
+    const found = members.get(id);
+    if (!found) return "a teammate";
+    const base = memberDisplayName(found);
+    return found.status === "removed" ? `${base} (Removed)` : base;
+  };
+  const d = event.data;
+  switch (event.type) {
+    case "invitation.created":
+      return `Sent ${str(d.role) === "admin" ? "an Admin" : "a Member"} invitation`;
+    case "invitation.resent":
+      return "Resent an invitation";
+    case "invitation.revoked":
+      return "Revoked an invitation";
+    case "invitation.accepted":
+      return `Accepted an invitation as ${roleLabel(str(d.role) || "member")}`;
+    case "member.role_changed":
+      return `Changed ${nameOf(d.target)}’s role from ${roleLabel(str(d.from))} to ${roleLabel(str(d.to))}`;
+    case "member.removed":
+      return `Removed ${nameOf(d.target)} from the team`;
+    case "member.reactivated":
+      return `Reactivated ${nameOf(d.target)} as ${roleLabel(str(d.role) || "member")}`;
+    case "org.created":
+      return "Created the organization";
+    case "org.changed": {
+      const fields = fieldList(d.fields);
+      return fields ? `Updated organization (${fields})` : "Updated organization";
+    }
+    case "ownership.transferred": {
+      const to = nameOf(d.to);
+      return d.self_role === "owner"
+        ? `Transferred ownership to ${to} (stayed Owner)`
+        : `Transferred ownership to ${to} (stepped down to Admin)`;
+    }
+    case "person.created":
+      return d.via === "slack" ? "Joined via Slack" : "Joined the team";
+    case "agent.created":
+      return d.kind === "specialist" ? "Created a specialist agent" : "Created main agent";
+    case "agent.changed": {
+      const fields = fieldList(d.fields);
+      return fields ? `Updated agent (${fields})` : "Updated agent";
+    }
+    case "agent.removed":
+      return "Removed a specialist agent";
+    case "profile.changed": {
+      const fields = fieldList(d.fields);
+      return fields ? `Updated profile (${fields})` : "Updated profile";
+    }
+    case "connection.connected":
+      return `Connected ${appName(str(d.app) || "an app")}`;
+    case "connection.disconnected":
+      return `Disconnected ${appName(str(d.app) || "an app")}`;
+    case "browser.handed":
+      return d.to === "person" ? "Took over the agent browser" : "Handed browser back to agent";
+    case "approval.requested":
+      return `Requested approval for ${str(d.tool) || "a tool"}`;
+    case "approval.decided": {
+      const decision = str(d.decision);
+      const verb = decision ? decision[0].toUpperCase() + decision.slice(1) : "Decided";
+      return `${verb} approval for ${str(d.tool) || "a tool"}`;
+    }
+    case "turn.completed":
+      return str(d.model) ? `Completed a turn (${str(d.model)})` : "Completed a turn";
+    case "turn.failed":
+      return str(d.code) ? `Turn failed (${str(d.code)})` : "Turn failed";
+    case "tool.used":
+      return `Used ${str(d.tool) || "a tool"}${str(d.outcome) ? ` (${str(d.outcome)})` : ""}`;
+    case "conversation.started":
+      return "Started a conversation";
+    case "conversation.changed":
+      return "Updated a conversation";
+    default:
+      return event.type.replaceAll(".", " ");
+  }
+}
+
+function formatTimestamp(iso: string, timeZone?: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: timeZone || undefined,
+    }).format(ms);
+  } catch {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(ms);
+  }
+}
+
+export function ActivityPage() {
+  return <ActivityTab />;
+}
+
+export function ActivityTab(props: { timeZone?: string }) {
+  const [range, setRange] = useState<UsageRange>(30);
+  const [usageLoad, setUsageLoad] = useState<Load<OrgUsage>>({ state: "loading" });
+  const [usageAttempt, setUsageAttempt] = useState(0);
+
+  const [eventType, setEventType] = useState("all");
+  const [personFilter, setPersonFilter] = useState("all");
+  const [auditLoad, setAuditLoad] = useState<Load<AuditPage>>({ state: "loading" });
+  const [auditAttempt, setAuditAttempt] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
+  const auditGeneration = useRef(0);
+
+  const [members, setMembers] = useState<TeamMember[]>([]);
+
+  // Load all members (active + removed) to resolve names and "(Removed)" labels across usage & audit.
+  useEffect(() => {
+    let live = true;
+    listMembers("all").then(
+      (res) => live && setMembers(res.members),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Load usage whenever range or retry changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fetches once per range or retry.
+  useEffect(() => {
+    let live = true;
+    setUsageLoad({ state: "loading" });
+    const to = new Date();
+    const from = new Date(to.getTime() - range * DAY_MS);
+    getUsage(from.toISOString(), to.toISOString()).then(
+      (data) => live && setUsageLoad({ state: "ready", data }),
+      (error) =>
+        live &&
+        setUsageLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [range, usageAttempt]);
+
+  // Load first page of audit events whenever filters or retry change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fetches once per filter or retry.
+  useEffect(() => {
+    auditGeneration.current += 1;
+    const gen = auditGeneration.current;
+    setAuditLoad({ state: "loading" });
+    setLoadingMore(false);
+    setLoadMoreFailed(false);
+    getAudit({
+      type: eventType === "all" ? undefined : eventType,
+      personId: personFilter === "all" ? undefined : personFilter,
+    }).then(
+      (data) => gen === auditGeneration.current && setAuditLoad({ state: "ready", data }),
+      (error) =>
+        gen === auditGeneration.current &&
+        setAuditLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
+    );
+  }, [eventType, personFilter, auditAttempt]);
+
+  const loadOlder = useCallback(async () => {
+    if (auditLoad.state !== "ready" || !auditLoad.data.nextCursor || loadingMore) return;
+    const cursor = auditLoad.data.nextCursor;
+    const gen = auditGeneration.current;
+    setLoadingMore(true);
+    setLoadMoreFailed(false);
+    try {
+      const page = await getAudit({
+        type: eventType === "all" ? undefined : eventType,
+        personId: personFilter === "all" ? undefined : personFilter,
+        before: cursor,
+      });
+      if (gen !== auditGeneration.current) return;
+      setAuditLoad((cur) => {
+        if (cur.state !== "ready") return cur;
+        const seen = new Set(cur.data.events.map((ev) => ev.id));
+        const appended = page.events.filter((ev) => !seen.has(ev.id));
+        return {
+          state: "ready",
+          data: {
+            events: [...cur.data.events, ...appended],
+            nextCursor: page.nextCursor,
+          },
+        };
+      });
+    } catch {
+      if (gen === auditGeneration.current) setLoadMoreFailed(true);
+    } finally {
+      if (gen === auditGeneration.current) setLoadingMore(false);
+    }
+  }, [auditLoad, eventType, personFilter, loadingMore]);
+
+  return (
+    <ActivityView
+      range={range}
+      usageLoad={usageLoad}
+      retryUsage={() => setUsageAttempt((n) => n + 1)}
+      onRangeChange={setRange}
+      members={members}
+      eventType={eventType}
+      personFilter={personFilter}
+      auditLoad={auditLoad}
+      retryAudit={() => setAuditAttempt((n) => n + 1)}
+      loadingMore={loadingMore}
+      loadMoreFailed={loadMoreFailed}
+      timeZone={props.timeZone}
+      onEventTypeChange={setEventType}
+      onPersonFilterChange={setPersonFilter}
+      onLoadMore={() => void loadOlder()}
+    />
+  );
+}
+
+export function ActivityView(props: {
+  range: UsageRange;
+  usageLoad: Load<OrgUsage>;
+  retryUsage: () => void;
+  onRangeChange: (range: UsageRange) => void;
+  members?: readonly TeamMember[];
+  eventType: string;
+  personFilter: string;
+  auditLoad: Load<AuditPage>;
+  retryAudit: () => void;
+  loadingMore?: boolean;
+  loadMoreFailed?: boolean;
+  timeZone?: string;
+  onEventTypeChange: (type: string) => void;
+  onPersonFilterChange: (personId: string) => void;
+  onLoadMore: () => void;
+}) {
+  const memberMap = useMemo(() => {
+    const map = new Map<string, TeamMember>();
+    for (const m of props.members ?? []) map.set(m.id, m);
+    return map;
+  }, [props.members]);
+
+  const teammateItems = useMemo(
+    () => [
+      { id: "all", name: "All teammates" },
+      ...(props.members ?? []).map((m) => ({
+        id: m.id,
+        name: memberDisplayName(m),
+        more: m.status === "removed" ? "Removed" : undefined,
+      })),
+    ],
+    [props.members],
+  );
+
+  const selectedEventLabel =
+    AUDIT_EVENT_OPTIONS.find((item) => item.id === props.eventType)?.name ?? "All activity";
+  const selectedPersonLabel =
+    teammateItems.find((item) => item.id === props.personFilter)?.name ?? "All teammates";
+
+  return (
+    <>
+      <header>
+        <h2>Usage &amp; Audit</h2>
+        <p className="settings-line">Organization usage and recent activity.</p>
+      </header>
+      <div className="settings-scroll">
+        <div className="activity-head">
+          <h3>Usage</h3>
+          <fieldset className="activity-ranges" aria-label="Usage range">
+            {RANGES.map((days) => (
+              <button
+                key={days}
+                type="button"
+                className="activity-range"
+                aria-pressed={props.range === days}
+                onClick={() => props.onRangeChange(days)}
+              >
+                {days}d
+              </button>
+            ))}
+          </fieldset>
+        </div>
+
+        <Loaded load={props.usageLoad} retry={props.retryUsage}>
+          {(usage) => {
+            const empty =
+              usage.totals.turns === 0 && usage.byPerson.length === 0 && usage.byModel.length === 0;
+            if (empty) return <Empty>No usage recorded in this period.</Empty>;
+            return (
+              <>
+                <dl className="activity-stats">
+                  <div className="activity-stat">
+                    <dt>Turns</dt>
+                    <dd>{formatCount(usage.totals.turns)}</dd>
+                  </div>
+                  <div className="activity-stat">
+                    <dt>Input</dt>
+                    <dd>{formatCount(usage.totals.inputTokens)}</dd>
+                  </div>
+                  <div className="activity-stat">
+                    <dt>Output</dt>
+                    <dd>{formatCount(usage.totals.outputTokens)}</dd>
+                  </div>
+                  <div className="activity-stat">
+                    <dt>Cached read</dt>
+                    <dd>{formatCount(usage.totals.cachedTokens)}</dd>
+                  </div>
+                  <div className="activity-stat">
+                    <dt>Cache write</dt>
+                    <dd>{formatCount(usage.totals.cacheWriteTokens)}</dd>
+                  </div>
+                </dl>
+
+                {usage.byPerson.length > 0 && (
+                  <div className="settings-box activity-table-wrap">
+                    <table className="activity-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Teammate</th>
+                          <th scope="col">Turns</th>
+                          <th scope="col">Input</th>
+                          <th scope="col">Output</th>
+                          <th scope="col">Cached</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {usage.byPerson.map((row) => {
+                          const member = memberMap.get(row.personId);
+                          const name =
+                            row.displayName.trim() ||
+                            (member ? memberDisplayName(member) : "Unnamed");
+                          const removed = member?.status === "removed";
+                          return (
+                            <tr key={row.personId}>
+                              <td>
+                                {name}
+                                {removed && <span className="activity-removed"> (Removed)</span>}
+                              </td>
+                              <td>{formatCount(row.turns)}</td>
+                              <td>{formatCount(row.inputTokens)}</td>
+                              <td>{formatCount(row.outputTokens)}</td>
+                              <td>{formatCount(row.cachedTokens)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {usage.byModel.length > 0 && (
+                  <div className="settings-box activity-table-wrap">
+                    <table className="activity-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Model</th>
+                          <th scope="col">Turns</th>
+                          <th scope="col">Input</th>
+                          <th scope="col">Output</th>
+                          <th scope="col">Cached</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {usage.byModel.map((row) => (
+                          <tr key={row.model || "unknown"}>
+                            <td>{row.model || "Unknown"}</td>
+                            <td>{formatCount(row.turns)}</td>
+                            <td>{formatCount(row.inputTokens)}</td>
+                            <td>{formatCount(row.outputTokens)}</td>
+                            <td>{formatCount(row.cachedTokens)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            );
+          }}
+        </Loaded>
+
+        <div className="activity-head activity-audit-head">
+          <h3>Audit log</h3>
+          <div className="activity-filters">
+            <SearchMenu
+              label="Event filter"
+              width={232}
+              side="bottom"
+              align="end"
+              items={AUDIT_EVENT_OPTIONS}
+              value={props.eventType}
+              onPick={props.onEventTypeChange}
+              trigger={
+                <button
+                  type="button"
+                  className="day-zone activity-filter"
+                  aria-label={`Event filter, ${selectedEventLabel}`}
+                >
+                  <span className="trunc">{selectedEventLabel}</span>
+                  <Icon name="up-down" size={12} />
+                </button>
+              }
+            />
+            <SearchMenu
+              label="Teammate filter"
+              width={216}
+              side="bottom"
+              align="end"
+              items={teammateItems}
+              value={props.personFilter}
+              onPick={props.onPersonFilterChange}
+              trigger={
+                <button
+                  type="button"
+                  className="day-zone activity-filter"
+                  aria-label={`Teammate filter, ${selectedPersonLabel}`}
+                >
+                  <span className="trunc">{selectedPersonLabel}</span>
+                  <Icon name="up-down" size={12} />
+                </button>
+              }
+            />
+          </div>
+        </div>
+
+        <Loaded load={props.auditLoad} retry={props.retryAudit}>
+          {(page) =>
+            page.events.length === 0 ? (
+              <Empty>No activity matching these filters.</Empty>
+            ) : (
+              <>
+                <ul className="settings-box activity-log">
+                  {page.events.map((event) => {
+                    const actor = event.personId ? memberMap.get(event.personId) : undefined;
+                    const actorName = !event.personId
+                      ? "System"
+                      : actor
+                        ? `${memberDisplayName(actor)}${actor.status === "removed" ? " (Removed)" : ""}`
+                        : "Teammate";
+                    return (
+                      <li key={event.id} className="settings-row two-lines activity-event">
+                        <span className="settings-what">
+                          <span>{formatAuditEvent(event, memberMap)}</span>
+                          <span className="caption">
+                            {actorName} · {formatTimestamp(event.occurredAt, props.timeZone)}
+                          </span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {props.loadMoreFailed && (
+                  <Notice
+                    role="alert"
+                    ref={inView}
+                    loud={{ label: "Try again", onPick: props.onLoadMore }}
+                  >
+                    Could not load older activity.
+                  </Notice>
+                )}
+                {page.nextCursor && (
+                  <div className="activity-more">
+                    <Button small waiting={props.loadingMore} onClick={props.onLoadMore}>
+                      {props.loadingMore ? "Loading" : "Load older"}
+                    </Button>
+                  </div>
+                )}
+              </>
+            )
+          }
+        </Loaded>
+      </div>
+    </>
+  );
+}

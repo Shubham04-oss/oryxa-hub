@@ -1,15 +1,29 @@
 // The hub's sign-in routes, the one place that knows their shape. The session is a cookie the
 // browser's scripts cannot read; the web app holds no token, and never stores the email or code.
 
+export type Role = "owner" | "admin" | "member";
+
+export const isAdminRole = (role: string | undefined): role is "owner" | "admin" =>
+  role === "owner" || role === "admin";
+
 export type Organization = { id: string; name: string };
+
+export type Me = {
+  person: string;
+  email: string | null;
+  organization: { id?: string; name: string };
+  role: Role | string;
+  standIn?: boolean;
+};
 
 export type Person = {
   /** Our person id. */
   id: string;
   /** Null for the hub's stand-in person under `eve dev`. */
   email: string | null;
+  organizationId?: string;
   organizationName: string;
-  role: string;
+  role: Role | string;
   /** The hub's stand-in for WorkOS under `eve dev`; shown as such. */
   standIn: boolean;
 };
@@ -19,11 +33,16 @@ export type Next =
   | { next: "name_team" }
   | { next: "choose_organization"; organizations: Organization[] };
 
+export type InviteLookup =
+  | { ok: true; state: "accepted"; organizationName: string }
+  | { ok: true; state: "pending"; organizationName: string; email: string; expiresAt: string };
+
 /** The hub answered with an error status; `code` is the body's top-level code (`{ ok: false, code, error }`). */
 export class HubError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly data: Readonly<Record<string, unknown>> = {},
   ) {
     super(`${status} ${code}`);
   }
@@ -44,7 +63,11 @@ export async function hubFetch<T>(
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
-    throw new HubError(response.status, typeof data.code === "string" ? data.code : "http_error");
+    throw new HubError(
+      response.status,
+      typeof data.code === "string" ? data.code : "http_error",
+      data,
+    );
   }
   return data as T;
 }
@@ -57,24 +80,38 @@ export const isCode = (error: unknown, code: string) =>
   error instanceof HubError && error.code === code;
 
 export const authApi = {
-  startCode: (email: string) => call<{ ok: true }>("POST", "code/start", { email }),
-  verifyCode: (email: string, code: string) => call<Next>("POST", "code/verify", { email, code }),
+  startCode: (email: string, invitationToken?: string) =>
+    call<{ ok: true }>(
+      "POST",
+      "code/start",
+      invitationToken ? { email, invitationToken } : { email },
+    ),
+  verifyCode: (email: string, code: string, invitationToken?: string) =>
+    call<Next>(
+      "POST",
+      "code/verify",
+      invitationToken ? { email, code, invitationToken } : { email, code },
+    ),
+  lookupInvite: (token: string) => call<InviteLookup>("POST", "invite/lookup", { token }),
+  acceptInvite: async (token: string): Promise<Next> => {
+    try {
+      return await call<Next>("POST", "invite/accept", { token });
+    } catch (error) {
+      if (!isCode(error, "invalid_token") || !(await authApi.refresh())) throw error;
+      return await call<Next>("POST", "invite/accept", { token });
+    }
+  },
   nameTeam: (name: string) => call<Next>("POST", "team", { name }),
   chooseOrganization: (organizationId: string) =>
     call<Next>("POST", "organization", { organizationId }),
   /** Who is signed in, or null when nobody is. Throws the hub's other answers. */
   me: async (): Promise<Person | null> => {
     try {
-      const me = await call<{
-        person: string;
-        email: string | null;
-        organization: { name: string };
-        role: string;
-        standIn?: boolean;
-      }>("GET", "me");
+      const me = await call<Me>("GET", "me");
       return {
         id: me.person,
         email: me.email,
+        ...(me.organization.id ? { organizationId: me.organization.id } : {}),
         organizationName: me.organization.name,
         role: me.role,
         standIn: me.standIn === true,

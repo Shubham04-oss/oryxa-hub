@@ -6,6 +6,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
+import { isAdminRole } from "../data/auth.ts";
 import type { ConnectedApp } from "../data/connections.ts";
 import {
   deleteData,
@@ -30,7 +31,10 @@ import {
   Switch,
   useLoad,
 } from "../ui.tsx";
+import { ActivityTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
+import { OrgTab } from "./org.tsx";
+import { TeamTab } from "./team.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
@@ -54,6 +58,7 @@ export function SettingsPage() {
         person={session.person}
         deleting={deleting}
         tab={isSettingsTab(search.tab) ? search.tab : undefined}
+        onReloadSession={session.reload}
         onSignOut={session.signOut}
         onExport={() =>
           void exportData().then((blob) => {
@@ -90,13 +95,21 @@ function SettingsDialog({ onClose, children }: { onClose: () => void; children: 
   );
 }
 
-const tabs = [
+const personalTabs = [
   { id: "you", label: "You", icon: "person" },
   { id: "notify", label: "Notifications", icon: "bell" },
-  { id: "account", label: "Account", icon: "card" },
   { id: "apps", label: "Apps", icon: "apps" },
+  { id: "account", label: "Account", icon: "card" },
   { id: "mac", label: "This Mac", icon: "mac" },
 ] as const;
+
+const teamTabs = [
+  { id: "team", label: "Team", icon: "team" },
+  { id: "org", label: "Organization", icon: "org" },
+  { id: "activity", label: "Usage & Audit", icon: "activity" },
+] as const;
+
+const tabs = [...personalTabs, ...teamTabs] as const;
 
 export type SettingsTab = (typeof tabs)[number]["id"];
 export const isSettingsTab = (value: unknown): value is SettingsTab =>
@@ -111,6 +124,7 @@ export function SettingsView(props: {
   openUrl?: (url: string) => void;
   person?: Person;
   deleting: "idle" | "deleting" | "failed";
+  onReloadSession?: () => void;
   onSignOut: () => void;
   onExport: () => void;
   onDelete: () => void;
@@ -118,6 +132,7 @@ export function SettingsView(props: {
   tab?: SettingsTab;
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
+  const isAdmin = isAdminRole(props.person?.role);
   // Once connections have settled at least once, keep the Apps tab mounted during a Try again
   // reload so retrying on error never jumps the person to You and back.
   const [appsSeen, setAppsSeen] = useState(
@@ -130,12 +145,18 @@ export function SettingsView(props: {
     props.apps !== undefined &&
     props.apps.state !== "not-available" &&
     (props.apps.state !== "loading" || appsSeen || props.tab === "apps");
+  const canShowTab = (tab: SettingsTab) => {
+    if (tab === "apps") return showApps;
+    if (tab === "mac") return Boolean(mac);
+    if (tab === "org" || tab === "activity") return isAdmin;
+    return true;
+  };
   const person = props.person?.id ?? "";
   const [saved, setSaved] = useState<Profile>();
   const [active, setActive] = useState<SettingsTab>(() =>
-    props.tab === "apps" && !showApps ? "you" : (props.tab ?? "you"),
+    props.tab && canShowTab(props.tab) ? props.tab : "you",
   );
-  const current = active === "apps" && !showApps ? "you" : active;
+  const current = canShowTab(active) ? active : "you";
   const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
   return (
     <Tabs.Root
@@ -148,10 +169,24 @@ export function SettingsView(props: {
       <div className="settings-nav">
         <h1 id="settings-heading">Settings</h1>
         <Tabs.List className="settings-list" aria-labelledby="settings-heading">
-          {tabs.map(
+          <span className="settings-group" aria-hidden="true">
+            Personal
+          </span>
+          {personalTabs.map(
             (tab) =>
-              (tab.id !== "mac" || mac) &&
-              (tab.id !== "apps" || showApps) && (
+              canShowTab(tab.id) && (
+                <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
+                  <Icon name={tab.icon} />
+                  {tab.label}
+                </Tabs.Tab>
+              ),
+          )}
+          <span className="settings-group" aria-hidden="true">
+            Team
+          </span>
+          {teamTabs.map(
+            (tab) =>
+              canShowTab(tab.id) && (
                 <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
                   <Icon name={tab.icon} />
                   {tab.label}
@@ -201,6 +236,19 @@ export function SettingsView(props: {
       {mac && (
         <Tabs.Panel value="mac" className="settings-panel">
           <ThisMacTab mac={mac} />
+        </Tabs.Panel>
+      )}
+      <Tabs.Panel value="team" className="settings-panel">
+        <TeamTab person={props.person} onReloadSession={props.onReloadSession} />
+      </Tabs.Panel>
+      {isAdmin && (
+        <Tabs.Panel value="org" className="settings-panel">
+          <OrgTab person={props.person} onReloadSession={props.onReloadSession} />
+        </Tabs.Panel>
+      )}
+      {isAdmin && (
+        <Tabs.Panel value="activity" className="settings-panel">
+          <ActivityTab timeZone={profile?.timeZone || undefined} />
         </Tabs.Panel>
       )}
     </Tabs.Root>

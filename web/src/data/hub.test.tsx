@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endSession } from "../auth.tsx";
 import { NotAvailable } from "../ui.tsx";
 import { loadRoster, saveAgent } from "./agents.ts";
-import { HubError } from "./auth.ts";
+import { authApi, HubError } from "./auth.ts";
 import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
 import {
   appName,
@@ -18,7 +18,19 @@ import {
 } from "./connections.ts";
 import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
+import { getAudit, getOrg, getUsage, renameOrg, transferOwnership } from "./org.ts";
 import { deleteData, loadSettings, saveProfile } from "./settings.ts";
+import {
+  changeMemberRole,
+  errorId,
+  listInvitations,
+  listMembers,
+  reactivateMember,
+  removeMember,
+  resendInvitation,
+  revokeInvitation,
+  sendInvitation,
+} from "./team.ts";
 
 type Call = { url: string; method: string; body: unknown; credentials?: RequestCredentials };
 
@@ -152,9 +164,16 @@ describe("the hub's data routes", () => {
     ]);
   });
 
-  it("settings: the profile is the hub's, quiet hours too; what is not set stays so", async () => {
+  it("settings: the profile is the hub's, title and quiet hours too; what is not set stays so", async () => {
     const quiet = { quietStart: "22:00", quietEnd: "08:00" };
-    const profile = { name: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
+    const profile = {
+      name: "",
+      title: "Product Design",
+      timeZone: "",
+      workStart: "",
+      workEnd: "",
+      ...quiet,
+    };
     const calls = fakeHub({
       "/eve/v1/hub/profile": [
         [200, { profile }],
@@ -165,16 +184,21 @@ describe("the hub's data routes", () => {
     let changed = 0;
     const count = () => changed++;
     frameChanges.addEventListener("change", count);
-    await saveProfile({ ...profile, name: "Ada" });
-    expect(calls[1]).toMatchObject({ method: "PUT", body: { ...profile, name: "Ada" } });
+    await saveProfile({ ...profile, name: "Ada", title: "Engineering" });
+    expect(calls[1]).toMatchObject({
+      method: "PUT",
+      body: { ...profile, name: "Ada", title: "Engineering" },
+    });
     expect(changed).toBe(1);
     frameChanges.removeEventListener("change", count);
   });
 
-  it("a hub from before quiet hours has none set, rather than something odd", async () => {
+  it("a hub from before title or quiet hours has none set, rather than something odd", async () => {
     const profile = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
     fakeHub({ "/eve/v1/hub/profile": [[200, { profile }]] });
-    expect(await loadSettings()).toEqual({ profile: { ...profile, quietStart: "", quietEnd: "" } });
+    expect(await loadSettings()).toEqual({
+      profile: { ...profile, title: "", quietStart: "", quietEnd: "" },
+    });
   });
 
   it("conversations: one whose first message still waits in this tab is listed, to its own person", async () => {
@@ -387,5 +411,217 @@ describe("the hub's data routes", () => {
     rememberConnectReturn("p1", "/chat/c9");
     await endSession({ signOut: async () => ({ ok: true }) });
     expect(sessionStorage.getItem("oryxa.connectReturn:p1")).toBeNull();
+  });
+
+  it("auth: me carries organizationId, code routes forward invitationToken, and invite routes work", async () => {
+    const calls = fakeHub({
+      "/eve/v1/auth/me": [
+        [
+          200,
+          {
+            person: "p1",
+            email: "a@example.com",
+            organization: { id: "org_1", name: "Acme" },
+            role: "admin",
+            standIn: false,
+          },
+        ],
+      ],
+      "/eve/v1/auth/code/start": [[200, { ok: true }]],
+      "/eve/v1/auth/code/verify": [[200, { ok: true, next: "done" }]],
+      "/eve/v1/auth/invite/lookup": [
+        [
+          200,
+          {
+            ok: true,
+            state: "pending",
+            organizationName: "Acme",
+            email: "new@example.com",
+            expiresAt: "2026-12-31T00:00:00.000Z",
+          },
+        ],
+      ],
+      "/eve/v1/auth/invite/accept": [expired, [200, { ok: true, next: "done" }]],
+      "/eve/v1/auth/refresh": [renewed],
+    });
+    expect(await authApi.me()).toEqual({
+      id: "p1",
+      email: "a@example.com",
+      organizationId: "org_1",
+      organizationName: "Acme",
+      role: "admin",
+      standIn: false,
+    });
+    await authApi.startCode("new@example.com", "tok_1");
+    await authApi.verifyCode("new@example.com", "123456", "tok_1");
+    expect(await authApi.lookupInvite("tok_1")).toMatchObject({
+      state: "pending",
+      organizationName: "Acme",
+      email: "new@example.com",
+    });
+    expect(await authApi.acceptInvite("tok_1")).toEqual({ ok: true, next: "done" });
+    expect(calls.slice(1).map(({ url, method, body }) => [method, url, body])).toEqual([
+      ["POST", "/eve/v1/auth/code/start", { email: "new@example.com", invitationToken: "tok_1" }],
+      [
+        "POST",
+        "/eve/v1/auth/code/verify",
+        { email: "new@example.com", code: "123456", invitationToken: "tok_1" },
+      ],
+      ["POST", "/eve/v1/auth/invite/lookup", { token: "tok_1" }],
+      ["POST", "/eve/v1/auth/invite/accept", { token: "tok_1" }],
+      ["POST", "/eve/v1/auth/refresh", undefined],
+      ["POST", "/eve/v1/auth/invite/accept", { token: "tok_1" }],
+    ]);
+  });
+
+  it("team: lists, updates roles, removes, reactivates, manages invitations, and preserves conflict ids", async () => {
+    const member = {
+      id: "m1",
+      displayName: "Asha",
+      title: "Design",
+      email: "asha@example.com",
+      role: "member",
+      timeZone: "Asia/Kolkata",
+      status: "active",
+      joinedAt: "2026-12-01T00:00:00.000Z",
+      removedAt: null,
+    };
+    const invitation = {
+      id: "inv1",
+      email: "noor@example.com",
+      role: "admin",
+      invitedBy: "m1",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      expiresAt: "2026-12-27T00:00:00.000Z",
+    };
+    const calls = fakeHub({
+      "/eve/v1/hub/team/members": [[200, { members: [member], emailsUnavailable: false }]],
+      "/eve/v1/hub/team/members?status=removed": [
+        [403, { ok: false, code: "forbidden", error: "No." }],
+        [403, { ok: false, code: "insufficient_role", error: "No." }],
+      ],
+      "/eve/v1/hub/team/members/m1": [
+        [200, { ok: true, member: { id: "m1", role: "admin" } }],
+        [409, { ok: false, code: "last_owner", error: "Keep one owner." }],
+        [200, { ok: true }],
+      ],
+      "/eve/v1/hub/team/members/m1/reactivate": [
+        [200, { ok: true, member: { id: "m1", role: "member", status: "active" } }],
+      ],
+      "/eve/v1/hub/team/invitations": [
+        [200, { invitations: [invitation] }],
+        [403, { ok: false, code: "forbidden", error: "No." }],
+        [201, { ok: true, invitation }],
+        [409, { ok: false, code: "member_removed", error: "Removed.", personId: "m9" }],
+        [409, { ok: false, code: "invitation_exists", error: "Pending.", invitationId: "inv9" }],
+      ],
+      "/eve/v1/hub/team/invitations/inv1/resend": [[200, { ok: true, invitation }]],
+      "/eve/v1/hub/team/invitations/inv1": [[200, { ok: true }]],
+    });
+
+    expect(await listMembers()).toEqual({ members: [member], emailsUnavailable: false });
+    await expect(listMembers("removed")).rejects.toBeInstanceOf(NotAvailable);
+    await expect(listMembers("removed")).rejects.toBeInstanceOf(NotAvailable);
+    expect(await changeMemberRole("m1", "admin")).toEqual({ id: "m1", role: "admin" });
+    await expect(changeMemberRole("m1", "member")).rejects.toMatchObject({
+      status: 409,
+      code: "last_owner",
+    });
+    await removeMember("m1");
+    expect(await reactivateMember("m1")).toEqual({ id: "m1", role: "member", status: "active" });
+
+    expect(await listInvitations()).toEqual([invitation]);
+    await expect(listInvitations()).rejects.toBeInstanceOf(NotAvailable);
+    expect(await sendInvitation("noor@example.com", "admin")).toEqual(invitation);
+
+    const removedErr = await sendInvitation("old@example.com").catch((e) => e);
+    expect(removedErr).toMatchObject({ status: 409, code: "member_removed" });
+    expect(errorId(removedErr, "personId")).toBe("m9");
+
+    const existsErr = await sendInvitation("pending@example.com").catch((e) => e);
+    expect(existsErr).toMatchObject({ status: 409, code: "invitation_exists" });
+    expect(errorId(existsErr, "invitationId")).toBe("inv9");
+
+    expect(await resendInvitation("inv1")).toEqual(invitation);
+    await revokeInvitation("inv1");
+
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ["GET", "/eve/v1/hub/team/members", undefined],
+      ["GET", "/eve/v1/hub/team/members?status=removed", undefined],
+      ["GET", "/eve/v1/hub/team/members?status=removed", undefined],
+      ["PATCH", "/eve/v1/hub/team/members/m1", { role: "admin" }],
+      ["PATCH", "/eve/v1/hub/team/members/m1", { role: "member" }],
+      ["DELETE", "/eve/v1/hub/team/members/m1", undefined],
+      ["POST", "/eve/v1/hub/team/members/m1/reactivate", {}],
+      ["GET", "/eve/v1/hub/team/invitations", undefined],
+      ["GET", "/eve/v1/hub/team/invitations", undefined],
+      ["POST", "/eve/v1/hub/team/invitations", { email: "noor@example.com", role: "admin" }],
+      ["POST", "/eve/v1/hub/team/invitations", { email: "old@example.com" }],
+      ["POST", "/eve/v1/hub/team/invitations", { email: "pending@example.com" }],
+      ["POST", "/eve/v1/hub/team/invitations/inv1/resend", undefined],
+      ["DELETE", "/eve/v1/hub/team/invitations/inv1", undefined],
+    ]);
+  });
+
+  it("org: reads, renames, transfers ownership, reads usage and audit, and maps 403 to NotAvailable", async () => {
+    const org = {
+      id: "o1",
+      name: "Acme",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      activeMembers: 3,
+      removedMembers: 1,
+      pendingInvitations: 2,
+    };
+    const usage = {
+      from: "2026-12-01T00:00:00.000Z",
+      to: "2026-12-24T00:00:00.000Z",
+      totals: {
+        turns: 5,
+        inputTokens: 100,
+        outputTokens: 50,
+        cachedTokens: 20,
+        cacheWriteTokens: 10,
+      },
+      byPerson: [],
+      byModel: [],
+      byDay: [],
+    };
+    const audit = { events: [], nextCursor: "cur_1" };
+    const calls = fakeHub({
+      "/eve/v1/hub/org": [
+        [200, { organization: org }],
+        [403, { ok: false, code: "forbidden", error: "No." }],
+        [200, { ok: true, organization: { id: "o1", name: "Acme AI" } }],
+      ],
+      "/eve/v1/hub/org/transfer-ownership": [[200, { ok: true, owner: "m2", selfRole: "admin" }]],
+      "/eve/v1/hub/org/usage?from=2026-12-01&to=2026-12-24": [
+        [200, usage],
+        [403, { ok: false, code: "insufficient_role", error: "No." }],
+      ],
+      "/eve/v1/hub/org/audit?type=member.removed&personId=m1&before=cur_0&limit=25": [
+        [200, audit],
+        [403, { ok: false, code: "forbidden", error: "No." }],
+      ],
+    });
+
+    expect(await getOrg()).toEqual(org);
+    await expect(getOrg()).rejects.toBeInstanceOf(NotAvailable);
+    expect(await renameOrg("Acme AI")).toEqual({ id: "o1", name: "Acme AI" });
+    expect(await transferOwnership("m2", "admin")).toEqual({ owner: "m2", selfRole: "admin" });
+    expect(await getUsage("2026-12-01", "2026-12-24")).toEqual(usage);
+    await expect(getUsage("2026-12-01", "2026-12-24")).rejects.toBeInstanceOf(NotAvailable);
+    expect(
+      await getAudit({ type: "member.removed", personId: "m1", before: "cur_0", limit: 25 }),
+    ).toEqual(audit);
+    await expect(
+      getAudit({ type: "member.removed", personId: "m1", before: "cur_0", limit: 25 }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+
+    expect(calls[2]).toMatchObject({ method: "PATCH", body: { name: "Acme AI" } });
+    expect(calls[3]).toMatchObject({
+      method: "POST",
+      body: { targetPersonId: "m2", demoteSelfTo: "admin" },
+    });
   });
 });

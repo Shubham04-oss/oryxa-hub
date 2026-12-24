@@ -163,6 +163,52 @@ describe("settings tabs", () => {
     expect(named("tab", "Account")).toBeDefined();
     expect(named("tab", "This Mac")).toBeUndefined();
   });
+
+  it("groups Personal and Team tabs and gates Organization & Usage & Audit to owner and admin", async () => {
+    await show();
+    expect(text()).toContain("Personal");
+    expect(text()).toContain("Team");
+    expect(named("tab", "Team")).toBeDefined();
+    expect(named("tab", "Organization")).toBeUndefined();
+    expect(named("tab", "Usage & Audit")).toBeUndefined();
+
+    // A regular member requesting tab="org" or "activity" falls back cleanly to You.
+    await act(async () => {
+      root.render(
+        <SettingsView
+          tab="org"
+          load={{ state: "ready", data: settings }}
+          retry={noop}
+          person={person}
+          deleting="idle"
+          onSignOut={noop}
+          onExport={noop}
+          onDelete={noop}
+        />,
+      );
+    });
+    expect(named("tab", "You")?.getAttribute("aria-selected")).toBe("true");
+
+    // Owners and admins see Organization and Usage & Audit.
+    for (const role of ["admin", "owner"] as const) {
+      await act(async () => {
+        root.render(
+          <SettingsView
+            load={{ state: "ready", data: settings }}
+            retry={noop}
+            person={{ ...person, role }}
+            deleting="idle"
+            onSignOut={noop}
+            onExport={noop}
+            onDelete={noop}
+          />,
+        );
+      });
+      expect(named("tab", "Team")).toBeDefined();
+      expect(named("tab", "Organization")).toBeDefined();
+      expect(named("tab", "Usage & Audit")).toBeDefined();
+    }
+  });
 });
 
 describe("notifications", () => {

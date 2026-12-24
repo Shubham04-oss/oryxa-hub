@@ -1,0 +1,387 @@
+// @vitest-environment happy-dom
+// Settings → Team: directory visibility across roles, owner role menu and last-owner guard,
+// member removal confirmation, inline invite conflict resolution (already_member, member_removed
+// with Reactivate, invitation_exists with Resend, slow_down), pending invitations, and lazy-loaded
+// collapsible removed members.
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Person } from "./auth.tsx";
+import type { MemberDirectory, TeamInvitation, TeamMember } from "./data/team.ts";
+import { expiresIn, TeamTab, TeamView } from "./pages/team.tsx";
+import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
+
+const ownerMember: TeamMember = {
+  id: "p1",
+  displayName: "Asha",
+  title: "Founder",
+  email: "asha@example.com",
+  role: "owner",
+  timeZone: "Asia/Kolkata",
+  status: "active",
+  joinedAt: "2026-01-01T00:00:00.000Z",
+  removedAt: null,
+};
+
+const adminMember: TeamMember = {
+  id: "p2",
+  displayName: "Noor",
+  title: "Ops",
+  email: "noor@example.com",
+  role: "admin",
+  timeZone: "Europe/London",
+  status: "active",
+  joinedAt: "2026-02-01T00:00:00.000Z",
+  removedAt: null,
+};
+
+const regularMember: TeamMember = {
+  id: "p3",
+  displayName: "",
+  title: "",
+  email: "dev@example.com",
+  role: "member",
+  timeZone: "",
+  status: "active",
+  joinedAt: "2026-03-01T00:00:00.000Z",
+  removedAt: null,
+};
+
+const removedTeammate: TeamMember = {
+  id: "p9",
+  displayName: "Sam",
+  title: "Design",
+  email: "sam@example.com",
+  role: "member",
+  timeZone: "",
+  status: "removed",
+  joinedAt: "2026-01-10T00:00:00.000Z",
+  removedAt: "2026-12-10T00:00:00.000Z",
+};
+
+const pendingInvite: TeamInvitation = {
+  id: "inv1",
+  email: "new@example.com",
+  role: "member",
+  invitedBy: "p1",
+  createdAt: "2026-12-20T00:00:00.000Z",
+  expiresAt: "2026-12-29T07:56:21.000Z",
+};
+
+const adminInvite: TeamInvitation = {
+  id: "inv2",
+  email: "lead@example.com",
+  role: "admin",
+  invitedBy: "p1",
+  createdAt: "2026-12-20T00:00:00.000Z",
+  expiresAt: "2026-12-29T07:56:21.000Z",
+};
+
+const directory: MemberDirectory = {
+  members: [ownerMember, adminMember, regularMember],
+  emailsUnavailable: false,
+};
+
+const asPerson = (member: TeamMember): Person => ({
+  id: member.id,
+  email: member.email,
+  organizationId: "o1",
+  organizationName: "Acme",
+  role: member.role,
+  standIn: false,
+});
+
+const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("TeamView", () => {
+  it("renders shared loading, unreachable, and not-available states", async () => {
+    await sharedStates((load) => (
+      <TeamView viewerId="p1" viewerRole="owner" membersLoad={load} retryMembers={noop} />
+    ));
+  });
+
+  it("shows active directory to regular members with fallback names, You tag, and zero admin controls", async () => {
+    const html = await render(
+      <TeamView
+        viewerId="p3"
+        viewerRole="member"
+        membersLoad={ready({
+          members: [
+            ownerMember,
+            regularMember,
+            { ...regularMember, id: "p4", displayName: "", email: null },
+          ],
+          emailsUnavailable: true,
+        })}
+        retryMembers={noop}
+      />,
+    );
+    expect(html).toContain("Asha");
+    expect(html).toContain("Founder");
+    expect(html).toContain("Asia/Kolkata");
+    expect(html).toContain("dev@example.com");
+    expect(html).toContain("Unnamed");
+    expect(html).toContain("You");
+    expect(html).toContain("Email unavailable");
+    expect(html).not.toContain("Invite teammate");
+    expect(html).not.toContain("Pending invitations");
+    expect(html).not.toContain("Removed members");
+    expect(html).not.toContain(">Remove<");
+  });
+
+  it("scopes role menu and Remove permissions correctly for owner vs admin", async () => {
+    const ownerPage = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        invitesLoad={ready([pendingInvite, adminInvite])}
+      />,
+    );
+    // Sole owner cannot open role menu on self (waiting/disabled) and has no Remove on self.
+    const selfCard = named("group", "Asha", ownerPage) as HTMLElement;
+    expect(named("button", "Role for Asha: Owner", selfCard)?.getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    expect(named("button", "Remove", selfCard)).toBeUndefined();
+    // Owner can remove both admin and member, and sees Admin option in Invite role menu.
+    expect(named("button", "Remove", named("group", "Noor", ownerPage))).toBeDefined();
+    expect(named("button", "Remove", named("group", "dev@example.com", ownerPage))).toBeDefined();
+
+    const adminPage = await draw(
+      <TeamView
+        viewerId="p2"
+        viewerRole="admin"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        invitesLoad={ready([pendingInvite, adminInvite])}
+      />,
+    );
+    // Admin can remove regular member only, never owner or self, and has no Admin invite role option.
+    expect(named("button", "Remove", named("group", "Asha", adminPage))).toBeUndefined();
+    expect(named("button", "Remove", named("group", "Noor", adminPage))).toBeUndefined();
+    expect(named("button", "Remove", named("group", "dev@example.com", adminPage))).toBeDefined();
+    expect(adminPage.textContent).not.toContain("Invite role");
+    // Admin can manage member invite but not admin invite.
+    expect(named("button", "Revoke", named("group", "new@example.com", adminPage))).toBeDefined();
+    expect(
+      named("button", "Revoke", named("group", "lead@example.com", adminPage)),
+    ).toBeUndefined();
+  });
+
+  it("shows exact member removal effects inside the danger confirmation dialog", async () => {
+    const onRemove = vi.fn();
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        onRemove={onRemove}
+      />,
+    );
+    await press("button", "Remove", named("group", "Noor", page));
+    await settle();
+    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
+    expect(dialog.textContent).toContain("Remove Noor?");
+    expect(dialog.textContent).toContain(
+      "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays.",
+    );
+    expect(named("button", "Remove", dialog)?.className).toContain("danger");
+    await press("button", "Remove", dialog);
+    await settle();
+    expect(onRemove).toHaveBeenCalledExactlyOnceWith("p2");
+  });
+
+  it("formats relative invitation expiry cleanly", () => {
+    const now = Date.parse("2026-12-24T00:00:00.000Z");
+    expect(expiresIn("2026-12-29T00:00:00.000Z", now)).toBe("Expires in 5 days");
+    expect(expiresIn("2026-12-25T00:00:00.000Z", now)).toBe("Expires in 1 day");
+    expect(expiresIn("2026-12-24T03:00:00.000Z", now)).toBe("Expires in 3 hours");
+    expect(expiresIn("2026-12-24T00:20:00.000Z", now)).toBe("Expires soon");
+  });
+});
+
+describe("TeamTab interactions", () => {
+  it("handles invite creation, already_member, member_removed -> Reactivate, invitation_exists -> Resend, and slow_down", async () => {
+    const requests: { method: string; url: string; body?: unknown }[] = [];
+    let invitePost = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, url, body });
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/invitations" && method === "GET") {
+        return Response.json({ invitations: [] });
+      }
+      if (url === "/eve/v1/hub/team/invitations" && method === "POST") {
+        invitePost += 1;
+        if (invitePost === 1) {
+          return Response.json({ ok: false, code: "already_member" }, { status: 409 });
+        }
+        if (invitePost === 2) {
+          return Response.json(
+            { ok: false, code: "member_removed", personId: "p9" },
+            { status: 409 },
+          );
+        }
+        if (invitePost === 3) {
+          return Response.json(
+            { ok: false, code: "invitation_exists", invitationId: "inv1" },
+            { status: 409 },
+          );
+        }
+        if (invitePost === 4) {
+          return Response.json({ ok: false, code: "slow_down" }, { status: 429 });
+        }
+        return Response.json(
+          { ok: true, invitation: { ...pendingInvite, id: "inv3", email: "fresh@example.com" } },
+          { status: 201 },
+        );
+      }
+      if (url === "/eve/v1/hub/team/members/p9/reactivate") {
+        return Response.json({ ok: true, member: { id: "p9", role: "member", status: "active" } });
+      }
+      if (url === "/eve/v1/hub/team/invitations/inv1/resend") {
+        return Response.json({ ok: true, invitation: pendingInvite });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    const emailInput = () =>
+      page.querySelector<HTMLInputElement>('input[type="email"]') as HTMLInputElement;
+
+    // 1. already_member
+    await type(emailInput(), "noor@example.com");
+    await press("button", "Send invite", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("Already on the team."));
+
+    // 2. member_removed + inline Reactivate using returned personId
+    await type(emailInput(), "sam@example.com");
+    await press("button", "Send invite", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("This person was removed."));
+    await press("button", "Reactivate", page);
+    await vi.waitFor(() =>
+      expect(requests).toContainEqual({
+        method: "POST",
+        url: "/eve/v1/hub/team/members/p9/reactivate",
+        body: { role: "member" },
+      }),
+    );
+
+    // 3. invitation_exists + inline Resend using returned invitationId
+    await type(emailInput(), "new@example.com");
+    await press("button", "Send invite", page);
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("An invite is already pending for this email."),
+    );
+    await press("button", "Resend", page);
+    await vi.waitFor(() =>
+      expect(requests).toContainEqual({
+        method: "POST",
+        url: "/eve/v1/hub/team/invitations/inv1/resend",
+        body: undefined,
+      }),
+    );
+
+    // 4. slow_down
+    await type(emailInput(), "rate@example.com");
+    await press("button", "Send invite", page);
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("Too many invites sent. Wait a few minutes."),
+    );
+
+    // 5. happy path invite creation
+    await type(emailInput(), "fresh@example.com");
+    await press("button", "Send invite", page);
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("Invitation sent to fresh@example.com."),
+    );
+  });
+
+  it("changes member role via PATCH and displays inline error on 409 last_owner", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/invitations") return Response.json({ invitations: [] });
+      if (url === "/eve/v1/hub/team/members/p2" && init?.method === "PATCH") {
+        calls += 1;
+        if (calls === 1) {
+          return Response.json({ ok: false, code: "last_owner" }, { status: 409 });
+        }
+        return Response.json({ ok: true, member: { id: "p2", role: "member" } });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+
+    await press("button", "Role for Noor: Admin", page);
+    await settle();
+    await press("menuitem", "Member", document);
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("An organization must keep at least one owner."),
+    );
+
+    await press("button", "Role for Noor: Admin", page);
+    await settle();
+    await press("menuitem", "Member", document);
+    await vi.waitFor(() => expect(named("button", "Role for Noor: Member", page)).toBeDefined());
+  });
+
+  it("revokes pending invitations and lazy-loads + reactivates removed members on expand", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      urls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/members?status=removed") {
+        return Response.json({ members: [removedTeammate], emailsUnavailable: false });
+      }
+      if (url === "/eve/v1/hub/team/invitations") {
+        return Response.json({ invitations: [pendingInvite] });
+      }
+      if (url === "/eve/v1/hub/team/invitations/inv1" && init?.method === "DELETE") {
+        return Response.json({ ok: true });
+      }
+      if (url === "/eve/v1/hub/team/members/p9/reactivate") {
+        return Response.json({ ok: true, member: { id: "p9", role: "member", status: "active" } });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(page.textContent).toContain("Invited by Asha"));
+    // Removed members must NOT be fetched until the collapsible is opened.
+    expect(urls).not.toContain("GET /eve/v1/hub/team/members?status=removed");
+
+    // Revoke pending invitation via confirmation dialog.
+    await press("button", "Revoke", named("group", "new@example.com", page));
+    await settle();
+    await press("button", "Revoke", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await settle();
+    await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    expect(urls).toContain("DELETE /eve/v1/hub/team/invitations/inv1");
+
+    // Expand Removed members → lazy-loads removed list → Reactivate via confirmation dialog.
+    await press("button", "Removed members", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("Sam"));
+    expect(urls).toContain("GET /eve/v1/hub/team/members?status=removed");
+
+    await press("button", "Reactivate", named("group", "Sam", page));
+    await settle();
+    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
+    expect(dialog.textContent).toContain("Reactivate Sam?");
+    await press("button", "Reactivate", dialog);
+    await settle();
+    expect(urls).toContain("POST /eve/v1/hub/team/members/p9/reactivate");
+    await vi.waitFor(() => expect(page.textContent).toContain("No removed members."));
+  });
+});

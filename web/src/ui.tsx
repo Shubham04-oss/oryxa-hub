@@ -143,6 +143,7 @@ export function Mascot(props: { kind?: "main" | "specialist"; size: number; clas
 // One path each on a 24 by 24 grid, copied from the canvas; only `back`, `apps` and the app marks
 // are ours.
 const icons = {
+  activity: "M3 12h4l3-7 4 14 3-7h4",
   alert: "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   arrow: "M5 12h14M13 6l6 6-6 6",
@@ -167,6 +168,7 @@ const icons = {
   mail: "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM2 8l10 6 10-6",
   notion: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 16V8l6 8V8",
   open: "M8 7h9v9M17 7L7 17",
+  org: "M4 20h16M6 20V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v15M9 8h1M14 8h1M9 12h1M14 12h1M10 20v-4h4v4",
   page: "M7 3h7l5 5v13H7zM14 3v5h5",
   panel: "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM14.5 4v16",
   pencil: "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z",
@@ -186,6 +188,7 @@ const icons = {
   spinner: "M12 2a10 10 0 0 1 10 10",
   stop: "M8 8h8v8H8z",
   tap: "M9 4l10 8-4.5 1L17 18l-2.5 1.2L12 14.5 9 17z",
+  team: "M16 20c0-3-2.5-4.5-6-4.5S4 17 4 20M10 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM20 20c0-2.3-1.4-3.7-3.5-4.2M15.5 5.4a3.5 3.5 0 0 1 0 6.2",
   terminal: "M5 7l5 5-5 5M12.5 17H19",
   "up-down": "M7 9l5-5 5 5M7 15l5 5 5-5",
 };
