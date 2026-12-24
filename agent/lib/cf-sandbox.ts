@@ -1,14 +1,17 @@
 // Custom eve sandbox provider backed by per-person Cloudflare Container VMs.
 // Enforces verified-session principal binding on both start() and resume(), and preserves
 // the person's shared VM across turns and session ends.
+import { posix } from "node:path";
 import type { SandboxProcess } from "eve/sandbox";
 import {
   defineSandboxProvider,
   SANDBOX_AGENT_ENV,
   type SandboxConnection,
+  type SandboxPrepareContext,
   type SandboxSessionContext,
 } from "eve/sandbox/provider";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { PageRefused } from "#lib/read-page.ts";
 import {
   type VmClient,
   type VmSettings,
@@ -17,6 +20,41 @@ import {
   vmFromEnv,
   vmIdFor,
 } from "#lib/vm.ts";
+
+/** The cloud computer is not set up on this hub: HUB_SANDBOX_URL is unset, as under `eve dev`. */
+export class SandboxUnavailable extends Error {
+  override name = "SandboxUnavailable";
+  constructor(message = "The cloud computer is not set up on this hub.") {
+    super(message);
+  }
+}
+
+/** A tool tried to read, write, edit, or change directory outside `/workspace`. */
+export class SandboxPathRefused extends PageRefused {
+  override name = "SandboxPathRefused";
+}
+
+export const WORKSPACE_ROOT = "/workspace";
+
+/**
+ * Resolves a caller-supplied path against `/workspace` and refuses anything outside it, including
+ * `~`, `$HOME`, NUL bytes, and `..` traversals.
+ */
+export function resolveWorkspacePath(rawPath: string, root = WORKSPACE_ROOT): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes("\0")) {
+    throw new SandboxPathRefused("File path must stay inside /workspace.");
+  }
+  if (/^(?:~|\$HOME|\$\{HOME\})(?:\/|$)/.test(trimmed)) {
+    throw new SandboxPathRefused("File path must stay inside /workspace.");
+  }
+  const normalizedRoot = posix.resolve(root);
+  const resolved = posix.resolve(normalizedRoot, trimmed);
+  if (resolved !== normalizedRoot && !resolved.startsWith(`${normalizedRoot}/`)) {
+    throw new SandboxPathRefused("File path must stay inside /workspace.");
+  }
+  return resolved;
+}
 
 export type CloudflareSandboxEnvironmentOptions = {
   /** Override environment settings (primarily for tests); defaults to `vmFromEnv()`. */
@@ -206,6 +244,81 @@ function createConnection(
   };
 }
 
+/** Reusable lifecycle methods shared by `CloudflareSandbox` and `agent/sandbox.ts`. */
+export function cloudflareSandboxImplementation(options: CloudflareSandboxEnvironmentOptions) {
+  return {
+    async prepare(ctx: Pick<SandboxPrepareContext, "isEmpty">): Promise<CloudflareSandboxArtifact> {
+      if (!ctx.isEmpty) {
+        throw new Error(
+          "CloudflareSandbox does not support build-time workspace files, skill files, or prepare() callbacks because VM images are built and deployed independently.",
+        );
+      }
+      // Zero network calls: container image and Worker are built and deployed independently.
+      return { version: 1 };
+    },
+
+    async start(
+      ctx: SandboxSessionContext,
+      open: CloudflareSandboxOpenOptions | undefined,
+    ): Promise<{ connection: SandboxConnection; state: CloudflareSandboxState }> {
+      const person = verifiedCaller(ctx);
+      const settings = resolveSettings(options);
+      const client = vmClient(settings);
+      const vmId = vmIdFor(person);
+      const network = open?.network ?? "offline";
+      return {
+        connection: createConnection(client, person, network),
+        state: { orgId: person.orgId, personId: person.personId, vmId, network },
+      };
+    },
+
+    async resume(
+      ctx: SandboxSessionContext,
+      _artifact: CloudflareSandboxArtifact,
+      rawState: unknown,
+    ): Promise<SandboxConnection> {
+      const state = validateState(rawState);
+      const person = verifiedCaller(ctx);
+      if (person.orgId !== state.orgId || person.personId !== state.personId) {
+        throw new Error(
+          "Sandbox session principal mismatch: refusing to resume another user's VM.",
+        );
+      }
+      const settings = resolveSettings(options);
+      const client = vmClient(settings);
+      return createConnection(client, person, state.network);
+    },
+
+    async onSessionEnd(
+      ctx: SandboxSessionContext,
+      rawState: unknown,
+      endOptions: { readonly signal?: AbortSignal },
+    ): Promise<void> {
+      // Preserve the user's shared VM, `/workspace`, and R2 backups across session lifecycles.
+      // Only best-effort clean this session's ephemeral scratch directory under `/tmp/.eve/sessions/`.
+      if (!rawState) return;
+      let state: CloudflareSandboxState;
+      try {
+        state = validateState(rawState);
+      } catch {
+        return;
+      }
+      const settings = options.settings ?? vmFromEnv();
+      if (!settings) return;
+      const tempDir = sanitizeSessionTempDir(ctx.session.id);
+      if (!tempDir) return;
+      const client = vmClient(settings);
+      await client
+        .remove({ orgId: state.orgId, personId: state.personId }, tempDir, {
+          force: true,
+          recursive: true,
+          signal: endOptions.signal,
+        })
+        .catch(() => {});
+    },
+  };
+}
+
 /**
  * eve custom sandbox provider for per-person Cloudflare Container VMs.
  *
@@ -224,68 +337,7 @@ export const CloudflareSandbox = defineSandboxProvider<
 >({
   name: "cloudflare-vm",
   stateProtocolVersion: 1,
-  environment(options) {
-    return {
-      async prepare(ctx) {
-        if (!ctx.isEmpty) {
-          throw new Error(
-            "CloudflareSandbox does not support build-time workspace files, skill files, or prepare() callbacks because VM images are built and deployed independently.",
-          );
-        }
-        // Zero network calls: container image and Worker are built and deployed independently.
-        return { version: 1 };
-      },
-
-      async start(ctx, open) {
-        const person = verifiedCaller(ctx);
-        const settings = resolveSettings(options);
-        const client = vmClient(settings);
-        const vmId = vmIdFor(person);
-        const network = open?.network ?? "offline";
-        return {
-          connection: createConnection(client, person, network),
-          state: { orgId: person.orgId, personId: person.personId, vmId, network },
-        };
-      },
-
-      async resume(ctx, _artifact, rawState) {
-        const state = validateState(rawState);
-        const person = verifiedCaller(ctx);
-        if (person.orgId !== state.orgId || person.personId !== state.personId) {
-          throw new Error(
-            "Sandbox session principal mismatch: refusing to resume another user's VM.",
-          );
-        }
-        const settings = resolveSettings(options);
-        const client = vmClient(settings);
-        return createConnection(client, person, state.network);
-      },
-
-      async onSessionEnd(ctx, rawState, endOptions) {
-        // Preserve the user's shared VM, `/workspace`, and R2 backups across session lifecycles.
-        // Only best-effort clean this session's ephemeral scratch directory under `/tmp/.eve/sessions/`.
-        if (!rawState) return;
-        let state: CloudflareSandboxState;
-        try {
-          state = validateState(rawState);
-        } catch {
-          return;
-        }
-        const settings = options.settings ?? vmFromEnv();
-        if (!settings) return;
-        const tempDir = sanitizeSessionTempDir(ctx.session.id);
-        if (!tempDir) return;
-        const client = vmClient(settings);
-        await client
-          .remove({ orgId: state.orgId, personId: state.personId }, tempDir, {
-            force: true,
-            recursive: true,
-            signal: endOptions.signal,
-          })
-          .catch(() => {});
-      },
-    };
-  },
+  environment: (options) => cloudflareSandboxImplementation(options),
 });
 
 /** Preconfigured CloudflareSandbox environment with `idleTimeoutMs: false` (Cloudflare manages sleep). */

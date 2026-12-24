@@ -538,7 +538,23 @@ export async function startVmStandIn(
         return;
       }
       if (siteOf(vm.page.url) !== siteOf(String(body.site ?? ""))) {
-        sendJson(res, 400, { ok: false, code: "page_refused", error: "Site mismatch." });
+        sendJson(res, 400, {
+          ok: false,
+          code: "page_refused",
+          error:
+            "The page is on another site than the one you named. Look at it, and name the site it is on.",
+        });
+        return;
+      }
+      if (
+        body.action === "type" &&
+        /^(password|code|card)$/i.test(String(body.name ?? "").trim())
+      ) {
+        sendJson(res, 400, {
+          ok: false,
+          code: "page_refused",
+          error: "Never type a password, a code or a card. Ask the person to take over for it.",
+        });
         return;
       }
       vm.page = {

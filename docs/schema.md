@@ -436,9 +436,8 @@ One function, `publish` in `agent/lib/events.ts`, is the only place that knows w
 
 On the bus, an entry's `Source` is `oryxa.hub`, its `DetailType` is the event's `type`, its
 `Detail` is the envelope, its `DeduplicationId` is the event's `id`, and its `EventGroupId` is the
-person. The hub's task role may call `events:PutEvents` on that one bus, and
-`bedrock-agentcore:InvokeWebSearch` for `web_search`, and the five actions the agent's browser needs
-on AWS's `aws.browser.v1`, and nothing else.
+person. The hub's task role may call `events:PutEvents` on that one bus and
+`bedrock-agentcore:InvokeWebSearch` for `web_search`, and nothing else.
 
 **A failed publish never fails the person's turn.** `publish` never throws. It gives the bus five
 seconds to answer, and on any failure logs the event's id, type, session and turn and the error's
@@ -450,9 +449,9 @@ Where events come from:
 - **Approvals:** a hook on eve's `interaction.opened` and `interaction.settled`
   (`agent/hooks/approval-events.ts`), for approvals only.
 - **The agent's tools:** `change_profile` saves through the same code as `PUT profile`, and
-  publishes its `profile.changed` once committed. `web_search`, `read_page` and the browser's three
-  tools publish one `tool.used` per call, however it ends (`counted`, `agent/lib/events.ts`). They
-  change no rows.
+  publishes its `profile.changed` once committed. `web_search`, `read_page`, the browser's three
+  tools and the cloud sandbox tools (`bash`, `read_file`, `write_file`, `edit_file`) publish one
+  `tool.used` per call, however it ends (`counted`, `agent/lib/events.ts`). They change no rows.
 - **Connected apps:** a hook on eve's `call.settled` (`agent/hooks/app-events.ts`) publishes one
   `tool.used` per call of an app's tool that ran to its end. A refused or stopped call publishes none.
 - **Changes from the web app:** the data routes (`agent/lib/hub-routes.ts`) publish `agent.changed`,
@@ -461,9 +460,11 @@ Where events come from:
   nothing. A change's id comes from its row's id and the row's new `updated_at`, to the microsecond.
   They publish `conversation.started` when a conversation is first listed and
   `conversation.changed` when its eve session is recorded; both ids name the person too, since the
-  web app picks the conversation's id. `browser.handed` follows a Take over or Give back that AWS
-  accepted; it changes no row, as AWS holds who has the page. `connection.connected` and
-  `connection.disconnected` follow their row's change, their ids from the row's.
+  web app picks the conversation's id. `browser.handed` follows a Take over or Give back accepted by
+  the person's Cloudflare VM; it changes no row, as the VM's Durable Object holds who has the page.
+  `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal.
+  `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
+  row's.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
   sign-in publishes `org.created` (when it created the organization), `person.created` and
   `agent.created`, in that order, after its transaction commits. A request that rolls back or
@@ -499,6 +500,7 @@ whose write is gone fails it too.
 | `approval.requested` | `tool` | audit | Yes |
 | `approval.decided` | `tool`, `decision` | audit | Yes |
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
+| `sandbox.wiped` | `target_person`: the removed member's id | audit | Yes |
 | `browser.handed` | `to`: `person` or `agent` | audit | Yes |
 | `invitation.created` | `invitation`, `role` (`admin` or `member`) | audit | Yes |
 | `invitation.resent` | `invitation` | audit | Yes |
@@ -550,16 +552,20 @@ The row events name their rows by id, never by name: an organization's name is t
 - `connection.connected` and `connection.disconnected`: the app and our row, never Composio's ids or
   whose account it is. Replacing an app's older connection is part of the new one's
   `connection.connected`.
-- `tool.used`: one web search, page read, step in the browser or call of a connected app's tool.
-  `tool` is `web_search`, `read_page`, `browser_open`, `browser_look`, `browser_act`, or one of the
-  closed list in `agent/lib/apps.ts` (`gmail__GMAIL_SEND_EMAIL`), whose calls are `ok` or `failed`, with
-  a `duration_ms` that includes any wait for the person's yes; `outcome` is `ok`, `refused` (an
-  address the tool may not reach, a page that is not text, or a step it may not take, as while the
-  person has the page), `failed`, or `unavailable` (search or the browser is not set up). `results`
-  counts a search's results and `bytes` a page's body as `read_page` read it, once decompressed;
-  `duration_ms` is the call's wall time. Never the query, the address or the text, which are content. Its id comes from the session and eve's call id. Only
-  the audit log takes it for now **(call)**: what a search costs is a number to add to the usage
-  ledger once usage feeds billing.
+- `tool.used`: one web search, page read, step in the browser, cloud sandbox call, or call of a
+  connected app's tool. `tool` is `web_search`, `read_page`, `browser_open`, `browser_look`,
+  `browser_act`, `bash`, `read_file`, `write_file`, `edit_file`, or one of the closed list in
+  `agent/lib/apps.ts` (`gmail__GMAIL_SEND_EMAIL`), whose calls are `ok` or `failed`, with a
+  `duration_ms` that includes any wait for the person's yes; `outcome` is `ok`, `refused` (an
+  address or path the tool may not reach, a page that is not text, or a step it may not take, as
+  while the person has the page), `failed`, or `unavailable` (search, the browser, or the cloud
+  computer is not set up). `results` counts a search's results and `bytes` a page's body as
+  `read_page` read it, once decompressed; `duration_ms` is the call's wall time. Never the query,
+  the address, commands, file paths, or text, which are content. Its id comes from the session and
+  eve's call id. Only the audit log takes it for now **(call)**: what a search costs is a number to
+  add to the usage ledger once usage feeds billing.
+- `sandbox.wiped`: a removed member's per-person Cloudflare VM and encrypted R2 snapshots were
+  hard-wiped (`target_person`).
 - `browser.handed`: the person took the browser's page, or gave it back. Never the browser's id or
   the site it was on.
 

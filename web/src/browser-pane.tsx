@@ -1,17 +1,19 @@
-// The agent's browser, live: watch it, take it over, give it back (ORY-389). The panel holds it, or it
-// fills the page, or a small window over the chat does; the picture is one, and moves between them.
+// The agent's browser, live: watch it, take it over, give it back (ORY-389, ORY-408). The panel
+// holds it, or it fills the page, or a small window over the chat does; the picture is one, and
+// moves between them.
 import type { EveMessage } from "eve/react";
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser } from "./data/browser.ts";
+import type { LiveViewProps } from "./live-view.tsx";
 import { type AgentPage, usePanel } from "./panel.tsx";
 import { SmallWindow } from "./small-window.tsx";
 import { field, site } from "./tool-row.tsx";
 import { Button, Loading, Mascot, Notice } from "./ui.tsx";
 
-/** The player's file did not arrive: said as a picture that was lost, with its "Try again". */
-function Unshown({ onLost }: { url: string; onLost: () => void }): ReactNode {
+/** The player's module did not arrive: said as a picture that was lost, with its "Try again". */
+function Unshown({ onLost }: LiveViewProps): ReactNode {
   useEffect(onLost, [onLost]);
   return null;
 }
@@ -34,7 +36,8 @@ export function lastBrowser(messages: readonly EveMessage[]): BrowserAt | undefi
   return undefined;
 }
 
-type View = { state: "loading" | "failed" | "closed" } | { state: "live"; url: string };
+type View =
+  { state: "loading" | "failed" | "closed" } | { state: "live"; url: string; protocol: string };
 
 export function AgentBrowser(props: {
   at: BrowserAt;
@@ -47,51 +50,98 @@ export function AgentBrowser(props: {
   const { id, url } = props.at;
   const panel = usePanel();
   const { setPage, setSlot } = panel;
+  const [hidden, setHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
   const shown = panel.pip || (panel.open && panel.view === "browser");
+  // Disconnect in hidden tabs so idle containers can sleep; reconnect cleanly when visible again.
+  const active = shown && !hidden;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // Allows one seamless reconnect with a fresh single-use ticket (e.g. after container sleep)
+  // before surfacing a permanent failure state.
+  const retriedDrop = useRef(false);
+
   const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>({ state: "loading" });
   // Who has the page, whether it shows here or not.
   const [control, setControl] = useState<Control>("agent");
   const [handing, setHanding] = useState(false);
   const [handFailed, setHandFailed] = useState(false);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: connects anew once per "Try again".
   useEffect(() => {
     let current = true;
+    retriedDrop.current = false;
     const check = () =>
       void loadBrowser(id).then(
         (fresh) => {
           if (!current) return;
           setControl(fresh.control);
-          // The address it is connected with stays: another would start the picture again.
-          if (shown)
-            setView((was) => (was.state === "live" ? was : { state: "live", url: fresh.url }));
+          // Keep the live connection while already connected: replacing it would burn a fresh ticket.
+          if (active) {
+            setView((was) =>
+              was.state === "live"
+                ? was
+                : { state: "live", url: fresh.url, protocol: fresh.protocol },
+            );
+          }
         },
         (error) => {
           if (!current) return;
           if (isCode(error, "browser_not_found")) {
             clearInterval(timer);
             setView({ state: "closed" });
-          } else if (shown) setView((was) => (was.state === "live" ? was : { state: "failed" }));
+          } else if (active) {
+            setView((was) => (was.state === "live" ? was : { state: "failed" }));
+          }
         },
       );
     // Asked once before it is shown too, so an old conversation's browser is known to be gone.
     check();
     // ponytail: a browser that ended is noticed within a minute.
-    const timer = shown ? setInterval(check, 60_000) : undefined;
+    const timer = active ? setInterval(check, 60_000) : undefined;
     return () => {
       current = false;
       clearInterval(timer);
-      // Shown again, it connects anew: an address works for five minutes.
+      // Shown again, it connects anew with a fresh single-use ticket.
       setView((was) => (was.state === "closed" ? was : { state: "loading" }));
     };
-  }, [id, shown, attempt]);
+  }, [id, active, attempt]);
+
+  const onConnect = useCallback(() => {
+    retriedDrop.current = false;
+  }, []);
+
   const onLost = useCallback(() => {
-    setView({ state: "failed" });
-    // Lost because it ended, or only the connection? The next check connects again either way.
-    loadBrowser(id).catch((error) => {
-      if (isCode(error, "browser_not_found")) setView({ state: "closed" });
-    });
+    if (!activeRef.current) return;
+    if (retriedDrop.current) {
+      setView({ state: "failed" });
+      loadBrowser(id).catch((error) => {
+        if (activeRef.current && isCode(error, "browser_not_found")) setView({ state: "closed" });
+      });
+      return;
+    }
+    retriedDrop.current = true;
+    setView({ state: "loading" });
+    loadBrowser(id).then(
+      (fresh) => {
+        if (!activeRef.current) return;
+        setControl(fresh.control);
+        setView({ state: "live", url: fresh.url, protocol: fresh.protocol });
+      },
+      (error) => {
+        if (!activeRef.current) return;
+        if (isCode(error, "browser_not_found")) setView({ state: "closed" });
+        else setView({ state: "failed" });
+      },
+    );
   }, [id]);
+
   const hand = (to: Control) => {
     setHanding(true);
     setHandFailed(false);
@@ -122,6 +172,7 @@ export function AgentBrowser(props: {
   const place = useCallback((el: HTMLElement | null) => el?.append(host), [host]);
   const composer = useCallback((el: HTMLElement | null) => setSlot("composer", el), [setSlot]);
   const retry = () => {
+    retriedDrop.current = false;
     setView({ state: "loading" });
     setAttempt((n) => n + 1);
   };
@@ -131,7 +182,13 @@ export function AgentBrowser(props: {
       {view.state === "live" &&
         createPortal(
           <Suspense fallback={<Loading />}>
-            <LiveView url={view.url} onLost={onLost} />
+            <LiveView
+              url={view.url}
+              protocol={view.protocol}
+              control={control}
+              onConnect={onConnect}
+              onLost={onLost}
+            />
           </Suspense>,
           host,
         )}

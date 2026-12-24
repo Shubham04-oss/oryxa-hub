@@ -283,6 +283,15 @@ describe("the event subscribers", needsDatabase, () => {
         data: { target: TARGET },
       },
       {
+        id: eventId("sandbox.wiped", TARGET, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "sandbox.wiped",
+        data: { target_person: TARGET },
+      },
+      {
         id: eventId("member.reactivated", TARGET, "2"),
         version: 1,
         time: TIME,

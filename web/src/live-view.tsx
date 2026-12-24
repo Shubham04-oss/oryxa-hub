@@ -1,92 +1,151 @@
-// The live picture of the agent's browser, drawn by Amazon DCV's web player: how AgentCore streams
-// it. AWS's BrowserLiveView is this same player inside its Cloudscape kit; only the picture is
-// wanted here. Loaded when first shown: the player is 2 MB (web/src/browser-pane.tsx).
-import dcv, { type Connection } from "dcv";
-import { useEffect, useRef, useState } from "react";
+// The live picture of the agent's browser, streamed from the person's Cloudflare Container VM over
+// RFB/WebSocket and drawn by noVNC. Loaded lazily when first shown (web/src/browser-pane.tsx).
+import type RFB from "@novnc/novnc";
+import { type ClipboardEvent, useEffect, useRef } from "react";
+import type { Control } from "./data/browser.ts";
 
-/** The browser's own size (VIEW in agent/lib/browser.ts), scaled to fit the pane. */
-const WIDTH = 800;
-const HEIGHT = 1080;
-const TARGET = "agent-browser";
+export type LiveViewProps = {
+  url: string;
+  protocol: string;
+  control: Control;
+  onConnect?: () => void;
+  onLost: () => void;
+};
+
+export type LiveSession = {
+  setControl: (control: Control) => void;
+  paste: (text: string) => boolean;
+  disconnect: () => void;
+};
 
 /**
- * Connects Amazon's player to the browser's live view, drawing into TARGET. `onLost` runs when it
- * cannot connect or the connection drops. Returns what disconnects it.
+ * Lazily imports `@novnc/novnc` and opens one RFB WebSocket connection into `target`, sending the
+ * single-use ticket solely through `Sec-WebSocket-Protocol` (`wsProtocols: [protocol]`).
  */
-export function play(url: string, origin: string, onLost: () => void): () => void {
-  let shown = true;
-  let signedIn = false;
-  let connection: Connection | undefined;
-  const lost = () => {
-    if (shown) onLost();
+export function connectLiveView(params: {
+  target: HTMLElement;
+  url: string;
+  protocol: string;
+  control: Control;
+  onConnect?: () => void;
+  onLost: () => void;
+}): LiveSession {
+  let active = true;
+  let pausedForHidden = false;
+  let currentControl: Control = params.control;
+  let rfb: RFB | null = null;
+
+  const detachRfb = () => {
+    const existing = rfb;
+    rfb = null;
+    existing?.disconnect();
   };
-  // The address is signed as a whole: every request the player makes carries its signature.
-  const httpExtraSearchParams = () => new URL(url).searchParams;
-  dcv.setLogLevel(dcv.LogLevel.WARN);
-  dcv.authenticate(url, {
-    promptCredentials: lost,
-    // Once signed in, AWS's player reports its sign-in closing as an error (code 10), which AWS's
-    // own component ignores: only an error before then means it cannot connect.
-    error: () => {
-      if (!signedIn) lost();
+
+  const lose = () => {
+    if (!active || pausedForHidden) return;
+    detachRfb();
+    params.onLost();
+  };
+
+  const start = () => {
+    if (!active || document.hidden || rfb) return;
+    void import("@novnc/novnc").then(
+      ({ default: RFBClient }) => {
+        if (!active || document.hidden || rfb) return;
+        const client = new RFBClient(params.target, params.url, {
+          wsProtocols: [params.protocol],
+          shared: true,
+        });
+        client.viewOnly = currentControl !== "person";
+        client.scaleViewport = true;
+        client.focusOnClick = true;
+        client.background = "transparent";
+        client.addEventListener("connect", () => {
+          if (active && !pausedForHidden) params.onConnect?.();
+        });
+        client.addEventListener("disconnect", () => lose());
+        client.addEventListener("securityfailure", () => lose());
+        rfb = client;
+      },
+      () => lose(),
+    );
+  };
+
+  const onVisibility = () => {
+    if (!active) return;
+    if (document.hidden) {
+      // Disconnect cleanly in hidden tabs so idle containers can sleep instead of staying pinned.
+      pausedForHidden = true;
+      detachRfb();
+    } else if (pausedForHidden) {
+      // Single-use ticket was already consumed on the previous connect: ask parent for a fresh one.
+      pausedForHidden = false;
+      params.onLost();
+    }
+  };
+
+  document.addEventListener("visibilitychange", onVisibility);
+  if (document.hidden) {
+    pausedForHidden = true;
+  } else {
+    start();
+  }
+
+  return {
+    setControl(next: Control) {
+      currentControl = next;
+      if (rfb) rfb.viewOnly = next !== "person";
     },
-    httpExtraSearchParams,
-    success: (_auth, [session]) => {
-      signedIn = true;
-      if (!shown) return;
-      if (!session) return lost();
-      dcv
-        .connect({
-          ...session,
-          url,
-          divId: TARGET,
-          // Absolute: the player reads anything else as relative to the page it is on.
-          baseUrl: `${origin}/dcvjs`,
-          // Never the microphone, camera or files, which it turns on unless told.
-          // ponytail: no pasting into the page. The player's clipboard takes every paste in the
-          // whole window, the message box's too, and sends it to the page.
-          enabledChannels: ["display", "input"],
-          clipboardAutoSync: false,
-          enableWebAuthN: false,
-          observers: { httpExtraSearchParams, disconnect: lost },
-        })
-        .then((made) => {
-          if (!shown) return made.disconnect();
-          connection = made;
-          // The remote screen at the page's own size, as AWS's component asks for it: a larger one
-          // would show only its corner here.
-          const rect = { x: 0, y: 0, width: WIDTH, height: HEIGHT };
-          made
-            .requestDisplayLayout([{ name: "Main Display", rect, primary: true }])
-            ?.catch(() => {});
-        }, lost);
+    paste(text: string) {
+      if (currentControl !== "person" || !rfb || !text) return false;
+      rfb.clipboardPasteFrom(text);
+      return true;
     },
-  });
-  return () => {
-    shown = false;
-    connection?.disconnect();
+    disconnect() {
+      active = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      detachRfb();
+    },
   };
 }
 
-export default function LiveView({ url, onLost }: { url: string; onLost: () => void }) {
+export default function LiveView({ url, protocol, control, onConnect, onLost }: LiveViewProps) {
   const box = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0);
+  const session = useRef<LiveSession | null>(null);
+  const controlRef = useRef<Control>(control);
+  const callbacks = useRef({ onConnect, onLost });
+  callbacks.current = { onConnect, onLost };
+
   useEffect(() => {
-    if (!box.current) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width = 0, height = 0 } = entry?.contentRect ?? {};
-      setScale(Math.min(width / WIDTH, height / HEIGHT));
+    controlRef.current = control;
+    session.current?.setControl(control);
+  }, [control]);
+
+  useEffect(() => {
+    const target = box.current;
+    if (!target) return;
+    const live = connectLiveView({
+      target,
+      url,
+      protocol,
+      control: controlRef.current,
+      onConnect: () => callbacks.current.onConnect?.(),
+      onLost: () => callbacks.current.onLost(),
     });
-    observer.observe(box.current);
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => play(url, location.origin, onLost), [url, onLost]);
-  return (
-    <div className="browser-picture" ref={box}>
-      <div style={{ width: WIDTH, height: HEIGHT, scale: String(scale) }}>
-        {/* The player sizes what it draws from this element's own style. */}
-        <div id={TARGET} style={{ width: WIDTH, height: HEIGHT }} />
-      </div>
-    </div>
-  );
+    session.current = live;
+    return () => {
+      live.disconnect();
+      if (session.current === live) session.current = null;
+    };
+  }, [url, protocol]);
+
+  const onPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (!text) return;
+    if (session.current?.paste(text)) {
+      event.preventDefault();
+    }
+  };
+
+  return <div className="browser-picture" ref={box} onPaste={onPaste} />;
 }

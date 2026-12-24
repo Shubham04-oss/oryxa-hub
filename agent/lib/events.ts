@@ -6,7 +6,9 @@ import type { ToolContext } from "eve/tools";
 import * as z from "zod";
 import { APP_NAMES, APP_TOOLS } from "#lib/apps.ts";
 import { BrowserUnavailable } from "#lib/browser.ts";
+import { SandboxUnavailable } from "#lib/cf-sandbox.ts";
 import { PageRefused } from "#lib/read-page.ts";
+import { VmPathError } from "#lib/vm.ts";
 import { SearchUnavailable } from "#lib/web-search.ts";
 
 /** The `source` of every event the hub puts on the bus. */
@@ -67,6 +69,8 @@ export const WEB_TOOLS = [
   "browser_look",
   "browser_act",
 ] as const;
+/** The tools that run inside the person's isolated cloud VM, as `tool.used` names them. */
+export const SANDBOX_TOOLS = ["bash", "read_file", "write_file", "edit_file"] as const;
 /** How a call ended: done, refused (an address it may not reach), failed, or not set up here. */
 const OUTCOMES = ["ok", "refused", "failed", "unavailable"] as const;
 
@@ -158,18 +162,26 @@ export const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("approval.decided"),
     data: z.strictObject({ tool: toolName, decision: z.enum(DECISIONS) }),
   }),
-  // A search, a page read or a connected app's tool: which tool, how it ended and its size. Never
-  // the query, the address or the text, which are content.
+  // A search, a page read, a sandbox call, or a connected app's tool: which tool, how it ended and
+  // its size. Never the query, the address, commands, file paths, or text, which are content.
   z.strictObject({
     ...envelope,
     type: z.literal("tool.used"),
     data: z.strictObject({
-      tool: z.enum([...WEB_TOOLS, ...APP_TOOLS]),
+      tool: z.enum([...WEB_TOOLS, ...SANDBOX_TOOLS, ...APP_TOOLS]),
       outcome: z.enum(OUTCOMES),
       results: count.optional(),
       bytes: count.optional(),
       duration_ms: count,
     }),
+  }),
+  // A removed member's per-person Cloudflare VM and encrypted R2 snapshots were hard-wiped.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("sandbox.wiped"),
+    data: z.strictObject({ target_person: z.uuid() }),
   }),
   // The browser's page handed to the person or back to their agent: never which site it was on.
   z.strictObject({
@@ -456,10 +468,10 @@ export function toolEvent(input: {
   };
 }
 
-/** Runs one search or page read, and publishes its `tool.used` however it ends. */
+/** Runs one web or sandbox tool call, and publishes its `tool.used` however it ends. */
 export async function counted<T>(
   ctx: Pick<ToolContext, "session" | "callId">,
-  tool: (typeof WEB_TOOLS)[number],
+  tool: (typeof WEB_TOOLS)[number] | (typeof SANDBOX_TOOLS)[number],
   run: () => Promise<T>,
   size: (result: T) => Sizes,
 ): Promise<T> {
@@ -484,9 +496,11 @@ export async function counted<T>(
     return result;
   } catch (error) {
     await used(
-      error instanceof PageRefused
+      error instanceof PageRefused || error instanceof VmPathError
         ? "refused"
-        : error instanceof SearchUnavailable || error instanceof BrowserUnavailable
+        : error instanceof SearchUnavailable ||
+            error instanceof BrowserUnavailable ||
+            error instanceof SandboxUnavailable
           ? "unavailable"
           : "failed",
     );

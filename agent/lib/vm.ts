@@ -309,7 +309,32 @@ function errorCodeFromBody(text: string): string | undefined {
   }
 }
 
-function safeRefusalMessage(code: string | undefined): string {
+const SAFE_PAGE_REFUSALS: readonly RegExp[] = [
+  /^No page is open\.$/,
+  /^The page closed itself\. Open another\.$/,
+  /^The page has nothing with that role and name\. Look at it again\.$/,
+  /^There are \d+ of them\. Say which with nth: 1 is the first\.$/,
+  /^There are only \d+ of them\.$/,
+  /^The browser is not on a web page\. Open one first\.$/,
+  /^The page is on another site than the one you named\. Look at it, and name the site it is on\.$/,
+  /^Never type a password, a code or a card\. Ask the person to take over for it\.$/,
+  /^Site mismatch\.$/,
+];
+
+function errorMessageFromBody(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown };
+    return typeof parsed.error === "string" ? parsed.error : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeRefusalMessage(code: string | undefined, bodyText = ""): string {
+  if (code === "page_refused") {
+    const raw = errorMessageFromBody(bodyText);
+    if (raw && SAFE_PAGE_REFUSALS.some((pattern) => pattern.test(raw))) return raw;
+  }
   switch (code) {
     case "egress_refused":
       return "That address cannot be opened from the sandbox browser.";
@@ -380,10 +405,17 @@ export function vmClient(settings: VmSettings) {
         throw new VmPageHeld();
       }
       if (code === "egress_refused" || code === "page_refused") {
-        throw new PageRefused(safeRefusalMessage(code));
+        throw new PageRefused(safeRefusalMessage(code, text));
       }
       if (code === "is_directory" || code === "path_outside_sandbox") {
-        throw new VmPathError(code, safeRefusalMessage(code));
+        throw new VmPathError(code, safeRefusalMessage(code, text));
+      }
+      if (code === "navigation_failed") {
+        const netCode = /net::ERR_[A-Z0-9_]+/.exec(errorMessageFromBody(text) ?? "")?.[0];
+        throw new VmUnavailable(
+          netCode ? `The page did not open (${netCode}).` : "The page did not open.",
+          { status: response.status, code },
+        );
       }
       throw new VmUnavailable(`Sandbox VM answered with status ${response.status}.`, {
         status: response.status,

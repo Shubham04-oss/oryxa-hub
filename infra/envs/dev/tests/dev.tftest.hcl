@@ -294,7 +294,7 @@ run "deploy_role_trusts_only_the_deploy_workflow_on_main" {
   }
 }
 
-run "hub_task_may_only_publish_to_its_bus_search_the_web_and_run_its_browser" {
+run "hub_task_may_only_publish_to_its_bus_and_search_the_web" {
   assert {
     condition = jsondecode(aws_iam_role_policy.hub_task.policy).Statement == [
       {
@@ -307,25 +307,14 @@ run "hub_task_may_only_publish_to_its_bus_search_the_web_and_run_its_browser" {
         Action   = "bedrock-agentcore:InvokeWebSearch"
         Resource = "arn:aws:bedrock-agentcore:ap-northeast-1:aws:tool/web-search.v1"
       },
-      {
-        Effect = "Allow"
-        Action = [
-          "bedrock-agentcore:StartBrowserSession",
-          "bedrock-agentcore:GetBrowserSession",
-          "bedrock-agentcore:UpdateBrowserStream",
-          "bedrock-agentcore:ConnectBrowserAutomationStream",
-          "bedrock-agentcore:ConnectBrowserLiveViewStream",
-        ]
-        Resource = "arn:aws:bedrock-agentcore:ap-south-1:aws:browser/aws.browser.v1"
-      },
     ]
-    error_message = "The hub's task may publish to its one bus, call AWS's web search and run AWS's browser, and do nothing else."
+    error_message = "The hub's task may publish to its one bus and call AWS's web search, with no AgentCore Browser IAM grants."
   }
   assert {
-    condition = one([
-      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_BROWSER_REGION"
-    ]) == "ap-south-1"
-    error_message = "The hub must run its browser in the region its grant names."
+    condition = !anytrue([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.name == "HUB_BROWSER_REGION"
+    ])
+    error_message = "HUB_BROWSER_REGION must be removed after cutting over to Cloudflare VMs."
   }
   assert {
     condition = one([

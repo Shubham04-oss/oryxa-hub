@@ -98,6 +98,7 @@ they have, whose values and rules stay in `src/styles/sign-in.css`.
 - `react-resizable-panels`: the panel's edge, dragged or moved by keys. A splitter that also works for
   touch, the keyboard and screen readers is much more than a pointer handler.
 - `motion`: dragging the browser's small window, held inside the app's own.
+- `@novnc/novnc`: lazy-loaded RFB/WebSocket client for the agent's live browser (`src/live-view.tsx`).
 - `@fontsource-variable/inter`: Inter, the canvas's typeface, served with the app, so no third party
   sees a visit.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
@@ -167,7 +168,7 @@ src/panel.tsx          what the panel shows and how wide it is, for whoever asks
 src/agent-panel.tsx    the panel itself: the agent, then one of its four views
 src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
 src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
-                       small-window.tsx; live-view.tsx is Amazon's player
+                       small-window.tsx; live-view.tsx is the lazy noVNC RFB client
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/composer.tsx       the message box; choice.tsx is a question with its choices
 src/day.tsx            the day dial in Settings

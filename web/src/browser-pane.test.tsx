@@ -4,24 +4,41 @@ import { act, useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentBrowser, BrowserView, lastBrowser } from "./browser-pane.tsx";
+import type { Control } from "./data/browser.ts";
 import { FrameView } from "./frame.tsx";
+import type { LiveViewProps } from "./live-view.tsx";
 import { MainAgentProvider } from "./main-agent.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
 
-// Amazon's player can only draw in a real page: what counts here is how often it would connect.
-const picture = vi.hoisted(() => ({ connects: 0, open: 0, lose: () => {} }));
+// noVNC can only draw a real framebuffer against a live VNC server: what counts here is how often
+// it connects, which protocol/control it receives, and how sleep/visibility transitions behave.
+const picture = vi.hoisted(() => ({
+  connects: 0,
+  open: 0,
+  lastProtocol: "",
+  lastControl: "agent" as Control,
+  connect: () => {},
+  lose: () => {},
+}));
 vi.mock("./live-view.tsx", () => ({
-  default: function LiveView({ url, onLost }: { url: string; onLost: () => void }) {
+  default: function LiveView({ url, protocol, control, onConnect, onLost }: LiveViewProps) {
+    picture.lastControl = control;
     useEffect(() => {
       picture.connects += 1;
       picture.open += 1;
+      picture.lastProtocol = protocol;
+      picture.connect = () => onConnect?.();
       picture.lose = onLost;
       return () => {
         picture.open -= 1;
       };
-    }, [onLost]);
-    return <p id="live">{url}</p>;
+    }, [protocol, onConnect, onLost]);
+    return (
+      <p id="live" data-protocol={protocol} data-control={control}>
+        {url}
+      </p>
+    );
   },
 }));
 
@@ -51,14 +68,14 @@ describe("the agent's browser", () => {
       undefined,
     );
     const messages = [
-      ...said(call("browser_open", { browser: "01A", url: "https://a.com/x" })),
+      ...said(call("browser_open", { browser: "vm_01a", url: "https://a.com/x" })),
       ...said(
-        call("browser_open", { browser: "01B", url: "https://b.com/" }),
-        call("browser_look", { browser: "01B", url: "https://b.com/in" }, true),
+        call("browser_open", { browser: "vm_01b", url: "https://b.com/" }),
+        call("browser_look", { browser: "vm_01b", url: "https://b.com/in" }, true),
         call("browser_act"),
       ),
     ] as Messages;
-    expect(lastBrowser(messages)).toEqual({ id: "01B", url: "https://b.com/in" });
+    expect(lastBrowser(messages)).toEqual({ id: "vm_01b", url: "https://b.com/in" });
     // What came back is the web's and the hub's: anything odd is no browser, not a crash.
     for (const odd of [null, "x", {}, { browser: 1, url: "https://a.com" }])
       expect(lastBrowser(said(call("browser_open", odd)))).toBeUndefined();
@@ -116,15 +133,27 @@ describe("the agent's browser", () => {
 });
 
 describe("where the agent's browser is shown", () => {
+  let ticketSeq = 0;
+
   afterEach(() => {
     vi.unstubAllGlobals();
     picture.connects = 0;
+    picture.lastProtocol = "";
+    picture.lastControl = "agent";
+    ticketSeq = 0;
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
   });
 
   type Answer = () => Response;
-  const live = (control = "agent") => Response.json({ url: "wss://live", control });
+  const live = (control: Control = "agent") =>
+    Response.json({
+      url: "wss://hub.example/live/vm_0123456789abcdef0123456789abcdef",
+      protocol: `oryxa-live.ticket_${++ticketSeq}`,
+      control,
+    });
   const refused = (status: number, code: string) =>
     Response.json({ ok: false, code, error: "No." }, { status });
+
   /** The frame round a conversation whose agent was last on hetzner.com. */
   async function show(answer: Answer = live, given = vi.fn()) {
     const calls: string[] = [];
@@ -147,7 +176,10 @@ describe("where the agent's browser is shown", () => {
           >
             <Seen />
             <AgentBrowser
-              at={{ id: "b1", url: "https://www.hetzner.com/cloud?x=1" }}
+              at={{
+                id: "vm_0123456789abcdef0123456789abcdef",
+                url: "https://www.hetzner.com/cloud?x=1",
+              }}
               using={false}
               asking={false}
               onGivenBack={given}
@@ -194,13 +226,15 @@ describe("where the agent's browser is shown", () => {
     expect(picture.connects).toBe(1);
   });
 
-  it("disconnects while nobody can see it, and connects anew when they can", async () => {
+  it("disconnects while nobody can see it, and connects anew with a fresh ticket when they can", async () => {
     await show();
     await watch();
+    const firstProtocol = picture.lastProtocol;
     await act(async () => panel.pick("job"));
     expect(picture.open).toBe(0);
     await watch();
     expect(picture).toMatchObject({ open: 1, connects: 2 });
+    expect(picture.lastProtocol).not.toBe(firstProtocol);
     // The small window is seen whether the panel is open or not.
     await press("button", "Small window");
     await press("button", "Your agent");
@@ -208,8 +242,50 @@ describe("where the agent's browser is shown", () => {
     expect(picture).toMatchObject({ open: 1, connects: 2 });
   });
 
+  it("disconnects in hidden tabs and reconnects with a fresh ticket when visible again", async () => {
+    await show();
+    await watch();
+    expect(picture).toMatchObject({ open: 1, connects: 1 });
+    const firstProtocol = picture.lastProtocol;
+
+    await act(async () => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(picture.open).toBe(0);
+
+    await act(async () => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(picture).toMatchObject({ open: 1, connects: 2 });
+    expect(picture.lastProtocol).not.toBe(firstProtocol);
+  });
+
+  it("reconnects automatically with a fresh ticket on drop (e.g. sleep), and fails only if reconnect fails", async () => {
+    await show();
+    await watch();
+    expect(picture).toMatchObject({ open: 1, connects: 1 });
+    const firstProtocol = picture.lastProtocol;
+    await act(async () => picture.connect());
+
+    // First drop (e.g. container went to sleep) fetches a fresh ticket and reconnects seamlessly.
+    await act(async () => picture.lose());
+    expect(where()).toBe("panel");
+    expect(picture).toMatchObject({ open: 1, connects: 2 });
+    expect(picture.lastProtocol).not.toBe(firstProtocol);
+
+    // If that reconnect ALSO drops before connecting, surface permanent failure with Try again.
+    await act(async () => picture.lose());
+    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
+
+    await press("button", "Try again");
+    expect(where()).toBe("panel");
+    expect(picture).toMatchObject({ open: 1, connects: 3 });
+  });
+
   it("names the site and path, but claims no address the person may have moved on from", async () => {
-    let control = "agent";
+    let control: Control = "agent";
     const { page } = await show(() => live(control));
     await watch();
     expect(page.querySelector(".address")?.textContent).toBe("hetzner.com/cloud");
@@ -223,7 +299,7 @@ describe("where the agent's browser is shown", () => {
   });
 
   it("the panel says the agent waits while the person has the page, whatever it shows", async () => {
-    let control = "agent";
+    let control: Control = "agent";
     const { page } = await show(() => live(control));
     const state = () => page.querySelector(".face-state")?.textContent;
     expect(state()).toBe("Idle");
@@ -243,12 +319,17 @@ describe("where the agent's browser is shown", () => {
     expect(again.page.querySelector(".face-state")?.textContent).toBe("Waiting");
   });
 
-  it("is taken over and given back, and the chat hears of the second", async () => {
+  it("is taken over and given back live without reconnecting, and the chat hears of the second", async () => {
     const { calls, given } = await show();
     await watch();
+    expect(picture.lastControl).toBe("agent");
     await press("button", "Take over");
+    expect(picture.lastControl).toBe("person");
+    expect(picture.connects).toBe(1);
     expect(given).not.toHaveBeenCalled();
     await press("button", "Give back");
+    expect(picture.lastControl).toBe("agent");
+    expect(picture.connects).toBe(1);
     expect(given).toHaveBeenCalledOnce();
     expect(calls.filter((call) => call.startsWith("PUT"))).toEqual([
       'PUT {"control":"person"}',

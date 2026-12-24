@@ -31,7 +31,7 @@ AWS, Mumbai
       |-- PostgreSQL (RDS)        eve's durable sessions; our own tables
       |-- AgentCore Memory        what the agent remembers about each person
       |-- AgentCore Web Search    web_search, in Tokyo (not offered in Mumbai); no key
-      |-- AgentCore Browser       the agent's browser, live beside the chat (section 9)
+      |-- Cloudflare Sandbox VMs  per-person cloud computer & live browser (section 9)
       |-- EventBridge Scheduler   the clock behind run-time schedules (the brief)
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
       |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)
@@ -41,7 +41,7 @@ AWS, Mumbai
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.
 
-Later: a laptop worker (the second build), AgentCore Code Interpreter.
+Later: a laptop worker (the second build).
 ```
 
 TypeScript only. Every dependency is pinned to an exact version.
@@ -90,6 +90,7 @@ Two simple controls per agent:
 | Usage and audit | Our database, written only by event consumers |
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
 | Secrets | AWS Secrets Manager |
+| A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
@@ -200,7 +201,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
-| `GET browser/:id` | `{ url, control }`: the live picture's address, good for five minutes to connect with, and who has the page (`agent` or `person`). `404 browser_not_found` when it ended or is someone else's | |
+| `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
@@ -220,34 +221,39 @@ delete, and renaming or removing a conversation (the Chat page offers neither). 
 person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390); its
 pause is kept but not acted on yet.
 
-## 9. The agent's browser
+## 9. The person's cloud computer and browser
 
-For a page that needs clicking, typing or signing in, the agent has a real browser (ORY-389): AWS's
-own, `aws.browser.v1` of AgentCore, in the hub's region. Nothing stands between uses, so nothing is
-paid for between them.
+Each person gets one isolated Cloudflare Container VM (`vm/`, `agent/lib/vm.ts`,
+`agent/lib/cf-sandbox.ts`, ORY-408) behind a Cloudflare Worker + Durable Object keyed strictly by
+`orgId:personId`. It sleeps automatically after 10 minutes of inactivity and persists `/workspace`
+and the Chromium profile in per-user HKDF + AES-256-GCM encrypted R2 snapshots.
 
-- **Three tools.** `browser_open` opens an address, `browser_look` looks again, `browser_act` clicks,
-  types or chooses. Each answers with the page as text: every thing on it by its role and name. When
-  each may run is in [auth.md](auth.md), section 3.4. A conversation's steps take turns on its one
-  page, and a browser that stopped answering is left for a new one at the next open.
+- **Cloud sandbox tools.** `bash`, `read_file`, `write_file` and `edit_file` run inside the
+  person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
+  via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
+  the full command before running ([auth.md](auth.md), section 3.4).
+- **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
+  `browser_act` clicks, types or chooses in headful Chromium inside the person's VM. Each answers
+  with the page as text: every thing on it by its role and name. A conversation's steps take turns
+  on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
 - **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
   wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the
-  panel. Amazon's DCV player draws the page, straight from AWS: the hub only signs its address. The
-  player's files ship with the web app, under `/dcvjs`.
-- **Take over and Give back.** Taking over switches off the agent's connection at AWS, so it can
-  neither see nor touch the page until it is given back. Giving it back sends the agent a message, and
-  it looks at the page and carries on; while a card waits for the person's yes, their answer does that
-  instead.
-- **Where its facts live.** AWS holds whose browser it is (the session's name is the person's id) and
-  who has the page. The conversation holds which browser is its own, and the sites the person said yes
-  to. We keep no row for it.
+  panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
+  `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
+  (never in the URL query string). Hidden tabs disconnect cleanly so idle containers can sleep, and
+  reconnect with a fresh ticket when visible again.
+- **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
+  daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
+  paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves
+  an encrypted browser-profile snapshot to R2, sends the agent a message, and lets it carry on.
+- **Where its facts live.** The person's Durable Object holds `control`, replay protection
+  (`used_jti`), and backup scheduling; R2 holds encrypted `/workspace` and browser-profile archives.
+  Removing a team member invokes `DELETE /v1/vm`, closing live sockets with code `4003`, destroying
+  the container, purging R2 objects, and publishing `sandbox.wiped`. The conversation holds only the
+  deterministic VM id and the sites the person said yes to.
 
-Known limits: a browser lasts 30 minutes from its start, and the next one starts signed out; nothing
-can be pasted into the page; what sits in a frame within a page is not read as text.
-
-Before anyone but the owner uses it: the player's licence (Amazon DCV's, `/dcvjs/EULA.txt`, section 10)
-wants each person who uses it to accept its terms.
+Known limits: what sits in a cross-origin iframe within a page is not read as text.
 
 ## 10. Telemetry
 
@@ -277,5 +283,5 @@ stops the hub before it is sent; and anything in the browser.
 
 ## 11. Deliberately not here
 
-A desktop or mobile app, Go or Rust, a policy engine, Redis, a separate vector database,
-Durable Objects, and Vercel Connect. Each can be added the day something needs it.
+A desktop or mobile app, Go or Rust, a policy engine, Redis, a separate vector database, and
+Vercel Connect. Each can be added the day something needs it.

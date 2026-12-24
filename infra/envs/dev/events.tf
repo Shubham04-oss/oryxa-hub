@@ -23,6 +23,7 @@ locals {
       "conversation.started",
       "conversation.changed",
       "tool.used",
+      "sandbox.wiped",
       "browser.handed",
       "invitation.created",
       "invitation.resent",
@@ -122,9 +123,9 @@ resource "awscc_eventsv2_subscriber" "main" {
   depends_on               = [aws_iam_role_policy.events_delivery]
 }
 
-# The hub's own identity at run time. It may publish to the bus, search the web (web_search, by
-# AgentCore Web Search) and run the agent's browser (AgentCore Browser), and nothing else: a new
-# grant is a deliberate change to this policy and to its test.
+# The hub's own identity at run time. It may publish to the bus and search the web (web_search, by
+# AgentCore Web Search), and nothing else: a new grant is a deliberate change to this policy and to
+# its test.
 resource "aws_iam_role" "hub_task" {
   name = "${local.name}-hub-task"
   assume_role_policy = jsonencode({
@@ -155,19 +156,6 @@ resource "aws_iam_role_policy" "hub_task" {
         Action = "bedrock-agentcore:InvokeWebSearch"
         # AWS's own search tool: the account in its ARN is the literal `aws`.
         Resource = "arn:aws:bedrock-agentcore:${var.web_search_region}:aws:tool/web-search.v1"
-      },
-      {
-        Effect = "Allow"
-        # Start one, find it, drive it, show it to its person, and hand it over. Never record one.
-        Action = [
-          "bedrock-agentcore:StartBrowserSession",
-          "bedrock-agentcore:GetBrowserSession",
-          "bedrock-agentcore:UpdateBrowserStream",
-          "bedrock-agentcore:ConnectBrowserAutomationStream",
-          "bedrock-agentcore:ConnectBrowserLiveViewStream",
-        ]
-        # AWS's own browser: the account in its ARN is the literal `aws`.
-        Resource = "arn:aws:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"
       },
     ]
   })

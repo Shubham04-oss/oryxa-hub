@@ -31,6 +31,7 @@ import { type Query, transaction } from "#lib/db.ts";
 import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish, publishInOrder } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
+import { type VmSettings, vmClient, vmFromEnv } from "#lib/vm.ts";
 
 type Context = {
   params: Readonly<Record<string, string>>;
@@ -551,6 +552,23 @@ export function teamHandlers(
         }
       }
 
+      // Post-commit: best-effort hard wipe of the removed member's per-person Cloudflare VM & R2 snapshots.
+      let sandboxWiped = false;
+      let activeVm: VmSettings | null = null;
+      try {
+        activeVm = vmFromEnv();
+      } catch (reason) {
+        console.error("sandbox: wipe failed:", reason instanceof Error ? reason.name : "Error");
+      }
+      if (activeVm) {
+        try {
+          await vmClient(activeVm).wipeVm({ orgId: person.orgId, personId: targetId });
+          sandboxWiped = true;
+        } catch (reason) {
+          console.error("sandbox: wipe failed:", reason instanceof Error ? reason.name : "Error");
+        }
+      }
+
       const time = now();
       const events: HubEvent[] = [
         {
@@ -587,6 +605,19 @@ export function teamHandlers(
               ]
             : [],
         ),
+        ...(sandboxWiped
+          ? [
+              {
+                id: eventId("sandbox.wiped", targetId, removed.changedAt),
+                version: 1 as const,
+                time,
+                org: person.orgId,
+                person: person.personId,
+                type: "sandbox.wiped" as const,
+                data: { target_person: targetId },
+              },
+            ]
+          : []),
       ];
       waitUntil(publishInOrder(events));
       return answer(200, { ok: true });

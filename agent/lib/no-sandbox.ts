@@ -1,11 +1,11 @@
-// Fargate has no Docker, and this agent runs no code yet: a sandbox that can do nothing.
+// Fallback sandbox used when HUB_SANDBOX_URL is unset (as under `eve dev` without Cloudflare VMs).
 import { defineSandboxProvider, type SandboxConnection } from "eve/sandbox/provider";
 
 const refuse = async (): Promise<never> => {
   throw new Error("this agent has no sandbox");
 };
 
-const connection: SandboxConnection = {
+export const noSandboxConnection: SandboxConnection = {
   spawn: refuse,
   readFile: refuse,
   writeFiles: refuse,
@@ -24,10 +24,10 @@ export const NoSandbox = defineSandboxProvider({
         return {};
       },
       async start() {
-        return { connection, state: {} };
+        return { connection: noSandboxConnection, state: {} };
       },
       async resume() {
-        return connection;
+        return noSandboxConnection;
       },
       async onSessionEnd() {},
     };
