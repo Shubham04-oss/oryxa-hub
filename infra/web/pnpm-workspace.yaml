@@ -1,0 +1,8 @@
+# A workspace of its own, so only the jobs that need wrangler install it: it is over 200 MB.
+# The deploy job holds the key that publishes the web app, so a version must be a day old, and
+# nothing runs a script as it installs.
+minimumReleaseAgeStrict: true
+allowBuilds:
+  esbuild: false
+  sharp: false
+  workerd: false

@@ -155,7 +155,7 @@ run "web_app_and_hub_share_one_address" {
   assert {
     condition = (
       cloudflare_workers_route.web.pattern == "hub.example.com/*" &&
-      cloudflare_workers_route.web.script == cloudflare_workers_script.web.script_name
+      strcontains(file("../../web/wrangler.jsonc"), "\"name\": \"${cloudflare_workers_route.web.script}\"")
     )
     error_message = "The web app's Worker must serve the hub's address."
   }

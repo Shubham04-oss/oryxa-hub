@@ -1,0 +1,12 @@
+// The web app's Worker, published by the deploy workflow after the hub (docs/deploy.md). The addresses
+// that lead to it are infra/envs/dev/edge.tf's, so there are none here.
+{
+  "name": "oryxa-hub-dev-web",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../../web/dist", "binding": "ASSETS" },
+  // Only on the hub's own address: the hub refuses changes from any other.
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false
+}
