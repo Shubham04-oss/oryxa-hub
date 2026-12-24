@@ -9,8 +9,10 @@ import {
   type WorkosSettings,
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
-import { answer, body } from "#lib/auth-routes.ts";
+import { answer, body, refuse } from "#lib/auth-routes.ts";
 import { BrowserUnavailable, type Control, handOver, liveView } from "#lib/browser.ts";
+import type { ComposioSettings } from "#lib/composio.ts";
+import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 
@@ -21,8 +23,6 @@ type Context = {
 };
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
-const refuse = (status: number, code: string, message: string) =>
-  new HttpError(status, { code, message });
 const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -203,6 +203,21 @@ export async function mainAgentOf(person: Person): Promise<MainAgent | null> {
   return row ?? null;
 }
 
+/**
+ * Refuses a new message to the verified person's main agent while they have it off. A caller who is
+ * nobody of ours, such as the local stand-in under `eve dev`, has no agent to turn off.
+ */
+export async function refuseWhenOff(person: Person | null): Promise<void> {
+  if (!person) return;
+  const [row] = await transaction(person, (query) =>
+    query<{ paused: boolean }>(
+      `select paused_at is not null as paused from agent
+       where kind = 'main' and removed_at is null`,
+    ),
+  );
+  if (row?.paused) throw refuse(409, "agent_paused", "Your agent is off.");
+}
+
 /** The verified person's own profile. */
 export async function profileOf(person: Person): Promise<Profile> {
   const [row] = await transaction(person, (query) =>
@@ -353,6 +368,21 @@ function controlIn(input: Record<string, unknown>): Control {
   return control;
 }
 
+/** What Composio's verifier put in the address the person came back to. */
+function sessionUriIn(input: Record<string, unknown>): string {
+  const { sessionUri } = input;
+  if (
+    !strictKeys(input, ["sessionUri"]) ||
+    typeof sessionUri !== "string" ||
+    !sessionUri ||
+    sessionUri.length > 2000 ||
+    CONTROL.test(sessionUri)
+  ) {
+    throw refuse(400, "invalid_connection", "That is not a connection to finish.");
+  }
+  return sessionUri;
+}
+
 /** A pg error from the unique index that keeps one live agent per name, per person. */
 const nameTaken = (error: unknown): never => {
   if ((error as { constraint?: string } | null)?.constraint === "agent_name") {
@@ -368,7 +398,10 @@ const now = () => new Date().toISOString();
  * asking comes only from the session cookie; every query runs scoped to that person, and every
  * change publishes its event once its transaction has committed.
  */
-export function hubHandlers(settings: WorkosSettings | null) {
+export function hubHandlers(
+  settings: WorkosSettings | null,
+  composio: ComposioSettings | null = null,
+) {
   const hub = settings && sessions(settings);
 
   /** Checks the request came from the web app and who sent it, and turns refusals into answers. */
@@ -396,6 +429,20 @@ export function hubHandlers(settings: WorkosSettings | null) {
         throw error;
       }
     };
+
+  /** A route of the connected apps, which a hub without Composio's key does not have. */
+  const appsRoute = (
+    handle: (
+      request: Request,
+      person: Person,
+      context: Context,
+      composio: ComposioSettings,
+    ) => Promise<Response>,
+  ) =>
+    route((request, person, context) => {
+      if (!composio) throw refuse(404, "not_configured", "Connected apps are not configured.");
+      return handle(request, person, context, composio);
+    });
 
   return {
     frame: route(async (_request, person) => {
@@ -609,6 +656,30 @@ export function hubHandlers(settings: WorkosSettings | null) {
           }),
         );
       }
+      return answer(200, { ok: true });
+    }),
+
+    connections: appsRoute(async (_request, person, _context, composio) =>
+      answer(200, { apps: await listApps(person, composio) }),
+    ),
+
+    connect: appsRoute(async (_request, person, { params }, composio) => {
+      const app = appIn(params.app);
+      const { webOrigin } = settings as WorkosSettings;
+      return answer(200, await startConnect(person, app, composio, webOrigin));
+    }),
+
+    /** The app sent the person back: their own session says who came, never the address. */
+    completeConnection: appsRoute(async (request, person, { waitUntil }, composio) => {
+      const sessionUri = sessionUriIn(await body(request));
+      const { app, event } = await completeConnect(person, sessionUri, composio);
+      waitUntil(publish(event));
+      return answer(200, { app });
+    }),
+
+    disconnect: appsRoute(async (_request, person, { params, waitUntil }, composio) => {
+      const { event } = await disconnectApp(person, params.app, composio);
+      waitUntil(publish(event));
       return answer(200, { ok: true });
     }),
 

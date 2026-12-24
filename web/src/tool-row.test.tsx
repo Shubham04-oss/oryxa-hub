@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // The row of a reply's tool calls: its words, its steps and its links.
 import { describe, expect, it, vi } from "vitest";
+import { isAppId } from "./data/connections.ts";
 import { draw, press, render } from "./test-kit.tsx";
-import { profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
+import { describeAppTool, profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
 
 describe("tool row", () => {
   type Part = Parameters<typeof toolRow>[0][number];
@@ -369,6 +370,215 @@ describe("tool row", () => {
       says: "Couldn’t open hetzner.com",
       tail: "It didn’t load",
     });
+  });
+
+  it("formats qualified app tool calls with plain-English verbs and recognizable app icons", () => {
+    const appCall = (id: string, name: string, state = "completed", interaction?: object) =>
+      call({
+        callId: id,
+        name,
+        label: name,
+        state,
+        input: {},
+        interaction,
+      });
+
+    expect(toolRow([appCall("1", "gmail__GMAIL_FETCH_EMAILS")], false)).toMatchObject({
+      says: "Searched your Gmail",
+      stack: ["mail"],
+    });
+    expect(toolRow([appCall("2", "notion__NOTION_FETCH_PAGE")], false)).toMatchObject({
+      says: "Read a Notion page",
+      stack: ["notion"],
+    });
+    expect(toolRow([appCall("3", "linear__LINEAR_CREATE_LINEAR_ISSUE")], false)).toMatchObject({
+      says: "Created an issue in Linear",
+      stack: ["linear"],
+    });
+    expect(
+      toolRow(
+        [
+          appCall("4", "gmail__GMAIL_SEND_EMAIL", "completed", {
+            status: "settled",
+            outcome: "accepted",
+          }),
+        ],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Sent an email, with your yes",
+      stack: ["mail"],
+    });
+    expect(
+      toolRow([appCall("5", "googlecalendar__GOOGLECALENDAR_LIST_EVENTS")], false),
+    ).toMatchObject({
+      says: "Checked Google Calendar",
+      stack: ["calendar"],
+    });
+    expect(
+      toolRow([appCall("6", "slack__SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL")], false),
+    ).toMatchObject({
+      says: "Sent a Slack message",
+      stack: ["slack"],
+    });
+    expect(toolRow([appCall("6b", "slack__SLACK_SCHEDULE_MESSAGE")], false)).toMatchObject({
+      says: "Scheduled a Slack message",
+      stack: ["slack"],
+    });
+    expect(
+      toolRow([appCall("6c", "slack__SLACK_SCHEDULE_MESSAGE", "running")], true),
+    ).toMatchObject({
+      says: "Scheduling a Slack message",
+      live: true,
+      stack: ["slack"],
+    });
+    expect(describeAppTool("slack__SLACK_SCHEDULE_MESSAGE")).toMatchObject({
+      ask: "Schedule a Slack message?",
+      failed: "Couldn’t schedule a Slack message",
+    });
+
+    // Live, failed, declined and multi-app turns all stay in plain English.
+    expect(toolRow([appCall("7", "gmail__GMAIL_FETCH_EMAILS", "running")], true)).toMatchObject({
+      says: "Searching your Gmail",
+      live: true,
+      stack: ["mail"],
+    });
+    expect(toolRow([appCall("8", "gmail__GMAIL_SEND_EMAIL", "failed")], false)).toMatchObject({
+      says: "Couldn’t send an email",
+      tail: "It didn’t work",
+      stack: ["cross"],
+    });
+    expect(
+      toolRow(
+        [
+          appCall("9", "gmail__GMAIL_FETCH_EMAILS"),
+          appCall("10", "gmail__GMAIL_SEND_EMAIL", "rejected", {
+            status: "settled",
+            outcome: "declined",
+          }),
+        ],
+        false,
+      )?.says,
+    ).toBe("You said no, so nothing changed");
+    expect(
+      toolRow(
+        [appCall("11", "gmail__GMAIL_FETCH_EMAILS"), appCall("12", "notion__NOTION_FETCH_PAGE")],
+        false,
+      ),
+    ).toMatchObject({
+      says: "Searched your Gmail, read a Notion page",
+      stack: ["mail", "notion"],
+    });
+
+    // Unknown actions under an app prefix still format cleanly instead of exposing raw names.
+    const fallback = describeAppTool("gmail__GMAIL_SET_VACATION_RESPONDER");
+    expect(fallback).toMatchObject({
+      app: "gmail",
+      icon: "mail",
+      past: "Updated vacation responder in Gmail",
+      present: "Updating vacation responder in Gmail",
+      ask: "Set vacation responder in Gmail?",
+    });
+    expect(describeAppTool("web_search")).toBeUndefined();
+
+    // connect_app shows plain-English status and the app's icon.
+    const connect = call({
+      callId: "c1",
+      name: "connect_app",
+      label: "connect_app",
+      state: "completed",
+      input: { app: "gmail" },
+      output: { app: "gmail", name: "Gmail", status: "not_connected" },
+    });
+    expect(toolRow([connect], false)).toMatchObject({
+      says: "Checked Gmail",
+      stack: ["mail"],
+    });
+    expect(
+      toolRow([{ ...connect, state: "running", output: undefined } as unknown as Part], true),
+    ).toMatchObject({
+      says: "Checking Gmail",
+      live: true,
+      stack: ["mail"],
+    });
+  });
+
+  it("treats Composio completed calls with successful: false as failed across output shapes", () => {
+    const accepted = { status: "settled", outcome: "accepted" };
+    const sendWith = (id: string, output: unknown) =>
+      call({
+        callId: id,
+        name: "gmail__GMAIL_SEND_EMAIL",
+        label: "gmail__GMAIL_SEND_EMAIL",
+        state: "completed",
+        input: { recipient_email: "ada@example.com" },
+        output,
+        interaction: accepted,
+      });
+
+    for (const [label, output] of [
+      ["plain object", { successful: false, error: "No connected account.", data: {} }],
+      ["JSON string", JSON.stringify({ successful: false, error: "Invalid recipient" })],
+      [
+        "MCP content array",
+        [{ type: "text", text: JSON.stringify({ successful: false, error: "Denied" }) }],
+      ],
+      [
+        "MCP result wrapper",
+        {
+          content: [{ type: "text", text: JSON.stringify({ successful: false, error: "Denied" }) }],
+        },
+      ],
+    ] as const) {
+      expect(toolRow([sendWith("f", output)], false), label).toMatchObject({
+        says: "Couldn’t send an email",
+        tail: "It didn’t work",
+        stack: ["cross"],
+        openable: false,
+      });
+    }
+
+    // In a multi-step turn, the failed app call counts as failed rather than claiming success with your yes.
+    const readOk = call({
+      callId: "r",
+      name: "gmail__GMAIL_FETCH_EMAILS",
+      label: "gmail__GMAIL_FETCH_EMAILS",
+      state: "completed",
+      input: {},
+      output: { successful: true, data: { messages: [] } },
+    });
+    const mixed = toolRow([readOk, sendWith("s", { successful: false, error: "Boom" })], false);
+    expect(mixed?.says).toBe("Searched your Gmail, 1 failed");
+    expect(mixed?.steps[1]).toMatchObject({
+      icon: "cross",
+      text: "Couldn’t send an email",
+      meta: "It didn’t work",
+      tone: "bad",
+    });
+
+    // Completed calls with successful: true (or plain text) still report success normally.
+    for (const output of [
+      { successful: true, data: { id: "m1" } },
+      JSON.stringify({ successful: true, data: { id: "m1" } }),
+      [{ type: "text", text: JSON.stringify({ successful: true, data: {} }) }],
+      "not json",
+    ]) {
+      expect(toolRow([sendWith("ok", output)], false)?.says).toBe("Sent an email, with your yes");
+    }
+  });
+
+  it("ignores prototype property names like constructor__x instead of throwing", () => {
+    expect(isAppId("constructor")).toBe(false);
+    expect(isAppId("toString")).toBe(false);
+    expect(describeAppTool("constructor__x")).toBeUndefined();
+    expect(describeAppTool("toString__foo")).toBeUndefined();
+    const odd = call({
+      callId: "p",
+      name: "constructor__x",
+      label: "Custom tool",
+      state: "completed",
+    });
+    expect(toolRow([odd], false)).toMatchObject({ says: "Custom tool", stack: ["terminal"] });
   });
 
   it("draws each step: results and pages as links to the browser, an odd address as text", async () => {

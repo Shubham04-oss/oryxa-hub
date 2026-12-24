@@ -1,4 +1,5 @@
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
+import { kindOf } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { browserState, site } from "#lib/browser.ts";
 import { transaction } from "#lib/db.ts";
@@ -28,6 +29,23 @@ export const askFirst: ApprovalPolicy = async ({ session }) => {
   if (!person)
     return { type: "denied", reason: "Only a signed-in person's agent can change this." };
   return (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
+};
+
+/**
+ * The request policy of every connected app's tool, by its kind in agent/lib/apps.ts: reading never
+ * asks, a change asks as `askFirst` does, and what reaches other people always asks, even on
+ * `do_anything`. A tool the hub does not list is denied, whatever the app's server says it is.
+ */
+export const askForApps: ApprovalPolicy = async (ctx) => {
+  if (!personOf(ctx.session.auth.current)) {
+    return { type: "denied", reason: "Only a signed-in person's agent can use connected apps." };
+  }
+  const kind = kindOf(ctx.toolName);
+  if (!kind) return { type: "denied", reason: "The hub does not offer this action." };
+  if (kind === "send") return "user-approval";
+  // The server's own hint can only make a read stricter, never a change looser.
+  if (kind === "read" && ctx.toolAnnotations?.destructiveHint !== true) return "not-applicable";
+  return askFirst(ctx);
 };
 
 /** A yes to acting on a site, as remembered: whose it is, and for which site. */

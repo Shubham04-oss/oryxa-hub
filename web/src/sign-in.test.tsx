@@ -25,6 +25,11 @@ describe("returning after sign-in", () => {
     expect(back("/chat/abc?x=1#m2")).toBe("/chat/abc?x=1#m2");
     for (const evil of [
       "//evil.example",
+      "/.//evil.example",
+      "/..//evil.example",
+      "/a/..//evil.example",
+      "/.///evil.example",
+      "/./\\evil.example",
       "/\\evil.example",
       "/\t/evil.example",
       "/\n/evil.example",

@@ -21,7 +21,8 @@ export type WorkosSettings = {
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-function urlSetting(name: string, value: string): URL {
+/** A URL a setting or another service named, https unless it is on this machine. */
+export function urlSetting(name: string, value: string): URL {
   let url: URL;
   try {
     url = new URL(value);

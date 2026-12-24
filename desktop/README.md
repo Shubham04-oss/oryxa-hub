@@ -71,6 +71,12 @@ What it may do:
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
+- **It is only ever the agent of whoever is signed in.** Each return to the window asks the hub again,
+  and a message waits for that answer, 15 seconds at most. Signed out, or with the hub out of reach,
+  it has no name or instructions and asks before it connects to a site.
+- **Off is off.** While the person has their agent off, no message reaches Claude or Codex, and the
+  window says so. A reply already under way goes on until it ends or is stopped. With the hub out of
+  reach the app can't know that it is off.
 - **The page is the app's own file.** Only it gets this preload, and main refuses calls from any other
   page. The web app's window has a different one that can't reach the agent (below), so a page from the
   network can never reach the shell.

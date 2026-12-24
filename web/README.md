@@ -78,6 +78,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | The panel's width, and whether it is open | `localStorage`, for that person | Never: it says nothing about them |
+| Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
 ## The design
 
@@ -185,6 +186,7 @@ without the bridge, has no such tab.
 | Inbox count | Always 0 until the hub serves the inbox |
 | Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
 | Settings: profile, working and quiet hours, account, Sign out, This Mac | Real |
+| Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |
 | Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |
 

@@ -146,6 +146,8 @@ export function localAgent(
 
     /** `to` is the app the person picked for this message. */
     send(to: App, text: string, files: readonly Attached[] = []) {
+      const now = agentNow();
+      if (now.paused) return show({ by: to, type: "end", end: "off" });
       let message = text;
       try {
         mkdirSync(folder, { recursive: true });
@@ -165,7 +167,7 @@ export function localAgent(
       const before = missed(said.slice(side.seen).filter(({ who }) => who !== to));
       said.push({ who: "person", text: message });
       side.seen = said.length;
-      side.session.send(message, agentNow(), before);
+      side.session.send(message, now, before);
     },
 
     /** Cuts the reply short; every question it was waiting on is a no. */
@@ -180,6 +182,49 @@ export function localAgent(
       for (const { session } of sides.values()) session.close();
       sides.clear();
       said.length = 0;
+    },
+  };
+}
+
+/**
+ * The same agent, whose messages go once `ready`: the hub has said whose agent it is, and whether it
+ * is on. Stopping or starting over cancels any message still waiting, so it never writes files or
+ * starts a driver once the hub answers.
+ */
+export function sendingAfter(
+  ready: () => Promise<void>,
+  agent: LocalAgent,
+  show: (event: AgentEvent) => void = () => {},
+): LocalAgent {
+  let generation = 0;
+  const queued = new Set<{ by: App }>();
+  const cancel = (emitStop: boolean) => {
+    generation++;
+    const apps = emitStop ? new Set([...queued].map(({ by }) => by)) : undefined;
+    queued.clear();
+    if (apps) {
+      for (const by of apps) show({ by, type: "end", end: "stopped" });
+    }
+  };
+  return {
+    ...agent,
+    send(to, text, files) {
+      const mine = generation;
+      const entry = { by: to };
+      queued.add(entry);
+      return ready().then(() => {
+        queued.delete(entry);
+        if (mine !== generation) return;
+        agent.send(to, text, files);
+      });
+    },
+    stop() {
+      cancel(true);
+      agent.stop();
+    },
+    reset() {
+      cancel(false);
+      agent.reset();
     },
   };
 }

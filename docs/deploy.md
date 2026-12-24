@@ -13,7 +13,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | --- | --- |
 | Network | A VPC over two zones. The hub's task sits in a public subnet with a public IP and no inbound from the internet (no NAT gateway). Out, it may reach the web on ports 80 and 443 (`read_page` refuses any address that is not public itself) and Cloudflare's tunnel on 7844. The database sits in private subnets with no route out |
 | Database | RDS PostgreSQL 18, one `db.t4g.micro` (single zone, 20 GB growing to 100 GB), private, TLS forced, encrypted, RDS-managed master password, 7-day backups. Two databases: `hub` (ours) and `eve_world` (eve's) |
-| Secrets | Seven empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. The one exception is the tunnel token (see Tunnel token) |
+| Secrets | Eight empty containers in Secrets Manager; you set the values (step 5), so none is in tofu state. Composio's is optional (see Connected apps). The one exception is the tunnel token (see Tunnel token) |
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
@@ -41,7 +41,7 @@ The web app and the hub share one address on purpose: the session cookie is host
 
 ## Cost
 
-About **$36 a month** while it runs, before model usage. An estimate from list prices for Mumbai,
+About **$37 a month** while it runs, before model usage. An estimate from list prices for Mumbai,
 not checked against a bill:
 
 | Item | Per month |
@@ -51,7 +51,7 @@ not checked against a bill:
 | The `hub` task's public IPv4 address | about $3.70 |
 | The `events` task: Fargate Spot, 0.25 vCPU and 0.5 GB, always on, and its public IPv4 address | about $6.50 |
 | Seven alarms and their topic | about $0.70 |
-| Nine secrets (seven of ours, the tunnel token, RDS's master password) and one KMS key | about $4.60 |
+| Ten secrets (eight of ours, the tunnel token, RDS's master password) and one KMS key | about $5.00 |
 | Logs and image storage | about $1 |
 | The event bus and four queues | under $0.25 (below) |
 | Cloudflare: the tunnel, the web app's Worker, and the rate rule if it is on | $0 on the Free plan (below) |
@@ -206,6 +206,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_AI_GATEWAY_KEY` | Secret `oryxa-hub-dev/hub/ai-gateway-key` |
 | `WORKOS_API_KEY` | Secret `oryxa-hub-dev/hub/workos-api-key` |
 | `HUB_SESSION_SECRET` | Secret `oryxa-hub-dev/hub/session-secret` |
+| `COMPOSIO_API_KEY` | Secret `oryxa-hub-dev/hub/composio-api-key`, only while `composio_apps` is true. Unset, people cannot connect apps |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
@@ -403,6 +404,33 @@ aws logs tail /oryxa-hub-dev/hub --since 24h --filter-pattern '"<eve_error_id>"'
 ```
 
 To turn it off, empty `posthog_key`, apply and deploy.
+
+## Connected apps
+
+People can connect Gmail, Google Calendar, Slack, Notion and Linear through Composio
+([auth.md](auth.md), section 3.8). Off until `composio_apps` is on. In this order: a hub told to read
+a secret that has no value does not start.
+
+1. **Make a Composio project** for this hub alone. Its key can reach every account connected in it.
+2. **Set the project's OAuth callback verifier** to `https://hub.<domain>/connected`. Without it a sign-in
+   never comes back to the hub, and nothing connects. While it is set, accounts cannot be connected from
+   Composio's dashboard.
+3. **Apply** once with `composio_apps` still off, if the secret `oryxa-hub-dev/hub/composio-api-key` does
+   not exist yet.
+4. **Set the key** (`put` is in step 5 above):
+
+```sh
+read -rs COMPOSIO_API_KEY && put composio-api-key "$COMPOSIO_API_KEY"; unset COMPOSIO_API_KEY
+```
+
+5. **Turn it on:** set `composio_apps = true` in `dev.tfvars`, apply, and deploy.
+6. **Check it:** on the Settings page, connect an app and ask your agent about something in it. If it
+   connects but the agent has no tools, look in the hub's log for `composio: unavailable` and
+   `connections not loaded`. The hub sends its key only to MCP addresses on `backend.composio.dev`, and
+   no real project has been tried against it yet.
+
+To turn it off, set `composio_apps = false`, apply and deploy. The connections stay, at Composio and in
+the database, and work again when it is back on.
 
 ## Upgrading eve
 

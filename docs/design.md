@@ -36,11 +36,12 @@ AWS, Mumbai
       |-- EventBridge bus         every state change, as an event (the new Custom Event Bus)
       |       `-- SQS -> events   the usage ledger and the audit log (a small ECS task)
       |-- PostHog EU              traces and errors, as ids and numbers (section 10)
+      |-- Composio                the apps a person connects: it holds their tokens (auth.md, 3.8)
       `-- Secrets Manager         every secret
 
    models: Cloudflare AI Gateway. The model name is configuration, never code.
 
-Later: a laptop worker (the second build), AgentCore Code Interpreter, app connections.
+Later: a laptop worker (the second build), AgentCore Code Interpreter.
 ```
 
 TypeScript only. Every dependency is pinned to an exact version.
@@ -55,12 +56,13 @@ instructions, tools, skills, connections, memory scope and which sub-agents are 
 agent/
 ├─ agent.ts               picks the model
 ├─ instructions.md        the nature: fixed, the same for everyone
-├─ instructions/          per person: their main agent's row, their profile, their roster
+├─ instructions/          per person: their main agent's row, their profile, what it can use
 ├─ channels/slack.ts      who may talk to it, and who they are
-├─ hooks/                 publishes each settled turn and each approval as an event
+├─ hooks/                 publishes each settled turn, approval and app call as an event
 ├─ memory/                scoped to the person
 ├─ schedules/             the brief, and timers set at run time
-├─ tools/ connections/    a tool that changes something follows the permission level
+├─ tools/                 a tool that changes something follows the permission level
+├─ connections/apps.ts    one MCP connection per app the person connected
 └─ subagents/
     └─ specialist/        one generic specialist; its job is loaded from the database
 ```
@@ -82,6 +84,7 @@ Two simple controls per agent:
 | A conversation | eve's session, in eve's own database |
 | What the agent remembers about a person | AgentCore Memory, scoped to that person |
 | Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
+| Which apps a person connected | Our database; the apps' tokens, and whether they still work, Composio |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
 | Usage and audit | Our database, written only by event consumers |
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
@@ -128,7 +131,7 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 1. **The main agent in Slack, on AWS:** one person in the owner's workspace.
 2. **The local eve:** first an agent on the Mac itself, on the person's own Claude Code or Codex (ORY-390, ORY-342); once
    that works well, the laptop worker and failover.
-3. **Agentic tools:** browser, code sandbox, app connections.
+3. **Agentic tools:** browser, code sandbox, app connections (ORY-403).
 4. **Teams and network:** teammates, agent to agent, more agents.
 5. **Buyers:** other teams installing it, sign-in, limits and billing.
 
@@ -161,12 +164,16 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
+| `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
+| `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
+| `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
+| `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
 | `GET browser/:id` | `{ url, control }`: the live picture's address, good for five minutes to connect with, and who has the page (`agent` or `person`). `404 browser_not_found` when it ended or is someone else's | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes only) and `503 auth_unavailable` as the agent's routes do, and
-`404 not_configured` without WorkOS.
+`404 not_configured` without WorkOS; the `connections` routes also without Composio's key.
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and

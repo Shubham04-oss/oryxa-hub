@@ -1,11 +1,12 @@
-// Settings: one window over the frame, with tabs. You, Notifications, Account, and This Mac in the Mac
-// app. A tab comes when it works, so none says "later". /settings opens it, and closing it goes back
-// to where the person was.
+// Settings: one window over the frame, with tabs. You, Notifications, Account, Apps (when
+// configured) and This Mac in the Mac app. A tab comes when it works, so none says "later".
+// /settings opens it, and closing it goes back to where the person was.
 import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
+import type { ConnectedApp } from "../data/connections.ts";
 import {
   deleteData,
   exportData,
@@ -29,13 +30,16 @@ import {
   Switch,
   useLoad,
 } from "../ui.tsx";
+import { AppsTab, useConnections } from "./apps.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
   const session = useSession();
   const router = useRouter();
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { tab?: SettingsTab };
   const [load, retry] = useLoad(loadSettings);
+  const [apps, retryApps, updateApps] = useConnections();
   const [deleting, setDeleting] = useState<"idle" | "deleting" | "failed">("idle");
   const close = () =>
     router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
@@ -44,8 +48,12 @@ export function SettingsPage() {
       <SettingsView
         load={load}
         retry={retry}
+        apps={apps}
+        retryApps={retryApps}
+        onUpdateApps={updateApps}
         person={session.person}
         deleting={deleting}
+        tab={isSettingsTab(search.tab) ? search.tab : undefined}
         onSignOut={session.signOut}
         onExport={() =>
           void exportData().then((blob) => {
@@ -86,37 +94,64 @@ const tabs = [
   { id: "you", label: "You", icon: "person" },
   { id: "notify", label: "Notifications", icon: "bell" },
   { id: "account", label: "Account", icon: "card" },
+  { id: "apps", label: "Apps", icon: "apps" },
   { id: "mac", label: "This Mac", icon: "mac" },
 ] as const;
+
+export type SettingsTab = (typeof tabs)[number]["id"];
+export const isSettingsTab = (value: unknown): value is SettingsTab =>
+  tabs.some((tab) => tab.id === value);
 
 export function SettingsView(props: {
   load: Load<Settings>;
   retry: () => void;
+  apps?: Load<readonly ConnectedApp[]>;
+  retryApps?: () => void;
+  onUpdateApps?: (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => void;
+  openUrl?: (url: string) => void;
   person?: Person;
   deleting: "idle" | "deleting" | "failed";
   onSignOut: () => void;
   onExport: () => void;
   onDelete: () => void;
   /** The tab it opens on. */
-  tab?: (typeof tabs)[number]["id"];
+  tab?: SettingsTab;
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
+  // Once connections have settled at least once, keep the Apps tab mounted during a Try again
+  // reload so retrying on error never jumps the person to You and back.
+  const [appsSeen, setAppsSeen] = useState(
+    () => props.apps?.state === "ready" || props.apps?.state === "unreachable",
+  );
+  if (!appsSeen && (props.apps?.state === "ready" || props.apps?.state === "unreachable")) {
+    setAppsSeen(true);
+  }
+  const showApps =
+    props.apps !== undefined &&
+    props.apps.state !== "not-available" &&
+    (props.apps.state !== "loading" || appsSeen || props.tab === "apps");
   const person = props.person?.id ?? "";
   const [saved, setSaved] = useState<Profile>();
+  const [active, setActive] = useState<SettingsTab>(() =>
+    props.tab === "apps" && !showApps ? "you" : (props.tab ?? "you"),
+  );
+  const current = active === "apps" && !showApps ? "you" : active;
   const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
   return (
     <Tabs.Root
       className="settings-tabs"
       // As settings.css draws the tabs.
       orientation={narrow() ? "horizontal" : "vertical"}
-      defaultValue={props.tab ?? "you"}
+      value={current}
+      onValueChange={(value) => isSettingsTab(value) && setActive(value)}
     >
       <div className="settings-nav">
         <h1 id="settings-heading">Settings</h1>
         <Tabs.List className="settings-list" aria-labelledby="settings-heading">
           {tabs.map(
             (tab) =>
-              (tab.id !== "mac" || mac) && (
+              (tab.id !== "mac" || mac) &&
+              (tab.id !== "apps" || showApps) && (
                 <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
                   <Icon name={tab.icon} />
                   {tab.label}
@@ -152,6 +187,17 @@ export function SettingsView(props: {
       <Tabs.Panel value="account" className="settings-panel">
         <Account {...props} name={profile?.name ?? ""} />
       </Tabs.Panel>
+      {showApps && props.apps && (
+        <Tabs.Panel value="apps" className="settings-panel">
+          <AppsTab
+            person={person}
+            load={props.apps}
+            retry={props.retryApps ?? (() => {})}
+            onUpdate={props.onUpdateApps ?? (() => {})}
+            openUrl={props.openUrl}
+          />
+        </Tabs.Panel>
+      )}
       {mac && (
         <Tabs.Panel value="mac" className="settings-panel">
           <ThisMacTab mac={mac} />

@@ -292,6 +292,7 @@ const endOf = (end: End, app: App): string | undefined =>
     limit: `Your ${apps[app].name} plan is used up for now.`,
     signed_out: `${apps[app].program} is signed out. Sign in, then try again.`,
     failed: "That did not work. Try again.",
+    off: "Your agent is off.",
   })[end];
 
 function Line({ message }: { message: Message }) {

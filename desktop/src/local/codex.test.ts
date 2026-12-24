@@ -147,7 +147,7 @@ describe("reading Codex", () => {
 
 describe("a conversation with Codex", () => {
   type Sent = { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
-  const asks: Agent = { about: "", permission: "ask" };
+  const asks: Agent = { about: "", permission: "ask", paused: false };
 
   /** One started Codex: what it was told, and the means to make it speak or die. */
   class Process extends EventEmitter {
@@ -321,7 +321,7 @@ describe("a conversation with Codex", () => {
 
   test("on do anything, leaving the workspace still asks", async () => {
     const { send, asked } = await open(() => false);
-    const child = await send("go", { about: "", permission: "do_anything" });
+    const child = await send("go", { ...asks, permission: "do_anything" });
     await child.asks("item/commandExecution/requestApproval", { command: "ls /" });
     assert.equal(asked.length, 1);
   });

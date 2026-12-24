@@ -13,6 +13,16 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/auth-person.ts: insert into identity", "part of person.created: how they arrive"],
   ["agent/lib/auth-person.ts: insert into profile", "part of person.created: their empty page"],
   ["agent/lib/auth-person.ts: insert into agent", "agent.created"],
+  [
+    "agent/lib/connections.ts: insert into connection",
+    "none: a link nobody has finished; finishing it is connection.connected",
+  ],
+  [
+    "agent/lib/connections.ts: update connection",
+    "part of connection.connected: the older one of the same app, replaced",
+  ],
+  ["agent/lib/connections.ts: update connection", "connection.connected"],
+  ["agent/lib/connections.ts: update connection", "connection.disconnected"],
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
   ["agent/lib/hub-routes.ts: update agent", "agent.removed"],
   ["agent/lib/hub-routes.ts: update profile", "profile.changed"],

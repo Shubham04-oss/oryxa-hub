@@ -134,6 +134,12 @@ variable "posthog_key" {
   }
 }
 
+variable "composio_apps" {
+  type        = bool
+  description = "Let people connect apps through Composio: the hub then reads COMPOSIO_API_KEY. Set the secret's value first (docs/deploy.md, Connected apps)"
+  default     = false
+}
+
 # The first apply has no image yet: the service fails to start until the first deploy.
 variable "image_tag" {
   type    = string

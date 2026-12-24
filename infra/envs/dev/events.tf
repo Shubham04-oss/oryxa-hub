@@ -18,6 +18,8 @@ locals {
       "profile.changed",
       "approval.requested",
       "approval.decided",
+      "connection.connected",
+      "connection.disconnected",
       "conversation.started",
       "conversation.changed",
       "tool.used",

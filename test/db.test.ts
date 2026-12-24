@@ -10,6 +10,7 @@ const nobody: Scope = { orgId: null, personId: null };
 const TABLES = [
   "agent",
   "audit_log",
+  "connection",
   "conversation",
   "identity",
   "org",
@@ -70,6 +71,11 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
     await query(
       "insert into conversation (org_id, person_id, id, title) values ($1, $2, uuidv7(), 'Plans')",
       [orgId, personId],
+    );
+    await query(
+      `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url, connected_at)
+       values ($1, $2, 'gmail', $3, 'trs_1', 'https://backend.composio.dev/mcp', now())`,
+      [orgId, personId, `ca_${personId}`],
     );
   });
 }
@@ -161,9 +167,9 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules or conversations", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, conversations or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
-      for (const table of ["profile", "agent", "schedule", "conversation"]) {
+      for (const table of ["profile", "agent", "schedule", "conversation", "connection"]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
           [a1],
@@ -182,6 +188,12 @@ describe("the hub's database", needsDatabase, () => {
       );
       assert.deepEqual(
         await query("update conversation set title = 'x' where person_id = $1 returning id", [a2]),
+        [],
+      );
+      assert.deepEqual(
+        await query("update connection set removed_at = now() where person_id = $1 returning id", [
+          a2,
+        ]),
         [],
       );
     });
@@ -203,10 +215,39 @@ describe("the hub's database", needsDatabase, () => {
       ),
       /row-level security/,
     );
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url)
+           values ($1, $2, 'slack', 'ca_x', 'trs_x', 'https://x.test')`,
+          [orgA, a2],
+        ),
+      ),
+      /row-level security/,
+    );
     // Right person, wrong organization: still nothing.
     await transaction({ orgId: orgB, personId: a1 }, async (query) => {
       assert.deepEqual(await query("select 1 from agent"), []);
+      assert.deepEqual(await query("select 1 from connection"), []);
     });
+  });
+
+  test("one app has one live connection per person; unfinished and removed ones do not count", async () => {
+    const add = (account: string, connected: string, removed = "null") =>
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          `insert into connection
+             (org_id, person_id, app, account_id, session_id, mcp_url, connected_at, removed_at)
+           values ($1, $2, 'gmail', $3, 'trs_2', 'https://x.test', ${connected}, ${removed})`,
+          [orgA, a1, account],
+        ),
+      );
+    await add("ca_started", "null");
+    await add("ca_removed", "now()", "now()");
+    await assert.rejects(add("ca_second", "now()"), /connection_one_live/);
+    // An account is one connection, whoever's it is.
+    await assert.rejects(add(`ca_${b1}`, "null"), /connection_account_id_key/);
+    await db.superuser("delete from connection where account_id in ('ca_started', 'ca_removed')");
   });
 
   test("with nobody set, no organization's or person's rows are visible", async () => {
@@ -220,6 +261,7 @@ describe("the hub's database", needsDatabase, () => {
         "agent",
         "schedule",
         "conversation",
+        "connection",
         "usage_ledger",
         "audit_log",
       ]) {
@@ -245,6 +287,7 @@ describe("the hub's database", needsDatabase, () => {
       "delete from agent",
       "delete from person",
       "delete from conversation",
+      "delete from connection",
       "delete from org_invitation",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
       "update usage_ledger set input_tokens = 0",

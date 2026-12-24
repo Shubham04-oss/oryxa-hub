@@ -20,6 +20,15 @@ resource "aws_secretsmanager_secret" "hub" {
   kms_key_id  = aws_kms_key.main.arn
 }
 
+# Composio's project key, for the apps people connect. Out of the map above because it is optional: a
+# task that names a secret with no value never starts, so the hub reads it only once composio_apps says
+# the owner has set it.
+resource "aws_secretsmanager_secret" "composio_api_key" {
+  name        = "${local.name}/hub/composio-api-key"
+  description = "Composio project API key: the hub connects people's apps through Composio"
+  kms_key_id  = aws_kms_key.main.arn
+}
+
 # The event consumers' role (hub_events). Kept out of the map above, so the hub never holds it: only
 # the migrate task reads it, to set the role's password, and later the consumers.
 resource "aws_secretsmanager_secret" "events_database_url" {

@@ -19,7 +19,7 @@ export const renew = () => {
  * no person to serve, so the page says "Not available".
  */
 export async function hub<T>(
-  method: "GET" | "PUT" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<T> {

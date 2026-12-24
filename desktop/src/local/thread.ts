@@ -88,6 +88,7 @@ const said = {
   write: (n: number) => `changed ${plural(n, "file")}`,
   read: (n: number) => `read ${plural(n, "file")}`,
   search: (n: number) => (n === 1 ? "searched the workspace" : `searched the workspace ${n} times`),
+  tool: (n: number) => `used ${plural(n, "tool")}`,
 };
 const icons = {
   web: "search",
@@ -96,6 +97,7 @@ const icons = {
   write: "pencil",
   read: "page",
   search: "search",
+  tool: "settings",
 } as const;
 const firstLine = (text: string) => text.split("\n")[0] ?? "";
 

@@ -29,6 +29,9 @@ export function answer(status: number, body: object, cookies: string[] = []): Re
   for (const cookie of cookies) headers.append("set-cookie", cookie);
   return new Response(JSON.stringify(body), { status, headers });
 }
+/** A refusal to throw from inside a route: what it answers with. */
+export const refuse = (status: number, code: string, message: string) =>
+  new HttpError(status, { code, message });
 export const fail = (status: number, code: string, error: string, cookies?: string[]) =>
   answer(status, { ok: false, code, error }, cookies);
 const signInRequired = (cookies?: string[]) =>

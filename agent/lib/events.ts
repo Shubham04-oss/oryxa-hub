@@ -4,6 +4,7 @@ import type { EventBridgeV2Client } from "@aws-sdk/client-eventbridgev2";
 import type { ErrorInfo, InteractionOutcome, RunObservation, TurnObservation } from "eve/events";
 import type { ToolContext } from "eve/tools";
 import * as z from "zod";
+import { APP_NAMES, APP_TOOLS } from "#lib/apps.ts";
 import { BrowserUnavailable } from "#lib/browser.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import { SearchUnavailable } from "#lib/web-search.ts";
@@ -157,13 +158,13 @@ export const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("approval.decided"),
     data: z.strictObject({ tool: toolName, decision: z.enum(DECISIONS) }),
   }),
-  // A search or a page read: which tool, how it ended and its size. Never the query, the address or
-  // the text, which are content.
+  // A search, a page read or a connected app's tool: which tool, how it ended and its size. Never
+  // the query, the address or the text, which are content.
   z.strictObject({
     ...envelope,
     type: z.literal("tool.used"),
     data: z.strictObject({
-      tool: z.enum(WEB_TOOLS),
+      tool: z.enum([...WEB_TOOLS, ...APP_TOOLS]),
       outcome: z.enum(OUTCOMES),
       results: count.optional(),
       bytes: count.optional(),
@@ -177,6 +178,21 @@ export const HubEvent = z.discriminatedUnion("type", [
     person: z.uuid(),
     type: z.literal("browser.handed"),
     data: z.strictObject({ to: z.enum(["agent", "person"]) }),
+  }),
+  // An app connected or disconnected, by our row's id: never Composio's ids or the account's name.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("connection.connected"),
+    data: z.strictObject({ connection: z.uuid(), app: z.enum(APP_NAMES) }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("connection.disconnected"),
+    data: z.strictObject({ connection: z.uuid(), app: z.enum(APP_NAMES) }),
   }),
   // A conversation in the person's list, by its id: never its title, which is their own words.
   z.strictObject({
@@ -404,12 +420,13 @@ export function approvalEvent(input: {
 
 type Sizes = { results?: number; bytes?: number };
 
-/** What one search or page read publishes: `tool.used`, its id from the session and the call. */
+/** What one search, page read or app call publishes: `tool.used`, its id from the session and call. */
 export function toolEvent(input: {
   session: string;
   turn: string;
   callId: string;
-  tool: (typeof WEB_TOOLS)[number];
+  /** One of `tool.used`'s closed list; `publish` refuses any other. */
+  tool: string;
   outcome: (typeof OUTCOMES)[number];
   sizes: Sizes;
   durationMs: number;
