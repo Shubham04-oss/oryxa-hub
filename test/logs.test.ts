@@ -120,6 +120,20 @@ test("the hub's own lines, and eve's database layer, are printed as they are", (
     printable(["event not published", { session: "wrun_01", error: "TimeoutError" }]),
     'event not published {"session":"wrun_01","error":"TimeoutError"}',
   );
+  assert.equal(
+    printable(["sandbox: wipe failed:", { personId: ERROR_ID, error: "VmUnavailable" }]),
+    `sandbox: wipe failed: {"personId":"${ERROR_ID}","error":"VmUnavailable"}`,
+  );
+  // Emails or prose in personId are stripped while UUIDs are preserved.
+  assert.deepEqual(
+    leaks(
+      printable([
+        "sandbox: wipe failed:",
+        { personId: "privacy-canary@example.test", error: "Error" },
+      ]),
+    ),
+    [],
+  );
   const lost = "[world-postgres] LISTEN steps connection lost; reconnecting (57P01)";
   assert.equal(printable([lost]), lost);
 });

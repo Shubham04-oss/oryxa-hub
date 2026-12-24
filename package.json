@@ -27,14 +27,12 @@
     "@aws-sdk/client-sesv2": "3.1193.0",
     "@aws-sdk/client-sqs": "3.1193.0",
     "@opentelemetry/exporter-trace-otlp-proto": "0.223.1",
-    "@smithy/signature-v4": "5.7.6",
     "@workflow/world-postgres": "5.8.0",
     "@workos-inc/node": "12.6.0",
     "ai": "7.1.10",
     "eve": "1.18.0",
     "jose": "6.2.17",
     "pg": "8.23.1",
-    "playwright-core": "1.66.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

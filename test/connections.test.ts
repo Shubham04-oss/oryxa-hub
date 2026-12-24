@@ -162,7 +162,18 @@ describe("the apps and their tools", () => {
     assert.match(text, /^- Their connected apps: Gmail \(read, draft and send email\)\.$/m);
     assert.match(text, /^- Apps they could connect, which you cannot use yet: Slack \(/m);
     assert.match(text, /^- Nothing else\. Never say you can use/m);
+    assert.match(text, /^# Using your cloud computer$/m);
+    assert.match(text, /\/workspace/);
+    assert.match(text, /`read_file`, `write_file`, `edit_file` and `bash`/);
+    assert.doesNotMatch(text, /On their Mac/);
     assert.doesNotMatch(text, /Notion/);
+    const onMac = capabilitiesText({
+      connected: [APPS.gmail],
+      connectable: [APPS.slack],
+      onMac: true,
+    });
+    assert.match(onMac, /On their Mac, where you are running:/);
+    assert.doesNotMatch(onMac, /Using your cloud computer|\/workspace|\bbash\b|read_file/);
     const none = capabilitiesText({ connected: [], connectable: [] });
     assert.match(none, /They have connected no apps\./);
     assert.doesNotMatch(none, /could connect/);
@@ -871,8 +882,18 @@ describe("a person's connected apps", needsDatabase, () => {
       await ada.connect("notion");
       const text = async (who: SessionAuthContext) =>
         JSON.stringify(await resolved(capabilities, who));
-      assert.match(await text(caller(ada.person)), /Their connected apps: Notion \([^)]*\)\./);
-      assert.match(await text(caller(ada.person)), /cannot use yet: Gmail/);
+      const cloudAda = await text(caller(ada.person));
+      assert.match(cloudAda, /Their connected apps: Notion \([^)]*\)\./);
+      assert.match(cloudAda, /cannot use yet: Gmail/);
+      assert.match(cloudAda, /# Using your cloud computer/);
+      assert.match(cloudAda, /\/workspace/);
+      assert.doesNotMatch(cloudAda, /On their Mac/);
+      const macAda = await text({
+        ...caller(ada.person),
+        attributes: { ...caller(ada.person).attributes, mac_seat: "claude" },
+      });
+      assert.match(macAda, /On their Mac/);
+      assert.doesNotMatch(macAda, /Using your cloud computer|\/workspace|read_file|write_file/);
       assert.match(await text(caller(grace.person)), /They have connected no apps/);
       assert.equal(await resolved(capabilities, standInCaller), null);
       delete process.env.COMPOSIO_API_KEY;

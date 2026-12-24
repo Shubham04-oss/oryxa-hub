@@ -173,6 +173,47 @@ async function readRawBody(req: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+const STAND_IN_MAX_STREAM_BYTES = 512 * 1024;
+const STAND_IN_RUNAWAY_BYTES = 4 * 1024 * 1024;
+const STAND_IN_MAX_READ_BYTES = 2 * 1024 * 1024;
+
+function createStandInLimiter(onRunaway: () => void) {
+  let outBytes = 0;
+  let errBytes = 0;
+  let rawBytes = 0;
+  let truncated = false;
+  let killed = false;
+  return {
+    get truncated() {
+      return truncated;
+    },
+    accept(stream: "stdout" | "stderr", chunk: Buffer): Buffer | null {
+      rawBytes += chunk.length;
+      const used = stream === "stdout" ? outBytes : errBytes;
+      const remaining = STAND_IN_MAX_STREAM_BYTES - used;
+      let accepted: Buffer | null = null;
+      if (remaining <= 0) {
+        truncated = true;
+      } else if (chunk.length > remaining) {
+        truncated = true;
+        accepted = chunk.subarray(0, remaining);
+        if (stream === "stdout") outBytes = STAND_IN_MAX_STREAM_BYTES;
+        else errBytes = STAND_IN_MAX_STREAM_BYTES;
+      } else {
+        accepted = chunk;
+        if (stream === "stdout") outBytes += chunk.length;
+        else errBytes += chunk.length;
+      }
+      if (rawBytes >= STAND_IN_RUNAWAY_BYTES && !killed) {
+        killed = true;
+        truncated = true;
+        onRunaway();
+      }
+      return accepted;
+    },
+  };
+}
+
 export async function startVmStandIn(
   options: { port?: number; secret?: string; hubDomain?: string } = {},
 ) {
@@ -299,8 +340,10 @@ export async function startVmStandIn(
       ORYXA_SANDBOX_NETWORK: body.network === "online" ? "online" : "offline",
       ...((body.env as Record<string, string> | undefined) ?? {}),
     };
+    delete env.BASH_ENV;
+    delete env.ENV;
     const streaming = (req.headers.accept ?? "").includes("application/x-ndjson");
-    const child = spawn("bash", ["-lc", command], {
+    const child = spawn("bash", ["--noprofile", "--norc", "-c", command], {
       cwd,
       env,
       detached: true,
@@ -317,6 +360,7 @@ export async function startVmStandIn(
       }
     }
     let finished = false;
+    let timedOut = false;
     const killTree = () => {
       if (finished || !child.pid) return;
       try {
@@ -325,6 +369,21 @@ export async function startVmStandIn(
         child.kill("SIGKILL");
       }
     };
+    const timeoutMs =
+      typeof body.timeoutMs === "number" && Number.isFinite(body.timeoutMs)
+        ? Math.max(Math.trunc(body.timeoutMs), 50)
+        : undefined;
+    const timer =
+      timeoutMs !== undefined
+        ? setTimeout(() => {
+            if (!finished) {
+              timedOut = true;
+              killTree();
+            }
+          }, timeoutMs)
+        : undefined;
+    timer?.unref();
+    const limiter = createStandInLimiter(killTree);
     res.on("close", killTree);
     req.socket?.on("close", killTree);
 
@@ -332,30 +391,50 @@ export async function startVmStandIn(
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.flushHeaders();
       child.stdout?.on("data", (chunk: Buffer) => {
-        res.write(`${JSON.stringify({ stream: "stdout", data: chunk.toString("base64") })}\n`);
+        const slice = limiter.accept("stdout", chunk);
+        if (slice && !res.writableEnded) {
+          res.write(`${JSON.stringify({ stream: "stdout", data: slice.toString("base64") })}\n`);
+        }
       });
       child.stderr?.on("data", (chunk: Buffer) => {
-        res.write(`${JSON.stringify({ stream: "stderr", data: chunk.toString("base64") })}\n`);
+        const slice = limiter.accept("stderr", chunk);
+        if (slice && !res.writableEnded) {
+          res.write(`${JSON.stringify({ stream: "stderr", data: slice.toString("base64") })}\n`);
+        }
       });
       child.on("close", (code) => {
         finished = true;
-        res.write(`${JSON.stringify({ exitCode: code ?? 137 })}\n`);
-        res.end();
+        if (timer) clearTimeout(timer);
+        if (!res.writableEnded) {
+          res.write(
+            `${JSON.stringify({ exitCode: code ?? 137, truncated: limiter.truncated, timedOut })}\n`,
+          );
+          res.end();
+        }
       });
       return;
     }
 
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    child.stdout?.on("data", (c: Buffer) => out.push(c));
-    child.stderr?.on("data", (c: Buffer) => err.push(c));
+    child.stdout?.on("data", (c: Buffer) => {
+      const slice = limiter.accept("stdout", c);
+      if (slice) out.push(slice);
+    });
+    child.stderr?.on("data", (c: Buffer) => {
+      const slice = limiter.accept("stderr", c);
+      if (slice) err.push(slice);
+    });
     const exitCode = await new Promise<number>((r) => child.on("close", (code) => r(code ?? 137)));
     finished = true;
+    if (timer) clearTimeout(timer);
     sendJson(res, 200, {
       ok: true,
       exitCode,
       stdout: Buffer.concat(out).toString("utf8"),
       stderr: Buffer.concat(err).toString("utf8"),
+      truncated: limiter.truncated,
+      timedOut,
     });
   }
 
@@ -381,6 +460,20 @@ export async function startVmStandIn(
           ok: false,
           code: "is_directory",
           error: "Path is a directory.",
+        });
+      }
+      if (!info.isFile()) {
+        return sendJson(res, 400, {
+          ok: false,
+          code: "not_a_file",
+          error: "Path is not a regular file.",
+        });
+      }
+      if (info.size > STAND_IN_MAX_READ_BYTES) {
+        return sendJson(res, 413, {
+          ok: false,
+          code: "file_too_large",
+          error: "File exceeds maximum readable size (2 MiB).",
         });
       }
       const bytes = await readFile(target);
@@ -538,7 +631,23 @@ export async function startVmStandIn(
         return;
       }
       if (siteOf(vm.page.url) !== siteOf(String(body.site ?? ""))) {
-        sendJson(res, 400, { ok: false, code: "page_refused", error: "Site mismatch." });
+        sendJson(res, 400, {
+          ok: false,
+          code: "page_refused",
+          error:
+            "The page is on another site than the one you named. Look at it, and name the site it is on.",
+        });
+        return;
+      }
+      if (
+        body.action === "type" &&
+        /^(password|code|card)$/i.test(String(body.name ?? "").trim())
+      ) {
+        sendJson(res, 400, {
+          ok: false,
+          code: "page_refused",
+          error: "Never type a password, a code or a card. Ask the person to take over for it.",
+        });
         return;
       }
       vm.page = {
@@ -608,9 +717,17 @@ export async function startVmStandIn(
       return sendJson(res, 200, { ok: true });
     }
 
-    const vm = await vmFor(verified.orgId, verified.personId);
     const body =
       rawBody.length > 0 ? (JSON.parse(rawBody.toString("utf8")) as Record<string, unknown>) : {};
+    if (
+      url.pathname === "/v1/fs/remove" &&
+      body.cleanupOnly === true &&
+      !vms.has(`${verified.orgId}:${verified.personId}`)
+    ) {
+      return sendJson(res, 200, { ok: true, skipped: true });
+    }
+
+    const vm = await vmFor(verified.orgId, verified.personId);
 
     try {
       if (method === "POST" && url.pathname === "/v1/exec") {
@@ -720,32 +837,48 @@ export async function startVmStandIn(
                 ORYXA_SANDBOX_NETWORK: msg.network === "online" ? "online" : "offline",
                 ...((msg.env as Record<string, string> | undefined) ?? {}),
               };
-              const spawned = spawn("bash", ["-lc", command], {
+              delete env.BASH_ENV;
+              delete env.ENV;
+              const spawned = spawn("bash", ["--noprofile", "--norc", "-c", command], {
                 cwd,
                 env,
                 detached: true,
                 stdio: ["pipe", "pipe", "pipe"],
               });
               child = spawned;
+              const limiter = createStandInLimiter(killChild);
               activeChildren.add(spawned);
               spawned.stdin?.on("error", () => {});
               spawned.once("close", () => activeChildren.delete(spawned));
               writeWsText(tcpSocket, JSON.stringify({ type: "started" }));
               spawned.stdout?.on("data", (chunk: Buffer) => {
-                writeWsText(
-                  tcpSocket,
-                  JSON.stringify({ type: "stdout", data: chunk.toString("base64") }),
-                );
+                const slice = limiter.accept("stdout", chunk);
+                if (slice) {
+                  writeWsText(
+                    tcpSocket,
+                    JSON.stringify({ type: "stdout", data: slice.toString("base64") }),
+                  );
+                }
               });
               spawned.stderr?.on("data", (chunk: Buffer) => {
-                writeWsText(
-                  tcpSocket,
-                  JSON.stringify({ type: "stderr", data: chunk.toString("base64") }),
-                );
+                const slice = limiter.accept("stderr", chunk);
+                if (slice) {
+                  writeWsText(
+                    tcpSocket,
+                    JSON.stringify({ type: "stderr", data: slice.toString("base64") }),
+                  );
+                }
               });
               spawned.once("close", (code) => {
                 if (child === spawned) child = null;
-                writeWsText(tcpSocket, JSON.stringify({ type: "exit", exitCode: code ?? 137 }));
+                writeWsText(
+                  tcpSocket,
+                  JSON.stringify({
+                    type: "exit",
+                    exitCode: code ?? 137,
+                    truncated: limiter.truncated,
+                  }),
+                );
                 writeWsCloseFrame(tcpSocket, 1000, "Done");
               });
             } catch (error) {

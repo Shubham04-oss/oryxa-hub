@@ -96,10 +96,17 @@ const PAST: Record<string, string> = {
   Delete: "Deleted",
   Search: "Searched",
 };
+const ON_CLOUD: Record<string, { icon: IconName; many: (n: number) => string }> = {
+  bash: { icon: "terminal", many: (n) => `ran ${n} commands` },
+  read_file: { icon: "page", many: (n) => `read ${n} files` },
+  write_file: { icon: "pencil", many: (n) => `wrote ${n} files` },
+  edit_file: { icon: "pencil", many: (n) => `edited ${n} files` },
+};
+const onCloud = (name: string) => (Object.hasOwn(ON_CLOUD, name) ? ON_CLOUD[name] : undefined);
 const PAGES = new Set(["read_page", "browser_open"]);
 /** What only looks: a yes is never needed for it, and a no undoes none of it. */
 const LOOKS = new Set([
-  ...["web_search", "connect_app", ...PAGES],
+  ...["web_search", "connect_app", "read_file", ...PAGES],
   ...["mac_read", "mac_search", "mac_web", "mac_page"],
 ]);
 
@@ -620,7 +627,9 @@ const labelOf = (call: EveToolPart): string => {
   const says = macWords(call);
   if (SAID.has(call.name) || call.state !== "completed") return says || call.label;
   // Codex says a renamed file as "Edit a, and move it to b".
-  const past = says.replace(", and move it to ", ", and moved it to ");
+  const base = says || (onCloud(call.name) ? call.label : "");
+  if (!base) return call.label;
+  const past = base.replace(", and move it to ", ", and moved it to ");
   return past.replace(/^\w+/, (verb) => PAST[verb] ?? verb) || call.label;
 };
 /** What a step on the Mac says it is, or nothing for any other call. */
@@ -668,6 +677,8 @@ function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
 const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
+export const isPageHeld = (part: Part): part is EveToolPart =>
+  part.type === "tool" && part.name.startsWith("browser_") && part.error?.name === "PageHeld";
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
 const appCallFailed = (call: EveToolPart) =>
   call.state === "completed" &&
@@ -818,7 +829,9 @@ const iconOf = (call: EveToolPart): IconName => {
     return app ? appIcon(app) : "apps";
   }
   return (
-    onMac(call.name)?.icon ?? (Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal")
+    onMac(call.name)?.icon ??
+    onCloud(call.name)?.icon ??
+    (Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal")
   );
 };
 
@@ -845,8 +858,22 @@ function sentence(calls: readonly EveToolPart[]): string {
     if (more.length) out.push(many(1 + more.length));
     else if (one) out.push(SAID.has(name) ? `${SAID.get(name)} ${one}` : lower(one));
   }
+  for (const [name, { many }] of Object.entries(ON_CLOUD)) {
+    const hits = named(name);
+    if (!hits.length) continue;
+    if (name === "bash") {
+      out.push(hits.length > 1 ? many(hits.length) : lower(labelOf(hits[0] as EveToolPart)));
+      continue;
+    }
+    const [one, ...more] = new Set(hits.map(labelOf));
+    if (more.length) out.push(many(1 + more.length));
+    else if (one) out.push(lower(one));
+  }
   const others = done.filter(
-    (c) => !onMac(c.name) && (!Object.hasOwn(ICONS, c.name) || c.name === "change_profile"),
+    (c) =>
+      !onMac(c.name) &&
+      !onCloud(c.name) &&
+      (!Object.hasOwn(ICONS, c.name) || c.name === "change_profile"),
   );
   out.push(...new Set(others.map((c) => lower(labelOf(c)))));
   if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))

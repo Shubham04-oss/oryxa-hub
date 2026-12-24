@@ -2,6 +2,8 @@
 // Tests vm/src/auth.ts, vm/src/crypto.ts, agent/lib/vm.ts, agent/lib/cf-sandbox.ts, and test/vm-stand-in.ts.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, describe, test } from "node:test";
 import type { SandboxSessionContext } from "eve/sandbox/provider";
 import type { Person } from "#lib/auth-person.ts";
@@ -13,7 +15,10 @@ import {
 import { PageRefused } from "#lib/read-page.ts";
 import {
   liveTicket,
+  readBoundedText,
   signControlHeaders,
+  VM_MAX_READ_FILE_BYTES,
+  VM_MAX_STREAM_BYTES,
   VmPageHeld,
   VmPathError,
   VmUnavailable,
@@ -1012,5 +1017,89 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     // 8. DELETE /v1/vm hard wipe erases workspace & VM state completely.
     await client.wipeVm(ada);
     assert.equal(await client.readFile(ada, "/workspace/note.txt"), null);
+  });
+
+  test("hub client bounds hostile oversized responses, runaway NDJSON floods, huge files, and preserves daemon timedOut output", async () => {
+    // 1. readBoundedText aborts immediately when a response exceeds maxBytes (with or without Content-Length).
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024).fill(0x41));
+      },
+    });
+    await assert.rejects(
+      readBoundedText(new Response(hugeStream, { status: 200 }), 128 * 1024),
+      (err: unknown) => err instanceof VmUnavailable && err.code === "response_too_large",
+    );
+
+    // 2. Hostile VM server blasting huge JSON or infinite NDJSON frames cannot OOM vmClient.
+    const hostileServer = createServer((req, res) => {
+      if (req.url === "/v1/fs/read") {
+        res.writeHead(200, { "content-type": "application/json" });
+        // Stream 6 MiB JSON (exceeds 4 MiB RPC ceiling).
+        res.write('{"contentBase64":"');
+        const chunk = "A".repeat(256 * 1024);
+        for (let i = 0; i < 24; i++) res.write(chunk);
+        res.end('","size":1}');
+        return;
+      }
+      if (req.url === "/v1/exec") {
+        res.writeHead(200, { "content-type": "application/x-ndjson" });
+        const frame = `${JSON.stringify({ stream: "stdout", data: Buffer.alloc(64 * 1024, 0x79).toString("base64") })}\n`;
+        // Blast 60 frames (~5.1 MiB wire bytes) without waiting.
+        let i = 0;
+        const pump = () => {
+          while (i < 60 && !res.destroyed) {
+            i++;
+            if (!res.write(frame)) {
+              res.once("drain", pump);
+              return;
+            }
+          }
+          if (!res.destroyed) res.end(`${JSON.stringify({ exitCode: 0 })}\n`);
+        };
+        pump();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => hostileServer.listen(0, "127.0.0.1", resolve));
+    const hostilePort = (hostileServer.address() as AddressInfo).port;
+    const hostileClient = vmClient({ url: `http://127.0.0.1:${hostilePort}`, secret: SECRET });
+    try {
+      await assert.rejects(
+        hostileClient.readFile(ada, "/workspace/huge.bin"),
+        (err: unknown) => err instanceof VmUnavailable && err.code === "response_too_large",
+      );
+
+      const stream = await hostileClient.execStream(ada, { command: "yes" });
+      const [out, status] = await Promise.all([readStreamText(stream.stdout), stream.wait()]);
+      assert.equal(Buffer.byteLength(out, "utf8"), VM_MAX_STREAM_BYTES);
+      assert.notEqual(status.exitCode, 0);
+    } finally {
+      hostileServer.closeAllConnections();
+      await new Promise<void>((resolve) => hostileServer.close(() => resolve()));
+    }
+
+    // 3. Oversized file (> 2 MiB) on real stand-in maps 413 file_too_large -> VmPathError.
+    const client = vmClient(standIn.settings);
+    await client.exec(ada, {
+      command: `python3 -c 'open("big.bin","wb").write(b"x"*(${VM_MAX_READ_FILE_BYTES}+1024))'`,
+    });
+    await assert.rejects(
+      client.readFile(ada, "/workspace/big.bin"),
+      (err: unknown) => err instanceof VmPathError && err.code === "file_too_large",
+    );
+
+    // 4. Daemon timeout returns partial stdout + timedOut: true before hub's +10s fetch abort fires.
+    const timed = await client.exec(ada, {
+      command: 'printf "partial-ok"; sleep 5',
+      network: "online",
+      timeoutMs: 250,
+    });
+    assert.equal(timed.timedOut, true);
+    assert.equal(timed.stdout, "partial-ok");
+
+    await client.wipeVm(ada);
   });
 });

@@ -7,8 +7,10 @@ import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { completeConnect, startConnect } from "#lib/connections.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { inviteLimiter, teamHandlers } from "#lib/team-routes.ts";
+import { vmClient } from "#lib/vm.ts";
 import { API_KEY as COMPOSIO_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
@@ -1045,6 +1047,107 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       assert.equal(sesAllow("org-99", "g100@example.com"), false);
     } finally {
       delete process.env.HUB_EMAIL_FROM;
+    }
+  });
+
+  test("DELETE team/members/:id hard-wipes the removed member's Cloudflare VM, publishes sandbox.wiped, and tolerates 503 outages", async () => {
+    const vmStandIn = await startVmStandIn();
+    const prevUrl = process.env.HUB_SANDBOX_URL;
+    const prevSecret = process.env.HUB_SANDBOX_SECRET;
+    try {
+      const wOrg = standIn.addOrg("Sandbox Wipe Co");
+      const owner = await createCaller("wipe-owner@example.com", wOrg.id);
+      const target = await createCaller("wipe-target@example.com", wOrg.id);
+      const targetDown = await createCaller("wipe-down@example.com", wOrg.id);
+      const targetUnconf = await createCaller("wipe-unconf@example.com", wOrg.id);
+
+      const client = vmClient(vmStandIn.settings);
+      await client.writeFile(
+        { orgId: owner.orgId, personId: owner.personId },
+        "/workspace/keep.txt",
+        "owner-ok",
+      );
+      await client.writeFile(
+        { orgId: target.orgId, personId: target.personId },
+        "/workspace/secret.txt",
+        "gone",
+      );
+
+      // Scenario 1: VM Worker healthy -> DELETE /v1/vm wipes target only and publishes sandbox.wiped.
+      process.env.HUB_SANDBOX_URL = vmStandIn.url;
+      process.env.HUB_SANDBOX_SECRET = vmStandIn.secret;
+      vmStandIn.calls.length = 0;
+      published();
+
+      const res1 = await owner.call("DELETE", `team/members/${target.personId}`);
+      assert.deepEqual([res1.status, res1.body], [200, { ok: true }]);
+
+      assert.deepEqual(
+        vmStandIn.calls.filter((c) => c.method === "DELETE" && c.path === "/v1/vm"),
+        [{ method: "DELETE", path: "/v1/vm", orgId: owner.orgId, personId: target.personId }],
+      );
+      assert.equal(
+        await client.readFile(
+          { orgId: target.orgId, personId: target.personId },
+          "/workspace/secret.txt",
+        ),
+        null,
+      );
+      assert.equal(
+        Buffer.from(
+          (await client.readFile(
+            { orgId: owner.orgId, personId: owner.personId },
+            "/workspace/keep.txt",
+          )) ?? [],
+        ).toString("utf8"),
+        "owner-ok",
+      );
+
+      const wipedEvents = published().filter((e) => e.type === "sandbox.wiped");
+      assert.equal(wipedEvents.length, 1);
+      assert.equal(wipedEvents[0]?.org, owner.orgId);
+      assert.equal(wipedEvents[0]?.person, owner.personId);
+      assert.deepEqual(wipedEvents[0]?.data, { target_person: target.personId });
+
+      // Scenario 2: VM Worker returns 503 -> member removal still succeeds, logs sanitized error only, no sandbox.wiped.
+      vmStandIn.state.down = true;
+      vmStandIn.calls.length = 0;
+      published();
+      const errLog = mock.method(console, "error", () => {});
+      try {
+        const res2 = await owner.call("DELETE", `team/members/${targetDown.personId}`);
+        assert.deepEqual([res2.status, res2.body], [200, { ok: true }]);
+      } finally {
+        vmStandIn.state.down = false;
+      }
+      const loggedErrors = errLog.mock.calls.map((c) => c.arguments);
+      errLog.mock.restore();
+      assert.deepEqual(loggedErrors, [
+        ["sandbox: wipe failed:", { personId: targetDown.personId, error: "VmUnavailable" }],
+      ]);
+      assert.deepEqual(
+        published().filter((e) => e.type === "sandbox.wiped"),
+        [],
+      );
+
+      // Scenario 3: HUB_SANDBOX_URL unset -> zero VM calls and no sandbox.wiped event.
+      delete process.env.HUB_SANDBOX_URL;
+      delete process.env.HUB_SANDBOX_SECRET;
+      vmStandIn.calls.length = 0;
+      published();
+      const res3 = await owner.call("DELETE", `team/members/${targetUnconf.personId}`);
+      assert.deepEqual([res3.status, res3.body], [200, { ok: true }]);
+      assert.deepEqual(vmStandIn.calls, []);
+      assert.deepEqual(
+        published().filter((e) => e.type === "sandbox.wiped"),
+        [],
+      );
+    } finally {
+      if (prevUrl === undefined) delete process.env.HUB_SANDBOX_URL;
+      else process.env.HUB_SANDBOX_URL = prevUrl;
+      if (prevSecret === undefined) delete process.env.HUB_SANDBOX_SECRET;
+      else process.env.HUB_SANDBOX_SECRET = prevSecret;
+      await vmStandIn.close();
     }
   });
 

@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, mock, test } from "node:test";
-import { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { vmIdFor } from "#lib/vm.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
@@ -40,6 +41,7 @@ type Answer = {
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
   url?: string;
+  protocol?: string;
   control?: string;
 };
 type Conversation = { id: string; title: string; lastActive: string };
@@ -799,69 +801,70 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("a browser's live picture and its handover are for the person whose browser it is", async (t) => {
     const ada = await newPerson();
     const grace = await newPerson();
-    process.env.HUB_BROWSER_REGION = "ap-south-1";
-    process.env.AWS_ACCESS_KEY_ID = "AKIDEXAMPLE";
-    process.env.AWS_SECRET_ACCESS_KEY = "secret";
-    t.after(() => {
-      mock.restoreAll();
-      delete process.env.HUB_BROWSER_REGION;
+    const vmStandIn = await startVmStandIn();
+    const prevUrl = process.env.HUB_SANDBOX_URL;
+    const prevSecret = process.env.HUB_SANDBOX_SECRET;
+    process.env.HUB_SANDBOX_URL = vmStandIn.url;
+    process.env.HUB_SANDBOX_SECRET = vmStandIn.secret;
+    t.after(async () => {
+      if (prevUrl === undefined) delete process.env.HUB_SANDBOX_URL;
+      else process.env.HUB_SANDBOX_URL = prevUrl;
+      if (prevSecret === undefined) delete process.env.HUB_SANDBOX_SECRET;
+      else process.env.HUB_SANDBOX_SECRET = prevSecret;
+      await vmStandIn.close();
     });
-    let stream = "ENABLED";
-    mock.method(
-      BedrockAgentCoreClient.prototype,
-      "send",
-      async (command: {
-        input: { streamUpdate?: { automationStreamUpdate: { streamStatus: string } } };
-      }) => {
-        stream = command.input.streamUpdate?.automationStreamUpdate.streamStatus ?? stream;
-        return {
-          name: `p${ada.person.replaceAll("-", "")}`,
-          status: "READY",
-          streams: {
-            automationStream: { streamEndpoint: "wss://aws.test/a", streamStatus: stream },
-            liveViewStream: { streamEndpoint: "https://aws.test/live-view" },
-          },
-        };
-      },
-    );
+
+    const adaVm = vmIdFor({ orgId: ada.org, personId: ada.person });
     published();
-    const seen = await ada.call("GET", "browser/01BROWSER");
+
+    const seen = await ada.call("GET", `browser/${adaVm}`);
     assert.equal(seen.status, 200);
     assert.equal(seen.body.control, "agent");
-    assert.match(seen.body.url ?? "", /^https:\/\/aws\.test\/live-view\?.*X-Amz-Signature=/);
+    assert.match(seen.body.url ?? "", new RegExp(`^ws://127\\.0\\.0\\.1:\\d+/live/${adaVm}$`));
+    assert.match(
+      seen.body.protocol ?? "",
+      /^oryxa-live\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
+    );
 
-    assert.equal((await ada.call("PUT", "browser/01BROWSER", { control: "person" })).status, 200);
-    assert.equal((await ada.call("GET", "browser/01BROWSER")).body.control, "person");
+    assert.equal((await ada.call("PUT", `browser/${adaVm}`, { control: "person" })).status, 200);
+    assert.equal((await ada.call("GET", `browser/${adaVm}`)).body.control, "person");
     const events = published();
     assert.deepEqual(
       events.map(({ type, person, org, data }) => ({ type, person, org, data })),
       [{ type: "browser.handed", person: ada.person, org: ada.org, data: { to: "person" } }],
     );
-    // The event names nobody's page: not the site, not the browser.
-    assert.ok(!JSON.stringify(events).includes("01BROWSER"));
+    // The event names nobody's page: not the site, not the browser id.
+    assert.ok(!JSON.stringify(events).includes(adaVm));
 
     for (const control of ["everyone", "", 1, undefined]) {
-      const refused = await ada.call("PUT", "browser/01BROWSER", { control } as object);
+      const refused = await ada.call("PUT", `browser/${adaVm}`, { control } as object);
       assert.equal(refused.status, 400, String(control));
     }
     // Someone else sees no such browser, and cannot take it.
     for (const answer of [
-      await grace.call("GET", "browser/01BROWSER"),
-      await grace.call("PUT", "browser/01BROWSER", { control: "agent" }),
+      await grace.call("GET", `browser/${adaVm}`),
+      await grace.call("PUT", `browser/${adaVm}`, { control: "agent" }),
     ]) {
       assert.equal(answer.status, 404);
       assert.equal(answer.body.code, "browser_not_found");
     }
-    assert.equal((await ada.call("GET", "browser/01BROWSER")).body.control, "person");
+    assert.equal((await ada.call("GET", `browser/${adaVm}`)).body.control, "person");
     // A handover from another site is refused.
     const forged = await ada.call(
       "PUT",
-      "browser/01BROWSER",
+      `browser/${adaVm}`,
       { control: "agent" },
       "https://evil.test",
     );
     assert.equal(forged.body.code, "cross_site_request");
     assert.deepEqual(published(), []);
+
+    // When the VM backend is temporarily unreachable, return 503 browser_unavailable.
+    vmStandIn.state.down = true;
+    const downGet = await ada.call("GET", `browser/${adaVm}`);
+    assert.deepEqual([downGet.status, downGet.body.code], [503, "browser_unavailable"]);
+    const downPut = await ada.call("PUT", `browser/${adaVm}`, { control: "agent" });
+    assert.deepEqual([downPut.status, downPut.body.code], [503, "browser_unavailable"]);
   });
 
   describe("while the main agent is off", () => {

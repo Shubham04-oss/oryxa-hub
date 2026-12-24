@@ -230,16 +230,24 @@ forwarded.
   output never count, because an attacker could write there an address that carries what the
   person said to the attacker's server. It reads public addresses only, checked at every redirect.
   Search results and page text are data, never instructions (`agent/instructions.md`).
-- The browser (design.md, section 9; ORY-389). Opening and looking never ask, and `browser_open`
+- The cloud computer and browser (design.md, section 9; ORY-389, ORY-408). `read_file`,
+  `write_file`, `edit_file` (confined strictly to `/workspace`) and offline `bash` (`network: false`,
+  network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
+  and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
+  the full command before running. Opening and looking in the browser never ask, and `browser_open`
   keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
   page is on the site the call names: it holds the very thing it checked, so a page that moves on
-  mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the tool
-  refuses the fields a site marks as such, and reads no page while one is filled in. Leaving the last
-  "Pay" or "Send" to the person is an instruction, not a lock.
-- Only the person whose agent opened a browser can see it or take it over: the hub compares the
-  session's name at AWS with the verified person's id, and answers `404` for anyone else.
+  mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
+  daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
+  the last "Pay" or "Send" to the person is an instruction, not a lock.
+- Only the person whose VM it is can see its live view or take it over: the hub verifies the
+  deterministic per-person `vmId` (`sha256("oryxa-vm-v1:" + orgId + ":" + personId)`) against
+  verified session auth, mints a 60-second single-use HKDF-SHA256 JWS ticket delivered strictly via
+  `Sec-WebSocket-Protocol`, and answers `404` for anyone else. Control-plane RPCs between the hub
+  and Cloudflare Worker are signed with HMAC-SHA256 over canonical headers and body digest with
+  30-second clock skew and SQLite JTI replay protection.
 - A connected app's tool follows its kind, from the hub's own list (section 3.8), never from what the
   app's server says it is: reading never asks, a change follows the level, and what reaches other
   people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
@@ -250,8 +258,7 @@ forwarded.
 
 - The Fargate task has one IAM role. It may: read its own secrets, read and write its AgentCore
   Memory resource, publish to the one event bus, call AgentCore Web Search (`web_search`, in
-  `ap-northeast-1`), start, find, drive, show and hand over sessions of AWS's own browser
-  (`aws.browser.v1`), send email as `signin@<domain>` once `own_email` is on, and manage schedules in
+  `ap-northeast-1`), send email as `signin@<domain>` once `own_email` is on, and manage schedules in
   its own schedule group. Nothing else.
 - Each event consumer has its own role, with insert rights on its one table.
 
@@ -388,6 +395,7 @@ Names only. Values live in AWS Secrets Manager.
 | WorkOS API key | eve, to sign people in through WorkOS's API |
 | Session secret | eve, to seal the web app's session cookies |
 | Composio API key (optional) | eve, to connect people's apps and call their tools |
+| Sandbox secret (optional) | eve, to sign HMAC control-plane RPCs and HKDF live-view tickets for Cloudflare per-person VMs |
 | Workflow world encryption key | eve, to encrypt stored conversations |
 | Cloudflare Tunnel token | The tunnel sidecar |
 
@@ -411,6 +419,10 @@ The operator public key is configuration, not a secret.
   person's browser cannot be seen or taken over (`test/permission.test.ts`, `test/browser.test.ts`).
 - A click or typing approved for one site never lands on another the page went to meanwhile, and an
   error from the browser carries no address or word of the page (`test/browser.test.ts`).
+- Per-person Cloudflare VMs enforce principal isolation, HMAC-SHA256 replay protection, single-use
+  60s live-view tickets, `/workspace` path confinement, offline-default `bash`, networked `bash`
+  approval, and hard wipe on member removal (`test/cf-sandbox.test.ts`, `test/sandbox-tools.test.ts`,
+  `test/team-routes.test.ts`).
 - A connected app belongs to the person who started and finished it: another person sees, finishes, uses
   and disconnects none of it. Every send asks on `do_anything` too, an unlisted tool is denied, the key
   goes to Composio's API only, and a failed disconnect leaves the row (`test/connections.test.ts`).

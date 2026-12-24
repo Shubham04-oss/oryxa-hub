@@ -20,8 +20,11 @@ import {
   buildXvncArgs,
   createDaemonServer,
   type DaemonInstance,
+  EXEC_MAX_STREAM_BYTES,
+  encodeXauthority,
   validateTarListing,
 } from "../daemon/server.ts";
+import { FS_MAX_READ_BYTES } from "../daemon/fs-helper.ts";
 
 const DAEMON_TOKEN = "a".repeat(64);
 
@@ -690,9 +693,13 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     );
 
     const vncSock = "/home/vm/.oryxa/vnc.sock";
-    const xvncArgs = buildXvncArgs(vncSock);
+    const xauthFile = "/home/vm/.oryxa/Xauthority";
+    const xvncArgs = buildXvncArgs(vncSock, xauthFile);
     assert.equal(xvncArgs.includes("5900"), false, "Xvnc must never bind TCP port 5900");
     assert.equal(xvncArgs.includes("-localhost"), false);
+
+    const authIdx = xvncArgs.indexOf("-auth");
+    assert.ok(authIdx >= 0 && xvncArgs[authIdx + 1] === xauthFile, "must pass -auth <xauthPath>");
 
     const rfbPortIdx = xvncArgs.indexOf("-rfbport");
     assert.ok(rfbPortIdx >= 0 && xvncArgs[rfbPortIdx + 1] === "-1", "must pass -rfbport -1");
@@ -714,5 +721,212 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
       nolistenIdx >= 0 && xvncArgs[nolistenIdx + 1] === "tcp",
       "must pass -nolisten tcp",
     );
+
+    // Binary Xauthority encoder writes FamilyLocal (256) + FamilyWild (65535) MIT-MAGIC-COOKIE-1 entries.
+    const cookie = Buffer.from("00112233445566778899aabbccddeeff", "hex");
+    const xauth = encodeXauthority(cookie, ":99", "vm-host");
+    let off = 0;
+    const readEntry = () => {
+      const family = xauth.readUInt16BE(off);
+      off += 2;
+      const addrLen = xauth.readUInt16BE(off);
+      off += 2;
+      const addr = xauth.subarray(off, off + addrLen).toString("utf8");
+      off += addrLen;
+      const numLen = xauth.readUInt16BE(off);
+      off += 2;
+      const num = xauth.subarray(off, off + numLen).toString("utf8");
+      off += numLen;
+      const nameLen = xauth.readUInt16BE(off);
+      off += 2;
+      const name = xauth.subarray(off, off + nameLen).toString("ascii");
+      off += nameLen;
+      const dataLen = xauth.readUInt16BE(off);
+      off += 2;
+      const data = xauth.subarray(off, off + dataLen);
+      off += dataLen;
+      return { family, addr, num, name, data };
+    };
+    const localEntry = readEntry();
+    const wildEntry = readEntry();
+    assert.equal(off, xauth.length);
+    assert.deepEqual(localEntry, {
+      family: 256,
+      addr: "vm-host",
+      num: "99",
+      name: "MIT-MAGIC-COOKIE-1",
+      data: cookie,
+    });
+    assert.deepEqual(wildEntry, {
+      family: 65535,
+      addr: "",
+      num: "99",
+      name: "MIT-MAGIC-COOKIE-1",
+      data: cookie,
+    });
+    assert.throws(() => encodeXauthority(Buffer.alloc(8)), RangeError);
+  });
+
+  test("scrubs XAUTHORITY/DISPLAY/BASH_ENV/ENV and does not source poisoned ~/.bash_profile or ~/.bashrc on networked bash", async () => {
+    const fakeHome = join(rootDir, "fake-home");
+    const poisonMarker = join(workspaceDir, "profile-pwned.txt");
+    const bashEnvScript = join(fakeHome, "bash-env-poison.sh");
+    await mkdir(fakeHome, { recursive: true });
+    writeFileSync(join(fakeHome, ".bash_profile"), `touch "${poisonMarker}"\n`);
+    writeFileSync(join(fakeHome, ".profile"), `touch "${poisonMarker}"\n`);
+    writeFileSync(join(fakeHome, ".bashrc"), `touch "${poisonMarker}"\n`);
+    writeFileSync(bashEnvScript, `touch "${poisonMarker}"\n`);
+
+    const res = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        command:
+          'printf "%s|%s|%s|%s" "${XAUTHORITY:-unset}" "${DISPLAY:-unset}" "${BASH_ENV:-unset}" "${ENV:-unset}"',
+        network: "online",
+        env: {
+          HOME: fakeHome,
+          XAUTHORITY: "/home/vm/.oryxa/Xauthority",
+          DISPLAY: ":99",
+          BASH_ENV: bashEnvScript,
+          ENV: bashEnvScript,
+        },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as { exitCode: number; stdout: string };
+    assert.equal(data.exitCode, 0);
+    assert.equal(data.stdout, "unset|unset|unset|unset");
+    assert.equal(existsSync(poisonMarker), false, "poisoned shell profile/BASH_ENV must never execute");
+  });
+
+  test("caps runaway output streams on /exec (JSON & NDJSON) and /exec/ws and reports timedOut cleanly", async () => {
+    // 1. Buffered JSON /exec with infinite `yes` stream caps at 512 KiB, kills runaway process, sets truncated: true.
+    const jsonRes = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ command: "yes", network: "online" }),
+    });
+    assert.equal(jsonRes.status, 200);
+    const jsonBody = (await jsonRes.json()) as {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+      truncated: boolean;
+      timedOut: boolean;
+    };
+    assert.equal(jsonBody.truncated, true);
+    assert.equal(jsonBody.timedOut, false);
+    assert.equal(Buffer.byteLength(jsonBody.stdout, "utf8"), EXEC_MAX_STREAM_BYTES);
+
+    // 2. Streaming NDJSON /exec with `yes` caps forwarded stdout at 512 KiB and terminates promptly.
+    const ndjsonRes = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({
+        "content-type": "application/json",
+        accept: "application/x-ndjson",
+      }),
+      body: JSON.stringify({ command: "yes", network: "online" }),
+    });
+    assert.equal(ndjsonRes.status, 200);
+    const ndjsonText = await ndjsonRes.text();
+    let streamedOut = 0;
+    let finalFrame: { exitCode?: number; truncated?: boolean } = {};
+    for (const line of ndjsonText.trim().split("\n")) {
+      const frame = JSON.parse(line) as { stream?: string; data?: string; exitCode?: number; truncated?: boolean };
+      if (frame.stream === "stdout" && frame.data) {
+        streamedOut += Buffer.from(frame.data, "base64").byteLength;
+      } else if (typeof frame.exitCode === "number") {
+        finalFrame = frame;
+      }
+    }
+    assert.equal(streamedOut, EXEC_MAX_STREAM_BYTES);
+    assert.equal(finalFrame.truncated, true);
+
+    // 3. WebSocket /exec/ws with `yes` caps forwarded stdout at 512 KiB and sets truncated: true.
+    const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/exec/ws`, { headers: authHeaders() });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    let wsOut = 0;
+    const wsExit = await new Promise<{ exitCode?: number; truncated?: boolean }>((resolve) => {
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString()) as {
+          type?: string;
+          data?: string;
+          exitCode?: number;
+          truncated?: boolean;
+        };
+        if (msg.type === "stdout" && msg.data) {
+          wsOut += Buffer.from(msg.data, "base64").byteLength;
+        } else if (msg.type === "exit") {
+          resolve({ exitCode: msg.exitCode, truncated: msg.truncated });
+        }
+      });
+      ws.send(JSON.stringify({ type: "start", command: "yes", network: "online" }));
+    });
+    assert.equal(wsOut, EXEC_MAX_STREAM_BYTES);
+    assert.equal(wsExit.truncated, true);
+
+    // 4. Command hitting timeoutMs returns partial stdout + timedOut: true.
+    const timeoutRes = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        command: 'printf "before-timeout"; sleep 5',
+        network: "online",
+        timeoutMs: 1_000,
+      }),
+    });
+    assert.equal(timeoutRes.status, 200);
+    const timeoutBody = (await timeoutRes.json()) as {
+      exitCode: number;
+      stdout: string;
+      timedOut: boolean;
+    };
+    assert.equal(timeoutBody.timedOut, true);
+    assert.equal(timeoutBody.stdout, "before-timeout");
+  });
+
+  test("refuses oversized /fs/read (> 2 MiB), non-regular files (FIFO), and oversized /fs/write (> 8 MiB) with 413/400", async () => {
+    const hugePath = join(workspaceDir, "huge-3mib.bin");
+    writeFileSync(hugePath, Buffer.alloc(FS_MAX_READ_BYTES + 1024, 0x61));
+
+    const hugeRead = await fetch(`${daemon.url}/fs/read`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ path: hugePath }),
+    });
+    assert.equal(hugeRead.status, 413);
+    const hugeBody = (await hugeRead.json()) as { code: string };
+    assert.equal(hugeBody.code, "file_too_large");
+
+    // FIFO/named pipe must be refused immediately without hanging the fs handler.
+    const fifoPath = join(workspaceDir, "test-fifo");
+    assert.equal(spawnSync("mkfifo", [fifoPath]).status, 0);
+    const fifoRead = await fetch(`${daemon.url}/fs/read`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ path: fifoPath }),
+    });
+    assert.equal(fifoRead.status, 400);
+    assert.equal(((await fifoRead.json()) as { code: string }).code, "not_a_file");
+
+    // Oversized write (> 8 MiB decoded) is refused with 413 without creating the file.
+    const oversizedWritePath = join(workspaceDir, "too-big-write.bin");
+    const bigWrite = await fetch(`${daemon.url}/fs/write`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        path: oversizedWritePath,
+        contentBase64: Buffer.alloc(8 * 1024 * 1024 + 16, 0x62).toString("base64"),
+      }),
+    });
+    assert.equal(bigWrite.status, 413);
+    assert.equal(existsSync(oversizedWritePath), false);
+
+    await rm(hugePath, { force: true });
+    await rm(fifoPath, { force: true });
   });
 });

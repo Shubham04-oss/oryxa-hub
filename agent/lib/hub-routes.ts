@@ -17,6 +17,7 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { deliver, isLive, MAC_KEY, openLink, SEATS, upBody } from "#lib/mac-link.ts";
+import { VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -85,9 +86,13 @@ const conversationNotFound = () =>
 
 const browserNotFound = () =>
   refuse(404, "browser_not_found", "That browser has closed, or is not yours.");
-/** A hub without a browser has none to show. */
+/** A hub without a browser has none to show; an unreachable VM is temporarily unavailable. */
 const noBrowser = (error: unknown): undefined => {
-  if (!(error instanceof BrowserUnavailable)) throw error;
+  if (error instanceof BrowserUnavailable) return undefined;
+  if (error instanceof VmUnavailable) {
+    throw refuse(503, "browser_unavailable", "The browser is temporarily unavailable.");
+  }
+  throw error;
 };
 
 // ponytail: no laptop can be paired until the second build adds devices, so only cloud is offered.
@@ -716,7 +721,7 @@ export function hubHandlers(
       return answer(200, view);
     }),
 
-    /** Take over and Give back: AWS holds who has the page, so nothing is written here. */
+    /** Take over and Give back: the person's VM holds who has the page, so nothing is written here. */
     handBrowser: route(async (request, person, { params, waitUntil }) => {
       const to = controlIn(await body(request));
       const id = params.id ?? "";

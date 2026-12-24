@@ -2,11 +2,14 @@
 // or as a persistent stdio JSON-line worker owned by the `agent` OS user so `0600`/`0700` files
 // and directories created by `/exec` are always accessible to `/fs/*`.
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, posix, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const MAX_SYMLINK_HOPS = 16;
+export const FS_MAX_READ_BYTES = 2 * 1024 * 1024;
+export const FS_MAX_WRITE_BYTES = 8 * 1024 * 1024;
+const READ_CHUNK_BYTES = 64 * 1024;
 
 export class PathRefused extends Error {
   override name = "PathRefused";
@@ -167,7 +170,48 @@ export async function executeFsOperation(
           body: { ok: false, code: "is_directory", error: "Path is a directory." },
         };
       }
-      const bytes = await readFile(target);
+      if (!info.isFile()) {
+        return {
+          status: 400,
+          body: { ok: false, code: "not_a_file", error: "Path is not a regular file." },
+        };
+      }
+      if (info.size > FS_MAX_READ_BYTES) {
+        return {
+          status: 413,
+          body: {
+            ok: false,
+            code: "file_too_large",
+            error: "File exceeds maximum readable size (2 MiB).",
+          },
+        };
+      }
+      // Stream bounded chunks so a file growing after stat() can never OOM the worker.
+      const fh = await open(target, "r");
+      const chunks: Buffer[] = [];
+      let total = 0;
+      try {
+        for (;;) {
+          const buf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+          const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+          if (bytesRead === 0) break;
+          total += bytesRead;
+          if (total > FS_MAX_READ_BYTES) {
+            return {
+              status: 413,
+              body: {
+                ok: false,
+                code: "file_too_large",
+                error: "File exceeds maximum readable size (2 MiB).",
+              },
+            };
+          }
+          chunks.push(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+        }
+      } finally {
+        await fh.close();
+      }
+      const bytes = Buffer.concat(chunks, total);
       return {
         status: 200,
         body: {
@@ -187,15 +231,43 @@ export async function executeFsOperation(
               contentBase64: body.contentBase64 as string | undefined,
             },
           ];
+      const maxEncodedLen = Math.ceil((FS_MAX_WRITE_BYTES + 3) * (4 / 3));
+      const decoded: { target: string; data: Buffer }[] = [];
+      let totalBytes = 0;
       for (const file of batch) {
+        const encoded = String(file.contentBase64 ?? "");
+        if (encoded.length > maxEncodedLen) {
+          return {
+            status: 413,
+            body: {
+              ok: false,
+              code: "file_too_large",
+              error: "Write payload exceeds maximum allowed size (8 MiB).",
+            },
+          };
+        }
+        const data = Buffer.from(encoded, "base64");
+        totalBytes += data.byteLength;
+        if (totalBytes > FS_MAX_WRITE_BYTES) {
+          return {
+            status: 413,
+            body: {
+              ok: false,
+              code: "file_too_large",
+              error: "Write payload exceeds maximum allowed size (8 MiB).",
+            },
+          };
+        }
         const target = await confinePath(String(file.path ?? ""));
+        decoded.push({ target, data });
+      }
+      for (const { target, data } of decoded) {
         await mkdir(dirname(target), { recursive: true });
         // Re-check final component with lstat right before write to prevent symlink TOCTOU.
         const existing = await lstat(target).catch(() => null);
         if (existing?.isSymbolicLink()) {
           await confinePath(target);
         }
-        const data = Buffer.from(String(file.contentBase64 ?? ""), "base64");
         await writeFile(target, data);
       }
       return { status: 200, body: { ok: true, written: batch.length } };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +9,7 @@ import * as z from "zod";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { transaction } from "#lib/db.ts";
+import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import {
   askMac,
@@ -1059,23 +1060,38 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...["eve__search", "eve__tool", "connect_app", "change_profile"],
     ...["browser_open", "browser_look", "browser_act"],
   ];
-  /** The hub's own, some of which are still to come: the Mac's agent has a shell, files and the web. */
+  /** The hub's own tools kept off the Mac: the Mac's agent has its own shell, files and web. */
   const KEPT = [
-    ...["web_search", "read_page", "bash", "read_file", "write_file", "edit_file"],
+    ...["web_search", "read_page", ...SANDBOX_TOOLS],
     ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
   ];
 
   test("the Mac is offered only the hub's tools on the list for it", async () => {
+    // Every real tool file in agent/tools/ is explicitly accounted for, and no cloud VM tool is offered.
+    const realTools = readdirSync(new URL("../agent/tools", import.meta.url))
+      .filter((file) => file.endsWith(".ts"))
+      .map((file) => file.slice(0, -3))
+      .sort();
+    for (const tool of SANDBOX_TOOLS) {
+      assert.ok(realTools.includes(tool), `${tool} exists in agent/tools/`);
+      assert.ok(!TOOLS.includes(tool), `${tool} is never offered to the Mac`);
+    }
+    for (const tool of realTools) {
+      assert.ok(
+        TOOLS.includes(tool) || KEPT.includes(tool),
+        `${tool} in agent/tools/ is classified for Mac turns`,
+      );
+    }
     const { mac, model } = await onTheirMac();
-    const tools = [...KEPT, ...TOOLS].map((name) => ({ ...OFFERED[0], name }));
+    const tools = [...new Set([...realTools, ...KEPT, ...TOOLS])].map((name) => ({
+      ...OFFERED[0],
+      name,
+    }));
     void partsOf(await model.doStream({ prompt: [user("Hi")], tools }));
     await settle();
     const [down] = mac.asked();
     assert.ok(down?.type === "turn");
-    assert.deepEqual(
-      down.tools.map(({ name }) => name),
-      TOOLS,
-    );
+    assert.deepEqual(down.tools.map(({ name }) => name).sort(), [...TOOLS].sort());
   });
 
   /** What comes of one call the Mac sends up, on a turn's first step and on the one after an answer. */

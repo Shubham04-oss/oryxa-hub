@@ -54,7 +54,7 @@ registerHooks({
   },
 });
 
-const { UserVm } = await import("../src/user-vm.ts");
+const { CONTROL_DISCONNECT_GRACE_MS, CONTROL_MAX_MS, UserVm } = await import("../src/user-vm.ts");
 type Env = import("../src/user-vm.ts").Env;
 
 // Cloudflare Workers globals used by `@cloudflare/containers` `Container.containerFetch()`.
@@ -295,10 +295,14 @@ function createFakeHarness(options: { bootDelayMs?: number } = {}) {
   };
 }
 
-async function signedPost(path: string, bodyObj: Record<string, unknown>): Promise<Request> {
-  const body = JSON.stringify(bodyObj);
+async function signedRequest(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  bodyObj?: Record<string, unknown>,
+): Promise<Request> {
+  const body = bodyObj !== undefined ? JSON.stringify(bodyObj) : "";
   const headers = await signControlRequest({
-    method: "POST",
+    method,
     path,
     orgId: ORG_ID,
     personId: PERSON_ID,
@@ -306,10 +310,17 @@ async function signedPost(path: string, bodyObj: Record<string, unknown>): Promi
     secret: SECRET,
   });
   return new Request(`https://vm.internal${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body,
+    method,
+    headers: {
+      ...(body ? { "content-type": "application/json" } : {}),
+      ...headers,
+    },
+    body: body || undefined,
   });
+}
+
+async function signedPost(path: string, bodyObj: Record<string, unknown>): Promise<Request> {
+  return signedRequest("POST", path, bodyObj);
 }
 
 describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety", () => {
@@ -483,5 +494,150 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       harness.daemonHits.filter((h) => h.path === "/backup/restore?target=workspace").length,
       2,
     );
+  });
+
+  test("auto-expires abandoned Take over after 60s disconnect grace, 30m max, and on container stop/sleep", async () => {
+    const harness = createFakeHarness({ bootDelayMs: 5 });
+    let clockMs = 1_766_600_000_000;
+    class ClockUserVm extends UserVm {
+      protected override nowMs(): number {
+        return clockMs;
+      }
+    }
+
+    const vm = new ClockUserVm(
+      harness.ctx as unknown as ConstructorParameters<typeof UserVm>[0],
+      harness.env,
+    );
+    await harness.awaitInit();
+
+    // Person takes over control with 0 live sockets connected.
+    const takeOver = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver.status, 200);
+    await takeOver.json();
+
+    // Within 60s grace window, browser automation still receives 409 page_held.
+    clockMs += CONTROL_DISCONNECT_GRACE_MS - 5_000;
+    const heldRes = await vm.fetch(
+      await signedPost("/v1/browser/open", { url: "https://example.com" }),
+    );
+    assert.equal(heldRes.status, 409);
+    assert.equal(((await heldRes.json()) as { code: string }).code, "page_held");
+
+    // Once 60s disconnect grace passes, control auto-expires back to agent lazily on next request!
+    clockMs += 5_000;
+    const statusRes = await vm.fetch(await signedRequest("GET", "/v1/browser/status"));
+    assert.equal(statusRes.status, 200);
+    assert.equal(((await statusRes.json()) as { control: string }).control, "agent");
+
+    const openAfterExpiry = await vm.fetch(
+      await signedPost("/v1/browser/open", { url: "https://example.com" }),
+    );
+    assert.equal(openAfterExpiry.status, 200);
+    await openAfterExpiry.json();
+
+    // Hard 30-minute cap also auto-expires even when no disconnect timestamp is set.
+    const takeOver2 = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver2.status, 200);
+    await takeOver2.json();
+    harness.sql.meta.delete("control_disconnected_at");
+    clockMs += CONTROL_MAX_MS;
+    await vm.expireAbandonedControl();
+    const statusAfterMax = await vm.fetch(await signedRequest("GET", "/v1/browser/status"));
+    assert.equal(((await statusAfterMax.json()) as { control: string }).control, "agent");
+
+    // Container stop (onStop) and inactivity sleep (onActivityExpired) reset control to agent.
+    const takeOver3 = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver3.status, 200);
+    await takeOver3.json();
+    harness.simulateSilentContainerStop();
+    vm.onStop({ exitCode: 0, reason: "exit" });
+    assert.equal(harness.sql.meta.get("control"), "agent");
+
+    const takeOver4 = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver4.status, 200);
+    await takeOver4.json();
+    await vm.onActivityExpired();
+    assert.equal(harness.sql.meta.get("control"), "agent");
+  });
+
+  test("cleanup/status/close calls never wake a wiped or sleeping VM or clear the wiped flag", async () => {
+    const harness = createFakeHarness({ bootDelayMs: 5 });
+    const vm = new UserVm(
+      harness.ctx as unknown as ConstructorParameters<typeof UserVm>[0],
+      harness.env,
+    );
+    await harness.awaitInit();
+
+    // Boot once, then hard-wipe.
+    const bootRes = await vm.fetch(await signedPost("/v1/fs/stat", { path: "/workspace" }));
+    assert.equal(bootRes.status, 200);
+    await bootRes.json();
+    assert.equal(harness.startTokens.length, 1);
+
+    const wipeRes = await vm.fetch(await signedRequest("DELETE", "/v1/vm"));
+    assert.equal(wipeRes.status, 200);
+    await wipeRes.json();
+    assert.equal(harness.sql.meta.get("wiped"), "1");
+
+    // Trailing onSessionEnd cleanup, status check, browser close, and Give back must NOT wake or unwipe!
+    const cleanupRes = await vm.fetch(
+      await signedPost("/v1/fs/remove", {
+        path: "/tmp/.eve/sessions/ses_1",
+        force: true,
+        recursive: true,
+        cleanupOnly: true,
+      }),
+    );
+    assert.equal(cleanupRes.status, 200);
+    assert.equal(((await cleanupRes.json()) as { skipped?: boolean }).skipped, true);
+
+    const statusRes = await vm.fetch(await signedRequest("GET", "/v1/browser/status"));
+    assert.equal(statusRes.status, 200);
+    assert.equal(((await statusRes.json()) as { control: string }).control, "agent");
+
+    const closeRes = await vm.fetch(await signedPost("/v1/browser/close", {}));
+    assert.equal(closeRes.status, 200);
+    await closeRes.json();
+
+    const giveBackRes = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "agent" }),
+    );
+    assert.equal(giveBackRes.status, 200);
+    await giveBackRes.json();
+
+    assert.equal(harness.sql.meta.get("wiped"), "1", "wiped flag must stay set after cleanup/status calls");
+    assert.equal(harness.startTokens.length, 1, "wiped VM must not boot on cleanup/status/close");
+    assert.equal(harness.sql.schedules.size, 0, "wiped VM must not schedule backups");
+
+    // Only a genuine active-work call provisions a fresh container cleanly.
+    const reactivatedRes = await vm.fetch(await signedPost("/v1/fs/stat", { path: "/workspace" }));
+    assert.equal(reactivatedRes.status, 200);
+    await reactivatedRes.json();
+    assert.equal(harness.sql.meta.get("wiped"), "0");
+    assert.equal(harness.startTokens.length, 2);
+
+    // When a non-wiped VM is sleeping, cleanupOnly /v1/fs/remove also skips without waking it.
+    harness.simulateSilentContainerStop();
+    vm.onStop({ exitCode: 0, reason: "exit" });
+    const sleepCleanup = await vm.fetch(
+      await signedPost("/v1/fs/remove", {
+        path: "/tmp/.eve/sessions/ses_2",
+        force: true,
+        recursive: true,
+        cleanupOnly: true,
+      }),
+    );
+    assert.equal(sleepCleanup.status, 200);
+    assert.equal(((await sleepCleanup.json()) as { skipped?: boolean }).skipped, true);
+    assert.equal(harness.startTokens.length, 2, "cleanupOnly must not wake a sleeping container");
   });
 });
