@@ -40,6 +40,9 @@ type Note = {
   delta?: string;
   item?: Item;
   command?: string | null;
+  /** One of the hub's tools, and what Codex would give it. */
+  tool?: string;
+  arguments?: unknown;
   turn?: { id: string; status: string; error: { codexErrorInfo: unknown } | null };
 };
 type Message = { id?: number; method?: string; params?: Note; result?: unknown; error?: unknown };
@@ -281,6 +284,7 @@ export function codex(
 
   return {
     check,
+    keepsTools: true,
 
     async signIn() {
       if (!found) return;
@@ -292,7 +296,7 @@ export function codex(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose }: Opening) {
+    open({ folder, emit, ask, choose, tools }: Opening) {
       // One process for the conversation, started by its first message, as with Claude.
       type Live = ReturnType<typeof connect> & { child: ChildProcess; ready: Promise<unknown> };
       let live: Live | undefined;
@@ -304,6 +308,12 @@ export function codex(
       let closed = false;
       /** Grows when a reply is cut short: the questions it asked no longer want an answer. */
       let cut = 0;
+      /** The hub's tools at work for this reply. Codex doesn't say when it gives up on one. */
+      let calls = new AbortController();
+      const giveUp = () => {
+        calls.abort();
+        calls = new AbortController();
+      };
 
       function tell(event: TurnEvent) {
         if (closed) return;
@@ -312,6 +322,7 @@ export function codex(
           clearTimeout(stopping);
           stopping = undefined;
           turn = undefined;
+          giveUp();
           if (event.end !== "done") cut++;
           if (event.end === "limit") usedUpUntil = event.until;
           if (event.end === "done") usedUpUntil = undefined;
@@ -384,6 +395,15 @@ export function codex(
       }
       const changing = new Map<string, Changed[]>();
 
+      /** Has the hub run one of its tools, with its own approvals, and puts the answer as Codex does. */
+      async function hubs({ tool, arguments: input }: Note) {
+        const known = closed ? undefined : tools?.().find(({ name }) => name === tool);
+        const { output, isError } = known
+          ? await known.run(input ?? {}, calls.signal)
+          : { output: "There is no such tool any more.", isError: true };
+        return { contentItems: [{ type: "inputText", text: output }], success: !isError };
+      }
+
       function launch(app: { codex: string; path: string }): Live {
         settle(home, own);
         const readable = programs(app.path, realpathSync(homedir()));
@@ -396,6 +416,7 @@ export function codex(
         const read = reader(folder);
         const hear = async ({ id, method, params = {} }: Message & { method: string }) => {
           if (id !== undefined) {
+            if (method === "item/tool/call") return link.write({ id, result: await hubs(params) });
             const answers = /^item\/(commandExecution|fileChange)\/requestApproval$/.test(method);
             if (!answers) return link.write({ id, error: { code: -32601, message: "not here" } });
             const yes = !closed && (await may(method, params));
@@ -432,6 +453,15 @@ export function codex(
             approvalPolicy: "on-request",
             approvalsReviewer: "user",
             developerInstructions: instructions(folder, agent.about),
+            // On resuming, Codex goes by those the conversation began with (`keepsTools`).
+            ...(tools && {
+              dynamicTools: tools().map(({ name, description, inputSchema }) => ({
+                type: "function",
+                name,
+                description,
+                inputSchema,
+              })),
+            }),
           };
           const { thread: opened } = (await (conversation
             ? link.call("thread/resume", { ...thread, threadId: conversation })
@@ -484,6 +514,7 @@ export function codex(
         },
         stop() {
           cut++;
+          giveUp();
           if (!live || !busy || stopping) return;
           stopping = setTimeout(() => live?.child.kill(), patience);
           // Before the turn has begun there is nothing to interrupt yet: done when it does.
@@ -492,6 +523,7 @@ export function codex(
         close() {
           closed = true;
           clearTimeout(stopping);
+          giveUp();
           finish();
         },
       };

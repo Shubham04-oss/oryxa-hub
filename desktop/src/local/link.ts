@@ -1,9 +1,11 @@
 // The hub's own chats, answered on this Mac: a line held open to the hub, down which turns come, and
 // the numbered events that go back (agent/lib/mac-link.ts has the hub's end, docs/design.md the why).
 // Runs in main only. The web app's page gets none of this, nor the key that proves this Mac.
+import { randomUUID } from "node:crypto";
+import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
 import type { Down, Up } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, type LocalAgent, localAgent } from "./agent.ts";
-import type { Agent, App, Driver, Question } from "./driver.ts";
+import type { Agent, Answer, App, Driver, HubTool, Question } from "./driver.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
 export const SILENCE_MS = 70_000;
@@ -85,7 +87,17 @@ type Chat = {
   /** The newest message of the chat that this agent was given. */
   seen: number;
   idle?: NodeJS.Timeout;
+  /** The hub's tools, as its newest message brought them. */
+  tools: readonly HubTool[];
+  /** The one of them the hub is at. Its step is over, so what the agent says waits for the next. */
+  call?: { id: string; done: (answer: Answer) => void; held: News[] };
+  /** Settles once the hub is done with every call so far. */
+  calls: Promise<unknown>;
 };
+
+const NOT_RUN: Answer = { output: "This action was not run.", isError: true };
+/** Never a plain failure: the agent would try again, and could send an email twice. */
+const UNKNOWN: Answer = { output: MAY_HAVE_RUN, isError: true };
 
 /** A step is one line in the chat: what a command writes into a file stays on this Mac. */
 const oneLine = (text: string) => {
@@ -229,13 +241,16 @@ export function macLink({
       if (!run || run.over) return;
       // It asked the person something, and has yet to hear that it is stopped.
       if (run.question && event.type !== "end") return;
-      if (event.type === "text") return add(run, { type: "text", text: event.text });
+      const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
+      if (event.type === "text") return tell({ type: "text", text: event.text });
       if (event.type === "call") {
         const { id, kind, text } = event.call;
-        return add(run, { type: "step", step: id, kind, text: oneLine(text) });
+        // One of the hub's tools: the hub shows it itself, and passes over the end of it below.
+        if (kind === "tool") return;
+        return tell({ type: "step", step: id, kind, text: oneLine(text) });
       }
       if (event.type === "called")
-        return add(run, { type: "stepped", step: event.id, outcome: event.outcome });
+        return tell({ type: "stepped", step: event.id, outcome: event.outcome });
       if (event.type === "choose") {
         // The chat is where they answer, so the question ends the reply and waits there.
         const asked = event.choices.map(({ question, options }) =>
@@ -247,24 +262,63 @@ export function macLink({
           ].join("\n"),
         );
         run.question = true;
-        add(run, { type: "text", text: `\n\n${asked.join("\n\n")}` });
+        tell({ type: "text", text: `\n\n${asked.join("\n\n")}` });
         return chat.agent.stop();
       }
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
-      add(run, { type: "end", end, ...(event.until && { until: event.until }) });
+      tell({ type: "end", end, ...(event.until && { until: event.until }) });
       finished(session, chat, run);
     };
     const now: Agent = { about: "", permission: "ask", paused: false };
     const chat: Chat = {
-      agent: localAgent(drivers, folder, () => chat.now, show),
+      agent: localAgent(
+        drivers,
+        folder,
+        () => chat.now,
+        show,
+        () => chat.tools,
+      ),
       now,
       seen: -1,
+      tools: [],
+      calls: Promise.resolve(),
     };
     chats.set(session, chat);
     const idle = [...chats].filter(([, { run }]) => run?.over);
     for (const [old] of idle.slice(0, Math.max(0, chats.size - MOST_CHATS))) close(old);
     return chat;
+  }
+
+  /**
+   * Has the hub run one of its tools. One at a time: a call ends the hub's step, and what the tool
+   * answers starts the next. The agent may give up on one, but the next still waits for the hub.
+   */
+  function use(chat: Chat, tool: string, input: unknown, signal: AbortSignal): Promise<Answer> {
+    const answer = chat.calls.then(
+      () =>
+        new Promise<Answer>((done) => {
+          const { run } = chat;
+          const open = run && !run.over && !run.dropped && !run.question;
+          if (signal.aborted || !open || run.log.at(-1)?.type === "end") return done(NOT_RUN);
+          const id = randomUUID();
+          // The hub takes only named values, and says itself what is missing.
+          const named = typeof input === "object" && input && !Array.isArray(input) ? input : {};
+          chat.call = { id, done, held: [] };
+          add(run, { type: "call", call: id, tool, input: named as Record<string, never> });
+        }),
+    );
+    chat.calls = answer;
+    const late = new Promise<Answer>((done) => {
+      signal.addEventListener("abort", () => done(UNKNOWN), { once: true });
+    });
+    return Promise.race([answer, late]);
+  }
+
+  /** Stops waiting for what the hub's tool answers, though it may have run. */
+  function giveUp(chat: Chat) {
+    chat.call?.done(UNKNOWN);
+    chat.call = undefined;
   }
 
   /** The agent is done with a step: the one that waited for it starts. */
@@ -288,6 +342,7 @@ export function macLink({
     chat.run = undefined;
     chat.next = undefined;
     chat.agent.reset();
+    giveUp(chat);
   }
 
   function closeAll() {
@@ -315,6 +370,7 @@ export function macLink({
 
   async function start(chat: Chat, turn: Turn) {
     clearTimeout(chat.idle);
+    giveUp(chat);
     if (chat.run) runs.delete(chat.run.turn);
     const run = begin(turn.turn, turn.at);
     chat.run = run;
@@ -327,7 +383,12 @@ export function macLink({
       else add(run, { type: "end", end: status === "signed_out" ? "signed_out" : "failed" });
       if (run.dropped || !found.has(turn.app)) return finished(turn.session, chat, run);
     }
-    // ponytail: the hub's `tools` wait for the drivers to offer them (ORY-404).
+    chat.tools = turn.tools.map(({ name, description, inputSchema }) => ({
+      name,
+      description,
+      inputSchema: inputSchema as HubTool["inputSchema"],
+      run: (input, signal) => use(chat, name, input, signal),
+    }));
     chat.now = { about: turn.about, permission: turn.permission, paused: false };
     chat.agent.catchUp(
       turn.history
@@ -340,7 +401,11 @@ export function macLink({
 
   /** Cuts a step short. Its agent says when it has stopped. */
   function stop(run: Run) {
-    for (const chat of chats.values()) if (chat.run === run && !run.over) chat.agent.stop();
+    for (const chat of chats.values()) {
+      if (chat.run !== run || run.over) continue;
+      chat.agent.stop();
+      giveUp(chat);
+    }
   }
   function drop(turn: string) {
     for (const chat of chats.values()) if (chat.next?.turn === turn) chat.next = undefined;
@@ -366,10 +431,20 @@ export function macLink({
       return void post();
     }
     if (down.type === "result") {
-      // An answer to a call this run of the app never made: nothing here can go on with it.
+      const chat = [...chats.values()].find(({ call }) => call?.id === down.call);
       const run = begin(down.turn, down.at);
-      run.over = true;
-      return add(run, { type: "end", end: "failed" });
+      // The agent may have ended meanwhile, without the answer.
+      run.over = chat?.run?.over ?? true;
+      // An answer to a call this run of the app never made: nothing here can go on with it.
+      if (!chat?.call) return add(run, { type: "end", end: "failed" });
+      const { done, held } = chat.call;
+      chat.call = undefined;
+      chat.run = run;
+      chat.seen = down.at;
+      for (const news of held) add(run, news);
+      const { output, isError } = down;
+      const words = typeof output === "string" ? output : JSON.stringify(output);
+      return done({ output: words ?? "", isError });
     }
     const chat = open(down.session);
     if (!chat.run || chat.run.over) return void start(chat, down);
