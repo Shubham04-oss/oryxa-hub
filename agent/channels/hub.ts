@@ -29,6 +29,8 @@ export default defineChannel({
     DELETE("/eve/v1/hub/connections/:app", hub.disconnect),
     GET("/eve/v1/hub/browser/:id", hub.browser),
     PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
+    GET("/eve/v1/hub/mac/link", hub.openMacLink),
+    POST("/eve/v1/hub/mac/events", hub.macEvents),
     GET("/eve/v1/hub/team/members", team.members),
     PATCH("/eve/v1/hub/team/members/:id", team.changeMemberRole),
     DELETE("/eve/v1/hub/team/members/:id", team.removeMember),

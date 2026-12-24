@@ -1,0 +1,806 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, afterEach, before, describe, mock, test } from "node:test";
+import { streamText, tool } from "ai";
+import * as z from "zod";
+import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { hubHandlers } from "#lib/hub-routes.ts";
+import {
+  askMac,
+  type Down,
+  deliver,
+  GRACE_MS,
+  HEARTBEAT_MS,
+  isLive,
+  openLink,
+  type Step,
+  type Up,
+} from "#lib/mac-link.ts";
+import { askedIn, INTERRUPTED, KEEP_ALIVE_MS, macModel, withoutMacSteps } from "#lib/mac-model.ts";
+import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
+
+const KEY = "a1".repeat(32);
+const OTHER_KEY = "b2".repeat(32);
+
+let people = 0;
+/** Someone no other test knows, so no test sees another's line. */
+const someone = () => ({ orgId: "org", personId: `person-${++people}`, role: "member" as const });
+
+/** Every line a test opened, so none keeps beating once it is over. */
+const lines: { leave: () => Promise<void> }[] = [];
+afterEach(async () => {
+  mock.timers.reset();
+  await Promise.all(lines.splice(0).map((line) => line.leave()));
+});
+
+/** The Mac at the other end of a line: every frame it gets, and a way to leave. */
+function macOn(stream: ReadableStream<Uint8Array>) {
+  const frames: string[] = [];
+  const reader = stream.getReader();
+  let over = false;
+  const read = (async () => {
+    const text = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      frames.push(...text.decode(value).split("\n\n").filter(Boolean));
+    }
+    over = true;
+  })();
+  const mac = {
+    frames,
+    /** What the hub asked for, without the heartbeats. */
+    asked: () =>
+      frames.flatMap((frame) =>
+        frame.startsWith("data: ") ? [JSON.parse(frame.slice(6)) as Down] : [],
+      ),
+    leave: () => reader.cancel(),
+    closed: () => over,
+    read,
+  };
+  lines.push(mac);
+  return mac;
+}
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+const turnStep = (turn = "ses_a.turn_1", at = 1): Step => ({
+  type: "turn",
+  session: "ses_a",
+  turn,
+  at,
+  app: "claude",
+  text: "Hi",
+  history: [],
+  about: "",
+  permission: "ask",
+  tools: [],
+});
+const text = (n: number, said = `${n}`, turn = "ses_a.turn_1", at = 1): Up => ({
+  ...{ turn, at, n },
+  type: "text",
+  text: said,
+});
+
+describe("the line to a person's Mac", () => {
+  test("beats every 25 seconds, so nothing on the way cuts a quiet one", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const mac = macOn(openLink(someone(), KEY));
+    await settle();
+    assert.deepEqual(mac.frames, [": ping"]);
+    mock.timers.tick(HEARTBEAT_MS);
+    await settle();
+    assert.deepEqual(mac.frames, [": ping", ": ping"]);
+    await mac.leave();
+    mock.timers.tick(HEARTBEAT_MS * 2);
+    await settle();
+    assert.equal(mac.frames.length, 2, "a line that is gone beats no more");
+  });
+
+  test("is one person's: nobody else is on it, sends for it or takes it", async () => {
+    const [ada, grace] = [someone(), someone()];
+    const mac = macOn(openLink(ada, KEY));
+    const heard: string[] = [];
+    askMac(ada, turnStep(), ({ type }) => heard.push(type));
+
+    assert.equal(isLive(ada, KEY), true);
+    for (const wrong of [null, "", OTHER_KEY, KEY.slice(1), `${KEY}a`])
+      assert.equal(isLive(ada, wrong), false, `${wrong}`);
+    // The same key in someone else's hands is still not their Mac.
+    assert.equal(isLive(grace, KEY), false);
+    assert.equal(deliver(grace, KEY, [text(1)]), false);
+    assert.equal(deliver(ada, OTHER_KEY, [text(1)]), false);
+
+    // Grace's own line gets none of Ada's turns, and takes nothing from Ada's.
+    const hers = macOn(openLink(grace, KEY));
+    assert.equal(deliver(grace, KEY, [text(1)]), true);
+    await settle();
+    assert.deepEqual(hers.asked(), []);
+    assert.deepEqual(heard, []);
+    assert.equal(mac.closed(), false);
+    assert.equal(isLive(ada, KEY), true);
+  });
+
+  test("an event counts once and in order, however often it is sent", () => {
+    const ada = someone();
+    macOn(openLink(ada, KEY));
+    const heard: unknown[] = [];
+    askMac(ada, turnStep(), (event) => heard.push("n" in event ? event.n : event.type));
+    deliver(ada, KEY, [text(1), text(1), text(2)]);
+    // Sent again after a break; one that skips ahead; another step's; another turn's.
+    deliver(ada, KEY, [text(1), text(2), text(4), text(3, "x", "ses_a.turn_1", 2)]);
+    deliver(ada, KEY, [text(3, "x", "ses_b.turn_1")]);
+    assert.deepEqual(heard, [1, 2]);
+    deliver(ada, KEY, [text(3), text(4)]);
+    assert.deepEqual(heard, [1, 2, 3, 4]);
+  });
+
+  test("a Mac back within a minute is asked for the same step, and the reply goes on", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const first = macOn(openLink(ada, KEY));
+    const heard: unknown[] = [];
+    askMac(ada, turnStep(), (event) => heard.push("n" in event ? event.n : event.type));
+    deliver(ada, KEY, [text(1), text(2)]);
+    await settle();
+    await first.leave();
+    assert.equal(isLive(ada, KEY), false);
+    assert.equal(deliver(ada, KEY, [text(3)]), false, "nothing is taken while it is away");
+
+    mock.timers.tick(GRACE_MS - 1);
+    const second = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(second.asked(), first.asked(), "the same (turn, at)");
+    mock.timers.tick(GRACE_MS * 2);
+    deliver(ada, KEY, [text(1), text(2), text(3)]);
+    assert.deepEqual(heard, [1, 2, 3]);
+  });
+
+  test("a Mac away for longer loses the turn, and is told to stop it once back", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const heard: string[] = [];
+    const first = macOn(openLink(ada, KEY));
+    askMac(ada, turnStep(), ({ type }) => heard.push(type));
+    await first.leave();
+    mock.timers.tick(GRACE_MS);
+    assert.deepEqual(heard, ["lost"]);
+    const back = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(back.asked(), [{ type: "stop", turn: "ses_a.turn_1" }]);
+  });
+
+  test("another Mac takes the line over, but never another Mac's half-done work", async () => {
+    const ada = someone();
+    const first = macOn(openLink(ada, KEY));
+    const heard: string[] = [];
+    askMac(ada, turnStep(), ({ type }) => heard.push(type));
+    const second = macOn(openLink(ada, OTHER_KEY));
+    await first.read;
+    assert.deepEqual(first.asked().at(-1), { type: "replaced" });
+    assert.deepEqual([isLive(ada, KEY), isLive(ada, OTHER_KEY)], [false, true]);
+    assert.deepEqual(heard, ["lost"]);
+    await settle();
+    assert.deepEqual(second.asked(), []);
+
+    // The same Mac dialling again replaces its own dead line, and nobody is told off.
+    const third = macOn(openLink(ada, OTHER_KEY));
+    await second.read;
+    assert.deepEqual(second.asked(), []);
+    assert.equal(isLive(ada, OTHER_KEY), true);
+    await third.leave();
+  });
+
+  test("stopping an old step leaves the one that took its place alone", async () => {
+    const ada = someone();
+    const mac = macOn(openLink(ada, KEY));
+    const old = askMac(ada, turnStep("t", 1), () => {});
+    askMac(ada, turnStep("t", 2), () => {}).stop();
+    askMac(ada, turnStep("t", 3), () => {});
+    old.stop();
+    await settle();
+    assert.deepEqual(
+      mac.asked().map((down) => ("at" in down ? down.at : down.type)),
+      [1, 2, "stop", 3],
+    );
+  });
+});
+
+type Prompt = Parameters<typeof askedIn>[0];
+const user = (said: string): Prompt[number] => ({
+  role: "user",
+  content: [{ type: "text", text: said }],
+});
+const agentSaid = (said: string): Prompt[number] => ({
+  role: "assistant",
+  content: [{ type: "text", text: said }],
+});
+
+describe("what a prompt asks of the Mac", () => {
+  test("the newest words, what was said before, and who the agent is", () => {
+    const asked = askedIn([
+      { role: "system", content: "You are Atlas." },
+      { role: "system", content: "Call them Ada." },
+      user("One"),
+      agentSaid("Yes."),
+      user("Two"),
+      user("Three"),
+    ]);
+    assert.deepEqual(asked, {
+      at: 3,
+      about: "You are Atlas.\n\nCall them Ada.",
+      text: "Three",
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 1, who: "agent", text: "Yes." },
+        // Not answered: a Mac that was told it already leaves it out, by its `at`.
+        { at: 2, who: "person", text: "Two" },
+      ],
+    });
+  });
+
+  test("a retry after a crash asks for the same step again", () => {
+    const prompt = [user("One")];
+    assert.deepEqual(askedIn([...prompt, user(`${INTERRUPTED} It made these`)]), askedIn(prompt));
+    // The sentence is eve's own: an upgrade that rewords it must be noticed.
+    const eve = dirname(createRequire(import.meta.url).resolve("eve/package.json"));
+    assert.ok(
+      readFileSync(join(eve, "dist/src/harness/interrupted-attempt.js"), "utf8").includes(
+        INTERRUPTED,
+      ),
+    );
+  });
+
+  test("an answer to the Mac's own call goes back under the Mac's id for it", () => {
+    const call = (id: string, mac?: string): Prompt[number] => ({
+      role: "assistant",
+      content: [
+        {
+          ...{ type: "tool-call", toolCallId: id, toolName: "change_profile", input: {} },
+          ...(mac && { providerOptions: { mac: { call: mac } } }),
+        },
+      ],
+    });
+    type Output = Extract<
+      Extract<Prompt[number], { role: "tool" }>["content"][number],
+      { type: "tool-result" }
+    >["output"];
+    const answer = (id: string, output: Output): Prompt[number] => ({
+      role: "tool",
+      content: [{ type: "tool-result", toolCallId: id, toolName: "change_profile", output }],
+    });
+    // eve renames a call whose id it has seen.
+    const prompt = [user("One"), call("c1_2", "c1")];
+    for (const [output, said, isError] of [
+      [{ type: "json", value: { ok: true } }, { ok: true }, false],
+      [{ type: "error-text", value: "It broke" }, "It broke", true],
+      [{ type: "execution-denied" }, "The person said no.", true],
+    ] as const)
+      assert.deepEqual(askedIn([...prompt, answer("c1_2", output as Output)]), {
+        ...{ at: 2, about: "", call: "c1", output: said, isError },
+      });
+    // Words of theirs meanwhile come first, and the cloud's calls were never the Mac's.
+    const done = answer("c1_2", { type: "text", value: "Done" });
+    const more = askedIn([...prompt, done, user("Wait")]);
+    assert.equal("text" in more && more.text, "Wait");
+    const cloud = askedIn([user("One"), call("c1"), answer("c1", { type: "text", value: "x" })]);
+    assert.equal("text" in cloud && cloud.text, "One");
+  });
+
+  test("a long history goes along from its end", () => {
+    const asked = askedIn([
+      user("old"),
+      agentSaid("a".repeat(40_000)),
+      user("b"),
+      agentSaid("c"),
+      user("d"),
+    ]);
+    assert.ok("history" in asked);
+    assert.deepEqual(
+      asked.history.map(({ text }) => text.length),
+      [29_998, 1, 1],
+    );
+  });
+
+  test("the cloud's model never sees the Mac's steps, which it could not answer for", () => {
+    const step = { toolCallId: "s1", toolName: "mac_command" } as const;
+    const output = { type: "text", value: "done" } as const;
+    const said = { type: "text", text: "Built it." } as const;
+    const prompt: Prompt = [
+      user("Build it"),
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", ...step, input: { text: "make" }, providerExecuted: true },
+          { type: "tool-result", ...step, output },
+          said,
+        ],
+      },
+      { role: "tool", content: [{ type: "tool-result", ...step, output }] },
+      user("Thanks"),
+    ];
+    assert.deepEqual(withoutMacSteps(prompt), [
+      user("Build it"),
+      { role: "assistant", content: [said] },
+      user("Thanks"),
+    ]);
+  });
+});
+
+const WEB = "https://app.test";
+
+describe("a turn on the person's own Mac", needsDatabase, () => {
+  let db: HubDatabase;
+  let standIn: Awaited<ReturnType<typeof startWorkosStandIn>>;
+  let settings: WorkosSettings;
+  let hub: ReturnType<typeof hubHandlers>;
+  let dir: string;
+  const saved = new Map<string, string | undefined>();
+  let chat: { method: string; path: string; handler: (...args: never[]) => unknown }[];
+
+  before(async () => {
+    db = await freshHubDatabase();
+    standIn = await startWorkosStandIn({ quiet: true });
+    settings = {
+      clientId: CLIENT_ID,
+      apiKey: API_KEY,
+      apiUrl: standIn.url,
+      sessionSecret: "a test secret that is long enough to use",
+      webOrigin: WEB,
+      signUpAllow: ["example.com"],
+    };
+    hub = hubHandlers(settings);
+    dir = mkdtempSync(join(tmpdir(), "mac-link-"));
+    process.chdir(dir);
+    // The agent's own channel reads its settings as it loads.
+    const env = {
+      WORKOS_CLIENT_ID: settings.clientId,
+      WORKOS_API_KEY: settings.apiKey,
+      WORKOS_API_URL: settings.apiUrl,
+      HUB_SESSION_SECRET: settings.sessionSecret,
+      HUB_WEB_ORIGIN: WEB,
+    };
+    for (const key of Object.keys(env)) saved.set(key, process.env[key]);
+    Object.assign(process.env, env);
+    const channel = await import("#channels/eve.ts");
+    chat = (channel.default as unknown as { routes: typeof chat }).routes;
+  });
+  after(async () => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await standIn?.close();
+    await db?.drop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Someone signed in to the web app inside their Mac app. */
+  async function newPerson() {
+    const id = ++people;
+    const at = await standIn.sign({ sub: `user_${id}`, org_id: `org_01MAC${id}`, sid: `s_${id}` });
+    const session = { at, rt: "rt_unused", em: "x@example.com" };
+    const cookie = `${SESSION_COOKIE}=${await sessions(settings).cookies.seal("session", session)}`;
+    const { orgId, personId, role } = await sessions(settings).personOf(session);
+    return { cookie, person: { orgId, personId, role } };
+  }
+  type Headers = Record<string, string>;
+  const context = { params: {}, waitUntil: () => {} };
+  const dial = (headers: Headers) =>
+    hub.openMacLink(new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", { headers }), context);
+  async function send(headers: Headers, body: unknown) {
+    const response = await hub.macEvents(
+      new Request("http://127.0.0.1:3000/eve/v1/hub/mac/events", {
+        ...{ method: "POST", headers, body: JSON.stringify(body) },
+      }),
+      context,
+    );
+    const answer = (await response.json()) as { ok: boolean; code?: string };
+    return [response.status, answer.code ?? answer.ok];
+  }
+  const NO_MAC = {
+    status: 409,
+    body: { ok: false, code: "mac_not_connected", error: "Your Mac app is not connected." },
+  };
+
+  test("the line opens for a signed-in person's Mac app only, and streams", async () => {
+    const { cookie, person } = await newPerson();
+    assert.equal((await dial({ "x-oryxa-mac": KEY })).status, 401);
+    for (const wrong of ["", "short", `${KEY}!`, "a".repeat(129)])
+      assert.equal((await dial({ cookie, "x-oryxa-mac": wrong })).status, 400, wrong);
+    assert.equal(isLive(person, KEY), false);
+
+    const line = await dial({ cookie, "x-oryxa-mac": KEY });
+    assert.equal(line.status, 200);
+    assert.deepEqual(
+      ["content-type", "cache-control", "x-accel-buffering"].map((name) => line.headers.get(name)),
+      ["text/event-stream", "no-cache, no-transform", "no"],
+    );
+    assert.equal(isLive(person, KEY), true);
+    await line.body?.cancel();
+    assert.equal(isLive(person, KEY), false);
+  });
+
+  test("events come from the web app's origin, with the key of the person's own line", async () => {
+    const [ada, grace] = [await newPerson(), await newPerson()];
+    macOn((await dial({ cookie: ada.cookie, "x-oryxa-mac": KEY })).body as never);
+    const heard: Up[] = [];
+    askMac(ada.person, turnStep(), (event) => heard.push(event as Up));
+    const ok = { cookie: ada.cookie, origin: WEB, "x-oryxa-mac": KEY };
+    const events = { events: [text(1)] };
+
+    const { cookie, ...signedOut } = ok;
+    assert.deepEqual(await send(signedOut, events), [401, "sign_in_required"]);
+    assert.deepEqual(await send({ ...ok, origin: "https://evil.example" }, events), [
+      403,
+      "cross_site_request",
+    ]);
+    // Another person with Ada's key, and Ada with another key: neither is Ada's Mac.
+    assert.deepEqual(await send({ ...ok, cookie: grace.cookie }, events), [
+      409,
+      "mac_not_connected",
+    ]);
+    assert.deepEqual(await send({ ...ok, "x-oryxa-mac": OTHER_KEY }, events), [
+      409,
+      "mac_not_connected",
+    ]);
+    assert.deepEqual(await send({ cookie, origin: WEB }, events), [409, "mac_not_connected"]);
+    for (const wrong of [
+      {},
+      { events: [] },
+      { events: [text(1)], person: ada.person.personId },
+      { events: [{ ...text(1), person: ada.person.personId }] },
+      { events: [{ ...text(1), n: 0 }] },
+      { events: [{ ...text(1), type: "shell" }] },
+      { events: [{ ...text(1), text: "a".repeat(40_001) }] },
+      { events: [text(1), { turn: "ses_a.turn_1", at: 1, n: 2, type: "end", end: "gone" }] },
+    ])
+      assert.deepEqual(await send(ok, wrong), [400, "invalid_events"], JSON.stringify(wrong));
+    assert.deepEqual(heard, []);
+
+    assert.deepEqual(await send(ok, events), [200, true]);
+    assert.deepEqual(heard, [text(1)]);
+  });
+
+  /** One message to the agent, as the web app inside the Mac app sends it. */
+  async function say(path: string, headers: Headers, body: object = { message: "Hi" }) {
+    const route = chat.find((r) => r.method === "POST" && r.path === `/eve/v1/${path}`);
+    assert.ok(route, path);
+    const response = (await (route.handler as (...args: unknown[]) => unknown)(
+      new Request(`http://127.0.0.1:3000/eve/v1/${path.replace(":sessionId", "session_x")}`, {
+        ...{ method: "POST", headers: { origin: WEB, ...headers }, body: JSON.stringify(body) },
+      }),
+      { params: { sessionId: "session_x" } },
+    )) as Response;
+    return { status: response.status, body: await response.json() };
+  }
+
+  test("a message for a Mac that is not there is refused, never answered by the cloud", async () => {
+    const [ada, grace] = [await newPerson(), await newPerson()];
+    const mine = { cookie: ada.cookie, "x-oryxa-seat": "claude" };
+    // Past every check, eve needs its running server, which a test has not.
+    const letThrough = /requires internal channel dispatch context/;
+    for (const path of ["session", "session/:sessionId"]) {
+      assert.deepEqual(await say(path, mine), NO_MAC, "no key");
+      assert.deepEqual(await say(path, { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "no line");
+    }
+    const line = await dial({ cookie: ada.cookie, "x-oryxa-mac": KEY });
+    for (const path of ["session", "session/:sessionId"]) {
+      assert.deepEqual(await say(path, { ...mine, "x-oryxa-mac": OTHER_KEY }), NO_MAC, "wrong key");
+      for (const seat of ["", "gemini", "cloud", "Claude"])
+        assert.deepEqual(
+          await say(path, { ...mine, "x-oryxa-seat": seat, "x-oryxa-mac": KEY }),
+          NO_MAC,
+          `seat ${seat}`,
+        );
+      // Ada's Mac is not Grace's, whatever key Grace's request carries.
+      assert.deepEqual(
+        await say(path, { ...mine, cookie: grace.cookie, "x-oryxa-mac": KEY }),
+        NO_MAC,
+      );
+    }
+    assert.match((await say("session", { ...mine, "x-oryxa-mac": KEY })).body.error, letThrough);
+    // Without a seat it is the cloud's, Mac or no Mac.
+    assert.match((await say("session", { cookie: ada.cookie })).body.error, letThrough);
+    await line.body?.cancel();
+    assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
+  });
+
+  test("an answer nobody waits for is no way around it: eve would make it a message", async () => {
+    const { guardEveRoutes } = await import("#channels/eve.ts");
+    const { workosAuth } = await import("#lib/auth.ts");
+    const { cookie } = await newPerson();
+    let answered = 0;
+    const session = {
+      stream: async function* () {},
+      respond: async (_answers: unknown) => ++answered,
+    };
+    const [route] = guardEveRoutes(
+      [
+        {
+          method: "POST",
+          path: "/eve/v1/session/:sessionId",
+          async handler(request: Request, args: { attachSession: () => typeof session }) {
+            await args.attachSession().respond((await request.json()).answers);
+            return Response.json({ ok: true });
+          },
+        } as never,
+      ],
+      [workosAuth(settings)],
+    );
+    const answer = async (headers: Headers) => {
+      const request = new Request("http://127.0.0.1:3000/eve/v1/session/session_x", {
+        ...{ method: "POST", headers: { cookie, origin: WEB, ...headers } },
+        body: JSON.stringify({ answers: [{ interactionId: "old", value: true }] }),
+      });
+      const { handler } = route as unknown as {
+        handler: (...args: unknown[]) => Promise<Response>;
+      };
+      const args = { params: { sessionId: "session_x" }, attachSession: () => session };
+      return (await handler(request, args)).status;
+    };
+    assert.deepEqual([await answer({ "x-oryxa-seat": "claude" }), answered], [409, 0]);
+    assert.deepEqual([await answer({}), answered], [200, 1]);
+  });
+
+  test("the seat is the verified request's, and decides the model", async () => {
+    const { seated } = await import("#lib/hub-routes.ts");
+    const { default: agent } = await import("../agent/agent.ts");
+    const { person } = await newPerson();
+    const caller = {
+      principalType: "user",
+      principalId: person.personId,
+      authenticator: "workos",
+      attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+    };
+    const asking = (headers: Headers) =>
+      seated(new Request("http://127.0.0.1:3000/eve/v1/session", { headers }), caller);
+    const headers = { "x-oryxa-seat": "codex", "x-oryxa-mac": KEY };
+    assert.equal(asking(headers), caller, "no line, no seat");
+    const line = macOn(openLink(person, KEY));
+    assert.equal(asking({ "x-oryxa-seat": "codex" }), caller);
+    assert.equal(asking({ "x-oryxa-mac": KEY }), caller);
+    const onMac = asking(headers);
+    assert.deepEqual(onMac.attributes, { ...caller.attributes, mac_seat: "codex" });
+
+    Object.assign(process.env, {
+      HUB_MODEL: "dynamic/any-route",
+      HUB_MODEL_CONTEXT_TOKENS: "128000",
+      HUB_AI_GATEWAY_URL: "https://gateway.invalid/compat",
+      HUB_AI_GATEWAY_KEY: "not-a-real-key",
+    });
+    type Choice = { model: { modelId: string }; modelContextWindowTokens: number };
+    // eve calls it before each model call, under a symbol of its own.
+    const dynamic = agent.model as unknown as Record<symbol, (ctx: unknown) => Choice>;
+    const choose = dynamic[Symbol.for("eve.dynamic")];
+    assert.ok(choose);
+    const pick = (current: unknown, turn: unknown = { id: "turn_0" }) =>
+      choose({ session: { id: "ses_a", auth: { current } }, turn });
+    const mac = pick(onMac);
+    assert.equal(mac.model.modelId, "codex");
+    // More than any conversation: eve must never ask the Mac to summarize one.
+    assert.ok(mac.modelContextWindowTokens >= 10_000_000);
+    for (const [current, turn] of [[caller], [null], [onMac, null]])
+      assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
+    assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    await line.leave();
+  });
+
+  /** The Mac and the model of one turn of a new person's. */
+  async function onTheirMac() {
+    const { person } = await newPerson();
+    const mac = macOn(openLink(person, KEY));
+    const { model } = macModel({ person, app: "claude", session: "ses_a", turn: "turn_1" });
+    let n = 0;
+    let at = 1;
+    const say = (event: Record<string, unknown>) =>
+      deliver(person, KEY, [{ turn: "ses_a.turn_1", at, n: ++n, ...event } as Up]);
+    const next = (step: number) => {
+      at = step;
+      n = 0;
+    };
+    return { person, mac, model, say, next };
+  }
+  type Model = ReturnType<typeof macModel>["model"];
+  async function partsOf({ stream }: Awaited<ReturnType<Model["doStream"]>>) {
+    const parts = [];
+    for await (const part of stream) parts.push(part);
+    return parts;
+  }
+
+  test("the Mac's words and steps come out as the AI SDK's own parts", async () => {
+    const { mac, model, say } = await onTheirMac();
+    const search = { type: "function", name: "web_search", inputSchema: {} } as const;
+    const asked = {
+      prompt: [user("Build it")],
+      tools: [search, { ...search, name: "connect_app" }],
+    };
+    const reply = partsOf(await model.doStream(asked));
+    await settle();
+    assert.deepEqual(mac.asked(), [
+      {
+        ...turnStep(),
+        text: "Build it",
+        // Its own AI app searches and reads the web.
+        tools: [{ name: "connect_app", description: "", inputSchema: {} }],
+      },
+    ]);
+    say({ type: "text", text: "On " });
+    say({ type: "text", text: "it." });
+    say({ type: "step", step: "s1", kind: "command", text: "make" });
+    say({ type: "stepped", step: "s1", outcome: "done" });
+    say({ type: "step", step: "s2", kind: "write", text: "Write a.txt" });
+    say({ type: "text", text: "\n\n" });
+    say({ type: "text", text: "Built." });
+    say({ type: "end", end: "done" });
+
+    const ran = { providerExecuted: true, dynamic: true };
+    const made = { toolCallId: "s1", toolName: "mac_command" };
+    const wrote = { toolCallId: "s2", toolName: "mac_write" };
+    const usage = {
+      inputTokens: {
+        total: undefined,
+        noCache: undefined,
+        cacheRead: undefined,
+        cacheWrite: undefined,
+      },
+      outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+    };
+    assert.deepEqual(await reply, [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "1" },
+      { type: "text-delta", id: "1", delta: "On " },
+      { type: "text-delta", id: "1", delta: "it." },
+      { type: "text-end", id: "1" },
+      { type: "tool-call", ...made, input: '{"text":"make"}', ...ran },
+      { type: "tool-result", ...made, result: "done", isError: false, dynamic: true },
+      { type: "tool-call", ...wrote, input: '{"text":"Write a.txt"}', ...ran },
+      { type: "text-start", id: "2" },
+      { type: "text-delta", id: "2", delta: "Built." },
+      { type: "text-end", id: "2" },
+      // eve would wait for a step left open.
+      { type: "tool-result", ...wrote, result: "failed", isError: true, dynamic: true },
+      { type: "finish", usage, finishReason: { unified: "stop", raw: undefined } },
+    ]);
+  });
+
+  test("a call to the hub's own tool is the AI SDK's to run, and its answer goes back down", async () => {
+    const { mac, model, say, next } = await onTheirMac();
+    const ran: unknown[] = [];
+    // The AI SDK's own loop, as eve runs it: every part has to be one it takes.
+    const result = streamText({
+      model,
+      prompt: "Call me Ada",
+      stopWhen: ({ steps }) => steps.length === 2,
+      tools: {
+        change_profile: tool({
+          inputSchema: z.object({ name: z.string() }),
+          execute: async (input) => {
+            ran.push(input);
+            return { saved: true };
+          },
+        }),
+      },
+    });
+    const parts: string[] = [];
+    const reading = (async () => {
+      for await (const part of result.fullStream) parts.push(part.type);
+    })();
+    const until = async (count: number) => {
+      while (mac.asked().length < count) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await until(1);
+    say({ type: "step", step: "s1", kind: "read", text: "Read notes.md" });
+    say({ type: "stepped", step: "s1", outcome: "done" });
+    say({ type: "call", call: "c1", tool: "change_profile", input: { name: "Ada" } });
+    await until(2);
+    assert.deepEqual(ran, [{ name: "Ada" }]);
+    const down = mac.asked()[1] as Extract<Down, { type: "result" }>;
+    assert.deepEqual(down, {
+      type: "result",
+      turn: "ses_a.turn_1",
+      at: 2,
+      call: "c1",
+      output: { saved: true },
+      isError: false,
+    });
+    next(down.at);
+    say({ type: "text", text: "Done, Ada." });
+    say({ type: "end", end: "done" });
+    await reading;
+    assert.equal(await result.text, "Done, Ada.");
+    assert.ok(!parts.includes("error"), parts.join(" "));
+    const [first] = await result.steps;
+    assert.equal(first?.finishReason, "tool-calls");
+    assert.deepEqual(
+      first?.toolCalls.map(({ toolName, providerExecuted, ...call }) => [
+        toolName,
+        providerExecuted === true,
+        "invalid" in call,
+      ]),
+      [
+        ["mac_read", true, false],
+        ["change_profile", false, false],
+      ],
+    );
+  });
+
+  test("a reply that broke off says why, in words, and the turn still ends well", async () => {
+    const until = "2026-12-24T12:30:00.000Z";
+    for (const [end, words] of [
+      [{ end: "limit", until }, /^Your Claude plan is used up until 24 Dec 2026, 12:30 UTC\.$/],
+      [{ end: "limit" }, /plan is used up/],
+      [{ end: "signed_out" }, /signed out on your Mac/],
+      [{ end: "failed" }, /could not finish/],
+      [{ end: "stopped" }, /was stopped/],
+      [{ end: "done" }, /^Done\.$/],
+    ] as const) {
+      const { model, say } = await onTheirMac();
+      const reply = model.doGenerate({ prompt: [user("Hi")] });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      say({ type: "end", ...end });
+      const { content, finishReason } = await reply;
+      assert.equal(finishReason.unified, "stop");
+      const [part] = content;
+      assert.match(part?.type === "text" ? part.text : "", words);
+    }
+  });
+
+  test("a Mac that falls asleep ends the reply after a minute, without failing it", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const { mac, model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    say({ type: "text", text: "Half a" });
+    await mac.leave();
+    mock.timers.tick(GRACE_MS);
+    const parts = await reply;
+    assert.deepEqual(
+      parts.map(({ type }) => type),
+      [
+        ...["stream-start", "text-start", "text-delta", "text-end"],
+        ...["text-start", "text-delta", "text-end", "finish"],
+      ],
+    );
+    const [, , , , , notice, , finish] = parts;
+    assert.match(notice?.type === "text-delta" ? notice.delta : "", /Your Mac stopped answering/);
+    assert.equal(finish?.type === "finish" && finish.finishReason.unified, "stop");
+  });
+
+  test("quiet work is kept alive every 5 minutes, before the AI SDK gives it up", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const { model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    mock.timers.tick(KEEP_ALIVE_MS - 1);
+    // The clock starts again at each event, so this puts the first one off.
+    say({ type: "step", step: "s1", kind: "command", text: "make" });
+    mock.timers.tick(KEEP_ALIVE_MS - 1);
+    say({ type: "text", text: "Still at it." });
+    mock.timers.tick(KEEP_ALIVE_MS * 2);
+    say({ type: "stepped", step: "s1", outcome: "done" });
+    say({ type: "end", end: "done" });
+    mock.timers.reset();
+    const thoughts = (await reply).filter(({ type }) => type === "reasoning-delta");
+    assert.deepEqual(
+      thoughts.map((part) => part.type === "reasoning-delta" && part.delta),
+      [" ", " "],
+    );
+  });
+
+  test("stopping the turn stops the Mac at once", async () => {
+    const { mac, model, say } = await onTheirMac();
+    const stop = new AbortController();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")], abortSignal: stop.signal }));
+    say({ type: "text", text: "Half a" });
+    stop.abort(new Error("stopped"));
+    await assert.rejects(reply, /stopped/);
+    await settle();
+    assert.deepEqual(mac.asked().at(-1), { type: "stop", turn: "ses_a.turn_1" });
+    // What was on its way counts for nothing, and breaks nothing.
+    assert.equal(say({ type: "end", end: "stopped" }), true);
+    await assert.rejects(async () => {
+      await model.doStream({ prompt: [user("Hi")], abortSignal: stop.signal });
+    }, /stopped/);
+  });
+});
