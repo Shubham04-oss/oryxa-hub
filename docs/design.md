@@ -120,10 +120,17 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   steps.
 - **What reaches the hub** is the reply, and each step as one line of at most 300 characters. Files, and
   what a command prints or writes, stay on the Mac.
+- **The hub's tools (ORY-404).** Each step carries the tools this person has here, with their connected
+  apps, all but `web_search` and `read_page`: the Mac's agent has its own. A call comes up the line and
+  ends the model's step, so eve asks, runs and records it like any other call, and the next step takes
+  the result down. The Mac holds no login or key for any app, and its agent makes one call at a time.
+- **Never twice.** The hub runs a call once. When it can't tell the Mac's agent how that went, because
+  the line dropped or the app restarted, the agent is told that the action may already have run and to
+  check before trying again.
 
 Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them;
-the hub's own tools are not offered to the Mac's agent yet (ORY-404); an attached file is only named to
-it; and what it says unasked, once a reply is over, reaches no chat.
+an attached file is only named to the Mac's agent; and what it says unasked, once a reply is over,
+reaches no chat.
 
 The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
 nothing.
@@ -207,8 +214,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
-sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app does not send it
-yet.
+sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
+person picked one of them in the message box.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and

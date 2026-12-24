@@ -60,9 +60,10 @@ What it may do:
   home folder, and have no network.
 - **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
   card that shows it whole. A yes to a command covers it once; a yes to a site covers it for the
-  conversation. On "do anything" sites don't ask, and leaving the sandbox still does. A web server it starts is one of those: from
-  inside the sandbox nothing else could reach it. Its file tools refuse other folders outright.
-  With no sandbox to run in, a turn fails rather than run without one.
+  conversation. On "do anything" sites don't ask, except in a hub chat with the hub's tools
+  ([below](#the-hubs-chat-on-this-mac)), and leaving the sandbox still does. A web server it starts is
+  one of those: from inside the sandbox nothing else could reach it. Its file tools refuse other folders
+  outright. With no sandbox to run in, a turn fails rather than run without one.
 - **It searches the web, and reads what a search or the person named, without asking.** Any other
   address asks, since one it put together itself could carry the workspace's contents out. (Claude
   Code never asks for a short list of documentation sites of its own.)
@@ -123,8 +124,8 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
 
 A message of the hub's own chat can be answered here, by the person's Claude or Codex (ORY-394; the hub's
 side is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while
-someone is signed in. Turns come down it, and the reply and its steps go back up. The web app does not
-send its messages here yet.
+someone is signed in. Turns come down it, and the reply and its steps go back up. The person picks who
+answers in the web app's message box; its `x-oryxa-seat` header is all the page says of it.
 
 - **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
   each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
@@ -136,6 +137,16 @@ send its messages here yet.
   the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
   it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
   the hub's window; with that window closed the answer is no.
+- **It has the hub's tools too** (ORY-404), such as the person's connected apps. `Opening.tools` hands
+  them to a driver: Claude Code gets them from a server inside this app, `oryxa`, and Codex as its
+  `dynamicTools`. A call goes up the line, the hub asks for a yes in the chat when one is needed and
+  runs it, and the result comes back down. No cookie, key or app login reaches either of them.
+- **A new site always asks once there,** even on "do anything", for what Claude Code reads and for its
+  commands. What an app's tool reads, such as an email, could tell it to send the workspace out.
+- **Codex keeps the tools its conversation began with,** so when they change it goes on with a new one,
+  told what was said. What it had left running ends.
+- **An action is never run twice by a lost answer.** The agent is then told that it may already have run,
+  and to check before trying again.
 - **Its questions are part of the reply,** which ends there. The person answers in the chat.
 - **The line closes** when the Mac sleeps and when the person signs out, which also ends every agent it
   started, as does signing in as someone else or into another organization. It opens again when the Mac
@@ -239,7 +250,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A tray icon, and a menu item to check for updates or restart into one now.
-- The hub's own tools and attached files, in a chat answered on this Mac (ORY-404).
+- Attached files, in a chat answered on this Mac: it is only told their names.
+- The hub's own tools in the app's own window (⌘2).
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - Notifications while the app is closed: the web app sends them, through the web's own API, only
   while its window is open.
