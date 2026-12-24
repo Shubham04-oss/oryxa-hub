@@ -10,8 +10,7 @@ import { seatOf } from "#lib/mac-model.ts";
 // the model is told it can use is what it has.
 export default defineDynamic(async (ctx) => {
   const person = personOf(ctx.session.auth.current);
-  // ponytail: on their Mac the agent can't use the hub's tools yet (ORY-404), so nothing is claimed.
-  if (!person || seatOf(ctx.session.auth.current)) return null;
+  if (!person) return null;
   let offered: readonly AppName[] = [];
   let live: AppName[] = [];
   try {
@@ -34,6 +33,10 @@ export default defineDynamic(async (ctx) => {
   const lines = (connected: boolean) =>
     offered.filter((app) => live.includes(app) === connected).map((app) => APPS[app]);
   return defineInstructions({
-    content: capabilitiesText({ connected: lines(true), connectable: lines(false) }),
+    content: capabilitiesText({
+      connected: lines(true),
+      connectable: lines(false),
+      onMac: seatOf(ctx.session.auth.current) !== undefined,
+    }),
   });
 });

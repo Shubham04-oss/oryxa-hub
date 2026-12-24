@@ -10,6 +10,7 @@ import type {
   App,
   Choice,
   Driver,
+  HubTool,
   Question,
   Session,
   TurnEvent,
@@ -82,15 +83,19 @@ export function missed(said: readonly Said[]): string {
   return `(Since you last answered, this conversation went on with another assistant, in the same workspace. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
 }
 
-/** `agentNow` is the agent as the person has it set up at this moment. */
+/**
+ * `agentNow` is the agent as the person has it set up at this moment, and `tools` are the hub's at
+ * this moment, where it has any.
+ */
 export function localAgent(
   drivers: Record<App, Driver>,
   folder: string,
   agentNow: () => Agent,
   show: (event: AgentEvent) => void,
+  tools?: () => readonly HubTool[],
 ) {
-  /** Each app's side of the conversation, and how much of `said` it has seen. */
-  const sides = new Map<App, { session: Session; seen: number }>();
+  /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
+  const sides = new Map<App, { session: Session; seen: number; offered: string }>();
   const said: Said[] = [];
   const waiting = new Map<string, (answer: unknown) => void>();
 
@@ -140,6 +145,7 @@ export function localAgent(
           said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
         return answers;
       },
+      ...(tools && { tools }),
     });
 
   return {
@@ -166,9 +172,22 @@ export function localAgent(
       if (others.length) sayNo();
       for (const [, { session }] of others) session.stop();
 
-      const side = sides.get(to) ?? { session: open(to), seen: 0 };
+      const offered = (tools?.() ?? [])
+        .map(({ name }) => name)
+        .sort()
+        .join();
+      const known = sides.get(to);
+      // Say they connected an app since. Its new side is told all that was said, its own words too,
+      // and what the old one left running ends with it.
+      const outgrown = known && drivers[to].keepsTools && known.offered !== offered;
+      if (outgrown) {
+        sayNo();
+        known.session.close();
+      }
+      const side = known && !outgrown ? known : { session: open(to), seen: 0, offered };
       sides.set(to, side);
-      const before = missed(said.slice(side.seen).filter(({ who }) => who !== to));
+      const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;
+      const before = missed(news);
       said.push({ who: "person", text: message });
       side.seen = said.length;
       side.session.send(message, now, before);

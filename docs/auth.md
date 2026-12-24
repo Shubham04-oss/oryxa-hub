@@ -354,6 +354,13 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   could. Leaving it (the network, the rest of the Mac) needs a yes on a dialog that the app itself draws,
   which no page and nothing from the hub can answer. Its default is no, and a command too long to show
   whole is refused.
+- **The hub's tools, on the Mac.** The Mac's agent only gets their names, descriptions and inputs. It asks
+  for a call up the line; the hub runs it as the turn's verified person, behind the same questions as in
+  the cloud, and sends the result down. No cookie, Composio key or app login reaches Claude Code or Codex.
+  Which tools is a closed list, checked again on every call, and also for what a call to `eve__tool` names,
+  since that one runs any of the hub's tools by name. A call to any other runs nothing and stops the turn.
+- **What an app says can't walk out by itself.** An email could tell the agent to send the workspace to a
+  site. So in the hub's chats on the Mac a new site waits for a yes, even on "do anything".
 - **Signing out** closes the line and ends every agent it started. So does a sign-in as someone else, or
   into another organization: the app dials again whenever the session cookie changes, the hub answers
   with the id of whose line it is, and another id ends all earlier work before the first turn is taken.

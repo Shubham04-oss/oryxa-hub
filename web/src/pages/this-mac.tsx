@@ -150,7 +150,7 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
       Check again
     </Button>
   );
-  // "Use our cloud" joins `limit` once one chat runs on both (ORY-394); until then it would do nothing.
+  // `limit` has no button: the box in the chat is where the person picks our cloud instead.
   const buttons: Partial<Record<Look["status"], ReactNode>> = {
     ready: (
       <span className="settings-ok">

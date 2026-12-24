@@ -214,7 +214,10 @@ export const markGone = ({ id }: Held) =>
  * sign-out.
  */
 export function forgetChats(): void {
-  removeOld(OLD);
-  removeOld(GONE);
-  removeOld(HELD, sessionStorage);
+  const all = [() => removeOld(OLD), () => removeOld(GONE), () => removeOld(HELD, sessionStorage)];
+  // Each on its own: a browser that will not remove one must not stop the rest, or the sign-out.
+  for (const forget of all)
+    try {
+      forget();
+    } catch {}
 }

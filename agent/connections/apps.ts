@@ -3,7 +3,6 @@ import { APPS, askWords, toolsOf } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv, composioUrl } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
-import { seatOf } from "#lib/mac-model.ts";
 import { askForApps, onlyTheRequester } from "#lib/permission.ts";
 
 // One MCP connection per app the turn's verified person connected, named after the app. Read once
@@ -12,8 +11,7 @@ export default defineDynamic(async (ctx) => {
   try {
     const settings = composioFromEnv();
     const person = personOf(ctx.session.auth.current);
-    // ponytail: on their Mac the agent can't use the hub's tools yet (ORY-404), so none is opened.
-    if (!settings || !person || seatOf(ctx.session.auth.current)) return null;
+    if (!settings || !person) return null;
     // By person as well as turn, so nobody who joins a running turn gets another's apps.
     const live = await ctx.memo(["connections", person.personId, ctx.turn?.id ?? null], () =>
       connectedApps(person),

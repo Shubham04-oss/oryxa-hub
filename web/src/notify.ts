@@ -60,7 +60,9 @@ async function show({ kind, title, body, chatId, id }: Notification) {
   };
 }
 
-/** Called on sign-out. */
+/** Called on sign-out, which nothing here may stop. */
 export function forgetNotifications(): void {
-  localStorage.removeItem(KEY);
+  try {
+    localStorage.removeItem(KEY);
+  } catch {}
 }

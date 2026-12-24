@@ -66,8 +66,8 @@ the Mac.
 
 ### How Mac Agents (Claude SDK & Codex) Call Hub / Composio Tools
 1. Hub sends the turn to the Mac over ORY-394's `/eve/v1/hub/` link with the assembled prompt, persona,
-   memory, and available hub tools (via `eve__search` and `eve__tool`, omitting `web_search` and
-   `read_page` since the Mac has its own).
+   memory, and the hub tools on the Mac's closed list (`agent/lib/mac-model.ts`), with app actions
+   behind `eve__search` and `eve__tool`.
 2. When Claude or Codex invokes a hub tool, Electron main relays `{ type: "call", name, input }` up to
    the hub.
 3. The hub executes the call inside `eve` with the exact same `askForApps` / `askFirst` approval

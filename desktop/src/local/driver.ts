@@ -53,6 +53,22 @@ export type TurnEvent =
   /** The reply is over. `until` is when a used-up plan comes back. */
   | { type: "end"; end: End; until?: string };
 
+/** What a hub tool answered, in words for the model. */
+export type Answer = { output: string; isError: boolean };
+
+/**
+ * One of the hub's own tools. It runs there, with the hub's approvals and the person's connections:
+ * the AI app gets its name, what it takes and what it answers, and nothing to sign in with.
+ */
+export type HubTool = {
+  name: string;
+  description: string;
+  /** A JSON Schema, passed on as it is. */
+  inputSchema: Record<string, unknown>;
+  /** Never rejects. Once `signal` is aborted, nobody waits for the answer. */
+  run: (input: unknown, signal: AbortSignal) => Promise<Answer>;
+};
+
 export type Opening = {
   /** The workspace: the one folder the agent may read and change without asking. */
   folder: string;
@@ -61,6 +77,8 @@ export type Opening = {
   ask: (question: Question) => Promise<boolean>;
   /** Lets the person decide. Undefined when they would rather not. */
   choose: (choices: Choice[]) => Promise<Answers | undefined>;
+  /** The hub's tools, as they are at this message. None in the app's own window. */
+  tools?: () => readonly HubTool[];
 };
 
 /**
@@ -83,5 +101,7 @@ export type Driver = {
   check: () => Promise<Check>;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
   signIn: () => Promise<void>;
+  /** Its conversations keep the hub tools they began with: others need a new conversation. */
+  keepsTools?: true;
   open: (opening: Opening) => Session;
 };

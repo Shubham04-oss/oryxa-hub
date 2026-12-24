@@ -71,9 +71,37 @@ const ICONS: Record<string, IconName> = {
   change_profile: "person",
   ask_question: "chat",
 };
+/**
+ * What the person's own Claude or Codex does on their Mac (agent/lib/mac-model.ts). Its input is
+ * one line that says it, such as "Edit src/app.ts" or the command itself; `many` is for several.
+ */
+const ON_MAC: Record<string, { icon: IconName; many: (n: number) => string }> = {
+  mac_command: { icon: "terminal", many: (n) => `ran ${n} commands` },
+  mac_read: { icon: "page", many: (n) => `read ${n} files` },
+  mac_write: { icon: "pencil", many: (n) => `made ${n} changes` },
+  mac_search: { icon: "search", many: (n) => `searched files ${times(n)}` },
+  mac_web: { icon: "globe", many: (n) => `searched the web ${times(n)}` },
+  mac_page: { icon: "globe", many: (n) => `read ${n} web pages` },
+  mac_tool: { icon: "mac", many: (n) => `used ${n} tools on the Mac` },
+};
+const onMac = (name: string) => (Object.hasOwn(ON_MAC, name) ? ON_MAC[name] : undefined);
+/** A command and a tool's name are said to the letter; the rest is a sentence. */
+const SAID = new Map([
+  ["mac_command", "ran"],
+  ["mac_tool", "used"],
+]);
+const PAST: Record<string, string> = {
+  Edit: "Edited",
+  Write: "Wrote",
+  Delete: "Deleted",
+  Search: "Searched",
+};
 const PAGES = new Set(["read_page", "browser_open"]);
 /** What only looks: a yes is never needed for it, and a no undoes none of it. */
-const LOOKS = new Set(["web_search", "connect_app", ...PAGES]);
+const LOOKS = new Set([
+  ...["web_search", "connect_app", ...PAGES],
+  ...["mac_read", "mac_search", "mac_web", "mac_page"],
+]);
 
 export type AppToolInfo = {
   app: AppId;
@@ -589,8 +617,15 @@ const labelOf = (call: EveToolPart): string => {
     const { name } = connectTarget(call);
     return name ? `Checked ${name}` : "Checked your apps";
   }
-  return call.label;
+  const says = macWords(call);
+  if (SAID.has(call.name) || call.state !== "completed") return says || call.label;
+  // Codex says a renamed file as "Edit a, and move it to b".
+  const past = says.replace(", and move it to ", ", and moved it to ");
+  return past.replace(/^\w+/, (verb) => PAST[verb] ?? verb) || call.label;
 };
+/** What a step on the Mac says it is, or nothing for any other call. */
+const macWords = (call: EveToolPart) => (onMac(call.name) ? words(call.input, "text") : "");
+
 function parseJson(text: string): unknown {
   const trimmed = text.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined;
@@ -700,12 +735,13 @@ const doing = (call: EveToolPart) => {
     const { name } = connectTarget(call);
     return name ? `Checking ${name}` : "Checking your apps";
   }
-  return call.label;
+  return macWords(call) || call.label;
 };
 
 function why({ name, error }: EveToolPart): string {
   if (/longer than|too long/.test(error?.message ?? "")) return "It took too long to answer";
   if (name === "web_search") return "No answer from the search service";
+  if (onMac(name) && error?.message === "refused") return "It wasn’t allowed";
   return PAGES.has(name) ? "It didn’t load" : "It didn’t work";
 }
 
@@ -717,7 +753,12 @@ function step(call: EveToolPart, live: boolean): Step {
   if (unfinished(call) || call.state === "cancelled")
     return live && call.state !== "cancelled"
       ? { ...plain, text: doing(call), tone: "live" }
-      : { id, icon: "stop", text: `Stopped while ${lower(doing(call))}`, tone: "bad" };
+      : {
+          id,
+          icon: "stop",
+          text: `Stopped ${onMac(call.name) ? "at" : "while"} ${SAID.has(call.name) ? doing(call) : lower(doing(call))}`,
+          tone: "bad",
+        };
   if (held(call)) return { ...plain, meta: "waited for you" };
   if (call.state === "rejected")
     return {
@@ -776,7 +817,9 @@ const iconOf = (call: EveToolPart): IconName => {
     const { app } = connectTarget(call);
     return app ? appIcon(app) : "apps";
   }
-  return Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal";
+  return (
+    onMac(call.name)?.icon ?? (Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal")
+  );
 };
 
 /** What finished, as one sentence: counts for what repeats, its own words for the rest. */
@@ -797,7 +840,14 @@ function sentence(calls: readonly EveToolPart[]): string {
   if (answered) out.push(`you answered ${plural(answered, "question")}`);
   if (answers.includes(YOU_DECIDE)) out.push("you left it to your agent");
   if (answers.includes("")) out.push("asked you a question");
-  const others = done.filter((c) => !Object.hasOwn(ICONS, c.name) || c.name === "change_profile");
+  for (const [name, { many }] of Object.entries(ON_MAC)) {
+    const [one, ...more] = new Set(named(name).map(labelOf));
+    if (more.length) out.push(many(1 + more.length));
+    else if (one) out.push(SAID.has(name) ? `${SAID.get(name)} ${one}` : lower(one));
+  }
+  const others = done.filter(
+    (c) => !onMac(c.name) && (!Object.hasOwn(ICONS, c.name) || c.name === "change_profile"),
+  );
   out.push(...new Set(others.map((c) => lower(labelOf(c)))));
   if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
     out.push("with your yes");

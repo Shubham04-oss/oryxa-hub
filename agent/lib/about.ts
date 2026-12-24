@@ -34,12 +34,17 @@ export function profileText(profile: Profile): string | null {
   return ["# The person you work for", "", ...lines].join("\n");
 }
 
+/** What an agent hears of a hub tool whose answer never reached it: trying again could send twice. */
+export const MAY_HAVE_RUN = "This action may already have run — check before trying again.";
+
 type AppLine = { name: string; description: string };
 
 /** What the agent can use this turn, as the model reads it, so it never claims anything else. */
 export function capabilitiesText(apps: {
   connected: readonly AppLine[];
   connectable: readonly AppLine[];
+  /** The turn runs on their Mac, on their own Claude or Codex. */
+  onMac?: boolean;
 }): string {
   const listed = (lines: readonly AppLine[]) =>
     lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
@@ -47,6 +52,8 @@ export function capabilitiesText(apps: {
     "# What you can use",
     "",
     "- Always: search the web, read web pages, use the browser beside the chat, and change the person's profile.",
+    apps.onMac &&
+      "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there.",
     apps.connected.length > 0
       ? `- Their connected apps: ${listed(apps.connected)}.`
       : "- They have connected no apps.",
@@ -54,6 +61,6 @@ export function capabilitiesText(apps: {
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
   ]
-    .filter((line) => line !== false)
+    .filter(Boolean)
     .join("\n");
 }
