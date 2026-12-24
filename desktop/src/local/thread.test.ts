@@ -151,6 +151,12 @@ describe("the tool row", () => {
     assert.equal(rowOf(reply(...web, choose))?.tail, "Waiting for your answer");
   });
 
+  test("counts a tool it has no words for as a tool, never a search", () => {
+    const used = [call("t", "tool", "Linear: create issue"), called("t", "done")];
+    assert.equal(says(reply(...used)), "Used 1 tool");
+    assert.equal(rowOf(reply(...used))?.steps[0]?.text, "Linear: create issue");
+  });
+
   test("says a stopped reply was stopped", () => {
     const stop: AgentEvent = { by: "claude", type: "end", end: "stopped" };
     const message = reply(call("a", "command"), called("a", "done"), call("b", "command"), stop);

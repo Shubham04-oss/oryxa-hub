@@ -68,11 +68,40 @@ export function refusedAddress(address: string): boolean {
   }
 }
 
+/** eve's own tag around what it recalls. */
+const RECALLED = "<recalled_memory";
+const RECALLED_TAG = /<recalled_memory\b/i;
+
+/** Remembered text for the model to read, marked so that `seenAddress` never takes it as theirs. */
+export const recalledMemory = (text: string) =>
+  `${RECALLED}>\n${text.replace(/<\/(?=recalled_memory)/gi, "<\\/")}\n</recalled_memory>`;
+
+/**
+ * Whether a user-role message actually came from the person. eve gives framework messages (recalled
+ * memory, compaction summaries, task results, instructions, continuations) the person's own role,
+ * told apart by `kind`, `summary` and `origin`, which its public message types leave out. Any
+ * `<recalled_memory>` tag also marks the whole message as not theirs, so no text inside can close
+ * it early.
+ */
+function isPersonMessage(message: ToolContext["messages"][number], texts: string[]): boolean {
+  const meta = message as {
+    kind?: string;
+    summary?: boolean;
+    origin?: string;
+    metadata?: Record<string, unknown>;
+  };
+  if (meta.kind !== undefined && meta.kind !== "user") return false;
+  if (meta.summary === true) return false;
+  if (meta.origin === "injected" || meta.metadata?.["eve.origin"] === "injected") return false;
+  return !texts.some((text) => RECALLED_TAG.test(text));
+}
+
 /**
  * Whether the person gave this address, or a web search returned it, in what the model sees. A
  * page's own text never counts: a page can tell the model to read an address that carries what the
  * person said to someone else's server, and only the person's words and the search's answers
- * cannot have been written by that someone.
+ * cannot have been written by that someone. Memory and framework messages never count either: they
+ * may hold a page's text.
  */
 export function seenAddress(address: string, messages: ToolContext["messages"]): boolean {
   const wanted = addressKey(address);
@@ -83,6 +112,7 @@ export function seenAddress(address: string, messages: ToolContext["messages"]):
         typeof message.content === "string"
           ? [message.content]
           : message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      if (!isPersonMessage(message, texts)) continue;
       if (texts.some((text) => keysIn(text).has(wanted))) return true;
     } else if (message.role === "tool") {
       for (const part of message.content) {

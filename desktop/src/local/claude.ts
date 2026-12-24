@@ -65,6 +65,18 @@ export function options(claude: string, path: string, folder: string, about: str
 const field = (input: Record<string, unknown>, key: string) =>
   typeof input[key] === "string" ? input[key] : "";
 
+/** A tool's name in words: `mcp__oryxa__linear__create_issue` is "Linear: create issue". */
+const named = (tool: string) =>
+  tool
+    // The hub's own tools go without the name of the server that brings them.
+    .replace(/^mcp__(oryxa__)?/, "")
+    .replaceAll("__", ": ")
+    .replaceAll("_", " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/ ([A-Z])(?![A-Z])/g, (_, first) => ` ${first.toLowerCase()}`)
+    .replace(/^./, (first) => first.toUpperCase());
+
 export function callOf(
   id: string,
   tool: string,
@@ -79,7 +91,11 @@ export function callOf(
   if (tool === "WebSearch")
     return { id, kind: "web", text: `Search the web for ${field(input, "query")}` };
   if (tool === "WebFetch") return { id, kind: "page", text: `Read ${field(input, "url")}` };
-  return { id, kind: "search", text: `Search for ${field(input, "pattern") || tool}` };
+  if (tool === "Glob" || tool === "Grep") {
+    const pattern = field(input, "pattern");
+    return { id, kind: "search", text: pattern.trim() ? `Search for ${pattern}` : "Search" };
+  }
+  return { id, kind: "tool", text: named(tool) };
 }
 
 /**
@@ -276,7 +292,7 @@ export function claude(sdk: typeof query = query): Driver {
       // tells its site nothing; an address the agent made up could carry what it knows out.
       const sites = new Set<string>();
       const given = new Set<string>();
-      let agent: Agent = { about: "", permission: "ask" };
+      let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
       let busy = false;
       let stopping: NodeJS.Timeout | undefined;

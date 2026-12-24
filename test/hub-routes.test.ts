@@ -158,6 +158,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       async expire() {
         browser.cookie = await seal(await token(Math.floor(Date.now() / 1000) - 5));
       },
+      workosOrg,
       person: "",
       org: "",
       main: "",
@@ -838,6 +839,366 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     assert.equal(forged.body.code, "cross_site_request");
     assert.deepEqual(published(), []);
+  });
+
+  describe("while the main agent is off", () => {
+    const ENV_KEYS = [
+      "WORKOS_CLIENT_ID",
+      "WORKOS_API_KEY",
+      "WORKOS_API_URL",
+      "HUB_SESSION_SECRET",
+      "HUB_WEB_ORIGIN",
+      "EVE_DEV",
+    ] as const;
+    const savedEnv = new Map<string, string | undefined>();
+    let chat: { method: string; path: string; handler: (...args: never[]) => unknown }[];
+    let guardEveRoutes: typeof import("#channels/eve.ts").guardEveRoutes;
+    before(async () => {
+      for (const key of ENV_KEYS) savedEnv.set(key, process.env[key]);
+      // The agent's own channel, as eve serves it. It reads its settings as it loads.
+      Object.assign(process.env, {
+        WORKOS_CLIENT_ID: settings.clientId,
+        WORKOS_API_KEY: settings.apiKey,
+        WORKOS_API_URL: settings.apiUrl,
+        HUB_SESSION_SECRET: settings.sessionSecret,
+        HUB_WEB_ORIGIN: WEB,
+      });
+      const mod = await import("#channels/eve.ts");
+      chat = (mod.default as unknown as { routes: typeof chat }).routes;
+      guardEveRoutes = mod.guardEveRoutes;
+    });
+    after(() => {
+      for (const [key, value] of savedEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    /** One request to the agent's own routes: a new message, control, or stream read. */
+    async function ask(
+      cookie: string | null,
+      method: string,
+      path: string,
+      body?: object,
+      origin?: string | null,
+    ) {
+      const route = chat.find((r) => r.method === method && r.path === `/eve/v1/${path}`);
+      assert.ok(route, `${method} ${path}`);
+      const resolvedOrigin =
+        origin === undefined ? (cookie ? WEB : "http://127.0.0.1:3000") : origin;
+      const response = (await (route.handler as (...args: unknown[]) => unknown)(
+        new Request(`http://127.0.0.1:3000/eve/v1/${path.replace(":sessionId", "session_x")}`, {
+          method,
+          headers: {
+            ...(cookie && { cookie }),
+            ...(resolvedOrigin && { origin: resolvedOrigin }),
+          },
+          body: body && JSON.stringify(body),
+        }),
+        { params: { sessionId: "session_x" } },
+      )) as Response;
+      return { status: response.status, body: await response.json() };
+    }
+    const say = (cookie: string | null) => ask(cookie, "POST", "session", { message: "Hi" });
+    // Past every check, eve needs its running server to start the session, which a test has not.
+    const LET_THROUGH = /requires internal channel dispatch context/;
+    const PAUSED = {
+      status: 409,
+      body: { ok: false, code: "agent_paused", error: "Your agent is off." },
+    };
+
+    test("a new message is refused, and taken again once it is on", async () => {
+      const ada = await newPerson();
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      assert.deepEqual(await say(ada.cookie), PAUSED);
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+    });
+
+    test("it is only that person's, and only their main agent", async () => {
+      const ada = await newPerson();
+      const grace = await newPerson(ada.workosOrg);
+      const lawyer = await specialist(ada, "Lawyer");
+      await grace.call("PATCH", `agents/${grace.main}`, { state: "paused" });
+      await ada.call("PATCH", `agents/${lawyer}`, { state: "paused" });
+      assert.equal((await say(grace.cookie)).body.code, "agent_paused");
+      assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+    });
+
+    test("old conversations are still read, and cancelling a turn still works", async () => {
+      const ada = await newPerson();
+      const id = "0198c000-0000-7000-8000-00000000000f";
+      await ada.call("PUT", `conversations/${id}`, { title: "Plan the offsite" });
+      const look = () => ask(ada.cookie, "GET", "session/:sessionId/stream");
+      const before = await look();
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      assert.equal((await ada.call("GET", "conversations")).body.conversations?.length, 1);
+      assert.equal((await ada.call("GET", `conversations/${id}`)).status, 200);
+      const { status, body } = await look();
+      assert.deepEqual([status, body.code], [before.status, before.body.code]);
+      assert.notEqual(body.code, "agent_paused");
+      const cancel = await ask(ada.cookie, "POST", "session/:sessionId/cancel", {});
+      assert.notEqual(cancel.body.code, "agent_paused");
+    });
+
+    test("follow-up messages and compaction on an existing session are refused while off", async () => {
+      const ada = await newPerson();
+      assert.notEqual(
+        (await ask(ada.cookie, "POST", "session/:sessionId", { message: "Follow up" })).body.code,
+        "agent_paused",
+      );
+      assert.notEqual(
+        (await ask(ada.cookie, "POST", "session/:sessionId/compact", {})).body.code,
+        "agent_paused",
+      );
+
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      assert.deepEqual(
+        await ask(ada.cookie, "POST", "session/:sessionId", { message: "Follow up" }),
+        PAUSED,
+      );
+      assert.deepEqual(
+        await ask(ada.cookie, "POST", "session/:sessionId", {
+          message: [{ type: "text", text: "Parts" }],
+        }),
+        PAUSED,
+      );
+      assert.deepEqual(await ask(ada.cookie, "POST", "session/:sessionId/compact", {}), PAUSED);
+
+      // Origin and auth checks still run before the pause check.
+      for (const [path, body] of [
+        ["session/:sessionId", { message: "Follow up" }],
+        ["session/:sessionId/compact", {}],
+      ] as const) {
+        const cross = await ask(ada.cookie, "POST", path, body, "https://evil.example");
+        assert.deepEqual([cross.status, cross.body.code], [403, "cross_site_request"], path);
+        const unauth = await ask(null, "POST", path, body);
+        assert.equal(unauth.status, 401, path);
+      }
+
+      // Resuming lifts the block on both routes.
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
+      assert.notEqual(
+        (await ask(ada.cookie, "POST", "session/:sessionId", { message: "Back" })).body.code,
+        "agent_paused",
+      );
+      assert.notEqual(
+        (await ask(ada.cookie, "POST", "session/:sessionId/compact", {})).body.code,
+        "agent_paused",
+      );
+    });
+
+    test("stale answers are refused while off, while open approvals and questions still pass", async () => {
+      const { localDev } = await import("eve/channels/auth");
+      const { workosAuth } = await import("#lib/auth.ts");
+      const ada = await newPerson();
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+
+      type FakeEvent = {
+        type: string;
+        data: Record<string, unknown>;
+        meta: { position: { line: number; index: number }; at: string; endOfLine: boolean };
+      };
+      const line = (n: number, type: string, data: Record<string, unknown>): FakeEvent => ({
+        type,
+        data,
+        meta: { position: { line: n, index: 0 }, at: "2026-12-23T00:00:00.000Z", endOfLine: true },
+      });
+      const turnStarted = [
+        line(0, "session.started", {}),
+        line(1, "turn.started", { turnId: "turn_1", cause: { policy: "system" }, follows: null }),
+      ];
+      const openApproval = [
+        ...turnStarted,
+        line(2, "interaction.opened", {
+          interactionId: "req_approve",
+          subject: { turnId: "turn_1" },
+          request: { kind: "approval", prompt: "Run tool?" },
+        }),
+      ];
+      const openQuestion = [
+        ...turnStarted,
+        line(2, "interaction.opened", {
+          interactionId: "req_question",
+          subject: { turnId: "turn_1" },
+          request: { kind: "question", prompt: "Which one?" },
+        }),
+      ];
+      const settledApproval = [
+        ...openApproval,
+        line(3, "interaction.settled", { interactionId: "req_approve", outcome: "accepted" }),
+      ];
+      const openSignIn = [
+        ...turnStarted,
+        line(2, "interaction.opened", {
+          interactionId: "req_signin",
+          subject: { turnId: "turn_1" },
+          request: { kind: "sign-in", prompt: "Sign in" },
+        }),
+      ];
+      const idleSession = [
+        ...turnStarted,
+        line(2, "turn.settled", { turnId: "turn_1", outcome: "completed" }),
+      ];
+
+      let streamEvents: FakeEvent[] | Error = idleSession;
+      let admitted = true;
+      let responded = 0;
+      let prewarmed = 0;
+      let streamed = 0;
+
+      // Simulates eveChannel's POST /eve/v1/session/:sessionId after auth + session admission.
+      const baseRoute = {
+        method: "POST" as const,
+        path: "/eve/v1/session/:sessionId",
+        async handler(
+          request: Request,
+          args: { attachSession: (id: string) => Record<string, (...a: unknown[]) => unknown> },
+        ) {
+          const text = await request.text();
+          const body = text.trim() ? (JSON.parse(text) as Record<string, unknown>) : {};
+          if (!admitted) {
+            return Response.json({ ok: false, code: "session_not_active" }, { status: 409 });
+          }
+          const session = args.attachSession("session_x");
+          if (Object.keys(body).length === 0) {
+            await session.prewarm?.();
+            return Response.json({ ok: true, status: "ready" }, { status: 200 });
+          }
+          const delivery = await session.respond?.(body.answers, { auth: null });
+          return Response.json({ ok: true, ...(delivery as object) }, { status: 202 });
+        },
+      };
+
+      const [guarded] = guardEveRoutes([baseRoute as never], [workosAuth(settings), localDev()]);
+      assert.ok(guarded && guarded.transport !== "websocket");
+
+      const fakeSession = {
+        id: "session_x",
+        stream() {
+          streamed++;
+          return {
+            async *[Symbol.asyncIterator]() {
+              if (streamEvents instanceof Error) throw streamEvents;
+              for (const event of streamEvents) yield event;
+            },
+          };
+        },
+        async respond() {
+          responded++;
+          return { sessionId: "session_x", deliveryId: "del_1" };
+        },
+        async prewarm() {
+          prewarmed++;
+          return { status: "ready" };
+        },
+      };
+
+      const post = async (body: object) => {
+        const res = await guarded.handler(
+          new Request("http://127.0.0.1:3000/eve/v1/session/session_x", {
+            method: "POST",
+            headers: { cookie: ada.cookie, origin: WEB },
+            body: JSON.stringify(body),
+          }),
+          { params: { sessionId: "session_x" }, attachSession: () => fakeSession } as never,
+        );
+        return { status: res.status, body: await res.json() };
+      };
+
+      // Stale answers when no turn is active, no interaction is open, interaction already settled,
+      // sign-in interaction, mixed open+stale, or stream read failure -> all refused with 409.
+      for (const [label, events, answers] of [
+        ["idle session", idleSession, [{ interactionId: "req_1", optionId: "approve" }]],
+        [
+          "running turn without interaction",
+          turnStarted,
+          [{ interactionId: "req_fake", text: "hi" }],
+        ],
+        [
+          "already settled approval",
+          settledApproval,
+          [{ interactionId: "req_approve", optionId: "approve" }],
+        ],
+        ["open sign-in interaction", openSignIn, [{ interactionId: "req_signin", text: "hi" }]],
+        [
+          "mixed open and stale answers",
+          openApproval,
+          [
+            { interactionId: "req_approve", optionId: "approve" },
+            { interactionId: "req_stale", text: "extra prompt" },
+          ],
+        ],
+        [
+          "unreadable stream fails closed",
+          new Error("stream down"),
+          [{ interactionId: "req_approve", optionId: "approve" }],
+        ],
+      ] as const) {
+        streamEvents = events instanceof Error ? events : [...events];
+        responded = 0;
+        assert.deepEqual(await post({ answers: [...answers] }), PAUSED, label);
+        assert.equal(responded, 0, `${label}: must not dispatch respond`);
+      }
+
+      // Genuine waiting approval and question on an already-open turn still go through.
+      for (const [label, events, answers] of [
+        ["open approval", openApproval, [{ interactionId: "req_approve", optionId: "approve" }]],
+        ["open question", openQuestion, [{ interactionId: "req_question", text: "Option B" }]],
+      ] as const) {
+        streamEvents = [...events];
+        responded = 0;
+        const res = await post({ answers: [...answers] });
+        assert.equal(res.status, 202, label);
+        assert.equal(responded, 1, label);
+      }
+
+      // Empty prewarm stays allowed while paused.
+      prewarmed = 0;
+      assert.equal((await post({})).status, 200);
+      assert.equal(prewarmed, 1);
+
+      // Non-member session is rejected by admission before reading the stream (no oracle).
+      admitted = false;
+      streamed = 0;
+      streamEvents = openApproval;
+      const foreign = await post({
+        answers: [{ interactionId: "req_approve", optionId: "approve" }],
+      });
+      assert.deepEqual([foreign.status, foreign.body.code], [409, "session_not_active"]);
+      assert.equal(streamed, 0);
+
+      // Once resumed, answers pass straight through without reading the stream.
+      admitted = true;
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
+      streamed = 0;
+      responded = 0;
+      streamEvents = idleSession;
+      assert.equal(
+        (await post({ answers: [{ interactionId: "req_stale", text: "hi" }] })).status,
+        202,
+      );
+      assert.equal(responded, 1);
+      assert.equal(streamed, 0);
+    });
+
+    test("`eve dev`'s stand-in caller, who has no agent of ours, is let through", async (t) => {
+      t.after(() => {
+        delete process.env.EVE_DEV;
+      });
+      assert.equal((await say(null)).status, 401);
+      process.env.EVE_DEV = "1";
+      assert.match((await say(null)).body.error, LET_THROUGH);
+      assert.notEqual(
+        (await ask(null, "POST", "session/:sessionId", { message: "Hi" })).body.code,
+        "agent_paused",
+      );
+      assert.notEqual(
+        (await ask(null, "POST", "session/:sessionId/compact", {})).body.code,
+        "agent_paused",
+      );
+    });
   });
 
   test("a hub without a browser has none to show", async () => {

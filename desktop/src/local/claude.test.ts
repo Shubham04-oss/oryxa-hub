@@ -204,6 +204,32 @@ test("names files from the workspace, and whole when they are outside it", () =>
   assert.equal(read(`${folder}2/a.md`), `Read ${folder}2/a.md`);
 });
 
+test("says it searched only when it did, and any other tool by its own name", () => {
+  const shown = (tool: string, input = {}) => {
+    const { kind, text } = callOf("c", tool, input, folder);
+    return [kind, text];
+  };
+  assert.deepEqual(shown("Grep", { pattern: "TODO" }), ["search", "Search for TODO"]);
+  assert.deepEqual(shown("Glob", { pattern: "*.md" }), ["search", "Search for *.md"]);
+  assert.deepEqual(shown("Grep", {}), ["search", "Search"]);
+  assert.deepEqual(shown("Glob", { pattern: "   " }), ["search", "Search"]);
+  for (const [tool, text] of [
+    ["mcp__oryxa__linear__create_issue", "Linear: create issue"],
+    ["mcp__oryxa__web_search", "Web search"],
+    ["mcp__github__search_issues", "Github: search issues"],
+    ["mcp__github__createPR", "Github: create PR"],
+    ["mcp__oryxa-notes__add", "Oryxa-notes: add"],
+    ["NotebookEdit", "Notebook edit"],
+    ["createPR", "Create PR"],
+    ["getHTTPResponse", "Get HTTP response"],
+    ["HTMLParser", "HTML parser"],
+    ["Skill", "Skill"],
+  ] as const) {
+    // An input that looks like a search's changes nothing.
+    assert.deepEqual(shown(tool, { pattern: "x" }), ["tool", text]);
+  }
+});
+
 const failed = (error: string) => [assistant([], error), ended({ is_error: true })];
 
 describe("reading what Claude Code says", () => {
@@ -370,7 +396,7 @@ describe("a conversation, with Claude Code replaced", () => {
     }
   }
 
-  const asks: Agent = { about: "", permission: "ask" };
+  const asks: Agent = { about: "", permission: "ask", paused: false };
 
   async function open(
     ask: (question: Question) => Promise<boolean> = async () => false,
@@ -502,7 +528,7 @@ describe("a conversation, with Claude Code replaced", () => {
       asked.push(detail);
       return false;
     });
-    const app = await send("go", { about: "", permission: "do_anything" });
+    const app = await send("go", { ...asks, permission: "do_anything" });
     assert.equal(await may("SandboxNetworkAccess", { host: "a.test" }), true);
     assert.equal(await may("Bash", { command: "rm x", dangerouslyDisableSandbox: true }), false);
     assert.deepEqual(asked, ["rm x"]);

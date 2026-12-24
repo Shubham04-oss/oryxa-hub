@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { type AgentEvent, type Attached, localAgent, missed } from "./agent.ts";
+import { type AgentEvent, type Attached, localAgent, missed, sendingAfter } from "./agent.ts";
 import type { Agent, App, Driver, Opening } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
@@ -28,11 +28,11 @@ function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Wo
     },
   });
   const events: AgentEvent[] = [];
-  const now: Agent = { about: "", permission: "ask" };
+  const now: Agent = { about: "", permission: "ask", paused: false };
   const show = (event: AgentEvent) => events.push(event);
   const drivers = { claude: driver("claude"), codex: driver("codex") };
   const agent = localAgent(drivers, folder, () => ({ ...now }), show);
-  return { agent, did, heard, opened, events, folder, now };
+  return { agent, did, heard, opened, events, folder, now, show };
 }
 const question = { what: "Run this?", detail: "ls", lasts: "once" } as const;
 const choices = [
@@ -159,6 +159,181 @@ describe("a local agent", () => {
     agent.send("claude", "go");
     assert.deepEqual(events, [{ by: "claude", type: "end", end: "failed" }]);
     assert.deepEqual(did, []);
+  });
+
+  test("while it is off, starts neither app, says so, and keeps nothing it was sent", () => {
+    const { agent, did, heard, events, folder, now } = setUp();
+    now.paused = true;
+    agent.send("claude", "A secret", [file("list.csv")]);
+    agent.send("codex", "go");
+    assert.deepEqual(events, [
+      { by: "claude", type: "end", end: "off" },
+      { by: "codex", type: "end", end: "off" },
+    ]);
+    assert.deepEqual(did, []);
+    assert.equal(existsSync(folder), false);
+    now.paused = false;
+    agent.send("codex", "now?");
+    assert.deepEqual(did, ["codex 1 send now?"]);
+    assert.deepEqual(heard, [""]);
+  });
+
+  test("turned off mid-conversation, takes no new message in it", () => {
+    const { agent, did, events, now } = setUp();
+    agent.send("claude", "one");
+    now.paused = true;
+    agent.send("claude", "two");
+    assert.deepEqual(did, ["1 send one"]);
+    assert.deepEqual(events, [{ by: "claude", type: "end", end: "off" }]);
+  });
+});
+
+describe("while the hub is asked whose agent it is", () => {
+  /** An agent whose messages wait until the test says the hub has answered. */
+  function waiting() {
+    const was = setUp();
+    was.now.about = "Atlas";
+    let answered = () => {};
+    const ready = new Promise<void>((done) => {
+      answered = done;
+    });
+    const agent = sendingAfter(() => ready, was.agent, was.show);
+    const answer = async (then: Partial<Agent>) => {
+      Object.assign(was.now, then);
+      answered();
+      await new Promise(setImmediate);
+    };
+    return { ...was, agent, inside: was.agent, answer };
+  }
+
+  test("a message waits, and goes to the agent of whoever is signed in by then", async () => {
+    const { agent, did, answer } = waiting();
+    agent.send("claude", "one");
+    agent.send("codex", "two");
+    assert.deepEqual(did, []);
+    await answer({ about: "" });
+    assert.deepEqual(did, ["1 send one", "1 stop", "codex 2 send two"]);
+  });
+
+  test("a message to one turned off meanwhile goes nowhere", async () => {
+    const { agent, did, events, answer } = waiting();
+    agent.send("claude", "one");
+    await answer({ paused: true });
+    assert.deepEqual(did, []);
+    assert.deepEqual(events, [{ by: "claude", type: "end", end: "off" }]);
+  });
+
+  test("stopping never waits, drops a queued message, writes no files, and closes its bubble", async () => {
+    const { agent, inside, did, events, folder, answer } = waiting();
+    inside.send("claude", "running");
+    agent.stop();
+    assert.deepEqual(did, ["1 send running as Atlas", "1 stop"]);
+    assert.deepEqual(events, []);
+    did.length = 0;
+
+    agent.send("claude", "one", [file("secret.csv", "1,2")]);
+    agent.stop();
+    // Immediate: the waiting reply bubble stops without waiting for the hub.
+    assert.deepEqual(events, [{ by: "claude", type: "end", end: "stopped" }]);
+    assert.deepEqual(did, ["1 stop"]);
+    did.length = 0;
+    events.length = 0;
+
+    await answer({});
+    assert.deepEqual(did, []);
+    assert.deepEqual(events, []);
+    assert.equal(existsSync(join(folder, "secret.csv")), false);
+  });
+
+  test("starting over or closing the window cancels queued sends without touching files or drivers", async () => {
+    const { agent, did, events, folder, answer } = waiting();
+    agent.send("claude", "one", [file("draft.txt", "private")]);
+    agent.reset();
+    assert.deepEqual(events, []);
+    await answer({});
+    assert.deepEqual(did, []);
+    assert.deepEqual(events, []);
+    assert.equal(existsSync(folder), false);
+  });
+
+  test("a message sent after starting over still runs, while what came before it never does", async () => {
+    const { agent, did, folder, answer } = waiting();
+    agent.send("claude", "one", [file("dropped.txt", "x")]);
+    agent.reset();
+    agent.send("claude", "two", [file("kept.txt", "y")]);
+    await answer({});
+    assert.deepEqual(did, [
+      '1 send two\n\nI put these files in your workspace: "kept.txt" as Atlas',
+    ]);
+    assert.equal(existsSync(join(folder, "dropped.txt")), false);
+    assert.equal(readFileSync(join(folder, "kept.txt"), "utf8"), "y");
+  });
+
+  test("cross-refresh races only cancel sends that are still queued", async () => {
+    const was = setUp();
+    was.now.about = "Atlas";
+    let resolveFirst = () => {};
+    let resolveSecond = () => {};
+    const first = new Promise<void>((done) => {
+      resolveFirst = done;
+    });
+    const second = new Promise<void>((done) => {
+      resolveSecond = done;
+    });
+    let current = first;
+    const agent = sendingAfter(() => current, was.agent, was.show);
+
+    agent.send("claude", "one");
+    current = second;
+    agent.send("codex", "two", [file("later.txt", "z")]);
+
+    // First refresh resolves: "one" starts running on claude while "two" still waits on second.
+    resolveFirst();
+    await new Promise(setImmediate);
+    assert.deepEqual(was.did, ["1 send one as Atlas"]);
+    was.did.length = 0;
+
+    // Stop cancels the queued codex send (closing only its bubble) and stops running claude.
+    agent.stop();
+    assert.deepEqual(was.events, [{ by: "codex", type: "end", end: "stopped" }]);
+    assert.deepEqual(was.did, ["1 stop"]);
+    was.did.length = 0;
+    was.events.length = 0;
+
+    resolveSecond();
+    await new Promise(setImmediate);
+    assert.deepEqual(was.did, []);
+    assert.deepEqual(was.events, []);
+    assert.equal(existsSync(join(was.folder, "later.txt")), false);
+  });
+
+  test("a late earlier refresh cannot revive a send cancelled before a faster newer refresh", async () => {
+    const was = setUp();
+    was.now.about = "Atlas";
+    let resolveSlow = () => {};
+    let resolveFast = () => {};
+    const slow = new Promise<void>((done) => {
+      resolveSlow = done;
+    });
+    const fast = new Promise<void>((done) => {
+      resolveFast = done;
+    });
+    let current = slow;
+    const agent = sendingAfter(() => current, was.agent, was.show);
+
+    agent.send("claude", "stale", [file("stale.txt", "no")]);
+    agent.reset();
+    current = fast;
+    agent.send("codex", "fresh");
+
+    resolveFast();
+    await new Promise(setImmediate);
+    assert.deepEqual(was.did, ["codex 1 send fresh as Atlas"]);
+
+    resolveSlow();
+    await new Promise(setImmediate);
+    assert.deepEqual(was.did, ["codex 1 send fresh as Atlas"]);
+    assert.equal(existsSync(join(was.folder, "stale.txt")), false);
   });
 });
 

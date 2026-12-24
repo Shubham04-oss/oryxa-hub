@@ -296,7 +296,7 @@ export function codex(
       // One process for the conversation, started by its first message, as with Claude.
       type Live = ReturnType<typeof connect> & { child: ChildProcess; ready: Promise<unknown> };
       let live: Live | undefined;
-      let agent: Agent = { about: "", permission: "ask" };
+      let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
       let turn: string | undefined;
       let busy = false;
