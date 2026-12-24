@@ -54,6 +54,8 @@ export class UserVm extends Container<Env> {
   #backupScheduled = false;
   #restoredInMemory = false;
   #restorePromise: Promise<void> | null = null;
+  #bootGeneration = 0;
+  #inFlightBootGeneration: number | null = null;
   #daemonToken: string | null = null;
   #wipeEpoch = 0;
   #schemaReady = false;
@@ -170,12 +172,16 @@ export class UserVm extends Container<Env> {
     return new Request(`http://container${path}`, { ...init, headers });
   }
 
-  /** Always drain or cancel containerFetch bodies so Cloudflare's inflight counter returns to 0. */
+  /** Always drain containerFetch bodies to EOF so Cloudflare's inflight counter returns to 0 cleanly. */
   async #drainResponse(res: Response): Promise<void> {
     try {
-      await res.body?.cancel();
+      await res.arrayBuffer();
     } catch {
-      // Body may already be consumed or closed.
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Body may already be consumed or closed.
+      }
     }
   }
 
@@ -200,82 +206,119 @@ export class UserVm extends Container<Env> {
     return true;
   }
 
-  /** Reset in-memory boot state whenever the container stops or crashes so next boot restores R2. */
+  /**
+   * Reset in-memory restore state when the container stops while no newer boot is in flight.
+   * Never wipe DAEMON_TOKEN or `#restorePromise` here: `@cloudflare/containers`'
+   * `startAndWaitForPorts()` invokes pending `onStop()` callbacks via `syncPendingStoppedEvents()`
+   * right as a new boot starts with a freshly generated token.
+   */
   override onStop(_params: StopParams): void {
+    if (this.#inFlightBootGeneration !== null || this.#restorePromise !== null) {
+      return;
+    }
     this.#restoredInMemory = false;
-    this.#restorePromise = null;
-    this.#daemonToken = null;
-    this.#deleteMeta("daemon_token");
     this.#deleteMeta("restored_boot_token");
   }
 
   /** Ensures container is running with a per-boot DAEMON_TOKEN and restores R2 before serving. */
   async #ensureReady(orgId: string, personId: string): Promise<void> {
-    // If the container stopped or crashed outside our awareness, force a fresh boot + restore.
-    if (!this.#isContainerRunning()) {
-      this.#restoredInMemory = false;
-      this.#restorePromise = null;
-      this.#deleteMeta("restored_boot_token");
-    } else if (!this.#daemonToken && !this.#getMeta("daemon_token")) {
-      // Running container with unknown token (should not happen): restart cleanly with a fresh token.
-      await this.destroy().catch(() => {});
-      this.#restoredInMemory = false;
-      this.#restorePromise = null;
-      this.#deleteMeta("restored_boot_token");
-    }
-
-    if (this.#restoredInMemory) return;
+    // Coalesce concurrent boots FIRST before inspecting container state, rotating DAEMON_TOKEN,
+    // or clearing restore state so simultaneous requests share one boot, token, and R2 restore.
     if (this.#restorePromise) return this.#restorePromise;
 
+    const running = this.#isContainerRunning();
+    const hasToken = Boolean(this.#daemonToken ?? this.#getMeta("daemon_token"));
+    if (running && hasToken && this.#restoredInMemory) {
+      return;
+    }
+
+    const bootGen = ++this.#bootGeneration;
+    this.#inFlightBootGeneration = bootGen;
+
     let readyTask!: Promise<void>;
-    readyTask = (async () => {
-      try {
-        let bootToken: string;
-        if (!this.#isContainerRunning()) {
-          bootToken = randomDaemonToken();
-          this.#daemonToken = bootToken;
-          this.#setMeta("daemon_token", bootToken);
-          this.#deleteMeta("restored_boot_token");
-          this.envVars = this.#buildEnvVars(bootToken);
-          await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
-        } else {
-          bootToken = this.#requireDaemonToken();
-          this.envVars = this.#buildEnvVars(bootToken);
-          await this.startAndWaitForPorts();
-          if (this.#getMeta("restored_boot_token") === bootToken) {
-            this.#restoredInMemory = true;
-            return;
-          }
-        }
-
-        await this.#restoreFromR2(orgId, personId);
-        // Only mark restored AFTER both R2 restores succeed with res.ok === true!
-        this.#restoredInMemory = true;
-        this.#setMeta("restored_boot_token", bootToken);
-
-        const ctrlRes = await this.containerFetch(
-          this.#daemonRequest("/browser/control", {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ control: this.#control() }),
-          }),
-        );
-        await this.#drainResponse(ctrlRes);
-      } catch (error) {
-        this.#restoredInMemory = false;
-        if (!this.#isContainerRunning()) {
-          this.#daemonToken = null;
-        }
-        throw error;
-      } finally {
-        if (this.#restorePromise === readyTask) {
-          this.#restorePromise = null;
-        }
+    readyTask = this.#bootAndRestore(orgId, personId, bootGen).finally(() => {
+      if (this.#restorePromise === readyTask) {
+        this.#restorePromise = null;
       }
-    })();
+      if (this.#inFlightBootGeneration === bootGen) {
+        this.#inFlightBootGeneration = null;
+      }
+    });
 
     this.#restorePromise = readyTask;
     return readyTask;
+  }
+
+  async #bootAndRestore(orgId: string, personId: string, bootGen: number): Promise<void> {
+    try {
+      let bootToken: string;
+      if (!this.#isContainerRunning()) {
+        this.#restoredInMemory = false;
+        this.#deleteMeta("restored_boot_token");
+        bootToken = randomDaemonToken();
+        this.#daemonToken = bootToken;
+        this.#setMeta("daemon_token", bootToken);
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
+      } else if (!this.#daemonToken && !this.#getMeta("daemon_token")) {
+        // Running container with unknown token (should not happen): restart cleanly with a fresh token.
+        this.#restoredInMemory = false;
+        this.#deleteMeta("restored_boot_token");
+        await this.destroy().catch(() => {});
+        if (this.#bootGeneration !== bootGen) {
+          throw new Error("Container boot superseded.");
+        }
+        bootToken = randomDaemonToken();
+        this.#daemonToken = bootToken;
+        this.#setMeta("daemon_token", bootToken);
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
+      } else {
+        bootToken = this.#requireDaemonToken();
+        this.envVars = this.#buildEnvVars(bootToken);
+        await this.startAndWaitForPorts();
+        if (this.#bootGeneration !== bootGen) {
+          throw new Error("Container boot superseded.");
+        }
+        if (this.#getMeta("restored_boot_token") === bootToken) {
+          this.#restoredInMemory = true;
+          return;
+        }
+      }
+
+      if (this.#bootGeneration !== bootGen) {
+        throw new Error("Container boot superseded.");
+      }
+
+      await this.#restoreFromR2(orgId, personId);
+
+      if (this.#bootGeneration !== bootGen) {
+        throw new Error("Container boot superseded.");
+      }
+
+      // Only mark restored AFTER both R2 restores succeed with res.ok === true!
+      this.#restoredInMemory = true;
+      this.#setMeta("restored_boot_token", bootToken);
+
+      const ctrlRes = await this.containerFetch(
+        this.#daemonRequest("/browser/control", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ control: this.#control() }),
+        }),
+      );
+      await this.#drainResponse(ctrlRes);
+    } catch (error) {
+      if (this.#bootGeneration === bootGen) {
+        this.#restoredInMemory = false;
+        if (!this.#isContainerRunning()) {
+          this.#daemonToken = null;
+          this.#deleteMeta("daemon_token");
+          this.#deleteMeta("restored_boot_token");
+        }
+      }
+      throw error;
+    }
   }
 
   async #restoreSnapshot(
@@ -412,8 +455,9 @@ export class UserVm extends Container<Env> {
     if (this.#restoredInMemory && this.#getMeta("wiped") !== "1") {
       await this.#backupAll().catch(() => {});
     }
-    this.#restoredInMemory = false;
-    this.#restorePromise = null;
+    if (this.#inFlightBootGeneration === null && this.#restorePromise === null) {
+      this.#restoredInMemory = false;
+    }
     await super.onActivityExpired();
   }
 
@@ -431,6 +475,8 @@ export class UserVm extends Container<Env> {
     this.#deleteMeta("daemon_token");
     this.#deleteMeta("restored_boot_token");
 
+    this.#bootGeneration += 1;
+    this.#inFlightBootGeneration = null;
     this.#backupScheduled = false;
     this.#restoredInMemory = false;
     this.#restorePromise = null;
@@ -696,6 +742,7 @@ export class UserVm extends Container<Env> {
     const accept = request.headers.get("accept");
     if (accept) forwardHeaders.set("accept", accept);
 
+    const requestBootGen = this.#bootGeneration;
     const response = await this.containerFetch(
       this.#daemonRequest(`${daemonPath}${url.search}`, {
         method: request.method,
@@ -704,9 +751,13 @@ export class UserVm extends Container<Env> {
       }),
     );
 
-    if (!this.#isContainerRunning()) {
+    if (
+      !this.#isContainerRunning() &&
+      this.#bootGeneration === requestBootGen &&
+      this.#inFlightBootGeneration === null &&
+      this.#restorePromise === null
+    ) {
       this.#restoredInMemory = false;
-      this.#daemonToken = null;
       this.#deleteMeta("restored_boot_token");
     }
 

@@ -9,13 +9,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readlink, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import {
+  buildChromiumLaunchArgs,
+  buildXvncArgs,
   createDaemonServer,
   type DaemonInstance,
   validateTarListing,
@@ -177,11 +179,21 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     }
   });
 
-  test("real tar --zstd backup & restore round-trip, unsafe archive rejection, and failed tar 500", async () => {
-    // Seed workspace with notes.txt and a nested file.
+  test("real tar --zstd backup & restore round-trip with Python venv symlinks, newline filenames, tar-slip rejection, and exit code handling", async () => {
+    // Seed workspace with notes.txt, nested file, Python venv-style symlinks, and newline/backslash filenames.
     await mkdir(join(workspaceDir, "nested"), { recursive: true });
+    await mkdir(join(workspaceDir, ".venv", "bin"), { recursive: true });
+    await mkdir(join(workspaceDir, ".venv", "lib"), { recursive: true });
     writeFileSync(join(workspaceDir, "notes.txt"), "durable-workspace-notes");
     writeFileSync(join(workspaceDir, "nested", "data.txt"), "nested-payload");
+    writeFileSync(join(workspaceDir, "line1\nline2.txt"), "newline-filename-payload");
+    writeFileSync(join(workspaceDir, "back\\slash.txt"), "backslash-filename-payload");
+    symlinkSync("/usr/bin/python3", join(workspaceDir, ".venv", "bin", "python3"));
+    symlinkSync("python3", join(workspaceDir, ".venv", "bin", "python"));
+    symlinkSync("lib", join(workspaceDir, ".venv", "lib64"));
+
+    // Preserve workspace mode 2775 across restore (--no-overwrite-dir).
+    await chmod(workspaceDir, 0o2775);
 
     // Export backup.
     const exportRes = await fetch(`${daemon.url}/backup/export`, {
@@ -196,9 +208,12 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     // Wipe workspace contents completely.
     await rm(join(workspaceDir, "notes.txt"));
     await rm(join(workspaceDir, "nested"), { recursive: true });
+    await rm(join(workspaceDir, ".venv"), { recursive: true });
+    await rm(join(workspaceDir, "line1\nline2.txt"));
+    await rm(join(workspaceDir, "back\\slash.txt"));
     assert.equal(existsSync(join(workspaceDir, "notes.txt")), false);
 
-    // Restore from backup and verify notes.txt + nested file are intact.
+    // Restore from backup and verify files, newline filenames, venv symlinks, and dir mode are intact.
     const restoreRes = await fetch(`${daemon.url}/backup/restore?target=workspace`, {
       method: "POST",
       headers: authHeaders({ "content-type": "application/zstd" }),
@@ -210,39 +225,103 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
       await readFile(join(workspaceDir, "nested", "data.txt"), "utf8"),
       "nested-payload",
     );
+    assert.equal(
+      await readFile(join(workspaceDir, "line1\nline2.txt"), "utf8"),
+      "newline-filename-payload",
+    );
+    assert.equal(
+      await readFile(join(workspaceDir, "back\\slash.txt"), "utf8"),
+      "backslash-filename-payload",
+    );
+    const restoredPyLink = join(workspaceDir, ".venv", "bin", "python3");
+    assert.equal((await lstat(restoredPyLink)).isSymbolicLink(), true);
+    assert.equal(await readlink(restoredPyLink), "/usr/bin/python3");
+    assert.equal((await stat(workspaceDir)).mode & 0o7777, 0o2775);
 
-    // Build an unsafe archive containing an absolute symlink and verify preflight refuses it.
-    const evilSrc = join(rootDir, "evil-archive-src");
-    await mkdir(evilSrc, { recursive: true });
-    symlinkSync("/etc/passwd", join(evilSrc, "abs-link"));
-    const evilTar = spawnSync("/usr/bin/tar", ["--zstd", "-cf", "-", "-C", evilSrc, "."]);
-    assert.equal(evilTar.status, 0);
-    const evilRes = await fetch(`${daemon.url}/backup/restore?target=workspace`, {
+    // Runtime /fs/read and /fs/write MUST STILL refuse following the restored venv symlink outside /workspace!
+    const readVenvLink = await fetch(`${daemon.url}/fs/read`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({ path: restoredPyLink }),
+    });
+    assert.equal(readVenvLink.status, 403);
+    const writeVenvLink = await fetch(`${daemon.url}/fs/write`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        path: restoredPyLink,
+        contentBase64: Buffer.from("nope").toString("base64"),
+      }),
+    });
+    assert.equal(writeVenvLink.status, 403);
+
+    // Build a real tar-slip archive (symlink dir -> outsideDir followed by member inside it) and verify 400!
+    const slipDir1 = join(rootDir, "slip-1");
+    const slipDir2 = join(rootDir, "slip-2");
+    const slipTarPath = join(rootDir, "slip.tar");
+    await mkdir(slipDir1, { recursive: true });
+    await mkdir(join(slipDir2, "escape"), { recursive: true });
+    symlinkSync(outsideDir, join(slipDir1, "escape"));
+    writeFileSync(join(slipDir2, "escape", "tar-slip-pwn.txt"), "pwned");
+    assert.equal(spawnSync("/usr/bin/tar", ["-cf", slipTarPath, "-C", slipDir1, "escape"]).status, 0);
+    assert.equal(
+      spawnSync("/usr/bin/tar", ["-rf", slipTarPath, "-C", slipDir2, "escape/tar-slip-pwn.txt"])
+        .status,
+      0,
+    );
+    const slipZst = spawnSync("zstd", ["-c", slipTarPath]);
+    assert.equal(slipZst.status, 0);
+    const slipRes = await fetch(`${daemon.url}/backup/restore?target=workspace`, {
       method: "POST",
       headers: authHeaders({ "content-type": "application/zstd" }),
-      body: new Uint8Array(evilTar.stdout),
+      body: new Uint8Array(slipZst.stdout),
     });
-    assert.equal(evilRes.status, 400);
-    assert.equal(existsSync(join(workspaceDir, "abs-link")), false);
+    assert.equal(slipRes.status, 400);
+    assert.equal(existsSync(join(outsideDir, "tar-slip-pwn.txt")), false);
 
-    // Validate pure listing checker rejects `..` traversal and escaping symlinks.
+    // Pure listing checker: allows venv symlinks & newline filenames, blocks traversal/outside hardlinks/tar-slip/devices.
+    assert.doesNotThrow(() =>
+      validateTarListing(
+        "lrwxrwxrwx root/root 0 2026-01-01 00:00 ./.venv/bin/python3 -> /usr/bin/python3\n" +
+          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./line1\\nline2.txt\n" +
+          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./back\\\\slash.txt\n",
+      ),
+    );
     assert.throws(() =>
       validateTarListing("-rw-r--r-- root/root 4 2026-01-01 00:00 ../escape.txt\n"),
     );
     assert.throws(() =>
-      validateTarListing("lrwxrwxrwx root/root 0 2026-01-01 00:00 ./a -> ../../etc/passwd\n"),
+      validateTarListing("-rw-r--r-- root/root 4 2026-01-01 00:00 /etc/passwd\n"),
+    );
+    assert.throws(() =>
+      validateTarListing(
+        "lrwxrwxrwx root/root 0 2026-01-01 00:00 ./escape -> /etc\n" +
+          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./escape/passwd\n",
+      ),
+    );
+    assert.throws(() =>
+      validateTarListing("hrw-r--r-- root/root 0 2026-01-01 00:00 ./h link to /etc/passwd\n"),
+    );
+    assert.throws(() =>
+      validateTarListing("hrw-r--r-- root/root 0 2026-01-01 00:00 ./h link to ../../etc/passwd\n"),
     );
     assert.throws(() =>
       validateTarListing("crw-rw-rw- root/root 0 2026-01-01 00:00 ./devnull\n"),
     );
+    assert.throws(() =>
+      validateTarListing("prw-r--r-- root/root 0 2026-01-01 00:00 ./myfifo\n"),
+    );
 
-    // Failed tar on /backup/export MUST return 500 even if partial stdout bytes were emitted!
-    const failingTar = join(rootDir, "failing-tar.sh");
-    writeFileSync(failingTar, '#!/bin/sh\nprintf "partial-corrupt-bytes"\nexit 2\n', {
-      mode: 0o755,
-    });
-    await chmod(failingTar, 0o755);
-    const failTarDaemon = await createDaemonServer({
+    // GNU tar exit code 1 ("file changed as we read it") MUST succeed on /backup/export,
+    // while exit code 1 on /backup/restore MUST still fail with 500!
+    const exit1Tar = join(rootDir, "exit1-tar.sh");
+    writeFileSync(
+      exit1Tar,
+      '#!/bin/sh\n/usr/bin/tar "$@"\nrc=$?\nif [ "$rc" -eq 0 ]; then exit 1; fi\nexit "$rc"\n',
+      { mode: 0o755 },
+    );
+    await chmod(exit1Tar, 0o755);
+    const exit1Daemon = await createDaemonServer({
       port: 0,
       host: "127.0.0.1",
       daemonToken: DAEMON_TOKEN,
@@ -250,17 +329,57 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
       tempRoot: tempDir,
       browserProfileDir: profileDir,
       execUser: "",
-      tarBin: failingTar,
+      tarBin: exit1Tar,
     });
     try {
-      const failExport = await fetch(`${failTarDaemon.url}/backup/export`, {
+      const okExport = await fetch(`${exit1Daemon.url}/backup/export`, {
         method: "POST",
         headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({ target: "workspace" }),
       });
-      assert.equal(failExport.status, 500);
+      assert.equal(okExport.status, 200, "tar exit code 1 on export must return 200");
+      const exportedFromExit1 = new Uint8Array(await okExport.arrayBuffer());
+      assert.ok(exportedFromExit1.byteLength > 0);
+
+      // Restore with exit-1 tar MUST still fail with 500 (strict exitCode === 0 only!).
+      const failRestore = await fetch(`${exit1Daemon.url}/backup/restore?target=workspace`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/zstd" }),
+        body: exportedFromExit1,
+      });
+      assert.equal(failRestore.status, 500, "tar exit code 1 on restore must still fail with 500");
     } finally {
-      await failTarDaemon.close();
+      await exit1Daemon.close();
+    }
+
+    // Failed tar (exit code 2 or killed by signal) on /backup/export MUST return 500!
+    for (const [name, script] of [
+      ["exit2", '#!/bin/sh\nprintf "partial-corrupt-bytes"\nexit 2\n'],
+      ["sigkill", '#!/bin/sh\nprintf "partial-corrupt-bytes"\nkill -9 $$\n'],
+    ] as const) {
+      const badTar = join(rootDir, `bad-tar-${name}.sh`);
+      writeFileSync(badTar, script, { mode: 0o755 });
+      await chmod(badTar, 0o755);
+      const badTarDaemon = await createDaemonServer({
+        port: 0,
+        host: "127.0.0.1",
+        daemonToken: DAEMON_TOKEN,
+        workspaceRoot: workspaceDir,
+        tempRoot: tempDir,
+        browserProfileDir: profileDir,
+        execUser: "",
+        tarBin: badTar,
+      });
+      try {
+        const failExport = await fetch(`${badTarDaemon.url}/backup/export`, {
+          method: "POST",
+          headers: authHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({ target: "workspace" }),
+        });
+        assert.equal(failExport.status, 500, `tar ${name} on export must return 500`);
+      } finally {
+        await badTarDaemon.close();
+      }
     }
   });
 
@@ -455,5 +574,145 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     } finally {
       await browserDaemon.close();
     }
+  });
+
+  test("executes /fs/* through the persistent fs-helper worker on 0600/0700 files and dirs while enforcing confinement", async () => {
+    const workerDaemon = await createDaemonServer({
+      port: 0,
+      host: "127.0.0.1",
+      daemonToken: DAEMON_TOKEN,
+      workspaceRoot: workspaceDir,
+      tempRoot: tempDir,
+      browserProfileDir: profileDir,
+      execUser: "",
+      fsWorkerMode: "worker",
+    });
+
+    try {
+      // Create a 0700 dir containing a 0600 file via /exec (simulating `agent` shell output).
+      const secretDir = join(workspaceDir, "private-0700");
+      const secretFile = join(secretDir, "creds-0600.txt");
+      const execRes = await fetch(`${workerDaemon.url}/exec`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          command: `mkdir -m 0700 "${secretDir}" && (umask 077 && printf "secret-v1" > "${secretFile}")`,
+          network: "online",
+        }),
+      });
+      assert.equal(execRes.status, 200);
+      assert.equal(((await execRes.json()) as { exitCode: number }).exitCode, 0);
+      assert.equal((await stat(secretDir)).mode & 0o777, 0o700);
+      assert.equal((await stat(secretFile)).mode & 0o777, 0o600);
+
+      // /fs/stat, /fs/list, /fs/read, /fs/write (overwrite + sibling), /fs/mkdir, /fs/remove all work!
+      const statRes = await fetch(`${workerDaemon.url}/fs/stat`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: secretFile }),
+      });
+      assert.equal(statRes.status, 200);
+      assert.equal(((await statRes.json()) as { exists: boolean; isFile: boolean }).isFile, true);
+
+      const readRes = await fetch(`${workerDaemon.url}/fs/read`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: secretFile }),
+      });
+      assert.equal(readRes.status, 200);
+      const readJson = (await readRes.json()) as { contentBase64: string };
+      assert.equal(Buffer.from(readJson.contentBase64, "base64").toString("utf8"), "secret-v1");
+
+      const overwriteRes = await fetch(`${workerDaemon.url}/fs/write`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          path: secretFile,
+          contentBase64: Buffer.from("secret-v2").toString("base64"),
+        }),
+      });
+      assert.equal(overwriteRes.status, 200);
+      assert.equal(await readFile(secretFile, "utf8"), "secret-v2");
+
+      const mkdirRes = await fetch(`${workerDaemon.url}/fs/mkdir`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: join(secretDir, "sub") }),
+      });
+      assert.equal(mkdirRes.status, 200);
+
+      const listRes = await fetch(`${workerDaemon.url}/fs/list`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: secretDir }),
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = (await listRes.json()) as { entries: { name: string }[] };
+      assert.deepEqual(
+        listJson.entries.map((e) => e.name).sort(),
+        ["creds-0600.txt", "sub"],
+      );
+
+      // Confinement is enforced identically inside the fs-helper worker.
+      const escapeRead = await fetch(`${workerDaemon.url}/fs/read`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: "/etc/passwd" }),
+      });
+      assert.equal(escapeRead.status, 403);
+
+      const removeRes = await fetch(`${workerDaemon.url}/fs/remove`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ path: secretDir, recursive: true, force: true }),
+      });
+      assert.equal(removeRes.status, 200);
+      assert.equal(existsSync(secretDir), false);
+    } finally {
+      await workerDaemon.close();
+    }
+  });
+
+  test("Chromium and Xvnc launch arg builders expose ZERO loopback TCP ports (:9222 / :5900)", () => {
+    const chromiumArgs = buildChromiumLaunchArgs();
+    assert.equal(
+      chromiumArgs.some((arg) => arg.startsWith("--remote-debugging-port")),
+      false,
+      "Chromium must use Playwright's private debugging pipe, never --remote-debugging-port",
+    );
+    assert.equal(
+      chromiumArgs.some((arg) => arg.startsWith("--remote-debugging-address")),
+      false,
+    );
+    assert.equal(
+      chromiumArgs.some((arg) => arg.includes("9222")),
+      false,
+    );
+
+    const vncSock = "/home/vm/.oryxa/vnc.sock";
+    const xvncArgs = buildXvncArgs(vncSock);
+    assert.equal(xvncArgs.includes("5900"), false, "Xvnc must never bind TCP port 5900");
+    assert.equal(xvncArgs.includes("-localhost"), false);
+
+    const rfbPortIdx = xvncArgs.indexOf("-rfbport");
+    assert.ok(rfbPortIdx >= 0 && xvncArgs[rfbPortIdx + 1] === "-1", "must pass -rfbport -1");
+
+    const unixPathIdx = xvncArgs.indexOf("-rfbunixpath");
+    assert.ok(
+      unixPathIdx >= 0 && xvncArgs[unixPathIdx + 1] === vncSock,
+      "must pass -rfbunixpath <socket>",
+    );
+
+    const unixModeIdx = xvncArgs.indexOf("-rfbunixmode");
+    assert.ok(
+      unixModeIdx >= 0 && xvncArgs[unixModeIdx + 1] === "0600",
+      "must pass -rfbunixmode 0600",
+    );
+
+    const nolistenIdx = xvncArgs.indexOf("-nolisten");
+    assert.ok(
+      nolistenIdx >= 0 && xvncArgs[nolistenIdx + 1] === "tcp",
+      "must pass -nolisten tcp",
+    );
   });
 });

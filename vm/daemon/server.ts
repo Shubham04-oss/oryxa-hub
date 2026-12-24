@@ -3,26 +3,26 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  readlink,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { type AddressInfo, connect as netConnect, type Socket } from "node:net";
-import { dirname, posix, resolve } from "node:path";
+import { type AddressInfo, createConnection, type Socket } from "node:net";
+import { dirname, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Browser, ElementHandle, Page } from "playwright-core";
+import { fileURLToPath } from "node:url";
+import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
+import {
+  confinePathForRoots,
+  executeFsOperation,
+  type FsOperation,
+  type FsResult,
+  PathRefused,
+} from "./fs-helper.ts";
 import { RfbClientFilter, RfbProtocolError } from "./rfb.ts";
+
+export { confinePathForRoots, PathRefused };
 
 // Capture and immediately scrub DAEMON_TOKEN from process.env so child processes (Chromium, Xvnc,
 // shells) can never inherit it.
@@ -40,7 +40,8 @@ const MAX_CHARS = 50_000;
 const STEP_MS = 10_000;
 export const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const MAX_SYMLINK_HOPS = 16;
+const FS_WORKER_TIMEOUT_MS = 60_000;
+const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
 const SECRET_FIELD_SELECTOR = [
   "input[type=password]",
@@ -62,10 +63,6 @@ const PROFILE_EXCLUDES = [
 ];
 
 type Control = "agent" | "person";
-
-export class PathRefused extends Error {
-  override name = "PathRefused";
-}
 
 class PageRefused extends Error {
   override name = "PageRefused";
@@ -95,140 +92,76 @@ export function isValidDaemonToken(
   return timingSafeEqual(a, b);
 }
 
-function isInsideRoot(candidate: string, roots: readonly string[]): boolean {
-  return roots.some((root) => candidate === root || candidate.startsWith(`${root}/`));
-}
-
-function matchingRoot(candidate: string, roots: readonly string[]): string | undefined {
-  return roots.find((root) => candidate === root || candidate.startsWith(`${root}/`));
-}
-
-/**
- * Confines any path strictly inside `allowedRoots`, walking every component with `lstat` so
- * neither `..`, intermediate directory symlinks, nor dangling final symlinks can escape.
- */
-export async function confinePathForRoots(
-  rawPath: string,
-  allowedRoots: readonly string[],
-  defaultRoot: string,
-  depth = 0,
-): Promise<string> {
-  if (depth > MAX_SYMLINK_HOPS) {
-    throw new PathRefused("Too many symlink levels while resolving path.");
-  }
-  if (!rawPath || rawPath.includes("\0")) {
-    throw new PathRefused("Invalid file path.");
-  }
-  const normalized = posix.normalize(
-    rawPath.startsWith("/") ? rawPath : posix.join(defaultRoot, rawPath),
-  );
-  const absolute = resolve(normalized);
-
-  const realRoots = await Promise.all(
-    allowedRoots.map((root) => realpath(root).catch(() => resolve(root))),
-  );
-  const allValidRoots = Array.from(new Set([...allowedRoots.map((r) => resolve(r)), ...realRoots]));
-
-  const root = matchingRoot(absolute, allValidRoots);
-  if (!root) {
-    throw new PathRefused("Path is outside allowed sandbox directories.");
-  }
-
-  const rel = absolute.slice(root.length).replace(/^\/+/, "");
-  const segments = rel ? rel.split("/") : [];
-  let current = root;
-
-  for (let i = 0; i < segments.length; i++) {
-    current = resolve(current, segments[i] as string);
-    let info: Awaited<ReturnType<typeof lstat>>;
-    try {
-      info = await lstat(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        // Ancestor directory exists and was verified inside allowed roots; remaining segments are new.
-        break;
-      }
-      throw error;
-    }
-
-    if (info.isSymbolicLink()) {
-      const remaining = segments.slice(i + 1);
-      try {
-        const real = await realpath(current);
-        if (!isInsideRoot(real, allValidRoots)) {
-          throw new PathRefused("Symlink target escapes sandbox directories.");
-        }
-        if (remaining.length > 0) {
-          await confinePathForRoots(
-            resolve(real, ...remaining),
-            allowedRoots,
-            defaultRoot,
-            depth + 1,
-          );
-        }
-      } catch (error) {
-        if (error instanceof PathRefused) throw error;
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          // Dangling symlink: resolve its link target and verify it cannot point outside allowed roots.
-          const linkTarget = await readlink(current);
-          const resolvedLink = resolve(dirname(current), linkTarget);
-          const nextCandidate =
-            remaining.length > 0 ? resolve(resolvedLink, ...remaining) : resolvedLink;
-          await confinePathForRoots(nextCandidate, allowedRoots, defaultRoot, depth + 1);
-        } else {
-          throw new PathRefused("Unreadable symlink target.");
-        }
-      }
-      break;
-    }
-  }
-
-  // Final ancestor realpath verification as defense-in-depth (check root itself when targeting root).
-  let probe = absolute === root ? absolute : dirname(absolute);
-  while (!existsSync(probe)) {
-    const parent = dirname(probe);
-    if (parent === probe) break;
-    probe = parent;
-  }
-  if (existsSync(probe)) {
-    const realAncestor = await realpath(probe);
-    if (!isInsideRoot(realAncestor, allValidRoots)) {
-      throw new PathRefused("Ancestor directory escapes sandbox directories.");
-    }
-  }
-
-  return absolute;
-}
-
 function unescapeTarField(raw: string): string {
-  // Unescapes GNU tar --quoting-style=escape sequences (e.g. `\ `, `\\`, `\n`).
-  return raw.replace(/\\(.)/g, (_, ch: string) => ch);
+  // Decodes GNU tar --quoting-style=escape sequences (C escapes + 3-digit octal bytes).
+  return raw.replace(/\\([0-7]{3}|[abfnrtv\\]|.)/g, (_, seq: string) => {
+    if (seq.length === 3 && /^[0-7]{3}$/.test(seq)) {
+      return String.fromCharCode(Number.parseInt(seq, 8));
+    }
+    switch (seq) {
+      case "a":
+        return "\x07";
+      case "b":
+        return "\b";
+      case "f":
+        return "\f";
+      case "n":
+        return "\n";
+      case "r":
+        return "\r";
+      case "t":
+        return "\t";
+      case "v":
+        return "\v";
+      default:
+        return seq;
+    }
+  });
 }
 
 function normalizeArchiveMember(rawPath: string): string {
   const path = unescapeTarField(rawPath);
-  if (!path || path.includes("\0") || rawPath.includes("\\0") || rawPath.includes("\\n")) {
+  if (!path || path.includes("\0")) {
     throw new UnsafeArchiveError("Archive contains an invalid member path.");
   }
   if (path.startsWith("/")) {
     throw new UnsafeArchiveError("Archive contains an absolute path.");
   }
-  const segments = path.split("/");
-  if (segments.includes("..")) {
-    throw new UnsafeArchiveError("Archive contains parent directory traversal.");
+  const cleanSegments: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "..") {
+      throw new UnsafeArchiveError("Archive contains parent directory traversal.");
+    }
+    if (seg === "" || seg === ".") continue;
+    cleanSegments.push(seg);
   }
-  const cleaned = path.replace(/^\.\/+/, "").replace(/\/+$/, "");
-  return cleaned === "." ? "" : cleaned;
+  return cleanSegments.join("/");
 }
 
 /**
  * Validates GNU tar `--quoting-style=escape -tv` output before extraction.
- * Refuses `..`, absolute paths, absolute or escaping symlinks/hardlinks, device/FIFO nodes,
- * and entries traversing through symlink directories.
+ * Refuses `..`, leading `/` member paths, device/FIFO nodes (`b`/`c`/`p`), hardlinks targeting
+ * outside, and any archive entry traversing through an earlier symlink directory (tar-slip).
+ * Plain symlink (`l`) entries whose own member path is safely inside the root (e.g. Python venv
+ * `.venv/bin/python3 -> /usr/bin/python3`) are allowed; `/fs/*` still refuses following them out.
  */
 export function validateTarListing(listing: string): void {
   const symlinkDirs = new Set<string>();
+  const ancestorDirs = new Set<string>();
   const lines = listing.split("\n");
+
+  const assertNoSymlinkAncestor = (cleanPath: string) => {
+    const parts = cleanPath.split("/").filter(Boolean);
+    let prefix = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      prefix = prefix ? `${prefix}/${parts[i]}` : (parts[i] as string);
+      if (symlinkDirs.has(prefix)) {
+        throw new UnsafeArchiveError("Archive traverses through a symlink directory.");
+      }
+      ancestorDirs.add(prefix);
+    }
+  };
+
   for (const rawLine of lines) {
     const line = rawLine.replace(/\r$/, "");
     if (!line) continue;
@@ -242,17 +175,6 @@ export function validateTarListing(listing: string): void {
     }
     const rest = match[1] as string;
 
-    const assertNoSymlinkAncestor = (cleanPath: string) => {
-      const parts = cleanPath.split("/").filter(Boolean);
-      let prefix = "";
-      for (let i = 0; i < parts.length - 1; i++) {
-        prefix = prefix ? `${prefix}/${parts[i]}` : (parts[i] as string);
-        if (symlinkDirs.has(prefix)) {
-          throw new UnsafeArchiveError("Archive traverses through a symlink directory.");
-        }
-      }
-    };
-
     if (typeChar === "l") {
       const arrow = rest.indexOf(" -> ");
       if (arrow <= 0) {
@@ -260,22 +182,17 @@ export function validateTarListing(listing: string): void {
       }
       const memberClean = normalizeArchiveMember(rest.slice(0, arrow));
       const targetRaw = unescapeTarField(rest.slice(arrow + 4));
-      if (!targetRaw || targetRaw.includes("\0") || targetRaw.startsWith("/")) {
-        throw new UnsafeArchiveError("Archive contains an absolute or empty symlink target.");
+      if (!memberClean) {
+        throw new UnsafeArchiveError("Archive symlink cannot target extraction root.");
+      }
+      if (!targetRaw || targetRaw.includes("\0")) {
+        throw new UnsafeArchiveError("Archive contains an empty or invalid symlink target.");
       }
       assertNoSymlinkAncestor(memberClean);
-      const memberDir = memberClean.includes("/") ? posix.dirname(memberClean) : "";
-      const resolvedTarget = posix.normalize(
-        memberDir ? posix.join(memberDir, targetRaw) : targetRaw,
-      );
-      if (
-        resolvedTarget === ".." ||
-        resolvedTarget.startsWith("../") ||
-        resolvedTarget.startsWith("/")
-      ) {
-        throw new UnsafeArchiveError("Archive symlink escapes target directory.");
+      if (ancestorDirs.has(memberClean)) {
+        throw new UnsafeArchiveError("Archive symlink conflicts with an existing directory path.");
       }
-      if (memberClean) symlinkDirs.add(memberClean);
+      symlinkDirs.add(memberClean);
       continue;
     }
 
@@ -286,14 +203,51 @@ export function validateTarListing(listing: string): void {
       }
       const memberClean = normalizeArchiveMember(rest.slice(0, sep));
       const targetClean = normalizeArchiveMember(rest.slice(sep + 9));
+      if (!memberClean || !targetClean) {
+        throw new UnsafeArchiveError("Archive contains an invalid hardlink entry.");
+      }
       assertNoSymlinkAncestor(memberClean);
       assertNoSymlinkAncestor(targetClean);
+      if (symlinkDirs.has(targetClean)) {
+        throw new UnsafeArchiveError("Archive hardlink cannot target a symlink.");
+      }
       continue;
     }
 
     const memberClean = normalizeArchiveMember(rest);
     if (memberClean) assertNoSymlinkAncestor(memberClean);
   }
+}
+
+/** Builds Chromium launch arguments for Playwright's private debugging pipe (ZERO TCP ports). */
+export function buildChromiumLaunchArgs(): string[] {
+  return [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-dev-shm-usage",
+    "--window-size=1280,800",
+  ];
+}
+
+/** Builds Xvnc arguments bound strictly to a vm-only 0600 Unix socket with all TCP disabled. */
+export function buildXvncArgs(vncSocketPath: string, display = ":99"): string[] {
+  return [
+    display,
+    "-geometry",
+    "1280x800",
+    "-depth",
+    "24",
+    "-SecurityTypes",
+    "None",
+    "-rfbport",
+    "-1",
+    "-rfbunixpath",
+    vncSocketPath,
+    "-rfbunixmode",
+    "0600",
+    "-nolisten",
+    "tcp",
+  ];
 }
 
 export type BrowserStepRequest = {
@@ -310,10 +264,13 @@ export type DaemonOptions = {
   readonly workspaceRoot?: string;
   readonly tempRoot?: string;
   readonly browserProfileDir?: string;
+  readonly vncSocketPath?: string;
   readonly execUser?: string;
   readonly hubDomain?: string;
   readonly unshareBin?: string;
   readonly tarBin?: string;
+  /** Override `/fs/*` execution mode (defaults to `"worker"` when `execUser` is set, else `"in-process"`). */
+  readonly fsWorkerMode?: "auto" | "worker" | "in-process";
   /** Optional test hook replacing Playwright execution for deterministic takeover tests. */
   readonly browserStepRunner?: (
     req: BrowserStepRequest,
@@ -429,44 +386,175 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   const workspaceRoot = resolve(options.workspaceRoot ?? DEFAULT_WORKSPACE_ROOT);
   const tempRoot = resolve(options.tempRoot ?? DEFAULT_TEMP_ROOT);
   const browserProfileDir = resolve(options.browserProfileDir ?? DEFAULT_BROWSER_PROFILE_DIR);
+  const vncSocketPath = resolve(
+    options.vncSocketPath ?? resolve(dirname(browserProfileDir), "vnc.sock"),
+  );
   const execUser = options.execUser !== undefined ? options.execUser || undefined : DEFAULT_EXEC_USER;
   const hubDomain = options.hubDomain ?? DEFAULT_HUB_DOMAIN;
   const unshareBin = options.unshareBin ?? "/usr/bin/unshare";
   const tarBin = options.tarBin ?? "/usr/bin/tar";
-  const allowedRoots = [workspaceRoot, tempRoot] as const;
+  const useFsWorker =
+    options.fsWorkerMode === "worker" || (options.fsWorkerMode !== "in-process" && Boolean(execUser));
+  const fsRoots = { workspaceRoot, tempRoot } as const;
 
   let control: Control = "agent";
   const currentControl = (): Control => control;
   let xvncProc: ChildProcess | null = null;
   let openboxProc: ChildProcess | null = null;
-  let chromiumProc: ChildProcess | null = null;
+  let browserContext: BrowserContext | null = null;
+  let browserStartPromise: Promise<BrowserContext> | null = null;
   let browserQueue: Promise<unknown> = Promise.resolve();
   let activeBrowserAbort: AbortController | null = null;
   let activeBrowserPromise: Promise<unknown> | null = null;
   let activeTabId: string | undefined;
   const activeExecChildren = new Set<ChildProcess>();
 
-  await mkdir(workspaceRoot, { recursive: true });
-  await mkdir(tempRoot, { recursive: true });
+  if (!existsSync(workspaceRoot)) {
+    await mkdir(workspaceRoot, { recursive: true });
+  }
+  if (!existsSync(tempRoot)) {
+    await mkdir(tempRoot, { recursive: true });
+  }
 
-  const confinePath = (rawPath: string) =>
-    confinePathForRoots(rawPath, allowedRoots, workspaceRoot);
-
-  async function ensureSharedDir(dirPath: string): Promise<void> {
-    const missing: string[] = [];
-    let cursor = dirPath;
-    while (!existsSync(cursor)) {
-      missing.push(cursor);
-      const parent = dirname(cursor);
-      if (parent === cursor) break;
-      cursor = parent;
+  // Persistent stdio worker running `fs-helper.ts` as `execUser` (`agent`) so `/fs/*` and `/exec`
+  // share ownership and can read/write/remove `0600`/`0700` files & dirs seamlessly.
+  let fsWorkerProc: ChildProcess | null = null;
+  let fsWorkerNextId = 1;
+  const fsWorkerPending = new Map<
+    number,
+    {
+      proc: ChildProcess;
+      resolve: (res: FsResult) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
     }
-    await mkdir(dirPath, { recursive: true });
+  >();
+
+  function spawnFsWorker(): ChildProcess {
+    if (fsWorkerProc && fsWorkerProc.exitCode === null && !fsWorkerProc.killed) {
+      return fsWorkerProc;
+    }
+    const cleanEnv: Record<string, string> = {
+      PATH: process.env.PATH ?? "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      LANG: "C.UTF-8",
+    };
+    const isDefaultRoots =
+      workspaceRoot === resolve(DEFAULT_WORKSPACE_ROOT) && tempRoot === resolve(DEFAULT_TEMP_ROOT);
+    const rootArgs = isDefaultRoots ? [] : ["--workspace", workspaceRoot, "--temp", tempRoot];
+
+    let child: ChildProcess;
     if (execUser) {
-      for (let i = missing.length - 1; i >= 0; i--) {
-        await chmod(missing[i] as string, 0o2775).catch(() => {});
-      }
+      const nodeBin = existsSync("/usr/local/bin/node") ? "/usr/local/bin/node" : process.execPath;
+      child = spawn(
+        "sudo",
+        ["-n", "-u", execUser, "-g", execUser, "--", nodeBin, FS_HELPER_SCRIPT_PATH, ...rootArgs],
+        { stdio: ["pipe", "pipe", "pipe"], env: cleanEnv },
+      );
+    } else {
+      child = spawn(process.execPath, [FS_HELPER_SCRIPT_PATH, ...rootArgs], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: cleanEnv,
+      });
     }
+
+    fsWorkerProc = child;
+    child.stdin?.on("error", () => {});
+
+    const failPendingForDeadWorker = (reason: string) => {
+      if (fsWorkerProc === child) {
+        fsWorkerProc = null;
+      }
+      for (const [id, entry] of fsWorkerPending) {
+        if (entry.proc !== child) continue;
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+        fsWorkerPending.delete(id);
+      }
+    };
+
+    if (child.stdout) {
+      const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+      rl.on("line", (line) => {
+        if (!line) return;
+        let msg: { id?: unknown; status?: unknown; body?: unknown };
+        try {
+          msg = JSON.parse(line) as { id?: unknown; status?: unknown; body?: unknown };
+        } catch {
+          return;
+        }
+        if (typeof msg.id !== "number") return;
+        const entry = fsWorkerPending.get(msg.id);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        fsWorkerPending.delete(msg.id);
+        const status = typeof msg.status === "number" ? msg.status : 500;
+        const body =
+          msg.body && typeof msg.body === "object" && !Array.isArray(msg.body)
+            ? (msg.body as Record<string, unknown>)
+            : { ok: false, code: "daemon_error", error: "Invalid fs helper response." };
+        entry.resolve({ status, body });
+      });
+    }
+
+    child.once("error", (err) => failPendingForDeadWorker(`fs-helper error: ${err.message}`));
+    child.once("close", (code, signal) =>
+      failPendingForDeadWorker(`fs-helper exited (code=${String(code)}, signal=${String(signal)})`),
+    );
+
+    return child;
+  }
+
+  async function closeFsWorker(): Promise<void> {
+    const proc = fsWorkerProc;
+    fsWorkerProc = null;
+    for (const [id, entry] of fsWorkerPending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error("Daemon shutting down."));
+      fsWorkerPending.delete(id);
+    }
+    if (!proc || proc.exitCode !== null) return;
+    try {
+      proc.stdin?.end();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+    await stopProcessGracefully(proc, 1_500);
+  }
+
+  async function runFsOp(op: FsOperation, body: Record<string, unknown>): Promise<FsResult> {
+    if (!useFsWorker) {
+      return executeFsOperation(op, body, fsRoots);
+    }
+    const child = spawnFsWorker();
+    if (!child.stdin || child.stdin.destroyed || child.stdin.writableEnded) {
+      throw new Error("fs-helper stdin is unavailable.");
+    }
+    const id = fsWorkerNextId++;
+    return new Promise<FsResult>((resolveOp, rejectOp) => {
+      const timer = setTimeout(() => {
+        fsWorkerPending.delete(id);
+        rejectOp(new Error("fs-helper request timed out."));
+      }, FS_WORKER_TIMEOUT_MS);
+      timer.unref();
+      fsWorkerPending.set(id, { proc: child, resolve: resolveOp, reject: rejectOp, timer });
+      child.stdin?.write(`${JSON.stringify({ id, op, body })}\n`);
+    });
+  }
+
+  async function prepareExecCwd(rawCwd?: string): Promise<string> {
+    const targetPath = rawCwd && rawCwd.length > 0 ? rawCwd : workspaceRoot;
+    const result = await runFsOp("prepare_cwd", { path: targetPath });
+    if (result.status === 403) {
+      throw new PathRefused(String(result.body.error ?? "Path is outside allowed sandbox directories."));
+    }
+    if (result.status !== 200 || typeof result.body.path !== "string") {
+      throw new Error(String(result.body.error ?? "Failed to prepare working directory."));
+    }
+    return result.body.path;
+  }
+
+  if (useFsWorker) {
+    spawnFsWorker();
   }
 
   function killProcessGroup(child: ChildProcess): void {
@@ -539,10 +627,24 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         params.network === "offline"
           ? [unshareBin, "-rn", "--", bashBin, "-lc", params.command]
           : [bashBin, "-lc", params.command];
+      // Use `env -C <cwd>` so chdir executes AFTER sudo drops to `agent` (works on 0700 dirs).
       child = spawn(
         "sudo",
-        ["-n", "-u", execUser, "-g", execUser, "--", "/usr/bin/env", "-i", ...envArgs, ...targetArgs],
-        { cwd: params.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] },
+        [
+          "-n",
+          "-u",
+          execUser,
+          "-g",
+          execUser,
+          "--",
+          "/usr/bin/env",
+          "-C",
+          params.cwd,
+          "-i",
+          ...envArgs,
+          ...targetArgs,
+        ],
+        { cwd: workspaceRoot, detached: true, stdio: ["pipe", "pipe", "pipe"] },
       );
     } else if (params.network === "offline") {
       // Fail closed: invoke unshare -rn directly with ZERO fallback to plain bash.
@@ -593,8 +695,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         error: "Command is required.",
       });
     }
-    const cwd = body.cwd ? await confinePath(body.cwd) : workspaceRoot;
-    await mkdir(cwd, { recursive: true });
+    const cwd = await prepareExecCwd(body.cwd);
     const network = body.network === "online" ? "online" : "offline";
     if (network === "offline") {
       await verifyOfflineIsolation();
@@ -723,9 +824,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
           return;
         }
         try {
-          const cwd =
-            typeof msg.cwd === "string" && msg.cwd ? await confinePath(msg.cwd) : workspaceRoot;
-          await mkdir(cwd, { recursive: true });
+          const cwd = await prepareExecCwd(typeof msg.cwd === "string" ? msg.cwd : undefined);
           const network = msg.network === "online" ? "online" : "offline";
           if (network === "offline") {
             await verifyOfflineIsolation();
@@ -798,125 +897,28 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     });
   }
 
-  // --- /fs/* endpoints ---
+  // --- /fs/* endpoints (delegated to `agent`-owned fs-helper worker when `execUser` is set) ---
+
+  const FS_ROUTE_TO_OP: Record<string, FsOperation> = {
+    "/fs/read": "read",
+    "/fs/write": "write",
+    "/fs/stat": "stat",
+    "/fs/list": "list",
+    "/fs/mkdir": "mkdir",
+    "/fs/remove": "remove",
+  };
 
   async function handleFs(pathname: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const op = FS_ROUTE_TO_OP[pathname];
+    if (!op) {
+      return sendJson(res, 404, { ok: false, code: "not_found", error: "Unknown fs endpoint." });
+    }
     const body = await readJson<Record<string, unknown>>(req);
-    if (pathname === "/fs/read") {
-      const target = await confinePath(String(body.path ?? ""));
-      let info: Awaited<ReturnType<typeof stat>>;
-      try {
-        info = await stat(target);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          return sendJson(res, 404, { ok: false, code: "not_found", error: "Path not found." });
-        }
-        throw error;
-      }
-      if (info.isDirectory()) {
-        return sendJson(res, 400, { ok: false, code: "is_directory", error: "Path is a directory." });
-      }
-      const bytes = await readFile(target);
-      return sendJson(res, 200, {
-        ok: true,
-        contentBase64: bytes.toString("base64"),
-        size: bytes.byteLength,
-      });
-    }
-
-    if (pathname === "/fs/write") {
-      const batch = Array.isArray(body.files)
-        ? (body.files as { path?: string; contentBase64?: string }[])
-        : [
-            {
-              path: body.path as string | undefined,
-              contentBase64: body.contentBase64 as string | undefined,
-            },
-          ];
-      for (const file of batch) {
-        const target = await confinePath(String(file.path ?? ""));
-        await ensureSharedDir(dirname(target));
-        // Re-check final component with lstat right before write to prevent symlink TOCTOU.
-        const existing = await lstat(target).catch(() => null);
-        if (existing?.isSymbolicLink()) {
-          await confinePath(target);
-        }
-        const data = Buffer.from(String(file.contentBase64 ?? ""), "base64");
-        await writeFile(target, data);
-        if (execUser) {
-          // Ensure group-writable so `agent` can edit files written by `vm` in setgid /workspace.
-          await chmod(target, 0o664).catch(() => {});
-        }
-      }
-      return sendJson(res, 200, { ok: true, written: batch.length });
-    }
-
-    if (pathname === "/fs/stat") {
-      const target = await confinePath(String(body.path ?? ""));
-      try {
-        const info = await lstat(target);
-        return sendJson(res, 200, {
-          ok: true,
-          exists: true,
-          isFile: info.isFile(),
-          isDirectory: info.isDirectory(),
-          size: info.size,
-          mtimeMs: info.mtimeMs,
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          return sendJson(res, 200, {
-            ok: true,
-            exists: false,
-            isFile: false,
-            isDirectory: false,
-            size: 0,
-            mtimeMs: 0,
-          });
-        }
-        throw error;
-      }
-    }
-
-    if (pathname === "/fs/list") {
-      const target = await confinePath(String(body.path ?? workspaceRoot));
-      const entries = await readdir(target, { withFileTypes: true });
-      const items = await Promise.all(
-        entries.map(async (entry) => {
-          const info = await lstat(resolve(target, entry.name)).catch(() => null);
-          return {
-            name: entry.name,
-            isFile: entry.isFile(),
-            isDirectory: entry.isDirectory(),
-            size: info?.size ?? 0,
-          };
-        }),
-      );
-      return sendJson(res, 200, { ok: true, entries: items });
-    }
-
-    if (pathname === "/fs/mkdir") {
-      const target = await confinePath(String(body.path ?? ""));
-      await ensureSharedDir(target);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (pathname === "/fs/remove") {
-      const target = await confinePath(String(body.path ?? ""));
-      if (target === workspaceRoot || target === tempRoot) {
-        throw new PathRefused("Cannot remove sandbox root directory.");
-      }
-      await rm(target, {
-        force: Boolean(body.force),
-        recursive: Boolean(body.recursive),
-      });
-      return sendJson(res, 200, { ok: true });
-    }
-
-    sendJson(res, 404, { ok: false, code: "not_found", error: "Unknown fs endpoint." });
+    const result = await runFsOp(op, body);
+    sendJson(res, result.status, result.body);
   }
 
-  // --- /browser/*: lazy Xvnc + openbox + headful Chromium over 127.0.0.1:9222 ---
+  // --- /browser/*: lazy Xvnc (0600 Unix socket) + openbox + headful Chromium (private pipe) ---
 
   function assertAgentControl(signal?: AbortSignal): void {
     if (currentControl() === "person" || signal?.aborted) {
@@ -927,6 +929,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   }
 
   function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    // Prevent unhandled rejections if the underlying promise rejects after abort wins the race.
+    promise.catch(() => {});
     if (signal.aborted) {
       return Promise.reject(
         new PageHeld(
@@ -956,62 +960,95 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     });
   }
 
-  async function ensureBrowserRunning(): Promise<void> {
-    if (!xvncProc || xvncProc.exitCode !== null) {
-      xvncProc = spawn(
-        "Xvnc",
-        [
-          ":99",
-          "-geometry",
-          "1280x800",
-          "-depth",
-          "24",
-          "-localhost",
-          "-SecurityTypes",
-          "None",
-          "-rfbport",
-          "5900",
-        ],
-        { stdio: "ignore" },
-      );
-      xvncProc.on("error", () => {});
-      await delay(400);
+  function buildBrowserEnv(): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (v === undefined) continue;
+      if (k === "DAEMON_TOKEN" || k === "ORYXA_DAEMON_TOKEN") continue;
+      env[k] = v;
     }
+    env.DISPLAY = ":99";
+    return env;
+  }
+
+  async function launchBrowserStack(): Promise<BrowserContext> {
+    const vncStateDir = dirname(vncSocketPath);
+    await mkdir(vncStateDir, { recursive: true, mode: 0o700 });
+    await chmod(vncStateDir, 0o700).catch(() => {});
+
+    if (!xvncProc || xvncProc.exitCode !== null) {
+      await rm(vncSocketPath, { force: true }).catch(() => {});
+      const proc = spawn("Xvnc", buildXvncArgs(vncSocketPath, ":99"), { stdio: "ignore" });
+      xvncProc = proc;
+      proc.on("error", () => {});
+      for (let i = 0; i < 60; i++) {
+        if (proc.exitCode !== null) {
+          throw new Error(`Xvnc exited prematurely with code ${proc.exitCode}.`);
+        }
+        if (existsSync(vncSocketPath)) break;
+        await delay(50);
+      }
+      if (!existsSync(vncSocketPath)) {
+        throw new Error("Xvnc Unix socket did not appear in time.");
+      }
+    }
+
+    const browserEnv = buildBrowserEnv();
+
     if (!openboxProc || openboxProc.exitCode !== null) {
       openboxProc = spawn("openbox", [], {
-        env: { ...process.env, DISPLAY: ":99" },
+        env: browserEnv,
         stdio: "ignore",
       });
       openboxProc.on("error", () => {});
       await delay(200);
     }
-    if (!chromiumProc || chromiumProc.exitCode !== null) {
+
+    if (!browserContext) {
       await mkdir(browserProfileDir, { recursive: true, mode: 0o700 });
       await chmod(browserProfileDir, 0o700).catch(() => {});
-      const { chromium } = await import("playwright-core");
-      chromiumProc = spawn(
-        chromium.executablePath(),
-        [
-          "--no-first-run",
-          "--no-default-browser-check",
-          "--disable-dev-shm-usage",
-          "--window-size=1280,800",
-          "--remote-debugging-address=127.0.0.1",
-          "--remote-debugging-port=9222",
-          `--user-data-dir=${browserProfileDir}`,
-          "about:blank",
-        ],
-        { env: { ...process.env, DISPLAY: ":99" }, stdio: "ignore" },
-      );
-      chromiumProc.on("error", () => {});
-      for (let i = 0; i < 60; i++) {
-        const ok = await fetch("http://127.0.0.1:9222/json/version")
-          .then((r) => r.ok)
-          .catch(() => false);
-        if (ok) break;
-        await delay(150);
+      // Remove stale Chromium singleton files left by an ungraceful previous shutdown.
+      for (const lockName of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+        await rm(resolve(browserProfileDir, lockName), { force: true }).catch(() => {});
       }
+      const { chromium } = await import("playwright-core");
+      // Launch directly via Playwright's anonymous debugging pipe (ZERO --remote-debugging-port TCP).
+      const ctx = await chromium.launchPersistentContext(browserProfileDir, {
+        headless: false,
+        viewport: null,
+        args: buildChromiumLaunchArgs(),
+        env: browserEnv,
+      });
+      ctx.on("close", () => {
+        if (browserContext === ctx) {
+          browserContext = null;
+          activeTabId = undefined;
+        }
+      });
+      browserContext = ctx;
     }
+
+    return browserContext;
+  }
+
+  async function ensureBrowserRunning(): Promise<BrowserContext> {
+    if (browserStartPromise) return browserStartPromise;
+    if (
+      xvncProc &&
+      xvncProc.exitCode === null &&
+      openboxProc &&
+      openboxProc.exitCode === null &&
+      browserContext
+    ) {
+      return browserContext;
+    }
+    const startTask = launchBrowserStack().finally(() => {
+      if (browserStartPromise === startTask) {
+        browserStartPromise = null;
+      }
+    });
+    browserStartPromise = startTask;
+    return startTask;
   }
 
   async function stopProcessGracefully(proc: ChildProcess | null, waitMs: number): Promise<void> {
@@ -1037,14 +1074,18 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   async function closeBrowser(): Promise<void> {
     activeBrowserAbort?.abort();
-    // Wait up to 3s for Chromium to flush its profile cleanly on SIGTERM before killing.
-    await stopProcessGracefully(chromiumProc, 3_000);
+    // Wait up to 3s for Chromium to flush its profile cleanly before shutting down Xvnc.
+    if (browserContext) {
+      const ctx = browserContext;
+      browserContext = null;
+      await Promise.race([ctx.close().catch(() => {}), delay(3_000)]);
+    }
     await stopProcessGracefully(openboxProc, 1_000);
     await stopProcessGracefully(xvncProc, 1_000);
-    chromiumProc = null;
     openboxProc = null;
     xvncProc = null;
     activeTabId = undefined;
+    await rm(vncSocketPath, { force: true }).catch(() => {});
   }
 
   async function tabIdOf(page: Page): Promise<string> {
@@ -1151,22 +1192,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     step: (page: Page, signal: AbortSignal) => Promise<void>,
   ) {
     assertAgentControl(signal);
-    await raceWithAbort(ensureBrowserRunning(), signal);
+    const context = await raceWithAbort(ensureBrowserRunning(), signal);
     assertAgentControl(signal);
-    const { chromium } = await import("playwright-core");
-    let browser: Browser | undefined;
-    const onAbort = () => {
-      void browser?.close().catch(() => {});
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
     try {
-      browser = await raceWithAbort(
-        chromium.connectOverCDP("http://127.0.0.1:9222", { timeout: 15_000 }),
-        signal,
-      );
-      assertAgentControl(signal);
-      const [context] = browser.contexts();
-      if (!context) throw new Error("Browser has no context.");
       const before = context.pages();
       const page = (await frontPageOf(before)) ?? (await context.newPage());
       await raceWithAbort(step(page, signal), signal);
@@ -1183,9 +1211,6 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         );
       }
       throw error;
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-      await browser?.close().catch(() => {});
     }
   }
 
@@ -1357,19 +1382,35 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       tar.stdin?.end();
       const chunks: Buffer[] = [];
       tar.stdout?.on("data", (c: Buffer) => chunks.push(c));
-      const exitCode = await new Promise<number>((resolveExit) => {
-        tar.once("close", (code) => resolveExit(code ?? 1));
-        tar.once("error", () => resolveExit(1));
+      const exitResult = await new Promise<{
+        code: number | null;
+        signal: NodeJS.Signals | null;
+        spawnError?: Error;
+      }>((resolveExit) => {
+        tar.once("close", (code, signal) => resolveExit({ code, signal }));
+        tar.once("error", (err) => resolveExit({ code: null, signal: null, spawnError: err }));
       });
-      // Never return 200 with a partial or corrupt archive when tar exits non-zero.
-      if (exitCode !== 0) {
+      const archive = Buffer.concat(chunks);
+      // GNU tar exits 1 when a file changes while being read ("file changed as we read it"),
+      // which still yields a valid archive. Fail closed on exitCode >= 2, signals, or spawn errors.
+      const exportSucceeded =
+        !exitResult.spawnError &&
+        exitResult.signal === null &&
+        (exitResult.code === 0 || exitResult.code === 1) &&
+        archive.length > 0;
+      if (!exportSucceeded) {
+        console.error(
+          `[backup/export] tar failed target=${target} code=${String(exitResult.code)} signal=${String(exitResult.signal)}${exitResult.spawnError ? ` error=${exitResult.spawnError.message}` : ""}`,
+        );
         return sendJson(res, 500, {
           ok: false,
           code: "backup_failed",
           error: "Backup archive failed.",
         });
       }
-      const archive = Buffer.concat(chunks);
+      if (exitResult.code === 1) {
+        console.warn(`[backup/export] tar exited 1 (file changed while reading) target=${target}`);
+      }
       res.writeHead(200, {
         "content-type": "application/zstd",
         "content-length": String(archive.length),
@@ -1388,24 +1429,39 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         });
       }
       const dir = target === "workspace" ? workspaceRoot : browserProfileDir;
-      await mkdir(dir, {
-        recursive: true,
-        mode: target === "browser-profile" ? 0o700 : 0o2775,
-      });
+      if (target === "workspace") {
+        if (!existsSync(dir)) {
+          if (useFsWorker) {
+            await runFsOp("mkdir", { path: dir });
+          } else {
+            await mkdir(dir, { recursive: true, mode: 0o2775 });
+          }
+        }
+      } else {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+      }
       const archive = await readBodyBytes(req, 512 * 1024 * 1024);
       if (archive.length === 0) return sendJson(res, 200, { ok: true });
 
-      // Preflight inspection: refuse archives with `..`, absolute paths, or escaping links BEFORE extraction.
+      // Preflight inspection: refuse archives with `..`, absolute member paths, outside hardlinks,
+      // device/FIFO nodes, or tar-slip symlink traversals BEFORE extraction.
       const listProc = spawnTar(target, ["--quoting-style=escape", "-tv", "--zstd", "-f", "-"]);
       listProc.stdin?.on("error", () => {});
       const listChunks: Buffer[] = [];
       listProc.stdout?.on("data", (c: Buffer) => listChunks.push(c));
       listProc.stdin?.end(archive);
-      const listCode = await new Promise<number>((resolveExit) => {
-        listProc.once("close", (code) => resolveExit(code ?? 1));
-        listProc.once("error", () => resolveExit(1));
+      const listResult = await new Promise<{
+        code: number | null;
+        signal: NodeJS.Signals | null;
+        spawnError?: Error;
+      }>((resolveExit) => {
+        listProc.once("close", (code, signal) => resolveExit({ code, signal }));
+        listProc.once("error", (err) => resolveExit({ code: null, signal: null, spawnError: err }));
       });
-      if (listCode !== 0) {
+      if (listResult.spawnError || listResult.signal !== null || listResult.code !== 0) {
+        console.error(
+          `[backup/restore] tar listing failed target=${target} code=${String(listResult.code)} signal=${String(listResult.signal)}`,
+        );
         return sendJson(res, 500, {
           ok: false,
           code: "restore_failed",
@@ -1422,6 +1478,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         });
       }
 
+      // Preserve existing directory metadata (`--no-overwrite-dir`) so `/workspace` keeps its
+      // `agent:agent` ownership and `2775` permissions across restores.
       const tar = spawnTar(target, [
         "-x",
         "--zstd",
@@ -1431,14 +1489,22 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         dir,
         "--no-same-owner",
         "--no-same-permissions",
+        "--no-overwrite-dir",
       ]);
       tar.stdin?.on("error", () => {});
       tar.stdin?.end(archive);
-      const exitCode = await new Promise<number>((resolveExit) => {
-        tar.once("close", (code) => resolveExit(code ?? 1));
-        tar.once("error", () => resolveExit(1));
+      const extractResult = await new Promise<{
+        code: number | null;
+        signal: NodeJS.Signals | null;
+        spawnError?: Error;
+      }>((resolveExit) => {
+        tar.once("close", (code, signal) => resolveExit({ code, signal }));
+        tar.once("error", (err) => resolveExit({ code: null, signal: null, spawnError: err }));
       });
-      if (exitCode !== 0) {
+      if (extractResult.spawnError || extractResult.signal !== null || extractResult.code !== 0) {
+        console.error(
+          `[backup/restore] tar extract failed target=${target} code=${String(extractResult.code)} signal=${String(extractResult.signal)}`,
+        );
         return sendJson(res, 500, {
           ok: false,
           code: "restore_failed",
@@ -1447,6 +1513,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
       if (target === "browser-profile") {
         await chmod(dir, 0o700).catch(() => {});
+      } else {
+        // GNU tar 1.34 resets `.` mode under umask even with --no-overwrite-dir; restore 2775 as `agent`.
+        await runFsOp("ensure_workspace_perms", {}).catch(() => {});
       }
       return sendJson(res, 200, { ok: true });
     }
@@ -1523,7 +1592,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       return reject(502, "Bad Gateway");
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const rfb: Socket = netConnect(5900, "127.0.0.1");
+      const rfb: Socket = createConnection(vncSocketPath);
       const filter = new RfbClientFilter();
       ws.on("message", (data: RawData) => {
         const buf = rawDataToBuffer(data);
@@ -1581,6 +1650,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
     }
     wss.close();
+    await closeFsWorker();
     await closeBrowser();
     await new Promise<void>((resolveClose) => {
       server.close(() => resolveClose());

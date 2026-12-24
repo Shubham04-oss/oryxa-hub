@@ -37,11 +37,14 @@ RUN printf '{"name":"oryxa-vm-daemon","private":true,"type":"module","dependenci
 
 COPY src/auth.ts /opt/oryxa-daemon/src/auth.ts
 COPY daemon/rfb.ts /opt/oryxa-daemon/daemon/rfb.ts
+COPY daemon/fs-helper.ts /opt/oryxa-daemon/daemon/fs-helper.ts
 COPY daemon/server.ts /opt/oryxa-daemon/daemon/server.ts
 
 # Separate OS users:
-# - `vm` (1001): runs the container daemon, Chromium, and Xvnc; owns browser-profile (chmod 700).
-# - `agent` (1000): runs /exec shell commands; owns /workspace and /tmp/.eve; zero read access to `vm`.
+# - `vm` (1001): runs the container daemon, Chromium (private debugging pipe), and Xvnc (0600 Unix
+#   socket inside /home/vm/.oryxa); owns browser-profile (chmod 700).
+# - `agent` (1000): runs /exec shell commands and /fs/* helper; owns /workspace and /tmp/.eve; zero
+#   read access to `vm`.
 RUN userdel -r node 2>/dev/null || true \
     && useradd -m -u 1000 -s /bin/bash agent \
     && useradd -m -u 1001 -s /bin/bash vm \
@@ -50,10 +53,11 @@ RUN userdel -r node 2>/dev/null || true \
     && chown -R agent:agent /workspace /tmp/.eve /home/agent \
     && chmod 2775 /workspace /tmp/.eve \
     && chmod 700 /home/agent \
-    && chown -R vm:vm /home/vm /opt/oryxa-daemon \
+    && chown -R vm:vm /home/vm \
+    && chown -R root:root /opt/oryxa-daemon \
     && chmod 700 /home/vm /home/vm/.oryxa /home/vm/.oryxa/browser-profile \
-    && chmod 750 /opt/oryxa-daemon \
-    && printf 'Defaults:vm !requiretty, env_reset, !env_keep\nvm ALL=(agent:agent) NOPASSWD: /usr/bin/env, /usr/bin/kill, /usr/bin/tar\n' > /etc/sudoers.d/oryxa-vm \
+    && chmod -R a+rX,go-w /opt/oryxa-daemon \
+    && printf 'Defaults:vm !requiretty, env_reset, !env_keep\nvm ALL=(agent:agent) NOPASSWD: /usr/bin/env, /usr/bin/kill, /usr/bin/tar, /usr/local/bin/node /opt/oryxa-daemon/daemon/fs-helper.ts\n' > /etc/sudoers.d/oryxa-vm \
     && chmod 0440 /etc/sudoers.d/oryxa-vm \
     && visudo -cf /etc/sudoers.d/oryxa-vm
 
