@@ -29,6 +29,15 @@ resource "aws_secretsmanager_secret" "composio_api_key" {
   kms_key_id  = aws_kms_key.main.arn
 }
 
+# Shared HMAC/HKDF secret between the hub and the Cloudflare VM Worker. Gated on cloudflare_sandbox
+# so existing ECS deploys stay untouched while off.
+resource "aws_secretsmanager_secret" "sandbox_secret" {
+  count       = var.cloudflare_sandbox ? 1 : 0
+  name        = "${local.name}/hub/sandbox-secret"
+  description = "Shared HMAC/HKDF secret authenticating Hub control-plane RPCs and live-view tickets to Cloudflare VMs"
+  kms_key_id  = aws_kms_key.main.arn
+}
+
 # The event consumers' role (hub_events). Kept out of the map above, so the hub never holds it: only
 # the migrate task reads it, to set the role's password, and later the consumers.
 resource "aws_secretsmanager_secret" "events_database_url" {

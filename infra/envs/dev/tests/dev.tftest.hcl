@@ -615,3 +615,87 @@ run "hub_reaches_the_internet_only_on_web_ports_and_the_tunnel" {
     error_message = "The tunnel's rule must stay on cloudflared's port."
   }
 }
+
+run "cloudflare_sandbox_is_off_by_default" {
+  assert {
+    condition = (
+      length(aws_secretsmanager_secret.sandbox_secret) == 0 &&
+      length(cloudflare_r2_bucket.vms) == 0 &&
+      length(cloudflare_workers_route.vm_live) == 0
+    )
+    error_message = "With cloudflare_sandbox off, no R2 bucket, /live/* route or sandbox secret may be created."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        aws_ecs_task_definition.hub.container_definitions,
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.execution["hub"].policy,
+        aws_iam_role_policy.execution["migrate"].policy,
+        aws_iam_role_policy.execution["events"].policy,
+      ] : strcontains(text, "sandbox-secret") || strcontains(text, "HUB_SANDBOX_SECRET") || strcontains(text, "HUB_SANDBOX_URL")
+    ])
+    error_message = "With cloudflare_sandbox off, hub, migrate and events must remain untouched."
+  }
+}
+
+run "cloudflare_sandbox_creates_edge_resources_and_injects_secret_only_into_hub" {
+  variables {
+    cloudflare_sandbox = true
+    sandbox_url        = "https://oryxa-hub-dev-vm.example.workers.dev"
+  }
+  override_resource {
+    target = aws_secretsmanager_secret.sandbox_secret[0]
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/sandbox-secret" }
+  }
+  assert {
+    condition = (
+      cloudflare_r2_bucket.vms[0].name == "oryxa-hub-dev-vms" &&
+      cloudflare_r2_bucket.vms[0].location == "apac" &&
+      cloudflare_workers_route.vm_live[0].pattern == "hub.example.com/live/*" &&
+      cloudflare_workers_route.vm_live[0].script == "oryxa-hub-dev-vm"
+    )
+    error_message = "With cloudflare_sandbox on, R2 bucket and hub.<domain>/live/* Worker route must be created."
+  }
+  assert {
+    condition = contains(
+      [for s in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].secrets : "${s.name} ${s.valueFrom}"],
+      "HUB_SANDBOX_SECRET arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/sandbox-secret",
+    )
+    error_message = "With cloudflare_sandbox on, the hub container must receive HUB_SANDBOX_SECRET."
+  }
+  assert {
+    condition = one([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SANDBOX_URL"
+    ]) == "https://oryxa-hub-dev-vm.example.workers.dev"
+    error_message = "With cloudflare_sandbox on, the hub container must receive HUB_SANDBOX_URL."
+  }
+  assert {
+    condition = contains(
+      jsondecode(aws_iam_role_policy.execution["hub"].policy).Statement[3].Resource,
+      "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/sandbox-secret",
+    )
+    error_message = "The hub execution role must be allowed to read the sandbox secret it injects."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), # cloudflared
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.execution["migrate"].policy,
+        aws_iam_role_policy.execution["events"].policy,
+      ] : strcontains(text, "sandbox-secret") || strcontains(text, "HUB_SANDBOX_SECRET") || strcontains(text, "HUB_SANDBOX_URL")
+    ])
+    error_message = "Only the hub container may receive HUB_SANDBOX_SECRET and HUB_SANDBOX_URL: never cloudflared, migrate or events."
+  }
+}
+
+run "sandbox_url_refuses_non_https" {
+  command = plan
+  variables {
+    sandbox_url = "http://oryxa-hub-dev-vm.example.workers.dev"
+  }
+  expect_failures = [var.sandbox_url]
+}

@@ -79,6 +79,22 @@ resource "cloudflare_workers_route" "hub" {
   pattern = "${local.hub_host}/eve/v1/*"
 }
 
+# Per-person Cloudflare Sandbox VM storage and live-view WebSocket route. Both stay off until the
+# owner deploys vm/ and enables cloudflare_sandbox.
+resource "cloudflare_r2_bucket" "vms" {
+  count      = var.cloudflare_sandbox ? 1 : 0
+  account_id = var.cloudflare_account_id
+  name       = "${local.name}-vms"
+  location   = "apac"
+}
+
+resource "cloudflare_workers_route" "vm_live" {
+  count   = var.cloudflare_sandbox ? 1 : 0
+  zone_id = var.cloudflare_zone_id
+  pattern = "${local.hub_host}/live/*"
+  script  = var.sandbox_worker_name
+}
+
 # The hub counts sign-in attempts in one process's memory (agent/lib/auth-routes.ts), so a restart
 # forgets them. This counts at the edge too, per address: within the Free plan's one rule (10-second
 # window and block). A person signing in, or a page loading, sends a handful at most.
