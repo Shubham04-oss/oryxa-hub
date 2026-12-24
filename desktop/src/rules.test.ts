@@ -13,6 +13,7 @@ import {
   userAgent,
   webOrigin,
   windowMode,
+  withMacKey,
 } from "./rules.ts";
 
 const hub = "https://hub.example.com";
@@ -326,5 +327,61 @@ describe("which window a page shows in", () => {
     ]) {
       assert.equal(windowMode(url, devOrigin), "app", url);
     }
+  });
+});
+
+describe("this Mac's key", () => {
+  const key = "a1".repeat(32);
+  const said = {
+    url: `${hub}/eve/v1/session`,
+    method: "POST",
+    mainFrame: true,
+    headers: { "content-type": "application/json", "x-oryxa-seat": "claude" },
+  };
+
+  test("goes on a message to the agent from the web app's own page", () => {
+    for (const path of ["", "/ses_abc", "/ses_abc/cancel", "?x=1"]) {
+      const url = `${said.url}${path}`;
+      assert.deepEqual(
+        withMacKey({ ...said, url }, hub, key),
+        { ...said.headers, "x-oryxa-mac": key },
+        path,
+      );
+    }
+  });
+
+  test("goes nowhere else, and one a page made up is taken off or written over", () => {
+    const forged = { ...said.headers, "X-Oryxa-Mac": "forged", "x-oryxa-mac": "forged" };
+    assert.deepEqual(withMacKey({ ...said, headers: forged }, hub, key), {
+      ...said.headers,
+      "x-oryxa-mac": key,
+    });
+    for (const elsewhere of [
+      { mainFrame: false },
+      { method: "GET" },
+      { method: "PUT" },
+      { url: `${hub}/eve/v1/sessions` },
+      { url: `${hub}/eve/v1/hub/mac/events` },
+      { url: `${hub}/` },
+      { url: "https://evil.example/eve/v1/session" },
+      { url: "https://hub.example.com.evil.example/eve/v1/session" },
+      { url: "http://hub.example.com/eve/v1/session" },
+      { url: `https://evil.example/?${hub}/eve/v1/session` },
+      { url: "not a url" },
+    ])
+      assert.deepEqual(
+        withMacKey({ ...said, headers: forged, ...elsewhere }, hub, key),
+        said.headers,
+        JSON.stringify(elsewhere),
+      );
+  });
+
+  test("is known to no page: neither preload has it", () => {
+    for (const file of ["mac-preload.ts", "local/preload.ts"])
+      assert.doesNotMatch(
+        readFileSync(new URL(file, import.meta.url), "utf8"),
+        /mac-?key|x-oryxa|link\.ts/i,
+        file,
+      );
   });
 });

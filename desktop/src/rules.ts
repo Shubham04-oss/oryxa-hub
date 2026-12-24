@@ -71,6 +71,27 @@ export function permits(permission: string, requestingUrl: string, origin: strin
   return allowed.has(permission) && parse(requestingUrl)?.origin === origin;
 }
 
+/** Proves to the hub that a message came from this Mac's app, so only this process ever writes it. */
+export const macHeader = "x-oryxa-mac";
+
+/**
+ * A page's request headers, with this Mac's key on a message to the agent from the web app's own
+ * page, and on nothing else: never an iframe, another address, or a key the page made up.
+ */
+export function withMacKey(
+  request: { url: string; method: string; mainFrame: boolean; headers: Record<string, string> },
+  origin: string,
+  key: string,
+): Record<string, string> {
+  const headers = Object.fromEntries(
+    Object.entries(request.headers).filter(([name]) => name.toLowerCase() !== macHeader),
+  );
+  const to = parse(request.url);
+  const toAgent = to?.origin === origin && /^\/eve\/v1\/session(\/|$)/.test(to.pathname);
+  if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
+  return headers;
+}
+
 /**
  * The token the web app looks for to leave room for the window buttons and let its header drag
  * the window (ORY-382).

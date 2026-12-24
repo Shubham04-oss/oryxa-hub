@@ -1,20 +1,26 @@
+import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   app,
   autoUpdater,
   BrowserWindow,
+  dialog,
   type Event,
   Menu,
   type MenuItemConstructorOptions,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   shell,
 } from "electron";
+import type { Question } from "./local/driver.ts";
+import { macLink } from "./local/link.ts";
 import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
   deepLink,
+  macHeader,
   minSize,
   pages,
   permits,
@@ -25,8 +31,9 @@ import {
   userAgent,
   webOrigin,
   windowMode,
+  withMacKey,
 } from "./rules.ts";
-import { serveThisMac } from "./this-mac.ts";
+import { drivers, serveThisMac, workspace } from "./this-mac.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
@@ -190,14 +197,84 @@ const renew = `new Promise((done) => {
   setTimeout(done, 5000, false);
 })`;
 
+/** Whether the web app could renew its sign-in; no window, or no web app in it, can't. */
+const renewed = async (): Promise<boolean> =>
+  (await hub?.webContents.executeJavaScript(renew).catch(() => false)) === true;
+
 /** Reads one of the hub's data routes as the person signed in to the web app, by its cookie. */
 async function fromHub(path: string): Promise<unknown> {
   const read = () => session.defaultSession.fetch(new URL(`/eve/v1/hub/${path}`, origin).href);
   let answer = await read();
-  if (answer.status === 401 && (await hub?.webContents.executeJavaScript(renew)))
-    answer = await read();
+  if (answer.status === 401 && (await renewed())) answer = await read();
   if (!answer.ok) throw new Error(`the hub answered ${answer.status}`);
   return answer.json();
+}
+
+/** Longer than this, a question would push its own buttons off the screen. */
+const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").length <= 30;
+
+/**
+ * Asks the person whether the agent may leave its workspace, in a sheet macOS draws on this app's
+ * window: the web app's page can neither show it nor answer it. "Don't Allow" is what Return and
+ * Escape press.
+ */
+async function ask({ what, detail }: Question, closed: AbortSignal): Promise<boolean> {
+  const whole = fits(detail);
+  const box = {
+    type: "question" as const,
+    message: what,
+    // Never a yes to something not shown in full.
+    detail: whole
+      ? detail
+      : `${detail.slice(0, 500)}…\n\nThis is too long to show here in full, so it is not allowed.`,
+    buttons: whole ? ["Don’t Allow", "Allow"] : ["OK"],
+    defaultId: 0,
+    cancelId: 0,
+    signal: closed,
+  };
+  app.dock?.bounce("critical");
+  const { response } = await (hub ? dialog.showMessageBox(hub, box) : dialog.showMessageBox(box));
+  return whole && response === 1;
+}
+
+// This run's own secret. The hub believes a message came from this Mac only with it, so it stays in
+// this process: never in a page, a preload, a file or a log.
+const macKey = randomBytes(32).toString("hex");
+const link = macLink({
+  request: (path, init) =>
+    session.defaultSession.fetch(new URL(`/eve/v1/hub/mac/${path}`, origin).href, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), origin, [macHeader]: macKey },
+    }),
+  renew: renewed,
+  drivers,
+  folder: workspace,
+  ask,
+});
+
+/** Keeps the line to the hub open while the app runs and someone is signed in. */
+function serveHubChats() {
+  const s = session.defaultSession;
+  s.webRequest.onBeforeSendHeaders((details, send) => {
+    const { url, method, frame, webContentsId, requestHeaders: headers } = details;
+    // This process's own requests, such as the line's.
+    if (webContentsId === undefined) return send({ requestHeaders: headers });
+    const mainFrame = !!frame && frame === hub?.webContents.mainFrame;
+    send({ requestHeaders: withMacKey({ url, method, mainFrame, headers }, origin, macKey) });
+  });
+  s.cookies.on("changed", (_event, { name }, cause, removed) => {
+    // agent/lib/auth.ts names it
+    if (name !== "__Host-hub_session") return;
+    if (!removed) link.signedIn();
+    else if (cause !== "overwrite") link.close();
+  });
+  // Asleep, nothing here answers: the hub is told at once, not when the network notices.
+  powerMonitor.on("suspend", link.hangUp);
+  powerMonitor.on("resume", link.wake);
+  // Another Mac of theirs may have taken the line: it comes back with the person.
+  app.on("browser-window-focus", link.wake);
+  app.on("before-quit", link.close);
+  link.wake();
 }
 
 /** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */
@@ -322,6 +399,7 @@ void app.whenReady().then(() => {
       frame === hub?.webContents.mainFrame &&
       route(frame.url, origin) === "window",
   );
+  serveHubChats();
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
   started = true;

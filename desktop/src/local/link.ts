@@ -1,0 +1,416 @@
+// The hub's own chats, answered on this Mac: a line held open to the hub, down which turns come, and
+// the numbered events that go back (agent/lib/mac-link.ts has the hub's end, docs/design.md the why).
+// Runs in main only. The web app's page gets none of this, nor the key that proves this Mac.
+import type { Down, Up } from "../../../agent/lib/mac-link.ts";
+import { type AgentEvent, type LocalAgent, localAgent } from "./agent.ts";
+import type { Agent, App, Driver, Question } from "./driver.ts";
+
+/** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
+export const SILENCE_MS = 70_000;
+/** Between one post and the next, so a fast reply goes up in pieces, not word by word. */
+const RHYTHM_MS = 100;
+/** Before a new line after a post that failed. */
+const REST_MS = 1000;
+/** Chats that keep their Claude or Codex open, and for how long after its last word. */
+const MOST_CHATS = 5;
+export const IDLE_MS = 30 * 60_000;
+/** Under the hub's limits for one event and one post. */
+const MOST_TEXT = 32_000;
+const MOST_EVENTS = 100;
+
+/** Before the next try, after `tries` that failed: 1 second, doubling to a minute, never in step. */
+export const backoff = (tries: number, random = Math.random()) =>
+  Math.min(60_000, 1000 * 2 ** tries) * (0.5 + random / 2);
+
+/** Each message of an event stream. `heard` is told of every sign of life, comments included. */
+export async function* messages(
+  body: ReadableStream<Uint8Array>,
+  heard: () => void = () => {},
+): AsyncGenerator<unknown> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    // Half a message at the end is none.
+    if (done) return;
+    heard();
+    rest += decoder.decode(value, { stream: true });
+    const blocks = rest.split(/\r?\n\r?\n/);
+    rest = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const data = block
+        .split(/\r?\n/)
+        .flatMap((line) => (line.startsWith("data:") ? [line.slice(5).replace(/^ /, "")] : []));
+      if (data.length > 0) yield JSON.parse(data.join("\n"));
+    }
+  }
+}
+
+type Turn = Extract<Down, { type: "turn" }>;
+/** An event before it is numbered. */
+type News = Up extends infer Event
+  ? Event extends Up
+    ? Omit<Event, "turn" | "at" | "n">
+    : never
+  : never;
+
+/** One step of a turn, and all it said: asked for again, it is told again and not done again. */
+type Run = {
+  turn: string;
+  at: number;
+  log: Up[];
+  /** How much of `log` the hub has, and how much was ever put in a post: that much is fixed. */
+  sent: number;
+  posted: number;
+  /** Counts the times the hub asked for it again. */
+  asked: number;
+  /** The hub wants no more of it. */
+  dropped: boolean;
+  /** The agent is done with it, so the chat's next step can start. */
+  over: boolean;
+  /** It ended on a question to the person, who answers in the chat. */
+  question?: boolean;
+};
+
+/** One of the hub's chats, and the agent that keeps it on this Mac. */
+type Chat = {
+  agent: LocalAgent;
+  now: Agent;
+  run?: Run;
+  /** The step that starts once `run` has stopped. */
+  next?: Turn;
+  /** The newest message of the chat that this agent was given. */
+  seen: number;
+  idle?: NodeJS.Timeout;
+};
+
+/** A step is one line in the chat: what a command writes into a file stays on this Mac. */
+const oneLine = (text: string) => {
+  const [first = "", ...more] = text.trim().split("\n");
+  return first.length > 300 || more.length > 0 ? `${first.slice(0, 300)} …` : first;
+};
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export type MacLink = ReturnType<typeof macLink>;
+
+export function macLink({
+  request,
+  renew,
+  drivers,
+  folder,
+  ask,
+}: {
+  /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
+  request: (path: "link" | "events", init: RequestInit) => Promise<Response>;
+  /** Has the web app renew its sign-in; false when it could not. */
+  renew: () => Promise<boolean>;
+  drivers: Record<App, Driver>;
+  folder: string;
+  /** Asks the person on this Mac, in the app's own window, until `closed`. Only true is a yes. */
+  ask: (question: Question, closed: AbortSignal) => Promise<boolean>;
+}) {
+  const chats = new Map<string, Chat>();
+  const runs = new Map<string, Run>();
+
+  // ---- What happens here, told to the hub
+
+  function add(run: Run, news: News) {
+    const last = run.log.at(-1);
+    if (run.dropped || last?.type === "end") return;
+    if (news.type === "text") {
+      const { text } = news;
+      if (!text) return;
+      // Not sent yet, so it can still grow.
+      const room = last?.type === "text" && run.log.length > run.posted;
+      if (room && last.text.length + text.length <= MOST_TEXT) last.text += text;
+      else
+        for (let at = 0; at < text.length; at += MOST_TEXT)
+          number(run, { type: "text", text: text.slice(at, at + MOST_TEXT) });
+    } else number(run, news);
+    void post();
+  }
+  const number = (run: Run, news: News) =>
+    run.log.push({ turn: run.turn, at: run.at, n: run.log.length + 1, ...news } as Up);
+
+  let posting = false;
+  /** Sends what the hub has not had, one post at a time and in order. */
+  async function post() {
+    if (posting) return;
+    posting = true;
+    for (;;) {
+      const run = [...runs.values()].find((run) => !run.dropped && run.sent < run.log.length);
+      const on = line;
+      if (!run || !on?.up) break;
+      const { asked, sent } = run;
+      const events = run.log.slice(sent, sent + MOST_EVENTS);
+      run.posted = Math.max(run.posted, sent + events.length);
+      const init = {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ events }),
+      };
+      const status = await renewing(() => request("events", init)).then(
+        (answer) => answer.status,
+        () => 0,
+      );
+      if (status === 400) {
+        // A hub that no longer takes what this version of the app says: the turn has to end.
+        run.log.length = sent;
+        number(run, { type: "end", end: "failed" });
+        stop(run);
+      } else if (status !== 200) {
+        // Whatever was lost on the way, the hub asks for again on a new line.
+        await pause(REST_MS);
+        if (line === on) void dial();
+        break;
+      }
+      // Asked for again meanwhile, it starts from the top.
+      else if (run.asked === asked) run.sent = sent + events.length;
+      await pause(RHYTHM_MS);
+    }
+    posting = false;
+  }
+
+  /** `send`, and once more after the web app has renewed a sign-in that ran out. */
+  async function renewing(send: () => Promise<Response>) {
+    const answer = await send();
+    return answer.status === 401 && (await renew()) ? send() : answer;
+  }
+
+  // ---- What the hub asks for, done here
+
+  function open(session: string): Chat {
+    const known = chats.get(session);
+    if (known) {
+      // Last in the map is the one used last.
+      chats.delete(session);
+      chats.set(session, known);
+      return known;
+    }
+    const cards = new Map<string, AbortController>();
+    const show = (event: AgentEvent) => {
+      const { run } = chat;
+      // The app's own cards, never the web app's page: a yes here reaches outside the workspace.
+      if (event.type === "ask") {
+        const card = new AbortController();
+        cards.set(event.id, card);
+        const answer = (yes: boolean) => chat.agent.answer(event.id, yes);
+        return void ask(event.question, card.signal).then(answer, () => answer(false));
+      }
+      if (event.type === "answered") {
+        cards.get(event.id)?.abort();
+        return void cards.delete(event.id);
+      }
+      // ponytail: what it says unasked, once its reply is over, reaches no chat.
+      if (!run || run.over) return;
+      if (event.type === "text") return add(run, { type: "text", text: event.text });
+      if (event.type === "call") {
+        const { id, kind, text } = event.call;
+        return add(run, { type: "step", step: id, kind, text: oneLine(text) });
+      }
+      if (event.type === "called")
+        return add(run, { type: "stepped", step: event.id, outcome: event.outcome });
+      if (event.type === "choose") {
+        // The chat is where they answer, so the question ends the reply and waits there.
+        const asked = event.choices.map(({ question, options }) =>
+          [question, ...options.map(({ label, description }) => `- ${label}: ${description}`)].join(
+            "\n",
+          ),
+        );
+        run.question = true;
+        add(run, { type: "text", text: `\n\n${asked.join("\n\n")}` });
+        return chat.agent.stop();
+      }
+      const end = run.question ? "done" : event.end;
+      if (end === "failed" || end === "signed_out") found.delete(event.by);
+      add(run, { type: "end", end, ...(event.until && { until: event.until }) });
+      finished(session, chat, run);
+    };
+    const now: Agent = { about: "", permission: "ask", paused: false };
+    const chat: Chat = {
+      agent: localAgent(drivers, folder, () => chat.now, show),
+      now,
+      seen: -1,
+    };
+    chats.set(session, chat);
+    const idle = [...chats].filter(([, { run }]) => run?.over);
+    for (const [old] of idle.slice(0, Math.max(0, chats.size - MOST_CHATS))) close(old);
+    return chat;
+  }
+
+  /** The agent is done with a step: the one that waited for it starts. */
+  function finished(session: string, chat: Chat, run: Run) {
+    run.over = true;
+    const { next } = chat;
+    chat.next = undefined;
+    if (next) return void start(chat, next);
+    chat.idle = setTimeout(() => close(session), IDLE_MS);
+    chat.idle.unref?.();
+  }
+
+  /** Ends a chat's agent, and what it left running. The chat itself is the hub's, and goes on. */
+  function close(session: string) {
+    const chat = chats.get(session);
+    if (!chat) return;
+    clearTimeout(chat.idle);
+    chats.delete(session);
+    if (chat.run) runs.delete(chat.run.turn);
+    chat.run = undefined;
+    chat.next = undefined;
+    chat.agent.reset();
+  }
+
+  function begin(turn: string, at: number): Run {
+    const run: Run = {
+      turn,
+      at,
+      log: [],
+      sent: 0,
+      posted: 0,
+      asked: 0,
+      over: false,
+      dropped: false,
+    };
+    runs.set(turn, run);
+    return run;
+  }
+
+  /** The AI apps found on this Mac: one is looked for before its first message. */
+  const found = new Set<App>();
+
+  async function start(chat: Chat, turn: Turn) {
+    clearTimeout(chat.idle);
+    if (chat.run) runs.delete(chat.run.turn);
+    const run = begin(turn.turn, turn.at);
+    chat.run = run;
+    if (!found.has(turn.app)) {
+      const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));
+      // Closed meanwhile.
+      if (chat.run !== run) return;
+      // One whose plan is used up says until when, once asked.
+      if (status === "ready" || status === "limit") found.add(turn.app);
+      else add(run, { type: "end", end: status === "signed_out" ? "signed_out" : "failed" });
+      if (run.dropped || !found.has(turn.app)) return finished(turn.session, chat, run);
+    }
+    // ponytail: the hub's `tools` wait for the drivers to offer them (ORY-404).
+    chat.now = { about: turn.about, permission: turn.permission, paused: false };
+    chat.agent.catchUp(
+      turn.history
+        .filter(({ at }) => at > chat.seen)
+        .map(({ who, text }) => ({ who: who === "agent" ? "hub" : who, text })),
+    );
+    chat.seen = turn.at;
+    chat.agent.send(turn.app, turn.text);
+  }
+
+  /** Cuts a step short. Its agent says when it has stopped. */
+  function stop(run: Run) {
+    for (const chat of chats.values()) if (chat.run === run && !run.over) chat.agent.stop();
+  }
+  function drop(turn: string) {
+    for (const chat of chats.values()) if (chat.next?.turn === turn) chat.next = undefined;
+    const run = runs.get(turn);
+    if (!run) return;
+    run.dropped = true;
+    stop(run);
+  }
+
+  function handle(down: Down) {
+    if (down.type === "stop") return drop(down.turn);
+    if (down.type === "replaced") {
+      for (const turn of runs.keys()) drop(turn);
+      return hangUp();
+    }
+    const known = runs.get(down.turn);
+    if (known?.at === down.at && !known.dropped) {
+      known.sent = 0;
+      known.asked++;
+      return void post();
+    }
+    if (down.type === "result")
+      // An answer to a call this run of the app never made: nothing here can go on with it.
+      return add(begin(down.turn, down.at), { type: "end", end: "failed" });
+    const chat = open(down.session);
+    if (!chat.run || chat.run.over) return void start(chat, down);
+    // One step at a time: what is under way stops first, and its end starts this one.
+    chat.next = down;
+    chat.run.dropped = true;
+    stop(chat.run);
+  }
+
+  // ---- The line
+
+  let line: { up: boolean; abort: AbortController } | undefined;
+  let tries = 0;
+  let again: NodeJS.Timeout | undefined;
+
+  /** Opens the line, and again whenever it drops. An older one goes once this one is up. */
+  async function dial() {
+    clearTimeout(again);
+    const before = line;
+    const abort = new AbortController();
+    const mine = { up: false, abort };
+    line = mine;
+    let silence: NodeJS.Timeout | undefined;
+    const listen = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => abort.abort(), SILENCE_MS);
+    };
+    listen();
+    try {
+      const init = { headers: { accept: "text/event-stream" }, signal: abort.signal };
+      const { ok, body } = await renewing(() => request("link", init));
+      if (ok && body)
+        // An older line still counts until the new one is up: the hub may be on it.
+        for await (const down of messages(body, () => {
+          listen();
+          if (mine.up) return;
+          mine.up = true;
+          tries = 0;
+          before?.abort.abort();
+        }))
+          if (!abort.signal.aborted) handle(down as Down);
+    } catch {
+      // Refused, cut off or silent: all the same, tried again below.
+    }
+    clearTimeout(silence);
+    before?.abort.abort();
+    // Hung up, or dialled again meanwhile.
+    if (line !== mine) return;
+    line = undefined;
+    again = setTimeout(dial, backoff(tries++));
+  }
+
+  /** Off the line until `wake`. Work goes on, and the hub waits a minute for it. */
+  function hangUp() {
+    clearTimeout(again);
+    const old = line;
+    line = undefined;
+    old?.abort.abort();
+  }
+
+  return {
+    /** Gets on the line now, if it is not. */
+    wake() {
+      if (line) return;
+      tries = 0;
+      void dial();
+    },
+    /**
+     * The sign-in was written anew, perhaps for someone else: the line is theirs from now on. Work
+     * under way keeps its line, and a post refused for being another person's dials again.
+     */
+    signedIn() {
+      if ([...runs.values()].every(({ over }) => over)) void dial();
+    },
+    hangUp,
+    /** Off the line, and every agent closed: signed out, or quitting. */
+    close() {
+      hangUp();
+      for (const session of [...chats.keys()]) close(session);
+      runs.clear();
+    },
+  };
+}
