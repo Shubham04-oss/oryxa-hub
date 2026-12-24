@@ -536,32 +536,56 @@ describe("vm/src/auth.ts — Outbound egress URL/IP checker", () => {
 });
 
 describe("vm/src/crypto.ts — Per-user HKDF + AES-256-GCM R2 envelope encryption", () => {
-  test("round-trips binary snapshot and refuses wrong person, wrong org, wrong secret, or tampering", async () => {
+  test("round-trips binary snapshot and refuses wrong purpose, wrong person, wrong org, wrong secret, or tampering", async () => {
     const plaintext = new TextEncoder().encode("chromium-cookies-and-local-storage-payload");
-    const enc1 = await encryptSnapshot(plaintext, SECRET, ada.orgId, ada.personId);
-    const enc2 = await encryptSnapshot(plaintext, SECRET, ada.orgId, ada.personId);
+    const enc1 = await encryptSnapshot(
+      plaintext,
+      SECRET,
+      ada.orgId,
+      ada.personId,
+      "browser-profile",
+    );
+    const enc2 = await encryptSnapshot(
+      plaintext,
+      SECRET,
+      ada.orgId,
+      ada.personId,
+      "browser-profile",
+    );
 
     // Envelope begins with OXV1 magic, uses random IVs, and does not contain plaintext.
     assert.deepEqual(enc1.subarray(0, 4), SNAPSHOT_MAGIC);
     assert.notDeepEqual(enc1, enc2);
     assert.equal(Buffer.from(enc1).includes("chromium-cookies"), false);
 
-    // Round-trip succeeds for the rightful owner.
-    const dec = await decryptSnapshot(enc1, SECRET, ada.orgId, ada.personId);
+    // Round-trip succeeds for the rightful owner and purpose.
+    const dec = await decryptSnapshot(enc1, SECRET, ada.orgId, ada.personId, "browser-profile");
     assert.deepEqual(dec, plaintext);
 
+    // Wrong purpose (workspace vs browser-profile) is refused via HKDF info + AAD!
+    await assert.rejects(decryptSnapshot(enc1, SECRET, ada.orgId, ada.personId, "workspace"));
     // Wrong person in same org is refused.
-    await assert.rejects(decryptSnapshot(enc1, SECRET, grace.orgId, grace.personId));
+    await assert.rejects(
+      decryptSnapshot(enc1, SECRET, grace.orgId, grace.personId, "browser-profile"),
+    );
     // Same personId in different org is refused.
-    await assert.rejects(decryptSnapshot(enc1, SECRET, adaInOrgB.orgId, adaInOrgB.personId));
+    await assert.rejects(
+      decryptSnapshot(enc1, SECRET, adaInOrgB.orgId, adaInOrgB.personId, "browser-profile"),
+    );
     // Wrong master secret is refused.
-    await assert.rejects(decryptSnapshot(enc1, OTHER_SECRET, ada.orgId, ada.personId));
+    await assert.rejects(
+      decryptSnapshot(enc1, OTHER_SECRET, ada.orgId, ada.personId, "browser-profile"),
+    );
     // Tampered ciphertext byte is refused.
     const tampered = new Uint8Array(enc1);
     tampered[tampered.length - 1] = (tampered[tampered.length - 1] as number) ^ 0xff;
-    await assert.rejects(decryptSnapshot(tampered, SECRET, ada.orgId, ada.personId));
+    await assert.rejects(
+      decryptSnapshot(tampered, SECRET, ada.orgId, ada.personId, "browser-profile"),
+    );
     // Truncated envelope is refused.
-    await assert.rejects(decryptSnapshot(enc1.subarray(0, 10), SECRET, ada.orgId, ada.personId));
+    await assert.rejects(
+      decryptSnapshot(enc1.subarray(0, 10), SECRET, ada.orgId, ada.personId, "browser-profile"),
+    );
   });
 });
 
@@ -819,11 +843,12 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     assert.equal(runtime.idleTimeoutMs, false);
     const { prepare, start, resume, onSessionEnd } = runtime.implementation;
 
-    // 1. prepare() makes ZERO network calls and returns { version: 1 }.
+    // 1. prepare() makes ZERO network calls when empty and throws when !ctx.isEmpty.
     standIn.calls.length = 0;
     const artifact = await prepare({ isEmpty: true });
     assert.deepEqual(artifact, { version: 1 });
     assert.equal(standIn.calls.length, 0, "prepare() must make zero network calls");
+    await assert.rejects(prepare({ isEmpty: false }), /does not support build-time workspace/);
 
     // Also prove default provider prepare() works with ZERO env vars set.
     const defaultRuntime = providerRuntimeOf(
@@ -843,16 +868,17 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
       /steered turn/,
     );
 
-    // 3. start() succeeds for verified Ada and records principal-bound state.
+    // 3. start() succeeds for verified Ada and records principal-bound state + network mode.
     const started = await start(
       sandboxCtx({ sessionId: "ses_ada_1", person: ada }),
-      undefined,
+      { network: "online" },
       artifact,
     );
     assert.deepEqual(started.state, {
       orgId: ada.orgId,
       personId: ada.personId,
       vmId: vmIdFor(ada),
+      network: "online",
     });
     assert.equal(started.connection.workspaceRoot, "/workspace");
 
@@ -885,23 +911,33 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     assert.equal(out, "eve:ok");
     assert.match(err, /err-line/);
 
-    // spawn with stdin: true pipes bytes to child stdin.
+    // spawn with stdin: true streams bidirectionally live (stdout arrives BEFORE stdin closes!).
     const stdinProc = await started.connection.spawn({
-      command: "cat",
+      command: 'while IFS= read -r line; do printf "echo:%s\\n" "$line"; done',
       env: {},
       workingDirectory: "/workspace",
       stdin: true,
     });
     assert.ok(stdinProc.stdin, "stdin: true must provide a WritableStream");
     const writer = stdinProc.stdin.getWriter();
-    await writer.write(new TextEncoder().encode("hello-via-stdin"));
+    const outReader = stdinProc.stdout.getReader();
+    const decoder = new TextDecoder();
+    await writer.write(new TextEncoder().encode("first\n"));
+    const firstChunk = await outReader.read();
+    assert.equal(firstChunk.done, false);
+    assert.equal(decoder.decode(firstChunk.value), "echo:first\n");
+
+    await writer.write(new TextEncoder().encode("second\n"));
+    const secondChunk = await outReader.read();
+    assert.equal(secondChunk.done, false);
+    assert.equal(decoder.decode(secondChunk.value), "echo:second\n");
+
     await writer.close();
-    const [stdinOut, stdinStatus] = await Promise.all([
-      readStreamText(stdinProc.stdout),
-      stdinProc.wait(),
-    ]);
+    const eofChunk = await outReader.read();
+    assert.equal(eofChunk.done, true);
+    outReader.releaseLock();
+    const stdinStatus = await stdinProc.wait();
     assert.equal(stdinStatus.exitCode, 0);
-    assert.equal(stdinOut, "hello-via-stdin");
 
     // spawn + kill() terminates a long-running command promptly (must not wait 30s).
     const killStart = Date.now();
@@ -943,7 +979,7 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
       /vmId mismatch/,
     );
 
-    // Resuming as verified Ada succeeds and sees files written before close()!
+    // Resuming as verified Ada succeeds, preserves network: "online", and sees files written before close()!
     const resumed = await resume(
       sandboxCtx({ sessionId: "ses_ada_1", person: ada }),
       artifact,
@@ -951,6 +987,14 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     );
     const stillThere = await resumed.readFile({ path: "/workspace/note.txt" });
     assert.equal(Buffer.from(stillThere as Uint8Array).toString("utf8"), "persist-me");
+    const netProc = await resumed.spawn({
+      command: 'printf "%s" "$ORYXA_SANDBOX_NETWORK"',
+      env: {},
+      workingDirectory: "/workspace",
+    });
+    const [netOut, netStatus] = await Promise.all([readStreamText(netProc.stdout), netProc.wait()]);
+    assert.equal(netStatus.exitCode, 0);
+    assert.equal(netOut, "online", 'resume() must preserve network: "online" from saved state');
     await resumed.stop();
     await resumed.close?.();
 

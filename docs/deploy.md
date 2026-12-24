@@ -74,9 +74,10 @@ Model calls are billed by the provider behind the AI Gateway. To stop the spend,
 - AWS CLI with an admin profile on the dev account, OpenTofu 1.10 or later (CI uses 1.13.11),
   Node 26 and pnpm 12 (to build the web app), `jq`, `openssl`, `gh`.
 - A Cloudflare zone for the domain, and an API token with these permissions: Account, Cloudflare
-  Tunnel, Edit; Account, Workers Scripts, Edit; Zone, DNS, Edit; Zone, Workers Routes, Edit; Zone,
-  and Zone WAF, Edit only if `edge_rate_limit` is on (the rate rule). Limit it to that account and
-  zone.
+  Tunnel, Edit; Account, Workers Scripts, Edit; Account, Workers R2 Storage, Edit (only if
+  `cloudflare_sandbox` is on, for the per-person VM snapshots bucket); Zone, DNS, Edit; Zone,
+  Workers Routes, Edit; Zone, and Zone WAF, Edit only if `edge_rate_limit` is on (the rate rule).
+  Limit it to that account and zone.
 - A Cloudflare AI Gateway with a provider key stored in it, and a token with AI Gateway Run.
 - The WorkOS application the web app signs in with, with Magic Auth turned on (dashboard,
   Authentication). Its client id (`client_...`) goes in `dev.tfvars` and is not a secret; its API
@@ -207,6 +208,8 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `WORKOS_API_KEY` | Secret `oryxa-hub-dev/hub/workos-api-key` |
 | `HUB_SESSION_SECRET` | Secret `oryxa-hub-dev/hub/session-secret` |
 | `COMPOSIO_API_KEY` | Secret `oryxa-hub-dev/hub/composio-api-key`, only while `composio_apps` is true. Unset, people cannot connect apps |
+| `HUB_SANDBOX_SECRET` | Secret `oryxa-hub-dev/hub/sandbox-secret`, only while `cloudflare_sandbox` is true. Unset, per-person Cloudflare VMs stay disabled |
+| `HUB_SANDBOX_URL` | `sandbox_url` in `dev.tfvars`, only while `cloudflare_sandbox` is true (`vm/README.md`) |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |

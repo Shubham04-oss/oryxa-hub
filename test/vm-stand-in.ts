@@ -9,7 +9,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -64,6 +74,86 @@ function writeWsCloseFrame(socket: Socket, code: number, reason: string): void {
   } catch {
     socket.destroy();
   }
+}
+
+function writeWsFrame(socket: Socket, opcode: number, payload: Buffer): void {
+  if (socket.destroyed) return;
+  const len = payload.length;
+  let header: Buffer;
+  if (len < 126) {
+    header = Buffer.from([0x80 | opcode, len]);
+  } else if (len < 65_536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  try {
+    socket.write(Buffer.concat([header, payload]));
+  } catch {
+    socket.destroy();
+  }
+}
+
+function writeWsText(socket: Socket, text: string): void {
+  writeWsFrame(socket, 0x1, Buffer.from(text, "utf8"));
+}
+
+/** Minimal RFC 6455 masked client-frame decoder for stand-in WebSocket tests. */
+function attachWsFrameReader(
+  socket: Socket,
+  handlers: {
+    onText: (text: string) => void;
+    onClose: () => void;
+  },
+): void {
+  let buf: Buffer = Buffer.alloc(0);
+  socket.on("data", (chunk: Buffer) => {
+    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) break;
+      const opcode = (buf[0] as number) & 0x0f;
+      const masked = ((buf[1] as number) & 0x80) !== 0;
+      let payloadLen = (buf[1] as number) & 0x7f;
+      let offset = 2;
+      if (payloadLen === 126) {
+        if (buf.length < 4) break;
+        payloadLen = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (buf.length < 10) break;
+        payloadLen = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLen = masked ? 4 : 0;
+      if (buf.length < offset + maskLen + payloadLen) break;
+      const mask = masked ? buf.subarray(offset, offset + 4) : null;
+      const rawPayload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen));
+      buf = buf.subarray(offset + maskLen + payloadLen);
+      if (mask) {
+        for (let i = 0; i < rawPayload.length; i++) {
+          rawPayload[i] = (rawPayload[i] as number) ^ (mask[i % 4] as number);
+        }
+      }
+      if (opcode === 0x8) {
+        handlers.onClose();
+        socket.end();
+        break;
+      }
+      if (opcode === 0x9) {
+        writeWsFrame(socket, 0xa, rawPayload);
+        continue;
+      }
+      if (opcode === 0x1) {
+        handlers.onText(rawPayload.toString("utf8"));
+      }
+    }
+  });
 }
 
 function siteOf(address: string): string {
@@ -150,15 +240,33 @@ export async function startVmStandIn(
         code: "path_outside_sandbox",
       });
     }
-    // Check nearest existing ancestor realpath against symlink escapes.
-    let probe = absolute;
+    // Walk every path component with lstat to reject both live and dangling symlinks escaping base.
+    const realBase = await realpath(base);
+    const segments = rel ? rel.split("/") : [];
+    let current = base;
+    for (const seg of segments) {
+      current = resolve(current, seg);
+      const info = await lstat(current).catch((e: NodeJS.ErrnoException) =>
+        e.code === "ENOENT" ? null : Promise.reject(e),
+      );
+      if (!info) break;
+      if (info.isSymbolicLink()) {
+        const real = await realpath(current).catch(() => null);
+        const target = real ?? resolve(dirname(current), await readlink(current));
+        if (target !== realBase && !target.startsWith(`${realBase}/`)) {
+          throw Object.assign(new Error("Symlink escapes sandbox root."), {
+            code: "path_outside_sandbox",
+          });
+        }
+      }
+    }
+    let probe = absolute === base ? absolute : dirname(absolute);
     while (!existsSync(probe)) {
       const parent = dirname(probe);
       if (parent === probe) break;
       probe = parent;
     }
     if (existsSync(probe)) {
-      const realBase = await realpath(base);
       const realProbe = await realpath(probe);
       if (realProbe !== realBase && !realProbe.startsWith(`${realBase}/`)) {
         throw Object.assign(new Error("Symlink escapes sandbox root."), {
@@ -200,6 +308,7 @@ export async function startVmStandIn(
     });
     activeChildren.add(child);
     child.on("close", () => activeChildren.delete(child));
+    child.stdin?.on("error", () => {});
     if (child.stdin) {
       if (typeof body.stdinBase64 === "string" && body.stdinBase64.length > 0) {
         child.stdin.end(Buffer.from(body.stdinBase64, "base64"));
@@ -534,6 +643,135 @@ export async function startVmStandIn(
       socket.destroy();
     };
     const url = new URL(req.url ?? "/", "http://stand-in");
+
+    if (url.pathname === "/v1/exec/ws") {
+      const wsKey = req.headers["sec-websocket-key"];
+      if (typeof wsKey !== "string" || !wsKey) return rejectUpgrade(400, "Bad Request");
+      const verified = await verifyControlRequest({
+        method: "GET",
+        path: `${url.pathname}${url.search}`,
+        headers: req.headers,
+        body: "",
+        secret,
+        jtiStore,
+      });
+      if (!verified.ok) return rejectUpgrade(401, "Unauthorized");
+
+      const vm = await vmFor(verified.orgId, verified.personId);
+      const accept = createHash("sha1").update(`${wsKey}${WS_GUID}`).digest("base64");
+      const tcpSocket = socket as Socket;
+      tcpSocket.write(
+        [
+          "HTTP/1.1 101 Switching Protocols",
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Accept: ${accept}`,
+          "",
+          "",
+        ].join("\r\n"),
+      );
+
+      let child: ChildProcess | null = null;
+      const killChild = () => {
+        if (!child?.pid) return;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+        child = null;
+      };
+      tcpSocket.on("close", killChild);
+      tcpSocket.on("error", killChild);
+
+      attachWsFrameReader(tcpSocket, {
+        onClose: killChild,
+        onText: async (raw) => {
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          if (msg.type === "start" && !child) {
+            const command = typeof msg.command === "string" ? msg.command : "";
+            if (!command) {
+              writeWsText(
+                tcpSocket,
+                JSON.stringify({
+                  type: "error",
+                  code: "invalid_command",
+                  error: "Command required.",
+                }),
+              );
+              writeWsCloseFrame(tcpSocket, 1008, "Command required");
+              return;
+            }
+            try {
+              const cwd =
+                typeof msg.cwd === "string" && msg.cwd
+                  ? await resolveVmPath(vm, msg.cwd)
+                  : vm.workspaceDir;
+              await mkdir(cwd, { recursive: true });
+              const env: NodeJS.ProcessEnv = {
+                PATH: process.env.PATH,
+                HOME: vm.rootDir,
+                AI_AGENT: "eve",
+                ORYXA_SANDBOX_NETWORK: msg.network === "online" ? "online" : "offline",
+                ...((msg.env as Record<string, string> | undefined) ?? {}),
+              };
+              const spawned = spawn("bash", ["-lc", command], {
+                cwd,
+                env,
+                detached: true,
+                stdio: ["pipe", "pipe", "pipe"],
+              });
+              child = spawned;
+              activeChildren.add(spawned);
+              spawned.stdin?.on("error", () => {});
+              spawned.once("close", () => activeChildren.delete(spawned));
+              writeWsText(tcpSocket, JSON.stringify({ type: "started" }));
+              spawned.stdout?.on("data", (chunk: Buffer) => {
+                writeWsText(
+                  tcpSocket,
+                  JSON.stringify({ type: "stdout", data: chunk.toString("base64") }),
+                );
+              });
+              spawned.stderr?.on("data", (chunk: Buffer) => {
+                writeWsText(
+                  tcpSocket,
+                  JSON.stringify({ type: "stderr", data: chunk.toString("base64") }),
+                );
+              });
+              spawned.once("close", (code) => {
+                if (child === spawned) child = null;
+                writeWsText(tcpSocket, JSON.stringify({ type: "exit", exitCode: code ?? 137 }));
+                writeWsCloseFrame(tcpSocket, 1000, "Done");
+              });
+            } catch (error) {
+              const code = (error as { code?: string })?.code ?? "stand_in_error";
+              writeWsText(
+                tcpSocket,
+                JSON.stringify({ type: "error", code, error: "Failed to start command." }),
+              );
+              writeWsCloseFrame(tcpSocket, 1008, "Start failed");
+            }
+          } else if (msg.type === "stdin" && typeof msg.data === "string") {
+            if (child?.stdin && !child.stdin.destroyed && !child.stdin.writableEnded) {
+              child.stdin.write(Buffer.from(msg.data, "base64"));
+            }
+          } else if (msg.type === "stdin_eof") {
+            if (child?.stdin && !child.stdin.destroyed && !child.stdin.writableEnded) {
+              child.stdin.end();
+            }
+          } else if (msg.type === "kill") {
+            killChild();
+          }
+        },
+      });
+      return;
+    }
+
     if (!url.pathname.startsWith("/live/")) return rejectUpgrade(404, "Not Found");
     if (url.search) return rejectUpgrade(400, "Bad Request");
     const vmId = url.pathname.slice("/live/".length);

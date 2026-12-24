@@ -74,6 +74,25 @@ jobs:
       - run: pnpm --filter @oryxa-hub/desktop check
       - run: pnpm --filter @oryxa-hub/desktop build
 
+  # The Cloudflare per-person VM Worker, Durable Object, and container daemon.
+  vm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd)
+      - run: npm install --global pnpm@12.29.0
+      - working-directory: vm
+        run: pnpm install --frozen-lockfile
+      - working-directory: vm
+        run: pnpm exec tsc --noEmit
+      - working-directory: vm
+        run: node --test "test/*.test.ts"
+
   infra:
     runs-on: ubuntu-latest
     steps:

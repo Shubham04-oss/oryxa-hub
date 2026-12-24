@@ -617,13 +617,20 @@ run "hub_reaches_the_internet_only_on_web_ports_and_the_tunnel" {
 }
 
 run "cloudflare_sandbox_is_off_by_default" {
+  override_resource {
+    target = aws_secretsmanager_secret.sandbox_secret
+    values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/sandbox-secret" }
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.sandbox_secret.name == "oryxa-hub-dev/hub/sandbox-secret"
+    error_message = "The empty sandbox secret must exist so the owner can populate it before enabling cloudflare_sandbox."
+  }
   assert {
     condition = (
-      length(aws_secretsmanager_secret.sandbox_secret) == 0 &&
       length(cloudflare_r2_bucket.vms) == 0 &&
       length(cloudflare_workers_route.vm_live) == 0
     )
-    error_message = "With cloudflare_sandbox off, no R2 bucket, /live/* route or sandbox secret may be created."
+    error_message = "With cloudflare_sandbox off, no R2 bucket or /live/* route may be created."
   }
   assert {
     condition = !anytrue([
@@ -646,7 +653,7 @@ run "cloudflare_sandbox_creates_edge_resources_and_injects_secret_only_into_hub"
     sandbox_url        = "https://oryxa-hub-dev-vm.example.workers.dev"
   }
   override_resource {
-    target = aws_secretsmanager_secret.sandbox_secret[0]
+    target = aws_secretsmanager_secret.sandbox_secret
     values = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/hub/sandbox-secret" }
   }
   assert {
@@ -696,6 +703,15 @@ run "sandbox_url_refuses_non_https" {
   command = plan
   variables {
     sandbox_url = "http://oryxa-hub-dev-vm.example.workers.dev"
+  }
+  expect_failures = [var.sandbox_url]
+}
+
+run "cloudflare_sandbox_requires_sandbox_url" {
+  command = plan
+  variables {
+    cloudflare_sandbox = true
+    sandbox_url        = ""
   }
   expect_failures = [var.sandbox_url]
 }

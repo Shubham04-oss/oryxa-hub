@@ -154,6 +154,10 @@ variable "sandbox_url" {
     condition     = var.sandbox_url == "" || can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$", var.sandbox_url))
     error_message = "sandbox_url must be empty or start with https://."
   }
+  validation {
+    condition     = !var.cloudflare_sandbox || var.sandbox_url != ""
+    error_message = "sandbox_url must be set when cloudflare_sandbox is true."
+  }
 }
 
 variable "sandbox_worker_name" {

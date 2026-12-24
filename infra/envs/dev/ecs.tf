@@ -69,7 +69,7 @@ resource "aws_ecs_task_definition" "hub" {
     secrets = concat(
       [for k, s in aws_secretsmanager_secret.hub : { name = local.secrets[k][1], valueFrom = s.arn }],
       var.composio_apps ? [{ name = "COMPOSIO_API_KEY", valueFrom = aws_secretsmanager_secret.composio_api_key.arn }] : [],
-      var.cloudflare_sandbox ? [{ name = "HUB_SANDBOX_SECRET", valueFrom = aws_secretsmanager_secret.sandbox_secret[0].arn }] : [],
+      var.cloudflare_sandbox ? [{ name = "HUB_SANDBOX_SECRET", valueFrom = aws_secretsmanager_secret.sandbox_secret.arn }] : [],
     )
     # eve's public health route on loopback; the image has no curl, so node fetches it.
     healthCheck = {

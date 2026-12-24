@@ -1,5 +1,6 @@
 # Per-person Cloudflare Container VM image: shell, Python, git, ripgrep, headful Chromium + Xvnc.
 # Zero secrets are baked into this image.
+# Runs daemon + Chromium + Xvnc as user `vm`; spawns /exec commands as unprivileged user `agent`.
 FROM node:24-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -18,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
     python3-venv \
     ripgrep \
+    sudo \
     tar \
     tigervnc-standalone-server \
     util-linux \
@@ -34,20 +36,35 @@ RUN printf '{"name":"oryxa-vm-daemon","private":true,"type":"module","dependenci
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
 COPY src/auth.ts /opt/oryxa-daemon/src/auth.ts
+COPY daemon/rfb.ts /opt/oryxa-daemon/daemon/rfb.ts
 COPY daemon/server.ts /opt/oryxa-daemon/daemon/server.ts
 
-# Dedicated non-root user that owns the workspace and browser profile.
+# Separate OS users:
+# - `vm` (1001): runs the container daemon, Chromium, and Xvnc; owns browser-profile (chmod 700).
+# - `agent` (1000): runs /exec shell commands; owns /workspace and /tmp/.eve; zero read access to `vm`.
 RUN userdel -r node 2>/dev/null || true \
     && useradd -m -u 1000 -s /bin/bash agent \
-    && mkdir -p /workspace /tmp/.eve /home/agent/.oryxa/browser-profile \
-    && chown -R agent:agent /workspace /tmp/.eve /home/agent/.oryxa /opt/oryxa-daemon
+    && useradd -m -u 1001 -s /bin/bash vm \
+    && usermod -aG agent vm \
+    && mkdir -p /workspace /tmp/.eve /home/vm/.oryxa/browser-profile \
+    && chown -R agent:agent /workspace /tmp/.eve /home/agent \
+    && chmod 2775 /workspace /tmp/.eve \
+    && chmod 700 /home/agent \
+    && chown -R vm:vm /home/vm /opt/oryxa-daemon \
+    && chmod 700 /home/vm /home/vm/.oryxa /home/vm/.oryxa/browser-profile \
+    && chmod 750 /opt/oryxa-daemon \
+    && printf 'Defaults:vm !requiretty, env_reset, !env_keep\nvm ALL=(agent:agent) NOPASSWD: /usr/bin/env, /usr/bin/kill, /usr/bin/tar\n' > /etc/sudoers.d/oryxa-vm \
+    && chmod 0440 /etc/sudoers.d/oryxa-vm \
+    && visudo -cf /etc/sudoers.d/oryxa-vm
 
-USER agent
+USER vm
 WORKDIR /workspace
 
-ENV HOME=/home/agent
+ENV HOME=/home/vm
 ENV AI_AGENT=eve
 ENV PORT=8080
+ENV ORYXA_BROWSER_PROFILE=/home/vm/.oryxa/browser-profile
+ENV ORYXA_EXEC_USER=agent
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 EXPOSE 8080

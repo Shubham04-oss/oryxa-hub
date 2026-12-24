@@ -67,7 +67,11 @@ export default {
 
     // Control-plane RPCs: authenticate HMAC before routing to the verified person's Durable Object.
     if (url.pathname.startsWith("/v1/")) {
-      const rawBody = new Uint8Array(await request.arrayBuffer());
+      const isWsUpgrade =
+        request.method === "GET" &&
+        url.pathname === "/v1/exec/ws" &&
+        (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+      const rawBody = isWsUpgrade ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
       const verified = await verifyControlRequest({
         method: request.method,
         path: `${url.pathname}${url.search}`,
@@ -82,6 +86,9 @@ export default {
         env.USER_VM.idFromName(`${verified.orgId}:${verified.personId}`),
         { locationHint: locationHintOf(env) },
       );
+      if (isWsUpgrade) {
+        return stub.fetch(request);
+      }
       // Re-create Request because the body stream was consumed for SHA-256 verification.
       const forwarded = new Request(request.url, {
         method: request.method,

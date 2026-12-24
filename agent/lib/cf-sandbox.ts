@@ -36,6 +36,7 @@ export type CloudflareSandboxState = {
   readonly orgId: string;
   readonly personId: string;
   readonly vmId: string;
+  readonly network: "offline" | "online";
 };
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -66,20 +67,21 @@ function validateState(state: unknown): CloudflareSandboxState {
     throw new Error("Invalid CloudflareSandbox session state.");
   }
   const candidate = state as Record<string, unknown>;
-  const { orgId, personId, vmId } = candidate;
+  const { orgId, personId, vmId, network } = candidate;
   if (
     typeof orgId !== "string" ||
     typeof personId !== "string" ||
     typeof vmId !== "string" ||
     !ID_PATTERN.test(orgId) ||
-    !ID_PATTERN.test(personId)
+    !ID_PATTERN.test(personId) ||
+    (network !== "offline" && network !== "online")
   ) {
     throw new Error("Malformed CloudflareSandbox session state.");
   }
   if (vmId !== vmIdFor({ orgId, personId })) {
     throw new Error("CloudflareSandbox session state vmId mismatch.");
   }
-  return { orgId, personId, vmId };
+  return { orgId, personId, vmId, network };
 }
 
 function sanitizeSessionTempDir(sessionId: string): string | null {
@@ -87,24 +89,12 @@ function sanitizeSessionTempDir(sessionId: string): string | null {
   return safe ? `/tmp/.eve/sessions/${safe}` : null;
 }
 
-function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const chunk of chunks) total += chunk.byteLength;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
-}
-
 function createConnection(
   client: VmClient,
   person: Person,
   network: "offline" | "online",
 ): SandboxConnection {
-  // Tracks local in-flight HTTP controllers so close() releases local handles without destroying the VM.
+  // Tracks local in-flight controllers so close() releases local handles without destroying the VM.
   const localHandles = new Set<AbortController>();
 
   const trackSignal = (callerSignal?: AbortSignal) => {
@@ -149,108 +139,30 @@ function createConnection(
         }
       }
 
-      // Deferred execution when stdin is requested: buffer written bytes until EOF, then execute.
-      const stdinChunks: Uint8Array[] = [];
-      let resolveStdin!: (bytes: Uint8Array | null) => void;
-      let stdinSettled = false;
-      const stdinReady = new Promise<Uint8Array | null>((resolve) => {
-        resolveStdin = (bytes) => {
-          if (stdinSettled) return;
-          stdinSettled = true;
-          resolve(bytes);
+      // Live bidirectional streaming via WebSocket `/v1/exec/ws` so interactive stdin never deadlocks.
+      try {
+        const interactive = await client.execInteractive(person, {
+          command,
+          cwd: workingDirectory,
+          env: mergedEnv,
+          network,
+          signal: combined,
+        });
+        const done = interactive.wait().finally(release);
+        return {
+          stdin: interactive.stdin,
+          stdout: interactive.stdout,
+          stderr: interactive.stderr,
+          wait: () => done,
+          async kill() {
+            local.abort();
+            await interactive.kill();
+          },
         };
-      });
-
-      const onAbort = () => resolveStdin(null);
-      if (combined.aborted) resolveStdin(null);
-      else combined.addEventListener("abort", onAbort, { once: true });
-
-      const stdinStream = new WritableStream<Uint8Array>({
-        write(chunk) {
-          stdinChunks.push(chunk);
-        },
-        close() {
-          resolveStdin(concatChunks(stdinChunks));
-        },
-        abort() {
-          resolveStdin(null);
-        },
-      });
-
-      let outCtrl!: ReadableStreamDefaultController<Uint8Array>;
-      let errCtrl!: ReadableStreamDefaultController<Uint8Array>;
-      const stdout = new ReadableStream<Uint8Array>({
-        start(c) {
-          outCtrl = c;
-        },
-      });
-      const stderr = new ReadableStream<Uint8Array>({
-        start(c) {
-          errCtrl = c;
-        },
-      });
-
-      const pipeTo = async (
-        source: ReadableStream<Uint8Array>,
-        target: ReadableStreamDefaultController<Uint8Array>,
-      ) => {
-        const reader = source.getReader();
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            target.enqueue(value);
-          }
-        } finally {
-          reader.releaseLock();
-        }
-      };
-
-      const done = (async (): Promise<{ readonly exitCode: number }> => {
-        try {
-          const inputBytes = await stdinReady;
-          combined.removeEventListener("abort", onAbort);
-          if (inputBytes === null || combined.aborted) return { exitCode: 137 };
-          const stream = await client.execStream(person, {
-            command,
-            cwd: workingDirectory,
-            env: mergedEnv,
-            stdin: inputBytes,
-            network,
-            signal: combined,
-          });
-          const [, , result] = await Promise.all([
-            pipeTo(stream.stdout, outCtrl),
-            pipeTo(stream.stderr, errCtrl),
-            stream.wait(),
-          ]);
-          return result;
-        } finally {
-          release();
-          try {
-            outCtrl.close();
-          } catch {
-            // Already closed.
-          }
-          try {
-            errCtrl.close();
-          } catch {
-            // Already closed.
-          }
-        }
-      })();
-
-      return {
-        stdin: stdinStream,
-        stdout,
-        stderr,
-        wait: () => done,
-        async kill() {
-          local.abort();
-          resolveStdin(null);
-          await done.catch(() => {});
-        },
-      };
+      } catch (error) {
+        release();
+        throw error;
+      }
     },
 
     async readFile({ path, signal }) {
@@ -297,10 +209,11 @@ function createConnection(
 /**
  * eve custom sandbox provider for per-person Cloudflare Container VMs.
  *
- * - `prepare()` makes zero network calls so `eve build` succeeds without credentials.
- * - `start()` binds the session strictly to the verified `personOf(ctx.session.auth.current)`.
- * - `resume()` re-verifies the caller matches the recorded `{ orgId, personId }` and refuses
- *   steered turns.
+ * - `prepare()` makes zero network calls and refuses build-time workspace/skill seeding (`!ctx.isEmpty`).
+ * - `start()` binds the session strictly to the verified `personOf(ctx.session.auth.current)` and
+ *   records the chosen `network` mode in state.
+ * - `resume()` re-verifies the caller matches the recorded `{ orgId, personId }`, refuses
+ *   steered turns, and restores the persisted `network` mode.
  * - `close()` and `onSessionEnd()` preserve the user's shared VM and R2 backups.
  */
 export const CloudflareSandbox = defineSandboxProvider<
@@ -313,7 +226,12 @@ export const CloudflareSandbox = defineSandboxProvider<
   stateProtocolVersion: 1,
   environment(options) {
     return {
-      async prepare() {
+      async prepare(ctx) {
+        if (!ctx.isEmpty) {
+          throw new Error(
+            "CloudflareSandbox does not support build-time workspace files, skill files, or prepare() callbacks because VM images are built and deployed independently.",
+          );
+        }
         // Zero network calls: container image and Worker are built and deployed independently.
         return { version: 1 };
       },
@@ -323,9 +241,10 @@ export const CloudflareSandbox = defineSandboxProvider<
         const settings = resolveSettings(options);
         const client = vmClient(settings);
         const vmId = vmIdFor(person);
+        const network = open?.network ?? "offline";
         return {
-          connection: createConnection(client, person, open?.network ?? "offline"),
-          state: { orgId: person.orgId, personId: person.personId, vmId },
+          connection: createConnection(client, person, network),
+          state: { orgId: person.orgId, personId: person.personId, vmId, network },
         };
       },
 
@@ -339,7 +258,7 @@ export const CloudflareSandbox = defineSandboxProvider<
         }
         const settings = resolveSettings(options);
         const client = vmClient(settings);
-        return createConnection(client, person, "offline");
+        return createConnection(client, person, state.network);
       },
 
       async onSessionEnd(ctx, rawState, endOptions) {

@@ -107,7 +107,10 @@ export function canonicalControlPayload(input: ControlPayloadInput): string {
   ].join("\n");
 }
 
-async function importHmacKey(rawKey: Uint8Array, usages: KeyUsage[]): Promise<CryptoKey> {
+async function importHmacKey(
+  rawKey: Uint8Array,
+  usages: ("sign" | "verify")[],
+): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
     toBuffer(rawKey),
@@ -118,7 +121,10 @@ async function importHmacKey(rawKey: Uint8Array, usages: KeyUsage[]): Promise<Cr
 }
 
 /** Derives the 32-byte HKDF-SHA256 signing key dedicated to live-view tickets. */
-async function deriveLiveViewKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
+async function deriveLiveViewKey(
+  secret: string,
+  usages: ("sign" | "verify")[],
+): Promise<CryptoKey> {
   const baseKey = await crypto.subtle.importKey(
     "raw",
     toBuffer(encoder.encode(secret)),

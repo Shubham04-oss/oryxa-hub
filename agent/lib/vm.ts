@@ -9,6 +9,7 @@ import { PageRefused } from "#lib/read-page.ts";
 export const MIN_SANDBOX_SECRET_LENGTH = 32;
 export const MAX_LIVE_TICKET_TTL_SECONDS = 60;
 export const LIVE_PROTOCOL_PREFIX = "oryxa-live.";
+const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
 
 export type VmControl = "agent" | "person";
 
@@ -207,6 +208,10 @@ export type VmExecStream = {
   readonly stderr: ReadableStream<Uint8Array>;
   wait(): Promise<{ readonly exitCode: number }>;
   kill(): Promise<void>;
+};
+
+export type VmExecInteractiveStream = VmExecStream & {
+  readonly stdin: WritableStream<Uint8Array>;
 };
 
 export type VmStat = {
@@ -444,7 +449,7 @@ export function vmClient(settings: VmSettings) {
         method: "POST",
         path: "/v1/exec",
         body: execPayload(options),
-        timeoutMs: Math.max((options.timeoutMs ?? 120_000) + 5_000, 10_000),
+        timeoutMs: Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000),
         signal: options.signal,
         parse: (data) => execResultSchema.parse(data),
       });
@@ -462,7 +467,8 @@ export function vmClient(settings: VmSettings) {
         if (options.signal.aborted) abort.abort(options.signal.reason);
         else options.signal.addEventListener("abort", onCallerAbort, { once: true });
       }
-      const timeout = AbortSignal.timeout(Math.max((options.timeoutMs ?? 120_000) + 5_000, 10_000));
+      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const timeout = AbortSignal.timeout(ceilingMs);
       const signal = AbortSignal.any([abort.signal, timeout]);
 
       const rawBody = JSON.stringify(execPayload(options));
@@ -587,6 +593,201 @@ export function vmClient(settings: VmSettings) {
           abort.abort();
           await activeReader?.cancel().catch(() => {});
           await done.catch(() => {});
+        },
+      };
+    },
+
+    /** Starts a live bidirectional streaming command over WebSocket `/v1/exec/ws` (supports live stdin). */
+    async execInteractive(
+      person: Pick<Person, "orgId" | "personId">,
+      options: VmExecOptions,
+    ): Promise<VmExecInteractiveStream> {
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? new Error("Aborted");
+      }
+      const path = "/v1/exec/ws";
+      const authHeaders = signControlHeaders({
+        secret: settings.secret,
+        person,
+        method: "GET",
+        path,
+        body: "",
+      });
+      const base = new URL(baseOrigin);
+      const wsProtocol = base.protocol === "http:" ? "ws:" : "wss:";
+      const wsUrl = `${wsProtocol}//${base.host}${path}`;
+
+      // Node 24/26 built-in WebSocket (undici) accepts custom handshake headers in the second argument.
+      const ws = new WebSocket(wsUrl, {
+        headers: authHeaders,
+      } as unknown as string[]);
+
+      let outController!: ReadableStreamDefaultController<Uint8Array>;
+      let errController!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({
+        start(controller) {
+          outController = controller;
+        },
+      });
+      const stderr = new ReadableStream<Uint8Array>({
+        start(controller) {
+          errController = controller;
+        },
+      });
+
+      let resolveStarted!: () => void;
+      let rejectStarted!: (err: Error) => void;
+      let startedSettled = false;
+      const started = new Promise<void>((res, rej) => {
+        resolveStarted = () => {
+          if (startedSettled) return;
+          startedSettled = true;
+          res();
+        };
+        rejectStarted = (err) => {
+          if (startedSettled) return;
+          startedSettled = true;
+          rej(err);
+        };
+      });
+
+      let resolveExit!: (result: { readonly exitCode: number }) => void;
+      let exitSettled = false;
+      const done = new Promise<{ readonly exitCode: number }>((res) => {
+        resolveExit = (result) => {
+          if (exitSettled) return;
+          exitSettled = true;
+          res(result);
+        };
+      });
+
+      const closeStreams = () => {
+        try {
+          outController.close();
+        } catch {
+          // Stream already closed.
+        }
+        try {
+          errController.close();
+        } catch {
+          // Stream already closed.
+        }
+      };
+
+      const sendKillAndClose = () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "kill" }));
+          } catch {
+            // Socket closing.
+          }
+        }
+        try {
+          ws.close();
+        } catch {
+          // Already closed.
+        }
+      };
+
+      const ceilingMs = Math.max((options.timeoutMs ?? EXEC_MAX_TIMEOUT_MS) + 5_000, 10_000);
+      const timer = setTimeout(sendKillAndClose, ceilingMs);
+      timer.unref?.();
+
+      const onCallerAbort = () => sendKillAndClose();
+      options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+      const cleanupListeners = () => {
+        clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onCallerAbort);
+      };
+
+      ws.addEventListener("open", () => {
+        ws.send(
+          JSON.stringify({
+            type: "start",
+            ...execPayload(options),
+          }),
+        );
+      });
+
+      ws.addEventListener("message", (event) => {
+        const text = typeof event.data === "string" ? event.data : String(event.data);
+        let frame: {
+          type?: string;
+          data?: string;
+          exitCode?: number;
+          code?: string;
+          error?: string;
+        };
+        try {
+          frame = JSON.parse(text) as typeof frame;
+        } catch {
+          return;
+        }
+        if (frame.type === "started") {
+          resolveStarted();
+        } else if (frame.type === "stdout" && typeof frame.data === "string") {
+          outController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+        } else if (frame.type === "stderr" && typeof frame.data === "string") {
+          errController.enqueue(new Uint8Array(Buffer.from(frame.data, "base64")));
+        } else if (frame.type === "exit") {
+          cleanupListeners();
+          closeStreams();
+          resolveExit({ exitCode: typeof frame.exitCode === "number" ? frame.exitCode : 137 });
+        } else if (frame.type === "error") {
+          const code = typeof frame.code === "string" ? frame.code : undefined;
+          const err =
+            code === "path_outside_sandbox"
+              ? new VmPathError(code, safeRefusalMessage(code))
+              : new VmUnavailable(frame.error ?? "Sandbox VM exec error.", { code });
+          cleanupListeners();
+          rejectStarted(err);
+          closeStreams();
+          resolveExit({ exitCode: 126 });
+        }
+      });
+
+      ws.addEventListener("error", () => {
+        cleanupListeners();
+        rejectStarted(new VmUnavailable("Sandbox VM interactive exec connection failed."));
+        closeStreams();
+        resolveExit({ exitCode: 137 });
+      });
+
+      ws.addEventListener("close", () => {
+        cleanupListeners();
+        rejectStarted(new VmUnavailable("Sandbox VM closed interactive exec stream before start."));
+        closeStreams();
+        resolveExit({ exitCode: 137 });
+      });
+
+      await started;
+
+      const stdin = new WritableStream<Uint8Array>({
+        write(chunk) {
+          if (ws.readyState !== WebSocket.OPEN) {
+            throw new Error("Interactive exec stdin is closed.");
+          }
+          ws.send(JSON.stringify({ type: "stdin", data: Buffer.from(chunk).toString("base64") }));
+        },
+        close() {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "stdin_eof" }));
+          }
+        },
+        abort() {
+          sendKillAndClose();
+        },
+      });
+
+      return {
+        stdin,
+        stdout,
+        stderr,
+        wait: () => done,
+        async kill() {
+          sendKillAndClose();
+          await done;
         },
       };
     },

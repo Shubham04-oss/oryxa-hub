@@ -29,10 +29,10 @@ resource "aws_secretsmanager_secret" "composio_api_key" {
   kms_key_id  = aws_kms_key.main.arn
 }
 
-# Shared HMAC/HKDF secret between the hub and the Cloudflare VM Worker. Gated on cloudflare_sandbox
-# so existing ECS deploys stay untouched while off.
+# Shared HMAC/HKDF secret between the hub and the Cloudflare VM Worker. Out of the map above
+# because it is optional: a task that names a secret with no value never starts, so the hub reads
+# it only once cloudflare_sandbox says the owner has set it.
 resource "aws_secretsmanager_secret" "sandbox_secret" {
-  count       = var.cloudflare_sandbox ? 1 : 0
   name        = "${local.name}/hub/sandbox-secret"
   description = "Shared HMAC/HKDF secret authenticating Hub control-plane RPCs and live-view tickets to Cloudflare VMs"
   kms_key_id  = aws_kms_key.main.arn

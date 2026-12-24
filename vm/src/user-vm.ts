@@ -1,6 +1,7 @@
-// Per-person Durable Object + Cloudflare Container manager: SQLite replay protection, control
-// handover, encrypted R2 snapshots, periodic backups, graceful sleep backup, and hard wipe.
-import { Container } from "@cloudflare/containers";
+// Per-person Durable Object + Cloudflare Container manager: SQLite replay protection, per-boot
+// daemon token auth, control handover, encrypted R2 snapshots (workspace + browser profile),
+// periodic backups, graceful sleep backup, and epoch-fenced hard wipe.
+import { Container, type StopParams } from "@cloudflare/containers";
 import {
   checkOutboundUrl,
   extractLiveTicketProtocol,
@@ -9,7 +10,7 @@ import {
   verifyLiveTicket,
   vmIdFor,
 } from "./auth.ts";
-import { decryptSnapshot, encryptSnapshot } from "./crypto.ts";
+import { decryptSnapshot, encryptSnapshot, type SnapshotPurpose } from "./crypto.ts";
 
 export interface Env {
   USER_VM: DurableObjectNamespace;
@@ -31,24 +32,48 @@ function json(status: number, body: Record<string, unknown>): Response {
   });
 }
 
+function randomDaemonToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += (bytes[i] as number).toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
 export class UserVm extends Container<Env> {
   override defaultPort = 8080;
   override sleepAfter = "10m";
   override enableInternet = true;
+  override pingEndpoint = "container/health";
 
   readonly #activeLiveClients = new Set<WebSocket>();
+  readonly #inFlightBackups = new Set<Promise<void>>();
   readonly #jtiStore: JtiStore;
   #backupScheduled = false;
   #restoredInMemory = false;
+  #restorePromise: Promise<void> | null = null;
+  #daemonToken: string | null = null;
+  #wipeEpoch = 0;
   #schemaReady = false;
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
     super(ctx, env);
     this.#jtiStore = {
       consume: (jti, expiresAtSec, nowSec) => this.#consumeJti(jti, expiresAtSec, nowSec),
     };
     this.ctx.blockConcurrencyWhile(async () => {
       this.#ensureSchema();
+      this.#wipeEpoch = Number(this.#getMeta("wipe_epoch") ?? "0") || 0;
+      const persistedToken = this.#getMeta("daemon_token");
+      if (persistedToken) {
+        this.#daemonToken = persistedToken;
+        this.envVars = this.#buildEnvVars(persistedToken);
+        if (this.#isContainerRunning() && this.#getMeta("restored_boot_token") === persistedToken) {
+          this.#restoredInMemory = true;
+        }
+      }
     });
   }
 
@@ -83,6 +108,10 @@ export class UserVm extends Container<Env> {
     );
   }
 
+  #deleteMeta(key: string): void {
+    this.ctx.storage.sql.exec("DELETE FROM vm_meta WHERE key = ?", key);
+  }
+
   #consumeJti(jti: string, expiresAtSec: number, nowSec: number): boolean {
     this.ctx.storage.sql.exec("DELETE FROM used_jti WHERE expires_at <= ?", nowSec);
     const existing = this.ctx.storage.sql
@@ -101,16 +130,61 @@ export class UserVm extends Container<Env> {
     return this.#getMeta("control") === "person" ? "person" : "agent";
   }
 
+  #currentWipeEpoch(): number {
+    const persisted = Number(this.#getMeta("wipe_epoch") ?? "0") || 0;
+    if (persisted > this.#wipeEpoch) this.#wipeEpoch = persisted;
+    return this.#wipeEpoch;
+  }
+
+  #bumpWipeEpoch(): number {
+    const next = this.#currentWipeEpoch() + 1;
+    this.#wipeEpoch = next;
+    this.#setMeta("wipe_epoch", String(next));
+    return next;
+  }
+
+  #isContainerRunning(): boolean {
+    return this.ctx.container?.running === true;
+  }
+
+  #buildEnvVars(daemonToken: string): Record<string, string> {
+    return {
+      DAEMON_TOKEN: daemonToken,
+      ...(this.env.HUB_DOMAIN ? { HUB_DOMAIN: this.env.HUB_DOMAIN } : {}),
+    };
+  }
+
+  #requireDaemonToken(): string {
+    const token = this.#daemonToken ?? this.#getMeta("daemon_token");
+    if (!token) {
+      throw new Error("Container daemon token is not initialized.");
+    }
+    this.#daemonToken = token;
+    return token;
+  }
+
+  /** Creates a Request to the container daemon authenticated with this boot's DAEMON_TOKEN. */
+  #daemonRequest(path: string, init: RequestInit = {}): Request {
+    const headers = new Headers(init.headers);
+    headers.set("x-daemon-token", this.#requireDaemonToken());
+    return new Request(`http://container${path}`, { ...init, headers });
+  }
+
+  /** Always drain or cancel containerFetch bodies so Cloudflare's inflight counter returns to 0. */
+  async #drainResponse(res: Response): Promise<void> {
+    try {
+      await res.body?.cancel();
+    } catch {
+      // Body may already be consumed or closed.
+    }
+  }
+
   #r2Prefix(orgId: string, personId: string): string {
     return `vms/${orgId}/${personId}/`;
   }
 
-  #workspaceKey(orgId: string, personId: string): string {
-    return `${this.#r2Prefix(orgId, personId)}workspace.tar.zst`;
-  }
-
-  #profileKey(orgId: string, personId: string): string {
-    return `${this.#r2Prefix(orgId, personId)}browser-profile.tar.zst.enc`;
+  #snapshotKey(orgId: string, personId: string, purpose: SnapshotPurpose): string {
+    return `${this.#r2Prefix(orgId, personId)}${purpose}.tar.zst.enc`;
   }
 
   /** Binds this Durable Object instance to a single verified `(orgId, personId)` principal. */
@@ -126,100 +200,185 @@ export class UserVm extends Container<Env> {
     return true;
   }
 
-  /** Ensures container is running and restores R2 snapshots once per container boot. */
+  /** Reset in-memory boot state whenever the container stops or crashes so next boot restores R2. */
+  override onStop(_params: StopParams): void {
+    this.#restoredInMemory = false;
+    this.#restorePromise = null;
+    this.#daemonToken = null;
+    this.#deleteMeta("daemon_token");
+    this.#deleteMeta("restored_boot_token");
+  }
+
+  /** Ensures container is running with a per-boot DAEMON_TOKEN and restores R2 before serving. */
   async #ensureReady(orgId: string, personId: string): Promise<void> {
-    await this.startAndWaitForPorts();
+    // If the container stopped or crashed outside our awareness, force a fresh boot + restore.
+    if (!this.#isContainerRunning()) {
+      this.#restoredInMemory = false;
+      this.#restorePromise = null;
+      this.#deleteMeta("restored_boot_token");
+    } else if (!this.#daemonToken && !this.#getMeta("daemon_token")) {
+      // Running container with unknown token (should not happen): restart cleanly with a fresh token.
+      await this.destroy().catch(() => {});
+      this.#restoredInMemory = false;
+      this.#restorePromise = null;
+      this.#deleteMeta("restored_boot_token");
+    }
+
     if (this.#restoredInMemory) return;
-    this.#restoredInMemory = true;
-    await this.#restoreFromR2(orgId, personId);
-    await this.containerFetch(
-      new Request("http://container/browser/control", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ control: this.#control() }),
-      }),
-    ).catch(() => {});
+    if (this.#restorePromise) return this.#restorePromise;
+
+    let readyTask!: Promise<void>;
+    readyTask = (async () => {
+      try {
+        let bootToken: string;
+        if (!this.#isContainerRunning()) {
+          bootToken = randomDaemonToken();
+          this.#daemonToken = bootToken;
+          this.#setMeta("daemon_token", bootToken);
+          this.#deleteMeta("restored_boot_token");
+          this.envVars = this.#buildEnvVars(bootToken);
+          await this.startAndWaitForPorts(undefined, undefined, { envVars: this.envVars });
+        } else {
+          bootToken = this.#requireDaemonToken();
+          this.envVars = this.#buildEnvVars(bootToken);
+          await this.startAndWaitForPorts();
+          if (this.#getMeta("restored_boot_token") === bootToken) {
+            this.#restoredInMemory = true;
+            return;
+          }
+        }
+
+        await this.#restoreFromR2(orgId, personId);
+        // Only mark restored AFTER both R2 restores succeed with res.ok === true!
+        this.#restoredInMemory = true;
+        this.#setMeta("restored_boot_token", bootToken);
+
+        const ctrlRes = await this.containerFetch(
+          this.#daemonRequest("/browser/control", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ control: this.#control() }),
+          }),
+        );
+        await this.#drainResponse(ctrlRes);
+      } catch (error) {
+        this.#restoredInMemory = false;
+        if (!this.#isContainerRunning()) {
+          this.#daemonToken = null;
+        }
+        throw error;
+      } finally {
+        if (this.#restorePromise === readyTask) {
+          this.#restorePromise = null;
+        }
+      }
+    })();
+
+    this.#restorePromise = readyTask;
+    return readyTask;
   }
 
-  async #restoreFromR2(orgId: string, personId: string): Promise<void> {
-    const workspaceObj = await this.env.VM_STORAGE.get(this.#workspaceKey(orgId, personId));
-    if (workspaceObj) {
-      const bytes = await workspaceObj.arrayBuffer();
-      await this.containerFetch(
-        new Request("http://container/backup/restore?target=workspace", {
-          method: "POST",
-          headers: { "content-type": "application/zstd" },
-          body: bytes,
-        }),
-      );
-    }
-
-    const profileObj = await this.env.VM_STORAGE.get(this.#profileKey(orgId, personId));
-    if (profileObj) {
-      const encrypted = new Uint8Array(await profileObj.arrayBuffer());
-      const plaintext = await decryptSnapshot(
-        encrypted,
-        this.env.HUB_SANDBOX_SECRET,
-        orgId,
-        personId,
-      );
-      await this.containerFetch(
-        new Request("http://container/backup/restore?target=browser-profile", {
-          method: "POST",
-          headers: { "content-type": "application/zstd" },
-          body: plaintext.slice().buffer,
-        }),
-      );
-    }
-  }
-
-  async #backupWorkspace(orgId: string, personId: string): Promise<void> {
-    const res = await this.containerFetch(
-      new Request("http://container/backup/export", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ target: "workspace" }),
-      }),
-    );
-    if (!res.ok) return;
-    const bytes = await res.arrayBuffer();
-    if (bytes.byteLength > 0) {
-      await this.env.VM_STORAGE.put(this.#workspaceKey(orgId, personId), bytes, {
-        httpMetadata: { contentType: "application/zstd" },
-      });
-    }
-    this.#setMeta("dirty", "0");
-  }
-
-  async #backupBrowserProfile(orgId: string, personId: string): Promise<void> {
-    const res = await this.containerFetch(
-      new Request("http://container/backup/export", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ target: "browser-profile" }),
-      }),
-    );
-    if (!res.ok || res.status === 204) return;
-    const plaintext = new Uint8Array(await res.arrayBuffer());
-    if (plaintext.byteLength === 0) return;
-    const encrypted = await encryptSnapshot(
-      plaintext,
+  async #restoreSnapshot(
+    orgId: string,
+    personId: string,
+    purpose: SnapshotPurpose,
+  ): Promise<void> {
+    const obj = await this.env.VM_STORAGE.get(this.#snapshotKey(orgId, personId, purpose));
+    if (!obj) return;
+    const encrypted = new Uint8Array(await obj.arrayBuffer());
+    const plaintext = await decryptSnapshot(
+      encrypted,
       this.env.HUB_SANDBOX_SECRET,
       orgId,
       personId,
+      purpose,
     );
-    await this.env.VM_STORAGE.put(this.#profileKey(orgId, personId), encrypted, {
-      httpMetadata: { contentType: "application/octet-stream" },
-    });
+    const res = await this.containerFetch(
+      this.#daemonRequest(`/backup/restore?target=${purpose}`, {
+        method: "POST",
+        headers: { "content-type": "application/zstd" },
+        body: plaintext.slice().buffer,
+      }),
+    );
+    const ok = res.ok;
+    const status = res.status;
+    await this.#drainResponse(res);
+    if (!ok) {
+      throw new Error(`Failed to restore ${purpose} snapshot (status ${status}).`);
+    }
+  }
+
+  async #restoreFromR2(orgId: string, personId: string): Promise<void> {
+    await this.#restoreSnapshot(orgId, personId, "workspace");
+    await this.#restoreSnapshot(orgId, personId, "browser-profile");
+  }
+
+  async #backupSnapshot(
+    orgId: string,
+    personId: string,
+    purpose: SnapshotPurpose,
+  ): Promise<void> {
+    // Never back up an un-restored or wiped container — prevents empty containers clobbering R2.
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1" || !this.#isContainerRunning()) {
+      return;
+    }
+    const epoch = this.#currentWipeEpoch();
+    const task = (async () => {
+      const res = await this.containerFetch(
+        this.#daemonRequest("/backup/export", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: purpose }),
+        }),
+      );
+      if (!res.ok || res.status === 204) {
+        await this.#drainResponse(res);
+        return;
+      }
+      const plaintext = new Uint8Array(await res.arrayBuffer());
+      if (plaintext.byteLength === 0) return;
+      const encrypted = await encryptSnapshot(
+        plaintext,
+        this.env.HUB_SANDBOX_SECRET,
+        orgId,
+        personId,
+        purpose,
+      );
+      // Epoch + tombstone fence right before R2 write so a concurrent hard wipe is always final.
+      if (
+        !this.#restoredInMemory ||
+        this.#getMeta("wiped") === "1" ||
+        this.#currentWipeEpoch() !== epoch
+      ) {
+        return;
+      }
+      await this.env.VM_STORAGE.put(this.#snapshotKey(orgId, personId, purpose), encrypted, {
+        httpMetadata: { contentType: "application/octet-stream" },
+      });
+      if (
+        purpose === "workspace" &&
+        this.#getMeta("wiped") !== "1" &&
+        this.#currentWipeEpoch() === epoch
+      ) {
+        this.#setMeta("dirty", "0");
+      }
+    })();
+
+    this.#inFlightBackups.add(task);
+    try {
+      await task;
+    } finally {
+      this.#inFlightBackups.delete(task);
+    }
   }
 
   async #backupAll(): Promise<void> {
-    if (this.#getMeta("wiped") === "1") return;
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1") return;
     const orgId = this.#getMeta("org_id");
     const personId = this.#getMeta("person_id");
     if (!orgId || !personId) return;
-    await this.#backupWorkspace(orgId, personId);
-    await this.#backupBrowserProfile(orgId, personId);
+    await this.#backupSnapshot(orgId, personId, "workspace");
+    await this.#backupSnapshot(orgId, personId, "browser-profile");
   }
 
   async #markDirtyAndScheduleBackup(): Promise<void> {
@@ -237,12 +396,12 @@ export class UserVm extends Container<Env> {
       "DELETE FROM used_jti WHERE expires_at <= ?",
       Math.floor(Date.now() / 1000),
     );
-    if (this.#getMeta("wiped") === "1") return;
+    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1") return;
     const dirty = this.#getMeta("dirty") === "1";
     const browserActive = this.#getMeta("browser_active") === "1";
     if (!dirty && !browserActive) return;
     await this.#backupAll();
-    if (browserActive) {
+    if (browserActive && this.#getMeta("wiped") !== "1") {
       this.#backupScheduled = true;
       await this.schedule(BACKUP_INTERVAL_SECONDS, "periodicBackup", {});
     }
@@ -250,18 +409,33 @@ export class UserVm extends Container<Env> {
 
   /** Graceful backup before the container sleeps after `sleepAfter` (10m) inactivity. */
   override async onActivityExpired(): Promise<void> {
-    if (this.#getMeta("wiped") !== "1") {
+    if (this.#restoredInMemory && this.#getMeta("wiped") !== "1") {
       await this.#backupAll().catch(() => {});
     }
     this.#restoredInMemory = false;
+    this.#restorePromise = null;
     await super.onActivityExpired();
   }
 
-  /** Hard wipe: closes live sockets with 4003, kills container without backup, deletes R2 + SQLite. */
+  /**
+   * Hard wipe: records durable `wiped = 1` tombstone + bumps monotonic `wipe_epoch` (preserving
+   * `used_jti` and `container_schedules`!), closes live sockets with 4003, destroys container
+   * without backup, waits for any in-flight backups to settle, and purges all R2 objects.
+   */
   async #hardWipe(orgId: string, personId: string): Promise<Response> {
+    this.#bumpWipeEpoch();
     this.#setMeta("wiped", "1");
+    this.#setMeta("dirty", "0");
+    this.#setMeta("browser_active", "0");
+    this.#setMeta("control", "agent");
+    this.#deleteMeta("daemon_token");
+    this.#deleteMeta("restored_boot_token");
+
     this.#backupScheduled = false;
     this.#restoredInMemory = false;
+    this.#restorePromise = null;
+    this.#daemonToken = null;
+    this.deleteSchedules("periodicBackup");
 
     for (const ws of this.#activeLiveClients) {
       try {
@@ -272,8 +446,10 @@ export class UserVm extends Container<Env> {
     }
     this.#activeLiveClients.clear();
 
-    await this.ctx.storage.deleteAlarm().catch(() => {});
     await this.destroy().catch(() => {});
+    if (this.#inFlightBackups.size > 0) {
+      await Promise.allSettled([...this.#inFlightBackups]);
+    }
 
     const prefix = this.#r2Prefix(orgId, personId);
     let cursor: string | undefined;
@@ -286,17 +462,23 @@ export class UserVm extends Container<Env> {
       cursor = page.cursor;
     }
 
-    await this.ctx.storage.deleteAll();
-    this.#schemaReady = false;
     return json(200, { ok: true });
   }
 
   async #handleLiveUpgrade(request: Request, url: URL): Promise<Response> {
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
-      return json(426, { ok: false, code: "upgrade_required", error: "WebSocket upgrade required." });
+      return json(426, {
+        ok: false,
+        code: "upgrade_required",
+        error: "WebSocket upgrade required.",
+      });
     }
     if (url.search) {
-      return json(400, { ok: false, code: "query_not_allowed", error: "Pass ticket in Sec-WebSocket-Protocol only." });
+      return json(400, {
+        ok: false,
+        code: "query_not_allowed",
+        error: "Pass ticket in Sec-WebSocket-Protocol only.",
+      });
     }
     const vmId = url.pathname.slice("/live/".length);
     const extracted = extractLiveTicketProtocol(request.headers.get("sec-websocket-protocol"));
@@ -313,18 +495,30 @@ export class UserVm extends Container<Env> {
       return json(401, { ok: false, code: verified.code, error: verified.error });
     }
     if (!this.#bindPrincipal(verified.orgId, verified.personId)) {
-      return json(403, { ok: false, code: "principal_mismatch", error: "VM belongs to another principal." });
+      return json(403, {
+        ok: false,
+        code: "principal_mismatch",
+        error: "VM belongs to another principal.",
+      });
+    }
+    if (this.#getMeta("wiped") === "1") {
+      return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
     }
 
     await this.#ensureReady(verified.orgId, verified.personId);
     const upstreamResponse = await super.fetch(
-      new Request("http://container/display", {
+      this.#daemonRequest("/display", {
         headers: { Upgrade: "websocket", Connection: "Upgrade" },
       }),
     );
     const upstreamSocket = upstreamResponse.webSocket;
     if (!upstreamSocket) {
-      return json(502, { ok: false, code: "display_unavailable", error: "Display stream unavailable." });
+      await this.#drainResponse(upstreamResponse);
+      return json(502, {
+        ok: false,
+        code: "display_unavailable",
+        error: "Display stream unavailable.",
+      });
     }
 
     const pair = new WebSocketPair();
@@ -372,7 +566,12 @@ export class UserVm extends Container<Env> {
       return this.#handleLiveUpgrade(request, url);
     }
 
-    const rawBody = new Uint8Array(await request.arrayBuffer());
+    const isExecWsUpgrade =
+      request.method === "GET" &&
+      url.pathname === "/v1/exec/ws" &&
+      (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+
+    const rawBody = isExecWsUpgrade ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
     const verified = await verifyControlRequest({
       method: request.method,
       path: `${url.pathname}${url.search}`,
@@ -385,12 +584,23 @@ export class UserVm extends Container<Env> {
       return json(401, { ok: false, code: verified.code, error: verified.error });
     }
     if (!this.#bindPrincipal(verified.orgId, verified.personId)) {
-      return json(403, { ok: false, code: "principal_mismatch", error: "VM belongs to another principal." });
+      return json(403, {
+        ok: false,
+        code: "principal_mismatch",
+        error: "VM belongs to another principal.",
+      });
     }
 
     const { orgId, personId } = verified;
     if (request.method === "DELETE" && url.pathname === "/v1/vm") {
       return this.#hardWipe(orgId, personId);
+    }
+
+    // A brand-new authenticated control-plane request after a wipe starts fresh cleanly under a
+    // new wipe_epoch while preserving used_jti and container_schedules.
+    if (this.#getMeta("wiped") === "1") {
+      this.#bumpWipeEpoch();
+      this.#setMeta("wiped", "0");
     }
 
     if (request.method === "GET" && url.pathname === "/v1/browser/status") {
@@ -402,26 +612,49 @@ export class UserVm extends Container<Env> {
     }
 
     await this.#ensureReady(orgId, personId);
+
+    if (isExecWsUpgrade) {
+      await this.#markDirtyAndScheduleBackup();
+      return super.fetch(
+        this.#daemonRequest("/exec/ws", {
+          headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        }),
+      );
+    }
+
     const daemonPath = url.pathname.replace(/^\/v1/, "");
 
     if (request.method === "PUT" && url.pathname === "/v1/browser/control") {
       const parsed = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as { control?: unknown };
       if (parsed.control !== "agent" && parsed.control !== "person") {
-        return json(400, { ok: false, code: "invalid_control", error: "Control must be agent or person." });
+        return json(400, {
+          ok: false,
+          code: "invalid_control",
+          error: "Control must be agent or person.",
+        });
       }
       const prev = this.#control();
       const changed = prev !== parsed.control;
       this.#setMeta("control", parsed.control);
-      await this.containerFetch(
-        new Request("http://container/browser/control", {
+      const ctrlRes = await this.containerFetch(
+        this.#daemonRequest("/browser/control", {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ control: parsed.control }),
         }),
       );
+      const ctrlOk = ctrlRes.ok;
+      await this.#drainResponse(ctrlRes);
+      if (!ctrlOk) {
+        return json(502, {
+          ok: false,
+          code: "control_failed",
+          error: "Failed to update browser control state.",
+        });
+      }
       // Giving control back to the agent immediately persists the user's fresh browser cookies/profile.
       if (parsed.control === "agent" && changed) {
-        await this.#backupBrowserProfile(orgId, personId);
+        await this.#backupSnapshot(orgId, personId, "browser-profile");
       }
       return json(200, { ok: true, changed, control: parsed.control });
     }
@@ -435,7 +668,8 @@ export class UserVm extends Container<Env> {
         return json(409, {
           ok: false,
           code: "page_held",
-          error: "The person has the page now. Say what you are waiting for and stop: they will give it back.",
+          error:
+            "The person has the page now. Say what you are waiting for and stop: they will give it back.",
         });
       }
       if (url.pathname === "/v1/browser/open") {
@@ -463,12 +697,18 @@ export class UserVm extends Container<Env> {
     if (accept) forwardHeaders.set("accept", accept);
 
     const response = await this.containerFetch(
-      new Request(`http://container${daemonPath}${url.search}`, {
+      this.#daemonRequest(`${daemonPath}${url.search}`, {
         method: request.method,
         headers: forwardHeaders,
         body: rawBody.byteLength > 0 ? rawBody : undefined,
       }),
     );
+
+    if (!this.#isContainerRunning()) {
+      this.#restoredInMemory = false;
+      this.#daemonToken = null;
+      this.#deleteMeta("restored_boot_token");
+    }
 
     if (
       url.pathname === "/v1/exec" ||
