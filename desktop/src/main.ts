@@ -14,14 +14,17 @@ import {
   screen,
   session,
   shell,
+  type WebFrameMain,
 } from "electron";
 import type { Question } from "./local/driver.ts";
 import { macLink } from "./local/link.ts";
 import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
   deepLink,
+  isSession,
   macHeader,
   minSize,
+  oneByOne,
   pages,
   permits,
   popup,
@@ -74,6 +77,10 @@ function savedPlace() {
 
 /** The web app's window. The local agent has its own (local/window.ts). */
 let hub: BrowserWindow | undefined;
+
+/** Whether a frame is the web app's own page in that window: not a frame in it, or a page elsewhere. */
+const isWebApp = (frame: WebFrameMain | null | undefined) =>
+  !!frame && frame === hub?.webContents.mainFrame && route(frame.url, origin) === "window";
 
 function createWindow(url = origin) {
   const win = new BrowserWindow({
@@ -216,9 +223,12 @@ const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").len
 /**
  * Asks the person whether the agent may leave its workspace, in a sheet macOS draws on this app's
  * window: the web app's page can neither show it nor answer it. "Don't Allow" is what Return and
- * Escape press.
+ * Escape press. One at a time, since a window holds one sheet.
  */
-async function ask({ what, detail }: Question, closed: AbortSignal): Promise<boolean> {
+const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => {
+  // With no window to draw it on, macOS would stop this whole process until it is answered, and
+  // `signal` could not take it back.
+  if (!hub || hub.isDestroyed()) return false;
   const whole = fits(detail);
   const box = {
     type: "question" as const,
@@ -233,9 +243,9 @@ async function ask({ what, detail }: Question, closed: AbortSignal): Promise<boo
     signal: closed,
   };
   app.dock?.bounce("critical");
-  const { response } = await (hub ? dialog.showMessageBox(hub, box) : dialog.showMessageBox(box));
+  const { response } = await dialog.showMessageBox(hub, box);
   return whole && response === 1;
-}
+});
 
 // This run's own secret. The hub believes a message came from this Mac only with it, so it stays in
 // this process: never in a page, a preload, a file or a log.
@@ -245,6 +255,8 @@ const link = macLink({
     session.defaultSession.fetch(new URL(`/eve/v1/hub/mac/${path}`, origin).href, {
       ...init,
       headers: { ...(init.headers as Record<string, string>), origin, [macHeader]: macKey },
+      // The hub sends none, and one followed would take the key along.
+      redirect: "manual",
     }),
   renew: renewed,
   drivers,
@@ -257,14 +269,11 @@ function serveHubChats() {
   const s = session.defaultSession;
   s.webRequest.onBeforeSendHeaders((details, send) => {
     const { url, method, frame, webContentsId, requestHeaders: headers } = details;
-    // This process's own requests, such as the line's.
-    if (webContentsId === undefined) return send({ requestHeaders: headers });
-    const mainFrame = !!frame && frame === hub?.webContents.mainFrame;
-    send({ requestHeaders: withMacKey({ url, method, mainFrame, headers }, origin, macKey) });
+    const from = { page: webContentsId !== undefined, mainFrame: isWebApp(frame) };
+    send({ requestHeaders: withMacKey({ url, method, ...from, headers }, origin, macKey) });
   });
-  s.cookies.on("changed", (_event, { name }, cause, removed) => {
-    // agent/lib/auth.ts names it
-    if (name !== "__Host-hub_session") return;
+  s.cookies.on("changed", (_event, cookie, cause, removed) => {
+    if (!isSession(cookie, origin)) return;
     if (!removed) link.signedIn();
     else if (cause !== "overwrite") link.close();
   });
@@ -393,12 +402,7 @@ void app.whenReady().then(() => {
   );
   Menu.setApplicationMenu(menu());
   serveLocalAgent();
-  serveThisMac(
-    (frame) =>
-      frame !== null &&
-      frame === hub?.webContents.mainFrame &&
-      route(frame.url, origin) === "window",
-  );
+  serveThisMac(isWebApp);
   serveHubChats();
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");

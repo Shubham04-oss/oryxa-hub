@@ -344,6 +344,9 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **No page ever has the key.** Main adds it itself, and only to a `POST` that the main window's own top
   page makes to the session routes on the web app's origin, over whatever a page put there. A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
+  A shared or service worker's requests look to Electron like main's own, so one of those keeps the
+  header only when it is the right key, going to the hub. Main follows no redirect with it.
+- **Taking the line** changes something though it is a `GET`, so it needs the web app's `Origin` too.
 - **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
   Anything less is `409 mac_not_connected`, never the cloud's model.
@@ -351,7 +354,10 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   could. Leaving it (the network, the rest of the Mac) needs a yes on a dialog that the app itself draws,
   which no page and nothing from the hub can answer. Its default is no, and a command too long to show
   whole is refused.
-- **Signing out** closes the line and ends every agent it started. The next person's line is their own.
+- **Signing out** closes the line and ends every agent it started. So does a sign-in as someone else, or
+  into another organization: the app dials again whenever the session cookie changes, the hub answers
+  with the id of whose line it is, and another id ends all earlier work before the first turn is taken.
+  The same person's renewed session ends nothing.
 - **The person's Claude or Codex sign-in stays on the Mac.** The hub learns only that it is signed out or
   that its plan is used up, and until when.
 

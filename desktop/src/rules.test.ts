@@ -4,7 +4,9 @@ import { describe, test } from "node:test";
 import {
   deepLink,
   devOrigin,
+  isSession,
   minSize,
+  oneByOne,
   pages,
   permits,
   popup,
@@ -335,6 +337,7 @@ describe("this Mac's key", () => {
   const said = {
     url: `${hub}/eve/v1/session`,
     method: "POST",
+    page: true,
     mainFrame: true,
     headers: { "content-type": "application/json", "x-oryxa-seat": "claude" },
   };
@@ -376,6 +379,26 @@ describe("this Mac's key", () => {
       );
   });
 
+  test("stays on this process's own requests to the hub, and only there", () => {
+    const own = { method: "GET", page: false, mainFrame: false };
+    const headers = { origin: hub, "x-oryxa-mac": key };
+    for (const path of ["link", "events"]) {
+      const url = `${hub}/eve/v1/hub/mac/${path}`;
+      assert.deepEqual(withMacKey({ ...own, url, headers }, hub, key), headers);
+      // A shared or service worker has no page either, but it can't know the key.
+      for (const forged of ["forged", key.slice(1), `${key}a`, ""])
+        assert.deepEqual(
+          withMacKey({ ...own, url, headers: { origin: hub, "x-oryxa-mac": forged } }, hub, key),
+          { origin: hub },
+          forged,
+        );
+      // One a page was sent on to with the key still on it.
+      assert.deepEqual(withMacKey({ ...own, page: true, url, headers }, hub, key), { origin: hub });
+    }
+    for (const url of ["https://evil.example/eve/v1/hub/mac/link", "http://hub.example.com/", "x"])
+      assert.deepEqual(withMacKey({ ...own, url, headers }, hub, key), { origin: hub }, url);
+  });
+
   test("is known to no page: neither preload has it", () => {
     for (const file of ["mac-preload.ts", "local/preload.ts"])
       assert.doesNotMatch(
@@ -384,4 +407,54 @@ describe("this Mac's key", () => {
         file,
       );
   });
+});
+
+test("only the hub's own session cookie says who is signed in", () => {
+  const name = "__Host-hub_session";
+  assert.equal(isSession({ name, domain: "hub.example.com" }, hub), true);
+  assert.equal(isSession({ name, domain: "localhost" }, devOrigin), true);
+  for (const cookie of [
+    { name: "theme", domain: "hub.example.com" },
+    { name, domain: "evil.example" },
+    { name, domain: "example.com" },
+    { name, domain: ".hub.example.com" },
+    { name, domain: "a.hub.example.com" },
+    { name },
+  ])
+    assert.equal(isSession(cookie, hub), false, JSON.stringify(cookie));
+});
+
+test("dialogs show one at a time, and never one whose question is over", async () => {
+  const shown: { question: string; answer: (yes: boolean) => void; fail: () => void }[] = [];
+  const ask = oneByOne(
+    (question: string) =>
+      new Promise<boolean>((answer, reject) => {
+        shown.push({ question, answer, fail: () => reject(new Error("no window")) });
+      }),
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const over = new AbortController();
+  const open = new AbortController().signal;
+  const answers = [ask("a", open), ask("b", over.signal), ask("c", open), ask("d", open)];
+  await settle();
+  assert.deepEqual(
+    shown.map(({ question }) => question),
+    ["a"],
+  );
+  over.abort();
+  shown[0]?.answer(true);
+  assert.equal(await answers[0], true);
+  assert.equal(await answers[1], false, "stopped while it waited");
+  await settle();
+  assert.deepEqual(
+    shown.map(({ question }) => question),
+    ["a", "c"],
+  );
+  // One that breaks holds up none after it.
+  shown[1]?.fail();
+  await assert.rejects(answers[2] as Promise<boolean>, /no window/);
+  await settle();
+  shown[2]?.answer(false);
+  assert.equal(await answers[3], false);
+  assert.equal(shown.length, 3);
 });

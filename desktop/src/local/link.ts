@@ -11,6 +11,8 @@ export const SILENCE_MS = 70_000;
 const RHYTHM_MS = 100;
 /** Before a new line after a post that failed. */
 const REST_MS = 1000;
+/** For one post to be answered: they go one at a time, so one that hangs would hold up every chat. */
+const POST_MS = 15_000;
 /** Chats that keep their Claude or Codex open, and for how long after its last word. */
 const MOST_CHATS = 5;
 export const IDLE_MS = 30 * 60_000;
@@ -112,6 +114,7 @@ export function macLink({
   ask: (question: Question, closed: AbortSignal) => Promise<boolean>;
 }) {
   const chats = new Map<string, Chat>();
+  /** The steps under way or not all told yet, by turn. A chat keeps its last one, to tell again. */
   const runs = new Map<string, Run>();
 
   // ---- What happens here, told to the hub
@@ -134,6 +137,12 @@ export function macLink({
   const number = (run: Run, news: News) =>
     run.log.push({ turn: run.turn, at: run.at, n: run.log.length + 1, ...news } as Up);
 
+  /** Lets go of a step that is over, once the hub has all of it or wants no more. */
+  function settle(run: Run) {
+    const told = run.dropped || run.sent >= run.log.length;
+    if (run.over && told && runs.get(run.turn) === run) runs.delete(run.turn);
+  }
+
   let posting = false;
   /** Sends what the hub has not had, one post at a time and in order. */
   async function post() {
@@ -151,23 +160,36 @@ export function macLink({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ events }),
       };
-      const status = await renewing(() => request("events", init)).then(
+      const send = () => {
+        const signal = AbortSignal.any([on.abort.signal, AbortSignal.timeout(POST_MS)]);
+        return request("events", { ...init, signal });
+      };
+      const status = await renewing(send).then(
         (answer) => answer.status,
         () => 0,
       );
       if (status === 400) {
         // A hub that no longer takes what this version of the app says: the turn has to end.
-        run.log.length = sent;
-        number(run, { type: "end", end: "failed" });
+        const [event] = events;
+        if (event?.type === "end" && event.end === "failed") run.dropped = true;
+        else {
+          run.log.length = sent;
+          number(run, { type: "end", end: "failed" });
+        }
         stop(run);
+        settle(run);
       } else if (status !== 200) {
-        // Whatever was lost on the way, the hub asks for again on a new line.
-        await pause(REST_MS);
+        // Whatever was lost on the way, the hub asks for again on a new line. That may be up before
+        // this has rested, and asks only once: so this goes on, and stops above if none is up.
+        if (line === on) await pause(REST_MS);
         if (line === on) void dial();
-        break;
+        continue;
       }
       // Asked for again meanwhile, it starts from the top.
-      else if (run.asked === asked) run.sent = sent + events.length;
+      else if (run.asked === asked) {
+        run.sent = sent + events.length;
+        settle(run);
+      }
       await pause(RHYTHM_MS);
     }
     posting = false;
@@ -205,6 +227,8 @@ export function macLink({
       }
       // ponytail: what it says unasked, once its reply is over, reaches no chat.
       if (!run || run.over) return;
+      // It asked the person something, and has yet to hear that it is stopped.
+      if (run.question && event.type !== "end") return;
       if (event.type === "text") return add(run, { type: "text", text: event.text });
       if (event.type === "call") {
         const { id, kind, text } = event.call;
@@ -215,9 +239,12 @@ export function macLink({
       if (event.type === "choose") {
         // The chat is where they answer, so the question ends the reply and waits there.
         const asked = event.choices.map(({ question, options }) =>
-          [question, ...options.map(({ label, description }) => `- ${label}: ${description}`)].join(
-            "\n",
-          ),
+          [
+            question,
+            ...options.map(({ label, description }) =>
+              description ? `- ${label}: ${description}` : `- ${label}`,
+            ),
+          ].join("\n"),
         );
         run.question = true;
         add(run, { type: "text", text: `\n\n${asked.join("\n\n")}` });
@@ -243,6 +270,7 @@ export function macLink({
   /** The agent is done with a step: the one that waited for it starts. */
   function finished(session: string, chat: Chat, run: Run) {
     run.over = true;
+    settle(run);
     const { next } = chat;
     chat.next = undefined;
     if (next) return void start(chat, next);
@@ -260,6 +288,11 @@ export function macLink({
     chat.run = undefined;
     chat.next = undefined;
     chat.agent.reset();
+  }
+
+  function closeAll() {
+    for (const session of [...chats.keys()]) close(session);
+    runs.clear();
   }
 
   function begin(turn: string, at: number): Run {
@@ -315,6 +348,7 @@ export function macLink({
     if (!run) return;
     run.dropped = true;
     stop(run);
+    settle(run);
   }
 
   function handle(down: Down) {
@@ -323,15 +357,20 @@ export function macLink({
       for (const turn of runs.keys()) drop(turn);
       return hangUp();
     }
-    const known = runs.get(down.turn);
+    const known =
+      runs.get(down.turn) ?? [...chats.values()].find(({ run }) => run?.turn === down.turn)?.run;
     if (known?.at === down.at && !known.dropped) {
+      runs.set(known.turn, known);
       known.sent = 0;
       known.asked++;
       return void post();
     }
-    if (down.type === "result")
+    if (down.type === "result") {
       // An answer to a call this run of the app never made: nothing here can go on with it.
-      return add(begin(down.turn, down.at), { type: "end", end: "failed" });
+      const run = begin(down.turn, down.at);
+      run.over = true;
+      return add(run, { type: "end", end: "failed" });
+    }
     const chat = open(down.session);
     if (!chat.run || chat.run.over) return void start(chat, down);
     // One step at a time: what is under way stops first, and its end starts this one.
@@ -343,6 +382,8 @@ export function macLink({
   // ---- The line
 
   let line: { up: boolean; abort: AbortController } | undefined;
+  /** Whose work is under way here, as the hub said when it took the line: `x-oryxa-person`. */
+  let person: string | null | undefined;
   let tries = 0;
   let again: NodeJS.Timeout | undefined;
 
@@ -361,8 +402,16 @@ export function macLink({
     listen();
     try {
       const init = { headers: { accept: "text/event-stream" }, signal: abort.signal };
-      const { ok, body } = await renewing(() => request("link", init));
-      if (ok && body)
+      const { ok, body, headers } = await renewing(() => request("link", init));
+      // Dialled again meanwhile, perhaps as someone else: the newer line says who.
+      if (ok && body && line === mine) {
+        const who = headers.get("x-oryxa-person");
+        if (who !== person) {
+          // Nothing of the last person's goes on, or comes in on their line.
+          before?.abort.abort();
+          closeAll();
+          person = who;
+        }
         // An older line still counts until the new one is up: the hub may be on it.
         for await (const down of messages(body, () => {
           listen();
@@ -372,10 +421,13 @@ export function macLink({
           before?.abort.abort();
         }))
           if (!abort.signal.aborted) handle(down as Down);
+      }
     } catch {
       // Refused, cut off or silent: all the same, tried again below.
     }
     clearTimeout(silence);
+    // One that was never read is still open.
+    abort.abort();
     before?.abort.abort();
     // Hung up, or dialled again meanwhile.
     if (line !== mine) return;
@@ -399,18 +451,15 @@ export function macLink({
       void dial();
     },
     /**
-     * The sign-in was written anew, perhaps for someone else: the line is theirs from now on. Work
-     * under way keeps its line, and a post refused for being another person's dials again.
+     * The sign-in was written anew, perhaps for someone else, which only the hub can say: the line
+     * is theirs from now on. The same person's work goes on, told again from its log.
      */
-    signedIn() {
-      if ([...runs.values()].every(({ over }) => over)) void dial();
-    },
+    signedIn: () => void dial(),
     hangUp,
     /** Off the line, and every agent closed: signed out, or quitting. */
     close() {
       hangUp();
-      for (const session of [...chats.keys()]) close(session);
-      runs.clear();
+      closeAll();
     },
   };
 }

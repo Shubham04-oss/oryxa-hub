@@ -134,11 +134,13 @@ send its messages here yet.
   outlive the app.
 - **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
   the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
-  it can't be shown whole. The web app's page can neither show nor answer it.
+  it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
+  the hub's window; with that window closed the answer is no.
 - **Its questions are part of the reply,** which ends there. The person answers in the chat.
 - **The line closes** when the Mac sleeps and when the person signs out, which also ends every agent it
-  started. It opens again when the Mac wakes, when the window comes to the front, and by itself after a
-  drop, waiting longer after each failure, up to a minute.
+  started, as does signing in as someone else or into another organization. It opens again when the Mac
+  wakes, when the window comes to the front, and by itself after a drop, waiting longer after each
+  failure, up to a minute.
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
@@ -164,8 +166,8 @@ send its messages here yet.
 - **This Mac's key (`macHeader`).** Main makes a random one at each start, and it proves to the hub that a
   message comes from this app ([docs/auth.md](../docs/auth.md), section 3.10). It goes only on a `POST` to
   `/eve/v1/session…` on the web app's origin, from the main window's own top page. On everything else a
-  page sends, frames included, the header is removed. No page can read it, and `window.thisMac` has
-  nothing of it.
+  page or a worker sends, frames included, the header is removed. No page can read it, and
+  `window.thisMac` has nothing of it.
 - **The menu.** Every page item opens a route the web app has, on its origin; tested against
   `web/src/router.tsx`.
 - **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the

@@ -62,6 +62,7 @@ describe("this Mac's end of the line", () => {
   afterEach(() => {
     for (const link of open.splice(0)) link.close();
     mock.timers.reset();
+    mock.restoreAll();
   });
 
   /** Lets everything waiting run, a little time at a time, until something is so. */
@@ -89,8 +90,8 @@ describe("this Mac's end of the line", () => {
     const opened: { app: App; opening: Opening }[] = [];
     const asked: { question: Question; closed: AbortSignal; answer: (yes: boolean) => void }[] = [];
     /** What the hub answers with next, before going back to 200. */
-    const answers: { link: number[]; events: number[] } = { link: [], events: [] };
-    const hub = { renews: false, renewals: 0 };
+    const answers: { link: number[]; events: (number | "hang")[] } = { link: [], events: [] };
+    const hub = { renews: false, renewals: 0, person: "person-1" };
 
     const driver = (app: App): Driver => ({
       check: async () => ({ status }),
@@ -114,6 +115,10 @@ describe("this Mac's end of the line", () => {
       async request(path, init) {
         assert.doesNotMatch(JSON.stringify(init), KEY_FREE, "main adds who and which Mac this is");
         const refused = answers[path].shift();
+        if (refused === "hang")
+          return new Promise((_, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          });
         if (refused) return new Response(null, { status: refused });
         if (path === "events") {
           posts.push((JSON.parse(init.body as string) as { events: Up[] }).events);
@@ -135,7 +140,7 @@ describe("this Mac's end of the line", () => {
           },
         });
         lines.push(line);
-        return new Response(body);
+        return new Response(body, { headers: { "x-oryxa-person": hub.person } });
       },
       async renew() {
         hub.renewals++;
@@ -298,12 +303,19 @@ describe("this Mac's end of the line", () => {
   test("a question about the work ends the reply, and is answered in the chat", async () => {
     const { begin, opened, emit, events } = setUp();
     await begin();
-    const options = [{ label: "Red", description: "Warm" }];
+    const options = [
+      { label: "Red", description: "Warm" },
+      // Codex gives none.
+      { label: "Blue", description: "" },
+    ];
     void opened[0]?.opening.choose([{ question: "Which colour?", options, many: false }]);
+    // What it still says before it has stopped is no part of the question.
+    emit({ type: "text", text: "They would rather not say." });
+    emit({ type: "call", call: { id: "c1", kind: "command", text: "make" } });
     emit({ type: "end", end: "stopped" });
     await until(() => events().at(-1)?.type === "end");
     assert.deepEqual(events(), [
-      { ...nth, n: 1, type: "text", text: "\n\nWhich colour?\n- Red: Warm" },
+      { ...nth, n: 1, type: "text", text: "\n\nWhich colour?\n- Red: Warm\n- Blue" },
       { ...nth, n: 2, type: "end", end: "done" },
     ]);
   });
@@ -331,6 +343,9 @@ describe("this Mac's end of the line", () => {
     lines[0]?.down({ type: "result", ...nth, call: "c1", output: 1, isError: false });
     await until(() => events().length === 1);
     assert.deepEqual(events(), [{ ...nth, n: 1, type: "end", end: "failed" }]);
+    // It is over, so nothing of it holds up the next sign-in.
+    link.signedIn();
+    await until(() => lines.length === 2);
   });
 
   test("the line comes back by itself, later each time it is refused", async () => {
@@ -345,7 +360,6 @@ describe("this Mac's end of the line", () => {
     await until(() => lines.length === 1, 500);
     lines[0]?.drop();
     await until(() => lines.length === 2, 100);
-    mock.restoreAll();
   });
 
   test("a line gone silent is given up, and a heartbeat keeps one", async () => {
@@ -384,6 +398,107 @@ describe("this Mac's end of the line", () => {
     assert.equal(did.at(-1), "claude 1 stop");
   });
 
+  test("a hub that takes not even the end of a turn is asked no more", async () => {
+    const { begin, emit, events, answers, lines, did } = setUp();
+    await begin();
+    answers.events.push(...Array<number>(20).fill(400));
+    emit({ type: "text", text: "One" });
+    await until(() => did.at(-1) === "claude 1 stop");
+    await settle();
+    await settle();
+    assert.equal(answers.events.length, 18, "what it said, then that it failed");
+    answers.events.length = 0;
+    // The other chats go on.
+    lines[0]?.down(turn({ session: "ses_b", turn: "ses_b.turn_0" }));
+    await until(() => did.at(-1) === "claude 2 send Hi");
+    emit({ type: "text", text: "Two" });
+    await until(() => events().length === 1);
+    assert.deepEqual(events(), [{ turn: "ses_b.turn_0", at: 1, n: 1, type: "text", text: "Two" }]);
+  });
+
+  test("a line that is back before a failed post has rested gets what waited", async () => {
+    const { begin, emit, events, answers, lines } = setUp();
+    // The shortest wait for a new line, so it is there first.
+    mock.method(Math, "random", () => 0);
+    await begin();
+    answers.events.push(503);
+    emit({ type: "text", text: "One" });
+    await until(() => answers.events.length === 0);
+    lines[0]?.drop();
+    await until(() => lines.length === 2);
+    lines[1]?.down(turn());
+    await until(() => events().length === 1);
+    assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "One" }]);
+    emit({ type: "end", end: "done" });
+    await until(() => events().length === 2);
+  });
+
+  test("a post nobody answers is given up, so the chats behind it go on", async () => {
+    const waits: { ms: number; over: AbortController }[] = [];
+    mock.method(AbortSignal, "timeout", (ms: number) => {
+      const over = new AbortController();
+      waits.push({ ms, over });
+      return over.signal;
+    });
+    const { begin, emit, events, answers, lines } = setUp();
+    await begin();
+    answers.events.push("hang");
+    emit({ type: "text", text: "One" });
+    await until(() => waits.length === 1);
+    await settle();
+    assert.equal(waits[0]?.ms, 15_000);
+    assert.equal(lines.length, 1);
+    waits[0]?.over.abort();
+    await until(() => lines.length === 2);
+    // The next one hangs too, but its line goes: that ends it as well.
+    answers.events.push("hang");
+    lines[1]?.down(turn());
+    await until(() => waits.length === 2);
+    lines[1]?.drop();
+    await until(() => lines.length === 3);
+    lines[2]?.down(turn());
+    await until(() => events().length === 1);
+    assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "One" }]);
+  });
+
+  test("another person's sign-in ends all of the last one's work before any of theirs", async () => {
+    const { begin, link, emit, events, asked, opened, hub, lines, did, posts } = setUp();
+    await begin();
+    lines[0]?.down(turn({ session: "ses_b", turn: "ses_b.turn_0" }));
+    await until(() => did.length === 2);
+    const question = { what: "Run this?", detail: "sudo ls", lasts: "once" } as const;
+    const answer = opened[1]?.opening.ask(question);
+    await until(() => asked.length === 1);
+
+    // The same person, their sign-in renewed or the line dropped: everything goes on.
+    link.signedIn();
+    await until(() => lines[0]?.ended);
+    lines[1]?.drop();
+    await until(() => lines.length === 3);
+    lines[2]?.down(turn());
+    emit({ type: "text", text: "Still here" }, 0);
+    await until(() => events().length === 1);
+    assert.deepEqual([did.length, asked[0]?.closed.aborted], [2, false]);
+
+    // Another organization of theirs is another person of the hub's. Nothing was said meanwhile.
+    hub.person = "person-2";
+    posts.length = 0;
+    link.signedIn();
+    await until(() => did.length === 4);
+    assert.deepEqual(did.slice(2), ["claude 1 close", "claude 2 close"]);
+    assert.equal(lines[2]?.ended, true, "nothing more comes down the last one's line");
+    assert.equal(asked[0]?.closed.aborted, true);
+    assert.equal(await answer, false);
+    emit({ type: "text", text: "of the last person" }, 0);
+    // Even the same names are not the same chat.
+    lines[3]?.down(turn());
+    await until(() => did.length === 5);
+    assert.equal(did[4], "claude 3 send Hi");
+    emit({ type: "text", text: "Hello" });
+    await until(() => events().length === 1);
+    assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "Hello" }]);
+  });
+
   test("another Mac on the line stops the work here, until the person comes back", async () => {
     const { begin, link, lines, did } = setUp();
     await begin();
@@ -397,16 +512,13 @@ describe("this Mac's end of the line", () => {
     await until(() => lines.length === 2);
   });
 
-  test("a new sign-in takes the line once no work is under way; signing out ends it all", async () => {
-    const { begin, link, lines, emit, did } = setUp();
+  test("a new sign-in takes the line; signing out ends it all", async () => {
+    const { begin, link, lines, did } = setUp();
     await begin();
-    link.signedIn();
-    await settle();
-    assert.equal(lines.length, 1);
-    emit({ type: "end", end: "done" });
     link.signedIn();
     await until(() => lines[0]?.ended);
     assert.equal(lines[1]?.ended, false, "the old line goes only once the new one is up");
+    assert.deepEqual(did, ["claude 1 send Hi"], "the same person's work goes on");
     link.close();
     await until(() => lines[1]?.ended);
     assert.equal(did.at(-1), "claude 1 close");
