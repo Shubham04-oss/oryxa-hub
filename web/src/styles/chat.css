@@ -671,7 +671,28 @@ a.tool-call {
 .composer-acts {
   display: flex;
   flex-shrink: 0;
+  align-items: center;
   gap: 6px;
+}
+
+/* Who answers: only in the Mac app. */
+.composer-seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  transition: background-color 0.12s ease;
+}
+
+.composer-seat[data-popup-open] {
+  background: var(--wash-strong);
 }
 
 .composer-button {
@@ -739,6 +760,7 @@ a.tool-call {
     background: #ffffff0d;
   }
 
+  .composer-seat:hover,
   .composer-button:not(.send, :disabled):hover {
     background: var(--wash-strong);
   }

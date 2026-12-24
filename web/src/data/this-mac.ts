@@ -1,5 +1,5 @@
-// What the Mac app tells Settings → This Mac, through its bridge (desktop/src/mac-preload.ts). In a
-// browser, and in an older Mac app, there is no bridge and no tab.
+// What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
+// picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
 
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
@@ -28,6 +28,32 @@ declare global {
   interface Window {
     thisMac?: ThisMac;
   }
+}
+
+/** Who answers a message: the person's own Claude or Codex on this Mac, or the hub's own model. */
+export type Seat = App | "cloud";
+
+const KEY = "oryxa.seat";
+
+/** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
+export function keptSeat(person: string): Seat {
+  if (!window.thisMac) return "cloud";
+  try {
+    const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    const known = kept?.seat === "claude" || kept?.seat === "codex";
+    return known && kept.person === person ? kept.seat : "cloud";
+  } catch {
+    return "cloud";
+  }
+}
+
+export function keepSeat(person: string, seat: Seat): void {
+  localStorage.setItem(KEY, JSON.stringify({ person, seat }));
+}
+
+/** Called on sign-out. */
+export function forgetSeat(): void {
+  localStorage.removeItem(KEY);
 }
 
 /** The sign-ins under way, so leaving the tab or Settings doesn't lose one or start a second. */

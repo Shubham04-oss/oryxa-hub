@@ -776,6 +776,7 @@ describe("nothing secret in browser storage", () => {
     localStorage.setItem("oryxa.chats:p1:index", "[]");
     localStorage.setItem("oryxa.chats:p1:chat:c1", "{}");
     localStorage.setItem("oryxa.chats:p2:index", "[]");
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     localStorage.setItem("someone-else's", "kept");
     const { api, calls } = fakeHub();
     await endSession(api);
