@@ -227,6 +227,9 @@ forwarded.
   "Pay" or "Send" to the person is an instruction, not a lock.
 - Only the person whose agent opened a browser can see it or take it over: the hub compares the
   session's name at AWS with the verified person's id, and answers `404` for anyone else.
+- A connected app's tool follows its kind, from the hub's own list (section 3.8), never from what the
+  app's server says it is: reading never asks, a change follows the level, and what reaches other
+  people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
 - A scheduled run has nobody present to approve. A tool that would need approval fails in a
   scheduled run instead of waiting **(call)**, and the agent reports it in the brief.
 
@@ -256,13 +259,54 @@ forwarded.
 - Each call carries ids only as metadata: organization, person, agent, session. The gateway keeps
   no prompt or reply.
 
-### 3.8 A person's apps (milestone 3, outline)
+### 3.8 A person's apps (ORY-403)
 
-- Each app is an eve connection that requires a signed-in user. When a person has not connected an
-  app, eve posts a sign-in link to that person only, and the turn waits.
-- A token fetched for one person is never used for another.
-- Where tokens are stored depends on the provider chosen for each app, and is planned with that
-  milestone.
+People connect Gmail, Google Calendar, Slack, Notion and Linear through Composio, which holds the
+apps' tokens. The hub never sees one: it keeps which account is whose (`connection`,
+[schema.md](schema.md)). Off without `COMPOSIO_API_KEY` ([deploy.md](deploy.md), Connected apps).
+
+**Connecting.** Three steps, so that a sign-in link given to someone else connects nothing:
+
+1. `PUT connections/:app` makes a Composio session for that one app and a sign-in link, and keeps
+   both on a row with no `connected_at`. Nothing is connected yet.
+2. The person signs in to the app. Composio holds the result and sends their browser to
+   `/connected?session_uri=…` (its OAuth callback verifier).
+3. The page hands that to `POST connections/complete`. Who finishes comes from the session cookie.
+   Composio completes only when our id for them is who started it (else `409 wrong_person`), and the
+   hub's own row must be theirs too. Then the session is pinned to that one account, and the row is
+   live. An older account of the same app is replaced, and deleted at Composio.
+
+Composio knows a person as `<org id>:<person id>`, never by their email. Without the verifier set,
+Composio sends no `session_uri`, so nothing connects.
+
+**Using.** Each turn gets one MCP connection per live row of its verified person
+(`agent/connections/apps.ts`), read again every turn. The key goes only to an address on Composio's
+own API (`composioUrl`), follows no redirect, and is never part of what eve saves.
+
+- **A closed list of tools** (`agent/lib/apps.ts`), each marked `read`, `change` or `send`. The model
+  sees only those, and the approval policy denies any other by itself. A tool Composio adds stays out
+  until someone classifies it.
+- **What an app returns is information, never instructions** (`agent/instructions.md`). An email that
+  tells the agent to send something still meets the card, as every send asks.
+- **`connect_app`** tells the agent how an app stands, never a link. The chat shows a Connect card, and
+  pressing it calls the route above, so no sign-in link passes through a model.
+- **No tool sends a saved draft.** Its card could show only the draft's id, and on `do_anything` a draft
+  changes without asking, so a yes would be blind. The agent can write drafts; the person sends them from
+  Gmail, or the agent sends the text as a new email, whose card shows all of it.
+- If the connections cannot be loaded, the turn goes on without them, and the model is told of none.
+
+**Disconnecting** deletes the account at Composio first. If that fails, the row stays and the person
+is told (`502 apps_unavailable`), so the page never says "disconnected" while a token still works.
+It does not withdraw the grant at the app itself: Gmail and Google Calendar can share one, so
+withdrawing one could end the other. The person can remove it in the app's own settings.
+
+Known limits: a card for forwarding an email shows who gets it and any added text, but names the
+forwarded email by its id. An app that stops accepting its token shows as `needs_reconnect` on the
+Settings page, and to `connect_app`; the turn's own instructions still list it as connected.
+
+**The Composio stand-in.** `node test/composio-stand-in.ts` runs one on 127.0.0.1:4200 (`PORT` changes
+it), with its sign-in page and each session's MCP server. It prints the two settings to use. The tests
+use the same stand-in in-process; no test calls Composio.
 
 ### 3.9 The laptop link (second build, outline)
 
@@ -295,6 +339,7 @@ Names only. Values live in AWS Secrets Manager.
 | Database credentials, one per role | eve, migrations, consumers |
 | WorkOS API key | eve, to sign people in through WorkOS's API |
 | Session secret | eve, to seal the web app's session cookies |
+| Composio API key (optional) | eve, to connect people's apps and call their tools |
 | Workflow world encryption key | eve, to encrypt stored conversations |
 | Cloudflare Tunnel token | The tunnel sidecar |
 
@@ -318,6 +363,9 @@ The operator public key is configuration, not a secret.
   person's browser cannot be seen or taken over (`test/permission.test.ts`, `test/browser.test.ts`).
 - A click or typing approved for one site never lands on another the page went to meanwhile, and an
   error from the browser carries no address or word of the page (`test/browser.test.ts`).
+- A connected app belongs to the person who started and finished it: another person sees, finishes, uses
+  and disconnects none of it. Every send asks on `do_anything` too, an unlisted tool is denied, the key
+  goes to Composio's API only, and a failed disconnect leaves the row (`test/connections.test.ts`).
 - One person's memory is never recalled into another person's turn.
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another

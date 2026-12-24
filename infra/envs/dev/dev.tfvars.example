@@ -21,6 +21,10 @@ signup_allow     = "you@example.com, example.com" # who may sign up: addresses a
 # The PostHog EU project's token (public: it can only send). Empty, or left out, sends no telemetry.
 # posthog_key = "phc_..."
 
+# Let people connect Gmail, Google Calendar, Slack, Notion and Linear. Set the secret's value first, or
+# the hub does not start (docs/deploy.md, Connected apps).
+# composio_apps = true
+
 # The account already has GitHub's OIDC provider if mandate's stack made it. Then set:
 # github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com"
 

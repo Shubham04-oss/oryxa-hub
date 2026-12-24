@@ -231,6 +231,32 @@ as the Chat page offers neither **(call)**.
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
 
+### `connection`: the apps a person connected
+
+```sql
+create table connection (
+  id           uuid primary key default uuidv7(),
+  org_id       uuid not null references org (id),
+  person_id    uuid not null,                  -- with org_id, a key into person
+  app          text not null,                  -- 'gmail', as agent/lib/apps.ts lists it
+  account_id   text not null unique,           -- Composio's ids: the account, and the session
+  session_id   text not null,                  -- bound to it alone
+  mcp_url      text not null,                  -- where that session's tools are
+  connected_at timestamptz,                    -- null until the person finishes the app's sign-in
+  removed_at   timestamptz,                    -- disconnected, or replaced by a newer connection
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create unique index connection_one_live on connection (person_id, app)
+  where connected_at is not null and removed_at is null;
+```
+
+Which app account is whose (ORY-403, `0007_connections.sql`; [auth.md](auth.md), section 3.8). Composio
+holds the apps' tokens and says whether they still work; the row holds only Composio's ids, never the
+account's name or address. A person has one live connection per app. A link nobody finished stays a
+row with no `connected_at`; nothing sweeps those yet.
+
 ### `usage_ledger` and `audit_log`: written only by event consumers
 
 ```sql
@@ -275,7 +301,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent`, `schedule` and `conversation`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `person`, `identity`, `profile`, `agent`, `schedule`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`. Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -303,7 +329,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `conversation` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger`, `audit_log` | never, for `hub_app` |
@@ -389,6 +415,8 @@ Where events come from:
   publishes its `profile.changed` once committed. `web_search`, `read_page` and the browser's three
   tools publish one `tool.used` per call, however it ends (`counted`, `agent/lib/events.ts`). They
   change no rows.
+- **Connected apps:** a hook on eve's `call.settled` (`agent/hooks/app-events.ts`) publishes one
+  `tool.used` per call of an app's tool that ran to its end. A refused or stopped call publishes none.
 - **Changes from the web app:** the data routes (`agent/lib/hub-routes.ts`) publish `agent.changed`,
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
@@ -396,7 +424,8 @@ Where events come from:
   They publish `conversation.started` when a conversation is first listed and
   `conversation.changed` when its eve session is recorded; both ids name the person too, since the
   web app picks the conversation's id. `browser.handed` follows a Take over or Give back that AWS
-  accepted; it changes no row, as AWS holds who has the page.
+  accepted; it changes no row, as AWS holds who has the page. `connection.connected` and
+  `connection.disconnected` follow their row's change, their ids from the row's.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
   sign-in publishes `org.created` (when it created the organization), `person.created` and
   `agent.created`, in that order, after its transaction commits. A request that rolls back or
@@ -410,7 +439,8 @@ Where events come from:
 `update … set`, `delete`, `merge`, `truncate`) and fails unless each is listed with the event it
 publishes, or with the reason it needs none (`workos_org` is part of `org.created`; `identity` and
 `profile` are part of `person.created`; a new time zone on `person` is part of `profile.changed`;
-marking a conversation active needs none, as each message's turn events record it). A new write fails CI until someone lists it; an entry
+marking a conversation active needs none, as each message's turn events record it; nor does a link to
+connect an app that nobody has finished). A new write fails CI until someone lists it; an entry
 whose write is gone fails it too.
 
 ### Types in the first build
@@ -425,6 +455,7 @@ whose write is gone fails it too.
 | `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`) | audit | Yes |
 | `conversation.started` | `conversation`: its id | audit | Yes |
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
+| `connection.connected`, `connection.disconnected` | `connection`: our row's id, `app` | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code` | audit | Yes |
 | `approval.requested` | `tool` | audit | Yes |
@@ -467,8 +498,13 @@ The row events name their rows by id, never by name: an organization's name is t
   action that ran on `do_anything` asked nobody, so it publishes neither.
 - `conversation.started` and `conversation.changed`: the conversation by its id, never its title,
   which is the person's own words.
-- `tool.used`: one web search, page read or step in the browser. `tool` is `web_search`,
-  `read_page`, `browser_open`, `browser_look` or `browser_act`; `outcome` is `ok`, `refused` (an
+- `connection.connected` and `connection.disconnected`: the app and our row, never Composio's ids or
+  whose account it is. Replacing an app's older connection is part of the new one's
+  `connection.connected`.
+- `tool.used`: one web search, page read, step in the browser or call of a connected app's tool.
+  `tool` is `web_search`, `read_page`, `browser_open`, `browser_look`, `browser_act`, or one of the
+  closed list in `agent/lib/apps.ts` (`gmail__GMAIL_SEND_EMAIL`), whose calls are `ok` or `failed`, with
+  a `duration_ms` that includes any wait for the person's yes; `outcome` is `ok`, `refused` (an
   address the tool may not reach, a page that is not text, or a step it may not take, as while the
   person has the page), `failed`, or `unavailable` (search or the browser is not set up). `results`
   counts a search's results and `bytes` a page's body as `read_page` read it, once decompressed;
@@ -599,7 +635,6 @@ PostgreSQL 18; CI runs one, and fails rather than skip if it is missing.
 | Table | With |
 | --- | --- |
 | `device`: a paired laptop and its public key | The second build |
-| `connection`: which apps a person has connected | Milestone 3 |
 | A tools column on `agent`; team tables | Milestone 4 |
 | Per-workspace Slack secrets for many buyers; limits | Milestone 5 |
 
@@ -670,3 +705,10 @@ Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by t
 27. A conversation's key is the person and the web app's id together.
 28. A conversation is one eve session for life, and its title is its first line, for good.
 29. The list shows the newest 100; there is no paging yet.
+
+Made for connected apps (2026-12-23, ORY-403). The owner approved the table, the tools and their kinds;
+these are not yet confirmed:
+
+30. Replacing an app's connection deletes the older account at Composio, and publishes only the new
+    one's `connection.connected`.
+31. A link nobody finished stays as a row, and publishes nothing.

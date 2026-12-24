@@ -63,6 +63,17 @@ const changed: HubEvent = {
   data: { kind: "main", fields: ["name", "paused_at"] },
 };
 
+const CONNECTION = "0193c5a2-0000-7000-8000-000000000004";
+const connection = (type: "connection.connected" | "connection.disconnected"): HubEvent => ({
+  id: eventId(type, CONNECTION),
+  type,
+  version: 1,
+  time: TIME,
+  org: ORG,
+  person: PERSON,
+  data: { connection: CONNECTION, app: "gmail" },
+});
+
 test("the audit subscriber's rule in infra lists every event type the hub publishes", () => {
   const tf = readFileSync(new URL("../infra/envs/dev/events.tf", import.meta.url), "utf8");
   const audit = /audit = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
@@ -158,6 +169,8 @@ describe("the event subscribers", needsDatabase, () => {
       }),
       failed("ses_abc", "turn_4"),
       changed,
+      connection("connection.connected"),
+      connection("connection.disconnected"),
     ];
     for (const event of all) {
       assert.equal(await handle("usage", events, event), "ignored", event.type);
@@ -185,6 +198,13 @@ describe("the event subscribers", needsDatabase, () => {
           session_id: null,
           data: { kind: "main" },
         },
+        ...["connection.connected", "connection.disconnected"].map((type) => ({
+          type,
+          person_id: PERSON,
+          agent_id: null,
+          session_id: null,
+          data: { connection: CONNECTION, app: "gmail" },
+        })),
         { type: "org.created", person_id: PERSON, agent_id: null, session_id: null, data: {} },
         {
           type: "person.created",

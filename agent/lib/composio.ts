@@ -1,0 +1,171 @@
+import * as z from "zod";
+import type { AppName } from "#lib/apps.ts";
+import { urlSetting } from "#lib/auth.ts";
+import type { Person } from "#lib/auth-person.ts";
+
+/** Composio, which holds the tokens of the apps people connect (docs/auth.md, section 3.8). */
+export type ComposioSettings = {
+  apiKey: string;
+  /** Composio's API, or the stand-in in test/composio-stand-in.ts. */
+  apiUrl: string;
+};
+
+/** Composio settings from the environment, or null when unset: then the hub offers no apps. */
+export function composioFromEnv(env: NodeJS.ProcessEnv = process.env): ComposioSettings | null {
+  if (!env.COMPOSIO_API_KEY) return null;
+  const url = env.COMPOSIO_API_URL || "https://backend.composio.dev";
+  return { apiKey: env.COMPOSIO_API_KEY, apiUrl: urlSetting("COMPOSIO_API_URL", url).origin };
+}
+
+/** An MCP address the hub may send its key to: only one on Composio's own API, never elsewhere. */
+export function composioUrl(raw: string, settings: ComposioSettings): string {
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  if (url?.origin !== new URL(settings.apiUrl).origin) {
+    throw new Error("the MCP address is not on Composio's API");
+  }
+  return url.href;
+}
+
+/** Composio could not be reached, refused the hub, or answered something else than it documents. */
+export class ComposioUnavailable extends Error {
+  override name = "ComposioUnavailable";
+}
+
+/** Whose accounts these are, as Composio knows them: our own ids, never an email. */
+export const composioUser = (person: Person) => `${person.orgId}:${person.personId}`;
+
+// They go into URL paths and our rows, whose checks say the same.
+const composioId = z.string().regex(/^[\w-]{1,128}$/);
+
+/** Every failure ends here. The kind and status only: the message can quote what was sent. */
+function unavailable(error: unknown): never {
+  console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
+  throw new ComposioUnavailable();
+}
+
+/** An id as one part of a path. Checked, not encoded: encoding leaves `..` as it is. */
+function inPath(id: string): string {
+  const { success, error } = composioId.safeParse(id);
+  return success ? id : unavailable(error);
+}
+
+/** The few calls the hub makes to Composio's REST API. Each throws only `ComposioUnavailable`. */
+export function composio(settings: ComposioSettings) {
+  /** One call. A status in `expected` is an answer, not a failure. */
+  async function call<T, E = never>(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    read: (answer: unknown) => T,
+    body?: object,
+    expected: Readonly<Record<number, E>> = {},
+  ): Promise<T | E> {
+    try {
+      const response = await fetch(`${settings.apiUrl}${path}`, {
+        method,
+        headers: {
+          "x-api-key": settings.apiKey,
+          ...(body && { "content-type": "application/json" }),
+        },
+        body: body && JSON.stringify(body),
+        // The key goes to Composio's API and nowhere it may point to.
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.status in expected) return expected[response.status] as E;
+      if (!response.ok) {
+        throw Object.assign(new Error(), { name: `HttpError ${response.status}` });
+      }
+      // A change may answer with no body (204); a call that needs one refuses it in `read`.
+      const text = await response.text();
+      return read(text ? JSON.parse(text) : undefined);
+    } catch (error) {
+      return unavailable(error);
+    }
+  }
+
+  return {
+    /** A session whose MCP server has one app's own tools, and none of Composio's helpers. */
+    createSession: (userId: string, app: AppName) =>
+      call(
+        "POST",
+        "/api/v3.1/tool_router/session",
+        (answer) => {
+          const { session_id, mcp } = z
+            .object({ session_id: composioId, mcp: z.object({ url: z.string().max(500) }) })
+            .parse(answer);
+          return { sessionId: session_id, mcpUrl: composioUrl(mcp.url, settings) };
+        },
+        {
+          user_id: userId,
+          toolkits: { enable: [app] },
+          preload: { tools: "all" },
+          manage_connections: { enable: false },
+          workbench: { enable: false },
+          proxy_execute: { enable: false },
+          search: { enable: false },
+          execute: { enable_multi_execute: false },
+        },
+      ),
+
+    /** Pins the session to this one account, so it never picks another of the person's. */
+    bindAccount: async (sessionId: string, app: AppName, accountId: string) =>
+      call("PATCH", `/api/v3.1/tool_router/session/${inPath(sessionId)}`, () => {}, {
+        connected_accounts: { [app]: [accountId] },
+      }),
+
+    /** The page where the person signs in to the app, and the account that sign-in will make. */
+    createLink: async (sessionId: string, app: AppName, callbackUrl: string) =>
+      call(
+        "POST",
+        `/api/v3.1/tool_router/session/${inPath(sessionId)}/link`,
+        (answer) => {
+          const link = z
+            .object({ redirect_url: z.string(), connected_account_id: composioId })
+            .parse(answer);
+          return {
+            // The browser goes there, so never a `javascript:` address.
+            url: urlSetting("redirect_url", link.redirect_url).href,
+            connectedAccountId: link.connected_account_id,
+          };
+        },
+        { toolkit: app, callback_url: callbackUrl },
+      ),
+
+    /**
+     * Finishes a sign-in Composio is holding, if `userId` is who started it. Composio's verifier
+     * is what makes it wait for this (docs/deploy.md, "Connected apps").
+     */
+    completeAuth: (userId: string, sessionUri: string) =>
+      call(
+        "POST",
+        // Published under v3.1 only, unlike the other connected_accounts calls.
+        "/api/v3.1/connected_accounts/complete_auth",
+        (answer) => {
+          const done = z
+            .object({ connected_account_id: composioId, toolkit_slug: z.string() })
+            .parse(answer);
+          return { accountId: done.connected_account_id, app: done.toolkit_slug };
+        },
+        { user_id: userId, session_uri: sessionUri },
+        { 400: "wrong_person", 404: "link_expired" } as const,
+      ),
+
+    /** The person's accounts that still work. Links nobody finished would fill the page. */
+    listAccounts: (userId: string) =>
+      call(
+        "GET",
+        // ponytail: the newest 100; page through them once someone has more that work.
+        `/api/v3/connected_accounts?user_ids=${encodeURIComponent(userId)}&statuses=ACTIVE&limit=100`,
+        (answer) =>
+          z
+            .object({ items: z.array(z.object({ id: z.string(), status: z.string() })) })
+            .parse(answer).items,
+      ),
+
+    /** Deletes the account and its tokens. One already gone is what we wanted. */
+    deleteAccount: async (accountId: string) =>
+      call("DELETE", `/api/v3/connected_accounts/${inPath(accountId)}`, () => {}, undefined, {
+        404: undefined,
+      }),
+  };
+}

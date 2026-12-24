@@ -1,9 +1,10 @@
-import { DELETE, defineChannel, GET, PATCH, PUT } from "eve/channels";
+import { DELETE, defineChannel, GET, PATCH, POST, PUT } from "eve/channels";
 import { workosFromEnv } from "#lib/auth.ts";
+import { composioFromEnv } from "#lib/composio.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
-const hub = hubHandlers(workosFromEnv());
+const hub = hubHandlers(workosFromEnv(), composioFromEnv());
 
 export default defineChannel({
   routes: [
@@ -18,6 +19,10 @@ export default defineChannel({
     GET("/eve/v1/hub/conversations/:id", hub.conversation),
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
     PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
+    GET("/eve/v1/hub/connections", hub.connections),
+    POST("/eve/v1/hub/connections/complete", hub.completeConnection),
+    PUT("/eve/v1/hub/connections/:app", hub.connect),
+    DELETE("/eve/v1/hub/connections/:app", hub.disconnect),
     GET("/eve/v1/hub/browser/:id", hub.browser),
     PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
   ],
