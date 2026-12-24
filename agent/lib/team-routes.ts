@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "eve/channels/auth";
+import { isApp } from "#lib/apps.ts";
 import {
   crossSite,
   fromWebApp,
@@ -20,6 +21,12 @@ import {
   WorkosFailed,
   workosClient,
 } from "#lib/auth-routes.ts";
+import {
+  type ComposioSettings,
+  ComposioUnavailable,
+  composio,
+  composioFromEnv,
+} from "#lib/composio.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish, publishInOrder } from "#lib/events.ts";
@@ -249,7 +256,10 @@ const toUsageMetrics = (row: UsageBucketRow | undefined) => ({
  * Team directory, invitations, member lifecycle, organization settings, and admin usage/audit
  * routes under /eve/v1/hub/ (ORY-405).
  */
-export function teamHandlers(settings: WorkosSettings | null) {
+export function teamHandlers(
+  settings: WorkosSettings | null,
+  composioSettings?: ComposioSettings | null,
+) {
   const hub = settings && sessions(settings);
   const workos = settings ? workosClient(settings) : null;
   const allowInvite = inviteLimiter();
@@ -409,7 +419,8 @@ export function teamHandlers(settings: WorkosSettings | null) {
       }
 
       // Scoped to the target's personId so RLS lets this single atomic transaction pause their
-      // agents and disable their schedules while org-scoped person/identity stay visible.
+      // agents, disable their schedules, and disconnect their apps while org-scoped
+      // person/identity stay visible.
       const removed = await transaction(
         { orgId: person.orgId, personId: targetId },
         async (query) => {
@@ -450,9 +461,21 @@ export function teamHandlers(settings: WorkosSettings | null) {
             "update schedule set enabled = false, updated_at = now() where person_id = $1 and enabled = true",
             [targetId],
           );
+          const removedConnections = await query<{
+            id: string;
+            app: string;
+            account_id: string;
+            connected_at: Date | null;
+          }>(
+            `update connection set removed_at = now(), updated_at = now()
+              where person_id = $1 and removed_at is null
+             returning id, app, account_id, connected_at`,
+            [targetId],
+          );
           return {
             changedAt: updated?.changed_at ?? "",
             pausedAgents,
+            removedConnections,
             workosOrgId: wOrg?.workos_org_id ?? null,
             workosUserId: ident?.subject ?? null,
           };
@@ -504,6 +527,30 @@ export function teamHandlers(settings: WorkosSettings | null) {
         }
       }
 
+      // Post-commit: best-effort Composio cleanup for the removed member's connections.
+      if (removed.removedConnections.length > 0) {
+        let activeComposio: ComposioSettings | null = null;
+        try {
+          activeComposio = composioSettings === undefined ? composioFromEnv() : composioSettings;
+        } catch (reason) {
+          console.error("composio: unavailable:", reason instanceof Error ? reason.name : "error");
+        }
+        if (activeComposio) {
+          const api = composio(activeComposio);
+          const results = await Promise.allSettled(
+            removed.removedConnections.map((conn) => api.deleteAccount(conn.account_id)),
+          );
+          for (const result of results) {
+            if (result.status === "rejected" && !(result.reason instanceof ComposioUnavailable)) {
+              console.error(
+                "composio: unavailable:",
+                result.reason instanceof Error ? result.reason.name : "error",
+              );
+            }
+          }
+        }
+      }
+
       const time = now();
       const events: HubEvent[] = [
         {
@@ -525,6 +572,21 @@ export function teamHandlers(settings: WorkosSettings | null) {
           type: "agent.changed" as const,
           data: { kind: agent.kind, fields: ["paused_at" as const] },
         })),
+        ...removed.removedConnections.flatMap((conn) =>
+          conn.connected_at !== null && isApp(conn.app)
+            ? [
+                {
+                  id: eventId("connection.disconnected", conn.id),
+                  version: 1 as const,
+                  time,
+                  org: person.orgId,
+                  person: targetId,
+                  type: "connection.disconnected" as const,
+                  data: { connection: conn.id, app: conn.app },
+                },
+              ]
+            : [],
+        ),
       ];
       waitUntil(publishInOrder(events));
       return answer(200, { ok: true });

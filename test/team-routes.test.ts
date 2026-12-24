@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, test } from "node:test";
+import { after, before, beforeEach, describe, mock, test } from "node:test";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
-import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import { completeConnect, startConnect } from "#lib/connections.ts";
+import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { inviteLimiter, teamHandlers } from "#lib/team-routes.ts";
+import { API_KEY as COMPOSIO_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -420,6 +422,200 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     // Reactivating an already-active member -> 409 member_already_active.
     const dup = await owner.call("POST", `team/members/${target.personId}/reactivate`, {});
     assert.deepEqual([dup.status, dup.body.code], [409, "member_already_active"]);
+  });
+
+  test("DELETE team/members/:id disconnects live & pending app connections, revokes Composio accounts, and tolerates Composio outages or unconfigured env", async () => {
+    const composioStandIn = await startComposioStandIn();
+    const prevComposioKey = process.env.COMPOSIO_API_KEY;
+    const prevComposioUrl = process.env.COMPOSIO_API_URL;
+    try {
+      const wOrg = standIn.addOrg("Apps Disconnect Co");
+      const owner = await createCaller("apps-owner@example.com", wOrg.id);
+      const target = await createCaller("apps-target@example.com", wOrg.id);
+      const targetDown = await createCaller("apps-down@example.com", wOrg.id);
+      const targetUnconfigured = await createCaller("apps-unconf@example.com", wOrg.id);
+
+      const connectLive = async (
+        who: { orgId: string; personId: string },
+        app: "gmail" | "linear",
+      ) => {
+        const person = { orgId: who.orgId, personId: who.personId, role: "member" as const };
+        const { url } = await startConnect(person, app, composioStandIn.settings, WEB);
+        const sessionUri = composioStandIn.finish(url);
+        await completeConnect(person, sessionUri, composioStandIn.settings);
+      };
+      const connectPending = async (who: { orgId: string; personId: string }, app: "slack") => {
+        const person = { orgId: who.orgId, personId: who.personId, role: "member" as const };
+        await startConnect(person, app, composioStandIn.settings, WEB);
+      };
+
+      // Owner keeps their own live connection (must stay untouched when teammates are removed).
+      await connectLive(owner, "gmail");
+
+      // Scenario 1: Composio configured & healthy (via composioFromEnv).
+      process.env.COMPOSIO_API_KEY = COMPOSIO_KEY;
+      process.env.COMPOSIO_API_URL = composioStandIn.url;
+
+      await connectLive(target, "gmail");
+      await connectLive(target, "linear");
+      await connectPending(target, "slack");
+      // Also seed an already-disconnected row to verify it is NOT re-emitted or re-deleted.
+      await superuser(
+        `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url, connected_at, removed_at)
+         values ('${target.orgId}', '${target.personId}', 'notion', 'ca_already_gone', 'trs_old', '${composioStandIn.url}/tool_router/v3/trs_old/mcp', now(), now())`,
+      );
+
+      const targetRowsBefore = await superuser<{
+        id: string;
+        app: string;
+        account_id: string;
+        connected_at: Date | null;
+        removed_at: Date | null;
+      }>(
+        `select id, app, account_id, connected_at, removed_at from connection
+          where person_id = '${target.personId}' order by app`,
+      );
+      const activeBefore = targetRowsBefore.filter((r) => r.removed_at === null);
+      assert.equal(activeBefore.length, 3);
+      const liveBefore = activeBefore.filter((r) => r.connected_at !== null);
+      assert.deepEqual(
+        liveBefore.map((r) => r.app),
+        ["gmail", "linear"],
+      );
+      const [ownerRow] = await superuser<{ id: string; account_id: string }>(
+        `select id, account_id from connection where person_id = '${owner.personId}'`,
+      );
+      assert.ok(ownerRow);
+
+      composioStandIn.calls.length = 0;
+      published();
+
+      const res1 = await owner.call("DELETE", `team/members/${target.personId}`);
+      assert.deepEqual([res1.status, res1.body], [200, { ok: true }]);
+
+      // All of target's live & pending rows are now marked removed_at is not null.
+      const targetStillOpen = await superuser<{ id: string }>(
+        `select id from connection where person_id = '${target.personId}' and removed_at is null`,
+      );
+      assert.deepEqual(targetStillOpen, []);
+
+      // Owner's live connection row & Composio account remain untouched.
+      const [ownerAfter] = await superuser<{ removed_at: Date | null }>(
+        `select removed_at from connection where id = '${ownerRow.id}'`,
+      );
+      assert.equal(ownerAfter?.removed_at, null);
+      assert.ok(composioStandIn.accounts.has(ownerRow.account_id));
+
+      // Composio received DELETE /api/v3/connected_accounts/:id for all 3 removed accounts, and not for the already-removed or owner's account.
+      const deletedPaths = composioStandIn.calls
+        .filter((c) => c.method === "DELETE")
+        .map((c) => c.path)
+        .sort();
+      assert.deepEqual(
+        deletedPaths,
+        activeBefore.map((r) => `/api/v3/connected_accounts/${r.account_id}`).sort(),
+      );
+      for (const row of activeBefore) {
+        assert.equal(composioStandIn.accounts.has(row.account_id), false);
+      }
+
+      // Events: member.removed + agent.changed + connection.disconnected for live apps only (NOT pending slack or already-removed notion).
+      const events1 = published();
+      assert.equal(events1[0]?.type, "member.removed");
+      const disconnected1 = events1
+        .filter((e) => e.type === "connection.disconnected")
+        .sort((a, b) => a.data.app.localeCompare(b.data.app));
+      assert.deepEqual(
+        disconnected1.map(({ time: _time, ...rest }) => rest),
+        liveBefore.map((r) => ({
+          id: eventId("connection.disconnected", r.id),
+          version: 1,
+          org: owner.orgId,
+          person: target.personId,
+          type: "connection.disconnected",
+          data: { connection: r.id, app: r.app },
+        })),
+      );
+
+      // Scenario 2: Composio unreachable (503) — member removal still succeeds, DB updated, events emitted, only sanitized error logged.
+      await connectLive(targetDown, "gmail");
+      await connectPending(targetDown, "slack");
+      const downRows = await superuser<{
+        id: string;
+        app: string;
+        account_id: string;
+        connected_at: Date | null;
+      }>(
+        `select id, app, account_id, connected_at from connection
+          where person_id = '${targetDown.personId}' and removed_at is null order by app`,
+      );
+      const downLive = downRows.find((r) => r.connected_at !== null);
+      assert.ok(downLive);
+
+      composioStandIn.state.down = true;
+      composioStandIn.calls.length = 0;
+      published();
+      const errLog = mock.method(console, "error", () => {});
+      try {
+        const res2 = await owner.call("DELETE", `team/members/${targetDown.personId}`);
+        assert.deepEqual([res2.status, res2.body], [200, { ok: true }]);
+      } finally {
+        composioStandIn.state.down = false;
+      }
+      const loggedErrors = errLog.mock.calls.map((c) => c.arguments);
+      errLog.mock.restore();
+      assert.deepEqual(loggedErrors, [
+        ["composio: unavailable:", "HttpError 503"],
+        ["composio: unavailable:", "HttpError 503"],
+      ]);
+
+      const downStillOpen = await superuser<{ id: string }>(
+        `select id from connection where person_id = '${targetDown.personId}' and removed_at is null`,
+      );
+      assert.deepEqual(downStillOpen, []);
+      const disconnected2 = published().filter((e) => e.type === "connection.disconnected");
+      assert.equal(disconnected2.length, 1);
+      assert.equal(disconnected2[0]?.id, eventId("connection.disconnected", downLive.id));
+      assert.deepEqual(disconnected2[0]?.data, { connection: downLive.id, app: "gmail" });
+
+      // Scenario 3: Composio unconfigured — member removal still succeeds, DB updated, events emitted, zero Composio calls.
+      await connectLive(targetUnconfigured, "gmail");
+      await connectPending(targetUnconfigured, "slack");
+      const unconfRows = await superuser<{
+        id: string;
+        app: string;
+        connected_at: Date | null;
+      }>(
+        `select id, app, connected_at from connection
+          where person_id = '${targetUnconfigured.personId}' and removed_at is null order by app`,
+      );
+      const unconfLive = unconfRows.find((r) => r.connected_at !== null);
+      assert.ok(unconfLive);
+
+      delete process.env.COMPOSIO_API_KEY;
+      delete process.env.COMPOSIO_API_URL;
+      composioStandIn.calls.length = 0;
+      published();
+
+      const res3 = await owner.call("DELETE", `team/members/${targetUnconfigured.personId}`);
+      assert.deepEqual([res3.status, res3.body], [200, { ok: true }]);
+      assert.deepEqual(composioStandIn.calls, []);
+
+      const unconfStillOpen = await superuser<{ id: string }>(
+        `select id from connection where person_id = '${targetUnconfigured.personId}' and removed_at is null`,
+      );
+      assert.deepEqual(unconfStillOpen, []);
+      const disconnected3 = published().filter((e) => e.type === "connection.disconnected");
+      assert.equal(disconnected3.length, 1);
+      assert.equal(disconnected3[0]?.id, eventId("connection.disconnected", unconfLive.id));
+      assert.deepEqual(disconnected3[0]?.data, { connection: unconfLive.id, app: "gmail" });
+    } finally {
+      if (prevComposioKey === undefined) delete process.env.COMPOSIO_API_KEY;
+      else process.env.COMPOSIO_API_KEY = prevComposioKey;
+      if (prevComposioUrl === undefined) delete process.env.COMPOSIO_API_URL;
+      else process.env.COMPOSIO_API_URL = prevComposioUrl;
+      await composioStandIn.close();
+    }
   });
 
   test("invitations CRUD: role rules, conflict codes, rotated ID on resend, cross-org check, and revoke", async () => {

@@ -6,8 +6,9 @@ import { teamHandlers } from "#lib/team-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
 const settings = workosFromEnv();
-const hub = hubHandlers(settings, composioFromEnv());
-const team = teamHandlers(settings);
+const composio = composioFromEnv();
+const hub = hubHandlers(settings, composio);
+const team = teamHandlers(settings, composio);
 
 export default defineChannel({
   routes: [

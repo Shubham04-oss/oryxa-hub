@@ -43,6 +43,10 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/team-routes.ts: update schedule",
     "part of member.removed: disables the removed member's schedules",
   ],
+  [
+    "agent/lib/team-routes.ts: update connection",
+    "connection.disconnected for live connections; pending ones publish nothing",
+  ],
   ["agent/lib/team-routes.ts: update person", "member.reactivated"],
   ["agent/lib/team-routes.ts: update agent", "agent.changed"],
   ["agent/lib/team-routes.ts: insert into org_invitation", "invitation.created"],
