@@ -120,10 +120,12 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   steps.
 - **What reaches the hub** is the reply, and each step as one line of at most 300 characters. Files, and
   what a command prints or writes, stay on the Mac.
-- **The hub's tools (ORY-404).** Each step carries the tools this person has here, with their connected
-  apps, all but `web_search` and `read_page`: the Mac's agent has its own. A call comes up the line and
-  ends the model's step, so eve asks, runs and records it like any other call, and the next step takes
-  the result down. The Mac holds no login or key for any app, and its agent makes one call at a time.
+- **The hub's tools (ORY-404).** Each step carries the tools on a closed list in `agent/lib/mac-model.ts`
+  that this person has here: finding and running their connected apps' actions, connecting an app, their
+  profile and the browser. A tool added to the hub stays off the Mac until someone puts it on that list.
+  A call comes up the line and ends the model's step, so eve asks, runs and records it like any other
+  call, and the next step takes the result down. A call to anything else ends the Mac's work instead.
+  The Mac holds no login or key for any app, and its agent makes one call at a time.
 - **Never twice.** The hub runs a call once. When it can't tell the Mac's agent how that went, because
   the line dropped or the app restarted, the agent is told that the action may already have run and to
   check before trying again.

@@ -60,7 +60,7 @@ What it may do:
   home folder, and have no network.
 - **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
   card that shows it whole. A yes to a command covers it once; a yes to a site covers it for the
-  conversation. On "do anything" sites don't ask, except in a hub chat with the hub's tools
+  conversation. On "do anything" sites don't ask, except in a hub chat
   ([below](#the-hubs-chat-on-this-mac)), and leaving the sandbox still does. A web server it starts is
   one of those: from inside the sandbox nothing else could reach it. Its file tools refuse other folders
   outright. With no sandbox to run in, a turn fails rather than run without one.
