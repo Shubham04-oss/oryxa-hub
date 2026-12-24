@@ -1,6 +1,6 @@
 // One conversation with a local agent, the questions it waits on, and the files the person gives it.
 // It may move between AI apps: each keeps its own side open, so the person can switch at any message.
-// The window (window.ts) is its only caller.
+// Its callers are the window (window.ts) and the hub's own chats (link.ts).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -67,7 +67,8 @@ const inFull = (text: string) =>
     )
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
 
-type Said = { who: "person" | App; text: string };
+/** `hub` is the agent in the cloud, where a chat of the hub's may also go on. */
+export type Said = { who: "person" | "hub" | App; text: string };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
 const most = 30_000;
@@ -143,6 +144,9 @@ export function localAgent(
 
   return {
     answer,
+
+    /** What was said elsewhere in this conversation, told to an app with the next message to it. */
+    catchUp: (elsewhere: readonly Said[]) => void said.push(...elsewhere),
 
     /** `to` is the app the person picked for this message. */
     send(to: App, text: string, files: readonly Attached[] = []) {

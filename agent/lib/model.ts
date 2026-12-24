@@ -1,5 +1,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { wrapLanguageModel } from "ai";
 import { requireEnv } from "#lib/env.ts";
+import { withoutMacSteps } from "#lib/mac-model.ts";
 
 /** A whole number of tokens. Anything else is refused: a wrong size would silently break compaction. */
 export function contextTokens(value: string): number {
@@ -11,7 +13,7 @@ export function contextTokens(value: string): number {
 
 /** The model behind Cloudflare AI Gateway. Its name, size and the gateway come from configuration. */
 export function gatewayModel() {
-  const model = createOpenAICompatible({
+  const gateway = createOpenAICompatible({
     name: "gateway",
     baseURL: requireEnv("HUB_AI_GATEWAY_URL"),
     // No apiKey, so no Authorization header: the gateway holds the provider keys.
@@ -25,6 +27,16 @@ export function gatewayModel() {
     // Streamed usage feeds eve's session limits and compaction.
     includeUsage: true,
   })(requireEnv("HUB_MODEL"));
+  const model = wrapLanguageModel({
+    model: gateway,
+    middleware: {
+      specificationVersion: "v4",
+      transformParams: async ({ params }) => ({
+        ...params,
+        prompt: withoutMacSteps(params.prompt),
+      }),
+    },
+  });
   // eve looks sizes up in Vercel's model catalog, which lists none of our gateway's names.
   return { model, modelContextWindowTokens: contextTokens(requireEnv("HUB_MODEL_CONTEXT_TOKENS")) };
 }

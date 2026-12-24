@@ -1,4 +1,5 @@
 import { HttpError } from "eve/channels/auth";
+import type { SessionAuthContext } from "eve/context";
 import type { MainAgent, Profile } from "#lib/about.ts";
 import {
   crossSite,
@@ -8,13 +9,14 @@ import {
   sessions,
   type WorkosSettings,
 } from "#lib/auth.ts";
-import type { Person } from "#lib/auth-person.ts";
+import { type Person, personOf } from "#lib/auth-person.ts";
 import { answer, body, refuse } from "#lib/auth-routes.ts";
 import { BrowserUnavailable, type Control, handOver, liveView } from "#lib/browser.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
+import { deliver, isLive, MAC_KEY, openLink, SEATS, upBody } from "#lib/mac-link.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -216,6 +218,30 @@ export async function refuseWhenOff(person: Person | null): Promise<void> {
     ),
   );
   if (row?.paused) throw refuse(409, "agent_paused", "Your agent is off.");
+}
+
+const SEAT_HEADER = "x-oryxa-seat";
+/** Set by the Mac app's own process, never by a page (desktop/src/rules.ts). */
+const MAC_HEADER = "x-oryxa-mac";
+/** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
+const PERSON_HEADER = "x-oryxa-person";
+const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+
+/**
+ * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
+ * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest.
+ */
+export function seated<Caller extends SessionAuthContext>(request: Request, caller: Caller) {
+  const asked = request.headers.get(SEAT_HEADER);
+  const seat = SEATS.find((seat) => seat === asked);
+  const person = personOf(caller);
+  if (!seat || !person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
+  return { ...caller, attributes: { ...caller.attributes, mac_seat: seat } };
+}
+
+/** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
+export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
+  if (request.headers.has(SEAT_HEADER) && !caller?.attributes.mac_seat) throw noMac();
 }
 
 /** The verified person's own profile. */
@@ -710,6 +736,34 @@ export function hubHandlers(
           }),
         );
       }
+      return answer(200, { ok: true });
+    }),
+
+    /** The Mac app's line, held open: turns for the person's own Claude or Codex come down it. */
+    openMacLink: route(async (request, person) => {
+      // A GET that changes something: it takes the line from the Mac that has it.
+      if (request.headers.get("origin") !== settings?.webOrigin) throw crossSite();
+      const macKey = request.headers.get(MAC_HEADER) ?? "";
+      if (!MAC_KEY.test(macKey)) throw refuse(400, "invalid_mac", "Only the Mac app opens this.");
+      // Gone while the hub looked up who it is: it must not take the line from a Mac that is there.
+      if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
+      return new Response(openLink(person, macKey), {
+        headers: {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store, no-transform",
+          "x-accel-buffering": "no",
+          [PERSON_HEADER]: person.personId,
+        },
+      });
+    }),
+
+    /** What the person's Claude or Codex does there, for the turn that waits on it. */
+    macEvents: route(async (request, person) => {
+      const macKey = request.headers.get(MAC_HEADER);
+      if (!isLive(person, macKey)) throw noMac();
+      const { success, data } = upBody.safeParse(await body(request));
+      if (!success) throw refuse(400, "invalid_events", "The hub does not take those events.");
+      if (!deliver(person, macKey, data.events)) throw noMac();
       return answer(200, { ok: true });
     }),
   };

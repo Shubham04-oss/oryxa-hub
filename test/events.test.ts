@@ -102,6 +102,16 @@ test("a finished turn is one turn.completed: who, ids and numbers, nothing else"
   );
 });
 
+test("a turn that sat at the person's own Mac says so, by its verified caller only", () => {
+  const body = (attributes?: Record<string, string>) => {
+    const event = completed(attributes);
+    return event.type === "turn.completed" && event.data.body;
+  };
+  assert.equal(body({ org_id: ORG, person_id: PERSON, mac_seat: "claude" }), "local");
+  assert.equal(body({ org_id: ORG, person_id: PERSON }), "cloud");
+  assert.equal(body(), "cloud");
+});
+
 test("the local stand-in caller has no organization or person; its event still publishes", async () => {
   const event = completed(undefined);
   assert.equal(await publish(event), true);

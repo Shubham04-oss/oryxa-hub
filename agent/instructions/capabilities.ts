@@ -4,12 +4,14 @@ import { APP_NAMES, APPS, type AppName } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
+import { seatOf } from "#lib/mac-model.ts";
 
 // Read once per turn, for the person the session verified, as agent/connections/apps.ts is, so what
 // the model is told it can use is what it has.
 export default defineDynamic(async (ctx) => {
   const person = personOf(ctx.session.auth.current);
-  if (!person) return null;
+  // ponytail: on their Mac the agent can't use the hub's tools yet (ORY-404), so nothing is claimed.
+  if (!person || seatOf(ctx.session.auth.current)) return null;
   let offered: readonly AppName[] = [];
   let live: AppName[] = [];
   try {

@@ -333,7 +333,35 @@ use the same stand-in in-process; no test calls Composio.
 - The person's Claude or Codex sign-in stays on the laptop. The hub never reads, copies or
   receives it.
 
-### 3.10 Other teams (milestone 5, outline)
+### 3.10 The hub's chat on the Mac (ORY-394)
+
+What a message sent to the Mac needs ([design.md](design.md), section 4):
+
+- **Two proofs.** The session says who the person is, as on every route. The Mac's key says that the
+  request comes from the Mac app that holds that person's line: 32 random bytes that the app's main
+  process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
+  constant time. Neither is enough alone, and one person's key opens nothing of another's.
+- **No page ever has the key.** Main adds it itself, and only to a `POST` that the main window's own top
+  page makes to the session routes on the web app's origin, over whatever a page put there. A frame,
+  another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
+  A shared or service worker's requests look to Electron like main's own, so one of those keeps the
+  header only when it is the right key, going to the hub. Main follows no redirect with it.
+- **Taking the line** changes something though it is a `GET`, so it needs the web app's `Origin` too.
+- **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
+  hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
+  Anything less is `409 mac_not_connected`, never the cloud's model.
+- **What the web app's page can start.** Work inside the workspace's sandbox, as the person typing there
+  could. Leaving it (the network, the rest of the Mac) needs a yes on a dialog that the app itself draws,
+  which no page and nothing from the hub can answer. Its default is no, and a command too long to show
+  whole is refused.
+- **Signing out** closes the line and ends every agent it started. So does a sign-in as someone else, or
+  into another organization: the app dials again whenever the session cookie changes, the hub answers
+  with the id of whose line it is, and another id ends all earlier work before the first turn is taken.
+  The same person's renewed session ends nothing.
+- **The person's Claude or Codex sign-in stays on the Mac.** The hub learns only that it is signed out or
+  that its plan is used up, and until when.
+
+### 3.11 Other teams (milestone 5, outline)
 
 - Each buyer brings its own Slack app. Its bot token and signing secret are stored per workspace.
 - Each incoming request is checked against the signing secret of the workspace it claims to come
@@ -401,6 +429,13 @@ The operator public key is configuration, not a secret.
   SES failure changes no answer (`test/email.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
+- A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
+  one, or with another person's; a `mac_seat` that the hub did not write changes nothing
+  (`test/mac-link.test.ts`).
+- The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
+  neither page bridge names it (`desktop/src/rules.test.ts`).
+- A command that would leave the workspace runs only after a yes on the app's own dialog
+  (`desktop/src/local/link.test.ts`).
 
 These are in `test/auth.test.ts` and `test/auth-routes.test.ts`, against the WorkOS stand-in; no
 test calls WorkOS.

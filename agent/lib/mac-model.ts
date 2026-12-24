@@ -1,0 +1,369 @@
+// The person's own Claude or Codex, on their Mac, in the model's place: eve asks it as it asks any
+// model, and the answer comes over the Mac's line (mac-link.ts, docs/design.md, section 4).
+import type { LanguageModel } from "ai";
+import type { SessionAuthContext } from "eve/context";
+import type { Person } from "#lib/auth-person.ts";
+import { profileOf } from "#lib/hub-routes.ts";
+import {
+  askMac,
+  type HubTool,
+  type Said,
+  SEATS,
+  type Seat,
+  type Step,
+  type Up,
+} from "#lib/mac-link.ts";
+import { permissionOf } from "#lib/permission.ts";
+
+type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
+type Options = Parameters<Model["doStream"]>[0];
+type Prompt = Options["prompt"];
+type Generated = Awaited<ReturnType<Model["doGenerate"]>>;
+type Part =
+  Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
+
+/** Under the 10 silent minutes after which the AI SDK gives a model up. */
+export const KEEP_ALIVE_MS = 5 * 60_000;
+/** How much earlier conversation goes along: as much as the Mac tells its agent. */
+const MOST_HISTORY = 30_000;
+/** The Mac's own AI app searches and reads the web itself. */
+const NOT_OFFERED = new Set(["web_search", "read_page"]);
+/** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
+export const INTERRUPTED =
+  "An infrastructure failure interrupted your previous attempt at this step before its results were saved.";
+
+const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
+
+/** The seat this turn's verified caller sat at (agent/channels/eve.ts), or none: the cloud's. */
+export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | undefined =>
+  SEATS.find((seat) => seat === auth?.attributes.mac_seat);
+
+const textIn = (parts: readonly { type: string; text?: string }[]) =>
+  parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
+
+/** The newest of what was said, up to a limit. */
+function newest(said: readonly Said[]): Said[] {
+  let room = MOST_HISTORY;
+  const kept: Said[] = [];
+  for (const line of [...said].reverse()) {
+    if (room <= 0) break;
+    kept.unshift({ ...line, text: line.text.slice(-room) });
+    room -= line.text.length;
+  }
+  return kept;
+}
+
+/** Which of the Mac's own calls a tool result answers, by the id the Mac gave it. */
+function macCalls(prompt: Prompt) {
+  const calls = new Map<string, string>();
+  for (const { role, content } of prompt) {
+    if (role !== "assistant") continue;
+    for (const part of content) {
+      if (part.type !== "tool-call") continue;
+      const call = part.providerOptions?.mac?.call;
+      if (typeof call === "string") calls.set(part.toolCallId, call);
+    }
+  }
+  return calls;
+}
+
+type Asked = { at: number; about: string } & (
+  | { text: string; history: Said[] }
+  | { call: string; output: unknown; isError: boolean }
+);
+
+/** What a prompt asks of the Mac: the person's newest words, or the answer to its own tool call. */
+export function askedIn(prompt: Prompt): Asked {
+  const calls = macCalls(prompt);
+  const about: string[] = [];
+  const said: Said[] = [];
+  /** The person's newest message, while nothing answers it yet. */
+  let latest: Said | undefined;
+  let answered: { call: string; output: unknown; isError: boolean } | undefined;
+  let at = 0;
+  for (const message of prompt) {
+    if (message.role === "system") about.push(message.content);
+    if (message.role === "user") {
+      const text = textIn(message.content);
+      if (text.startsWith(INTERRUPTED)) continue;
+      at++;
+      // ponytail: only names of files: the Mac's agent gets the files themselves in a later build.
+      const files = message.content.flatMap((part) =>
+        part.type === "file"
+          ? [
+              `(They attached ${JSON.stringify(part.filename ?? "a file")}, which has not reached this Mac.)`,
+            ]
+          : [],
+      );
+      if (latest) said.push(latest);
+      latest = { at, who: "person", text: [text, ...files].filter(Boolean).join("\n\n") };
+    }
+    if (message.role === "tool") {
+      at++;
+      for (const part of message.content) {
+        const call = part.type === "tool-result" && calls.get(part.toolCallId);
+        if (!call) continue;
+        const { output } = part;
+        answered = {
+          call,
+          output:
+            output.type === "execution-denied"
+              ? (output.reason ?? "The person said no.")
+              : output.type === "content"
+                ? textIn(output.value)
+                : output.value,
+          isError: output.type.startsWith("error") || output.type === "execution-denied",
+        };
+      }
+    }
+    if (message.role === "assistant") {
+      if (latest) said.push(latest);
+      latest = undefined;
+      answered = undefined;
+      const text = textIn(message.content);
+      if (text) said.push({ at, who: "agent", text });
+    }
+  }
+  const asked = { at, about: about.join("\n\n") };
+  if (!latest && answered) return { ...asked, ...answered };
+  // Nothing new was said, as when eve asks again: the person's last words, then.
+  latest ??= said.filter(({ who }) => who === "person").at(-1);
+  return { ...asked, text: latest?.text ?? "", history: newest(said) };
+}
+
+/** What the agent does on the Mac shows as calls to tools named `mac_command`, `mac_write` and so on. */
+const STEP = "mac_";
+
+/**
+ * A prompt without the Mac's steps, for the cloud's model when it takes the chat over: its API wants
+ * each call answered in a message of its own, and these are no tools of its.
+ */
+export const withoutMacSteps = (prompt: Prompt): Prompt =>
+  prompt.flatMap((message): Prompt => {
+    if (message.role !== "assistant" && message.role !== "tool") return [message];
+    const content = (message.content as { type: string; toolName?: string }[]).filter(
+      ({ toolName }) => !toolName?.startsWith(STEP),
+    );
+    return content.length > 0 ? [{ ...message, content } as typeof message] : [];
+  });
+
+/** A moment as the person reads it, or none: not every saved time zone is one this Node knows. */
+function clock(at: string, timeZone: string): string | undefined {
+  try {
+    const how = { dateStyle: "medium", timeStyle: "short", timeZone } as const;
+    return new Intl.DateTimeFormat("en-GB", how).format(new Date(at));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The end of a reply that broke off, as the person reads it; nothing after a whole one. */
+async function lastWords(app: Seat, person: Person, event: Extract<Up, { type: "end" }>) {
+  const name = NAMES[app];
+  if (event.end === "done") return "";
+  if (event.end === "stopped") return `${name} was stopped on your Mac.`;
+  if (event.end === "signed_out")
+    return `${name} is signed out on your Mac. Sign in from Settings → This Mac, then ask again.`;
+  if (event.end !== "limit") return `${name} could not finish this on your Mac.`;
+  const { until } = event;
+  if (!until) return `Your ${name} plan is used up for now.`;
+  const { timeZone } = await profileOf(person).catch(() => ({ timeZone: "" }));
+  const utc = clock(until, "UTC");
+  const back = (timeZone && clock(until, timeZone)) || (utc && `${utc} UTC`);
+  return `Your ${name} plan is used up ${back ? `until ${back}` : "for now"}.`;
+}
+const ASLEEP =
+  "Your Mac stopped answering, so I had to stop here. It may be asleep or offline. Open Oryxa Hub on it and ask again.";
+
+// The person's own plan pays, and their app counts it.
+const USAGE = {
+  inputTokens: {
+    total: undefined,
+    noCache: undefined,
+    cacheRead: undefined,
+    cacheWrite: undefined,
+  },
+  outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+};
+
+/** One reply as the AI SDK's stream parts, from what the Mac says. */
+function writer(emit: (part: Part) => void) {
+  let ids = 0;
+  let open: { kind: "text" | "reasoning"; id: string } | undefined;
+  let empty = true;
+  /** The Mac's steps still running, and the names they were shown under. */
+  const steps = new Map<string, string>();
+
+  function shut() {
+    if (open) emit({ type: `${open.kind}-end`, id: open.id });
+    open = undefined;
+  }
+  function write(kind: "text" | "reasoning", said: string) {
+    // Each stretch of text is its own part, so the empty lines before it are not needed.
+    const delta = open?.kind === "text" ? said : said.replace(/^\n+/, "");
+    if (!delta) return;
+    if (open?.kind !== kind) {
+      shut();
+      open = { kind, id: `${++ids}` };
+      emit({ type: `${kind}-start`, id: open.id });
+    }
+    // eve counts a reply of only spaces as an empty one.
+    if (kind === "text" && delta.trim()) empty = false;
+    emit({ type: `${kind}-delta`, id: open.id, delta });
+  }
+  function stepped(toolCallId: string, outcome: "done" | "failed" | "refused") {
+    const toolName = steps.get(toolCallId);
+    if (!toolName) return;
+    steps.delete(toolCallId);
+    const isError = outcome !== "done";
+    emit({ type: "tool-result", toolCallId, toolName, result: outcome, isError, dynamic: true });
+  }
+  function finish(unified: "stop" | "tool-calls") {
+    shut();
+    // eve would wait for the answer to a step left open.
+    for (const id of [...steps.keys()]) stepped(id, "failed");
+    emit({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
+  }
+
+  return {
+    // A blank thought resets the AI SDK's clock, and eve keeps none that is only blank.
+    stillHere: () => write("reasoning", " "),
+    hear(event: Exclude<Up, { type: "end" }>) {
+      if (event.type === "text") return write("text", event.text);
+      if (event.type === "stepped") return stepped(event.step, event.outcome);
+      shut();
+      if (event.type === "step") {
+        const toolName = `${STEP}${event.kind}`;
+        steps.set(event.step, toolName);
+        emit({
+          type: "tool-call",
+          toolCallId: event.step,
+          toolName,
+          input: JSON.stringify({ text: event.text }),
+          // It runs on the Mac, and eve has no such tool of its own.
+          providerExecuted: true,
+          dynamic: true,
+        });
+        return;
+      }
+      // One of the hub's own tools: eve runs it, with its approvals, once this step is over.
+      emit({
+        type: "tool-call",
+        toolCallId: event.call,
+        toolName: event.tool,
+        input: JSON.stringify(event.input),
+        // eve may rename a call; the Mac knows it by the id it gave.
+        providerMetadata: { mac: { call: event.call } },
+      });
+      finish("tool-calls");
+    },
+    /** Ends the reply, on these words if it broke off. */
+    close(words: string) {
+      shut();
+      // eve fails a turn whose reply has nothing in it.
+      write("text", words || (empty ? "Done." : ""));
+      finish("stop");
+    },
+  };
+}
+
+/** The model for a turn that the person's own AI app answers on their Mac. */
+export function macModel(seat: { person: Person; app: Seat; session: string; turn: string }) {
+  const { person, app, session } = seat;
+  // eve's turn ids are a session's own.
+  const turn = `${session}.${seat.turn}`;
+
+  const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
+    const { at, about, ...asked } = askedIn(prompt);
+    let step: Step;
+    if ("call" in asked) step = { type: "result", turn, at, ...asked };
+    else {
+      const offered = tools.flatMap((tool): HubTool[] => {
+        if (tool.type !== "function" || NOT_OFFERED.has(tool.name)) return [];
+        const { name, description = "", inputSchema } = tool;
+        return [{ name, description, inputSchema }];
+      });
+      const permission = await permissionOf(person);
+      const agent = { about, permission, tools: offered };
+      step = { type: "turn", session, turn, at, app, ...asked, ...agent };
+    }
+    abortSignal?.throwIfAborted();
+
+    let leave = () => {};
+    const stream = new ReadableStream<Part>({
+      start(controller) {
+        const reply = writer((part) => controller.enqueue(part));
+        let over = false;
+        let quiet: NodeJS.Timeout | undefined;
+        const listen = () => {
+          clearInterval(quiet);
+          quiet = setInterval(() => reply.stillHere(), KEEP_ALIVE_MS).unref();
+        };
+        const end = () => {
+          over = true;
+          clearInterval(quiet);
+          abortSignal?.removeEventListener("abort", abort);
+        };
+        /** Closes the reply on these words, unless it was cut short meanwhile. */
+        const close = (words: string) => {
+          if (over) return;
+          reply.close(words);
+          end();
+          controller.close();
+        };
+        controller.enqueue({ type: "stream-start", warnings: [] });
+        // Without it the turn is recorded as plain `claude`, which reads like a model of the gateway's.
+        controller.enqueue({ type: "response-metadata", modelId: `mac/${app}` });
+        listen();
+        const mac = askMac(person, step, (event) => {
+          listen();
+          if (event.type === "lost") return close(ASLEEP);
+          if (event.type === "end") {
+            mac.done();
+            return void lastWords(app, person, event).then(close, () => close(""));
+          }
+          reply.hear(event);
+          if (event.type !== "call") return;
+          mac.done();
+          end();
+          controller.close();
+        });
+        leave = () => {
+          end();
+          mac.stop();
+        };
+        const abort = () => {
+          leave();
+          controller.error(abortSignal?.reason);
+        };
+        abortSignal?.addEventListener("abort", abort);
+      },
+      cancel: () => leave(),
+    });
+    return { stream };
+  };
+
+  const model: Model = {
+    specificationVersion: "v4",
+    provider: "mac",
+    modelId: app,
+    supportedUrls: {},
+    doStream,
+    // eve always streams; the interface asks for both.
+    async doGenerate(options) {
+      const { stream } = await doStream(options);
+      const content: Generated["content"] = [];
+      let finishReason: Generated["finishReason"] = { unified: "other", raw: undefined };
+      for await (const part of stream) {
+        const last = content.at(-1);
+        if (part.type === "text-start") content.push({ type: "text", text: "" });
+        if (part.type === "text-delta" && last?.type === "text") last.text += part.delta;
+        if (part.type === "tool-call" || part.type === "tool-result") content.push(part);
+        if (part.type === "finish") finishReason = part.finishReason;
+      }
+      return { content, finishReason, usage: USAGE, warnings: [] };
+    },
+  };
+  // So large that eve never asks the Mac to summarize the conversation: its AI app does its own.
+  return { model, modelContextWindowTokens: 100_000_000 };
+}

@@ -71,6 +71,56 @@ export function permits(permission: string, requestingUrl: string, origin: strin
   return allowed.has(permission) && parse(requestingUrl)?.origin === origin;
 }
 
+/** Proves to the hub that a message came from this Mac's app, so only this process ever writes it. */
+export const macHeader = "x-oryxa-mac";
+
+/**
+ * A request's headers, with this Mac's key on a message to the agent from the web app's own page,
+ * and on nothing else a page sends: never an iframe, another address, or a key the page made up.
+ */
+export function withMacKey(
+  request: {
+    url: string;
+    method: string;
+    /** From a page, not from this process, or from a shared or service worker, which has none. */
+    page: boolean;
+    /** From the web app's own page in the hub's window, itself and not a frame in it. */
+    mainFrame: boolean;
+    headers: Record<string, string>;
+  },
+  origin: string,
+  key: string,
+): Record<string, string> {
+  const to = parse(request.url);
+  // This process's own, such as the line's. Electron tells a worker's apart in nothing but this: a
+  // worker can't know the key.
+  if (!request.page && to?.origin === origin && request.headers[macHeader] === key)
+    return request.headers;
+  const headers = Object.fromEntries(
+    Object.entries(request.headers).filter(([name]) => name.toLowerCase() !== macHeader),
+  );
+  const toAgent = to?.origin === origin && /^\/eve\/v1\/session(\/|$)/.test(to.pathname);
+  if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
+  return headers;
+}
+
+/** The hub's session cookie, which the app's own session may hold for other hosts' pages too. */
+export const isSession = (cookie: { name: string; domain?: string }, origin: string): boolean =>
+  // agent/lib/auth.ts names it. It is a host's own, so its domain has no dot in front.
+  cookie.name === "__Host-hub_session" && cookie.domain === parse(origin)?.hostname;
+
+/** `show`, one question at a time. One that is over before its turn is a no, and never shown. */
+export function oneByOne<Question>(
+  show: (question: Question, over: AbortSignal) => Promise<boolean>,
+) {
+  let last: Promise<unknown> = Promise.resolve();
+  return (question: Question, over: AbortSignal): Promise<boolean> => {
+    const mine = last.then(() => !over.aborted && show(question, over));
+    last = mine.catch(() => undefined);
+    return mine;
+  };
+}
+
 /**
  * The token the web app looks for to leave room for the window buttons and let its header drag
  * the window (ORY-382).

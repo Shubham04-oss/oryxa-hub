@@ -355,8 +355,8 @@ export function turnEvent(input: {
     id: eventId(type, input.session, turn.turnId),
     type,
     data: {
-      // ponytail: always `cloud` until the laptop worker exists and a turn can run there.
-      body: "cloud",
+      // The seat its verified caller sat at (agent/channels/eve.ts): their own Mac, or the cloud.
+      body: one("mac_seat") ? "local" : "cloud",
       model: last?.responseModelId ?? last?.modelId,
       input_tokens: used("inputTokens"),
       output_tokens: used("outputTokens"),

@@ -39,8 +39,8 @@ Agents → Agent on This Mac (⌘2) opens a conversation with an agent that has 
 (ORY-390, ORY-342). It runs on the person's own installed, signed-in Claude Code (through Anthropic's
 Claude Agent SDK) or Codex (through its app server), picked in the message box for each message, and
 works in `~/Oryxa/Workspace`. It is the person's own main agent: its name, job and
-instructions, and their profile, are read from the hub. Nothing said or made here goes back there.
-One chat that runs here in the Mac app and in the cloud elsewhere comes later.
+instructions, and their profile, are read from the hub. Nothing said or made in this window goes back
+there. The same agent also answers the hub's own chat ([below](#the-hubs-chat-on-this-mac)).
 
 | File in `src/local/` | What it is |
 | --- | --- |
@@ -49,6 +49,7 @@ One chat that runs here in the Mac app and in the cloud elsewhere comes later.
 | `common.ts` | What both need: finding the app, and what the agent is told |
 | `agent.ts` | The current conversation, moving between the two, and the questions it waits on |
 | `hub.ts` | The agent as its person set it up on the hub |
+| `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `window.ts`, `preload.ts` | The window, and its page's only door to main |
 | `thread.ts`, `page/` | What the page shows, with the web app's own components and styles |
 
@@ -118,6 +119,29 @@ What is said above holds for Codex too, with these differences:
 Known limits: a Codex login kept in the Mac's keychain, or a Codex folder moved with `CODEX_HOME`,
 looks signed out. Signing in here then keeps a login in `~/.codex`.
 
+### The hub's chat on this Mac
+
+A message of the hub's own chat can be answered here, by the person's Claude or Codex (ORY-394; the hub's
+side is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while
+someone is signed in. Turns come down it, and the reply and its steps go back up. The web app does not
+send its messages here yet.
+
+- **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
+  each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
+- **One step at a time in a chat.** A newer message stops the one under way.
+- **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
+  restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not
+  outlive the app.
+- **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
+  the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
+  it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
+  the hub's window; with that window closed the answer is no.
+- **Its questions are part of the reply,** which ends there. The person answers in the chat.
+- **The line closes** when the Mac sleeps and when the person signs out, which also ends every agent it
+  started, as does signing in as someone else or into another organization. It opens again when the Mac
+  wakes, when the window comes to the front, and by itself after a drop, waiting longer after each
+  failure, up to a minute.
+
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
 - **Links.** The web app's own pages stay in the window, `target=_blank` and `window.open`
@@ -139,6 +163,11 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
 - **Permissions.** Only notifications, copying to the clipboard (`clipboard-sanitized-write`) and
   full screen are granted, and only to the web app's origin. Camera, microphone, location,
   clipboard reading, screen capture, devices and everything else are refused.
+- **This Mac's key (`macHeader`).** Main makes a random one at each start, and it proves to the hub that a
+  message comes from this app ([docs/auth.md](../docs/auth.md), section 3.10). It goes only on a `POST` to
+  `/eve/v1/session…` on the web app's origin, from the main window's own top page. On everything else a
+  page or a worker sends, frames included, the header is removed. No page can read it, and
+  `window.thisMac` has nothing of it.
 - **The menu.** Every page item opens a route the web app has, on its origin; tested against
   `web/src/router.tsx`.
 - **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the
@@ -210,7 +239,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A tray icon, and a menu item to check for updates or restart into one now.
-- The hub's own chats on the person's Claude or Codex (the hybrid run mode, milestone 2).
+- The hub's own tools and attached files, in a chat answered on this Mac (ORY-404).
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - Notifications while the app is closed: the web app sends them, through the web's own API, only
   while its window is open.

@@ -515,7 +515,9 @@ whose write is gone fails it too.
 
 `turn.completed`:
 
-- `body` is `cloud` until the laptop worker exists.
+- `body` is `local` for a turn that the person's own Claude or Codex answered on their Mac, else `cloud`.
+  A `local` turn's `model` is `mac/claude` or `mac/codex`, and it has no token counts: their own plan
+  pays.
 - `model` is the model that answered, as the gateway reports it. It is absent for a turn that
   called no model.
 - Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;
