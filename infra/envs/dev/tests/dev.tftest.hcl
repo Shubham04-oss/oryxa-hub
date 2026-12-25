@@ -704,3 +704,12 @@ run "cloudflare_sandbox_requires_sandbox_url" {
   }
   expect_failures = [var.sandbox_url]
 }
+
+run "hub_reclaims_stale_workflow_job_locks_after_30s" {
+  assert {
+    condition = one([
+      for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS"
+    ]) == "30"
+    error_message = "The hub container must set WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS to 30 so an interrupted turn resumes after a restart."
+  }
+}

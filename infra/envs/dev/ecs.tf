@@ -33,6 +33,8 @@ locals {
     # One small database: few workers, and a pool that fits them (the default of 50 workers wants 52).
     WORKFLOW_POSTGRES_WORKER_CONCURRENCY = "8"
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
+    # Reclaim an interrupted turn's lock in 30s on hub restart instead of waiting ~6 minutes.
+    WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS = "30"
   }, var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {})
   logs = {
     for stream in ["hub", "cloudflared", "migrate", "events"] : stream => {
