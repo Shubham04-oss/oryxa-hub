@@ -41,6 +41,10 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "tool.used", name: "Tool used", more: "Chat" },
   { id: "conversation.started", name: "Conversation started", more: "Chat" },
   { id: "conversation.changed", name: "Conversation updated", more: "Chat" },
+  { id: "memory.saved", name: "Memory saved", more: "Memory" },
+  { id: "memory.changed", name: "Memory updated", more: "Memory" },
+  { id: "memory.deleted", name: "Memory deleted", more: "Memory" },
+  { id: "memory.cleared", name: "Memories cleared", more: "Memory" },
   { id: "browser.handed", name: "Browser handed over", more: "Browser" },
 ];
 
@@ -133,6 +137,20 @@ export function formatAuditEvent(
       return "Started a conversation";
     case "conversation.changed":
       return "Updated a conversation";
+    case "memory.saved":
+      return "Saved a memory";
+    case "memory.changed":
+      return "Updated a memory";
+    case "memory.deleted":
+      return "Deleted a memory";
+    case "memory.cleared": {
+      const n = typeof d.deleted === "number" ? d.deleted : undefined;
+      return n === 1
+        ? "Cleared 1 memory"
+        : n !== undefined
+          ? `Cleared ${n} memories`
+          : "Cleared memories";
+    }
     default:
       return event.type.replaceAll(".", " ");
   }

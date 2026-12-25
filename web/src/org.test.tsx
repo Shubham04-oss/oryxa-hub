@@ -430,11 +430,15 @@ describe("Usage & Audit tab", () => {
     expect(emptyHtml).not.toContain("Load older");
   });
 
-  it("includes conversation.changed and all 25 event types in the audit filter", () => {
+  it("includes conversation.changed, memory events, and all 29 event types in the audit filter", () => {
     const ids = AUDIT_EVENT_OPTIONS.map((opt) => opt.id);
     expect(ids).toContain("conversation.changed");
-    // "all" + all 25 HubEvent types = 26 filter options.
-    expect(new Set(ids).size).toBe(26);
+    expect(ids).toContain("memory.saved");
+    expect(ids).toContain("memory.changed");
+    expect(ids).toContain("memory.deleted");
+    expect(ids).toContain("memory.cleared");
+    // "all" + all 29 HubEvent types = 30 filter options.
+    expect(new Set(ids).size).toBe(30);
   });
 
   it("formats audit event types into clear plain English", () => {

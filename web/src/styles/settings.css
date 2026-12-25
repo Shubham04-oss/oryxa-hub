@@ -827,6 +827,67 @@ header > .settings-line {
   padding-top: 2px;
 }
 
+/* Memory tab: saved items, inline editing, Undo banner, and Forget everything footer. */
+.memory-list {
+  padding: 0;
+  list-style: none;
+}
+
+.memory-row {
+  align-items: flex-start;
+  padding: 10px 8px 10px 14px;
+}
+
+.memory-text {
+  font: var(--type-label);
+  font-weight: 400;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-date {
+  color: var(--ink-faint);
+}
+
+.memory-edit {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.memory-edit .field {
+  flex: 1;
+  min-width: 180px;
+}
+
+.memory-undo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 6px 6px 14px;
+  font: var(--type-label);
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-card);
+}
+
+.memory-undo-says {
+  color: var(--ink-soft);
+}
+
+.memory-footer {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
 @media (hover: hover) {
   .team-collapse-trigger:hover,
   .activity-range:not([aria-pressed="true"]):hover {
