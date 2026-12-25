@@ -35,7 +35,12 @@ locals {
     WORKFLOW_POSTGRES_MAX_POOL_SIZE      = "10"
     # Reclaim an interrupted turn's lock in 30s on hub restart instead of waiting ~6 minutes.
     WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS = "30"
-  }, var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {})
+    },
+    var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {},
+    var.agentcore_memory ? {
+      HUB_MEMORY_ID     = aws_bedrockagentcore_memory.main[0].id
+      HUB_MEMORY_REGION = var.memory_region
+  } : {})
   logs = {
     for stream in ["hub", "cloudflared", "migrate", "events"] : stream => {
       logDriver = "awslogs"

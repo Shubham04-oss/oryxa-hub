@@ -34,6 +34,10 @@ locals {
       "member.reactivated",
       "org.changed",
       "ownership.transferred",
+      "memory.saved",
+      "memory.changed",
+      "memory.deleted",
+      "memory.cleared",
     ]
   }
 }

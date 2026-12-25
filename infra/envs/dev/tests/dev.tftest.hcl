@@ -37,6 +37,12 @@ mock_provider "aws" {
   mock_resource "aws_secretsmanager_secret" {
     defaults = { arn = "arn:aws:secretsmanager:ap-south-1:000000000000:secret:oryxa-hub-dev/mock" }
   }
+  mock_resource "aws_bedrockagentcore_memory" {
+    defaults = {
+      id  = "oryxa_hub_dev-mockmemory01"
+      arn = "arn:aws:bedrock-agentcore:ap-south-1:000000000000:memory/oryxa_hub_dev-mockmemory01"
+    }
+  }
 }
 mock_provider "awscc" {
   mock_resource "awscc_eventsv2_event_bus" {
@@ -121,6 +127,7 @@ run "edge_forwards_only_the_web_apps_routes" {
         "/eve/v1/auth/code/start", "/eve/v1/auth/code/verify", "/eve/v1/auth/me", "/eve/v1/auth/sign-out",
         "/eve/v1/hub/frame", "/eve/v1/hub/agents/0193c5a2-0000-7000-8000-000000000001", "/eve/v1/hub/profile",
         "/eve/v1/hub/connections", "/eve/v1/hub/connections/gmail", "/eve/v1/hub/connections/complete",
+        "/eve/v1/hub/memories", "/eve/v1/hub/memories/mem_01",
       ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
     error_message = "The web app's routes must reach the hub: health, conversations, sign-in and data."
@@ -711,5 +718,99 @@ run "hub_reclaims_stale_workflow_job_locks_after_30s" {
       for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS"
     ]) == "30"
     error_message = "The hub container must set WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS to 30 so an interrupted turn resumes after a restart."
+  }
+}
+
+run "agentcore_memory_is_off_by_default" {
+  assert {
+    condition = (
+      length(aws_bedrockagentcore_memory.main) == 0 &&
+      length(aws_bedrockagentcore_memory_strategy.semantic) == 0 &&
+      length(aws_bedrockagentcore_memory_strategy.user_preference) == 0 &&
+      length(aws_iam_role_policy.hub_memory) == 0
+    )
+    error_message = "With agentcore_memory off, no AgentCore Memory resources or IAM policies may be created."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        aws_ecs_task_definition.hub.container_definitions,
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.hub_task.policy,
+      ] : strcontains(text, "HUB_MEMORY_ID") || strcontains(text, "HUB_MEMORY_REGION") || strcontains(text, "MemoryRecord") || strcontains(text, "CreateEvent")
+    ])
+    error_message = "With agentcore_memory off, no task env or IAM policy may reference AgentCore Memory."
+  }
+}
+
+run "agentcore_memory_provisions_scoped_resources_and_iam_when_enabled" {
+  variables {
+    agentcore_memory = true
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_memory.main[0].name == "oryxa_hub_dev" &&
+      aws_bedrockagentcore_memory.main[0].region == "ap-south-1" &&
+      aws_bedrockagentcore_memory_strategy.semantic[0].type == "SEMANTIC" &&
+      aws_bedrockagentcore_memory_strategy.user_preference[0].type == "USER_PREFERENCE"
+    )
+    error_message = "With agentcore_memory on, the memory resource and semantic/user-preference strategies must be created."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_memory[0].policy).Statement == [{
+      Effect = "Allow"
+      Action = [
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListEvents",
+        "bedrock-agentcore:DeleteEvent",
+        "bedrock-agentcore:RetrieveMemoryRecords",
+        "bedrock-agentcore:ListMemoryRecords",
+        "bedrock-agentcore:GetMemoryRecord",
+        "bedrock-agentcore:DeleteMemoryRecord",
+        "bedrock-agentcore:BatchCreateMemoryRecords",
+        "bedrock-agentcore:BatchUpdateMemoryRecords",
+        "bedrock-agentcore:BatchDeleteMemoryRecords",
+      ]
+      Resource = aws_bedrockagentcore_memory.main[0].arn
+    }]
+    error_message = "The hub task's memory IAM policy must be strictly scoped to the provisioned memory ARN and exact least-privilege actions."
+  }
+  assert {
+    condition = (
+      one([
+        for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_MEMORY_ID"
+      ]) == aws_bedrockagentcore_memory.main[0].id &&
+      one([
+        for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_MEMORY_REGION"
+      ]) == "ap-south-1"
+    )
+    error_message = "With agentcore_memory on, HUB_MEMORY_ID and HUB_MEMORY_REGION must be injected into the hub container."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), # cloudflared
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+      ] : strcontains(text, "HUB_MEMORY_ID") || strcontains(text, "HUB_MEMORY_REGION")
+    ])
+    error_message = "Only the hub container may receive HUB_MEMORY_ID and HUB_MEMORY_REGION."
+  }
+}
+
+run "agentcore_memory_supports_custom_region" {
+  variables {
+    agentcore_memory = true
+    memory_region    = "us-east-1"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_memory.main[0].region == "us-east-1" &&
+      aws_bedrockagentcore_memory_strategy.semantic[0].region == "us-east-1" &&
+      aws_bedrockagentcore_memory_strategy.user_preference[0].region == "us-east-1" &&
+      local.hub_environment.HUB_MEMORY_REGION == "us-east-1"
+    )
+    error_message = "memory_region must propagate to the memory resource, strategies, and HUB_MEMORY_REGION."
   }
 }

@@ -98,6 +98,26 @@ The hub owns its conversations, memory and all their context. The agent on a per
 permission, and the person's profile, from it. What is said in that agent's own window (⌘2), and its
 files, stay on that Mac, and the hub knows nothing of them.
 
+**Scoped per-person memory (ORY-363, ORY-399).** `agent/memory/person.ts` and `agent/lib/memory.ts`
+connect eve's `person` memory slot to AWS Bedrock AgentCore Memory when `HUB_MEMORY_ID` is set (off
+by default until the owner enables `agentcore_memory = true` in OpenTofu). Every operation partitions
+strictly by `[orgId, personId]` from verified session auth (`personOf`), never from model input:
+
+- **Hybrid direct-record + event-capture strategy.** Explicit saves, edits, deletes and listing
+  (`person__remember`, `person__forget`, `person__list` and `Settings → Memory`) use direct memory
+  record APIs (`BatchCreateMemoryRecords`, `BatchUpdateMemoryRecords`, `DeleteMemoryRecord`,
+  `ListMemoryRecords`) under `/users/<orgId>/<personId>` for instant visibility, exact user-edited
+  wording and immediate verifiable `"Forget that"` deletion. Completed turns also capture clean
+  person/assistant conversational text via `CreateEvent` (`actorId = "<orgId>_<personId>"`,
+  idempotent on eve's `operationId`) with recalled memory, tool outputs and system/injected messages
+  strictly stripped out, feeding AgentCore's semantic and user-preference extraction strategies.
+- **Fail-open recall and `seenAddress()` safety.** `recall["turn.started"]` queries
+  `RetrieveMemoryRecords` scoped to `/users/<orgId>/<personId>` with a 2.5 s timeout, fails open on
+  errors or stalls (logging sanitized `"memory: unavailable:"` only), returns stable record IDs, and
+  wraps every recalled record in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
+  never treats URLs from memory as person-given. Removing a team member best-effort wipes their
+  memories.
+
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
 by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:
 the turn, its steps and its reply are saved, streamed and replayed like any other. Only the model
@@ -210,6 +230,11 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
+| `GET memories` | `{ memories: [{ id, content, createdAt }] }`, newest first, up to 200. `502 memory_unavailable` | |
+| `POST memories` | `{ content }` (1..1,000 chars, used by Settings Undo): `{ ok, memory }`. `400 invalid_memory`, `502 memory_unavailable` | `memory.saved` |
+| `PATCH memories/:id` | `{ content }`, verified in caller's namespace first: `{ ok, memory }`. `400 invalid_memory`, `404 memory_not_found`, `502 memory_unavailable` | `memory.changed` |
+| `DELETE memories/:id` | Verified in caller's namespace first: `{ ok }`. `404 memory_not_found`, `502 memory_unavailable` | `memory.deleted` |
+| `DELETE memories` | Forgets every saved memory in caller's namespace: `{ ok, deleted }`. `502 memory_unavailable` | `memory.cleared` |
 | `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
@@ -222,7 +247,8 @@ person picked one of them in the message box.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
-`404 not_configured` without WorkOS; the `connections` routes also without Composio's key.
+`404 not_configured` without WorkOS; the `connections` routes also without Composio's key, and the
+`memories` routes without `HUB_MEMORY_ID`.
 
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and

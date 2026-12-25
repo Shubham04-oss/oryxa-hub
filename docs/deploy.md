@@ -209,6 +209,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `COMPOSIO_API_KEY` | Secret `oryxa-hub-dev/hub/composio-api-key`, only while `composio_apps` is true. Unset, people cannot connect apps |
 | `HUB_SANDBOX_SECRET` | Secret `oryxa-hub-dev/hub/sandbox-secret`, only while `cloudflare_sandbox` is true. Unset, per-person Cloudflare VMs stay disabled |
 | `HUB_SANDBOX_URL` | `sandbox_url` in `dev.tfvars`, only while `cloudflare_sandbox` is true (`vm/README.md`) |
+| `HUB_MEMORY_ID`, `HUB_MEMORY_REGION` | `agentcore_memory` and `memory_region` (default `ap-south-1`), through the task definition only while `agentcore_memory` is true. Unset, AgentCore Memory stays off and Settings hides the Memory tab |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
@@ -432,6 +433,25 @@ read -rs COMPOSIO_API_KEY && put composio-api-key "$COMPOSIO_API_KEY"; unset COM
 
 To turn it off, set `composio_apps = false`, apply and deploy. The connections stay, at Composio and in
 the database, and work again when it is back on.
+
+## Memory
+
+Scoped per-person long-term memory runs on AWS Bedrock AgentCore Memory (`infra/envs/dev/memory.tf`,
+ORY-363, ORY-399). Off by default (`agentcore_memory = false`): no memory resource, strategy, IAM
+policy or `HUB_MEMORY_ID` is created until you turn it on, and Settings hides the Memory tab.
+
+1. **Turn it on:** set `agentcore_memory = true` (and `memory_region`, default `"ap-south-1"`) in
+   `dev.tfvars`.
+2. **Apply:** run `tofu plan -var-file=dev.tfvars -out=dev.tfplan` and `tofu apply dev.tfplan`.
+   This provisions the `aws_bedrockagentcore_memory` resource, its `SEMANTIC` and `USER_PREFERENCE`
+   extraction strategies, a least-privilege IAM policy on `hub_task` scoped strictly to that
+   memory's ARN, and injects `HUB_MEMORY_ID` and `HUB_MEMORY_REGION` into the `hub` container.
+3. **Deploy** the hub so the running ECS service picks up the new task definition.
+4. **Check it:** tell your agent to remember a preference in one chat, open a new chat and ask about
+   it, then open **Settings → Memory** to inspect, edit or forget it. If memory calls fail, the hub
+   fails open and logs `memory: unavailable:` with the AWS error name only.
+
+To turn it off, set `agentcore_memory = false`, apply and deploy.
 
 ## Upgrading eve
 

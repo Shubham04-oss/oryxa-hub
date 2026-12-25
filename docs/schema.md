@@ -465,6 +465,10 @@ Where events come from:
   `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal.
   `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
   row's.
+- **Memory:** `person__remember`, `person__forget`, the `/eve/v1/hub/memories` routes
+  (`agent/lib/memory-routes.ts`) and `member.removed` cleanup publish `memory.saved`,
+  `memory.changed`, `memory.deleted` and `memory.cleared` with record ids and deleted counts only,
+  never memory content or queries.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
   sign-in publishes `org.created` (when it created the organization), `person.created` and
   `agent.created`, in that order, after its transaction commits. A request that rolls back or
@@ -511,7 +515,8 @@ whose write is gone fails it too.
 | `member.reactivated` | `target`, `role` (`admin` or `member`) | audit | Yes |
 | `org.changed` | `fields`: `["name"]` | audit | Yes |
 | `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
-| `memory.written`, `memory.removed` | `slot` | audit | Later |
+| `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
+| `memory.cleared` | `deleted`: count of deleted records | audit | Yes |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
 | `brief.sent` | `items` | audit | Later |
 
