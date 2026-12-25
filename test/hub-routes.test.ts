@@ -136,7 +136,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         headers,
         body: body && method !== "GET" ? JSON.stringify(body) : undefined,
       }),
-      { params, waitUntil: (task) => background.push(task) },
+      {
+        params,
+        waitUntil: (task) => background.push(task),
+        attachSession: () => assert.fail("only the Mac's line reaches a session"),
+      },
     );
     await Promise.all(background);
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -1240,6 +1244,7 @@ describe("without WorkOS (`eve dev`)", () => {
       const response = await handler(new Request("http://127.0.0.1:3000/eve/v1/hub/x"), {
         params: {},
         waitUntil: () => {},
+        attachSession: () => assert.fail("only the Mac's line reaches a session"),
       });
       assert.equal(response.status, 404, name);
       assert.equal(((await response.json()) as Answer).code, "not_configured", name);

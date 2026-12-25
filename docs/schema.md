@@ -530,6 +530,7 @@ whose write is gone fails it too.
 - Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;
   `cache_write_tokens` are cache writes **(call)**, which the usage ledger holds in its own column.
 - `duration_ms` is wall time from the turn's start to its end, including any wait for the person.
+- A reply that paused while the Mac slept publishes one, as it pauses. Its rest publishes none.
 
 `turn.failed` is published when a turn fails, and when a failing session ends its turn. A turn the
 person cancels publishes nothing. Its `code` is eve's (such as `MODEL_CALL_FAILED`), never the

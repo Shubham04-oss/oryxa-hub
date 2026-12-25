@@ -4,7 +4,7 @@
 | --- | --- |
 | **Pages / Surfaces** | `Settings → Apps`, `/connected`, `Chat → Connect Card`, `Chat → App Approval Card`, `Chat → Tool Row` |
 | **Routes / Entry Points** | `/settings` (tab `apps`), `/connected`, `/chat/$id` |
-| **Who sees it** | Signed-in person (Web & Mac main window; hidden when `COMPOSIO_API_KEY` is unset / `404 not_configured`) |
+| **Who sees it** | Signed-in person inside the Mac app main window (hidden when `COMPOSIO_API_KEY` is unset / `404 not_configured`); regular browsers hitting `/connected` hand off via `oryxa://connected` |
 | **Linear Issues** | `ORY-403` (Milestone 3 · Agentic tools) |
 | **Status** | **Approved by owner (2026-12-23) — In Progress** |
 
@@ -43,8 +43,11 @@
 4. Composio redirects to the project's **verifier URL**: `https://hub.<domain>/connected?session_uri=…`.
    *(Must be a web page, not an API redirect, because `__Host-hub_session` is `SameSite=Strict` and is
    not sent on cross-site redirects — and Cloudflare Tunnel blocks eve's own callback paths.)*
-5. `/connected` calls `POST /eve/v1/hub/connections/complete` `{ sessionUri }` from our own origin and
-   strips `session_uri` from the URL bar.
+5. In the system browser (outside the Mac app), `/connected` strips `session_uri` from the URL bar
+   and hands it off to `oryxa://connected?session_uri=…` (with **Open in Oryxa Hub** and **Download
+   for Mac**, never completing OAuth or signing in inside a regular browser). Inside the Mac app,
+   `/connected` strips `session_uri`, calls `POST /eve/v1/hub/connections/complete` `{ sessionUri }`
+   from our own origin, and navigates back to the originating chat or `Settings → Apps`.
 6. Hub calls Composio's `complete_auth` with the verified person's `${orgId}:${personId}`, matches the
    returned `account_id` against that person's pending row, binds it to the session, sets
    `connected_at = now()`, and publishes `connection.connected`.
@@ -135,19 +138,27 @@ classification. Any tool not listed is hidden via `tools: { allow }` and denied 
 
 ### B. OAuth Return Page (`/connected`)
 - Standalone lightweight route (no chat panel needed).
-- Immediately reads `session_uri` from query params, strips it from browser history via
-  `history.replaceState`, and calls `POST /eve/v1/hub/connections/complete` once.
-- If signed out (`401 sign_in_required`), redirects to `/sign-in?returnTo=/connected?...` (or holds
-  in-memory/session flow; link lasts 10 minutes).
+- Immediately reads `session_uri` from query params and strips it from browser history via
+  `history.replaceState`.
+- **Outside the Mac app (regular browser):** Never calls `/eve/v1/auth/me` or
+  `POST /eve/v1/hub/connections/complete` and offers no in-browser finish fallback. When
+  `session_uri` is present, triggers `oryxa://connected?session_uri=…` once and shows **Open in
+  Oryxa Hub** + **Download for Mac**; when `session_uri` is missing, shows `"That link has expired."`
+  with **Open Oryxa Hub** (`oryxa://open`) + **Download for Mac**.
+- **Inside the Mac app:** Calls `POST /eve/v1/hub/connections/complete` once. If signed out
+  (`401 sign_in_required`), redirects to `/sign-in?returnTo=/connected?...` (link lasts 10 minutes).
+  On success, returns automatically to the saved return path (`/chat/$id` or `/settings?tab=apps`)
+  or falls back to `/settings?tab=apps`.
 
-| State | Copy | Action |
+| Surface & State | Copy | Action |
 | --- | --- | --- |
-| Working | `"Connecting your app…"` | None |
-| Done (same browser) | None — returns automatically to the `/chat/$id` or `/settings` tab they left | Auto-redirect |
-| Done (from Mac app in external browser) | `"Gmail is connected. Go back to Oryxa Hub."` | None |
-| `404 link_expired` | `"That link has expired."` | **Connect again** (Settings → Apps) |
-| `409 wrong_person` | `"This link was started by someone else. Nothing was connected."` | **Go to Settings** |
-| `502 apps_unavailable` | `"That did not work."` | **Try again** |
+| Browser handoff (`session_uri` present) | `"Finish connecting in Oryxa Hub"` | **Open in Oryxa Hub** (`oryxa://connected?session_uri=…`), **Download for Mac** |
+| Browser handoff (`session_uri` missing) | `"That link has expired."` | **Open Oryxa Hub** (`oryxa://open`), **Download for Mac** |
+| Mac app · Working | `"Connecting your app…"` | None |
+| Mac app · Done | None — returns automatically to `/chat/$id` or `/settings?tab=apps` | Auto-redirect |
+| Mac app · `404 link_expired` | `"That link has expired."` | **Connect again** (`Settings → Apps`) |
+| Mac app · `409 wrong_person` | `"This link was started by someone else. Nothing was connected."` | **Settings** |
+| Mac app · `502 apps_unavailable` | `"That did not work."` | **Try again** |
 
 ### C. In-Chat Connect Card (from `connect_app` tool result)
 - Rendered inline in the conversation thread using `.ask` / `AskCard` styling:
@@ -172,9 +183,11 @@ classification. Any tool not listed is hidden via `tools: { allow }` and denied 
   `"Read a Notion page"`, `"Created an issue in Linear"`.
 
 ### F. Mac App Parity
-- **Cloud chat inside Mac app:** Works Day 1 with zero new `window.thisMac` IPC. External OAuth URLs
-  open automatically in Safari/Chrome via `desktop/src/rules.ts`'s `will-navigate` handler, finish on
-  `/connected`, and the Mac window refreshes `GET connections` on focus.
+- **Cloud chat inside Mac app:** Works with zero new `window.thisMac` IPC. External OAuth URLs open
+  automatically in Safari/Chrome via `desktop/src/rules.ts`'s `will-navigate` handler; `/connected`
+  hands `session_uri` back into the Mac app via `oryxa://connected?session_uri=…`, where the Mac app
+  completes `POST /eve/v1/hub/connections/complete` and returns to the chat or `Settings → Apps`
+  (which also refreshes `GET connections` on focus).
 - **Local Mac agents (Claude SDK / Codex):** Covered in [tools-and-mac.md](tools-and-mac.md) via ORY-394.
 
 ---

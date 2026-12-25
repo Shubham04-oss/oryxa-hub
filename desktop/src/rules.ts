@@ -42,6 +42,9 @@ export function route(url: string, origin: string): Route {
   return "refuse";
 }
 
+/** What an oryxa:// link asks the Mac app to do: focus the window, or open one of its pages. */
+export type DeepLink = { kind: "focus" } | { kind: "navigate"; path: string };
+
 /** The pages an oryxa:// link may open, and the one value each takes. */
 const links: Record<string, readonly string[]> = {
   connected: ["session_uri"],
@@ -49,21 +52,32 @@ const links: Record<string, readonly string[]> = {
 };
 
 /**
- * The web app's page an oryxa:// link opens, or none. Any page or app can send one, so it names a
- * page above with one value and nothing else, and the path is built afresh, never cut from the link.
+ * What an oryxa:// link may do, or nothing. Any page or app can send one, so `open` only raises
+ * the window, and every other host names a page above with one value and nothing else. The path is
+ * built afresh, never cut from the link.
  */
-export function deepLink(url: string): string | undefined {
+export function deepLink(url: string): DeepLink | undefined {
   const link = parse(url);
-  if (link?.protocol !== "oryxa:" || !Object.hasOwn(links, link.hostname)) return undefined;
+  if (link?.protocol !== "oryxa:") return undefined;
   if (!["", "/"].includes(link.pathname)) return undefined;
   if (link.username || link.password || link.port || link.hash) return undefined;
+  if (link.hostname === "open") {
+    // Reject trailing `?`, `#`, empty userinfo (`@`), or empty port (`:`) that URL normalizes away.
+    return /^oryxa:\/\/open\/?$/i.test(url) ? { kind: "focus" } : undefined;
+  }
+  if (!Object.hasOwn(links, link.hostname)) return undefined;
   const [param, ...more] = link.searchParams;
   if (!param || more.length > 0) return undefined;
   const [name, value] = param;
   if (!links[link.hostname]?.includes(name)) return undefined;
   // the hub's own limits for a session_uri (agent/lib/hub-routes.ts)
   if (!value || value.length > 2000 || /\p{Cc}/u.test(value)) return undefined;
-  return `/${link.hostname}?${new URLSearchParams({ [name]: value })}`;
+  return { kind: "navigate", path: `/${link.hostname}?${new URLSearchParams({ [name]: value })}` };
+}
+
+/** Picks which cold-launch link wins before the first window opens: a plain focus never drops a token link. */
+export function pendingDeepLink(waiting: DeepLink | undefined, action: DeepLink): DeepLink {
+  return action.kind === "navigate" || !waiting ? action : waiting;
 }
 
 /** A permission is granted only to the web app's own pages, and only from the list above. */

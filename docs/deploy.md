@@ -299,8 +299,10 @@ for 10 seconds; wait before step 9.
 
 ## 9. The check
 
-1. **Sign up.** Open `https://hub.<domain>/sign-up` in a browser. Enter an address `signup_allow`
-   allows, then the code WorkOS emails you, then a team name. You land in the web app, signed in.
+1. **Sign up.** Open the Oryxa Hub Mac app pointed at `https://hub.<domain>` and choose Sign up
+   (opening `https://hub.<domain>/sign-up` in a regular browser shows the macOS download gate).
+   Enter an address `signup_allow` allows, then the code WorkOS emails you, then a team name. You
+   land in the app, signed in.
 2. **Chat.** Start a conversation and tell the agent something to remember for the next message,
    such as a word. It replies.
 3. **Restart the service.** The hub is away for about a minute:
@@ -343,7 +345,10 @@ tofu apply dev.tfplan
 ```
 
 When a change needs both, deploy the hub first: the web app then never calls a route the hub
-does not serve yet.
+does not serve yet. When a `web/` change depends on new Mac app behavior (such as the macOS-only
+web gate's `oryxa://` handoff, which requires `desktop-v0.2.0` or later because `desktop-v0.1.0`
+has no `oryxa://` handler), release the Mac app ([mac-release.md](mac-release.md)) before
+deploying the new `web/` build to Cloudflare with `tofu apply`.
 
 ## Alarms
 

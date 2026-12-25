@@ -12,7 +12,7 @@ import {
 import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
 import { forgetConnectReturn } from "./data/connections.ts";
-import { forgetSeat } from "./data/this-mac.ts";
+import { forgetSeat, isMacApp } from "./data/this-mac.ts";
 import { forgetNotifications } from "./notify.ts";
 
 export type { Person };
@@ -66,11 +66,19 @@ export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
 }
 
 export function Auth({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<Session["status"]>("loading");
+  // Regular browsers only see the macOS gate and handoff screens, so skip /auth/me outside the app.
+  const [status, setStatus] = useState<Session["status"]>(() =>
+    isMacApp() ? "loading" : "signed-out",
+  );
   const [person, setPerson] = useState<Person>();
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   const reload = useCallback(() => {
+    if (!isMacApp()) {
+      setPerson(undefined);
+      setStatus("signed-out");
+      return;
+    }
     setStatus("loading");
     whoIsSignedIn().then(
       (who) => {
@@ -81,7 +89,9 @@ export function Auth({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  useEffect(reload, [reload]);
+  useEffect(() => {
+    if (isMacApp()) reload();
+  }, [reload]);
 
   const session = useMemo<Session>(
     () => ({

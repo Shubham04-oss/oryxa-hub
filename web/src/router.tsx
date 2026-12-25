@@ -5,20 +5,38 @@ import {
   createRouter,
   Navigate,
   Outlet,
+  useLocation,
 } from "@tanstack/react-router";
 import { newChatId } from "./data/chats.ts";
+import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { ConnectedPage } from "./pages/connected.tsx";
 import { InvitePage } from "./pages/invite.tsx";
+import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
+// Only the two browser-to-Mac handoff routes render outside the Mac app.
+const BROWSER_PATHS = new Set(["/connected", "/invite"]);
+
+const normalizePath = (pathname: string) => pathname.replace(/\/+$/, "") || "/";
+
+function Root() {
+  const { pathname } = useLocation();
+  if (!isMacApp() && !BROWSER_PATHS.has(normalizePath(pathname))) return <MacOnlyPage />;
+  return <Outlet />;
+}
+
+function NotFound() {
+  return isMacApp() ? <p>Not available.</p> : <MacOnlyPage />;
+}
+
 const root = createRootRoute({
-  component: Outlet,
-  notFoundComponent: () => <p>Not available.</p>,
+  component: Root,
+  notFoundComponent: NotFound,
 });
 
 // Both screens keep where the person was going, so signing in returns there.
@@ -43,10 +61,8 @@ const signUp = createRoute({
 const connected = createRoute({
   getParentRoute: () => root,
   path: "/connected",
-  validateSearch: (search: Record<string, unknown>): { session_uri?: string; finish?: "here" } => ({
+  validateSearch: (search: Record<string, unknown>): { session_uri?: string } => ({
     session_uri: text(search.session_uri),
-    // the person chose this browser over the Mac app, then had to sign in (pages/connected.tsx)
-    finish: search.finish === "here" ? "here" : undefined,
   }),
   component: ConnectedPage,
 });

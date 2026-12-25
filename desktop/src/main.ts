@@ -20,12 +20,14 @@ import type { Question } from "./local/driver.ts";
 import { macLink } from "./local/link.ts";
 import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
+  type DeepLink,
   deepLink,
   isSession,
   macHeader,
   minSize,
   oneByOne,
   pages,
+  pendingDeepLink,
   permits,
   popup,
   type Rect,
@@ -176,6 +178,15 @@ function createWindow(url = origin) {
   return win;
 }
 
+/** Raises the existing hub window without navigating, or creates it if closed. */
+function focusWindow() {
+  const win = hub;
+  if (!win) return void createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 /** Opens one of the web app's pages, from the menu or a link, through the web app's own router. */
 function go(path: string) {
   const url = new URL(path, origin).href;
@@ -277,9 +288,10 @@ function serveHubChats() {
     if (!removed) link.signedIn();
     else if (cause !== "overwrite") link.close();
   });
-  // Asleep, nothing here answers: the hub is told at once, not when the network notices.
+  // Asleep, nothing here answers: the hub is told at once, not when the network notices. What was
+  // under way stays in memory, and goes on from there.
   powerMonitor.on("suspend", link.hangUp);
-  powerMonitor.on("resume", link.wake);
+  powerMonitor.on("resume", link.resume);
   // Another Mac of theirs may have taken the line: it comes back with the person.
   app.on("browser-window-focus", link.wake);
   app.on("before-quit", link.close);
@@ -380,13 +392,17 @@ app.on("activate", () => {
 // the app is ready, so this listens from the first line and the link waits for the first window. It
 // carries a one-time token: a link that is refused is dropped without a word.
 let started = false;
-let waiting: string | undefined;
+let waiting: DeepLink | undefined;
+function handleDeepLink(action: DeepLink) {
+  if (action.kind === "focus") focusWindow();
+  else go(action.path);
+}
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  const path = deepLink(url);
-  if (!path) return;
-  if (started) go(path);
-  else waiting = path;
+  const action = deepLink(url);
+  if (!action) return;
+  if (started) handleDeepLink(action);
+  else waiting = pendingDeepLink(waiting, action);
 });
 
 void app.whenReady().then(() => {
@@ -407,6 +423,8 @@ void app.whenReady().then(() => {
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
   started = true;
-  createWindow(waiting && new URL(waiting, origin).href);
+  const first = waiting;
+  waiting = undefined;
+  createWindow(first?.kind === "navigate" ? new URL(first.path, origin).href : undefined);
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });

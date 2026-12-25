@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { authApi, HubError, isCode, type Organization } from "../data/auth.ts";
+import { isMacApp, MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
 import { Button, Icon, Loading, Mascot } from "../ui.tsx";
 import { normalizeCode, oneAtATime } from "./sign-in.tsx";
 
@@ -25,6 +26,7 @@ export type InviteScreen =
   | { kind: "lookup-error"; error: "slow_down" | "unreachable" }
   | { kind: "invalid" }
   | { kind: "accepted"; organizationName: string }
+  | { kind: "open-mac"; organizationName: string; macLink: string }
   | { kind: "removed" }
   | { kind: "joining"; organizationName: string }
   | {
@@ -73,7 +75,7 @@ const inviteErrorLines: Record<InviteError, string> = {
 function readInviteToken(): string | undefined {
   if (typeof window === "undefined") return undefined;
   const params = new URLSearchParams(window.location.search);
-  return params.get("token") ?? params.get("invitation_token") ?? undefined;
+  return params.get("token") || params.get("invitation_token") || undefined;
 }
 
 function stripInviteToken(): void {
@@ -85,10 +87,6 @@ function stripInviteToken(): void {
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
-const inMacApp = () =>
-  typeof document !== "undefined" &&
-  (document.documentElement.classList.contains("mac-app") || window.thisMac !== undefined);
-
 type LookupState =
   | { state: "loading" }
   | { state: "invalid" }
@@ -97,10 +95,11 @@ type LookupState =
   | { state: "pending"; organizationName: string; email: string; expiresAt: string };
 
 export function InvitePage() {
+  const mac = isMacApp();
   const session = useSession();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { token?: string; invitation_token?: string };
-  const arrived = search.token ?? search.invitation_token ?? readInviteToken();
+  const arrived = (search.token || search.invitation_token || undefined) ?? readInviteToken();
   const [token, setToken] = useState(arrived);
   const currentTokenRef = useRef(token);
   const [lookup, setLookup] = useState<LookupState>(() =>
@@ -135,8 +134,9 @@ export function InvitePage() {
   }
 
   // Strip the invitation token from the address bar immediately so it stays out of history/screenshots.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run whenever a new token arrives in the URL.
   useEffect(() => {
-    if (arrived) stripInviteToken();
+    stripInviteToken();
   }, [arrived]);
 
   // Clear signingOut spinner once session transitions out of signed-in/removed or sign-out fails.
@@ -339,6 +339,8 @@ export function InvitePage() {
 
   const screen = resolveScreen({
     lookup,
+    inMacApp: mac,
+    token,
     sessionStatus: session.status,
     currentEmail: session.person?.email ?? null,
     step,
@@ -347,17 +349,12 @@ export function InvitePage() {
     error,
   });
 
-  const macLink =
-    token && !inMacApp() && lookup.state === "pending"
-      ? `oryxa://invite?token=${encodeURIComponent(token)}`
-      : undefined;
-
   return (
     <InviteView
       screen={screen}
       code={code}
       busy={busy || signingOut}
-      macLink={macLink}
+      inMacApp={mac}
       onCodeChange={(next) => {
         setError(undefined);
         setCode(next);
@@ -375,6 +372,8 @@ export function InvitePage() {
 
 function resolveScreen(input: {
   lookup: LookupState;
+  inMacApp: boolean;
+  token?: string;
   sessionStatus: "loading" | "signed-out" | "signed-in" | "removed" | "unreachable";
   currentEmail: string | null;
   step: "ready" | "code" | "organization" | "joining" | "removed";
@@ -382,13 +381,30 @@ function resolveScreen(input: {
   resent: boolean;
   error?: InviteError;
 }): InviteScreen {
-  const { lookup, sessionStatus, currentEmail, step, organizations, resent, error } = input;
+  const {
+    lookup,
+    inMacApp,
+    token,
+    sessionStatus,
+    currentEmail,
+    step,
+    organizations,
+    resent,
+    error,
+  } = input;
   if (step === "removed") return { kind: "removed" };
   if (lookup.state === "loading") return { kind: "loading" };
   if (lookup.state === "error") return { kind: "lookup-error", error: lookup.error };
   if (lookup.state === "invalid") return { kind: "invalid" };
   if (lookup.state === "accepted") {
     return { kind: "accepted", organizationName: lookup.organizationName };
+  }
+  if (!inMacApp) {
+    return {
+      kind: "open-mac",
+      organizationName: lookup.organizationName,
+      macLink: `oryxa://invite?token=${encodeURIComponent(token ?? "")}`,
+    };
   }
   if (step === "joining") return { kind: "joining", organizationName: lookup.organizationName };
   if (sessionStatus === "loading") return { kind: "loading" };
@@ -450,7 +466,7 @@ export function InviteView(props: {
   screen: InviteScreen;
   code: string;
   busy: boolean;
-  macLink?: string;
+  inMacApp?: boolean;
   onCodeChange: (code: string) => void;
   onRetryLookup: () => void;
   onSendCode: () => void;
@@ -460,7 +476,8 @@ export function InviteView(props: {
   onAccept: () => void;
   onSwitchAccount: () => void;
 }) {
-  const { screen, code, busy, macLink } = props;
+  const { screen, code, busy } = props;
+  const inMac = props.inMacApp ?? isMacApp();
   const fieldId = useId();
   const errorId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -550,16 +567,62 @@ export function InviteView(props: {
               </div>
             )}
 
-            {screen.kind === "invalid" && (
-              <Link to="/sign-in" className="btn other">
-                Sign in
-              </Link>
-            )}
+            {screen.kind === "invalid" &&
+              (inMac ? (
+                <Link to="/sign-in" className="btn other">
+                  Sign in
+                </Link>
+              ) : (
+                <div className="sign-in-actions">
+                  <a href="oryxa://open" className="btn do">
+                    Open Oryxa Hub
+                  </a>
+                  <a
+                    href={MAC_DOWNLOAD_URL}
+                    className="btn other"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Download for Mac
+                  </a>
+                </div>
+              ))}
 
-            {screen.kind === "accepted" && (
-              <Link to="/sign-in" className="btn do">
-                Sign in
-              </Link>
+            {screen.kind === "accepted" &&
+              (inMac ? (
+                <Link to="/sign-in" className="btn do">
+                  Sign in
+                </Link>
+              ) : (
+                <div className="sign-in-actions">
+                  <a href="oryxa://open" className="btn do">
+                    Open Oryxa Hub
+                  </a>
+                  <a
+                    href={MAC_DOWNLOAD_URL}
+                    className="btn other"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Download for Mac
+                  </a>
+                </div>
+              ))}
+
+            {screen.kind === "open-mac" && (
+              <div className="sign-in-actions">
+                <a href={screen.macLink} className="btn do">
+                  Open in Oryxa Hub
+                </a>
+                <a
+                  href={MAC_DOWNLOAD_URL}
+                  className="btn other"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Download for Mac
+                </a>
+              </div>
             )}
 
             {screen.kind === "signed-out-send" && (
@@ -581,11 +644,6 @@ export function InviteView(props: {
                   </Button>
                 </div>
                 {errorLine}
-                {macLink && (
-                  <a href={macLink} className="btn other small">
-                    Open Oryxa Hub
-                  </a>
-                )}
               </form>
             )}
 
@@ -623,11 +681,6 @@ export function InviteView(props: {
                   >
                     Send a new code
                   </button>
-                  {macLink && (
-                    <a href={macLink} className="sign-in-link">
-                      Open Oryxa Hub
-                    </a>
-                  )}
                 </div>
               </form>
             )}
@@ -661,11 +714,6 @@ export function InviteView(props: {
                 <Button kind="do" waiting={busy} onClick={props.onAccept}>
                   {busy ? "Joining" : "Join team"}
                 </Button>
-                {macLink && (
-                  <a href={macLink} className="btn other small">
-                    Open Oryxa Hub
-                  </a>
-                )}
               </div>
             )}
 
@@ -675,11 +723,6 @@ export function InviteView(props: {
                 <Button kind="do" waiting={busy} onClick={props.onSwitchAccount}>
                   {busy ? "Signing out" : "Sign out and switch account"}
                 </Button>
-                {macLink && (
-                  <a href={macLink} className="sign-in-link">
-                    Open Oryxa Hub
-                  </a>
-                )}
               </div>
             )}
           </div>
@@ -705,6 +748,8 @@ function headingFor(screen: InviteScreen): readonly [title: string, line?: strin
         "Already accepted",
         `This invitation to ${screen.organizationName} has already been accepted.`,
       ];
+    case "open-mac":
+      return [`Join ${screen.organizationName}`, "Open this invitation in Oryxa Hub on your Mac."];
     case "removed":
       return ["Not available."];
     case "joining":

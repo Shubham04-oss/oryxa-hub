@@ -5,23 +5,30 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, afterEach, before, describe, mock, test } from "node:test";
 import { streamText, tool } from "ai";
+import type { SessionAuthContext } from "eve/context";
+import { emptySessionView, foldEvents } from "eve/events";
 import * as z from "zod";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import {
+  ASLEEP_MS,
   askMac,
   type Down,
   deliver,
   GRACE_MS,
   HEARTBEAT_MS,
   isLive,
+  MOST_ASLEEP,
   openLink,
+  type PostRest,
   type Step,
   turnOver,
   type Up,
+  wentOn,
 } from "#lib/mac-link.ts";
 import {
   askedIn,
@@ -29,6 +36,7 @@ import {
   isCatalog,
   KEEP_ALIVE_MS,
   macModel,
+  saysAsleep,
   withoutMacSteps,
 } from "#lib/mac-model.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -194,7 +202,59 @@ describe("the line to a person's Mac", () => {
     assert.deepEqual(heard, [1, 2, 3]);
   });
 
-  test("a Mac away for longer loses the turn, and is told to stop it once back", async () => {
+  test("a Mac away for longer is asleep, and goes on where it was once it wakes", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const heard: unknown[] = [];
+    const first = macOn(openLink(ada, KEY));
+    askMac(ada, turnStep(), (event) => heard.push("n" in event ? event.n : event.type));
+    deliver(ada, KEY, [text(1)]);
+    await first.leave();
+    mock.timers.tick(GRACE_MS);
+    assert.deepEqual(heard, [1, "asleep"]);
+    // Awake for a moment and gone again, it is still only asked for the same step.
+    mock.timers.tick(ASLEEP_MS - 1);
+    await macOn(openLink(ada, KEY)).leave();
+    mock.timers.tick(ASLEEP_MS - 1);
+    const back = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(back.asked(), [turnStep()]);
+    deliver(ada, KEY, [text(1), text(2)]);
+    // At work on the rest for as long as it takes.
+    mock.timers.tick(ASLEEP_MS * 2);
+    deliver(ada, KEY, [text(3)]);
+    assert.deepEqual(heard, [1, "asleep", 2, 3], "and nothing it had told is heard twice");
+  });
+
+  test("the rest of a paused reply is dropped once the person went on without it", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const heard: string[] = [];
+    const first = macOn(openLink(ada, KEY));
+    const [paused, other] = [turnStep("ses_a.turn_1"), turnStep("ses_ab.turn_1")];
+    askMac(ada, paused, ({ type }) => heard.push(type));
+    askMac(ada, other, () => {});
+    // A turn still under way is no paused one.
+    wentOn(ada, "ses_a");
+    await settle();
+    assert.deepEqual(first.asked(), [paused, other]);
+    await first.leave();
+    mock.timers.tick(GRACE_MS);
+
+    wentOn(someone(), "ses_a");
+    wentOn(ada, "ses_a");
+    const back = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(back.asked(), [{ type: "stop", turn: "ses_a.turn_1" }, other]);
+    deliver(ada, KEY, [text(1)]);
+    assert.deepEqual(heard, ["asleep"]);
+    // Awake and at it already, it is told at once.
+    wentOn(ada, "ses_ab");
+    await settle();
+    assert.deepEqual(back.asked().at(-1), { type: "stop", turn: "ses_ab.turn_1" });
+  });
+
+  test("a paused reply is another Mac's, or a restarted app's, to finish never", async () => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
     const ada = someone();
     const heard: string[] = [];
@@ -202,10 +262,38 @@ describe("the line to a person's Mac", () => {
     askMac(ada, turnStep(), ({ type }) => heard.push(type));
     await first.leave();
     mock.timers.tick(GRACE_MS);
-    assert.deepEqual(heard, ["lost"]);
+    const other = macOn(openLink(ada, OTHER_KEY));
+    await settle();
+    assert.deepEqual(heard, ["asleep", "lost"]);
+    assert.deepEqual(other.asked(), []);
+  });
+
+  test("paused replies are waited for a day, and five at most", async () => {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const pauseOn = async (turns: string[]) => {
+      const mac = macOn(openLink(ada, KEY));
+      for (const turn of turns) askMac(ada, turnStep(turn), () => {});
+      await mac.leave();
+      mock.timers.tick(GRACE_MS);
+    };
+    const turns = Array.from({ length: MOST_ASLEEP + 1 }, (_, n) => `t${n}`);
+    await pauseOn(turns);
     const back = macOn(openLink(ada, KEY));
     await settle();
-    assert.deepEqual(back.asked(), [{ type: "stop", turn: "ses_a.turn_1" }]);
+    const [oldest, ...kept] = turns;
+    assert.deepEqual(back.asked(), [
+      { type: "stop", turn: oldest },
+      ...kept.map((turn) => turnStep(turn)),
+    ]);
+    await back.leave();
+    mock.timers.tick(ASLEEP_MS);
+    const late = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(
+      late.asked(),
+      kept.map((turn) => ({ type: "stop", turn })),
+    );
   });
 
   test("another Mac takes the line over, but never another Mac's half-done work", async () => {
@@ -243,7 +331,7 @@ describe("the line to a person's Mac", () => {
       assert.deepEqual(heard, []);
       const enqueue = mock.method(line, "enqueue");
       mock.timers.tick(GRACE_MS);
-      assert.deepEqual(heard, ["lost"], gone);
+      assert.deepEqual(heard, ["asleep"], gone);
       assert.equal(enqueue.mock.callCount(), 0, "its heartbeat stopped");
     }
   });
@@ -578,14 +666,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     return { cookie, person: { orgId, personId, role } };
   }
   type Headers = Record<string, string>;
-  const context = { params: {}, waitUntil: () => {} };
-  const dial = (headers: Headers, signal?: AbortSignal) =>
+  const attachSession = (_id: string): never => assert.fail("no reply of these is paused");
+  const context = { params: {}, waitUntil: () => {}, attachSession };
+  const dial = (headers: Headers, signal?: AbortSignal, more?: Partial<typeof context>) =>
     hub.openMacLink(
       new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", {
         headers: { origin: WEB, ...headers },
         ...(signal && { signal }),
       }),
-      context,
+      { ...context, ...more },
     );
   async function send(headers: Headers, body: unknown) {
     const response = await hub.macEvents(
@@ -620,6 +709,33 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(isLive(person, KEY), true);
     await line.body?.cancel();
     assert.equal(isLive(person, KEY), false);
+  });
+
+  test("a rest is posted to its own chat, as the person, and names the turn it is the rest of", async () => {
+    const { cookie, person } = await newPerson();
+    const reply = mock.fn(async (..._: unknown[]) => {});
+    const attached: string[] = [];
+    const attachSession = (id: string) => {
+      attached.push(id);
+      return { reply } as never;
+    };
+    const { body } = await dial({ cookie, "x-oryxa-mac": KEY }, undefined, { attachSession });
+    macOn(body as never);
+    const rest = { session: "ses_a", turn: "turn_1", app: "claude", text: "rd." } as const;
+    askMac(person, turnStep(), () => {}).rest(rest);
+    assert.deepEqual(attached, ["ses_a"]);
+    const [[text, options] = []] = reply.mock.calls.map((call) => call.arguments);
+    assert.equal(text, "rd.");
+    const { auth, idempotencyKey } = options as {
+      auth: SessionAuthContext;
+      idempotencyKey: string;
+    };
+    assert.deepEqual(personOf(auth), person);
+    assert.deepEqual(
+      [auth.attributes.mac_seat, auth.attributes.mac_rest_for],
+      ["claude", "turn_1"],
+    );
+    assert.equal(idempotencyKey, "mac-rest:turn_1");
   });
 
   test("a request from elsewhere, or one already gone, never takes a live Mac's line", async () => {
@@ -807,7 +923,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   /** The Mac and the model of one turn of a new person's. */
   async function onTheirMac() {
     const { person } = await newPerson();
-    const mac = macOn(openLink(person, KEY));
+    const rests: Parameters<PostRest>[0][] = [];
+    const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest)));
+    const mac = wake();
     const { model } = macModel({ person, app: "claude", session: "ses_a", turn: "turn_1" });
     let n = 0;
     let at = 1;
@@ -817,7 +935,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       at = step;
       n = 0;
     };
-    return { person, mac, model, say, next };
+    return { person, mac, model, say, next, wake, rests };
   }
   type Model = ReturnType<typeof macModel>["model"];
   async function partsOf({ stream }: Awaited<ReturnType<Model["doStream"]>>) {
@@ -1014,15 +1132,18 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ])
       assert.ok(!told.includes(MAY_HAVE_RUN), told);
 
-    // The same for a Mac that is gone.
+    // The same for a Mac that is asleep, and for an app that was opened again since.
     mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-    const { mac, model } = await onTheirMac();
+    const { mac, model, wake, rests } = await onTheirMac();
     const reply = partsOf(await model.doStream({ prompt: after(ran) }));
     await mac.leave();
     mock.timers.tick(GRACE_MS);
     const notice = (await reply).find(({ type }) => type === "text-delta");
-    assert.match(notice?.type === "text-delta" ? notice.delta : "", /stopped answering/);
-    assert.ok(notice?.type === "text-delta" && notice.delta.endsWith(MAY_HAVE_RUN));
+    assert.ok(notice?.type === "text-delta");
+    assert.equal(notice.delta, `Your Mac is asleep. ${MAY_HAVE_RUN}`);
+    assert.ok(saysAsleep(notice.delta));
+    wake(OTHER_KEY);
+    assert.match(rests[0]?.text ?? "", /^\n\nYour Mac app was restarted, .* check before/s);
   });
 
   test("a step from before a tool's answer, told late, is no sign that the Mac's agent got it", async () => {
@@ -1176,27 +1297,147 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "text", text: " \n " });
     say({ type: "end", end: "done" });
     const said = (await reply).content.map((part) => (part.type === "text" ? part.text : ""));
-    assert.equal(said.at(-1), "Done.");
+    assert.equal(said.at(-1)?.trim(), "Done.");
   });
 
-  test("a Mac that falls asleep ends the reply after a minute, without failing it", async () => {
+  test("words after a quiet while stay a paragraph of their own, though eve joins them to the last", async () => {
     mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-    const { mac, model, say } = await onTheirMac();
+    const { model, say } = await onTheirMac();
     const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
-    say({ type: "text", text: "Half a" });
-    await mac.leave();
+    say({ type: "text", text: "First." });
+    mock.timers.tick(KEEP_ALIVE_MS);
+    say({ type: "text", text: "\n\nSecond." });
+    say({ type: "end", end: "failed" });
+    mock.timers.reset();
+    const said = (await reply).flatMap((part) => (part.type === "text-delta" ? [part.delta] : []));
+    assert.match(said.join(""), /^First\.\n\nSecond\.\n\n\S/);
+  });
+
+  /** A reply that paused, a minute after its Mac went to sleep in the middle of a word and a step. */
+  async function asleep() {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const kit = await onTheirMac();
+    const reply = partsOf(await kit.model.doStream({ prompt: [user("Hi")] }));
+    kit.say({ type: "step", step: "s1", kind: "command", text: "make" });
+    kit.say({ type: "text", text: "Half a wo" });
+    await kit.mac.leave();
     mock.timers.tick(GRACE_MS);
     const parts = await reply;
+    mock.timers.reset();
+    return { ...kit, parts };
+  }
+
+  test("a Mac that falls asleep pauses the reply after a minute, without failing it", async () => {
+    const { parts, rests } = await asleep();
     assert.deepEqual(
       parts.map(({ type }) => type),
       [
-        ...["stream-start", "response-metadata", "text-start", "text-delta", "text-end"],
-        ...["text-start", "text-delta", "text-end", "finish"],
+        ...["stream-start", "response-metadata", "tool-call", "text-start", "text-delta"],
+        ...["text-delta", "text-end", "tool-result", "finish"],
       ],
     );
-    const [, , , , , , notice, , finish] = parts;
-    assert.match(notice?.type === "text-delta" ? notice.delta : "", /Your Mac stopped answering/);
+    const said = parts.flatMap((part) => (part.type === "text-delta" ? [part.delta] : []));
+    // The words the chat knows it by are a paragraph of their own.
+    assert.deepEqual(said, ["Half a wo", "\n\nYour Mac is asleep."]);
+    assert.ok(saysAsleep(said.join("")) && saysAsleep("Your Mac is asleep."));
+    for (const other of [undefined, "Half a wo", "Your Mac is asleep.\n\nNo, it woke up."])
+      assert.ok(!saysAsleep(other), other);
+    // It goes on there: it did not fail.
+    const step = parts.find(({ type }) => type === "tool-result");
+    assert.equal(step?.type === "tool-result" && step.result, "done");
+    const finish = parts.at(-1);
     assert.equal(finish?.type === "finish" && finish.finishReason.unified, "stop");
+    assert.deepEqual(rests, []);
+  });
+
+  test("the rest comes once it wakes, whole and once, from where it broke off", async () => {
+    const { person, wake, say, rests } = await asleep();
+    const mac = wake();
+    await settle();
+    const [again] = mac.asked();
+    assert.ok(again?.type === "turn" && again.at === 1);
+    // Told again from the top, as the Mac does.
+    const told = { turn: "ses_a.turn_1", at: 1 };
+    deliver(person, KEY, [
+      { ...told, n: 1, type: "step", step: "s1", kind: "command", text: "make" },
+      { ...told, n: 2, type: "text", text: "Half a wo" },
+    ]);
+    say({ type: "text", text: "rd. " });
+    say({ type: "stepped", step: "s1", outcome: "done" });
+    say({ type: "text", text: "Built." });
+    for (const step of ["s2", "s3"]) {
+      say({ type: "step", step, kind: "read", text: "Read a.txt" });
+      say({ type: "stepped", step, outcome: "done" });
+    }
+    assert.deepEqual(rests, [], "eve's reply() takes it whole");
+    say({ type: "text", text: "All good.\n" });
+    say({ type: "end", end: "done" });
+    say({ type: "end", end: "done" });
+    await settle();
+    const whole = { session: "ses_a", turn: "turn_1", app: "claude" };
+    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good." }]);
+    // It is over: the next line is asked for nothing.
+    const next = wake();
+    await settle();
+    assert.deepEqual(next.asked(), []);
+  });
+
+  test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {
+    for (const [said, end, text] of [
+      ["", { end: "done" }, "\n\nDone."],
+      ["rd.", { end: "failed" }, "rd.\n\nClaude could not finish this on your Mac."],
+      ["", { end: "limit" }, "\n\nYour Claude plan is used up for now."],
+    ] as const) {
+      const { wake, say, rests } = await asleep();
+      wake();
+      if (said) say({ type: "text", text: said });
+      say({ type: "end", ...end });
+      while (rests.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text }]);
+    }
+    // Opened again, the app knows nothing of it.
+    const { wake, rests } = await asleep();
+    const mac = wake(OTHER_KEY);
+    await settle();
+    assert.match(rests[0]?.text ?? "", /^\n\nYour Mac app was restarted, .* Ask again to go on\.$/);
+    assert.deepEqual([rests.length, mac.asked()], [1, []]);
+  });
+
+  test("with the turn over, a call to the hub's tool runs nothing, and the Mac is told so", async () => {
+    const { wake, say, next, rests } = await asleep();
+    const mac = wake();
+    const input = { name: "gmail__GMAIL_SEND_EMAIL" };
+    say({ type: "text", text: "rd." });
+    say({ type: "call", call: "c1", tool: "eve__tool", input });
+    await settle();
+    const down = mac.asked().at(-1);
+    assert.ok(down?.type === "result");
+    assert.match(String(down.output), /^This action was not run/);
+    const { output: _, ...rest } = down;
+    const at = { turn: "ses_a.turn_1", at: 2 };
+    assert.deepEqual(rest, { type: "result", ...at, call: "c1", isError: true, late: true });
+    // Lost on the way, that answer is asked for like any step.
+    await mac.leave();
+    const back = wake();
+    await settle();
+    assert.deepEqual(back.asked(), [down]);
+    next(2);
+    say({ type: "text", text: "I could not send it." });
+    say({ type: "end", end: "done" });
+    await settle();
+    assert.equal(rests[0]?.text, "rd.\n\nI could not send it.");
+  });
+
+  test("a rest the person went on without is never posted", async () => {
+    const { person, wake, say, rests } = await asleep();
+    const mac = wake();
+    say({ type: "text", text: "rd." });
+    // Told to the end, but how it ended is still being put into words.
+    say({ type: "end", end: "limit", until: "2026-12-24T12:30:00.000Z" });
+    wentOn(person, "ses_a");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(rests, []);
+    assert.deepEqual(mac.asked().at(-1), { type: "stop", turn: "ses_a.turn_1" });
   });
 
   test("quiet work is kept alive every 5 minutes, before the AI SDK gives it up", async () => {
@@ -1234,4 +1475,65 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       await model.doStream({ prompt: [user("Hi")], abortSignal: stop.signal });
     }, /stopped/);
   });
+});
+
+test("the rest of a reply is posted right after it alone, not once anything else was said", async () => {
+  const { default: hook } = await import("#hooks/mac-rest.ts");
+  const start = hook.events?.["turn.started"] as (event: unknown, ctx: unknown) => unknown;
+  let chats = 0;
+  /**
+   * The turns of a chat that are cancelled as they start. Each is what began it, what was said in it,
+   * and for a rest, the turn it is the rest of.
+   */
+  const cancelled = (...turns: (readonly ["message" | "rest", string, string?])[]) => {
+    const id = `ses_rest_${++chats}`;
+    let line = 0;
+    let before: object[] = [];
+    return turns.flatMap(([whose, value, mac_rest_for], n) => {
+      const [turnId, deliveryId, partId] = [`turn_${n}`, `delivery_${n}`, `part_${n}`];
+      const fact = (type: string, data: object, scope?: object) => ({
+        ...{ type, data, ...(scope && { scope }) },
+        meta: {
+          at: "2026-12-25T07:28:00.000Z",
+          position: { line: line++, index: 0 },
+          endOfLine: true,
+        },
+      });
+      const follows = n ? `turn_${n - 1}` : null;
+      const admitted = { deliveryId, ...(whose === "rest" && { reply: true }) };
+      const begun = [
+        fact("delivery.admitted", admitted),
+        fact("turn.started", { turnId, follows, cause: { deliveryId } }, { turnId }),
+        fact("delivery.consumed", { deliveryId, turnId, parts: [] }, { turnId }),
+      ];
+      // All that eve shows a hook: this turn, and the one before it.
+      const events = [...before, ...begun] as Parameters<typeof foldEvents>[1];
+      const view = foldEvents(emptySessionView(), events);
+      const cancel = mock.fn();
+      const auth = { current: mac_rest_for ? { attributes: { mac_rest_for } } : null };
+      start(begun[1], { view, cancel, session: { id, auth } });
+      const stopped = cancel.mock.callCount() > 0;
+      const text = { kind: "text", partId, phase: "reply", value };
+      const said = stopped ? [] : [fact("content.completed", text, { turnId })];
+      const how = stopped ? { outcome: "cancelled" } : { outcome: "completed", reply: [partId] };
+      before = [...begun, ...said, fact("turn.settled", { turnId, ...how }, { turnId })];
+      return stopped ? [turnId] : [];
+    });
+  };
+  const paused = ["message", "I found thr\n\nYour Mac is asleep."] as const;
+  const other = ["message", "From our cloud."] as const;
+  const restOf = (turn: string) => ["rest", "ee of them.", turn] as const;
+  assert.deepEqual(cancelled(paused, restOf("turn_0")), []);
+  // Their next message was already waiting when the rest came.
+  assert.deepEqual(cancelled(paused, other, restOf("turn_0")), ["turn_2"]);
+  assert.deepEqual(cancelled(paused, other), [], "never a person's own message");
+  // The answer to that paused too: it gets its own rest, and never the first one's.
+  const both = [paused, paused, restOf("turn_0")] as const;
+  assert.deepEqual(cancelled(...both, restOf("turn_1")), ["turn_2"]);
+  assert.deepEqual(cancelled(...both, other, restOf("turn_1")), ["turn_2", "turn_4"]);
+  assert.deepEqual(cancelled(paused, ...both, restOf("turn_1"), restOf("turn_2")), [
+    "turn_3",
+    "turn_4",
+  ]);
+  assert.deepEqual(cancelled(paused, ["rest", "ee of them."]), ["turn_1"], "one of no known turn");
 });

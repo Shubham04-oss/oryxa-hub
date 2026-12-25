@@ -129,8 +129,17 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   once. A comment every 25 seconds keeps the line alive. A person has one line: a second Mac takes it
   over, and the first waits until its person comes back to it.
 - **A line that drops.** The Mac has 60 seconds to come back. The hub then asks again for the step it
-  waits on, and the Mac tells it again from its log without doing it twice. After that, or when the app
-  itself restarted, the reply ends by saying that the Mac stopped answering.
+  waits on, and the Mac tells it again from its log without doing it twice.
+- **A Mac that sleeps.** After those 60 seconds the reply pauses: its turn ends on "Your Mac is asleep.",
+  and the chat shows that with a "Carry on in our cloud" button. Our cloud never steps in by itself, since
+  it costs us. When the same Mac wakes, it finishes the reply, and the hub posts the rest with eve's
+  `reply()`, which calls no model and publishes no second `turn.completed`. The chat shows the two as one
+  reply. Once the conversation went on without it, the rest is dropped and the Mac told to stop. The
+  rest names the turn it finishes, so one already on its way then never lands on a later reply
+  (`agent/hooks/mac-rest.ts`). The hub waits a day at most, for a person's last five paused replies. A
+  Mac that heard another one took the line, or that is signed out, does not dial again on waking.
+- **An app that restarted,** or another Mac on the line, can't finish what the first one began. It is not
+  asked to: the reply ends by saying so.
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
   As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
   test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30` (configured in `infra/envs/dev/ecs.tf`), it takes about 30 seconds.
@@ -151,9 +160,10 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   the line dropped or the app restarted, the agent is told that the action may already have run and to
   check before trying again.
 
-Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them;
-an attached file is only named to the Mac's agent; and what it says unasked, once a reply is over,
-reaches no chat.
+Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them,
+and a hub that restarts while a Mac sleeps forgets the rest it waited for; the steps after a pause are not
+shown, and a call to the hub's tools there is refused, since its turn is over; an attached file is only
+named to the Mac's agent; and what it says unasked, once a reply is over, reaches no chat.
 
 The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
 nothing.
@@ -199,7 +209,16 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 
 ## 8. The web app
 
-People also use a web app of ours, beside Slack. It shows and sets: what is waiting on you, your
+The hub's UI is hosted at `https://hub.<domain>` and loaded inside the Oryxa Hub macOS Electron app
+(`desktop/`, which appends `OryxaHubMac/<version>` to its user agent and exposes `window.thisMac`).
+Standalone browser access is gated (2026-12-25): outside the Mac app, every route except `/connected`
+and `/invite` renders a macOS download and `oryxa://open` handoff screen without calling
+`/eve/v1/auth/me` or `/eve/v1/hub/*`; `/connected` and `/invite` strip their one-time token from the
+URL bar and hand off to `oryxa://connected` or `oryxa://invite` (with a download link) rather than
+running sign-in or OAuth completion in the browser. `oryxa://open` raises the existing Mac window
+without navigating away from the open chat.
+
+Inside the Mac app, the web app shows and sets: what is waiting on you, your
 agents, timers, memory, usage and activity. It also offers chat with the main agent, on eve's own
 conversation routes. The web app holds no access logic; the hub decides.
 
