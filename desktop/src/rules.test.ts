@@ -8,6 +8,7 @@ import {
   minSize,
   oneByOne,
   pages,
+  pendingDeepLink,
   permits,
   popup,
   restoreBounds,
@@ -90,6 +91,19 @@ describe("an oryxa:// link", () => {
     for (const link of ["oryxa://open", "oryxa://open/"]) {
       assert.deepEqual(deepLink(link), { kind: "focus" }, link);
     }
+  });
+
+  test("never lets a cold-launch oryxa://open drop a pending invite or connected link", () => {
+    const focus = deepLink("oryxa://open");
+    const invite = deepLink("oryxa://invite?token=abc");
+    const connected = deepLink("oryxa://connected?session_uri=xyz");
+    assert.ok(focus && invite && connected);
+    assert.deepEqual(pendingDeepLink(undefined, focus), focus);
+    assert.deepEqual(pendingDeepLink(undefined, invite), invite);
+    assert.deepEqual(pendingDeepLink(invite, focus), invite);
+    assert.deepEqual(pendingDeepLink(connected, focus), connected);
+    assert.deepEqual(pendingDeepLink(focus, connected), connected);
+    assert.deepEqual(pendingDeepLink(invite, connected), connected);
   });
 
   test("opens the page it names, with its one value", () => {

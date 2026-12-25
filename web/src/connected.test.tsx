@@ -125,15 +125,10 @@ function completing(app = "gmail") {
 }
 
 describe("ConnectedView", () => {
-  it("renders working, done, expired, wrong-person and failed states", async () => {
+  it("renders working, expired, wrong-person and failed states", async () => {
     expect(await render(<ConnectedView state={{ status: "working" }} onRetry={noop} />)).toContain(
       "Connecting your app…",
     );
-
-    const done = await render(
-      <ConnectedView state={{ status: "done", app: "Gmail" }} onRetry={noop} />,
-    );
-    expect(done).toContain("Gmail is connected. Go back to Oryxa Hub.");
 
     const expired = await render(<ConnectedView state={{ status: "expired" }} onRetry={noop} />);
     expect(expired).toContain("That link has expired.");

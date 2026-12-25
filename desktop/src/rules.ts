@@ -75,6 +75,11 @@ export function deepLink(url: string): DeepLink | undefined {
   return { kind: "navigate", path: `/${link.hostname}?${new URLSearchParams({ [name]: value })}` };
 }
 
+/** Picks which cold-launch link wins before the first window opens: a plain focus never drops a token link. */
+export function pendingDeepLink(waiting: DeepLink | undefined, action: DeepLink): DeepLink {
+  return action.kind === "navigate" || !waiting ? action : waiting;
+}
+
 /** A permission is granted only to the web app's own pages, and only from the list above. */
 export function permits(permission: string, requestingUrl: string, origin: string): boolean {
   return allowed.has(permission) && parse(requestingUrl)?.origin === origin;

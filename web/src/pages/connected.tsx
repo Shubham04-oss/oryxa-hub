@@ -12,11 +12,7 @@ import { Removed } from "../frame.tsx";
 import { Icon, Notice } from "../ui.tsx";
 
 export type ConnectedState =
-  | { status: "working" }
-  | { status: "done"; app: string }
-  | { status: "expired" }
-  | { status: "wrong-person" }
-  | { status: "failed" };
+  { status: "working" } | { status: "expired" } | { status: "wrong-person" } | { status: "failed" };
 
 function readSessionUri(): string | undefined {
   if (typeof window === "undefined") return undefined;
@@ -169,9 +165,6 @@ export function ConnectedView(props: { state: ConnectedState; onRetry: () => voi
   return (
     <main className="bare">
       {props.state.status === "working" && <Notice icon="spinner">Connecting your app…</Notice>}
-      {props.state.status === "done" && (
-        <Notice icon="check">{props.state.app} is connected. Go back to Oryxa Hub.</Notice>
-      )}
       {props.state.status === "expired" && (
         <div className="notice-line" role="alert">
           <Icon name="alert" size={15} />

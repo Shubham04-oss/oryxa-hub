@@ -27,6 +27,7 @@ import {
   minSize,
   oneByOne,
   pages,
+  pendingDeepLink,
   permits,
   popup,
   type Rect,
@@ -400,7 +401,7 @@ app.on("open-url", (event, url) => {
   const action = deepLink(url);
   if (!action) return;
   if (started) handleDeepLink(action);
-  else waiting = action;
+  else waiting = pendingDeepLink(waiting, action);
 });
 
 void app.whenReady().then(() => {
@@ -421,6 +422,8 @@ void app.whenReady().then(() => {
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
   started = true;
-  createWindow(waiting?.kind === "navigate" ? new URL(waiting.path, origin).href : undefined);
+  const first = waiting;
+  waiting = undefined;
+  createWindow(first?.kind === "navigate" ? new URL(first.path, origin).href : undefined);
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });
