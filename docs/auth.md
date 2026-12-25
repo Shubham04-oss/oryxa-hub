@@ -452,7 +452,7 @@ The operator public key is configuration, not a secret.
   one, or with another person's; a `mac_seat` that the hub did not write changes nothing
   (`test/mac-link.test.ts`).
 - The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
-  neither page bridge names it (`desktop/src/rules.test.ts`).
+  the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog
   (`desktop/src/local/link.test.ts`).
 

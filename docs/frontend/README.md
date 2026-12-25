@@ -17,7 +17,7 @@ each spec get a yes and the matching Linear issues exist.
 | **Chat → App Approval Card & Tool Row** | `/chat/$id` (inline) | Signed-in person | [composio-and-mcp.md](composio-and-mcp.md) | **Now (Today · ORY-403)** | In Progress |
 | **Agent Panel → Tools** | Right panel (`tools` view) | Signed-in person (Web & Mac) | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
 | **Settings → This Mac** (expanded) | `/settings` (tab `mac`) | Mac app only (`window.thisMac`) | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
-| **Mac Unified Chat / Local Agent Window** | Main chat (ORY-394) / `⌘2` | Mac app only | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
+| **Mac Unified Chat** | Main chat (ORY-394) | Mac app only | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
 | **Mac Window: Your Own Tools** | Mac native window | Mac app only | [tools-and-mac.md](tools-and-mac.md) | Later (`ORY-404`) | Approved |
 | **Settings → Memory** | `/settings` (tab `memory`) | Signed-in person | [tools-and-mac.md](tools-and-mac.md) | After `ORY-363` spike (`ORY-399`) | Approved |
 | **Invite Acceptance** | `/invite` | Anyone with invite token | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |

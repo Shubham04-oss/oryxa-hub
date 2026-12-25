@@ -94,9 +94,20 @@ Two simple controls per agent:
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
-[desktop/README.md](../desktop/README.md)) reads the main agent's name, job, instructions and
-permission, and the person's profile, from it. What is said in that agent's own window (⌘2), and its
-files, stay on that Mac, and the hub knows nothing of them.
+[desktop/README.md](../desktop/README.md)) has no window or conversation of its own: it answers the
+hub's chat, with the main agent's name, job, instructions and permission, and the person's profile, as
+the hub sends them. Its files stay on that Mac.
+
+**Around the chat on the Mac (ORY-407, the owner's decision of 2026-12-25).** The Mac app adds four
+things, and none of them tells the hub anything:
+
+- **The workspace is a folder the person picks,** in the Mac's own dialog. Never the system's, their whole
+  home, or one with their logins, and never through Full Disk Access.
+- **An item in the menu bar** says whether the Mac is ready, working, reconnecting or signed out.
+- **Quick ask,** a shortcut the person picks from a short list, opens a new chat from any app.
+- **Notifications from the app's main process** say that a reply made on the Mac is over or needs an
+  answer, while the window is closed or not in front. They never say what about. A command that would
+  leave the workspace waits for the window to open, rather than being refused.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
 by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:
