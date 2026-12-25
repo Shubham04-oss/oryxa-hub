@@ -109,12 +109,17 @@ class FakeSqlStorage {
         id: String(bindings[0]),
         callback: String(bindings[1]),
         payload: bindings[2],
+        ...(bindings.length >= 5
+          ? { delayInSeconds: Number(bindings[3]), time: Number(bindings[4]) }
+          : { time: Number(bindings[3]) }),
       });
     } else if (q.startsWith("DELETE FROM container_schedules WHERE callback = ?")) {
       const cb = String(bindings[0]);
       for (const [id, row] of this.schedules) {
         if (row.callback === cb) this.schedules.delete(id);
       }
+    } else if (q.startsWith("DELETE FROM container_schedules WHERE id = ?")) {
+      this.schedules.delete(String(bindings[0]));
     } else if (q.startsWith("SELECT") && q.includes("container_schedules")) {
       rows = [...this.schedules.values()];
     }
@@ -567,6 +572,87 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     await takeOver4.json();
     await vm.onActivityExpired();
     assert.equal(harness.sql.meta.get("control"), "agent");
+  });
+
+  test("pads expireAbandonedControl schedules by +1s and reschedules if an alarm fires early at 59_300ms", async () => {
+    const harness = createFakeHarness({ bootDelayMs: 5 });
+    let clockMs = 1_766_600_000_700;
+    class ClockUserVm extends UserVm {
+      protected override nowMs(): number {
+        return clockMs;
+      }
+    }
+
+    const vm = new ClockUserVm(
+      harness.ctx as unknown as ConstructorParameters<typeof UserVm>[0],
+      harness.env,
+    );
+    await harness.awaitInit();
+
+    const expirySchedules = () =>
+      [...harness.sql.schedules.values()].filter((s) => s.callback === "expireAbandonedControl");
+
+    // Take over with 0 live sockets: schedules disconnect grace with +1s padding (61s).
+    const takeOver = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver.status, 200);
+    await takeOver.json();
+
+    const initial = expirySchedules();
+    assert.equal(initial.length, 1);
+    assert.equal(initial[0]?.delayInSeconds, Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000) + 1);
+    const initialId = String(initial[0]?.id);
+
+    // Simulate `@cloudflare/containers` Math.floor alarm rounding firing early at 59_300 ms.
+    clockMs += 59_300;
+    await vm.expireAbandonedControl();
+    // Simulate Container.alarm() deleting the fired schedule row right after callback returns.
+    harness.sql.schedules.delete(initialId);
+
+    // Control must still belong to person AND a fresh schedule must be armed for remaining 700ms (+1s => 2s).
+    assert.equal(harness.sql.meta.get("control"), "person");
+    assert.equal(
+      harness.r2Objects.has(`vms/${ORG_ID}/${PERSON_ID}/browser-profile.tar.zst.enc`),
+      false,
+      "early alarm must not prematurely expire or back up control",
+    );
+    const rescheduled = expirySchedules();
+    assert.equal(rescheduled.length, 1, "early alarm must reschedule instead of dropping timer");
+    assert.notEqual(rescheduled[0]?.id, initialId);
+    assert.equal(rescheduled[0]?.delayInSeconds, 2);
+
+    // Once 60_000+ ms passes, the rescheduled callback expires control cleanly and backs up browser profile.
+    clockMs += 700;
+    await vm.expireAbandonedControl();
+    assert.equal(harness.sql.meta.get("control"), "agent");
+    assert.equal(expirySchedules().length, 0);
+    assert.equal(
+      harness.r2Objects.has(`vms/${ORG_ID}/${PERSON_ID}/browser-profile.tar.zst.enc`),
+      true,
+      "automatic Give back must persist browser-profile snapshot",
+    );
+
+    // Also verify early alarm firing near the 30-minute hard TTL reschedules using min(idle, hard).
+    const takeOver2 = await vm.fetch(
+      await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+    );
+    assert.equal(takeOver2.status, 200);
+    await takeOver2.json();
+    // Simulate live-view disconnect just 10s before the 30m hard cap (hardRemaining < idleRemaining).
+    clockMs += CONTROL_MAX_MS - 10_000;
+    harness.sql.meta.set("control_disconnected_at", String(clockMs));
+    await vm.expireAbandonedControl();
+    assert.equal(harness.sql.meta.get("control"), "person");
+    const bounded = expirySchedules();
+    assert.equal(bounded.length, 1);
+    assert.equal(bounded[0]?.delayInSeconds, 11);
+
+    // Advance past the 30m hard cap and verify clean expiry.
+    clockMs += 10_000;
+    await vm.expireAbandonedControl();
+    assert.equal(harness.sql.meta.get("control"), "agent");
+    assert.equal(expirySchedules().length, 0);
   });
 
   test("cleanup/status/close calls never wake a wiped or sleeping VM or clear the wiped flag", async () => {

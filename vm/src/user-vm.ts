@@ -145,6 +145,13 @@ export class UserVm extends Container<Env> {
     this.deleteSchedules("expireAbandonedControl");
   }
 
+  async #scheduleControlExpiry(remainingMs: number): Promise<void> {
+    this.deleteSchedules("expireAbandonedControl");
+    // Pad by +1s because `@cloudflare/containers` `schedule(seconds, ...)` floors timestamps to whole seconds.
+    const delaySeconds = Math.max(1, Math.ceil(remainingMs / 1000) + 1);
+    await this.schedule(delaySeconds, "expireAbandonedControl", {});
+  }
+
   /**
    * Automatically returns browser control to the agent when a Take over expires (30 min hard cap)
    * or has had zero connected live-view viewers for >= 60s.
@@ -153,7 +160,7 @@ export class UserVm extends Container<Env> {
     if (this.#control() !== "person") return false;
     const now = this.nowMs();
     const expiresAt = Number(this.#getMeta("control_expires_at") ?? "0") || 0;
-    const disconnectedAt = Number(this.#getMeta("control_disconnected_at") ?? "0") || 0;
+    let disconnectedAt = Number(this.#getMeta("control_disconnected_at") ?? "0") || 0;
     const hardExpired = expiresAt === 0 || now >= expiresAt;
     const idleExpired =
       this.#activeLiveClients.size === 0 &&
@@ -162,13 +169,16 @@ export class UserVm extends Container<Env> {
 
     if (!hardExpired && !idleExpired) {
       if (this.#activeLiveClients.size === 0 && disconnectedAt === 0) {
+        disconnectedAt = now;
         this.#setMeta("control_disconnected_at", String(now));
-        void this.schedule(
-          Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
-          "expireAbandonedControl",
-          {},
-        ).catch(() => {});
       }
+      const hardRemaining = expiresAt - now;
+      const idleRemaining =
+        this.#activeLiveClients.size === 0
+          ? disconnectedAt + CONTROL_DISCONNECT_GRACE_MS - now
+          : Number.POSITIVE_INFINITY;
+      const remainingMs = Math.min(idleRemaining, hardRemaining);
+      await this.#scheduleControlExpiry(remainingMs).catch(() => {});
       return false;
     }
 
@@ -652,12 +662,14 @@ export class UserVm extends Container<Env> {
     const markLiveDisconnected = () => {
       if (!this.#activeLiveClients.delete(server)) return;
       if (this.#activeLiveClients.size === 0 && this.#control() === "person") {
-        this.#setMeta("control_disconnected_at", String(this.nowMs()));
-        void this.schedule(
-          Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
-          "expireAbandonedControl",
-          {},
-        ).catch(() => {});
+        const now = this.nowMs();
+        this.#setMeta("control_disconnected_at", String(now));
+        const expiresAt = Number(this.#getMeta("control_expires_at") ?? "0") || 0;
+        const remainingMs =
+          expiresAt > 0
+            ? Math.min(CONTROL_DISCONNECT_GRACE_MS, Math.max(0, expiresAt - now))
+            : CONTROL_DISCONNECT_GRACE_MS;
+        void this.#scheduleControlExpiry(remainingMs).catch(() => {});
       }
     };
 
@@ -815,17 +827,12 @@ export class UserVm extends Container<Env> {
         const now = this.nowMs();
         this.#setMeta("control", "person");
         this.#setMeta("control_expires_at", String(now + CONTROL_MAX_MS));
-        this.deleteSchedules("expireAbandonedControl");
         if (this.#activeLiveClients.size === 0) {
           this.#setMeta("control_disconnected_at", String(now));
-          await this.schedule(
-            Math.ceil(CONTROL_DISCONNECT_GRACE_MS / 1000),
-            "expireAbandonedControl",
-            {},
-          );
+          await this.#scheduleControlExpiry(CONTROL_DISCONNECT_GRACE_MS);
         } else {
           this.#deleteMeta("control_disconnected_at");
-          await this.schedule(Math.ceil(CONTROL_MAX_MS / 1000), "expireAbandonedControl", {});
+          await this.#scheduleControlExpiry(CONTROL_MAX_MS);
         }
       } else {
         this.#resetControlMeta();

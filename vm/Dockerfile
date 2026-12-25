@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sudo \
     tar \
     tigervnc-standalone-server \
+    tini \
     util-linux \
     zstd \
     && rm -rf /var/lib/apt/lists/*
@@ -75,4 +76,5 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 EXPOSE 8080
 
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "/opt/oryxa-daemon/daemon/server.ts"]
