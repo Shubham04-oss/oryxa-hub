@@ -318,6 +318,42 @@ describe("the event subscribers", needsDatabase, () => {
         type: "ownership.transferred",
         data: { from: PERSON, to: TARGET, self_role: "admin" },
       },
+      {
+        id: eventId("memory.saved", PERSON, "mem_1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "memory.saved",
+        data: { memory: "mem_1" },
+      },
+      {
+        id: eventId("memory.changed", PERSON, "mem_1", "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "memory.changed",
+        data: { memory: "mem_1" },
+      },
+      {
+        id: eventId("memory.deleted", PERSON, "mem_1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "memory.deleted",
+        data: { memory: "mem_1" },
+      },
+      {
+        id: eventId("memory.cleared", PERSON, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "memory.cleared",
+        data: { deleted: 3 },
+      },
     ];
     for (const event of teamEvents) {
       assert.equal(await handle("usage", events, event), "ignored", event.type);

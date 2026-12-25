@@ -1,0 +1,852 @@
+import { randomUUID } from "node:crypto";
+import type { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
+import { defineMemoryProvider, type MemoryScope } from "eve/memory";
+import { defineTool } from "eve/tools";
+import * as z from "zod";
+import { urlSetting } from "#lib/auth.ts";
+import { type Person, personOf } from "#lib/auth-person.ts";
+import { eventId, publish } from "#lib/events.ts";
+import { recalledMemory } from "#lib/read-page.ts";
+
+/** AgentCore Memory settings (docs/design.md, section 4). Null when HUB_MEMORY_ID is unset. */
+export type MemorySettings = {
+  memoryId: string;
+  region: string;
+  /** Optional API endpoint override (https, or http on loopback for the local stand-in). */
+  endpoint?: string;
+};
+
+/** One durable memory record belonging to a person. */
+export type MemoryRecordItem = {
+  id: string;
+  content: string;
+  createdAt: string;
+};
+
+/** Minimal AWS SDK client surface so tests can inject a stand-in client directly when needed. */
+export type MemorySdkClient = Pick<BedrockAgentCoreClient, "send">;
+
+/** AgentCore Memory could not be reached, timed out, or refused the request. */
+export class MemoryUnavailable extends Error {
+  override name = "MemoryUnavailable";
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const REGION = /^[a-z]{2}-[a-z0-9-]+-\d$/;
+const MEMORY_ID = /^[\w-]{1,128}$/;
+export const MEMORY_RECORD_ID = /^[\w-]{1,128}$/;
+const CLIENT_TOKEN = /^[A-Za-z0-9](?:-*[A-Za-z0-9]){32,255}$/;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const RECALLED_TAG = /<recalled_memory\b/i;
+// Longer text may hold line breaks and tabs; never NUL or other ASCII control characters.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+const CONTROL_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+
+export const MAX_MEMORY_LENGTH = 1000;
+export const MAX_LIST_MEMORIES = 200;
+const RECALL_TOP_K = 10;
+const RECALL_TIMEOUT_MS = 2_500;
+const CAPTURE_TIMEOUT_MS = 5_000;
+const CRUD_TIMEOUT_MS = 8_000;
+const DELETE_BATCH_SIZE = 50;
+
+/** AgentCore Memory settings from the environment, or null when HUB_MEMORY_ID is unset. */
+export function memoryFromEnv(env: NodeJS.ProcessEnv = process.env): MemorySettings | null {
+  const memoryId = env.HUB_MEMORY_ID?.trim();
+  if (!memoryId) return null;
+  if (!MEMORY_ID.test(memoryId)) {
+    throw new Error("HUB_MEMORY_ID must contain only letters, digits, underscores and hyphens");
+  }
+  const region = env.HUB_MEMORY_REGION?.trim() || "ap-south-1";
+  if (!REGION.test(region)) {
+    throw new Error("HUB_MEMORY_REGION is not an AWS region, such as ap-south-1");
+  }
+  const rawEndpoint = env.HUB_MEMORY_ENDPOINT?.trim();
+  const endpoint = rawEndpoint ? urlSetting("HUB_MEMORY_ENDPOINT", rawEndpoint).origin : undefined;
+  return { memoryId, region, endpoint };
+}
+
+function assertUuid(value: string, label: string): string {
+  if (!UUID.test(value)) throw new Error(`invalid ${label} for memory scope`);
+  return value;
+}
+
+/**
+ * Strict per-person namespace in AgentCore Memory: `/users/<orgId>/<personId>`.
+ * Always derived from verified session auth, never from model or request arguments.
+ */
+export function memoryNamespace(person: Pick<Person, "orgId" | "personId">): string {
+  const orgId = assertUuid(person.orgId, "orgId");
+  const personId = assertUuid(person.personId, "personId");
+  return `/users/${orgId}/${personId}`;
+}
+
+/** Per-person actor identifier for AgentCore Memory conversational events. */
+export function memoryActorId(person: Pick<Person, "orgId" | "personId">): string {
+  const orgId = assertUuid(person.orgId, "orgId");
+  const personId = assertUuid(person.personId, "personId");
+  return `${orgId}_${personId}`;
+}
+
+/** Trims and checks memory text (1..1000 chars, no disallowed control characters); null if invalid. */
+export function validateMemoryText(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  if (!text || text.length > MAX_MEMORY_LENGTH || CONTROL_IN_TEXT.test(text)) return null;
+  return text;
+}
+
+/** Checks a memory record id; null if invalid. */
+export function validateMemoryRecordId(raw: unknown): string | null {
+  if (typeof raw !== "string" || !MEMORY_RECORD_ID.test(raw)) return null;
+  return raw;
+}
+
+/** Ensures a clientToken satisfies AgentCore's 33..256 alphanumeric/hyphen constraint deterministically. */
+export function normalizeClientToken(raw: string): string {
+  return CLIENT_TOKEN.test(raw) ? raw : eventId("memory.event", raw);
+}
+
+const errorName = (error: unknown): string => {
+  if (error instanceof Error && error.name) return error.name;
+  return "Error";
+};
+
+function isNotFoundError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const err = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+  return err.name === "ResourceNotFoundException" || err.$metadata?.httpStatusCode === 404;
+}
+
+function logUnavailable(error: unknown): void {
+  // Error name only: never log memory text, queries, namespaces or emails.
+  console.error("memory: unavailable:", errorName(error));
+}
+
+function unavailable(error: unknown): never {
+  logUnavailable(error);
+  throw new MemoryUnavailable();
+}
+
+function combineSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+const clients = new Map<string, BedrockAgentCoreClient>();
+
+async function sdkClient(settings: MemorySettings): Promise<MemorySdkClient> {
+  const key = `${settings.region}|${settings.endpoint ?? ""}`;
+  const existing = clients.get(key);
+  if (existing) return existing;
+  const { BedrockAgentCoreClient } = await import("@aws-sdk/client-bedrock-agentcore");
+  const isLoopback = settings.endpoint ? LOOPBACK.has(new URL(settings.endpoint).hostname) : false;
+  const created = new BedrockAgentCoreClient({
+    region: settings.region,
+    ...(settings.endpoint && { endpoint: settings.endpoint }),
+    // Local stand-in needs no AWS credentials; real endpoints always use the task's IAM role.
+    ...(isLoopback && {
+      credentials: { accessKeyId: "stand-in", secretAccessKey: "stand-in" },
+    }),
+  });
+  clients.set(key, created);
+  return created;
+}
+
+function textOfContent(content: unknown): string {
+  if (typeof content !== "object" || content === null) return "";
+  const text = (content as { text?: unknown }).text;
+  return typeof text === "string" ? text.trim() : "";
+}
+
+function isoOfDate(value: unknown): string {
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  if (typeof value === "string" || typeof value === "number") {
+    const ms =
+      typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value);
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  return new Date(0).toISOString();
+}
+
+function belongsToNamespace(namespaces: readonly string[] | undefined, expected: string): boolean {
+  return Array.isArray(namespaces) && namespaces.includes(expected);
+}
+
+/** Direct AgentCore Memory operations, always partitioned by verified `memoryNamespace(person)`. */
+export function memoryStore(settings: MemorySettings, options: { client?: MemorySdkClient } = {}) {
+  const getClient = () => (options.client ? Promise.resolve(options.client) : sdkClient(settings));
+
+  async function listAll(
+    person: Pick<Person, "orgId" | "personId">,
+    opts: { signal?: AbortSignal; limit?: number; timeoutMs?: number } = {},
+  ): Promise<MemoryRecordItem[]> {
+    const namespace = memoryNamespace(person);
+    const limit = opts.limit;
+    const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+    try {
+      const [{ ListMemoryRecordsCommand }, client] = await Promise.all([
+        import("@aws-sdk/client-bedrock-agentcore"),
+        getClient(),
+      ]);
+      const items: MemoryRecordItem[] = [];
+      let nextToken: string | undefined;
+      do {
+        const pageSize =
+          limit !== undefined ? Math.min(100, Math.max(1, limit - items.length)) : 100;
+        const output = await client.send(
+          new ListMemoryRecordsCommand({
+            memoryId: settings.memoryId,
+            namespace,
+            maxResults: pageSize,
+            ...(nextToken && { nextToken }),
+          }),
+          { abortSignal },
+        );
+        for (const summary of output.memoryRecordSummaries ?? []) {
+          const id = validateMemoryRecordId(summary.memoryRecordId);
+          const content = textOfContent(summary.content);
+          if (!id || !content) continue;
+          // Defense-in-depth: never surface a record outside the caller's exact namespace.
+          if (summary.namespaces && !belongsToNamespace(summary.namespaces, namespace)) continue;
+          items.push({
+            id,
+            content,
+            createdAt: isoOfDate(summary.createdAt ?? summary.timestamp),
+          });
+        }
+        nextToken = output.nextToken;
+      } while (nextToken && (limit === undefined || items.length < limit));
+      items.sort(
+        (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id),
+      );
+      return limit !== undefined ? items.slice(0, limit) : items;
+    } catch (error) {
+      return unavailable(error);
+    }
+  }
+
+  async function getOwned(
+    person: Pick<Person, "orgId" | "personId">,
+    recordId: string,
+    opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<MemoryRecordItem | null> {
+    const id = validateMemoryRecordId(recordId);
+    if (!id) return null;
+    const namespace = memoryNamespace(person);
+    const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+    try {
+      const [{ GetMemoryRecordCommand }, client] = await Promise.all([
+        import("@aws-sdk/client-bedrock-agentcore"),
+        getClient(),
+      ]);
+      const output = await client.send(
+        new GetMemoryRecordCommand({
+          memoryId: settings.memoryId,
+          memoryRecordId: id,
+          namespace,
+        }),
+        { abortSignal },
+      );
+      const record = output.memoryRecord;
+      if (!record || record.memoryRecordId !== id) return null;
+      // Strict ownership check: a record without the caller's exact namespace does not exist to them.
+      if (!belongsToNamespace(record.namespaces, namespace)) return null;
+      return {
+        id,
+        content: textOfContent(record.content),
+        createdAt: isoOfDate(record.createdAt ?? record.timestamp),
+      };
+    } catch (error) {
+      if (isNotFoundError(error)) return null;
+      return unavailable(error);
+    }
+  }
+
+  return {
+    list: (
+      person: Pick<Person, "orgId" | "personId">,
+      opts: { signal?: AbortSignal; limit?: number; timeoutMs?: number } = {},
+    ) => listAll(person, { ...opts, limit: opts.limit ?? MAX_LIST_MEMORIES }),
+
+    getOwned,
+
+    async save(
+      person: Pick<Person, "orgId" | "personId">,
+      rawText: string,
+      opts: { signal?: AbortSignal; clientToken?: string; timeoutMs?: number } = {},
+    ): Promise<MemoryRecordItem> {
+      const text = validateMemoryText(rawText);
+      if (!text) throw new Error("invalid memory text");
+      const namespace = memoryNamespace(person);
+      const timestamp = new Date();
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+      try {
+        const [{ BatchCreateMemoryRecordsCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        const output = await client.send(
+          new BatchCreateMemoryRecordsCommand({
+            memoryId: settings.memoryId,
+            ...(opts.clientToken && { clientToken: normalizeClientToken(opts.clientToken) }),
+            records: [
+              {
+                requestIdentifier: randomUUID(),
+                namespaces: [namespace],
+                content: { text },
+                timestamp,
+              },
+            ],
+          }),
+          { abortSignal },
+        );
+        const created = output.successfulRecords?.[0];
+        const id = validateMemoryRecordId(created?.memoryRecordId);
+        if (!id || created?.status === "FAILED") {
+          throw Object.assign(new Error("memory create failed"), { name: "MemoryCreateFailed" });
+        }
+        return { id, content: text, createdAt: timestamp.toISOString() };
+      } catch (error) {
+        return unavailable(error);
+      }
+    },
+
+    async update(
+      person: Pick<Person, "orgId" | "personId">,
+      recordId: string,
+      rawText: string,
+      opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    ): Promise<MemoryRecordItem | null> {
+      const text = validateMemoryText(rawText);
+      if (!text) throw new Error("invalid memory text");
+      const existing = await getOwned(person, recordId, opts);
+      if (!existing) return null;
+      const namespace = memoryNamespace(person);
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+      try {
+        const [{ BatchUpdateMemoryRecordsCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        const output = await client.send(
+          new BatchUpdateMemoryRecordsCommand({
+            memoryId: settings.memoryId,
+            records: [
+              {
+                memoryRecordId: existing.id,
+                timestamp: new Date(),
+                content: { text },
+                namespaces: [namespace],
+                sourceNamespaces: [namespace],
+              },
+            ],
+          }),
+          { abortSignal },
+        );
+        const updated = output.successfulRecords?.[0];
+        if (!updated?.memoryRecordId || updated.status === "FAILED") {
+          throw Object.assign(new Error("memory update failed"), { name: "MemoryUpdateFailed" });
+        }
+        return { id: existing.id, content: text, createdAt: existing.createdAt };
+      } catch (error) {
+        return unavailable(error);
+      }
+    },
+
+    async remove(
+      person: Pick<Person, "orgId" | "personId">,
+      recordId: string,
+      opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    ): Promise<boolean> {
+      const existing = await getOwned(person, recordId, opts);
+      if (!existing) return false;
+      const namespace = memoryNamespace(person);
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+      try {
+        const [{ DeleteMemoryRecordCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        await client.send(
+          new DeleteMemoryRecordCommand({
+            memoryId: settings.memoryId,
+            memoryRecordId: existing.id,
+            namespace,
+          }),
+          { abortSignal },
+        );
+        return true;
+      } catch (error) {
+        if (isNotFoundError(error)) return false;
+        return unavailable(error);
+      }
+    },
+
+    async clear(
+      person: Pick<Person, "orgId" | "personId">,
+      opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    ): Promise<{ deleted: number }> {
+      const namespace = memoryNamespace(person);
+      const all = await listAll(person, { signal: opts.signal, timeoutMs: opts.timeoutMs });
+      if (all.length === 0) return { deleted: 0 };
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+      try {
+        const [{ BatchDeleteMemoryRecordsCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        let deleted = 0;
+        for (let i = 0; i < all.length; i += DELETE_BATCH_SIZE) {
+          const batch = all.slice(i, i + DELETE_BATCH_SIZE);
+          const output = await client.send(
+            new BatchDeleteMemoryRecordsCommand({
+              memoryId: settings.memoryId,
+              records: batch.map((item) => ({ memoryRecordId: item.id, namespace })),
+            }),
+            { abortSignal },
+          );
+          deleted += output.successfulRecords?.length ?? 0;
+          if ((output.failedRecords?.length ?? 0) > 0) {
+            throw Object.assign(new Error("memory batch delete failed"), {
+              name: "MemoryDeleteFailed",
+            });
+          }
+        }
+        return { deleted };
+      } catch (error) {
+        return unavailable(error);
+      }
+    },
+
+    async retrieve(
+      person: Pick<Person, "orgId" | "personId">,
+      query: string,
+      opts: { signal?: AbortSignal; topK?: number; timeoutMs?: number } = {},
+    ): Promise<MemoryRecordItem[]> {
+      const cleaned = query.trim().slice(0, 2000);
+      if (!cleaned) return [];
+      const namespace = memoryNamespace(person);
+      const topK = opts.topK ?? RECALL_TOP_K;
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? RECALL_TIMEOUT_MS);
+      try {
+        const [{ RetrieveMemoryRecordsCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        const output = await client.send(
+          new RetrieveMemoryRecordsCommand({
+            memoryId: settings.memoryId,
+            namespace,
+            searchCriteria: { searchQuery: cleaned, topK },
+            maxResults: topK,
+          }),
+          { abortSignal },
+        );
+        const items: MemoryRecordItem[] = [];
+        for (const summary of output.memoryRecordSummaries ?? []) {
+          const id = validateMemoryRecordId(summary.memoryRecordId);
+          const content = textOfContent(summary.content);
+          if (!id || !content) continue;
+          if (summary.namespaces && !belongsToNamespace(summary.namespaces, namespace)) continue;
+          items.push({
+            id,
+            content,
+            createdAt: isoOfDate(summary.createdAt ?? summary.timestamp),
+          });
+        }
+        return items;
+      } catch (error) {
+        return unavailable(error);
+      }
+    },
+
+    async recordEvent(
+      person: Pick<Person, "orgId" | "personId">,
+      input: {
+        sessionId: string;
+        clientToken: string;
+        messages: readonly { role: "user" | "assistant"; text: string }[];
+        timestamp?: Date;
+      },
+      opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    ): Promise<void> {
+      if (input.messages.length === 0) return;
+      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CAPTURE_TIMEOUT_MS);
+      try {
+        const [{ CreateEventCommand }, client] = await Promise.all([
+          import("@aws-sdk/client-bedrock-agentcore"),
+          getClient(),
+        ]);
+        await client.send(
+          new CreateEventCommand({
+            memoryId: settings.memoryId,
+            actorId: memoryActorId(person),
+            sessionId: input.sessionId,
+            eventTimestamp: input.timestamp ?? new Date(),
+            clientToken: normalizeClientToken(input.clientToken),
+            payload: input.messages.map((message) => ({
+              conversational: {
+                role: message.role === "user" ? "USER" : "ASSISTANT",
+                content: { text: message.text },
+              },
+            })),
+          }),
+          { abortSignal },
+        );
+      } catch (error) {
+        return unavailable(error);
+      }
+    },
+  };
+}
+
+type LooseMessage = {
+  role?: unknown;
+  content?: unknown;
+  kind?: unknown;
+  summary?: unknown;
+  origin?: unknown;
+  metadata?: Record<string, unknown>;
+};
+
+function textPartsOf(content: unknown): string[] {
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  const texts: string[] = [];
+  for (const part of content) {
+    if (
+      typeof part === "object" &&
+      part !== null &&
+      (part as { type?: unknown }).type === "text" &&
+      typeof (part as { text?: unknown }).text === "string"
+    ) {
+      texts.push((part as { text: string }).text);
+    }
+  }
+  return texts;
+}
+
+function isInjectedOrFramework(message: LooseMessage, role: "user" | "assistant"): boolean {
+  if (message.summary === true) return true;
+  if (message.origin === "injected" || message.metadata?.["eve.origin"] === "injected") return true;
+  if (role === "user" && message.kind !== undefined && message.kind !== "user") return true;
+  return false;
+}
+
+function cleanMessageText(
+  message: LooseMessage,
+): { role: "user" | "assistant"; text: string } | null {
+  if (message.role !== "user" && message.role !== "assistant") return null;
+  if (isInjectedOrFramework(message, message.role)) return null;
+  const texts = textPartsOf(message.content);
+  if (texts.length === 0 || texts.some((text) => RECALLED_TAG.test(text))) return null;
+  const joined = texts.join("\n").trim();
+  if (!joined) return null;
+  return { role: message.role, text: joined };
+}
+
+/** Extracts only clean person-authored text from a turn's input for memory retrieval. */
+export function extractRecallQuery(input: readonly unknown[]): string {
+  const parts: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const clean = cleanMessageText(raw as LooseMessage);
+    if (clean?.role === "user") parts.push(clean.text);
+  }
+  return parts.join("\n").trim();
+}
+
+/**
+ * Extracts only the current turn's clean person/assistant text for event capture.
+ * Excludes recalled-memory blocks, tool calls/results, summaries, system and injected messages.
+ */
+export function extractCleanTurnMessages(
+  messages: readonly unknown[],
+  turnInput: readonly unknown[],
+): { role: "user" | "assistant"; text: string }[] {
+  const userTurn: { role: "user" | "assistant"; text: string }[] = [];
+  for (const raw of turnInput) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const clean = cleanMessageText(raw as LooseMessage);
+    if (clean?.role === "user") userTurn.push(clean);
+  }
+
+  // Collect clean assistant replies after the last genuine user message in the finished history.
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i];
+    if (typeof raw !== "object" || raw === null) continue;
+    const clean = cleanMessageText(raw as LooseMessage);
+    if (clean?.role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+
+  const out: { role: "user" | "assistant"; text: string }[] = [...userTurn];
+  if (out.length === 0 && lastUserIndex >= 0) {
+    const fallbackUser = cleanMessageText(messages[lastUserIndex] as LooseMessage);
+    if (fallbackUser) out.push(fallbackUser);
+  }
+  const start = lastUserIndex >= 0 ? lastUserIndex + 1 : 0;
+  for (let i = start; i < messages.length; i++) {
+    const raw = messages[i];
+    if (typeof raw !== "object" || raw === null) continue;
+    const clean = cleanMessageText(raw as LooseMessage);
+    if (clean?.role === "assistant") out.push(clean);
+  }
+  return out;
+}
+
+/** Resolves the verified person and double-checks that eve's resolved scope matches [orgId, personId]. */
+function verifiedPersonFor(
+  scope: MemoryScope,
+  auth: Parameters<typeof personOf>[0],
+): Person | null {
+  const person = personOf(auth);
+  if (!person) return null;
+  if (
+    !Array.isArray(scope.value) ||
+    scope.value.length !== 2 ||
+    scope.value[0] !== person.orgId ||
+    scope.value[1] !== person.personId
+  ) {
+    return null;
+  }
+  return person;
+}
+
+export type AgentCoreMemoryOptions = {
+  /** Resolves MemorySettings at runtime; defaults to memoryFromEnv(). */
+  settings?: () => MemorySettings | null;
+  /** Optional injected SDK client for unit tests. */
+  client?: MemorySdkClient;
+  /** Timeout for turn.started recall in ms (default 2500ms). */
+  recallTimeoutMs?: number;
+  /** Timeout for turn.completed event capture in ms (default 5000ms). */
+  captureTimeoutMs?: number;
+};
+
+/**
+ * eve memory provider backed by AWS Bedrock AgentCore Memory (ORY-363).
+ *
+ * Hybrid strategy:
+ * - Explicit remember/forget/list tools + Settings CRUD use direct memory record APIs for instant
+ *   visibility, exact user edits, and immediate verifiable deletion.
+ * - Automatic turn capture writes clean conversational events via CreateEvent (idempotent on
+ *   operationId) so AgentCore strategies can extract durable facts asynchronously.
+ * - Recall retrieves records scoped to `/users/<orgId>/<personId>` and wraps every record in
+ *   `recalledMemory(...)` so `seenAddress()` ignores URLs from memory.
+ */
+export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
+  const getSettings = options.settings ?? (() => memoryFromEnv());
+  const storeFor = () => {
+    const settings = getSettings();
+    return settings ? memoryStore(settings, { client: options.client }) : null;
+  };
+
+  return defineMemoryProvider({
+    recall: {
+      async "turn.started"(ctx) {
+        const store = storeFor();
+        if (!store) return null;
+        const person = verifiedPersonFor(ctx.memory.scope, ctx.session.auth.current);
+        if (!person) return null;
+        const query = extractRecallQuery(ctx.turn.input);
+        if (!query) return null;
+        if (ctx.abortSignal.aborted) return null;
+        try {
+          const records = await store.retrieve(person, query, {
+            signal: ctx.abortSignal,
+            topK: RECALL_TOP_K,
+            timeoutMs: options.recallTimeoutMs ?? RECALL_TIMEOUT_MS,
+          });
+          if (records.length === 0) return null;
+          return {
+            messages: records.map((record) => ({
+              id: record.id,
+              content: recalledMemory(record.content),
+            })),
+          };
+        } catch (error) {
+          // Fail open: recall errors or timeouts never break the person's turn.
+          if (!(error instanceof MemoryUnavailable)) logUnavailable(error);
+          return null;
+        }
+      },
+    },
+
+    capture: {
+      async "turn.completed"(ctx) {
+        const store = storeFor();
+        if (!store) return;
+        const person = verifiedPersonFor(ctx.memory.scope, ctx.session.auth.current);
+        if (!person) return;
+        if (ctx.abortSignal.aborted) return;
+        const clean = extractCleanTurnMessages(ctx.messages, ctx.turn.input);
+        if (clean.length === 0) return;
+        try {
+          await store.recordEvent(
+            person,
+            {
+              sessionId: ctx.session.id,
+              clientToken: ctx.operationId,
+              messages: clean,
+            },
+            {
+              signal: ctx.abortSignal,
+              timeoutMs: options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS,
+            },
+          );
+        } catch (error) {
+          // Fail open: capture failures are logged without content and never fail the turn.
+          if (!(error instanceof MemoryUnavailable)) logUnavailable(error);
+        }
+      },
+    },
+
+    async tools(ctx) {
+      const store = storeFor();
+      if (!store) return null;
+      const scopedPerson = verifiedPersonFor(ctx.memory.scope, ctx.session.auth.current);
+      if (!scopedPerson) return null;
+
+      const samePerson = (auth: Parameters<typeof personOf>[0]): Person => {
+        const current = personOf(auth);
+        if (
+          !current ||
+          current.orgId !== scopedPerson.orgId ||
+          current.personId !== scopedPerson.personId
+        ) {
+          throw new Error("Memory is scoped to the signed-in person.");
+        }
+        return current;
+      };
+
+      return {
+        remember: defineTool({
+          description:
+            "Save one concise durable fact or preference about the person for future conversations. " +
+            "Never save passwords, access tokens, one-time codes, payment details, or secrets.",
+          inputSchema: z.strictObject({
+            text: z
+              .string()
+              .trim()
+              .min(1)
+              .max(MAX_MEMORY_LENGTH)
+              .refine((value) => !CONTROL_IN_TEXT.test(value), {
+                message: "Memory text cannot contain control characters.",
+              })
+              .describe("The concise durable fact or preference to remember."),
+          }),
+          label: {
+            start: () => "Saving to memory",
+            complete: () => "Saved to memory",
+          },
+          async execute({ text }, toolCtx) {
+            const person = samePerson(toolCtx.session.auth.current);
+            const saved = await store.save(person, text, { signal: toolCtx.abortSignal });
+            await publish({
+              id: eventId("memory.saved", person.personId, saved.id),
+              version: 1,
+              time: new Date().toISOString(),
+              org: person.orgId,
+              person: person.personId,
+              session: toolCtx.session.id,
+              turn: toolCtx.session.turn.id,
+              type: "memory.saved",
+              data: { memory: saved.id },
+            });
+            return { saved: true, memory: saved };
+          },
+        }),
+
+        forget: defineTool({
+          description:
+            "Forget a saved memory by its ID, or find and forget matching memories when the person asks to forget something.",
+          inputSchema: z
+            .strictObject({
+              id: z
+                .string()
+                .trim()
+                .min(1)
+                .max(128)
+                .optional()
+                .describe("Exact memory ID from list to delete."),
+              query: z
+                .string()
+                .trim()
+                .min(1)
+                .max(400)
+                .optional()
+                .describe(
+                  "Short description of the memory to find and delete when no ID is known.",
+                ),
+            })
+            .superRefine((input, issueCtx) => {
+              if (!input.id && !input.query) {
+                issueCtx.addIssue({
+                  code: "custom",
+                  message: "Provide either id or query.",
+                });
+              }
+            }),
+          label: {
+            start: () => "Forgetting memory",
+            complete: () => "Forgot memory",
+          },
+          async execute({ id, query }, toolCtx) {
+            const person = samePerson(toolCtx.session.auth.current);
+            const deletedIds: string[] = [];
+            if (id) {
+              const removed = await store.remove(person, id, { signal: toolCtx.abortSignal });
+              if (removed) deletedIds.push(id);
+            } else if (query) {
+              const matches = await store.retrieve(person, query, {
+                topK: 5,
+                signal: toolCtx.abortSignal,
+              });
+              for (const match of matches) {
+                const removed = await store.remove(person, match.id, {
+                  signal: toolCtx.abortSignal,
+                });
+                if (removed) deletedIds.push(match.id);
+              }
+            }
+            const time = new Date().toISOString();
+            for (const deletedId of deletedIds) {
+              await publish({
+                id: eventId("memory.deleted", person.personId, deletedId),
+                version: 1,
+                time,
+                org: person.orgId,
+                person: person.personId,
+                session: toolCtx.session.id,
+                turn: toolCtx.session.turn.id,
+                type: "memory.deleted",
+                data: { memory: deletedId },
+              });
+            }
+            return { deleted: deletedIds.length, ids: deletedIds };
+          },
+        }),
+
+        list: defineTool({
+          description:
+            "List the person's saved memories with their IDs, content, and saved timestamps.",
+          inputSchema: z.strictObject({}),
+          label: {
+            start: () => "Checking memory",
+            complete: () => "Checked memory",
+          },
+          async execute(_input, toolCtx) {
+            const person = samePerson(toolCtx.session.auth.current);
+            const memories = await store.list(person, { signal: toolCtx.abortSignal });
+            return { memories };
+          },
+        }),
+      };
+    },
+  });
+}

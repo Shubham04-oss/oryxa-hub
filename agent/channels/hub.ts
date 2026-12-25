@@ -2,13 +2,17 @@ import { DELETE, defineChannel, GET, PATCH, POST, PUT } from "eve/channels";
 import { workosFromEnv } from "#lib/auth.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { memoryFromEnv } from "#lib/memory.ts";
+import { memoryHandlers } from "#lib/memory-routes.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
 const settings = workosFromEnv();
 const composio = composioFromEnv();
+const memory = memoryFromEnv();
 const hub = hubHandlers(settings, composio);
-const team = teamHandlers(settings, composio);
+const memories = memoryHandlers(settings, memory);
+const team = teamHandlers(settings, composio, memory);
 
 export default defineChannel({
   routes: [
@@ -27,6 +31,11 @@ export default defineChannel({
     POST("/eve/v1/hub/connections/complete", hub.completeConnection),
     PUT("/eve/v1/hub/connections/:app", hub.connect),
     DELETE("/eve/v1/hub/connections/:app", hub.disconnect),
+    GET("/eve/v1/hub/memories", memories.list),
+    POST("/eve/v1/hub/memories", memories.create),
+    PATCH("/eve/v1/hub/memories/:id", memories.update),
+    DELETE("/eve/v1/hub/memories", memories.clear),
+    DELETE("/eve/v1/hub/memories/:id", memories.remove),
     GET("/eve/v1/hub/browser/:id", hub.browser),
     PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
     GET("/eve/v1/hub/mac/link", hub.openMacLink),

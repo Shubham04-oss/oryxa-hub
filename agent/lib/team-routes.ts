@@ -31,6 +31,7 @@ import { type Query, transaction } from "#lib/db.ts";
 import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish, publishInOrder } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
+import { type MemorySettings, MemoryUnavailable, memoryFromEnv, memoryStore } from "#lib/memory.ts";
 import { type VmSettings, vmClient, vmFromEnv } from "#lib/vm.ts";
 
 type Context = {
@@ -260,6 +261,7 @@ const toUsageMetrics = (row: UsageBucketRow | undefined) => ({
 export function teamHandlers(
   settings: WorkosSettings | null,
   composioSettings?: ComposioSettings | null,
+  memorySettings?: MemorySettings | null,
 ) {
   const hub = settings && sessions(settings);
   const workos = settings ? workosClient(settings) : null;
@@ -575,6 +577,37 @@ export function teamHandlers(
         }
       }
 
+      // Post-commit: best-effort wipe of the removed member's AgentCore Memory records.
+      let memoryCleared = 0;
+      let activeMemory: MemorySettings | null = null;
+      try {
+        activeMemory = memorySettings === undefined ? memoryFromEnv() : memorySettings;
+      } catch (reason) {
+        console.error("memory: wipe failed:", {
+          personId: targetId,
+          error: reason instanceof Error ? reason.name : "Error",
+        });
+      }
+      if (activeMemory) {
+        try {
+          const cleared = await memoryStore(activeMemory).clear({
+            orgId: person.orgId,
+            personId: targetId,
+          });
+          memoryCleared = cleared.deleted;
+        } catch (reason) {
+          console.error("memory: wipe failed:", {
+            personId: targetId,
+            error:
+              reason instanceof MemoryUnavailable
+                ? reason.name
+                : reason instanceof Error
+                  ? reason.name
+                  : "Error",
+          });
+        }
+      }
+
       const time = now();
       const events: HubEvent[] = [
         {
@@ -621,6 +654,19 @@ export function teamHandlers(
                 person: person.personId,
                 type: "sandbox.wiped" as const,
                 data: { target_person: targetId },
+              },
+            ]
+          : []),
+        ...(memoryCleared > 0
+          ? [
+              {
+                id: eventId("memory.cleared", targetId, removed.changedAt),
+                version: 1 as const,
+                time,
+                org: person.orgId,
+                person: targetId,
+                type: "memory.cleared" as const,
+                data: { deleted: memoryCleared },
               },
             ]
           : []),

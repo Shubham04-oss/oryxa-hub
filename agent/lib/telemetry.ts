@@ -67,6 +67,8 @@ export const HUB_LINES = new Set([
   "event not published",
   "event refused",
   "hub database: idle connection lost:",
+  "memory: unavailable:",
+  "memory: wipe failed:",
   "sandbox: wipe failed:",
   "turn event not built",
   "workos: a one-time code was not sent:",
