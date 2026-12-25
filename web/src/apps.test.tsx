@@ -11,6 +11,7 @@ import { APP_PRIVACY_NOTE, AppsTab, AppsView } from "./pages/apps.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import { router } from "./router.tsx";
 import {
+  asMacApp,
   draw,
   loading,
   named,
@@ -349,6 +350,7 @@ describe("Settings → Apps tab integration", () => {
   });
 
   it("loads connections when Settings opens and refreshes when the window regains focus", async () => {
+    asMacApp();
     let state: "not_connected" | "connected" = "not_connected";
     let connectionFetches = 0;
     vi.stubGlobal("fetch", async (url: string) => {
@@ -400,6 +402,7 @@ describe("Settings → Apps tab integration", () => {
   });
 
   it("hides the Apps tab in SettingsPage when the hub answers 404 not_configured", async () => {
+    asMacApp();
     vi.stubGlobal("fetch", async (url: string) => {
       const path = url.replace("/eve/v1/", "");
       if (path === "health") return Response.json({ ok: true });
@@ -439,6 +442,7 @@ describe("Settings → Apps tab integration", () => {
   });
 
   it("keeps the Apps tab mounted and selected during a Try again reload from /settings", async () => {
+    asMacApp();
     let calls = 0;
     let finishRetry = (_response: Response) => {};
     vi.stubGlobal("fetch", async (url: string) => {

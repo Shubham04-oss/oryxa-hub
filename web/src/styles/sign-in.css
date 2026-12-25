@@ -199,6 +199,19 @@
   font-size: 14px;
 }
 
+.sign-in-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.sign-in-actions > .btn {
+  height: 38px;
+  padding: 0 20px;
+  font-size: 14px;
+}
+
 .sign-in-code > [type="submit"] {
   width: min(299px, 100%);
 }

@@ -95,15 +95,6 @@ export function rememberConnectReturn(person: string, path: string): void {
   } catch {}
 }
 
-/** Whether connecting an app started in this tab, by whoever was signed in then. */
-export function hasConnectReturn(): boolean {
-  try {
-    return Object.keys(sessionStorage).some((key) => key.startsWith(RETURN_PREFIX));
-  } catch {
-    return false;
-  }
-}
-
 /** Reads and clears the saved OAuth return path for this person in this tab, if any. */
 export function consumeConnectReturn(person: string): string | undefined {
   if (!person) return undefined;

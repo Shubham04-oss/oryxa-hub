@@ -20,12 +20,14 @@ import type { Question } from "./local/driver.ts";
 import { macLink } from "./local/link.ts";
 import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
+  type DeepLink,
   deepLink,
   isSession,
   macHeader,
   minSize,
   oneByOne,
   pages,
+  pendingDeepLink,
   permits,
   popup,
   type Rect,
@@ -174,6 +176,15 @@ function createWindow(url = origin) {
   win.once("ready-to-show", () => win.show());
   void win.loadURL(url);
   return win;
+}
+
+/** Raises the existing hub window without navigating, or creates it if closed. */
+function focusWindow() {
+  const win = hub;
+  if (!win) return void createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 /** Opens one of the web app's pages, from the menu or a link, through the web app's own router. */
@@ -380,13 +391,17 @@ app.on("activate", () => {
 // the app is ready, so this listens from the first line and the link waits for the first window. It
 // carries a one-time token: a link that is refused is dropped without a word.
 let started = false;
-let waiting: string | undefined;
+let waiting: DeepLink | undefined;
+function handleDeepLink(action: DeepLink) {
+  if (action.kind === "focus") focusWindow();
+  else go(action.path);
+}
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  const path = deepLink(url);
-  if (!path) return;
-  if (started) go(path);
-  else waiting = path;
+  const action = deepLink(url);
+  if (!action) return;
+  if (started) handleDeepLink(action);
+  else waiting = pendingDeepLink(waiting, action);
 });
 
 void app.whenReady().then(() => {
@@ -407,6 +422,8 @@ void app.whenReady().then(() => {
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
   started = true;
-  createWindow(waiting && new URL(waiting, origin).href);
+  const first = waiting;
+  waiting = undefined;
+  createWindow(first?.kind === "navigate" ? new URL(first.path, origin).href : undefined);
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });

@@ -65,17 +65,23 @@
   1. Page immediately strips `token` from the URL bar (`history.replaceState`) and posts `{ token }` to
      `POST /eve/v1/auth/invite/lookup` (token stays in JSON body, out of access logs and tunnel path
      regexes).
-  2. *Not signed in:* Pre-fills read-only email → `POST /auth/code/start { email, invitationToken }` →
-     6-digit code → `POST /auth/code/verify { email, code, invitationToken }` → WorkOS
-     `authenticateWithMagicAuth` accepts the invite and issues org-scoped tokens → `personFor` applies
-     `org_invitation.role`, marks accepted, publishes `invitation.accepted`, sets `__Host-hub_session`.
-  3. *Already signed in (same email):* One click **Join team** → `POST /auth/invite/accept { token }` →
-     verifies email match (`403 email_mismatch` otherwise), calls WorkOS `acceptInvitation` +
-     `authenticateWithRefreshToken` into the new org, creates `person` with `org_invitation.role`, and
-     rotates `__Host-hub_session`.
-  4. *Already signed in (different email):* Prompts to **Sign out and switch account** while keeping the
-     in-memory token.
-- **Path B — Invitee ignores the link and goes straight to `/sign-in`:**
+  2. *Outside the Mac app (regular browser):* Never calls `/eve/v1/auth/me`, signs in, or accepts in
+     the browser. For a pending invite, renders **Open in Oryxa Hub** (`oryxa://invite?token=…`) and
+     **Download for Mac**; for invalid or already-accepted invites, renders **Open Oryxa Hub**
+     (`oryxa://open`) and **Download for Mac**. Clicking **Open in Oryxa Hub** hands the token into
+     the Mac app at `/invite?token=…`.
+  3. *Inside the Mac app — not signed in:* Pre-fills read-only email →
+     `POST /auth/code/start { email, invitationToken }` → 6-digit code →
+     `POST /auth/code/verify { email, code, invitationToken }` → WorkOS `authenticateWithMagicAuth`
+     accepts the invite and issues org-scoped tokens → `personFor` applies `org_invitation.role`,
+     marks accepted, publishes `invitation.accepted`, sets `__Host-hub_session`.
+  4. *Inside the Mac app — already signed in (same email):* One click **Join team** →
+     `POST /auth/invite/accept { token }` → verifies email match (`403 email_mismatch` otherwise),
+     calls WorkOS `acceptInvitation` + `authenticateWithRefreshToken` into the new org, creates
+     `person` with `org_invitation.role`, and rotates `__Host-hub_session`.
+  5. *Inside the Mac app — already signed in (different email):* Prompts to **Sign out and switch
+     account** while keeping the in-memory token.
+- **Path B — Invitee ignores the link and goes straight to `/sign-in` in the Mac app:**
   - After `code/verify` proves email ownership, if the user has no active org yet, the hub checks
     `workos.userManagement.listInvitations({ email })` **before** checking `HUB_SIGNUP_ALLOW`:
     - 1 pending invite → auto-accepts, refreshes into that org, signs in.
@@ -166,18 +172,21 @@
 ## 5. Notion-Ready Frontend Requirements Spec
 
 ### A. Invite Acceptance Page (`/invite`)
-- Standalone auth screen matching `web/src/pages/sign-in.tsx` (in Mac app, add `/invite` to
+- Standalone auth screen matching `web/src/pages/sign-in.tsx` (in the Mac app, `/invite` is in
   `windowMode()` in `desktop/src/rules.ts` so it opens as the `920×680` pop-up).
 - Strips `token` / `invitation_token` from URL bar immediately on mount.
+- **Outside the Mac app (regular browser):** Calls only public `POST /eve/v1/auth/invite/lookup`
+  (never `/eve/v1/auth/me`, sign-in, or accept) and hands off to the Mac app via `oryxa://`.
 
 | State | Copy & UI | Action |
 | --- | --- | --- |
 | Loading | `<Loading />` while calling `POST /auth/invite/lookup` | None |
-| Invalid / expired / revoked (`404`) | `"This invitation is no longer valid. Ask your team admin for a new one."` | Link to `/sign-in` |
-| Already accepted | `"This invitation to <OrgName> has already been accepted."` | **Sign in** (`/sign-in`) |
-| Pending + signed out | `"Join <OrgName>"`, read-only email, **Send sign-in code** → 6-digit `OTPField` | Completes & redirects to `/` |
-| Pending + signed in (same email) | `"Join <OrgName>"`, `"Signed in as <email>."` | **Join team** → reloads session → `/` |
-| Pending + signed in (different email) | `"This invitation is for <invite.email>. You are signed in as <me.email>."` | **Sign out and switch account** (keeps token in memory) |
+| Invalid / expired / revoked (`404`) | `"This invitation is no longer valid. Ask your team admin for a new one."` | Mac app: **Sign in** (`/sign-in`); browser: **Open Oryxa Hub** (`oryxa://open`), **Download for Mac** |
+| Already accepted | `"This invitation to <OrgName> has already been accepted."` | Mac app: **Sign in** (`/sign-in`); browser: **Open Oryxa Hub** (`oryxa://open`), **Download for Mac** |
+| Pending · regular browser | `"Join <OrgName>"`, `"Open this invitation in Oryxa Hub on your Mac."` | **Open in Oryxa Hub** (`oryxa://invite?token=…`), **Download for Mac** |
+| Pending · Mac app + signed out | `"Join <OrgName>"`, read-only email, **Send sign-in code** → 6-digit `OTPField` | Completes & redirects to `/` |
+| Pending · Mac app + signed in (same email) | `"Join <OrgName>"`, `"Signed in as <email>."` | **Join team** → reloads session → `/` |
+| Pending · Mac app + signed in (different email) | `"This invitation is for <invite.email>. You are signed in as <me.email>."` | **Sign out and switch account** (keeps token in memory) |
 
 ### B. Settings → Team (`/settings`, tab `team`)
 - **Active Members (all roles):** Avatar initial, `displayName` (fallback `email` / `"Unnamed"`),

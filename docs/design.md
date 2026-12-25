@@ -179,7 +179,16 @@ The upgrade drill (ORY-366) proves this before the first build relies on it.
 
 ## 8. The web app
 
-People also use a web app of ours, beside Slack. It shows and sets: what is waiting on you, your
+The hub's UI is hosted at `https://hub.<domain>` and loaded inside the Oryxa Hub macOS Electron app
+(`desktop/`, which appends `OryxaHubMac/<version>` to its user agent and exposes `window.thisMac`).
+Standalone browser access is gated (2026-12-25): outside the Mac app, every route except `/connected`
+and `/invite` renders a macOS download and `oryxa://open` handoff screen without calling
+`/eve/v1/auth/me` or `/eve/v1/hub/*`; `/connected` and `/invite` strip their one-time token from the
+URL bar and hand off to `oryxa://connected` or `oryxa://invite` (with a download link) rather than
+running sign-in or OAuth completion in the browser. `oryxa://open` raises the existing Mac window
+without navigating away from the open chat.
+
+Inside the Mac app, the web app shows and sets: what is waiting on you, your
 agents, timers, memory, usage and activity. It also offers chat with the main agent, on eve's own
 conversation routes. The web app holds no access logic; the hub decides.
 

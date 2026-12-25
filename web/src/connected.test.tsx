@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
-// /connected OAuth return page: URL stripping, single completion call, return-path navigation, the
-// hand-over to the Mac app, signed-out / 401 redirect through sign-in, and every error state.
+// /connected OAuth return page: URL stripping, Mac-only browser handoff (without a browser
+// fallback), and inside the Mac app single completion call, return-path navigation, signed-out /
+// 401 redirect through sign-in, and every error state.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { rememberConnectReturn } from "./data/connections.ts";
+import { MAC_DOWNLOAD_URL } from "./data/this-mac.ts";
 import { ConnectedView } from "./pages/connected.tsx";
 import { router } from "./router.tsx";
-import { draw, noop, press, render } from "./test-kit.tsx";
+import { asMacApp, draw, noop, press, render } from "./test-kit.tsx";
 
 const person = {
   id: "u1",
@@ -106,16 +108,27 @@ async function openConnected(url: string, sessionOverrides: Partial<Session> = {
   return { app, page, expireSpy };
 }
 
+/** The hub, noting every session_uri it is asked to complete. */
+function completing(app = "gmail") {
+  const uris: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/eve/v1/hub/connections/complete") {
+      uris.push(JSON.parse(String(init?.body)).sessionUri);
+      return Response.json({ app });
+    }
+    const answer = baseHub[url.replace("/eve/v1/", "")];
+    return answer
+      ? Response.json(answer)
+      : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
+  });
+  return uris;
+}
+
 describe("ConnectedView", () => {
-  it("renders working, done, expired, wrong-person and failed states", async () => {
+  it("renders working, expired, wrong-person and failed states", async () => {
     expect(await render(<ConnectedView state={{ status: "working" }} onRetry={noop} />)).toContain(
       "Connecting your app…",
     );
-
-    const done = await render(
-      <ConnectedView state={{ status: "done", app: "Gmail" }} onRetry={noop} />,
-    );
-    expect(done).toContain("Gmail is connected. Go back to Oryxa Hub.");
 
     const expired = await render(<ConnectedView state={{ status: "expired" }} onRetry={noop} />);
     expect(expired).toContain("That link has expired.");
@@ -135,9 +148,100 @@ describe("ConnectedView", () => {
   });
 });
 
-describe("ConnectedPage", () => {
-  it("strips session_uri and completes once in the browser the person chose", async () => {
+describe("ConnectedPage outside the Mac app (regular browser)", () => {
+  const uri = "https://c.test/s?a=1&b=2+3";
+  const from = `/connected?session_uri=${encodeURIComponent(uri)}`;
+  const link = `oryxa://connected?session_uri=${encodeURIComponent(uri)}`;
+
+  it("strips session_uri, hands off to oryxa://connected, offers Download for Mac, and never offers browser finish", async () => {
     const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const uris = completing();
+    const { app, page } = await openConnected(from);
+
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(window.location.pathname + window.location.search).toBe("/connected");
+    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
+    expect(page.textContent).not.toContain("Finish in this browser");
+
+    const open = page.querySelector<HTMLAnchorElement>("a.btn.do");
+    expect(open?.textContent).toBe("Open in Oryxa Hub");
+    expect(open?.getAttribute("href")).toBe(link);
+
+    const download = page.querySelector<HTMLAnchorElement>("a.btn.other");
+    expect(download?.textContent).toBe("Download for Mac");
+    expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
+
+    expect(assign.mock.calls).toEqual([[link]]);
+    expect(uris).toEqual([]);
+    expect(app.state.location.pathname).toBe("/connected");
+  });
+
+  it("never redirects to /sign-in or completes in browser even with ?finish=here or a saved return path", async () => {
+    rememberConnectReturn("u1", "/chat/c42");
+    const uris = completing();
+    const { app, page } = await openConnected(`${from}&finish=here`, {
+      status: "signed-out",
+      person: undefined,
+    });
+    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
+    expect(page.textContent).not.toContain("Finish in this browser");
+    expect(app.state.location.pathname).toBe("/connected");
+    expect(uris).toEqual([]);
+  });
+
+  it("shows a clean expired notice with Open Oryxa Hub and Download for Mac when session_uri is missing", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const { page } = await openConnected("/connected");
+
+    expect(page.textContent).toContain("That link has expired.");
+    expect(page.textContent).not.toContain("Finish in this browser");
+    const open = page.querySelector<HTMLAnchorElement>("a.btn.do");
+    expect(open?.textContent).toBe("Open Oryxa Hub");
+    expect(open?.getAttribute("href")).toBe("oryxa://open");
+    const download = page.querySelector<HTMLAnchorElement>("a.btn.other");
+    expect(download?.textContent).toBe("Download for Mac");
+    expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
+    expect(page.querySelector('a[href^="/settings"]')).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("ConnectedPage inside the Mac app", () => {
+  it.each([
+    ["the mac-app class", () => asMacApp()],
+    ["the bridge", () => Object.assign(window, { thisMac: {} })],
+  ])(
+    "strips session_uri, finishes at once via %s, and goes back to the chat",
+    async (_by, mark) => {
+      mark();
+      const replaceSpy = vi.spyOn(window.history, "replaceState");
+      rememberConnectReturn("u1", "/chat/c42");
+      const uris = completing();
+
+      const { app } = await openConnected("/connected?session_uri=tok_mac");
+      expect(replaceSpy).toHaveBeenCalled();
+      expect(window.location.search).not.toContain("session_uri");
+      await vi.waitFor(() => expect(app.state.location.pathname).toBe("/chat/c42"));
+      expect(sessionStorage.getItem("oryxa.connectReturn:u1")).toBeNull();
+      expect(uris).toEqual(["tok_mac"]);
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+
+  it("navigates straight back to Settings when started from Settings → Apps", async () => {
+    asMacApp();
+    rememberConnectReturn("u1", "/settings?tab=apps");
+    completing("linear");
+
+    const { app } = await openConnected("/connected?session_uri=tok_settings");
+    await vi.waitFor(() => expect(app.state.location.pathname).toBe("/settings"));
+    expect(app.state.location.search).toEqual({ tab: "apps" });
+  });
+
+  it("goes to Settings → Apps when a link opened the app and no page was open before", async () => {
+    asMacApp();
     const calls: { url: string; method?: string; body?: unknown }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       calls.push({
@@ -145,60 +249,26 @@ describe("ConnectedPage", () => {
         method: init?.method,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      if (url === "/eve/v1/hub/connections/complete") {
+      if (url === "/eve/v1/hub/connections/complete")
         return Response.json({ app: "googlecalendar" });
-      }
-      return Response.json({ ok: true });
-    });
-
-    const { page } = await openConnected("/connected?session_uri=secret_tok_1&finish=here");
-    expect(replaceSpy).toHaveBeenCalled();
-    expect(window.location.pathname).toBe("/connected");
-    expect(window.location.search).not.toContain("session_uri");
-
-    await vi.waitFor(() =>
-      expect(page.textContent).toContain("Google Calendar is connected. Go back to Oryxa Hub."),
-    );
-    expect(calls).toEqual([
-      {
-        url: "/eve/v1/hub/connections/complete",
-        method: "POST",
-        body: { sessionUri: "secret_tok_1" },
-      },
-    ]);
-  });
-
-  it("navigates straight back to a saved chat return path in the same browser", async () => {
-    rememberConnectReturn("u1", "/chat/c42");
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "/eve/v1/hub/connections/complete") return Response.json({ app: "gmail" });
       const answer = baseHub[url.replace("/eve/v1/", "")];
       return answer
         ? Response.json(answer)
         : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
     });
 
-    const { app } = await openConnected("/connected?session_uri=tok_chat");
-    await vi.waitFor(() => expect(app.state.location.pathname).toBe("/chat/c42"));
-    expect(sessionStorage.getItem("oryxa.connectReturn:u1")).toBeNull();
-  });
-
-  it("navigates straight back to Settings when started from Settings → Apps", async () => {
-    rememberConnectReturn("u1", "/settings?tab=apps");
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "/eve/v1/hub/connections/complete") return Response.json({ app: "linear" });
-      const answer = baseHub[url.replace("/eve/v1/", "")];
-      return answer
-        ? Response.json(answer)
-        : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
-    });
-
-    const { app } = await openConnected("/connected?session_uri=tok_settings");
+    const { app } = await openConnected("/connected?session_uri=secret_tok_1");
     await vi.waitFor(() => expect(app.state.location.pathname).toBe("/settings"));
     expect(app.state.location.search).toEqual({ tab: "apps" });
+    expect(calls[0]).toEqual({
+      url: "/eve/v1/hub/connections/complete",
+      method: "POST",
+      body: { sessionUri: "secret_tok_1" },
+    });
   });
 
   it("redirects signed-out visitors to /sign-in preserving the return flow", async () => {
+    asMacApp();
     rememberConnectReturn("u1", "/chat/c42");
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
@@ -208,35 +278,37 @@ describe("ConnectedPage", () => {
     });
     await vi.waitFor(() => expect(app.state.location.pathname).toBe("/sign-in"));
     expect(app.state.location.search).toEqual({
-      returnTo: "/connected?session_uri=tok_out&finish=here",
+      returnTo: "/connected?session_uri=tok_out",
     });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("redirects cleanly to /sign-in when completeConnection answers 401", async () => {
+    asMacApp();
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "sign_in_required", error: "Sign in." }, { status: 401 }),
     );
-    const { app, expireSpy } = await openConnected("/connected?session_uri=tok_401&finish=here");
+    const { app, expireSpy } = await openConnected("/connected?session_uri=tok_401");
     await vi.waitFor(() => expect(app.state.location.pathname).toBe("/sign-in"));
     expect(expireSpy).toHaveBeenCalledOnce();
     expect(app.state.location.search).toEqual({
-      returnTo: "/connected?session_uri=tok_401&finish=here",
+      returnTo: "/connected?session_uri=tok_401",
     });
   });
 
   it("renders link_expired (404), wrong_person (409), and recovers on Try again after 502", async () => {
+    asMacApp();
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "link_expired", error: "Expired." }, { status: 404 }),
     );
-    const expired = await openConnected("/connected?session_uri=tok_exp&finish=here");
+    const expired = await openConnected("/connected?session_uri=tok_exp");
     await vi.waitFor(() => expect(expired.page.textContent).toContain("That link has expired."));
     expect(expired.page.textContent).toContain("Connect again");
 
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "wrong_person", error: "Wrong." }, { status: 409 }),
     );
-    const wrong = await openConnected("/connected?session_uri=tok_wrong&finish=here");
+    const wrong = await openConnected("/connected?session_uri=tok_wrong");
     await vi.waitFor(() =>
       expect(wrong.page.textContent).toContain(
         "This link was started by someone else. Nothing was connected.",
@@ -245,129 +317,45 @@ describe("ConnectedPage", () => {
 
     let tries = 0;
     const seenUris: string[] = [];
-    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
-      tries += 1;
-      seenUris.push(JSON.parse(String(init?.body)).sessionUri);
-      if (tries === 1) {
-        return Response.json(
-          { ok: false, code: "apps_unavailable", error: "Down." },
-          { status: 502 },
-        );
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/eve/v1/hub/connections/complete") {
+        tries += 1;
+        seenUris.push(JSON.parse(String(init?.body)).sessionUri);
+        if (tries === 1) {
+          return Response.json(
+            { ok: false, code: "apps_unavailable", error: "Down." },
+            { status: 502 },
+          );
+        }
+        return Response.json({ app: "notion" });
       }
-      return Response.json({ app: "notion" });
+      const answer = baseHub[url.replace("/eve/v1/", "")];
+      return answer
+        ? Response.json(answer)
+        : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
     });
-    const failed = await openConnected("/connected?session_uri=tok_retry&finish=here");
+    const failed = await openConnected("/connected?session_uri=tok_retry");
     await vi.waitFor(() => expect(failed.page.textContent).toContain("That did not work."));
     expect(window.location.search).not.toContain("session_uri");
 
     // Retrying still has the stripped session_uri in memory and succeeds.
     await press("button", "Try again", failed.page);
-    await vi.waitFor(() =>
-      expect(failed.page.textContent).toContain("Notion is connected. Go back to Oryxa Hub."),
-    );
+    await vi.waitFor(() => expect(failed.app.state.location.pathname).toBe("/settings"));
+    expect(failed.app.state.location.search).toEqual({ tab: "apps" });
     expect(seenUris).toEqual(["tok_retry", "tok_retry"]);
   });
 
   it("shows expired without calling the hub when session_uri is absent", async () => {
+    asMacApp();
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const { page } = await openConnected("/connected");
     await vi.waitFor(() => expect(page.textContent).toContain("That link has expired."));
     expect(fetchSpy).not.toHaveBeenCalled();
   });
-});
-
-/** The hub, noting every session_uri it is asked to complete. */
-function completing(app = "gmail") {
-  const uris: string[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url === "/eve/v1/hub/connections/complete") {
-      uris.push(JSON.parse(String(init?.body)).sessionUri);
-      return Response.json({ app });
-    }
-    const answer = baseHub[url.replace("/eve/v1/", "")];
-    return answer
-      ? Response.json(answer)
-      : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
-  });
-  return uris;
-}
-
-describe("a browser that did not start the connection", () => {
-  const uri = "https://c.test/s?a=1&b=2+3";
-  const from = `/connected?session_uri=${encodeURIComponent(uri)}`;
-  const link = `oryxa://connected?session_uri=${encodeURIComponent(uri)}`;
-
-  it("hands it to the Mac app once, and spends nothing itself", async () => {
-    const uris = completing();
-    const { app, page } = await openConnected(from);
-    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
-    const open = page.querySelector<HTMLAnchorElement>("a.btn.do");
-    expect(open?.textContent).toBe("Open Oryxa Hub");
-    expect(open?.getAttribute("href")).toBe(link);
-    expect(assign.mock.calls).toEqual([[link]]);
-    expect(window.location.pathname + window.location.search).toBe("/connected");
-    expect(uris).toEqual([]);
-    expect(app.state.location.pathname).toBe("/connected");
-  });
-
-  it("does not ask someone signed out here to sign in", async () => {
-    const uris = completing();
-    const { app, page } = await openConnected(from, { status: "signed-out", person: undefined });
-    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
-    expect(app.state.location.pathname).toBe("/connected");
-    expect(uris).toEqual([]);
-  });
-
-  it("finishes here when the person says so", async () => {
-    const uris = completing();
-    const { page } = await openConnected(from);
-    await press("button", "Finish in this browser", page);
-    await vi.waitFor(() =>
-      expect(page.textContent).toContain("Gmail is connected. Go back to Oryxa Hub."),
-    );
-    expect(uris).toEqual([uri]);
-    expect(assign).toHaveBeenCalledOnce();
-  });
-
-  it("signs them in first if it must, and doesn't ask again after", async () => {
-    const uris = completing();
-    const out = await openConnected(from, { status: "signed-out", person: undefined });
-    await press("button", "Finish in this browser", out.page);
-    await vi.waitFor(() => expect(out.app.state.location.pathname).toBe("/sign-in"));
-    const { returnTo } = out.app.state.location.search as { returnTo: string };
-
-    const back = await openConnected(returnTo);
-    await vi.waitFor(() => expect(back.page.textContent).toContain("Gmail is connected."));
-    expect(uris).toEqual([uri]);
-    expect(assign).toHaveBeenCalledOnce();
-  });
-});
-
-describe("inside the Mac app", () => {
-  it.each([
-    ["the mac-app class", () => document.documentElement.classList.add("mac-app")],
-    ["the bridge", () => Object.assign(window, { thisMac: {} })],
-  ])("finishes at once, told by %s, and goes back to the chat", async (_by, mark) => {
-    mark();
-    rememberConnectReturn("u1", "/chat/c42");
-    const uris = completing();
-    const { app } = await openConnected("/connected?session_uri=tok_mac");
-    await vi.waitFor(() => expect(app.state.location.pathname).toBe("/chat/c42"));
-    expect(uris).toEqual(["tok_mac"]);
-    expect(assign).not.toHaveBeenCalled();
-  });
-
-  it("goes to Settings → Apps when a link opened the app and no page was open before", async () => {
-    document.documentElement.classList.add("mac-app");
-    completing();
-    const { app } = await openConnected("/connected?session_uri=tok_cold");
-    await vi.waitFor(() => expect(app.state.location.pathname).toBe("/settings"));
-    expect(app.state.location.search).toEqual({ tab: "apps" });
-  });
 
   it("finishes a second link that arrives while the first one's failure still shows", async () => {
-    document.documentElement.classList.add("mac-app");
+    asMacApp();
     const uris: string[] = [];
     vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
       uris.push(JSON.parse(String(init?.body)).sessionUri);

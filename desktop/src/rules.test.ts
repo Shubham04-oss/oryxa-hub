@@ -8,6 +8,7 @@ import {
   minSize,
   oneByOne,
   pages,
+  pendingDeepLink,
   permits,
   popup,
   restoreBounds,
@@ -75,6 +76,7 @@ describe("where a link goes", () => {
       "mailto:someone@example.com",
       "slack://open",
       // our own links come in from macOS (deepLink), never from a page in the window
+      "oryxa://open",
       "oryxa://connected?session_uri=abc",
       "about:blank",
       "",
@@ -85,6 +87,25 @@ describe("where a link goes", () => {
 });
 
 describe("an oryxa:// link", () => {
+  test("focuses the window for oryxa://open without navigating", () => {
+    for (const link of ["oryxa://open", "oryxa://open/"]) {
+      assert.deepEqual(deepLink(link), { kind: "focus" }, link);
+    }
+  });
+
+  test("never lets a cold-launch oryxa://open drop a pending invite or connected link", () => {
+    const focus = deepLink("oryxa://open");
+    const invite = deepLink("oryxa://invite?token=abc");
+    const connected = deepLink("oryxa://connected?session_uri=xyz");
+    assert.ok(focus && invite && connected);
+    assert.deepEqual(pendingDeepLink(undefined, focus), focus);
+    assert.deepEqual(pendingDeepLink(undefined, invite), invite);
+    assert.deepEqual(pendingDeepLink(invite, focus), invite);
+    assert.deepEqual(pendingDeepLink(connected, focus), connected);
+    assert.deepEqual(pendingDeepLink(focus, connected), connected);
+    assert.deepEqual(pendingDeepLink(invite, connected), connected);
+  });
+
   test("opens the page it names, with its one value", () => {
     for (const [link, path] of [
       ["oryxa://connected?session_uri=abc_123", "/connected?session_uri=abc_123"],
@@ -96,7 +117,7 @@ describe("an oryxa:// link", () => {
         `/connected?session_uri=${"a".repeat(2000)}`,
       ],
     ] as const) {
-      assert.equal(deepLink(link), path, link);
+      assert.deepEqual(deepLink(link), { kind: "navigate", path }, link);
       assert.equal(route(new URL(path, hub).href, hub), "window", path);
     }
   });
@@ -110,9 +131,9 @@ describe("an oryxa:// link", () => {
       "é✓",
       "'\"</",
     ]) {
-      const path = deepLink(`oryxa://connected?session_uri=${encodeURIComponent(value)}`);
-      assert.ok(path, value);
-      const url = new URL(path, hub);
+      const action = deepLink(`oryxa://connected?session_uri=${encodeURIComponent(value)}`);
+      assert.ok(action?.kind === "navigate", value);
+      const url = new URL(action.path, hub);
       assert.equal(url.pathname, "/connected");
       assert.deepEqual([...url.searchParams], [["session_uri", value]]);
       assert.equal(url.hash, "");
@@ -122,12 +143,33 @@ describe("an oryxa:// link", () => {
   test("is refused when it is anything else", () => {
     for (const link of [
       // other schemes
+      "https://open",
       "https://connected?session_uri=a",
       "http://connected?session_uri=a",
       "file://connected?session_uri=a",
       "javascript:alert(1)",
       "data:text/html,hi",
       "oryxa-hub://connected?session_uri=a",
+      // invalid oryxa://open variants
+      "oryxa://OPEN",
+      "oryxa:///open",
+      "oryxa:open",
+      "oryxa://open/chat",
+      "oryxa://open//",
+      "oryxa://open/../settings",
+      "oryxa://open?",
+      "oryxa://open/?",
+      "oryxa://open?x=1",
+      "oryxa://open?session_uri=a",
+      "oryxa://open#",
+      "oryxa://open/#",
+      "oryxa://open#top",
+      "oryxa://user@open",
+      "oryxa://user:secret@open",
+      "oryxa://@open",
+      "oryxa://open:8080",
+      "oryxa://open:",
+      "oryxa://open%00",
       // no host, or one that is not on the list
       "oryxa:",
       "oryxa://",

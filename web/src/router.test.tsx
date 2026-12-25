@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { router } from "./router.tsx";
-import { named, press, type } from "./test-kit.tsx";
+import { asMacApp, named, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -36,8 +36,9 @@ beforeEach(() =>
 );
 afterEach(() => vi.unstubAllGlobals());
 
-/** The app at `path`, for someone who is signed in. */
+/** The app at `path`, for someone who is signed in inside the Mac app. */
 async function open(path: string) {
+  asMacApp();
   const app = createRouter({
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
