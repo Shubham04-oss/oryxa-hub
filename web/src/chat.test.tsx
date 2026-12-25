@@ -17,6 +17,7 @@ import {
   formatToolArgs,
   retryOnExpired,
   waitingFor,
+  wholeReplies,
 } from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
@@ -1255,6 +1256,115 @@ describe("who answers", () => {
     await press("button", "Turn on", at);
     expect(at.textContent).toContain("Cannot reach your agent.");
     expect(at.querySelector("textarea")?.value).toBe(text);
+  });
+});
+
+describe("a reply that pauses while their Mac sleeps", () => {
+  type Said = Parameters<typeof wholeReplies>[0][number];
+  const message = (id: string, role: "user" | "assistant", ...texts: string[]) =>
+    ({
+      ...{ id, role, metadata: { turnId: id } },
+      parts: texts.map((text, n) => ({ type: "text", id: `${id}${n}`, text })),
+    }) as unknown as Said;
+  const ASLEEP = "Your Mac is asleep.";
+  const asked = message("t0", "user", "Compare them");
+  const paused = message("t0a", "assistant", `I found thr\n\n${ASLEEP}`);
+  const rest = message("t1", "assistant", "ee of them.\n\nAll good.");
+  const notice = (at: ParentNode) =>
+    [...at.querySelectorAll(".notice-line")].map((line) => line.textContent);
+  const now = (messages: readonly Said[]) =>
+    act(async () => {
+      eve.now.messages = messages;
+      eve.redraw();
+    });
+
+  it("says so once, with our cloud only as a button, until the rest comes", async () => {
+    const { at } = await open({ messages: [asked, paused] });
+    expect(notice(at)).toEqual([`${ASLEEP}Carry on in our cloud`]);
+    expect(at.querySelector(".notice-line")?.getAttribute("role")).toBe("status");
+    expect(at.querySelector(".message-body")?.textContent?.trim()).toBe("I found thr");
+    // Nothing goes to our cloud unasked.
+    expect(eve.now.send).not.toHaveBeenCalled();
+
+    await now([asked, paused, rest]);
+    expect(notice(at)).toEqual([]);
+    // One reply, whole, though it broke off in the middle of a word.
+    const replies = [...at.querySelectorAll(".message-body")];
+    expect(replies).toHaveLength(1);
+    expect([...(replies[0]?.querySelectorAll("p") ?? [])].map((p) => p.textContent)).toEqual([
+      "I found three of them.",
+      "All good.",
+    ]);
+  });
+
+  it("warns at once of an action that may have run, whatever else there is to say", async () => {
+    const ran = `${ASLEEP} This action may already have run — check before trying again.`;
+    const { at } = await open({
+      messages: [asked, message("t0a", "assistant", `I sent th\n\n${ran}`)],
+    });
+    expect(notice(at)).toEqual([`${ran}Carry on in our cloud`]);
+    expect(at.querySelector(".message-body")?.textContent?.trim()).toBe("I sent th");
+
+    // Another notice takes that one's place, so the reply says it.
+    hub.down = true;
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Hi");
+    await press("button", "Send", at);
+    expect(notice(at)).toEqual(["Cannot reach your agent.Try again"]);
+    expect(at.querySelector(".message-body")?.textContent).toContain(ran);
+  });
+
+  it("goes on in our cloud from the button, with what is in the box if anything is", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    window.thisMac = { check: async () => ({ status: "ready" }) } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    const { at } = await open({ messages: [asked, paused] });
+    await press("button", "Carry on in our cloud", at);
+    // No seat: it is our cloud's, though Claude was picked.
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
+    expect(keptSeat("p1")).toBe("cloud");
+
+    await now([asked, paused, message("t2", "user", "Carry on.")]);
+    expect(notice(at)).toEqual([]);
+    // What it said then stays, so the reply does not just stop there.
+    expect(at.querySelector(".message-body")?.textContent).toContain(ASLEEP);
+
+    await now([asked, paused]);
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Only the first");
+    await press("button", "Carry on in our cloud", at);
+    expect(eve.now.send).toHaveBeenLastCalledWith("Only the first");
+  });
+
+  it("is not called done, but its rest is", async () => {
+    await open();
+    const finish = (...messages: Said[]) =>
+      eve.options.onFinish?.({
+        view: { turns: [{ turnId: "t", outcome: "completed" }] },
+        messages,
+      });
+    finish(asked, paused);
+    expect(notify).not.toHaveBeenCalled();
+    finish(asked, paused, rest);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it("joins a rest to its own reply alone", () => {
+    const texts = (messages: readonly Said[]) =>
+      wholeReplies(messages).map(({ parts }) =>
+        parts.map((part) => (part.type === "text" ? part.text : part.type)),
+      );
+    // Asleep before a word was said, or after a step: there is nothing to join it to.
+    const tool = { type: "tool", callId: "c1", name: "mac_command", state: "completed" };
+    const step = { ...paused, parts: [tool, ...message("x", "assistant", ASLEEP).parts] } as Said;
+    expect(texts([message("a", "assistant", ASLEEP), rest])).toEqual([
+      ["", "ee of them.\n\nAll good."],
+    ]);
+    expect(texts([step, rest])).toEqual([["tool", "", "ee of them.\n\nAll good."]]);
+    // Another reply only follows one.
+    const plain = message("b", "assistant", "Hello");
+    expect(texts([plain, rest])).toHaveLength(2);
+    expect(texts([paused, asked, rest])).toHaveLength(3);
+    // The person's own words are never taken for it.
+    expect(texts([message("c", "user", ASLEEP), rest])).toHaveLength(2);
   });
 });
 

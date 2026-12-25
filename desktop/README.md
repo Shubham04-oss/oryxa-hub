@@ -132,7 +132,7 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
 - **One step at a time in a chat.** A newer message stops the one under way.
 - **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
   restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not
-  outlive the app.
+  outlive the app. A step whose log is gone answers that it failed, and never runs again.
 - **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
   the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
   it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
@@ -152,6 +152,8 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   started, as does signing in as someone else or into another organization. It opens again when the Mac
   wakes, when the window comes to the front, and by itself after a drop, waiting longer after each
   failure, up to a minute.
+- **Sleep only pauses a reply.** What was under way goes on when the Mac wakes, and the hub adds the rest
+  to the chat, unless the person went on without it: then the hub says stop, and it is dropped.
 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 

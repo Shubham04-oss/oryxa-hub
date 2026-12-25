@@ -1,4 +1,4 @@
-import { failure, runs, turn } from "eve/events";
+import { deliveries, failure, runs, turn } from "eve/events";
 import { defineHook } from "eve/hooks";
 import { personOf } from "#lib/auth-person.ts";
 import { publish, turnEvent } from "#lib/events.ts";
@@ -13,6 +13,8 @@ export default defineHook({
         const person = personOf(ctx.session.auth.current);
         // Under the name macModel gives it (agent/lib/mac-model.ts).
         if (person) turnOver(person, `${ctx.session.id}.${turnId}`);
+        // The rest of a reply that paused: the turn it is of has published its own.
+        if (deliveries(ctx.view, { turnId }).some(({ reply }) => reply)) return;
         const observed = turn(ctx.view, turnId);
         const built =
           observed &&
