@@ -1,6 +1,6 @@
 // Builds dist/: main and the page's bridge, each whole, so the app ships no node_modules. The Agent
 // SDK is in main's bundle; Claude Code itself is the person's own.
-import { rmSync } from "node:fs";
+import { copyFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
@@ -28,3 +28,6 @@ const forElectron = (entry, file, format) =>
 await forElectron("src/main.ts", "main.js", "es");
 // A sandboxed preload can only be CommonJS.
 await forElectron("src/mac-preload.ts", "mac-preload.cjs", "cjs");
+// The menu bar's picture, for a plain screen and a Retina one (build/icon.mjs).
+for (const file of ["trayTemplate.png", "trayTemplate@2x.png"])
+  copyFileSync(at(`build/${file}`), at(`dist/${file}`));

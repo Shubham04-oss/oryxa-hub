@@ -1,0 +1,143 @@
+// @vitest-environment happy-dom
+// Settings → This Mac: the workspace folder and the quick ask shortcut, which live in the Mac app and
+// change only there. The rest of the tab is tested in settings.test.tsx.
+import { act } from "react";
+import { describe, expect, it, vi } from "vitest";
+import type { Shortcut, ThisMac } from "./data/this-mac.ts";
+import { ThisMacTab } from "./pages/this-mac.tsx";
+import { draw, named, press } from "./test-kit.tsx";
+
+const choices = [
+  { value: "Alt+Shift+Space", name: "⌥⇧Space" },
+  { value: "CommandOrControl+Shift+O", name: "⇧⌘O" },
+  { value: "Off", name: "Off" },
+];
+type Picked = Awaited<ReturnType<NonNullable<ThisMac["chooseWorkspace"]>>>;
+
+/** The bridge of a Mac app from before either could change. */
+const older = () =>
+  ({
+    version: async () => "0.1.0",
+    check: async () => ({ status: "ready" as const }),
+    signIn: async () => ({ status: "ready" as const }),
+    openWorkspace: vi.fn(async () => {}),
+    opensAtLogin: async () => false,
+    openAtLogin: async () => {},
+  }) satisfies ThisMac;
+
+function bridge() {
+  let value = "Alt+Shift+Space";
+  const now = (): Shortcut => ({ value, taken: false, choices });
+  return {
+    ...older(),
+    workspace: vi.fn(async () => "~/Projects/site"),
+    chooseWorkspace: vi.fn(async (): Promise<Picked> => ({ path: "~/Projects/shop" })),
+    shortcut: vi.fn(async () => now()),
+    setShortcut: vi.fn(async (next: string) => {
+      value = next;
+      return now();
+    }),
+  } satisfies ThisMac;
+}
+const show = (mac: ThisMac) => draw(<ThisMacTab mac={mac} />);
+const alerts = (page: HTMLElement) =>
+  [...page.querySelectorAll("[role=alert]")].map((el) => el.textContent);
+
+describe("the workspace", () => {
+  it("shows the folder the Mac says, and opens it", async () => {
+    const mac = bridge();
+    const page = await show(mac);
+    expect(page.textContent).toContain("~/Projects/site");
+    expect(page.textContent).not.toContain("~/Oryxa/Workspace");
+    await press("button", "Open folder", page);
+    expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the folder they pick, and only one dialog at a time", async () => {
+    const mac = bridge();
+    let answer: (picked: Picked) => void = () => {};
+    mac.chooseWorkspace.mockImplementation(() => new Promise((done) => (answer = done)));
+    const page = await show(mac);
+    await press("button", "Change folder…", page);
+    await press("button", "Change folder…", page);
+    expect(mac.chooseWorkspace).toHaveBeenCalledTimes(1);
+    // The page names no folder: the Mac's own dialog does.
+    expect(mac.chooseWorkspace).toHaveBeenCalledWith();
+    await act(async () => answer({ path: "~/Projects/shop" }));
+    expect(page.textContent).toContain("~/Projects/shop");
+    expect(alerts(page)).toEqual([]);
+  });
+
+  it("says why a folder may not be one, until they pick another", async () => {
+    const mac = bridge();
+    const error = "Your agent can’t work there.";
+    mac.chooseWorkspace.mockResolvedValueOnce({ error });
+    const page = await show(mac);
+    await press("button", "Change folder…", page);
+    expect(alerts(page)).toEqual([error]);
+    expect(page.textContent).toContain("~/Projects/site");
+    await press("button", "Change folder…", page);
+    expect(alerts(page)).toEqual([]);
+    expect(page.textContent).toContain("~/Projects/shop");
+  });
+
+  it("changes nothing when they cancel, and says when it could not be kept", async () => {
+    const mac = bridge();
+    mac.chooseWorkspace.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
+    const page = await show(mac);
+    await press("button", "Change folder…", page);
+    expect(alerts(page)).toEqual([]);
+    expect(page.textContent).toContain("~/Projects/site");
+    await press("button", "Change folder…", page);
+    expect(alerts(page)).toEqual(["Did not save. Try again."]);
+    expect(page.textContent).toContain("~/Projects/site");
+  });
+});
+
+describe("the quick ask shortcut", () => {
+  const picked = () =>
+    [...document.querySelectorAll('[role=menuitemradio][aria-checked="true"]')].map((el) =>
+      el.textContent?.trim(),
+    );
+
+  it("shows the one they have, and takes another", async () => {
+    const mac = bridge();
+    const page = await show(mac);
+    await press("button", "Quick ask shortcut: ⌥⇧Space", page);
+    expect(picked()).toEqual(["⌥⇧Space"]);
+    await press("menuitemradio", "Off");
+    expect(mac.setShortcut).toHaveBeenCalledWith("Off");
+    expect(named("button", "Quick ask shortcut: Off", page)).toBeDefined();
+    expect(alerts(page)).toEqual([]);
+  });
+
+  it("says when another app holds it", async () => {
+    const mac = bridge();
+    mac.shortcut.mockResolvedValue({ value: "Alt+Shift+Space", taken: true, choices });
+    const page = await show(mac);
+    expect(alerts(page)).toEqual(["Another app uses ⌥⇧Space. Pick another one."]);
+    await press("button", "Quick ask shortcut: ⌥⇧Space", page);
+    await press("menuitemradio", "⇧⌘O");
+    expect(alerts(page)).toEqual([]);
+  });
+
+  it("keeps the last one when the Mac can't save another", async () => {
+    const mac = bridge();
+    mac.setShortcut.mockRejectedValue(new Error("disk full"));
+    const page = await show(mac);
+    await press("button", "Quick ask shortcut: ⌥⇧Space", page);
+    await press("menuitemradio", "Off");
+    expect(alerts(page)).toEqual(["Did not save. Try again."]);
+    expect(named("button", "Quick ask shortcut: ⌥⇧Space", page)).toBeDefined();
+  });
+});
+
+it("works in an older Mac app, which has one folder and no shortcut", async () => {
+  const mac = older();
+  const page = await show(mac);
+  expect(page.textContent).toContain("~/Oryxa/Workspace");
+  await press("button", "Open folder", page);
+  expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
+  expect(named("button", "Change folder…", page)).toBeUndefined();
+  expect(page.textContent).not.toContain("Quick ask");
+});

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -7,17 +8,21 @@ import {
   BrowserWindow,
   dialog,
   type Event,
+  globalShortcut,
   Menu,
   type MenuItemConstructorOptions,
+  Notification,
+  nativeImage,
   nativeTheme,
   powerMonitor,
   screen,
   session,
   shell,
+  Tray,
   type WebFrameMain,
 } from "electron";
 import type { Question } from "./local/driver.ts";
-import { macLink } from "./local/link.ts";
+import { type LinkState, macLink } from "./local/link.ts";
 import {
   type DeepLink,
   deepLink,
@@ -37,7 +42,8 @@ import {
   windowMode,
   withMacKey,
 } from "./rules.ts";
-import { drivers, serveThisMac, workspace } from "./this-mac.ts";
+import { drivers, listenForShortcut, openWorkspace, serveThisMac, workspace } from "./this-mac.ts";
+import { newChatScript, noticeOf, statusOf, trayMenu } from "./tray.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
@@ -177,23 +183,26 @@ function createWindow(url = origin) {
   return win;
 }
 
-/** Raises the existing hub window without navigating, or creates it if closed. */
-function focusWindow() {
+/**
+ * Brings the window to the front, or opens it at `url`, over whatever app the person is in: only for
+ * what they just did themselves.
+ */
+function raise(url?: string): BrowserWindow {
+  app.focus({ steal: true });
   const win = hub;
-  if (!win) return void createWindow();
+  if (!win) return createWindow(url);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  return win;
 }
 
 /** Opens one of the web app's pages, from the menu or a link, through the web app's own router. */
 function go(path: string) {
   const url = new URL(path, origin).href;
   if (route(url, origin) !== "window") return;
-  const win = hub;
-  if (!win) return void createWindow(url);
-  if (win.isMinimized()) win.restore();
-  win.show();
+  if (!hub) return void raise(url);
+  const win = raise();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
   // and Back and closing Settings know the page the person came from. This waits for a page still
   // loading; Chromium's own error page, where the web app didn't load, loads the address instead.
@@ -204,6 +213,20 @@ function go(path: string) {
     )
     .catch(() => win.loadURL(url))
     // still out of reach: View → Reload tries the same address again
+    .catch(() => undefined);
+}
+
+/** Quick ask: a new chat with the cursor in its box, from any app. */
+function quickAsk() {
+  const opened = !hub;
+  const win = raise();
+  const page = win.webContents;
+  // Still signing in: another page would throw away the code they are typing.
+  if (windowMode(page.getURL(), origin) === "popup") return;
+  page
+    .executeJavaScript(newChatScript(origin, opened))
+    .catch(() => win.loadURL(origin))
+    // still out of reach, or closed meanwhile
     .catch(() => undefined);
 }
 
@@ -228,8 +251,8 @@ const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").len
  */
 const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => {
   // With no window to draw it on, macOS would stop this whole process until it is answered, and
-  // `signal` could not take it back.
-  if (!hub || hub.isDestroyed()) return false;
+  // `signal` could not take it back. So it waits for the person to open one, as `notify` asks them to.
+  while (!hub || hub.isDestroyed()) await once(app, "browser-window-focus", { signal: closed });
   const whole = fits(detail);
   const box = {
     type: "question" as const,
@@ -248,6 +271,43 @@ const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => 
   return whole && response === 1;
 });
 
+/** Those on screen, or macOS's list: one that is let go of no longer hears its click. */
+const notices = new Set<Notification>();
+
+/** Tells the person about their agent while they are not looking at it, and never what about. */
+function notify(kind: keyof typeof noticeOf) {
+  if (hub && !hub.isDestroyed() && hub.isFocused()) return;
+  if (!Notification.isSupported()) return;
+  const notice = new Notification({ title: "Oryxa Hub", body: noticeOf[kind] });
+  const gone = () => notices.delete(notice);
+  notice.on("close", gone);
+  notice.on("click", () => {
+    gone();
+    raise();
+  });
+  notices.add(notice);
+  notice.show();
+}
+
+let tray: Tray | undefined;
+/** The menu bar's item, which says how the app is doing. */
+function drawTray(state: LinkState) {
+  if (!tray) {
+    // With its @2x beside it. macOS colours it for a light or a dark menu bar.
+    const icon = nativeImage.createFromPath(join(app.getAppPath(), "dist", "trayTemplate.png"));
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+  }
+  tray.setToolTip(statusOf[state]);
+  const act = {
+    open: () => void raise(),
+    newChat: quickAsk,
+    workspace: () => void openWorkspace(),
+    settings: () => go(pages.settings),
+  };
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, act)));
+}
+
 // This run's own secret. The hub believes a message came from this Mac only with it, so it stays in
 // this process: never in a page, a preload, a file or a log.
 const macKey = randomBytes(32).toString("hex");
@@ -261,8 +321,10 @@ const link = macLink({
     }),
   renew: renewed,
   drivers,
-  folder: workspace,
+  folder: workspace(),
   ask,
+  onState: drawTray,
+  onNotify: notify,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. */
@@ -374,7 +436,7 @@ app.on("activate", () => {
 let started = false;
 let waiting: DeepLink | undefined;
 function handleDeepLink(action: DeepLink) {
-  if (action.kind === "focus") focusWindow();
+  if (action.kind === "focus") raise();
   else go(action.path);
 }
 app.on("open-url", (event, url) => {
@@ -397,7 +459,15 @@ void app.whenReady().then(() => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
-  serveThisMac(isWebApp);
+  serveThisMac({
+    isWebApp,
+    window: () => hub,
+    onWorkspace: link.setFolder,
+    onShortcut: quickAsk,
+  });
+  listenForShortcut(quickAsk);
+  app.on("will-quit", () => globalShortcut.unregisterAll());
+  drawTray("signed_out");
   serveHubChats();
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");

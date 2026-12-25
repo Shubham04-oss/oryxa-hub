@@ -458,7 +458,7 @@ describe("this Mac", () => {
   it("opens the workspace folder", async () => {
     const open = await thisMac(bridge());
     expect(text()).toContain("~/Oryxa/Workspace");
-    await press("button", "Open");
+    await press("button", "Open folder");
     expect(open.openWorkspace).toHaveBeenCalledTimes(1);
   });
 

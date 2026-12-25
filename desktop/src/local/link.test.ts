@@ -6,7 +6,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import type { Down, Up } from "../../../agent/lib/mac-link.ts";
 import type { App, Check, Driver, Opening, Question, TurnEvent } from "./driver.ts";
-import { backoff, IDLE_MS, type MacLink, macLink, messages, SILENCE_MS } from "./link.ts";
+import {
+  backoff,
+  IDLE_MS,
+  type LinkState,
+  type MacLink,
+  macLink,
+  messages,
+  SILENCE_MS,
+} from "./link.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const streamOf = (...chunks: string[]) =>
@@ -93,6 +101,9 @@ describe("this Mac's end of the line", () => {
     /** What the hub answers with next, before going back to 200. */
     const answers: { link: number[]; events: (number | "hang")[] } = { link: [], events: [] };
     const hub = { renews: false, renewals: 0, person: "person-1" };
+    const states: LinkState[] = [];
+    const notified: string[] = [];
+    const folder = join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Workspace");
 
     const driver = (app: App): Driver => ({
       check: async () => ({ status }),
@@ -148,7 +159,9 @@ describe("this Mac's end of the line", () => {
         return hub.renews;
       },
       drivers: { claude: driver("claude"), codex: driver("codex") },
-      folder: join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Workspace"),
+      folder,
+      onState: (state) => states.push(state),
+      onNotify: (kind) => notified.push(kind),
       ask: (question, closed) =>
         new Promise((answer) => {
           asked.push({ question, closed, answer });
@@ -158,6 +171,7 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
+      ...{ states, notified, folder },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -866,5 +880,198 @@ describe("this Mac's end of the line", () => {
     await settle();
     assert.deepEqual(did.filter((line) => line.endsWith("close")).length, 5);
     assert.ok(!did.includes("claude 6 close"));
+  });
+
+  describe("how it stands, for the menu bar", () => {
+    test("from signed out to ready, at work and ready again", async () => {
+      const { begin, emit, states, link, lines } = setUp();
+      await begin();
+      assert.deepEqual(states, ["connecting", "ready", "working"]);
+      emit({ type: "end", end: "done" });
+      assert.equal(states.at(-1), "ready");
+      states.length = 0;
+      lines[0]?.drop();
+      await until(() => lines.length === 2);
+      await until(() => states.at(-1) === "ready");
+      assert.deepEqual(states, ["connecting", "ready"]);
+      link.close();
+      assert.equal(states.at(-1), "signed_out");
+    });
+
+    test("a renewed sign-in changes nothing while the old line is still up", async () => {
+      const { begin, states, link, lines } = setUp();
+      await begin();
+      states.length = 0;
+      link.signedIn();
+      await until(() => lines[0]?.ended);
+      await settle();
+      assert.deepEqual(states, []);
+    });
+
+    test("a hub that knows nobody here is signed out, and stays so while it tries again", async () => {
+      const { link, answers, states, lines } = setUp();
+      answers.link.push(401, 401, 401);
+      link.wake();
+      await until(() => answers.link.length === 0, 500);
+      await until(() => lines.length === 1, 500);
+      await until(() => states.at(-1) === "ready");
+      assert.deepEqual(states, ["connecting", "signed_out", "ready"]);
+    });
+
+    test("a hub out of reach is not signed out, and a sleep is neither", async () => {
+      const { link, answers, states, lines } = setUp();
+      answers.link.push(503);
+      link.wake();
+      await until(() => lines.length === 1);
+      await until(() => states.at(-1) === "ready");
+      link.hangUp();
+      link.resume();
+      await until(() => lines.length === 2);
+      await until(() => states.length === 4);
+      assert.deepEqual(states, ["connecting", "ready", "connecting", "ready"]);
+    });
+
+    test("still at work while a stopped reply winds down, or another chat goes on", async () => {
+      const { begin, emit, states, lines, did } = setUp();
+      await begin();
+      lines[0]?.down(turn({ session: "ses_b", turn: "ses_b.turn_0" }));
+      await until(() => did.length === 2);
+      emit({ type: "end", end: "done" }, 0);
+      lines[0]?.down({ type: "stop", turn: "ses_b.turn_0" });
+      await until(() => did.includes("claude 2 stop"));
+      assert.equal(states.at(-1), "working");
+      emit({ type: "end", end: "stopped" }, 1);
+      assert.equal(states.at(-1), "ready");
+    });
+  });
+
+  describe("what the person is told of", () => {
+    test("a reply that is over, however it ended by itself", async () => {
+      for (const end of ["done", "limit", "failed"] as const) {
+        const { begin, emit, notified } = setUp();
+        await begin();
+        emit({ type: "text", text: "Secret" });
+        assert.deepEqual(notified, []);
+        emit({ type: "end", end });
+        assert.deepEqual(notified, ["done"], end);
+      }
+    });
+
+    test("one that can't start, but not one they stopped or wrote over", async () => {
+      const missing = setUp({ status: "not_installed" });
+      missing.link.wake();
+      await until(() => missing.lines.length === 1);
+      missing.lines[0]?.down(turn());
+      await until(() => missing.notified.length === 1);
+      for (const down of [{ type: "stop", turn: nth.turn } as const, turn({ at: 2 })]) {
+        const { begin, emit, lines, notified, did } = setUp();
+        await begin();
+        lines[0]?.down(down);
+        await until(() => did.includes("claude 1 stop"));
+        // It was done before it heard.
+        emit({ type: "end", end: "done" });
+        await settle();
+        assert.deepEqual(notified, []);
+      }
+    });
+
+    test("a yes it waits for, and a question that ends its reply", async () => {
+      const { begin, opened, asked, emit, notified } = setUp();
+      await begin();
+      void opened[0]?.opening.ask({ what: "Run this?", detail: "sudo ls", lasts: "once" });
+      await until(() => asked.length === 1);
+      assert.deepEqual(notified, ["attention"]);
+      asked[0]?.answer(false);
+      await settle();
+      void opened[0]?.opening.choose([{ question: "Which colour?", options: [], many: false }]);
+      emit({ type: "end", end: "stopped" });
+      assert.deepEqual(notified, ["attention", "attention"]);
+    });
+  });
+
+  describe("another workspace", () => {
+    const next = () => join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Next");
+
+    test("is where every chat goes on, told what was said, and an idle agent is closed", async () => {
+      const { begin, link, emit, did, opened, lines, folder } = setUp();
+      await begin();
+      emit({ type: "text", text: "Hello" });
+      emit({ type: "end", end: "done" });
+      link.setFolder(folder);
+      assert.deepEqual(did, ["claude 1 send Hi"], "the same folder is no change");
+      const picked = next();
+      link.setFolder(picked);
+      assert.deepEqual(did, ["claude 1 send Hi", "claude 1 close"]);
+      const history = [
+        { at: 1, who: "person" as const, text: "Hi" },
+        { at: 1, who: "agent" as const, text: "Hello" },
+      ];
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Back", history }));
+      await until(() => did.includes("claude 2 send Back"));
+      assert.match(did.at(-1) ?? "", /Them: Hi\n\nThe other: Hello/);
+      assert.deepEqual(
+        opened.map(({ opening }) => opening.folder),
+        [folder, picked],
+      );
+    });
+
+    test("leaves a reply under way in the old one, and takes the chat's next message", async () => {
+      const { begin, link, emit, did, opened, events, lines, folder } = setUp();
+      await begin();
+      const picked = next();
+      link.setFolder(picked);
+      emit({ type: "text", text: "Still here" });
+      emit({ type: "end", end: "done" });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(
+        events().map((event) => (event.type === "text" ? event.text : event.type)),
+        ["Still here", "end"],
+      );
+      assert.deepEqual(did, ["claude 1 send Hi"]);
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Next" }));
+      await until(() => did.includes("claude 2 send Next"));
+      assert.deepEqual(did.slice(0, 2), ["claude 1 send Hi", "claude 1 close"]);
+      assert.deepEqual(
+        opened.map(({ opening }) => opening.folder),
+        [folder, picked],
+      );
+    });
+
+    test("a message written over a reply waits for it to stop, then goes to the new one", async () => {
+      const { begin, link, emit, did, opened, events, lines } = setUp();
+      await begin();
+      const picked = next();
+      link.setFolder(picked);
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Wait, no" }));
+      await until(() => did.includes("claude 1 stop"));
+      await settle();
+      assert.ok(!did.includes("claude 1 close"), "never cut off while it winds down");
+      emit({ type: "end", end: "stopped" });
+      await until(() => did.includes("claude 2 send Wait, no"));
+      assert.equal(opened[1]?.opening.folder, picked);
+      emit({ type: "text", text: "Yes?" });
+      emit({ type: "end", end: "done" });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual([...new Set(events().map(({ turn }) => turn))], ["ses_a.turn_1"]);
+    });
+
+    test("a chat that waits on the hub's tool is let finish", async () => {
+      const { begin, link, emit, did, opened, events, lines } = setUp();
+      await begin({ tools: [{ name: "eve__tool", description: "", inputSchema: {} }] });
+      void opened[0]?.opening.tools?.()[0]?.run({}, new AbortController().signal);
+      await until(() => events().at(-1)?.type === "call");
+      const call = events().flatMap((event) => (event.type === "call" ? [event.call] : []))[0];
+      emit({ type: "text", text: "All I had to say." });
+      emit({ type: "end", end: "done" });
+      link.setFolder(next());
+      assert.ok(!did.includes("claude 1 close"));
+      const answer = { output: "ok", isError: false };
+      lines[0]?.down({ type: "result", turn: nth.turn, at: 2, call: call ?? "", ...answer });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(
+        events().flatMap((event) => (event.at === 2 ? [event.type] : [])),
+        ["text", "end"],
+      );
+    });
   });
 });
