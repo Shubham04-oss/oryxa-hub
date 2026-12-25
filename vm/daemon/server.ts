@@ -42,6 +42,8 @@ const STEP_MS = 10_000;
 export const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
 export const EXEC_MAX_STREAM_BYTES = 512 * 1024;
 export const EXEC_RUNAWAY_BYTES = 4 * 1024 * 1024;
+const EXEC_KILL_GRACE_MS = 350;
+const EXEC_POST_EXIT_DRAIN_MS = 50;
 const FS_MAX_BODY_BYTES = 12 * 1024 * 1024;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BLOCKED_EXEC_ENV_KEYS = new Set([
@@ -356,7 +358,7 @@ export type DaemonInstance = {
 };
 
 function sendJson(res: ServerResponse, status: number, body: Record<string, unknown>): void {
-  if (res.headersSent) return;
+  if (res.headersSent || res.destroyed || res.writableEnded) return;
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 }
@@ -762,9 +764,129 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     child.stdin?.on("error", () => {});
     activeExecChildren.add(child);
     const untrack = () => activeExecChildren.delete(child);
+    child.once("exit", untrack);
     child.once("close", untrack);
     child.once("error", untrack);
     return child;
+  }
+
+  function destroyExecPipes(child: ChildProcess): void {
+    try {
+      child.stdin?.destroy();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+    try {
+      child.stdout?.destroy();
+    } catch {
+      // Ignore already-closed stdout.
+    }
+    try {
+      child.stderr?.destroy();
+    } catch {
+      // Ignore already-closed stderr.
+    }
+  }
+
+  /**
+   * Coordinates exec timeouts, runaway output kills, and client disconnects so detached (`setsid`)
+   * grandchildren inheriting stdout/stderr FDs can never hold `/exec` or `/exec/ws` open past the
+   * deadline while preserving partial output already written before termination.
+   */
+  function attachExecLifecycle(params: {
+    child: ChildProcess;
+    timeoutMs: number;
+    onFinish: (result: { exitCode: number; timedOut: boolean }) => void;
+  }) {
+    const { child, timeoutMs, onFinish } = params;
+    let finished = false;
+    let timedOut = false;
+    let forcedKill = false;
+    let childExited = child.exitCode !== null || child.signalCode !== null;
+    let observedExitCode: number | null = child.exitCode;
+    let killGraceTimer: ReturnType<typeof setTimeout> | null = null;
+    let postExitTimer: ReturnType<typeof setTimeout> | null = null;
+
+    child.stdout?.on("error", () => {});
+    child.stderr?.on("error", () => {});
+
+    const clearTimers = () => {
+      clearTimeout(timeoutTimer);
+      if (killGraceTimer) {
+        clearTimeout(killGraceTimer);
+        killGraceTimer = null;
+      }
+      if (postExitTimer) {
+        clearTimeout(postExitTimer);
+        postExitTimer = null;
+      }
+    };
+
+    const resolveExitCode = (code: number | null): number => {
+      if (forcedKill) {
+        return code !== null && code !== 0 ? code : 137;
+      }
+      return code ?? 137;
+    };
+
+    const finish = (code: number | null, teardownPipes = false) => {
+      if (finished) return;
+      finished = true;
+      clearTimers();
+      if (teardownPipes) {
+        destroyExecPipes(child);
+        activeExecChildren.delete(child);
+        child.unref();
+      }
+      onFinish({ exitCode: resolveExitCode(code), timedOut });
+    };
+
+    const schedulePostExitFinish = () => {
+      if (finished || postExitTimer) return;
+      postExitTimer = setTimeout(() => {
+        finish(observedExitCode, true);
+      }, EXEC_POST_EXIT_DRAIN_MS);
+      postExitTimer.unref();
+    };
+
+    const terminate = (reason: "timeout" | "runaway" | "kill" | "disconnect") => {
+      if (finished || forcedKill) return;
+      if (reason === "timeout") timedOut = true;
+      forcedKill = true;
+      clearTimeout(timeoutTimer);
+      killProcessGroup(child);
+      if (childExited) {
+        // Main shell already exited while a detached/setsid descendant held stdio pipes open.
+        finish(observedExitCode, true);
+        return;
+      }
+      killGraceTimer = setTimeout(() => {
+        finish(observedExitCode, true);
+      }, EXEC_KILL_GRACE_MS);
+      killGraceTimer.unref();
+    };
+
+    const timeoutTimer = setTimeout(() => {
+      terminate("timeout");
+    }, timeoutMs);
+    timeoutTimer.unref();
+
+    child.once("exit", (code) => {
+      childExited = true;
+      observedExitCode = code;
+      if (forcedKill && !finished) {
+        schedulePostExitFinish();
+      }
+    });
+    child.once("close", (code) => finish(code));
+    child.once("error", () => finish(127, forcedKill));
+
+    return {
+      get finished() {
+        return finished;
+      },
+      terminate,
+    };
   }
 
   function resolveExecTimeout(raw?: number): number {
@@ -854,85 +976,99 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
     }
 
-    let finished = false;
-    let timedOut = false;
-    const onDisconnect = () => {
-      if (!finished) killProcessGroup(child);
+    let onRunaway: () => void = () => {};
+    const limiter = createExecOutputLimiter(() => onRunaway());
+    let onDisconnect = () => {};
+    const detachDisconnect = () => {
+      res.off("close", onDisconnect);
+      req.socket?.off("close", onDisconnect);
     };
-    const timer = setTimeout(() => {
-      if (!finished) {
-        timedOut = true;
-        killProcessGroup(child);
-      }
-    }, timeoutMs);
-    timer.unref();
-    res.on("close", onDisconnect);
-    req.socket?.on("close", onDisconnect);
-
-    const limiter = createExecOutputLimiter(() => {
-      if (!finished) killProcessGroup(child);
-    });
 
     if (streaming) {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.flushHeaders();
+      const lifecycle = attachExecLifecycle({
+        child,
+        timeoutMs,
+        onFinish: ({ exitCode, timedOut }) => {
+          detachDisconnect();
+          if (!res.writableEnded && !res.destroyed) {
+            res.write(`${JSON.stringify({ exitCode, truncated: limiter.truncated, timedOut })}\n`);
+            res.end();
+          }
+        },
+      });
+      onRunaway = () => lifecycle.terminate("runaway");
+      onDisconnect = () => lifecycle.terminate("disconnect");
+      res.on("close", onDisconnect);
+      req.socket?.on("close", onDisconnect);
+      if (res.destroyed || req.socket?.destroyed) {
+        lifecycle.terminate("disconnect");
+      }
+
       child.stdout?.on("data", (chunk: Buffer) => {
+        if (lifecycle.finished) return;
         const slice = limiter.accept("stdout", chunk);
-        if (slice && !res.writableEnded) {
+        if (slice && !res.writableEnded && !res.destroyed) {
           res.write(`${JSON.stringify({ stream: "stdout", data: slice.toString("base64") })}\n`);
         }
       });
       child.stderr?.on("data", (chunk: Buffer) => {
+        if (lifecycle.finished) return;
         const slice = limiter.accept("stderr", chunk);
-        if (slice && !res.writableEnded) {
+        if (slice && !res.writableEnded && !res.destroyed) {
           res.write(`${JSON.stringify({ stream: "stderr", data: slice.toString("base64") })}\n`);
         }
       });
-      const finishStream = (exitCode: number) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        if (!res.writableEnded) {
-          res.write(`${JSON.stringify({ exitCode, truncated: limiter.truncated, timedOut })}\n`);
-          res.end();
-        }
-      };
-      child.once("close", (code) => finishStream(code ?? 137));
-      child.once("error", () => finishStream(127));
       return;
     }
 
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const slice = limiter.accept("stdout", chunk);
-      if (slice) outChunks.push(slice);
+    const result = await new Promise<{ exitCode: number; timedOut: boolean }>((resolveExec) => {
+      const lifecycle = attachExecLifecycle({
+        child,
+        timeoutMs,
+        onFinish: (execResult) => {
+          detachDisconnect();
+          resolveExec(execResult);
+        },
+      });
+      onRunaway = () => lifecycle.terminate("runaway");
+      onDisconnect = () => lifecycle.terminate("disconnect");
+      res.on("close", onDisconnect);
+      req.socket?.on("close", onDisconnect);
+      if (res.destroyed || req.socket?.destroyed) {
+        lifecycle.terminate("disconnect");
+      }
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (lifecycle.finished) return;
+        const slice = limiter.accept("stdout", chunk);
+        if (slice) outChunks.push(slice);
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        if (lifecycle.finished) return;
+        const slice = limiter.accept("stderr", chunk);
+        if (slice) errChunks.push(slice);
+      });
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      const slice = limiter.accept("stderr", chunk);
-      if (slice) errChunks.push(slice);
-    });
-    const exitCode = await new Promise<number>((resolveExit) => {
-      child.once("close", (code) => resolveExit(code ?? 137));
-      child.once("error", () => resolveExit(127));
-    });
-    finished = true;
-    clearTimeout(timer);
 
     sendJson(res, 200, {
       ok: true,
-      exitCode,
+      exitCode: result.exitCode,
       stdout: Buffer.concat(outChunks).toString("utf8"),
       stderr: Buffer.concat(errChunks).toString("utf8"),
       truncated: limiter.truncated,
-      timedOut,
+      timedOut: result.timedOut,
     });
   }
 
   /** Interactive bidirectional streaming shell over WebSocket `/exec/ws`. */
   function attachExecWebSocket(ws: WsSocket): void {
     let child: ChildProcess | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let terminateChild: ((reason: "timeout" | "runaway" | "kill" | "disconnect") => void) | null =
+      null;
     let closed = false;
 
     const sendWs = (payload: Record<string, unknown>) => {
@@ -943,14 +1079,10 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
     const cleanup = () => {
       closed = true;
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (child) {
-        killProcessGroup(child);
-        child = null;
-      }
+      const term = terminateChild;
+      terminateChild = null;
+      child = null;
+      term?.("disconnect");
     };
 
     ws.on("close", cleanup);
@@ -994,40 +1126,37 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             network,
           });
           child = spawned;
-          let timedOut = false;
-          timer = setTimeout(() => {
-            if (child === spawned) {
-              timedOut = true;
-              killProcessGroup(spawned);
-            }
-          }, timeoutMs);
-          timer.unref();
 
-          const limiter = createExecOutputLimiter(() => {
-            if (child === spawned) killProcessGroup(spawned);
+          let onRunaway: () => void = () => {};
+          const limiter = createExecOutputLimiter(() => onRunaway());
+          const lifecycle = attachExecLifecycle({
+            child: spawned,
+            timeoutMs,
+            onFinish: ({ exitCode, timedOut }) => {
+              if (child === spawned) {
+                child = null;
+                terminateChild = null;
+              }
+              if (closed) return;
+              sendWs({ type: "exit", exitCode, truncated: limiter.truncated, timedOut });
+              if (ws.readyState === ws.OPEN) ws.close(1000, "Done");
+            },
           });
+          onRunaway = () => lifecycle.terminate("runaway");
+          terminateChild = lifecycle.terminate;
 
           sendWs({ type: "started" });
 
           spawned.stdout?.on("data", (chunk: Buffer) => {
+            if (lifecycle.finished) return;
             const slice = limiter.accept("stdout", chunk);
             if (slice) sendWs({ type: "stdout", data: slice.toString("base64") });
           });
           spawned.stderr?.on("data", (chunk: Buffer) => {
+            if (lifecycle.finished) return;
             const slice = limiter.accept("stderr", chunk);
             if (slice) sendWs({ type: "stderr", data: slice.toString("base64") });
           });
-          const onExit = (exitCode: number) => {
-            if (timer) {
-              clearTimeout(timer);
-              timer = null;
-            }
-            if (child === spawned) child = null;
-            sendWs({ type: "exit", exitCode, truncated: limiter.truncated, timedOut });
-            if (ws.readyState === ws.OPEN) ws.close(1000, "Done");
-          };
-          spawned.once("close", (code) => onExit(code ?? 137));
-          spawned.once("error", () => onExit(127));
         } catch (error) {
           if (error instanceof PathRefused) {
             sendWs({ type: "error", code: "path_outside_sandbox", error: error.message });
@@ -1056,7 +1185,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
 
       if (msg.type === "kill") {
-        if (child) killProcessGroup(child);
+        terminateChild?.("kill");
       }
     });
   }
@@ -1824,6 +1953,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     closed = true;
     for (const child of activeExecChildren) {
       killProcessGroup(child);
+      destroyExecPipes(child);
+      child.unref();
     }
     activeExecChildren.clear();
     for (const client of wss.clients) {

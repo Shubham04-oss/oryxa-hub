@@ -889,6 +889,160 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.equal(timeoutBody.stdout, "before-timeout");
   });
 
+  test("does not let setsid background children hold /exec (JSON & NDJSON) or /exec/ws open past timeout or runaway kill", async () => {
+    // 1. Detached setsid sleeper with redirected stdio exits immediately without timing out.
+    const redirectedStart = Date.now();
+    const redirectedRes = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        command: "echo before; setsid sleep 8 >/dev/null 2>&1 &",
+        network: "online",
+        timeoutMs: 1_000,
+      }),
+    });
+    assert.equal(redirectedRes.status, 200);
+    const redirectedBody = (await redirectedRes.json()) as {
+      exitCode: number;
+      stdout: string;
+      timedOut: boolean;
+    };
+    const redirectedElapsed = Date.now() - redirectedStart;
+    assert.ok(redirectedElapsed < 1_000, `redirected setsid took ${redirectedElapsed}ms`);
+    assert.equal(redirectedBody.exitCode, 0);
+    assert.equal(redirectedBody.timedOut, false);
+    assert.match(redirectedBody.stdout, /before/);
+
+    // Run timeout & runaway cases with setsid descendants in parallel so the test completes in <2s.
+    const runBuffered = async (command: string, timeoutMs = 1_000) => {
+      const start = Date.now();
+      const res = await fetch(`${daemon.url}/exec`, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ command, network: "online", timeoutMs }),
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        exitCode: number;
+        stdout: string;
+        stderr: string;
+        truncated: boolean;
+        timedOut: boolean;
+      };
+      return { elapsedMs: Date.now() - start, body };
+    };
+
+    const runNdjson = async (command: string, timeoutMs = 1_000) => {
+      const start = Date.now();
+      const res = await fetch(`${daemon.url}/exec`, {
+        method: "POST",
+        headers: authHeaders({
+          "content-type": "application/json",
+          accept: "application/x-ndjson",
+        }),
+        body: JSON.stringify({ command, network: "online", timeoutMs }),
+      });
+      assert.equal(res.status, 200);
+      const text = await res.text();
+      let stdout = "";
+      let finalFrame: { exitCode?: number; truncated?: boolean; timedOut?: boolean } = {};
+      for (const line of text.trim().split("\n")) {
+        const frame = JSON.parse(line) as {
+          stream?: string;
+          data?: string;
+          exitCode?: number;
+          truncated?: boolean;
+          timedOut?: boolean;
+        };
+        if (frame.stream === "stdout" && frame.data) {
+          stdout += Buffer.from(frame.data, "base64").toString("utf8");
+        } else if (typeof frame.exitCode === "number") {
+          finalFrame = frame;
+        }
+      }
+      return { elapsedMs: Date.now() - start, stdout, finalFrame };
+    };
+
+    const runWs = async (command: string, timeoutMs = 1_000) => {
+      const start = Date.now();
+      const ws = new WebSocket(`ws://127.0.0.1:${daemon.port}/exec/ws`, { headers: authHeaders() });
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      let stdout = "";
+      const exitFrame = await new Promise<{
+        exitCode?: number;
+        truncated?: boolean;
+        timedOut?: boolean;
+      }>((resolve) => {
+        ws.on("message", (raw) => {
+          const msg = JSON.parse(raw.toString()) as {
+            type?: string;
+            data?: string;
+            exitCode?: number;
+            truncated?: boolean;
+            timedOut?: boolean;
+          };
+          if (msg.type === "stdout" && msg.data) {
+            stdout += Buffer.from(msg.data, "base64").toString("utf8");
+          } else if (msg.type === "exit") {
+            resolve({ exitCode: msg.exitCode, truncated: msg.truncated, timedOut: msg.timedOut });
+          }
+        });
+        ws.send(JSON.stringify({ type: "start", command, network: "online", timeoutMs }));
+      });
+      return { elapsedMs: Date.now() - start, stdout, exitFrame };
+    };
+
+    const [inheritedEarlyExit, inheritedSleeping, redirectedSleeping, runawaySetsid, ndjsonSetsid, wsSetsid] =
+      await Promise.all([
+        runBuffered("echo before; setsid sleep 8 &"),
+        runBuffered("echo before; setsid sleep 8 & sleep 8"),
+        runBuffered("echo before; setsid sleep 8 >/dev/null 2>&1 & sleep 8"),
+        runBuffered("setsid sleep 8 & yes", 5_000),
+        runNdjson("echo before; setsid sleep 8 &"),
+        runWs("echo before; setsid sleep 8 &"),
+      ]);
+
+    // 2. Inherited stdout/stderr setsid where main shell exits early must still resolve at timeout <2s.
+    assert.ok(inheritedEarlyExit.elapsedMs < 2_000, `elapsed ${inheritedEarlyExit.elapsedMs}ms`);
+    assert.equal(inheritedEarlyExit.body.timedOut, true);
+    assert.notEqual(inheritedEarlyExit.body.exitCode, 0);
+    assert.match(inheritedEarlyExit.body.stdout, /before/);
+
+    // 3. Inherited stdout/stderr setsid where main shell also sleeps must resolve at timeout <2s.
+    assert.ok(inheritedSleeping.elapsedMs < 2_000, `elapsed ${inheritedSleeping.elapsedMs}ms`);
+    assert.equal(inheritedSleeping.body.timedOut, true);
+    assert.notEqual(inheritedSleeping.body.exitCode, 0);
+    assert.match(inheritedSleeping.body.stdout, /before/);
+
+    // 4. Redirected setsid with foreground sleep must resolve at timeout <2s.
+    assert.ok(redirectedSleeping.elapsedMs < 2_000, `elapsed ${redirectedSleeping.elapsedMs}ms`);
+    assert.equal(redirectedSleeping.body.timedOut, true);
+    assert.notEqual(redirectedSleeping.body.exitCode, 0);
+    assert.match(redirectedSleeping.body.stdout, /before/);
+
+    // 5. Runaway output flood with setsid holding stdout/stderr must terminate in <2s with truncated: true.
+    assert.ok(runawaySetsid.elapsedMs < 2_000, `elapsed ${runawaySetsid.elapsedMs}ms`);
+    assert.equal(runawaySetsid.body.truncated, true);
+    assert.equal(runawaySetsid.body.timedOut, false);
+    assert.notEqual(runawaySetsid.body.exitCode, 0);
+    assert.equal(Buffer.byteLength(runawaySetsid.body.stdout, "utf8"), EXEC_MAX_STREAM_BYTES);
+
+    // 6. Streaming NDJSON /exec with setsid inheriting stdio resolves in <2s with timedOut: true.
+    assert.ok(ndjsonSetsid.elapsedMs < 2_000, `elapsed ${ndjsonSetsid.elapsedMs}ms`);
+    assert.equal(ndjsonSetsid.finalFrame.timedOut, true);
+    assert.notEqual(ndjsonSetsid.finalFrame.exitCode, 0);
+    assert.match(ndjsonSetsid.stdout, /before/);
+
+    // 7. WebSocket /exec/ws with setsid inheriting stdio resolves in <2s with timedOut: true.
+    assert.ok(wsSetsid.elapsedMs < 2_000, `elapsed ${wsSetsid.elapsedMs}ms`);
+    assert.equal(wsSetsid.exitFrame.timedOut, true);
+    assert.notEqual(wsSetsid.exitFrame.exitCode, 0);
+    assert.match(wsSetsid.stdout, /before/);
+  });
+
   test("refuses oversized /fs/read (> 2 MiB), non-regular files (FIFO), and oversized /fs/write (> 8 MiB) with 413/400", async () => {
     const hugePath = join(workspaceDir, "huge-3mib.bin");
     writeFileSync(hugePath, Buffer.alloc(FS_MAX_READ_BYTES + 1024, 0x61));
