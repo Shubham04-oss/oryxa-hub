@@ -140,10 +140,29 @@ canvas, "Oryxa Hub home":
 
 ## Inside the Mac app
 
-The Mac app's window adds ` OryxaHubMac/<version>` to the user agent and hides its title bar.
-`src/main.tsx` then marks `<html class="mac-app">`, and `src/styles/frame.css` leaves 86px at the header's left
-for the window buttons and lets the header drag the window, every control in it excepted. Sign in and
-Sign up, which have no header, get a thin strip along the top to drag by.
+Oryxa Hub runs inside its macOS Electron app (`desktop/`). The app's window adds
+` OryxaHubMac/<version>` to the user agent, hides its title bar, and exposes `window.thisMac`.
+`src/main.tsx` marks `<html class="mac-app">`, and `isMacApp()` in `src/data/this-mac.ts` detects
+the Mac app from either `.mac-app` or `window.thisMac`. `src/styles/frame.css` leaves 86px at the
+header's left for the window buttons and lets the header drag the window, every control in it
+excepted. Sign in and Sign up, which have no header, get a thin strip along the top to drag by.
+
+**Outside the Mac app (regular browsers):** standalone browser access is gated. `src/auth.tsx` skips
+`/eve/v1/auth/me` outside the Mac app, and `src/router.tsx` renders `src/pages/mac-only.tsx`
+("Oryxa Hub runs on macOS.", with "Download for Mac" and `oryxa://open`) for every route except
+`/connected` and `/invite`. `oryxa://open` focuses the Mac app window without navigating away from
+the person's open chat.
+
+- `/connected` strips `session_uri` from the URL bar right away, attempts
+  `oryxa://connected?session_uri=…` once, and offers "Open in Oryxa Hub" and "Download for Mac"
+  (no browser finish path). When `session_uri` is missing, it shows an expired notice with
+  "Open Oryxa Hub" (`oryxa://open`) and "Download for Mac". Inside the Mac app, `/connected`
+  completes the connection automatically and returns to the saved path or `/settings?tab=apps`.
+- `/invite` strips `token` / `invitation_token` from the URL bar right away, calls public
+  `POST /eve/v1/auth/invite/lookup` to display the organization name (or invalid / accepted state),
+  and renders only "Open in Oryxa Hub" (`oryxa://invite?token=…`) and "Download for Mac" — no
+  browser sign-in or join flow. Inside the Mac app, `/invite` runs the full sign-in and acceptance
+  flow.
 
 Signed in, the page's background is see-through there, so the window's own translucent material
 shows through the panel and the header; the page (`.app-main`) stays solid. The frame sets the Dock
@@ -158,13 +177,6 @@ The message box has a pick of who answers, once the person's own Claude or Codex
 for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
-
-Connecting an app from the Mac app signs in to it in the system browser, which comes back to
-`/connected` there, often signed out of the hub. So a tab that didn't start the connection (no
-`oryxa.connectReturn`) spends nothing by itself: it tries `oryxa://connected?session_uri=…` once, and
-offers "Open Oryxa Hub" and "Finish in this browser". The second finishes there, signing in first if it
-must; `finish=here` in the address keeps that choice through Sign in. The Mac app, and a tab that did
-start it, finish at once.
 
 ## Layout
 
@@ -183,7 +195,7 @@ src/composer.tsx       the message box, and who answers in the Mac app; choice.t
                        choices
 src/day.tsx            the day dial in Settings
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
-src/pages/             one file per page; each exports a page and a view that takes its state
+src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
 src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it
 public/                the design's pictures (see "Where to restyle")

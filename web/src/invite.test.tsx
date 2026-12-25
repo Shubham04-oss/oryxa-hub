@@ -1,15 +1,17 @@
 // @vitest-environment happy-dom
-// /invite acceptance page: URL token stripping (both ?token= and ?invitation_token=), all 6 invite
-// states, read-only email + OTP code verification with invitationToken, signed-in same-email
-// acceptance, signed-in mismatch account switching preserving the in-memory token, and Mac link.
+// /invite acceptance page: URL token stripping (both ?token= and ?invitation_token=), Mac-only
+// browser handoff after public lookup, and inside the Mac app all invite states, read-only email +
+// OTP code verification with invitationToken, signed-in same-email acceptance, and signed-in
+// mismatch account switching preserving the in-memory token.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Person, type Session, SessionProvider } from "./auth.tsx";
+import { MAC_DOWNLOAD_URL } from "./data/this-mac.ts";
 import { type InviteScreen, InviteView } from "./pages/invite.tsx";
 import { router } from "./router.tsx";
-import { draw, named, noop, press, render, type } from "./test-kit.tsx";
+import { asMacApp, draw, named, noop, press, render, type } from "./test-kit.tsx";
 
 const alice: Person = {
   id: "u1",
@@ -121,14 +123,14 @@ async function openInvite(
 describe("InviteView", () => {
   const view = (
     screen: InviteScreen,
-    extra: { code?: string; busy?: boolean; macLink?: string } = {},
+    extra: { code?: string; busy?: boolean; inMacApp?: boolean } = {},
   ) =>
     render(
       <InviteView
         screen={screen}
         code={extra.code ?? ""}
         busy={extra.busy ?? false}
-        macLink={extra.macLink}
+        inMacApp={extra.inMacApp ?? true}
         onCodeChange={noop}
         onRetryLookup={noop}
         onSendCode={noop}
@@ -140,7 +142,7 @@ describe("InviteView", () => {
       />,
     );
 
-  it("renders all 6 invitation states cleanly with drag-strip", async () => {
+  it("renders all Mac app invitation states cleanly with drag-strip", async () => {
     const loading = await view({ kind: "loading" });
     expect(loading).toContain("Loading");
     expect(loading).toContain("drag-strip");
@@ -155,16 +157,16 @@ describe("InviteView", () => {
     expect(accepted).toContain("This invitation to Acme has already been accepted.");
     expect(accepted).toContain('href="/sign-in"');
 
-    const signedOutSend = await view(
-      { kind: "signed-out-send", organizationName: "Acme", email: "new@example.com" },
-      { macLink: "oryxa://invite?token=tok_1" },
-    );
+    const signedOutSend = await view({
+      kind: "signed-out-send",
+      organizationName: "Acme",
+      email: "new@example.com",
+    });
     expect(signedOutSend).toContain("Join Acme");
     expect(signedOutSend).toContain('value="new@example.com"');
     expect(signedOutSend).toContain("readonly");
     expect(signedOutSend).toContain("Send sign-in code");
-    expect(signedOutSend).toContain('href="oryxa://invite?token=tok_1"');
-    expect(signedOutSend).toContain("Open Oryxa Hub");
+    expect(signedOutSend).not.toContain("oryxa://");
 
     const signedOutCode = await view(
       { kind: "signed-out-code", organizationName: "Acme", email: "new@example.com" },
@@ -195,6 +197,34 @@ describe("InviteView", () => {
     expect(mismatch).toContain("Sign out and switch account");
   });
 
+  it("renders regular browser handoff states without sign-in forms or /sign-in links", async () => {
+    const openMac = await view(
+      { kind: "open-mac", organizationName: "Acme", macLink: "oryxa://invite?token=tok_1" },
+      { inMacApp: false },
+    );
+    expect(openMac).toContain("Join Acme");
+    expect(openMac).toContain("Open in Oryxa Hub");
+    expect(openMac).toContain('href="oryxa://invite?token=tok_1"');
+    expect(openMac).toContain("Download for Mac");
+    expect(openMac).toContain(`href="${MAC_DOWNLOAD_URL}"`);
+    expect(openMac).not.toContain("<form");
+    expect(openMac).not.toContain("Send sign-in code");
+    expect(openMac).not.toContain("Join team");
+
+    const invalid = await view({ kind: "invalid" }, { inMacApp: false });
+    expect(invalid).toContain('href="oryxa://open"');
+    expect(invalid).toContain(`href="${MAC_DOWNLOAD_URL}"`);
+    expect(invalid).not.toContain('href="/sign-in"');
+
+    const accepted = await view(
+      { kind: "accepted", organizationName: "Acme" },
+      { inMacApp: false },
+    );
+    expect(accepted).toContain('href="oryxa://open"');
+    expect(accepted).toContain(`href="${MAC_DOWNLOAD_URL}"`);
+    expect(accepted).not.toContain('href="/sign-in"');
+  });
+
   it("retries lookup on error", async () => {
     const retry = vi.fn();
     const page = await draw(
@@ -202,6 +232,7 @@ describe("InviteView", () => {
         screen={{ kind: "lookup-error", error: "unreachable" }}
         code=""
         busy={false}
+        inMacApp
         onCodeChange={noop}
         onRetryLookup={retry}
         onSendCode={noop}
@@ -218,8 +249,97 @@ describe("InviteView", () => {
   });
 });
 
-describe("InvitePage", () => {
+describe("InvitePage outside the Mac app (regular browser)", () => {
+  it("strips ?token= and ?invitation_token=, calls public lookupInvite, and shows only Mac handoff actions", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    const calls: { url: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return Response.json({
+        ok: true,
+        state: "pending",
+        organizationName: "Acme",
+        email: "new@example.com",
+        expiresAt: "2026-12-31T00:00:00.000Z",
+      });
+    });
+
+    const first = await openInvite("/invite?token=secret_abc");
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(window.location.pathname + window.location.search).toBe("/invite");
+    await vi.waitFor(() => expect(first.page.textContent).toContain("Join Acme"));
+    expect(calls[0]).toEqual({ url: "/eve/v1/auth/invite/lookup", body: { token: "secret_abc" } });
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+
+    const open = first.page.querySelector<HTMLAnchorElement>("a.btn.do");
+    expect(open?.textContent).toBe("Open in Oryxa Hub");
+    expect(open?.getAttribute("href")).toBe("oryxa://invite?token=secret_abc");
+    const download = first.page.querySelector<HTMLAnchorElement>("a.btn.other");
+    expect(download?.textContent).toBe("Download for Mac");
+    expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
+    expect(first.page.querySelector("form")).toBeNull();
+    expect(first.page.querySelector("input")).toBeNull();
+    expect(first.page.textContent).not.toContain("Send sign-in code");
+    expect(first.page.textContent).not.toContain("Join team");
+
+    // Also works with ?invitation_token= and never offers browser join even if a session is present.
+    const second = await openInvite("/invite?invitation_token=secret_xyz", {
+      status: "signed-in",
+      person: alice,
+    });
+    expect(window.location.pathname + window.location.search).toBe("/invite");
+    await vi.waitFor(() => expect(second.page.textContent).toContain("Join Acme"));
+    expect(calls[1]).toEqual({ url: "/eve/v1/auth/invite/lookup", body: { token: "secret_xyz" } });
+    expect(second.page.querySelector<HTMLAnchorElement>("a.btn.do")?.getAttribute("href")).toBe(
+      "oryxa://invite?token=secret_xyz",
+    );
+    expect(second.page.textContent).not.toContain("Join team");
+    expect(second.page.textContent).not.toContain("Sign out and switch account");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("shows invalid and accepted states with Mac handoff links instead of /sign-in", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const missing = await openInvite("/invite");
+    expect(missing.page.textContent).toContain("This invitation is no longer valid.");
+    expect(missing.page.querySelector('a[href="oryxa://open"]')?.textContent).toBe(
+      "Open Oryxa Hub",
+    );
+    expect(missing.page.querySelector(`a[href="${MAC_DOWNLOAD_URL}"]`)?.textContent).toBe(
+      "Download for Mac",
+    );
+    expect(missing.page.querySelector('a[href="/sign-in"]')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ok: false, code: "invitation_invalid", error: "Invalid." }, { status: 404 }),
+    );
+    const invalid = await openInvite("/invite?token=bad_tok");
+    await vi.waitFor(() =>
+      expect(invalid.page.textContent).toContain("This invitation is no longer valid."),
+    );
+    expect(invalid.page.querySelector('a[href="oryxa://open"]')).not.toBeNull();
+    expect(invalid.page.querySelector('a[href="/sign-in"]')).toBeNull();
+
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ok: true, state: "accepted", organizationName: "Acme" }),
+    );
+    const accepted = await openInvite("/invite?token=used_tok");
+    await vi.waitFor(() =>
+      expect(accepted.page.textContent).toContain(
+        "This invitation to Acme has already been accepted.",
+      ),
+    );
+    expect(accepted.page.querySelector('a[href="oryxa://open"]')).not.toBeNull();
+    expect(accepted.page.querySelector('a[href="/sign-in"]')).toBeNull();
+  });
+});
+
+describe("InvitePage inside the Mac app", () => {
   it("strips ?token= and ?invitation_token= immediately and stores nothing in browser storage", async () => {
+    asMacApp();
     const replaceSpy = vi.spyOn(window.history, "replaceState");
     const calls: { url: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -248,10 +368,12 @@ describe("InvitePage", () => {
   });
 
   it("handles missing token, 404 invitation_invalid, and already accepted states", async () => {
+    asMacApp();
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const missing = await openInvite("/invite");
     expect(missing.page.textContent).toContain("This invitation is no longer valid.");
+    expect(missing.page.querySelector('a[href="/sign-in"]')).not.toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
 
     vi.stubGlobal("fetch", async () =>
@@ -274,6 +396,7 @@ describe("InvitePage", () => {
   });
 
   it("signed-out flow: sends code with invitationToken, verifies 6-digit OTP, reloads and navigates to /", async () => {
+    asMacApp();
     const sent: { url: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -294,10 +417,7 @@ describe("InvitePage", () => {
 
     const { app, page, reloadSpy } = await openInvite("/invite?token=tok_out");
     await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
-
-    // Outside the Mac app, quiet Open Oryxa Hub deep link is offered.
-    const macLink = page.querySelector<HTMLAnchorElement>('a[href^="oryxa://invite"]');
-    expect(macLink?.getAttribute("href")).toBe("oryxa://invite?token=tok_out");
+    expect(page.querySelector('a[href^="oryxa://"]')).toBeNull();
 
     await press("button", "Send sign-in code", page);
     await vi.waitFor(() =>
@@ -326,23 +446,8 @@ describe("InvitePage", () => {
     ]);
   });
 
-  it("hides the Open Oryxa Hub link when already inside the Mac app", async () => {
-    document.documentElement.classList.add("mac-app");
-    vi.stubGlobal("fetch", async () =>
-      Response.json({
-        ok: true,
-        state: "pending",
-        organizationName: "Acme",
-        email: "new@example.com",
-        expiresAt: "2026-12-31T00:00:00.000Z",
-      }),
-    );
-    const { page } = await openInvite("/invite?token=tok_mac");
-    await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
-    expect(page.querySelector('a[href^="oryxa://"]')).toBeNull();
-  });
-
   it("signed-in matching email: accepts invite directly, reloads session and navigates to /", async () => {
+    asMacApp();
     const calls: { url: string; body: unknown }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -375,6 +480,7 @@ describe("InvitePage", () => {
   });
 
   it("signed-in different email: signs out and transitions straight into signed-out flow keeping the token", async () => {
+    asMacApp();
     const sent: { url: string; body: unknown }[] = [];
     const signOutSpy = vi.fn();
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -424,6 +530,7 @@ describe("InvitePage", () => {
   });
 
   it("ignores stale in-flight invite responses when a second /invite?token= arrives mid-flight", async () => {
+    asMacApp();
     let finishFirstStartCode: (res: Response) => void = noop;
     let finishOldLookup: (res: Response) => void = noop;
     const sent: { url: string; body: unknown }[] = [];

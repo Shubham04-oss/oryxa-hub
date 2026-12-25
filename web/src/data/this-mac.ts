@@ -30,6 +30,17 @@ declare global {
   }
 }
 
+/** Where people download the Oryxa Hub macOS app. */
+export const MAC_DOWNLOAD_URL = "https://github.com/Shubham04-oss/oryxa-hub/releases/latest";
+
+/** Whether this page is running inside the Oryxa Hub Mac app rather than a regular browser. */
+export function isMacApp(): boolean {
+  return (
+    (typeof document !== "undefined" && document.documentElement.classList.contains("mac-app")) ||
+    (typeof window !== "undefined" && window.thisMac !== undefined)
+  );
+}
+
 /** Who answers a message: the person's own Claude or Codex on this Mac, or the hub's own model. */
 export type Seat = App | "cloud";
 

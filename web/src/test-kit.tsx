@@ -28,6 +28,15 @@ async function inRouter(node: ReactNode) {
 export const render = async (node: ReactNode): Promise<string> =>
   renderToStaticMarkup(await inRouter(node));
 
+/** Marks this test's DOM as running inside the Oryxa Hub Mac app, restored when the test finishes. */
+export function asMacApp(): void {
+  const had = document.documentElement.classList.contains("mac-app");
+  document.documentElement.classList.add("mac-app");
+  onTestFinished(() => {
+    if (!had) document.documentElement.classList.remove("mac-app");
+  });
+}
+
 /** Draws `node` on the page for this test alone, and gives back what it is drawn in. */
 export async function draw(node: ReactNode): Promise<HTMLElement> {
   const page = document.body.appendChild(document.createElement("div"));

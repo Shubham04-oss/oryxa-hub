@@ -1,19 +1,15 @@
-// OAuth return page (/connected): strips the one-time session_uri from the URL bar right away, then
-// completes the connection on the hub and returns to the page the person was on. The Mac app signs in
-// to an app in the system browser, which may not be signed in to the hub. So a browser that didn't
-// start this hands the session_uri to the Mac app, and spends it here only when the person says so.
+// OAuth return page (/connected): strips the one-time session_uri from the URL bar right away.
+// Inside the Mac app it completes the connection on the hub and returns to the page the person was
+// on. Outside the Mac app it hands the session_uri to the Mac app via oryxa://connected without
+// ever completing OAuth or signing in inside a regular browser.
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { HubError, isCode } from "../data/auth.ts";
-import {
-  appName,
-  completeConnection,
-  consumeConnectReturn,
-  hasConnectReturn,
-} from "../data/connections.ts";
+import { completeConnection, consumeConnectReturn } from "../data/connections.ts";
+import { isMacApp, MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
 import { Removed } from "../frame.tsx";
-import { Button, Icon, Notice } from "../ui.tsx";
+import { Icon, Notice } from "../ui.tsx";
 
 export type ConnectedState =
   | { status: "working" }
@@ -24,7 +20,7 @@ export type ConnectedState =
 
 function readSessionUri(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  return new URLSearchParams(window.location.search).get("session_uri") ?? undefined;
+  return new URLSearchParams(window.location.search).get("session_uri") || undefined;
 }
 
 function stripSessionUri(): void {
@@ -35,20 +31,15 @@ function stripSessionUri(): void {
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
-const inMacApp = () =>
-  document.documentElement.classList.contains("mac-app") || window.thisMac !== undefined;
-
 export function ConnectedPage() {
+  const mac = isMacApp();
   const session = useSession();
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { session_uri?: string; finish?: "here" };
-  const arrived = search.session_uri ?? readSessionUri();
+  const search = useSearch({ strict: false }) as { session_uri?: string };
+  const arrived = (search.session_uri || undefined) ?? readSessionUri();
   const [sessionUri, setSessionUri] = useState(arrived);
   // The Mac app can open a second link while this page still shows how the first one went.
   if (arrived && arrived !== sessionUri) setSessionUri(arrived);
-  const [here, setHere] = useState(
-    () => search.finish === "here" || inMacApp() || hasConnectReturn(),
-  );
   const [state, setState] = useState<ConnectedState>({ status: "working" });
   const [attempt, setAttempt] = useState(0);
 
@@ -56,17 +47,18 @@ export function ConnectedPage() {
   actions.current = { navigate, expire: session.expire };
 
   // Strip the one-time session_uri out of the URL bar immediately so it never sits in history or screenshots.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run whenever a new session_uri arrives in the URL.
   useEffect(() => {
-    if (arrived) stripSessionUri();
+    stripSessionUri();
   }, [arrived]);
 
   const personId = session.person?.id;
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per session state or explicit retry.
   useEffect(() => {
-    if (sessionUri && !here) return;
+    if (!mac) return;
     if (session.status === "loading" || session.status === "removed") return;
     const returnTo = sessionUri
-      ? `/connected?session_uri=${encodeURIComponent(sessionUri)}&finish=here`
+      ? `/connected?session_uri=${encodeURIComponent(sessionUri)}`
       : "/connected";
     if (session.status === "signed-out") {
       void actions.current.navigate({ to: "/sign-in", search: { returnTo }, replace: true });
@@ -83,17 +75,11 @@ export function ConnectedPage() {
     let live = true;
     setState({ status: "working" });
     completeConnection(sessionUri).then(
-      ({ app }) => {
+      () => {
         if (!live) return;
         // The Mac app keeps no return path once its window closes, and this page has no way out.
-        const back =
-          (personId && consumeConnectReturn(personId)) ||
-          (inMacApp() ? "/settings?tab=apps" : undefined);
-        if (back) {
-          void actions.current.navigate({ href: back, replace: true });
-          return;
-        }
-        setState({ status: "done", app: appName(app) });
+        const back = (personId && consumeConnectReturn(personId)) || "/settings?tab=apps";
+        void actions.current.navigate({ href: back, replace: true });
       },
       (error) => {
         if (!live) return;
@@ -116,10 +102,9 @@ export function ConnectedPage() {
     return () => {
       live = false;
     };
-  }, [session.status, personId, sessionUri, attempt, here]);
+  }, [mac, session.status, personId, sessionUri, attempt]);
 
-  if (sessionUri && !here)
-    return <OpenMacApp sessionUri={sessionUri} onFinishHere={() => setHere(true)} />;
+  if (!mac) return <OpenMacApp sessionUri={sessionUri} />;
   if (session.status === "removed") return <Removed onSignOut={session.signOut} />;
   return (
     <ConnectedView
@@ -132,32 +117,48 @@ export function ConnectedPage() {
   );
 }
 
-function OpenMacApp(props: { sessionUri: string; onFinishHere: () => void }) {
-  const link = `oryxa://connected?session_uri=${encodeURIComponent(props.sessionUri)}`;
-  // Tried once without a press. A browser that finds no app, or asks first, leaves this page as it is.
-  const tried = useRef(false);
+function OpenMacApp(props: { sessionUri?: string }) {
+  const link = props.sessionUri
+    ? `oryxa://connected?session_uri=${encodeURIComponent(props.sessionUri)}`
+    : "oryxa://open";
+  // Tried once without a press when a callback token arrived. A browser that finds no app, or asks
+  // first, leaves this page as it is.
+  const tried = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (tried.current) return;
-    tried.current = true;
+    if (!props.sessionUri || tried.current === link) return;
+    tried.current = link;
     window.location.assign(link);
-  }, [link]);
+  }, [props.sessionUri, link]);
   return (
     <main className="bare">
       <section className="ask" aria-labelledby="open-mac-app">
         <div className="ask-head">
           <span className="ask-icon">
-            <Icon name="mac" size={15} />
+            <Icon name={props.sessionUri ? "mac" : "alert"} size={15} />
           </span>
-          <div className="ask-words">
-            <h2 id="open-mac-app">Finish connecting in Oryxa Hub</h2>
-            <p>Your browser may ask before it opens the app.</p>
+          <div className="ask-words" role={props.sessionUri ? undefined : "alert"}>
+            <h2 id="open-mac-app">
+              {props.sessionUri ? "Finish connecting in Oryxa Hub" : "That link has expired."}
+            </h2>
+            <p>
+              {props.sessionUri
+                ? "Your browser may ask before it opens the app."
+                : "Start connecting again from Oryxa Hub on your Mac."}
+            </p>
           </div>
         </div>
         <div className="ask-buttons">
           <a href={link} className="btn do">
-            Open Oryxa Hub
+            {props.sessionUri ? "Open in Oryxa Hub" : "Open Oryxa Hub"}
           </a>
-          <Button onClick={props.onFinishHere}>Finish in this browser</Button>
+          <a
+            href={MAC_DOWNLOAD_URL}
+            className="btn other"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Download for Mac
+          </a>
         </div>
       </section>
     </main>

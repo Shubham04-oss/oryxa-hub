@@ -220,8 +220,8 @@ export function FrameView(props: {
   useEffect(() => {
     const badge = dockBadge(openCount);
     if (badge === undefined || !document.documentElement.classList.contains("mac-app")) return;
-    void navigator.setAppBadge(badge);
-    return () => void navigator.clearAppBadge();
+    void navigator.setAppBadge?.(badge);
+    return () => void navigator.clearAppBadge?.();
   }, [openCount]);
 
   // A page beside the chat has its own width, and so its own place in the group's memory.

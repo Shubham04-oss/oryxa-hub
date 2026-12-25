@@ -161,14 +161,16 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   Look-alike hosts, the same host over plain http, and the same host on another port are other
   sites. Server redirects are judged in the same way. Only the window's main frame is guarded:
   frames inside the page are the web app's business, as they are in a browser.
-- **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts two:
-  `oryxa://connected?session_uri=…` (an app sign-in that ended in the browser) and
-  `oryxa://invite?token=…` or `?invitation_token=…`. Any site or app can send one, so anything beyond
-  that one value, up to 2,000 characters with no control characters, is dropped silently, and the
-  web app's path is built from the parsed value. Who is signed in still decides what the value can do.
-  A link that starts the app waits for its first window. The value works once, so it is never logged:
-  the built app turns off Node's printed warnings, which name an address that fails to load. A page in
-  the window can't open an `oryxa:` link.
+- **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts
+  three: `oryxa://open` (with no path, query, hash, userinfo or port — focuses the existing window
+  without navigating, or creates it if closed), `oryxa://connected?session_uri=…` (an app sign-in
+  that ended in the browser), and `oryxa://invite?token=…` or `?invitation_token=…`. Any site or app
+  can send one, so anything beyond those exact shapes (with one value up to 2,000 characters and no
+  control characters for `connected` / `invite`) is dropped silently, and the web app's path is built
+  from the parsed value. Who is signed in still decides what the value can do. A link that starts the
+  app waits for its first window. The value works once, so it is never logged: the built app turns off
+  Node's printed warnings, which name an address that fails to load. A page in the window can't open
+  an `oryxa:` link.
 - **The pop-up.** Sign in, sign up and `/invite` show at the pop-up's size; every other page is the
   app's window.
 - **Permissions.** Only notifications, copying to the clipboard (`clipboard-sanitized-write`) and
