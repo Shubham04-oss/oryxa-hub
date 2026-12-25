@@ -441,13 +441,11 @@ describe("this Mac's key", () => {
       assert.deepEqual(withMacKey({ ...own, url, headers }, hub, key), { origin: hub }, url);
   });
 
-  test("is known to no page: neither preload has it", () => {
-    for (const file of ["mac-preload.ts", "local/preload.ts"])
-      assert.doesNotMatch(
-        readFileSync(new URL(file, import.meta.url), "utf8"),
-        /mac-?key|x-oryxa|link\.ts/i,
-        file,
-      );
+  test("is known to no page: the preload doesn't have it", () => {
+    assert.doesNotMatch(
+      readFileSync(new URL("mac-preload.ts", import.meta.url), "utf8"),
+      /mac-?key|x-oryxa|link\.ts/i,
+    );
   });
 });
 

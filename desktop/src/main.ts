@@ -18,7 +18,6 @@ import {
 } from "electron";
 import type { Question } from "./local/driver.ts";
 import { macLink } from "./local/link.ts";
-import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
 import {
   type DeepLink,
   deepLink,
@@ -77,7 +76,7 @@ function savedPlace() {
   }
 }
 
-/** The web app's window. The local agent has its own (local/window.ts). */
+/** The web app's window, the app's only one. */
 let hub: BrowserWindow | undefined;
 
 /** Whether a frame is the web app's own page in that window: not a frame in it, or a page elsewhere. */
@@ -219,15 +218,6 @@ const renew = `new Promise((done) => {
 const renewed = async (): Promise<boolean> =>
   (await hub?.webContents.executeJavaScript(renew).catch(() => false)) === true;
 
-/** Reads one of the hub's data routes as the person signed in to the web app, by its cookie. */
-async function fromHub(path: string): Promise<unknown> {
-  const read = () => session.defaultSession.fetch(new URL(`/eve/v1/hub/${path}`, origin).href);
-  let answer = await read();
-  if (answer.status === 401 && (await renewed())) answer = await read();
-  if (!answer.ok) throw new Error(`the hub answered ${answer.status}`);
-  return answer.json();
-}
-
 /** Longer than this, a question would push its own buttons off the screen. */
 const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").length <= 30;
 
@@ -345,16 +335,6 @@ function menu() {
         { role: "togglefullscreen" },
       ],
     },
-    {
-      label: "Agents",
-      submenu: [
-        {
-          label: "Agent on This Mac",
-          accelerator: "CmdOrCtrl+2",
-          click: () => openLocalAgent(fromHub),
-        },
-      ],
-    },
     { role: "windowMenu" },
     // Help keeps only the search field macOS adds to it.
     { role: "help", submenu: [] },
@@ -417,7 +397,6 @@ void app.whenReady().then(() => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
-  serveLocalAgent();
   serveThisMac(isWebApp);
   serveHubChats();
   // Only the built app: from `pnpm start` this would register Electron itself.
