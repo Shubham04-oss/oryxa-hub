@@ -1297,6 +1297,22 @@ describe("a reply that pauses while their Mac sleeps", () => {
     ]);
   });
 
+  it("warns at once of an action that may have run, whatever else there is to say", async () => {
+    const ran = `${ASLEEP} This action may already have run — check before trying again.`;
+    const { at } = await open({
+      messages: [asked, message("t0a", "assistant", `I sent th\n\n${ran}`)],
+    });
+    expect(notice(at)).toEqual([`${ran}Carry on in our cloud`]);
+    expect(at.querySelector(".message-body")?.textContent?.trim()).toBe("I sent th");
+
+    // Another notice takes that one's place, so the reply says it.
+    hub.down = true;
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Hi");
+    await press("button", "Send", at);
+    expect(notice(at)).toEqual(["Cannot reach your agent.Try again"]);
+    expect(at.querySelector(".message-body")?.textContent).toContain(ran);
+  });
+
   it("goes on in our cloud from the button, with what is in the box if anything is", async () => {
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     window.thisMac = { check: async () => ({ status: "ready" }) } as unknown as ThisMac;

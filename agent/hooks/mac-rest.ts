@@ -4,20 +4,33 @@ import { personOf } from "#lib/auth-person.ts";
 import { wentOn } from "#lib/mac-link.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 
+/**
+ * For each rest that was dropped, the paused reply it came after, whose own rest may still come: eve
+ * counts the dropped one as a turn, and shows a hook no turn before the last.
+ */
+// ponytail: in memory, one short entry for each dropped until the hub restarts, which forgets the
+// rests it waits for as well (agent/lib/mac-link.ts).
+const pausedBefore = new Map<string, string>();
+
 // A reply that paused while the person's Mac slept, and its rest (docs/design.md, section 4). The
 // rest belongs right after it: once anything else was said there, it is dropped.
 export default defineHook({
   events: {
     "turn.started"({ data: { turnId, follows } }, ctx) {
+      const { id, auth } = ctx.session;
       const isRest = deliveries(ctx.view, { turnId }).some((one) => one.reply);
       if (!isRest) {
-        const person = personOf(ctx.session.auth.current);
-        if (person) wentOn(person, ctx.session.id);
+        const person = personOf(auth.current);
+        if (person) wentOn(person, id);
         return;
       }
-      // The Mac had told all of it by the time the person wrote, but their message came first.
-      const paused = follows && saysAsleep(reply(ctx.view, follows).at(-1)?.value);
-      if (!paused) ctx.cancel("the conversation went on without it");
+      const isPaused = follows && saysAsleep(reply(ctx.view, follows).at(-1)?.value);
+      const paused = isPaused ? follows : pausedBefore.get(`${id}.${follows}`);
+      // The Mac had told all of it by the time the person wrote, but their message came first. The
+      // answer to that may have paused too, so its words alone don't say whose rest this is.
+      if (paused && paused === auth.current?.attributes.mac_rest_for) return;
+      if (paused) pausedBefore.set(`${id}.${turnId}`, paused);
+      ctx.cancel("the conversation went on without it");
     },
   },
 });

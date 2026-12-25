@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, afterEach, before, describe, mock, test } from "node:test";
 import { streamText, tool } from "ai";
+import type { SessionAuthContext } from "eve/context";
 import { emptySessionView, foldEvents } from "eve/events";
 import * as z from "zod";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
@@ -664,15 +666,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     return { cookie, person: { orgId, personId, role } };
   }
   type Headers = Record<string, string>;
-  const attachSession = () => assert.fail("no reply of these is paused");
+  const attachSession = (_id: string): never => assert.fail("no reply of these is paused");
   const context = { params: {}, waitUntil: () => {}, attachSession };
-  const dial = (headers: Headers, signal?: AbortSignal) =>
+  const dial = (headers: Headers, signal?: AbortSignal, more?: Partial<typeof context>) =>
     hub.openMacLink(
       new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", {
         headers: { origin: WEB, ...headers },
         ...(signal && { signal }),
       }),
-      context,
+      { ...context, ...more },
     );
   async function send(headers: Headers, body: unknown) {
     const response = await hub.macEvents(
@@ -707,6 +709,33 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(isLive(person, KEY), true);
     await line.body?.cancel();
     assert.equal(isLive(person, KEY), false);
+  });
+
+  test("a rest is posted to its own chat, as the person, and names the turn it is the rest of", async () => {
+    const { cookie, person } = await newPerson();
+    const reply = mock.fn(async (..._: unknown[]) => {});
+    const attached: string[] = [];
+    const attachSession = (id: string) => {
+      attached.push(id);
+      return { reply } as never;
+    };
+    const { body } = await dial({ cookie, "x-oryxa-mac": KEY }, undefined, { attachSession });
+    macOn(body as never);
+    const rest = { session: "ses_a", turn: "turn_1", app: "claude", text: "rd." } as const;
+    askMac(person, turnStep(), () => {}).rest(rest);
+    assert.deepEqual(attached, ["ses_a"]);
+    const [[text, options] = []] = reply.mock.calls.map((call) => call.arguments);
+    assert.equal(text, "rd.");
+    const { auth, idempotencyKey } = options as {
+      auth: SessionAuthContext;
+      idempotencyKey: string;
+    };
+    assert.deepEqual(personOf(auth), person);
+    assert.deepEqual(
+      [auth.attributes.mac_seat, auth.attributes.mac_rest_for],
+      ["claude", "turn_1"],
+    );
+    assert.equal(idempotencyKey, "mac-rest:turn_1");
   });
 
   test("a request from elsewhere, or one already gone, never takes a live Mac's line", async () => {
@@ -1345,7 +1374,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "end", end: "done" });
     say({ type: "end", end: "done" });
     await settle();
-    assert.deepEqual(rests, [{ session: "ses_a", app: "claude", text: "rd. Built.\n\nAll good." }]);
+    const whole = { session: "ses_a", turn: "turn_1", app: "claude" };
+    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good." }]);
     // It is over: the next line is asked for nothing.
     const next = wake();
     await settle();
@@ -1363,7 +1393,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       if (said) say({ type: "text", text: said });
       say({ type: "end", ...end });
       while (rests.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
-      assert.deepEqual(rests, [{ session: "ses_a", app: "claude", text }]);
+      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text }]);
     }
     // Opened again, the app knows nothing of it.
     const { wake, rests } = await asleep();
@@ -1450,11 +1480,16 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
 test("the rest of a reply is posted right after it alone, not once anything else was said", async () => {
   const { default: hook } = await import("#hooks/mac-rest.ts");
   const start = hook.events?.["turn.started"] as (event: unknown, ctx: unknown) => unknown;
-  /** Whether the last turn is cancelled as it starts. Each is what began it and what was said in it. */
-  const cancelled = (...turns: ["message" | "rest", string][]) => {
+  let chats = 0;
+  /**
+   * The turns of a chat that are cancelled as they start. Each is what began it, what was said in it,
+   * and for a rest, the turn it is the rest of.
+   */
+  const cancelled = (...turns: (readonly ["message" | "rest", string, string?])[]) => {
+    const id = `ses_rest_${++chats}`;
     let line = 0;
-    let last: object | undefined;
-    const events = turns.flatMap(([whose, value], n) => {
+    let before: object[] = [];
+    return turns.flatMap(([whose, value, mac_rest_for], n) => {
       const [turnId, deliveryId, partId] = [`turn_${n}`, `delivery_${n}`, `part_${n}`];
       const fact = (type: string, data: object, scope?: object) => ({
         ...{ type, data, ...(scope && { scope }) },
@@ -1471,23 +1506,34 @@ test("the rest of a reply is posted right after it alone, not once anything else
         fact("turn.started", { turnId, follows, cause: { deliveryId } }, { turnId }),
         fact("delivery.consumed", { deliveryId, turnId, parts: [] }, { turnId }),
       ];
-      last = begun[1];
-      if (n === turns.length - 1) return begun;
+      // All that eve shows a hook: this turn, and the one before it.
+      const events = [...before, ...begun] as Parameters<typeof foldEvents>[1];
+      const view = foldEvents(emptySessionView(), events);
+      const cancel = mock.fn();
+      const auth = { current: mac_rest_for ? { attributes: { mac_rest_for } } : null };
+      start(begun[1], { view, cancel, session: { id, auth } });
+      const stopped = cancel.mock.callCount() > 0;
       const text = { kind: "text", partId, phase: "reply", value };
-      return [
-        ...begun,
-        fact("content.completed", text, { turnId }),
-        fact("turn.settled", { turnId, outcome: "completed", reply: [partId] }, { turnId }),
-      ];
+      const said = stopped ? [] : [fact("content.completed", text, { turnId })];
+      const how = stopped ? { outcome: "cancelled" } : { outcome: "completed", reply: [partId] };
+      before = [...begun, ...said, fact("turn.settled", { turnId, ...how }, { turnId })];
+      return stopped ? [turnId] : [];
     });
-    const view = foldEvents(emptySessionView(), events as Parameters<typeof foldEvents>[1]);
-    const cancel = mock.fn();
-    start(last, { view, cancel, session: { id: "ses_a", auth: { current: null } } });
-    return cancel.mock.callCount() > 0;
   };
   const paused = ["message", "I found thr\n\nYour Mac is asleep."] as const;
-  assert.equal(cancelled([...paused], ["rest", ""]), false);
+  const other = ["message", "From our cloud."] as const;
+  const restOf = (turn: string) => ["rest", "ee of them.", turn] as const;
+  assert.deepEqual(cancelled(paused, restOf("turn_0")), []);
   // Their next message was already waiting when the rest came.
-  assert.equal(cancelled([...paused], ["message", "From our cloud."], ["rest", ""]), true);
-  assert.equal(cancelled([...paused], ["message", ""]), false, "never a person's own message");
+  assert.deepEqual(cancelled(paused, other, restOf("turn_0")), ["turn_2"]);
+  assert.deepEqual(cancelled(paused, other), [], "never a person's own message");
+  // The answer to that paused too: it gets its own rest, and never the first one's.
+  const both = [paused, paused, restOf("turn_0")] as const;
+  assert.deepEqual(cancelled(...both, restOf("turn_1")), ["turn_2"]);
+  assert.deepEqual(cancelled(...both, other, restOf("turn_1")), ["turn_2", "turn_4"]);
+  assert.deepEqual(cancelled(paused, ...both, restOf("turn_1"), restOf("turn_2")), [
+    "turn_3",
+    "turn_4",
+  ]);
+  assert.deepEqual(cancelled(paused, ["rest", "ee of them."]), ["turn_1"], "one of no known turn");
 });

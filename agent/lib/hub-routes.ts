@@ -258,12 +258,13 @@ export function refuseWithoutMac(request: Request, caller: SessionAuthContext | 
  */
 const postRest =
   (person: Person, { attachSession }: SessionContext): PostRest =>
-  ({ session, app, text }) => {
+  ({ session, turn, app, text }) => {
     const caller = callerOf(person);
-    const auth = { ...caller, attributes: { ...caller.attributes, mac_seat: app } };
+    const rest = { mac_seat: app, mac_rest_for: turn };
+    const auth = { ...caller, attributes: { ...caller.attributes, ...rest } };
     // ponytail: tried once, so a database that is down just then loses it, and the person asks again.
     attachSession(session)
-      .reply(text, { auth })
+      .reply(text, { auth, idempotencyKey: `mac-rest:${turn}` })
       .catch((error) => {
         const name = error instanceof Error ? error.name : typeof error;
         console.error("rest of a reply not posted", { session, error: name });

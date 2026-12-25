@@ -316,13 +316,14 @@ type Sitting = { person: Person; app: Seat; session: string; turn: string };
  * Hears the rest of a reply that paused, and posts it once, whole. Out here, so that a day's wait
  * keeps nothing of the turn that is over.
  */
-function restOf({ person, app, session }: Sitting, mac: Asking, untold: boolean) {
+function restOf({ person, app, session, turn }: Sitting, mac: Asking, untold: boolean) {
   let said = "";
   const post = (words: string) => {
     const last = words && untold ? `${words} ${MAY_HAVE_RUN}` : words;
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
-    mac.rest({ session, app, text: [text, last || (text ? "" : "Done.")].join("\n\n").trimEnd() });
+    const whole = [text, last || (text ? "" : "Done.")].join("\n\n").trimEnd();
+    mac.rest({ session, turn, app, text: whole });
   };
   // ponytail: its steps are not shown, since eve's `reply()` posts text alone.
   mac.hearRest((event) => {

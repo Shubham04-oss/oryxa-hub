@@ -133,16 +133,21 @@ export async function retryOnExpired<T>(
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 
-const ASLEEP = "Your Mac is asleep.";
-/** The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). */
-const ASLEEP_END = /(?:^|\n\n)Your Mac is asleep\.[^\n]*$/;
+/**
+ * The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). It goes
+ * on to warn of an action that may have run, if one was under way.
+ */
+const ASLEEP_END = /(?:^|\n\n)(Your Mac is asleep\.[^\n]*)$/;
 
-/** The parts of a reply that paused for their Mac, without those words; undefined of any other. */
-function beforeSleep(message?: EveMessage): EveMessage["parts"] | undefined {
+/** A reply that paused for their Mac: its parts without those words, and them; undefined of any other. */
+function beforeSleep(message?: EveMessage) {
   const at = message?.parts.findLastIndex((part) => part.type === "text") ?? -1;
   const last = message?.parts[at];
-  if (message?.role === "user" || last?.type !== "text" || !ASLEEP_END.test(last.text)) return;
-  return message?.parts.with(at, { ...last, text: last.text.replace(ASLEEP_END, "") });
+  if (!message || message.role === "user" || last?.type !== "text") return;
+  const asleep = ASLEEP_END.exec(last.text);
+  if (!asleep) return;
+  const text = last.text.slice(0, asleep.index);
+  return { parts: message.parts.with(at, { ...last, text }), notice: asleep[1] };
 }
 
 /** A reply that paused and its rest, which eve keeps as two turns, as the one reply they are. */
@@ -150,7 +155,7 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   const whole: EveMessage[] = [];
   for (const message of messages) {
     const paused = whole.at(-1);
-    const before = message.role === "user" ? undefined : beforeSleep(paused);
+    const before = message.role === "user" ? undefined : beforeSleep(paused)?.parts;
     if (!paused || !before) {
       whole.push(message);
       continue;
@@ -1065,11 +1070,11 @@ export function ChatView(props: {
 }) {
   const { prompts, held } = props;
   const messages = wholeReplies(props.messages);
-  // The notice says it instead, for as long as nothing was said since.
+  // The notice says it instead, for as long as nothing was said since and it has nothing else to say.
   const paused = messages.at(-1);
-  const before = held.length ? undefined : beforeSleep(paused);
-  if (paused && before) messages[messages.length - 1] = { ...paused, parts: before };
-  const failure = props.failure ?? (before && "asleep");
+  const asleep = held.length || props.failure ? undefined : beforeSleep(paused);
+  if (paused && asleep) messages[messages.length - 1] = { ...paused, parts: asleep.parts };
+  const failure = props.failure ?? (asleep && "asleep");
   const box = useRef<HTMLTextAreaElement>(null);
   const kept = useFocusKept(() => {
     box.current?.focus();
@@ -1173,6 +1178,7 @@ export function ChatView(props: {
       {failure && (
         <FailureNotice
           failure={failure}
+          asleep={asleep?.notice}
           onRetry={props.onRetry}
           onNew={props.onNew}
           onTurnOn={props.onTurnOn}
@@ -1324,6 +1330,8 @@ export function waitingFor(prompt: Prompt): string {
 
 function FailureNotice(props: {
   failure: Failure;
+  /** What a reply that paused for their Mac ended on. */
+  asleep?: string;
   onRetry: () => void;
   onNew: () => void;
   onTurnOn: () => void;
@@ -1366,7 +1374,7 @@ function FailureNotice(props: {
     case "asleep":
       return (
         <Notice loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
-          {ASLEEP}
+          {props.asleep}
         </Notice>
       );
     // The hub knew before this page did: it was turned off somewhere else.

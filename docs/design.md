@@ -114,8 +114,10 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   and the chat shows that with a "Carry on in our cloud" button. Our cloud never steps in by itself, since
   it costs us. When the same Mac wakes, it finishes the reply, and the hub posts the rest with eve's
   `reply()`, which calls no model and publishes no second `turn.completed`. The chat shows the two as one
-  reply. Once the conversation went on without it, the rest is dropped and the Mac told to stop
-  (`agent/hooks/mac-rest.ts`). The hub waits a day at most, for a person's last five paused replies.
+  reply. Once the conversation went on without it, the rest is dropped and the Mac told to stop. The
+  rest names the turn it finishes, so one already on its way then never lands on a later reply
+  (`agent/hooks/mac-rest.ts`). The hub waits a day at most, for a person's last five paused replies. A
+  Mac that heard another one took the line, or that is signed out, does not dial again on waking.
 - **An app that restarted,** or another Mac on the line, can't finish what the first one began. It is not
   asked to: the reply ends by saying so.
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.

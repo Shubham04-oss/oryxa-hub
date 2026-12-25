@@ -799,6 +799,41 @@ describe("this Mac's end of the line", () => {
     await until(() => lines.length === 2);
   });
 
+  test("waking from sleep takes no line back from another Mac, nor one signed out of", async () => {
+    for (const gone of ["replaced", "signed out"]) {
+      const { begin, link, lines } = setUp();
+      await begin();
+      if (gone === "replaced") lines[0]?.down({ type: "replaced" });
+      else link.close();
+      await until(() => lines[0]?.ended);
+      // A Mac left alone still sleeps and wakes, many times a night.
+      link.hangUp();
+      link.resume();
+      mock.timers.tick(10 * 60_000);
+      await settle();
+      assert.equal(lines.length, 1, gone);
+      // The person is back, and so is the line, over the next sleep too.
+      if (gone === "replaced") link.wake();
+      else link.signedIn();
+      await until(() => lines.length === 2);
+      link.hangUp();
+      link.resume();
+      await until(() => lines.length === 3);
+    }
+  });
+
+  test("told twice that it goes to sleep, it still takes one new line on waking", async () => {
+    const { begin, link, lines } = setUp();
+    await begin();
+    link.hangUp();
+    link.hangUp();
+    link.resume();
+    await until(() => lines.length === 2);
+    mock.timers.tick(SILENCE_MS / 2);
+    await settle();
+    assert.deepEqual([lines.length, lines[1]?.ended], [2, false]);
+  });
+
   test("a new sign-in takes the line; signing out ends it all", async () => {
     const { begin, link, lines, did } = setUp();
     await begin();

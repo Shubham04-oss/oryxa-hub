@@ -429,6 +429,7 @@ export function macLink({
     if (down.type === "stop") return drop(down.turn);
     if (down.type === "replaced") {
       for (const turn of runs.keys()) drop(turn);
+      active = false;
       return hangUp();
     }
     const known =
@@ -476,6 +477,8 @@ export function macLink({
   // ---- The line
 
   let line: { up: boolean; abort: AbortController } | undefined;
+  /** The line is this Mac's to take again after a sleep: nobody else took it, or signed out. */
+  let active = false;
   /** Whose work is under way here, as the hub said when it took the line: `x-oryxa-person`. */
   let person: string | null | undefined;
   let tries = 0;
@@ -530,7 +533,7 @@ export function macLink({
     again = setTimeout(dial, backoff(tries++));
   }
 
-  /** Off the line until `wake`. Work goes on; after a minute the hub calls this Mac asleep. */
+  /** Off the line until `resume`. Work goes on; after a minute the hub calls this Mac asleep. */
   function hangUp() {
     clearTimeout(again);
     const old = line;
@@ -538,15 +541,20 @@ export function macLink({
     old?.abort.abort();
   }
 
-  /** A new line now, whatever seemed up: over a sleep, a line can die without a word. */
+  /**
+   * A new line now, whatever seemed up: over a sleep, a line can die without a word. A Mac wakes with
+   * nobody there too, so this never takes back a line that is no longer its own.
+   */
   function resume() {
+    if (!active) return;
     tries = 0;
     void dial();
   }
 
   return {
-    /** Gets on the line now, if it is not. */
+    /** Gets on the line now, if it is not: the person is here. */
     wake() {
+      active = true;
       if (!line) resume();
     },
     resume,
@@ -554,10 +562,14 @@ export function macLink({
      * The sign-in was written anew, perhaps for someone else, which only the hub can say: the line
      * is theirs from now on. The same person's work goes on, told again from its log.
      */
-    signedIn: () => void dial(),
+    signedIn() {
+      active = true;
+      void dial();
+    },
     hangUp,
     /** Off the line, and every agent closed: signed out, or quitting. */
     close() {
+      active = false;
       hangUp();
       closeAll();
     },
