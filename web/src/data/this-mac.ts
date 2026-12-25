@@ -13,13 +13,28 @@ export type Check = {
   until?: string;
 };
 
+/** The shortcut that opens a new chat from any app, and those to pick from. */
+export type Shortcut = {
+  value: string;
+  /** Another app holds it, so it does nothing. */
+  taken: boolean;
+  choices: { value: string; name: string }[];
+};
+
+/** Those marked `?` are missing from the Mac app's first versions, which show this same page. */
 export type ThisMac = {
   version(): Promise<string>;
   /** Looks at the app again. Can take a second. */
   check(app: App): Promise<Check>;
   /** Opens the app's own sign-in in the browser. Over when the person is done: minutes, maybe. */
   signIn(app: App): Promise<Check>;
+  /** The workspace folder, with "~" for the person's home. */
+  workspace?(): Promise<string>;
   openWorkspace(): Promise<void>;
+  /** The Mac's own dialog to pick another. Null when they cancel; `error` says why it may not be. */
+  chooseWorkspace?(): Promise<{ path: string } | { error: string } | null>;
+  shortcut?(): Promise<Shortcut>;
+  setShortcut?(value: string): Promise<Shortcut>;
   opensAtLogin(): Promise<boolean>;
   openAtLogin(on: boolean): Promise<void>;
 };

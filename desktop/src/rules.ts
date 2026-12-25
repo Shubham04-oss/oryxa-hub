@@ -1,5 +1,9 @@
-// What the Mac app's window may do. Pure, so every rule is tested without Electron; main.ts wires
-// them in. The window shows the hub's web app from its own origin and nothing of its own.
+// What the Mac app's window may do, and which folder its agent may work in. Free of Electron, so every
+// rule is tested without it; main.ts wires them in. The window shows the hub's web app from its own
+// origin and nothing of its own.
+import { type EventEmitter, once } from "node:events";
+import { lstatSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** Where a link the page follows or opens in a new window goes. */
 export type Route = "window" | "browser" | "refuse";
@@ -135,6 +139,30 @@ export function oneByOne<Question>(
   };
 }
 
+/** The parts of Electron's window that say whether it is on screen, which tests stand in for. */
+type Shown = EventEmitter & Record<"isDestroyed" | "isVisible" | "isMinimized", () => boolean>;
+
+/**
+ * The app's window once it is on screen, to draw a sheet on: on one that is closed, hidden or in the
+ * Dock nobody would see it. Rejects when `over`, and leaves nothing listening either way.
+ */
+export async function onScreen<Window extends Shown>(
+  app: EventEmitter,
+  window: () => Window | undefined,
+  over: AbortSignal,
+): Promise<Window> {
+  for (;;) {
+    const now = window();
+    const there = now && !now.isDestroyed();
+    if (there && now.isVisible() && !now.isMinimized()) return now;
+    const woken = new AbortController();
+    const signal = AbortSignal.any([over, woken.signal]);
+    const signs = [once(app, "browser-window-focus", { signal })];
+    if (there) signs.push(once(now, "show", { signal }), once(now, "restore", { signal }));
+    await Promise.race(signs).finally(() => woken.abort());
+  }
+}
+
 /**
  * The token the web app looks for to leave room for the window buttons and let its header drag
  * the window (ORY-382).
@@ -142,6 +170,73 @@ export function oneByOne<Question>(
 export function userAgent(base: string, version: string): string {
   return `${base} OryxaHubMac/${version}`;
 }
+
+/** Folders of macOS and its apps. A workspace is never one of them, in one, or around one. */
+const systemFolders = [
+  ...["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin"],
+  ...["/etc", "/var", "/private", "/tmp", "/dev", "/cores"],
+];
+/** The same in the person's home: their logins, keys and other apps' data. */
+const privateFolders = [".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"];
+
+/** Where a path really leads. One that leads nowhere is only itself. */
+function real(path: string): string {
+  try {
+    // The native one also gives the name as the disk has it: a Mac's disk takes ~/.SSH for ~/.ssh.
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether a path is a folder or in it, whatever the case of its letters. */
+function within(path: string, folder: string): boolean {
+  const whole = (at: string) => `${at.replace(/\/$/, "")}/`.normalize("NFC").toLowerCase();
+  return whole(path).startsWith(whole(folder));
+}
+
+/**
+ * The folder the agent may work in without asking, by its real place, or why not in words for the
+ * person. The agent reads and changes all of it, so it is never their whole home, a folder that holds
+ * their logins or the system, or a link to one.
+ * ponytail: judged when it is picked and as the app starts, not before each message.
+ */
+export function validateWorkspacePath(
+  candidate: unknown,
+  home: string,
+): { path: string } | { error: string } {
+  if (typeof candidate !== "string" || !isAbsolute(candidate) || candidate.includes("\0"))
+    return { error: "That isn’t a folder on this Mac." };
+  const path = real(candidate);
+  const own = real(home);
+  const touches = (folder: string) => within(path, real(folder)) || within(real(folder), path);
+  if (
+    within(own, path) ||
+    // Every drive at once. A folder on one of them is fine.
+    within(real("/Volumes"), path) ||
+    privateFolders.some((name) => touches(join(own, name))) ||
+    // A home can itself be in one of these, as root's is.
+    (!within(path, own) && systemFolders.some(touches))
+  )
+    return {
+      error:
+        "Your agent can’t work there: it holds private or system files. Pick a project folder.",
+    };
+  try {
+    // Not a link either: one still here is one that could not be followed above.
+    if (lstatSync(path).isDirectory()) return { path };
+  } catch {
+    // Gone, or not to be read: in a file, on a drive they may not open, a name too long.
+  }
+  return { error: "That folder isn’t there any more." };
+}
+
+/** A folder as the person knows it, without the name of their account: "~" is their home. */
+export const shownPath = (path: string, home: string): string =>
+  [home, real(home)].reduce(
+    (shown, own) => (shown.startsWith(`${own}/`) ? `~${shown.slice(own.length)}` : shown),
+    path,
+  );
 
 /** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
 export const pages = {

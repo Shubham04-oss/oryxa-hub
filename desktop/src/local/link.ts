@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
 import type { Down, Up } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, type LocalAgent, localAgent } from "./agent.ts";
-import type { Agent, Answer, App, Driver, HubTool, Question } from "./driver.ts";
+import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
 export const SILENCE_MS = 70_000;
@@ -77,9 +77,15 @@ type Run = {
   question?: boolean;
 };
 
+/** Whether a step still goes on: not over, stopped or overtaken, nor ended on a question or an error. */
+const goesOn = (run?: Run): run is Run =>
+  !!run && !run.over && !run.dropped && !run.question && run.log.at(-1)?.type !== "end";
+
 /** One of the hub's chats, and the agent that keeps it on this Mac. */
 type Chat = {
   agent: LocalAgent;
+  /** The workspace it began in. */
+  folder: string;
   now: Agent;
   run?: Run;
   /** The step that starts once `run` has stopped. */
@@ -107,6 +113,20 @@ const oneLine = (text: string) => {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * How this Mac stands with the hub: nobody signed in, trying to get on its line, on it, at work, or
+ * waiting for the person's yes on the app's own card.
+ */
+export type LinkState = "signed_out" | "connecting" | "ready" | "working" | "waiting";
+
+type Line = {
+  up: boolean;
+  abort: AbortController;
+  /** The one it takes over from, which counts until this one is up. */
+  before?: Line;
+};
+const isUp = (line?: Line): boolean => !!line && (line.up || isUp(line.before));
+
 export type MacLink = ReturnType<typeof macLink>;
 
 export function macLink({
@@ -115,6 +135,8 @@ export function macLink({
   drivers,
   folder,
   ask,
+  onState,
+  onNotify,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
   request: (path: "link" | "events", init: RequestInit) => Promise<Response>;
@@ -124,8 +146,17 @@ export function macLink({
   folder: string;
   /** Asks the person on this Mac, in the app's own window, until `closed`. Only true is a yes. */
   ask: (question: Question, closed: AbortSignal) => Promise<boolean>;
+  /** Told of every change. It begins as "signed_out". */
+  onState?: (state: LinkState) => void;
+  /**
+   * A reply is over, ended on a question in the chat, or waits for a yes on the app's own card
+   * ("attention"). Never says what about.
+   */
+  onNotify?: (kind: "done" | "question" | "attention") => void;
 }) {
   const chats = new Map<string, Chat>();
+  /** The app's own cards that wait for a yes, in every chat. */
+  const cards = new Map<string, AbortController>();
   /** The steps under way or not all told yet, by turn. A chat keeps its last one, to tell again. */
   const runs = new Map<string, Run>();
   /** Every step begun here, and for whom. The hub may ask for one a day later, its log long gone. */
@@ -220,25 +251,32 @@ export function macLink({
 
   function open(session: string): Chat {
     const known = chats.get(session);
-    if (known) {
+    // The person has picked another folder since, and nothing is under way in the old one: the chat goes
+    // on in the new one, with a new agent.
+    if (known?.run?.over && known.folder !== folder) close(session);
+    else if (known) {
       // Last in the map is the one used last.
       chats.delete(session);
       chats.set(session, known);
       return known;
     }
-    const cards = new Map<string, AbortController>();
     const show = (event: AgentEvent) => {
       const { run } = chat;
       // The app's own cards, never the web app's page: a yes here reaches outside the workspace.
       if (event.type === "ask") {
+        // It has yet to hear that it is stopped, or left something running: nobody is asked for that.
+        if (!goesOn(run)) return void chat.agent.answer(event.id, false);
         const card = new AbortController();
         cards.set(event.id, card);
+        tellState();
+        onNotify?.("attention");
         const answer = (yes: boolean) => chat.agent.answer(event.id, yes);
         return void ask(event.question, card.signal).then(answer, () => answer(false));
       }
       if (event.type === "answered") {
         cards.get(event.id)?.abort();
-        return void cards.delete(event.id);
+        cards.delete(event.id);
+        return tellState();
       }
       // ponytail: what it says unasked, once its reply is over, reaches no chat.
       if (!run || run.over) return;
@@ -271,7 +309,7 @@ export function macLink({
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
       tell({ type: "end", end, ...(event.until && { until: event.until }) });
-      finished(session, chat, run);
+      finished(session, chat, run, end);
     };
     const now: Agent = { about: "", permission: "ask", paused: false };
     const chat: Chat = {
@@ -282,6 +320,7 @@ export function macLink({
         show,
         () => chat.tools,
       ),
+      folder,
       now,
       seen: -1,
       tools: [],
@@ -304,8 +343,7 @@ export function macLink({
       () =>
         new Promise<Answer>((done) => {
           const { run } = chat;
-          const open = run && !run.over && !run.dropped && !run.question;
-          if (signal.aborted || !open || run.log.at(-1)?.type === "end") return done(NOT_RUN);
+          if (signal.aborted || !goesOn(run)) return done(NOT_RUN);
           const id = randomUUID();
           // The hub takes only named values, and says itself what is missing.
           const named = typeof input === "object" && input && !Array.isArray(input) ? input : {};
@@ -329,14 +367,20 @@ export function macLink({
   }
 
   /** The agent is done with a step: the one that waited for it starts. */
-  function finished(session: string, chat: Chat, run: Run) {
+  function finished(session: string, chat: Chat, run: Run, end: End) {
     run.over = true;
     settle(run);
+    // One that was stopped, or overtaken by the next message, is no news to the person.
+    if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
+      onNotify?.(run.question ? "question" : "done");
     const { next } = chat;
     chat.next = undefined;
-    if (next) return void start(chat, next);
+    if (next) return void start(open(session), next);
+    // The person has picked another folder since: the chat goes on there, with a new agent.
+    if (chat.folder !== folder && !chat.call) return close(session);
     chat.idle = setTimeout(() => close(session), IDLE_MS);
     chat.idle.unref?.();
+    tellState();
   }
 
   /** Ends a chat's agent, and what it left running. The chat itself is the hub's, and goes on. */
@@ -351,6 +395,7 @@ export function macLink({
     chat.next = undefined;
     chat.agent.reset();
     giveUp(chat);
+    tellState();
   }
 
   function closeAll() {
@@ -383,14 +428,16 @@ export function macLink({
     const run = begin(turn.turn, turn.at);
     begun.add(nameOf(turn));
     chat.run = run;
+    tellState();
     if (!found.has(turn.app)) {
       const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));
       // Closed meanwhile.
       if (chat.run !== run) return;
       // One whose plan is used up says until when, once asked.
       if (status === "ready" || status === "limit") found.add(turn.app);
-      else add(run, { type: "end", end: status === "signed_out" ? "signed_out" : "failed" });
-      if (run.dropped || !found.has(turn.app)) return finished(turn.session, chat, run);
+      const end = status === "signed_out" ? "signed_out" : "failed";
+      if (!found.has(turn.app)) add(run, { type: "end", end });
+      if (run.dropped || !found.has(turn.app)) return finished(turn.session, chat, run, end);
     }
     chat.tools = turn.tools.map(({ name, description, inputSchema }) => ({
       name,
@@ -476,21 +523,36 @@ export function macLink({
 
   // ---- The line
 
-  let line: { up: boolean; abort: AbortController } | undefined;
+  let line: Line | undefined;
   /** The line is this Mac's to take again after a sleep: nobody else took it, or signed out. */
   let active = false;
   /** Whose work is under way here, as the hub said when it took the line: `x-oryxa-person`. */
   let person: string | null | undefined;
+  /** Nobody is signed in, as far as the hub has said. */
+  let signedOut = true;
   let tries = 0;
   let again: NodeJS.Timeout | undefined;
+
+  let told: LinkState = "signed_out";
+  function tellState() {
+    // ponytail: with another Mac on the line this says "connecting", though it waits for the person.
+    const offLine = signedOut ? "signed_out" : "connecting";
+    const atWork = [...chats.values()].some(({ run }) => run && !run.over);
+    const onLine = cards.size > 0 ? "waiting" : atWork ? "working" : "ready";
+    const state = isUp(line) ? onLine : offLine;
+    if (state === told) return;
+    told = state;
+    onState?.(state);
+  }
 
   /** Opens the line, and again whenever it drops. An older one goes once this one is up. */
   async function dial() {
     clearTimeout(again);
     const before = line;
     const abort = new AbortController();
-    const mine = { up: false, abort };
+    const mine: Line = { up: false, abort, before };
     line = mine;
+    tellState();
     let silence: NodeJS.Timeout | undefined;
     const listen = () => {
       clearTimeout(silence);
@@ -499,7 +561,8 @@ export function macLink({
     listen();
     try {
       const init = { headers: { accept: "text/event-stream" }, signal: abort.signal };
-      const { ok, body, headers } = await renewing(() => request("link", init));
+      const { ok, status, body, headers } = await renewing(() => request("link", init));
+      if (line === mine && (ok || status === 401)) signedOut = !ok;
       // Dialled again meanwhile, perhaps as someone else: the newer line says who.
       if (ok && body && line === mine) {
         const who = headers.get("x-oryxa-person");
@@ -515,8 +578,10 @@ export function macLink({
           listen();
           if (mine.up) return;
           mine.up = true;
+          mine.before = undefined;
           tries = 0;
           before?.abort.abort();
+          tellState();
         }))
           if (!abort.signal.aborted) handle(down as Down);
       }
@@ -527,10 +592,13 @@ export function macLink({
     // One that was never read is still open.
     abort.abort();
     before?.abort.abort();
+    mine.up = false;
     // Hung up, or dialled again meanwhile.
-    if (line !== mine) return;
-    line = undefined;
-    again = setTimeout(dial, backoff(tries++));
+    if (line === mine) {
+      line = undefined;
+      again = setTimeout(dial, backoff(tries++));
+    }
+    tellState();
   }
 
   /** Off the line until `resume`. Work goes on; after a minute the hub calls this Mac asleep. */
@@ -539,6 +607,7 @@ export function macLink({
     const old = line;
     line = undefined;
     old?.abort.abort();
+    tellState();
   }
 
   /**
@@ -552,7 +621,7 @@ export function macLink({
   }
 
   return {
-    /** Gets on the line now, if it is not: the person is here. */
+    /** Gets on the line now, if it is not: the person is here, though perhaps only to sign in. */
     wake() {
       active = true;
       if (!line) resume();
@@ -564,14 +633,25 @@ export function macLink({
      */
     signedIn() {
       active = true;
+      signedOut = false;
       void dial();
     },
     hangUp,
     /** Off the line, and every agent closed: signed out, or quitting. */
     close() {
       active = false;
+      signedOut = true;
       hangUp();
       closeAll();
+    },
+    /**
+     * Another workspace, from the next message on. What is under way goes on in the old one until it
+     * ends, and so does a chat that still waits on one of the hub's tools.
+     */
+    setFolder(next: string) {
+      if (next === folder) return;
+      folder = next;
+      for (const [session, { run, call }] of [...chats]) if (run?.over && !call) close(session);
     },
   };
 }

@@ -1,18 +1,21 @@
-// Settings → This Mac: the person's own Claude and Codex, the workspace folder, opening at login and
-// the Mac app's shortcuts. Only the Mac app shows it (data/this-mac.ts).
+// Settings → This Mac: the person's own Claude and Codex, the workspace folder, the quick ask shortcut,
+// opening at login and the Mac app's shortcuts. Only the Mac app shows it (data/this-mac.ts).
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   type App,
   type Check,
   comesBack,
+  type Shortcut,
   signIn,
   signInUnderWay,
   type ThisMac,
 } from "../data/this-mac.ts";
+import { Menu } from "../menu.tsx";
 import { Button, Icon, NotSaved, Switch, useSave } from "../ui.tsx";
 
-// Where the Mac app keeps what the agent makes: desktop/src/this-mac.ts.
-const workspace = "~/Oryxa/Workspace";
+// Where a Mac app that can't change it keeps what the agent makes, and any other to begin with:
+// desktop/src/settings.ts.
+const firstWorkspace = "~/Oryxa/Workspace";
 
 // The page items and the panel in the Mac app's menu: desktop/src/main.ts.
 const shortcuts = [
@@ -43,15 +46,8 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
         </div>
         <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
         <div className="settings-box">
-          <div className="settings-row">
-            <span className="settings-what">
-              <strong>Workspace</strong>
-              <span className="caption">{workspace}</span>
-            </span>
-            <Button small onClick={() => void mac.openWorkspace()}>
-              Open
-            </Button>
-          </div>
+          <Workspace mac={mac} />
+          <QuickAsk mac={mac} />
           <div className="settings-row">
             <strong className="settings-what">Open at login</strong>
             {failed && <NotSaved />}
@@ -98,6 +94,95 @@ const apps = {
     logo: "M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z",
   },
 };
+
+/** The one folder the agent may change without asking, and the person's to pick. */
+function Workspace({ mac }: { mac: ThisMac }) {
+  const [path, setPath] = useState(mac.workspace ? "" : firstWorkspace);
+  const [error, setError] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [failed, save] = useSave();
+  useEffect(() => {
+    mac.workspace?.().then(setPath, () => setPath(firstWorkspace));
+  }, [mac]);
+  const pick = async () => {
+    setError("");
+    setPicking(true);
+    await save(async () => {
+      const picked = await mac.chooseWorkspace?.();
+      if (picked && "error" in picked) setError(picked.error);
+      else if (picked) setPath(picked.path);
+    });
+    setPicking(false);
+  };
+  return (
+    <div className="settings-row two-lines">
+      <span className="settings-what">
+        <strong>Workspace</strong>
+        <span className="caption">{path}</span>
+        {error && (
+          <span className="error" role="alert">
+            {error}
+          </span>
+        )}
+        {failed && <NotSaved />}
+      </span>
+      <Button small onClick={() => void mac.openWorkspace().catch(() => undefined)}>
+        Open folder
+      </Button>
+      {mac.chooseWorkspace && (
+        <Button small waiting={picking} onClick={() => void pick()}>
+          Change folder…
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The shortcut that opens a new chat from any app. An app that has none shows no row. */
+function QuickAsk({ mac }: { mac: ThisMac }) {
+  const [now, setNow] = useState<Shortcut>();
+  const [failed, save] = useSave();
+  useEffect(() => {
+    mac.shortcut?.().then(setNow, () => {});
+  }, [mac]);
+  if (!now) return null;
+  const name = now.choices.find(({ value }) => value === now.value)?.name ?? now.value;
+  return (
+    <div className="settings-row two-lines">
+      <span className="settings-what">
+        <strong>Quick ask</strong>
+        <span className="caption">Opens a new chat from any app.</span>
+        {now.taken && (
+          <span className="error" role="alert">
+            Another app uses {name}. Pick another one.
+          </span>
+        )}
+        {failed && <NotSaved />}
+      </span>
+      <Menu
+        label="Quick ask shortcut"
+        width={150}
+        side="bottom"
+        trigger={
+          <Button small aria-label={`Quick ask shortcut: ${name}`}>
+            {name}
+            <Icon name="chevron" size={12} />
+          </Button>
+        }
+        items={now.choices.map((choice) => ({
+          id: choice.value,
+          name: choice.name,
+          picked: choice.value === now.value,
+          onPick: () =>
+            void save(async () => {
+              const next = await mac.setShortcut?.(choice.value);
+              if (next) setNow(next);
+            }),
+        }))}
+      />
+    </div>
+  );
+}
 
 type Look = Check | { status: "checking" | "signing" | "no_answer" };
 

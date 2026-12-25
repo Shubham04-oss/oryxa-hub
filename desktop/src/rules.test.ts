@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
@@ -7,6 +8,7 @@ import {
   isSession,
   minSize,
   oneByOne,
+  onScreen,
   pages,
   pendingDeepLink,
   permits,
@@ -441,13 +443,11 @@ describe("this Mac's key", () => {
       assert.deepEqual(withMacKey({ ...own, url, headers }, hub, key), { origin: hub }, url);
   });
 
-  test("is known to no page: neither preload has it", () => {
-    for (const file of ["mac-preload.ts", "local/preload.ts"])
-      assert.doesNotMatch(
-        readFileSync(new URL(file, import.meta.url), "utf8"),
-        /mac-?key|x-oryxa|link\.ts/i,
-        file,
-      );
+  test("is known to no page: the preload doesn't have it", () => {
+    assert.doesNotMatch(
+      readFileSync(new URL("mac-preload.ts", import.meta.url), "utf8"),
+      /mac-?key|x-oryxa|link\.ts/i,
+    );
   });
 });
 
@@ -499,4 +499,72 @@ test("dialogs show one at a time, and never one whose question is over", async (
   shown[2]?.answer(false);
   assert.equal(await answers[3], false);
   assert.equal(shown.length, 3);
+});
+
+describe("a window to draw a sheet on", () => {
+  class Window extends EventEmitter {
+    now = { visible: true, minimized: false, destroyed: false };
+    isVisible = () => this.now.visible;
+    isMinimized = () => this.now.minimized;
+    isDestroyed = () => this.now.destroyed;
+  }
+  function setUp(first?: Window) {
+    const app = new EventEmitter();
+    const at = { window: first };
+    const over = new AbortController();
+    const got: Window[] = [];
+    const wait = onScreen(app, () => at.window, over.signal);
+    void wait.then(
+      (window) => got.push(window),
+      () => {},
+    );
+    return { app, at, over, got, wait };
+  }
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const listeners = (...all: EventEmitter[]) =>
+    all.flatMap((one) => one.eventNames().map((name) => one.listenerCount(name)));
+
+  test("is the one on screen, at once", async () => {
+    const window = new Window();
+    const { app, wait } = setUp(window);
+    assert.equal(await wait, window);
+    assert.deepEqual(listeners(app, window), []);
+  });
+
+  test("is waited for while there is none, or it is hidden or in the Dock", async () => {
+    for (const [away, event] of [
+      [{ visible: false }, "show"],
+      [{ minimized: true }, "restore"],
+      [{ visible: false }, "browser-window-focus"],
+      [{ destroyed: true }, "browser-window-focus"],
+      [undefined, "browser-window-focus"],
+    ] as const) {
+      const window = new Window();
+      Object.assign(window.now, away);
+      const { app, at, got } = setUp(away && window);
+      const from = event === "browser-window-focus" ? app : window;
+      await settle();
+      // Another window came to the front, or this one is not there yet.
+      app.emit("browser-window-focus");
+      await settle();
+      assert.deepEqual(got, [], event);
+      window.now = { visible: true, minimized: false, destroyed: false };
+      at.window = window;
+      from.emit(event);
+      await settle();
+      assert.deepEqual(got, [window], event);
+      assert.deepEqual(listeners(app, window), [], event);
+    }
+  });
+
+  test("is waited for no more once the question is over, and nothing listens on", async () => {
+    const window = new Window();
+    window.now.minimized = true;
+    const { app, over, wait } = setUp(window);
+    await settle();
+    assert.notDeepEqual(listeners(app, window), []);
+    over.abort();
+    await assert.rejects(wait, { name: "AbortError" });
+    assert.deepEqual(listeners(app, window), []);
+  });
 });

@@ -1,6 +1,6 @@
 // One conversation with a local agent, the questions it waits on, and the files the person gives it.
 // It may move between AI apps: each keeps its own side open, so the person can switch at any message.
-// Its callers are the window (window.ts) and the hub's own chats (link.ts).
+// Its caller is link.ts, for the hub's own chats.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";

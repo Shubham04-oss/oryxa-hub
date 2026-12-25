@@ -1,4 +1,5 @@
-// Builds build/icon.icns from the design's comet (web/public/comet.svg): `pnpm icon`, on a Mac.
+// Builds build/icon.icns, and the menu bar's trayTemplate.png and @2x, from the design's comet
+// (web/public/comet.svg): `pnpm icon`, on a Mac.
 // The comet sits on a graphite tile in the Mac's icon shape (824px of 1024, a superellipse): grey
 // and black, never blue (the owner's call). Electron draws it; sips and iconutil make the .icns.
 import { execFileSync } from "node:child_process";
@@ -8,7 +9,17 @@ import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
 
 const here = import.meta.dirname;
-const comet = readFileSync(join(here, "../../web/public/comet.svg")).toString("base64");
+const drawing = readFileSync(join(here, "../../web/public/comet.svg"), "utf8");
+const comet = Buffer.from(drawing).toString("base64");
+// macOS colours the menu bar's picture itself and reads only what is see-through: the comet's outline
+// alone, drawn thicker so it holds at 16px.
+const outline = Buffer.from(
+  drawing.replace(/<path fill="(#\w+)"/g, (path, fill) =>
+    fill === "#2e2e36"
+      ? '<path fill="#000" stroke="#000" stroke-width="55"'
+      : path.replace(fill, "none"),
+  ),
+).toString("base64");
 // |x|^5 + |y|^5 = 1, close to the Mac's continuous-corner tile.
 const tile = Array.from({ length: 360 }, (_, i) => {
   const t = (i / 360) * 2 * Math.PI;
@@ -34,6 +45,22 @@ app.whenReady().then(async () => {
     webPreferences: { offscreen: true },
   });
   await win.loadURL(`data:text/html;base64,${Buffer.from(html).toString("base64")}`);
+  for (const [size, file] of [
+    [16, "trayTemplate.png"],
+    [32, "trayTemplate@2x.png"],
+  ]) {
+    const drawn = await win.webContents.executeJavaScript(`(async () => {
+      const comet = new Image();
+      comet.src = "data:image/svg+xml;base64,${outline}";
+      await comet.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: ${size}, height: ${size} });
+      const at = canvas.getContext("2d");
+      at.imageSmoothingQuality = "high";
+      at.drawImage(comet, 0, 0, ${size}, ${size});
+      return canvas.toDataURL("image/png").split(",")[1];
+    })()`);
+    writeFileSync(join(here, file), Buffer.from(drawn, "base64"));
+  }
   await new Promise((r) => setTimeout(r, 500));
   const png = (await win.webContents.capturePage()).toPNG();
   const set = join(mkdtempSync(join(tmpdir(), "oryxa-icon-")), "icon.iconset");

@@ -35,8 +35,7 @@
   shell commands, file reads/writes, credentials, or agent messages.
 
 ### Existing Bugs & Security Gaps to Fix Immediately (Alongside Composio)
-1. **Stale persona across sign-out (`desktop/src/local/window.ts`):** Keeps the previous person's agent
-   instructions and permission if a hub refresh fails, including after signing out or switching users.
+1. **Stale persona across sign-out:** gone with the Mac app's own agent window, retired in ORY-407.
 2. **`Off` (`paused`) is not enforced:** Neither the hub turn handler nor the Mac local window blocks a
    turn when the main agent is paused.
 3. **Unknown tool labels in `claude.ts`:** Any hub/MCP tool currently falls back to `"Search for …"`.
@@ -109,8 +108,7 @@ the Mac.
 ## 3. "Knowing Things Well": Shared Context & Memory
 
 1. **Person & Main Agent:** Delivered automatically with every turn over ORY-394 (`agentText` +
-   `profileText`). `change_profile` works identically on Mac and Web; `desktop/src/local/hub.ts`'s
-   separate polling helper (`agentOnHub`) can then be deleted.
+   `profileText`). `change_profile` works identically on Mac and Web.
 2. **Accurate Tool & Integration Awareness (`capabilitiesText`):** Add `capabilitiesText` beside
    `agentText` in `agent/lib/about.ts`, computed fresh every turn from what is actually live for that
    person and surface:
@@ -140,7 +138,7 @@ the Mac.
 | Change profile or allowlisted app `change` (draft, issue, page) | Asks each time | Runs |
 | External `send` (email, Slack message, comment, calendar invite) | Asks each time | **Asks** *(with Track B Dec #4)* |
 | Click / type in hub browser | Once per site | Runs |
-| Read / edit / run inside `~/Oryxa/Workspace` sandbox | Runs | Runs |
+| Read / edit / run inside the workspace sandbox (`~/Oryxa/Workspace`, or the folder they picked) | Runs | Runs |
 | New website fetch from Mac (Claude) | Once per chat | Runs *(Codex stays blocked)* |
 | Command leaving Mac sandbox (network or outside workspace) | **Always asks** | **Always asks** |
 | User's own local MCP server (outside sandbox) | **Always asks** | **Always asks** |
@@ -170,8 +168,8 @@ the Mac.
 
 ### B. Settings → This Mac (Expanded — Mac App Only)
 - **Keep:** App version, `Claude` & `Codex` `OwnPlan` cards (install/version/auth/limit checks),
-  `~/Oryxa/Workspace` `Open` row, `Open at login` switch, and shortcuts list (add missing `Agent on
-  This Mac` `⌘2`).
+  workspace row (`Open folder`, `Change folder…`), `Quick ask` shortcut, `Open at login` switch, and
+  shortcuts list.
 - **Add with ORY-394:** Preferred local provider & `"Use our cloud"` fallback when a plan hits its usage
   limit (e.g. `"Your Claude plan is used up. It resets Tue 18:00."` + **Use our cloud**).
 - **Add later (local MCP):** `"Your own tools"` row with a button opening the native Mac app window
@@ -194,7 +192,7 @@ the Mac.
     characters escaped visibly (`inFull()`), **Allow once** / **Don't allow**.
 
 ### D. Native Mac Window: Your Own Tools (Later)
-- Bundled local Electron window (same strict CSP & isolation as `desktop/src/local/page/`).
+- Bundled local Electron window with a strict CSP, isolated from the web app's.
 - Fields: Name, full command, secrets (stored via `safeStorage`).
 - Explicit warning: `"This runs outside the agent's folder and can reach your whole Mac."`
 - Rows: Name, full command, On/Off toggle, state (`Starting`, `Ready`, `Stopped: <reason>`), Remove.

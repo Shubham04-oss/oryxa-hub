@@ -7,18 +7,21 @@ import {
   BrowserWindow,
   dialog,
   type Event,
+  globalShortcut,
   Menu,
   type MenuItemConstructorOptions,
+  Notification,
+  nativeImage,
   nativeTheme,
   powerMonitor,
   screen,
   session,
   shell,
+  Tray,
   type WebFrameMain,
 } from "electron";
 import type { Question } from "./local/driver.ts";
-import { macLink } from "./local/link.ts";
-import { openLocalAgent, serveLocalAgent } from "./local/window.ts";
+import { type LinkState, macLink } from "./local/link.ts";
 import {
   type DeepLink,
   deepLink,
@@ -26,6 +29,7 @@ import {
   macHeader,
   minSize,
   oneByOne,
+  onScreen,
   pages,
   pendingDeepLink,
   permits,
@@ -38,7 +42,8 @@ import {
   windowMode,
   withMacKey,
 } from "./rules.ts";
-import { drivers, serveThisMac, workspace } from "./this-mac.ts";
+import { drivers, listenForShortcut, openWorkspace, serveThisMac, workspace } from "./this-mac.ts";
+import { newChatScript, noticeOf, statusOf, tells, trayMenu } from "./tray.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
@@ -77,7 +82,7 @@ function savedPlace() {
   }
 }
 
-/** The web app's window. The local agent has its own (local/window.ts). */
+/** The web app's window, the app's only one. */
 let hub: BrowserWindow | undefined;
 
 /** Whether a frame is the web app's own page in that window: not a frame in it, or a page elsewhere. */
@@ -178,23 +183,26 @@ function createWindow(url = origin) {
   return win;
 }
 
-/** Raises the existing hub window without navigating, or creates it if closed. */
-function focusWindow() {
+/**
+ * Brings the window to the front, or opens it at `url`, over whatever app the person is in: only for
+ * what they just did themselves.
+ */
+function raise(url?: string): BrowserWindow {
+  app.focus({ steal: true });
   const win = hub;
-  if (!win) return void createWindow();
+  if (!win) return createWindow(url);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  return win;
 }
 
 /** Opens one of the web app's pages, from the menu or a link, through the web app's own router. */
 function go(path: string) {
   const url = new URL(path, origin).href;
   if (route(url, origin) !== "window") return;
-  const win = hub;
-  if (!win) return void createWindow(url);
-  if (win.isMinimized()) win.restore();
-  win.show();
+  if (!hub) return void raise(url);
+  const win = raise();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
   // and Back and closing Settings know the page the person came from. This waits for a page still
   // loading; Chromium's own error page, where the web app didn't load, loads the address instead.
@@ -205,6 +213,20 @@ function go(path: string) {
     )
     .catch(() => win.loadURL(url))
     // still out of reach: View → Reload tries the same address again
+    .catch(() => undefined);
+}
+
+/** Quick ask: a new chat with the cursor in its box, from any app. */
+function quickAsk() {
+  const opened = !hub;
+  const win = raise();
+  const page = win.webContents;
+  // Still signing in: another page would throw away the code they are typing.
+  if (windowMode(page.getURL(), origin) === "popup") return;
+  page
+    .executeJavaScript(newChatScript(origin, opened))
+    .catch(() => win.loadURL(origin))
+    // still out of reach, or closed meanwhile
     .catch(() => undefined);
 }
 
@@ -219,14 +241,11 @@ const renew = `new Promise((done) => {
 const renewed = async (): Promise<boolean> =>
   (await hub?.webContents.executeJavaScript(renew).catch(() => false)) === true;
 
-/** Reads one of the hub's data routes as the person signed in to the web app, by its cookie. */
-async function fromHub(path: string): Promise<unknown> {
-  const read = () => session.defaultSession.fetch(new URL(`/eve/v1/hub/${path}`, origin).href);
-  let answer = await read();
-  if (answer.status === 401 && (await renewed())) answer = await read();
-  if (!answer.ok) throw new Error(`the hub answered ${answer.status}`);
-  return answer.json();
-}
+/** Whether the web app's window is open, and in front of every other app's. */
+const windowNow = () => {
+  const open = !!hub && !hub.isDestroyed();
+  return { open, focused: open && !!hub?.isFocused() };
+};
 
 /** Longer than this, a question would push its own buttons off the screen. */
 const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").length <= 30;
@@ -237,9 +256,11 @@ const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").len
  * Escape press. One at a time, since a window holds one sheet.
  */
 const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => {
+  // First, since what follows may wait for them to come.
+  if (!windowNow().focused) app.dock?.bounce("critical");
   // With no window to draw it on, macOS would stop this whole process until it is answered, and
-  // `signal` could not take it back.
-  if (!hub || hub.isDestroyed()) return false;
+  // `signal` could not take it back. So it waits for the person to open one, as `notify` asks them to.
+  const win = await onScreen(app, () => hub, closed);
   const whole = fits(detail);
   const box = {
     type: "question" as const,
@@ -253,10 +274,52 @@ const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => 
     cancelId: 0,
     signal: closed,
   };
-  app.dock?.bounce("critical");
-  const { response } = await dialog.showMessageBox(hub, box);
+  const { response } = await dialog.showMessageBox(win, box);
   return whole && response === 1;
 });
+
+/** Those on screen, or macOS's list: one that is let go of no longer hears its click. */
+const notices = new Set<Notification>();
+
+/** Tells the person about their agent when nothing else will, and never what about. */
+function notify(kind: keyof typeof noticeOf) {
+  if (!tells(kind, windowNow()) || !Notification.isSupported()) return;
+  const notice = new Notification({ title: "Oryxa Hub", body: noticeOf[kind] });
+  const gone = () => notices.delete(notice);
+  notice.on("close", gone);
+  notice.on("failed", gone);
+  notice.on("click", () => {
+    gone();
+    raise();
+  });
+  notices.add(notice);
+  notice.show();
+}
+
+/** The person is here, so none of them is news. macOS doesn't say when it puts one away by itself. */
+function clearNotices() {
+  for (const notice of notices) notice.close();
+  notices.clear();
+}
+
+let tray: Tray | undefined;
+/** The menu bar's item, which says how the app is doing. */
+function drawTray(state: LinkState) {
+  if (!tray) {
+    // With its @2x beside it. macOS colours it for a light or a dark menu bar.
+    const icon = nativeImage.createFromPath(join(app.getAppPath(), "dist", "trayTemplate.png"));
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+  }
+  tray.setToolTip(statusOf[state]);
+  const act = {
+    open: () => void raise(),
+    newChat: quickAsk,
+    workspace: () => void openWorkspace().catch(() => undefined),
+    settings: () => go(pages.settings),
+  };
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, act)));
+}
 
 // This run's own secret. The hub believes a message came from this Mac only with it, so it stays in
 // this process: never in a page, a preload, a file or a log.
@@ -271,8 +334,10 @@ const link = macLink({
     }),
   renew: renewed,
   drivers,
-  folder: workspace,
+  folder: workspace(),
   ask,
+  onState: drawTray,
+  onNotify: notify,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. */
@@ -294,8 +359,16 @@ function serveHubChats() {
   powerMonitor.on("resume", link.resume);
   // Another Mac of theirs may have taken the line: it comes back with the person.
   app.on("browser-window-focus", link.wake);
+  app.on("browser-window-focus", clearNotices);
   app.on("before-quit", link.close);
-  link.wake();
+  // With a sign-in kept from the last run it is reconnecting; without one, or while nobody can tell,
+  // signed out.
+  void s.cookies
+    .get({})
+    .then(
+      (kept) => (kept.some((cookie) => isSession(cookie, origin)) ? link.signedIn() : link.wake()),
+      link.wake,
+    );
 }
 
 /** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */
@@ -345,16 +418,6 @@ function menu() {
         { role: "togglefullscreen" },
       ],
     },
-    {
-      label: "Agents",
-      submenu: [
-        {
-          label: "Agent on This Mac",
-          accelerator: "CmdOrCtrl+2",
-          click: () => openLocalAgent(fromHub),
-        },
-      ],
-    },
     { role: "windowMenu" },
     // Help keeps only the search field macOS adds to it.
     { role: "help", submenu: [] },
@@ -394,7 +457,7 @@ app.on("activate", () => {
 let started = false;
 let waiting: DeepLink | undefined;
 function handleDeepLink(action: DeepLink) {
-  if (action.kind === "focus") focusWindow();
+  if (action.kind === "focus") raise();
   else go(action.path);
 }
 app.on("open-url", (event, url) => {
@@ -417,8 +480,15 @@ void app.whenReady().then(() => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
-  serveLocalAgent();
-  serveThisMac(isWebApp);
+  serveThisMac({
+    isWebApp,
+    window: () => hub,
+    onWorkspace: link.setFolder,
+    onShortcut: quickAsk,
+  });
+  listenForShortcut(quickAsk);
+  app.on("will-quit", () => globalShortcut.unregisterAll());
+  drawTray("signed_out");
   serveHubChats();
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
