@@ -102,7 +102,7 @@ function Workspace({ mac }: { mac: ThisMac }) {
   const [picking, setPicking] = useState(false);
   const [failed, save] = useSave();
   useEffect(() => {
-    mac.workspace?.().then(setPath, () => {});
+    mac.workspace?.().then(setPath, () => setPath(firstWorkspace));
   }, [mac]);
   const pick = async () => {
     setError("");
@@ -126,7 +126,7 @@ function Workspace({ mac }: { mac: ThisMac }) {
         )}
         {failed && <NotSaved />}
       </span>
-      <Button small onClick={() => void mac.openWorkspace()}>
+      <Button small onClick={() => void mac.openWorkspace().catch(() => undefined)}>
         Open folder
       </Button>
       {mac.chooseWorkspace && (
@@ -173,7 +173,11 @@ function QuickAsk({ mac }: { mac: ThisMac }) {
           id: choice.value,
           name: choice.name,
           picked: choice.value === now.value,
-          onPick: () => void save(async () => setNow(await mac.setShortcut?.(choice.value))),
+          onPick: () =>
+            void save(async () => {
+              const next = await mac.setShortcut?.(choice.value);
+              if (next) setNow(next);
+            }),
         }))}
       />
     </div>

@@ -103,11 +103,13 @@ things, and none of them tells the hub anything:
 
 - **The workspace is a folder the person picks,** in the Mac's own dialog. Never the system's, their whole
   home, or one with their logins, and never through Full Disk Access.
-- **An item in the menu bar** says whether the Mac is ready, working, reconnecting or signed out.
+- **An item in the menu bar** says whether the Mac is ready, working, waiting for an answer, reconnecting
+  or signed out.
 - **Quick ask,** a shortcut the person picks from a short list, opens a new chat from any app.
 - **Notifications from the app's main process** say that a reply made on the Mac is over or needs an
-  answer, while the window is closed or not in front. They never say what about. A command that would
-  leave the workspace waits for the window to open, rather than being refused.
+  answer, while the window is closed; while it is open, the web app's own do. A command that would leave
+  the workspace waits for the window to be on screen, rather than being refused, and says so whenever the
+  window is not in front. They never say what about.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
 by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:

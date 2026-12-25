@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -30,6 +29,7 @@ import {
   macHeader,
   minSize,
   oneByOne,
+  onScreen,
   pages,
   pendingDeepLink,
   permits,
@@ -43,7 +43,7 @@ import {
   withMacKey,
 } from "./rules.ts";
 import { drivers, listenForShortcut, openWorkspace, serveThisMac, workspace } from "./this-mac.ts";
-import { newChatScript, noticeOf, statusOf, trayMenu } from "./tray.ts";
+import { newChatScript, noticeOf, statusOf, tells, trayMenu } from "./tray.ts";
 
 // A built app shows the origin `dist:mac` wrote into its package.json; HUB_WEB_ORIGIN is for
 // `pnpm start` only, so nothing in the environment can point a built app elsewhere. The release
@@ -241,6 +241,12 @@ const renew = `new Promise((done) => {
 const renewed = async (): Promise<boolean> =>
   (await hub?.webContents.executeJavaScript(renew).catch(() => false)) === true;
 
+/** Whether the web app's window is open, and in front of every other app's. */
+const windowNow = () => {
+  const open = !!hub && !hub.isDestroyed();
+  return { open, focused: open && !!hub?.isFocused() };
+};
+
 /** Longer than this, a question would push its own buttons off the screen. */
 const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").length <= 30;
 
@@ -250,9 +256,11 @@ const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").len
  * Escape press. One at a time, since a window holds one sheet.
  */
 const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => {
+  // First, since what follows may wait for them to come.
+  if (!windowNow().focused) app.dock?.bounce("critical");
   // With no window to draw it on, macOS would stop this whole process until it is answered, and
   // `signal` could not take it back. So it waits for the person to open one, as `notify` asks them to.
-  while (!hub || hub.isDestroyed()) await once(app, "browser-window-focus", { signal: closed });
+  const win = await onScreen(app, () => hub, closed);
   const whole = fits(detail);
   const box = {
     type: "question" as const,
@@ -266,27 +274,32 @@ const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => 
     cancelId: 0,
     signal: closed,
   };
-  app.dock?.bounce("critical");
-  const { response } = await dialog.showMessageBox(hub, box);
+  const { response } = await dialog.showMessageBox(win, box);
   return whole && response === 1;
 });
 
 /** Those on screen, or macOS's list: one that is let go of no longer hears its click. */
 const notices = new Set<Notification>();
 
-/** Tells the person about their agent while they are not looking at it, and never what about. */
+/** Tells the person about their agent when nothing else will, and never what about. */
 function notify(kind: keyof typeof noticeOf) {
-  if (hub && !hub.isDestroyed() && hub.isFocused()) return;
-  if (!Notification.isSupported()) return;
+  if (!tells(kind, windowNow()) || !Notification.isSupported()) return;
   const notice = new Notification({ title: "Oryxa Hub", body: noticeOf[kind] });
   const gone = () => notices.delete(notice);
   notice.on("close", gone);
+  notice.on("failed", gone);
   notice.on("click", () => {
     gone();
     raise();
   });
   notices.add(notice);
   notice.show();
+}
+
+/** The person is here, so none of them is news. macOS doesn't say when it puts one away by itself. */
+function clearNotices() {
+  for (const notice of notices) notice.close();
+  notices.clear();
 }
 
 let tray: Tray | undefined;
@@ -302,7 +315,7 @@ function drawTray(state: LinkState) {
   const act = {
     open: () => void raise(),
     newChat: quickAsk,
-    workspace: () => void openWorkspace(),
+    workspace: () => void openWorkspace().catch(() => undefined),
     settings: () => go(pages.settings),
   };
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu(state, act)));
@@ -346,8 +359,16 @@ function serveHubChats() {
   powerMonitor.on("resume", link.resume);
   // Another Mac of theirs may have taken the line: it comes back with the person.
   app.on("browser-window-focus", link.wake);
+  app.on("browser-window-focus", clearNotices);
   app.on("before-quit", link.close);
-  link.wake();
+  // With a sign-in kept from the last run it is reconnecting; without one, or while nobody can tell,
+  // signed out.
+  void s.cookies
+    .get({})
+    .then(
+      (kept) => (kept.some((cookie) => isSession(cookie, origin)) ? link.signedIn() : link.wake()),
+      link.wake,
+    );
 }
 
 /** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */

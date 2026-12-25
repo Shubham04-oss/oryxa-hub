@@ -7,6 +7,7 @@ import type { LinkState } from "./local/link.ts";
 export const statusOf: Record<LinkState, string> = {
   ready: "Oryxa Hub — Ready",
   working: "Oryxa Hub — Working",
+  waiting: "Oryxa Hub — Needs your answer",
   connecting: "Oryxa Hub — Reconnecting",
   signed_out: "Oryxa Hub — Signed out",
 };
@@ -27,8 +28,18 @@ export const trayMenu = (state: LinkState, act: TrayActions): MenuItemConstructo
 /** What a notification says. Anyone near the screen can read one, so never what the chat is about. */
 export const noticeOf = {
   done: "Your agent finished.",
+  question: "Your agent needs your answer.",
   attention: "Your agent needs your answer.",
 } as const;
+
+/**
+ * Whether the app itself tells them. While its window is open, what happens in the chat is the web
+ * app's to tell, by the person's own switches and quiet hours. It knows nothing of the app's own sheet.
+ */
+export const tells = (
+  kind: keyof typeof noticeOf,
+  window: { open: boolean; focused: boolean },
+): boolean => (kind === "attention" ? !window.focused : !window.open);
 
 /**
  * The shortcuts the person can pick from, as Electron names them and as a Mac shows them. None is one

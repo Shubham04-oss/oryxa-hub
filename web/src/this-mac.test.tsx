@@ -53,6 +53,20 @@ describe("the workspace", () => {
     expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
   });
 
+  it("stays as it is when the Mac can't open the folder", async () => {
+    // Not a mock, which would handle the rejection itself: Vitest fails the run on one nobody handles.
+    const openWorkspace = () => Promise.reject(new Error("no such folder"));
+    const page = await show({ ...bridge(), openWorkspace });
+    await press("button", "Open folder", page);
+    expect(page.textContent).toContain("~/Projects/site");
+  });
+
+  it("shows the first folder when the Mac doesn't say which", async () => {
+    const mac = bridge();
+    mac.workspace.mockRejectedValueOnce(new Error("no handler"));
+    expect((await show(mac)).textContent).toContain("~/Oryxa/Workspace");
+  });
+
   it("shows the folder they pick, and only one dialog at a time", async () => {
     const mac = bridge();
     let answer: (picked: Picked) => void = () => {};
@@ -119,6 +133,14 @@ describe("the quick ask shortcut", () => {
     await press("button", "Quick ask shortcut: ⌥⇧Space", page);
     await press("menuitemradio", "⇧⌘O");
     expect(alerts(page)).toEqual([]);
+  });
+
+  it("keeps the last one in an app that can't change it", async () => {
+    const mac: ThisMac = { ...bridge(), setShortcut: undefined };
+    const page = await show(mac);
+    await press("button", "Quick ask shortcut: ⌥⇧Space", page);
+    await press("menuitemradio", "Off");
+    expect(named("button", "Quick ask shortcut: ⌥⇧Space", page)).toBeDefined();
   });
 
   it("keeps the last one when the Mac can't save another", async () => {

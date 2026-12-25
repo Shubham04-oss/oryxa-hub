@@ -39,8 +39,14 @@ describe("the workspace the person picks", () => {
     for (const path of [
       ...["/", "/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/var"],
       ...["/private", "/tmp", "/usr/local/bin", "/private/etc", "/Library/LaunchAgents", "/TMP"],
+      ...["/dev", "/cores", "/cores/deeper", "/Volumes", "/Volumes/", "/volumes"],
     ])
       refused(path);
+  });
+
+  test("may be on another drive, though never all of them", () => {
+    // Not there on this computer, which is all that is wrong with it.
+    refused("/Volumes/Work/site", /isn’t there/);
   });
 
   test("is never their whole home, what holds it, or where their logins are", () => {
@@ -78,7 +84,11 @@ describe("the workspace the person picks", () => {
     symlinkSync(join(home, "gone"), join(home, "stale"));
     symlinkSync(join(home, "round"), join(home, "round"));
     for (const name of ["stale", "round"]) refused(join(home, name), /isn’t there/);
-    for (const path of ["Projects", "~/Projects", "", undefined, null, 7, ["/"]])
+    // In a file, or with a name no disk takes: macOS throws on these, rather than say there is none.
+    refused(join(home, "notes.txt", "site"), /isn’t there/);
+    refused(join(home, "a".repeat(5000)), /isn’t there/);
+    const nul = `${folder("Projects")}\0`;
+    for (const path of ["Projects", "~/Projects", "", nul, undefined, null, 7, ["/"]])
       refused(path, /isn’t a folder/);
   });
 
@@ -107,6 +117,18 @@ describe("the settings of this Mac", () => {
     for (const broken of ["", "{", "null", "7", '"text"', "[]", '{"workspace":{},"shortcut":[]}']) {
       writeFileSync(file(), broken);
       assert.deepEqual(loadSettings(file(), home), first(), broken);
+    }
+  });
+
+  test("never stop the app from starting, whatever has become of the folder", () => {
+    writeFileSync(join(home, "notes.txt"), "");
+    for (const workspace of [
+      join(home, "notes.txt", "site"),
+      join(home, "a\0b"),
+      join(home, "a".repeat(5000)),
+    ]) {
+      writeFileSync(file(), JSON.stringify({ workspace, shortcut: "Off" }));
+      assert.deepEqual(loadSettings(file(), home), { ...first(), shortcut: "Off" });
     }
   });
 

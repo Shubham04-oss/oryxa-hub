@@ -82,13 +82,18 @@ export function serveThisMac({
   });
   handle("workspace", () => shownPath(settings.workspace, homedir()));
   handle("open-workspace", openWorkspace);
+  /** The windows with the dialog on them: a page that asks twice, or was reloaded, gets no second. */
+  const choosing = new WeakSet<BrowserWindow>();
   handle("choose-workspace", async () => {
     const win = window();
-    if (!win) return null;
-    const { filePaths } = await dialog.showOpenDialog(win, {
-      properties: ["openDirectory", "createDirectory"],
-      defaultPath: settings.workspace,
-    });
+    if (!win || win.isDestroyed() || choosing.has(win)) return null;
+    choosing.add(win);
+    const { filePaths } = await dialog
+      .showOpenDialog(win, {
+        properties: ["openDirectory", "createDirectory"],
+        defaultPath: settings.workspace,
+      })
+      .finally(() => choosing.delete(win));
     const [picked] = filePaths;
     if (!picked) return null;
     const folder = validateWorkspacePath(picked, homedir());

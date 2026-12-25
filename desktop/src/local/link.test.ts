@@ -315,6 +315,31 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(events(), []);
   });
 
+  test("a reply that is stopped, overtaken or over asks for nothing more here", async () => {
+    const question = { what: "Run this?", detail: "sudo ls", lasts: "once" } as const;
+    const options = [{ label: "Red", description: "" }];
+    for (const cut of ["stop", "next", "choice", "refused", "over"] as const) {
+      const { begin, opened, emit, asked, notified, states, answers, did, lines } = setUp();
+      await begin();
+      if (cut === "stop") lines[0]?.down({ type: "stop", turn: nth.turn });
+      if (cut === "next") lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2 }));
+      if (cut === "choice")
+        void opened[0]?.opening.choose([{ question: "Which colour?", options, many: false }]);
+      if (cut === "refused") {
+        answers.events.push(400);
+        emit({ type: "text", text: "One" });
+      }
+      if (cut === "over") emit({ type: "end", end: "done" });
+      else await until(() => did.includes("claude 1 stop"));
+      notified.length = 0;
+      // The agent has yet to hear that it is stopped, or left something running.
+      const answer = opened[0]?.opening.ask(question);
+      assert.deepEqual([asked, notified], [[], []], cut);
+      assert.equal(await answer, false, cut);
+      assert.ok(!states.includes("waiting"), cut);
+    }
+  });
+
   test("a question about the work ends the reply, and is answered in the chat", async () => {
     const { begin, opened, emit, events } = setUp();
     await begin();
@@ -886,7 +911,7 @@ describe("this Mac's end of the line", () => {
     test("from signed out to ready, at work and ready again", async () => {
       const { begin, emit, states, link, lines } = setUp();
       await begin();
-      assert.deepEqual(states, ["connecting", "ready", "working"]);
+      assert.deepEqual(states, ["ready", "working"]);
       emit({ type: "end", end: "done" });
       assert.equal(states.at(-1), "ready");
       states.length = 0;
@@ -911,17 +936,35 @@ describe("this Mac's end of the line", () => {
     test("a hub that knows nobody here is signed out, and stays so while it tries again", async () => {
       const { link, answers, states, lines } = setUp();
       answers.link.push(401, 401, 401);
-      link.wake();
+      link.signedIn();
       await until(() => answers.link.length === 0, 500);
       await until(() => lines.length === 1, 500);
       await until(() => states.at(-1) === "ready");
       assert.deepEqual(states, ["connecting", "signed_out", "ready"]);
     });
 
+    test("someone signed out who comes to the window to sign in is still signed out", async () => {
+      const { link, answers, states, lines } = setUp();
+      for (const again of [false, true]) {
+        states.length = 0;
+        answers.link.push(401);
+        link.wake();
+        await until(() => answers.link.length === 0);
+        await settle();
+        assert.deepEqual(states, [], again ? "after signing out" : "from the start");
+        link.signedIn();
+        await until(() => states.at(-1) === "ready", 500);
+        assert.deepEqual(states, ["connecting", "ready"]);
+        link.close();
+        assert.equal(states.at(-1), "signed_out");
+      }
+      assert.ok(lines.every(({ ended }) => ended));
+    });
+
     test("a hub out of reach is not signed out, and a sleep is neither", async () => {
       const { link, answers, states, lines } = setUp();
       answers.link.push(503);
-      link.wake();
+      link.signedIn();
       await until(() => lines.length === 1);
       await until(() => states.at(-1) === "ready");
       link.hangUp();
@@ -942,6 +985,57 @@ describe("this Mac's end of the line", () => {
       assert.equal(states.at(-1), "working");
       emit({ type: "end", end: "stopped" }, 1);
       assert.equal(states.at(-1), "ready");
+    });
+  });
+
+  describe("how it stands while a yes is waited for", () => {
+    const question = { what: "Run this?", detail: "sudo ls", lasts: "once" } as const;
+
+    test("needs their answer until the last card is gone, then at work again", async () => {
+      const { begin, opened, asked, emit, states, lines, did } = setUp();
+      await begin();
+      lines[0]?.down(turn({ session: "ses_b", turn: "ses_b.turn_0" }));
+      await until(() => did.length === 2);
+      states.length = 0;
+      const first = opened[0]?.opening.ask(question);
+      assert.deepEqual(states, ["waiting"]);
+      const second = opened[1]?.opening.ask(question);
+      asked[0]?.answer(true);
+      assert.equal(await first, true);
+      assert.deepEqual(states, ["waiting"], "the other chat still waits");
+      asked[1]?.answer(false);
+      assert.equal(await second, false);
+      assert.deepEqual(states, ["waiting", "working"]);
+      emit({ type: "end", end: "done" }, 0);
+      emit({ type: "end", end: "done" }, 1);
+      assert.deepEqual(states, ["waiting", "working", "ready"]);
+    });
+
+    test("not once its reply is stopped or broke off, nor after signing out", async () => {
+      for (const over of ["stop", "failed", "close"] as const) {
+        const { begin, opened, emit, states, lines, link } = setUp();
+        await begin();
+        const answer = opened[0]?.opening.ask(question);
+        assert.equal(states.at(-1), "waiting");
+        if (over === "stop") lines[0]?.down({ type: "stop", turn: nth.turn });
+        if (over === "failed") emit({ type: "end", end: "failed" });
+        if (over === "close") link.close();
+        assert.equal(await answer, false, over);
+        const after = { stop: "working", failed: "ready", close: "signed_out" } as const;
+        assert.equal(states.at(-1), after[over]);
+      }
+    });
+
+    test("off the line it says so, and waits again once back", async () => {
+      const { begin, opened, states, link, lines } = setUp();
+      await begin();
+      void opened[0]?.opening.ask(question);
+      states.length = 0;
+      link.hangUp();
+      link.resume();
+      await until(() => lines.length === 2);
+      await until(() => states.at(-1) === "waiting");
+      assert.deepEqual(states, ["connecting", "waiting"]);
     });
   });
 
@@ -985,7 +1079,8 @@ describe("this Mac's end of the line", () => {
       await settle();
       void opened[0]?.opening.choose([{ question: "Which colour?", options: [], many: false }]);
       emit({ type: "end", end: "stopped" });
-      assert.deepEqual(notified, ["attention", "attention"]);
+      // Asked in the chat, which the web app can see for itself.
+      assert.deepEqual(notified, ["attention", "question"]);
     });
   });
 
@@ -1027,7 +1122,7 @@ describe("this Mac's end of the line", () => {
         events().map((event) => (event.type === "text" ? event.text : event.type)),
         ["Still here", "end"],
       );
-      assert.deepEqual(did, ["claude 1 send Hi"]);
+      assert.deepEqual(did, ["claude 1 send Hi", "claude 1 close"], "nothing more happens there");
       lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Next" }));
       await until(() => did.includes("claude 2 send Next"));
       assert.deepEqual(did.slice(0, 2), ["claude 1 send Hi", "claude 1 close"]);

@@ -10,6 +10,7 @@ import {
   type Shortcut,
   shortcutNow,
   shortcuts,
+  tells,
   trayMenu,
 } from "./tray.ts";
 
@@ -20,6 +21,7 @@ describe("the menu bar's item", () => {
     for (const [state, says] of [
       ["ready", "Oryxa Hub — Ready"],
       ["working", "Oryxa Hub — Working"],
+      ["waiting", "Oryxa Hub — Needs your answer"],
       ["connecting", "Oryxa Hub — Reconnecting"],
       ["signed_out", "Oryxa Hub — Signed out"],
     ] as const)
@@ -39,6 +41,23 @@ describe("the menu bar's item", () => {
     );
     assert.equal(lines.at(-1)?.role, "quit");
   });
+});
+
+test("the app tells them only what the web app's own notifications can't", () => {
+  const closed = { open: false, focused: false };
+  const behind = { open: true, focused: false };
+  const front = { open: true, focused: true };
+  for (const kind of ["done", "question"] as const)
+    assert.deepEqual(
+      [closed, behind, front].map((window) => tells(kind, window)),
+      [true, false, false],
+      kind,
+    );
+  // The app's own sheet, which the web app knows nothing of.
+  assert.deepEqual(
+    [closed, behind, front].map((window) => tells("attention", window)),
+    [true, true, false],
+  );
 });
 
 describe("the shortcut from any app", () => {

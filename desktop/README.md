@@ -29,16 +29,19 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   empty.
 
 - **The menu bar's item** (ORY-407, `src/tray.ts`). The comet, with the app's state on its first line:
-  Ready, Working, Reconnecting or Signed out, as `link.ts` tells it (`onState`). Below it: Open Oryxa
-  Hub, New chat, Open workspace, Settings and Quit. While another Mac has the line it says Reconnecting.
+  Ready, Working, Needs your answer (one of [its cards](#the-hubs-chat-on-this-mac) waits for a yes),
+  Reconnecting or Signed out, as `link.ts` tells it (`onState`). Below it: Open Oryxa Hub, New chat, Open
+  workspace, Settings and Quit. While another Mac has the line it says Reconnecting.
 - **Quick ask.** ⌥⇧Space opens a new chat from any app, with the cursor in its box. An empty new chat
   that is already there keeps what was typed, and someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they
   picked, Settings says so.
-- **Notifications from the app itself.** When a reply made on this Mac is over, or waits for the
-  person's yes or answer, and the window is closed or not in front, macOS shows "Your agent finished."
-  or "Your agent needs your answer.", and never what about. A click opens the window.
+- **Notifications from the app itself.** macOS shows "Your agent finished." when a reply made on this
+  Mac is over, or "Your agent needs your answer." when it ended on a question, only while the window is
+  closed: while it is open, that is the web app's to tell. For a yes on one of the app's own cards, which
+  the web app knows nothing of, it shows the second whenever the window is not in front. Neither says what
+  about. A click opens the window, and those left go once it is in front.
 
 The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
 sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
@@ -99,7 +102,8 @@ the Mac's own dialog. The app never asks for Full Disk Access. `validateWorkspac
 judges the folder by where it really is, links followed, and refuses:
 
 - macOS's and its apps' folders (`/System`, `/Library`, `/Applications`, `/usr`, `/bin`, `/sbin`, `/etc`,
-  `/var`, `/private`, `/tmp`), and anything in them;
+  `/var`, `/private`, `/tmp`, `/dev`, `/cores`), and anything in them;
+- `/Volumes` itself, which holds every drive. A folder on another drive is fine;
 - the person's whole home, and any folder that holds it;
 - their logins, keys and other apps' data (`.ssh`, `.aws`, `.gnupg`, `.config`, `.claude`, `.codex` and
   `Library` in their home), anything in them, and any folder that holds one.
@@ -149,8 +153,8 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
 - **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
   the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
   it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
-  the hub's window; with that window closed they wait until the person opens it, and a notification asks
-  them to.
+  the hub's window; while that is closed, hidden or in the Dock they wait until it is back, and a
+  notification asks the person to come. A reply that was stopped can't ask: that is a no at once.
 - **It has the hub's tools too** (ORY-404), such as the person's connected apps. `Opening.tools` hands
   them to a driver: Claude Code gets them from a server inside this app, `oryxa`, and Codex as its
   `dynamicTools`. A call goes up the line, the hub asks for a yes in the chat when one is needed and
@@ -275,9 +279,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - Attached files, in a chat answered on this Mac: it is only told their names.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
 - ⌘K search: the design draws it, but there is no screen for it yet.
-- One set of notifications. The web app sends its own while its window is open, for those who turned
-  them on, so a reply that ends on this Mac behind another app can show two. The app's own don't know the
-  person's switches or quiet hours, which the web app keeps.
+- One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
+  app keeps. The web app tells only of the chat it has open, and only those who turned that on.
 - A notification, with the window closed, for a yes that the hub asks for in the chat (its own tools and
   the person's apps): this Mac isn't told that the hub is asking.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload

@@ -77,6 +77,10 @@ type Run = {
   question?: boolean;
 };
 
+/** Whether a step still goes on: not over, stopped or overtaken, nor ended on a question or an error. */
+const goesOn = (run?: Run): run is Run =>
+  !!run && !run.over && !run.dropped && !run.question && run.log.at(-1)?.type !== "end";
+
 /** One of the hub's chats, and the agent that keeps it on this Mac. */
 type Chat = {
   agent: LocalAgent;
@@ -109,8 +113,11 @@ const oneLine = (text: string) => {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** How this Mac stands with the hub: on its line, at work, trying to get on it, or nobody signed in. */
-export type LinkState = "signed_out" | "connecting" | "ready" | "working";
+/**
+ * How this Mac stands with the hub: nobody signed in, trying to get on its line, on it, at work, or
+ * waiting for the person's yes on the app's own card.
+ */
+export type LinkState = "signed_out" | "connecting" | "ready" | "working" | "waiting";
 
 type Line = {
   up: boolean;
@@ -141,10 +148,15 @@ export function macLink({
   ask: (question: Question, closed: AbortSignal) => Promise<boolean>;
   /** Told of every change. It begins as "signed_out". */
   onState?: (state: LinkState) => void;
-  /** A reply is over, or waits on the person. Never says what about. */
-  onNotify?: (kind: "done" | "attention") => void;
+  /**
+   * A reply is over, ended on a question in the chat, or waits for a yes on the app's own card
+   * ("attention"). Never says what about.
+   */
+  onNotify?: (kind: "done" | "question" | "attention") => void;
 }) {
   const chats = new Map<string, Chat>();
+  /** The app's own cards that wait for a yes, in every chat. */
+  const cards = new Map<string, AbortController>();
   /** The steps under way or not all told yet, by turn. A chat keeps its last one, to tell again. */
   const runs = new Map<string, Run>();
   /** Every step begun here, and for whom. The hub may ask for one a day later, its log long gone. */
@@ -248,20 +260,23 @@ export function macLink({
       chats.set(session, known);
       return known;
     }
-    const cards = new Map<string, AbortController>();
     const show = (event: AgentEvent) => {
       const { run } = chat;
       // The app's own cards, never the web app's page: a yes here reaches outside the workspace.
       if (event.type === "ask") {
+        // It has yet to hear that it is stopped, or left something running: nobody is asked for that.
+        if (!goesOn(run)) return void chat.agent.answer(event.id, false);
         const card = new AbortController();
         cards.set(event.id, card);
+        tellState();
         onNotify?.("attention");
         const answer = (yes: boolean) => chat.agent.answer(event.id, yes);
         return void ask(event.question, card.signal).then(answer, () => answer(false));
       }
       if (event.type === "answered") {
         cards.get(event.id)?.abort();
-        return void cards.delete(event.id);
+        cards.delete(event.id);
+        return tellState();
       }
       // ponytail: what it says unasked, once its reply is over, reaches no chat.
       if (!run || run.over) return;
@@ -328,8 +343,7 @@ export function macLink({
       () =>
         new Promise<Answer>((done) => {
           const { run } = chat;
-          const open = run && !run.over && !run.dropped && !run.question;
-          if (signal.aborted || !open || run.log.at(-1)?.type === "end") return done(NOT_RUN);
+          if (signal.aborted || !goesOn(run)) return done(NOT_RUN);
           const id = randomUUID();
           // The hub takes only named values, and says itself what is missing.
           const named = typeof input === "object" && input && !Array.isArray(input) ? input : {};
@@ -358,10 +372,12 @@ export function macLink({
     settle(run);
     // One that was stopped, or overtaken by the next message, is no news to the person.
     if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
-      onNotify?.(run.question ? "attention" : "done");
+      onNotify?.(run.question ? "question" : "done");
     const { next } = chat;
     chat.next = undefined;
     if (next) return void start(open(session), next);
+    // The person has picked another folder since: the chat goes on there, with a new agent.
+    if (chat.folder !== folder && !chat.call) return close(session);
     chat.idle = setTimeout(() => close(session), IDLE_MS);
     chat.idle.unref?.();
     tellState();
@@ -522,7 +538,8 @@ export function macLink({
     // ponytail: with another Mac on the line this says "connecting", though it waits for the person.
     const offLine = signedOut ? "signed_out" : "connecting";
     const atWork = [...chats.values()].some(({ run }) => run && !run.over);
-    const state = !isUp(line) ? offLine : atWork ? "working" : "ready";
+    const onLine = cards.size > 0 ? "waiting" : atWork ? "working" : "ready";
+    const state = isUp(line) ? onLine : offLine;
     if (state === told) return;
     told = state;
     onState?.(state);
@@ -604,9 +621,8 @@ export function macLink({
   }
 
   return {
-    /** Gets on the line now, if it is not: the person is here. */
+    /** Gets on the line now, if it is not: the person is here, though perhaps only to sign in. */
     wake() {
-      if (!active) signedOut = false;
       active = true;
       if (!line) resume();
     },
