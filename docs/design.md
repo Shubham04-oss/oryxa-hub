@@ -113,7 +113,7 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   itself restarted, the reply ends by saying that the Mac stopped answering.
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
   As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
-  test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30`, which is not set yet, it took about 30 seconds.
+  test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30` (configured in `infra/envs/dev/ecs.tf`), it takes about 30 seconds.
 - **No fallback.** A message that asks for the Mac while it is not connected is refused with
   `409 mac_not_connected`. It never goes to the paid gateway instead.
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
