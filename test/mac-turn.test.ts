@@ -1,15 +1,16 @@
-// A turn on the person's own Mac that uses their connected apps, through the whole hub: a real
-// `eve dev` with its approvals and hooks, and the Mac's end of the line played here. Only WorkOS,
-// Composio and the event bus are stand-ins.
+// A turn on the person's own Mac, using their connected apps or put to sleep, through the whole hub:
+// a real `eve dev` with its approvals and hooks, and the Mac's end of the line played here. Only
+// WorkOS, Composio, the AI gateway and the event bus are stand-ins.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Client } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import type { HubEvent } from "#lib/events.ts";
-import type { Down } from "#lib/mac-link.ts";
+import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -18,8 +19,8 @@ const WEB = "https://app.test";
 const KEY = "a1".repeat(32);
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-async function until<T>(what: string, find: () => T | undefined): Promise<T> {
-  for (let n = 0; n < 400; n++) {
+async function until<T>(what: string, find: () => T | undefined, ms = 20_000): Promise<T> {
+  for (let n = 0; n < ms / 50; n++) {
     const found = find();
     if (found) return found;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -42,17 +43,21 @@ async function read(response: Response, between: string, each: (piece: string) =
   }
 }
 
-describe("their apps, on their own Mac", needsDatabase, () => {
+describe("a turn on their own Mac", needsDatabase, () => {
   let db: HubDatabase;
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
   let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
   let bus: Server;
+  let gateway: Server;
   let eve: ChildProcess | undefined;
   let url = "";
   let headers: Record<string, string>;
   const events: HubEvent[] = [];
   const downs: Down[] = [];
+  /** What our cloud's model, which costs money, was asked. */
+  const paid: string[] = [];
   const over = new AbortController();
+  let line = new AbortController();
 
   const hub = (method: string, path: string, body?: object, more = {}) =>
     fetch(`${url}/eve/v1/${path}`, {
@@ -60,6 +65,20 @@ describe("their apps, on their own Mac", needsDatabase, () => {
       headers: { ...headers, "content-type": "application/json", ...more },
       ...(body && { body: JSON.stringify(body) }),
     });
+
+  /** Puts a Mac on the line, or the same one back on it. */
+  async function wake(key = KEY) {
+    line = new AbortController();
+    const signal = AbortSignal.any([line.signal, over.signal]);
+    const open = await fetch(`${url}/eve/v1/hub/mac/link`, {
+      headers: { ...headers, "x-oryxa-mac": key },
+      signal,
+    });
+    assert.equal(open.status, 200);
+    void read(open, "\n\n", (frame) => {
+      if (frame.startsWith("data: ")) downs.push(JSON.parse(frame.slice(6)));
+    });
+  }
 
   before(async () => {
     db = await freshHubDatabase();
@@ -79,6 +98,20 @@ describe("their apps, on their own Mac", needsDatabase, () => {
       response.end(Buffer.from([0xa0]));
     });
     await new Promise<void>((resolve) => bus.listen(0, "127.0.0.1", resolve));
+    gateway = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      paid.push(Buffer.concat(chunks).toString("utf8"));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const say = (choice: object) =>
+        response.write(
+          `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
+        );
+      say({ delta: { role: "assistant", content: "From our cloud." } });
+      say({ delta: {}, finish_reason: "stop" });
+      response.end("data: [DONE]\n\n");
+    });
+    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
 
     const sessionSecret = "a test secret that is long enough to use";
     const settings = { clientId: CLIENT_ID, apiKey: API_KEY, apiUrl: workos.url, sessionSecret };
@@ -104,10 +137,9 @@ describe("their apps, on their own Mac", needsDatabase, () => {
         HUB_SIGNUP_ALLOW: "example.com",
         COMPOSIO_API_KEY: composio.settings.apiKey,
         COMPOSIO_API_URL: composio.settings.apiUrl,
-        // Never asked: every turn here is the Mac's.
         HUB_MODEL: "dynamic/any-route",
         HUB_MODEL_CONTEXT_TOKENS: "128000",
-        HUB_AI_GATEWAY_URL: "http://127.0.0.1:9/compat",
+        HUB_AI_GATEWAY_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/compat`,
         HUB_AI_GATEWAY_KEY: "none",
         HUB_EVENT_BUS_ARN: "arn:aws:events:ap-south-1:123456789012:event-bus/test",
         AWS_ENDPOINT_URL_EVENTBRIDGEV2: `http://127.0.0.1:${(bus.address() as AddressInfo).port}`,
@@ -130,13 +162,7 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     const sessionUri = composio.finish(connecting.url);
     const connected = await hub("POST", "hub/connections/complete", { sessionUri });
     assert.equal(connected.status, 200);
-    const line = await fetch(`${url}/eve/v1/hub/mac/link`, {
-      headers: { ...headers, "x-oryxa-mac": KEY },
-      signal: over.signal,
-    });
-    void read(line, "\n\n", (frame) => {
-      if (frame.startsWith("data: ")) downs.push(JSON.parse(frame.slice(6)));
-    });
+    await wake();
   });
   after(async () => {
     over.abort();
@@ -144,35 +170,38 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     await workos?.close();
     await composio?.close();
     bus?.close();
+    gateway?.close();
     await db?.drop();
   });
   afterEach(() => {
     events.length = 0;
     downs.length = 0;
     composio.used.length = 0;
+    paid.length = 0;
   });
 
-  type Fact = { type: string; data: Record<string, unknown> };
+  type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
   type Asked = { interactionId: string; request: { prompt: string } };
 
-  /** A chat whose first message goes to the person's Mac, which then uses one tool by its name. */
-  async function using(name: string, input: object, permission: "ask" | "do_anything") {
-    await db.superuser(`update agent set permission = '${permission}'`);
+  /** A chat whose first message goes to the person's Mac. */
+  async function begin() {
     const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY };
     const began = await hub("POST", "session", { message: "Go on" }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
     const facts: Fact[] = [];
-    const stream = await fetch(`${url}/eve/v1/session/${sessionId}/stream`, {
-      headers,
-      signal: over.signal,
-    });
-    void read(stream, "\n", (line) => facts.push(...(JSON.parse(line).facts ?? [])));
-    const step = async (at: number, ...said: object[]) => {
+    // eve ends a stream after a minute, and its own client opens the next, as the web app does.
+    const session = new Client({ baseUrl: url, headers }).sessions.attach(sessionId);
+    void (async () => {
+      for await (const fact of session.stream({ signal: over.signal }))
+        facts.push(fact as unknown as Fact);
+    })().catch((error) => over.signal.aborted || console.error(error));
+    /** What the Mac says in one step, after the `had` events of it that the hub has had. */
+    const step = async (at: number, said: object[], had = 0) => {
       const down = await until(`step ${at}`, () =>
         downs.find((one) => "at" in one && one.at === at && one.turn.startsWith(sessionId)),
       );
       const { turn } = down as Extract<Down, { at: number }>;
-      const numbered = said.map((event, n) => ({ turn, at, n: n + 1, ...event }));
+      const numbered = said.map((event, n) => ({ turn, at, n: had + n + 1, ...event }));
       const heard = await hub(
         "POST",
         "hub/mac/events",
@@ -182,8 +211,15 @@ describe("their apps, on their own Mac", needsDatabase, () => {
       assert.equal(heard.status, 200);
       return down;
     };
+    return { sessionId, facts, step };
+  }
+
+  /** The same, where the Mac then uses one tool by its name. */
+  async function using(name: string, input: object, permission: "ask" | "do_anything") {
+    await db.superuser(`update agent set permission = '${permission}'`);
+    const { sessionId, facts, step } = await begin();
     const call = { name, input };
-    const first = await step(1, { type: "call", call: "c1", tool: "eve__tool", input: call });
+    const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     return {
       first: first as Extract<Down, { type: "turn" }>,
       /** The card in the chat, once eve has put it there. */
@@ -200,9 +236,10 @@ describe("their apps, on their own Mac", needsDatabase, () => {
       facts,
       /** What came back down, answered by the last words of the reply. */
       finish: () =>
-        step(2, { type: "text", text: "All done." }, { type: "end", end: "done" }) as Promise<
-          Extract<Down, { type: "result" }>
-        >,
+        step(2, [
+          { type: "text", text: "All done." },
+          { type: "end", end: "done" },
+        ]) as Promise<Extract<Down, { type: "result" }>>,
       event: (type: HubEvent["type"]) =>
         until(type, () => events.find((one) => one.type === type && one.session === sessionId)),
     };
@@ -292,5 +329,82 @@ describe("their apps, on their own Mac", needsDatabase, () => {
     const stop = await until("a stop", () => downs.find(({ type }) => type === "stop"));
     assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
     assert.deepEqual(composio.used, []);
+  });
+
+  test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {
+    // Three chats, so that a minute's wait is enough for all: the rest comes in the first, the person
+    // goes on in our cloud in the second, and the app is opened again before the third is told.
+    const chats = [await begin(), await begin(), await begin()] as const;
+    const [waits, leaves, restarts] = chats;
+    for (const { step } of chats) await step(1, [{ type: "text", text: "I found thr" }]);
+    /** What the agent said in a chat, a list for each turn that is over. */
+    const turns = ({ facts }: (typeof chats)[number]) =>
+      facts
+        .filter(({ type }) => type === "turn.settled")
+        .map(({ data }) => {
+          const said = facts.filter(
+            (fact) => fact.type === "content.completed" && fact.scope?.turnId === data.turnId,
+          );
+          return [data.outcome, ...said.map((fact) => fact.data.value)];
+        });
+    const count = (type: string, { sessionId }: (typeof chats)[number]) =>
+      events.filter((event) => event.type === type && event.session === sessionId).length;
+    line.abort();
+    const paused = ["completed", "I found thr\n\nYour Mac is asleep."];
+    for (const chat of chats)
+      await until("a pause", () => turns(chat).at(0), GRACE_MS + 20_000).then((turn) =>
+        assert.deepEqual(turn, paused),
+      );
+    assert.equal(paid.length, 0, "our cloud never steps in by itself");
+
+    const more = await hub("POST", `session/${leaves.sessionId}`, { message: "Carry on." });
+    assert.equal(more.status, 202);
+    await until("our cloud's answer", () => turns(leaves).at(1));
+    assert.ok(paid.length > 0);
+    paid.length = 0;
+
+    downs.length = 0;
+    await wake();
+    const asked = await until("the steps again", () =>
+      downs.filter(({ type }) => type === "turn").length === 2 ? [...downs] : undefined,
+    );
+    const { turn: left } = asked.find(({ type }) => type === "stop") as { turn: string };
+    assert.ok(left.startsWith(leaves.sessionId), "the one they left is stopped, and not asked for");
+    // Whatever it still had to say of that one goes nowhere.
+    const late = { turn: left, at: 1, n: 2, type: "text", text: "Stale" };
+    const end = { turn: left, at: 1, n: 3, type: "end", end: "done" };
+    await hub("POST", "hub/mac/events", { events: [late, end] }, { "x-oryxa-mac": KEY });
+    const rest = [
+      { type: "text", text: "ee of them." },
+      { type: "end", end: "done" },
+    ];
+    await waits.step(1, rest, 1);
+    await until("the rest", () => turns(waits).at(1));
+    assert.deepEqual(turns(waits), [paused, ["completed", "ee of them."]]);
+
+    // Opened again, with a key of its own: it is asked for nothing, and the person is told.
+    line.abort();
+    downs.length = 0;
+    await wake("b2".repeat(32));
+    const told = await until("a word on it", () => turns(restarts).at(1));
+    assert.equal(told.length, 2);
+    assert.match(String(told[1]), /^\n\nYour Mac app was restarted, .* Ask again to go on\.$/);
+    assert.deepEqual(
+      downs.filter(({ type }) => type !== "stop"),
+      [],
+    );
+    assert.equal(paid.length, 0, "neither the rest nor that word calls a model");
+    assert.deepEqual(turns(leaves), [paused, ["completed", "From our cloud."]]);
+    // The rest is no turn of its own to whoever counts them.
+    await until("its turn", () => count("turn.completed", leaves) === 2 || undefined);
+    assert.deepEqual(
+      chats.map((chat) => count("turn.completed", chat)),
+      [1, 2, 1],
+    );
+
+    // Whoever answers next has read the rest.
+    await hub("POST", `session/${waits.sessionId}`, { message: "Which three?" });
+    await until("our cloud's answer", () => turns(waits).at(2));
+    assert.ok(paid.at(0)?.includes("ee of them."), paid.at(0));
   });
 });

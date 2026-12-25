@@ -76,6 +76,7 @@ export type Failure =
   | "no-organization"
   | "removed"
   | "no-mac"
+  | "asleep"
   | "off";
 
 /**
@@ -132,6 +133,39 @@ export async function retryOnExpired<T>(
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 
+const ASLEEP = "Your Mac is asleep.";
+/** The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). */
+const ASLEEP_END = /(?:^|\n\n)Your Mac is asleep\.[^\n]*$/;
+
+/** The parts of a reply that paused for their Mac, without those words; undefined of any other. */
+function beforeSleep(message?: EveMessage): EveMessage["parts"] | undefined {
+  const at = message?.parts.findLastIndex((part) => part.type === "text") ?? -1;
+  const last = message?.parts[at];
+  if (message?.role === "user" || last?.type !== "text" || !ASLEEP_END.test(last.text)) return;
+  return message?.parts.with(at, { ...last, text: last.text.replace(ASLEEP_END, "") });
+}
+
+/** A reply that paused and its rest, which eve keeps as two turns, as the one reply they are. */
+export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
+  const whole: EveMessage[] = [];
+  for (const message of messages) {
+    const paused = whole.at(-1);
+    const before = message.role === "user" ? undefined : beforeSleep(paused);
+    if (!paused || !before) {
+      whole.push(message);
+      continue;
+    }
+    // It may have broken off in the middle of a word.
+    const [half, [next, ...more]] = [before.at(-1), message.parts];
+    const parts =
+      half?.type === "text" && half.text && next?.type === "text"
+        ? [...before.slice(0, -1), { ...half, text: half.text + next.text }, ...more]
+        : [...before, ...message.parts];
+    whole[whole.length - 1] = { ...paused, parts };
+  }
+  return whole;
+}
+
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
@@ -184,7 +218,7 @@ export function Conversation(props: {
     // A turn that ends while this page is open, once; what it catches up on never calls this.
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
-      if (last?.outcome !== "completed") return;
+      if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       const body = titleOf(textOf(messages.find((m) => m.role === "user")));
       const title = `${main.name} is done`;
       notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
@@ -494,6 +528,7 @@ export function Conversation(props: {
         onOurCloud={() => {
           pickSeat("cloud");
           if (draft.trim() || files.length) sendBox();
+          else if (beforeSleep(agent.messages.at(-1))) say({ text: "Carry on.", files: [] });
         }}
         failure={sendFailure ?? streamFailure}
         planet={!panel.open}
@@ -1006,7 +1041,7 @@ export function ChatView(props: {
   onTurnOn: () => void;
   /** Who answers, where the person can pick. */
   seat?: ReactNode;
-  /** Their Mac cannot be reached: our cloud answers from now on, this message first. */
+  /** Their Mac is away or asleep: our cloud answers from now on, what is in the box first. */
   onOurCloud: () => void;
   failure?: Failure;
   /** The panel that shows the agent is hidden, so its planet stands here. */
@@ -1028,7 +1063,13 @@ export function ChatView(props: {
   onNew: () => void;
   onAnswer: (interactionId: string, answer: Answer) => void;
 }) {
-  const { messages, prompts, held } = props;
+  const { prompts, held } = props;
+  const messages = wholeReplies(props.messages);
+  // The notice says it instead, for as long as nothing was said since.
+  const paused = messages.at(-1);
+  const before = held.length ? undefined : beforeSleep(paused);
+  if (paused && before) messages[messages.length - 1] = { ...paused, parts: before };
+  const failure = props.failure ?? (before && "asleep");
   const box = useRef<HTMLTextAreaElement>(null);
   const kept = useFocusKept(() => {
     box.current?.focus();
@@ -1129,9 +1170,9 @@ export function ChatView(props: {
     <div className="chat-foot">
       {/* A card about no call in the conversation waits here, above the box. */}
       {prompts.filter((p) => !p.call || !placed.has(p.call.callId)).map(card)}
-      {props.failure && (
+      {failure && (
         <FailureNotice
-          failure={props.failure}
+          failure={failure}
           onRetry={props.onRetry}
           onNew={props.onNew}
           onTurnOn={props.onTurnOn}
@@ -1319,6 +1360,13 @@ function FailureNotice(props: {
       return (
         <Notice role="alert" loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
           Your Mac app isn't connected right now.
+        </Notice>
+      );
+    // Never by itself: our cloud costs money, and the rest comes when the Mac wakes.
+    case "asleep":
+      return (
+        <Notice loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
+          {ASLEEP}
         </Notice>
       );
     // The hub knew before this page did: it was turned off somewhere else.

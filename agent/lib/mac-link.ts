@@ -10,8 +10,11 @@ export type Seat = (typeof SEATS)[number];
 
 /** Under the 120 seconds of silence after which Cloudflare cuts a connection. */
 export const HEARTBEAT_MS = 25_000;
-/** How long a turn waits for a Mac that dropped off, before it ends saying so. */
+/** How long a turn waits for a Mac that dropped off, before its reply pauses and says so. */
 export const GRACE_MS = 60_000;
+/** How long the rest of a paused reply is waited for, and of how many: the ones paused last. */
+export const ASLEEP_MS = 24 * 60 * 60_000;
+export const MOST_ASLEEP = 5;
 
 /** One earlier message, and which user or tool message of the conversation it came at or after. */
 export type Said = { at: number; who: "person" | "agent"; text: string };
@@ -31,8 +34,19 @@ export type Down =
       permission: "ask" | "do_anything";
       tools: HubTool[];
     }
-  /** What the hub's tool answered. The step it goes on with is `at`. */
-  | { type: "result"; turn: string; at: number; call: string; output: unknown; isError: boolean }
+  /**
+   * What the hub's tool answered. The step it goes on with is `at`. `late` when the turn was over by
+   * then: that `at` is only for telling steps apart, and no place in the conversation.
+   */
+  | {
+      type: "result";
+      turn: string;
+      at: number;
+      call: string;
+      output: unknown;
+      isError: boolean;
+      late?: true;
+    }
   | { type: "stop"; turn: string }
   /** Another Mac of the same person's took the line: stop, and don't take it back unasked. */
   | { type: "replaced" };
@@ -83,11 +97,16 @@ export const upBody = z.strictObject({ events: z.array(up).min(1).max(200) });
 export const MAC_KEY = /^[0-9A-Za-z]{32,128}$/;
 
 type Owner = { readonly orgId: string; readonly personId: string };
-export type Heard = Up | { type: "lost" };
+/** `asleep`: the Mac stays away, but may be back. `lost`: it is not the one that began this. */
+export type Heard = Up | { type: "asleep" } | { type: "lost" };
+/** Posts the rest of a paused reply as a turn of its own, which calls no model. Never throws. */
+export type PostRest = (rest: { session: string; app: Seat; text: string }) => void;
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
 type Line = { macKey: string; send: (down: Down) => boolean; close: () => void };
 type Waiting = {
   step: Step;
+  /** Its reply has paused, and its turn is over: what comes now is the rest. */
+  asleep?: true;
   hear: (event: Heard) => void;
   /** The number of the next event it has not had. */
   next: number;
@@ -103,6 +122,8 @@ type LiveLink = {
   called: Set<string>;
   /** Turns to stop once the Mac is back. */
   owed: Set<string>;
+  /** As the newest line brought it: a rest only ever comes, or is given up, on a line. */
+  postRest?: PostRest;
 };
 
 // ponytail: in this process's memory, so the hub runs as one instance: with more, a turn and its
@@ -137,18 +158,42 @@ function lineOf(person: Owner, macKey: string | null): Line | undefined {
 export const isLive = (person: Owner, macKey: string | null) =>
   lineOf(person, macKey) !== undefined;
 
+/** The Mac that began this turn's step will not finish it. */
 function giveUp(link: LiveLink, turn: string, waiting: Waiting) {
+  waiting.hear({ type: "lost" });
   link.waiting.delete(turn);
   link.owed.add(turn);
-  waiting.hear({ type: "lost" });
+}
+
+/** Nobody wants the rest of this paused reply any more. */
+function drop(link: LiveLink, turn: string, waiting: Waiting) {
+  clearTimeout(waiting.timer);
+  link.waiting.delete(turn);
+  tellToStop(link, turn);
 }
 
 const waitForMac = (link: LiveLink, turn: string, waiting: Waiting) => {
-  waiting.timer = setTimeout(() => giveUp(link, turn, waiting), GRACE_MS).unref();
+  const [late, ms] = waiting.asleep ? [drop, ASLEEP_MS] : [fallAsleep, GRACE_MS];
+  waiting.timer = setTimeout(() => late(link, turn, waiting), ms).unref();
 };
 
+function fallAsleep(link: LiveLink, turn: string, waiting: Waiting) {
+  waiting.asleep = true;
+  // Last in the map is the one that paused last.
+  link.waiting.delete(turn);
+  link.waiting.set(turn, waiting);
+  waitForMac(link, turn, waiting);
+  waiting.hear({ type: "asleep" });
+  const asleep = [...link.waiting].filter(([, { asleep }]) => asleep);
+  for (const [old, one] of asleep.slice(0, -MOST_ASLEEP)) drop(link, old, one);
+}
+
 /** The Mac's end of the line, as the stream its request is answered with. The newest one wins. */
-export function openLink(person: Owner, macKey: string): ReadableStream<Uint8Array> {
+export function openLink(
+  person: Owner,
+  macKey: string,
+  postRest?: PostRest,
+): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
   let hangUp = () => {};
@@ -192,6 +237,7 @@ export function openLink(person: Owner, macKey: string): ReadableStream<Uint8Arr
 
       const before = link.line;
       link.line = line;
+      link.postRest = postRest;
       if (before && !same(before.macKey, macKey)) before.send({ type: "replaced" });
       before?.close();
 
@@ -229,10 +275,16 @@ export function deliver(person: Owner, macKey: string | null, events: readonly U
   return true;
 }
 
+export type Asking = ReturnType<typeof askMac>;
+
 /**
  * Asks the person's Mac for one step of a turn. `hear` gets each of its events once and in order,
- * or `lost` when the Mac stays away. `done` ends the wait; `stop` also cuts the Mac's work short.
- * `called` ends it on a call to one of the hub's tools, whose answer is the turn's next step.
+ * `asleep` when the Mac stays away, or `lost` when another one is there instead. `done` ends the
+ * wait; `stop` also cuts the Mac's work short. `called` ends it on a call to one of the hub's tools,
+ * whose answer is the turn's next step.
+ *
+ * Once asleep, the wait goes on, for `hearRest`: `refuse` answers a call that has no turn left to run
+ * it, and `rest` posts what was still to say.
  */
 export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) {
   const link = linkOf(person);
@@ -264,6 +316,21 @@ export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) 
       tellToStop(link, turn);
       done();
     },
+    hearRest(hear: (event: Heard) => void) {
+      waiting.hear = hear;
+    },
+    refuse(call: string, output: string) {
+      const at = waiting.step.at + 1;
+      waiting.step = { type: "result", turn, at, call, output, isError: true, late: true };
+      waiting.next = 1;
+      link.line?.send(waiting.step);
+    },
+    rest(rest: Parameters<PostRest>[0]) {
+      // The conversation went on meanwhile.
+      if (link.waiting.get(turn) !== waiting) return;
+      done();
+      link.postRest?.(rest);
+    },
   };
 }
 
@@ -279,5 +346,14 @@ export function turnOver(person: Owner, turn: string) {
   const link = links.get(keyOf(person));
   if (!link?.called.delete(turn)) return;
   tellToStop(link, turn);
+  tidy(person, link);
+}
+
+/** The conversation has gone on, in the cloud or here: the rest of a paused reply is not wanted. */
+export function wentOn(person: Owner, session: string) {
+  const link = links.get(keyOf(person));
+  if (!link) return;
+  for (const [turn, waiting] of link.waiting)
+    if (waiting.asleep && turn.startsWith(`${session}.`)) drop(link, turn, waiting);
   tidy(person, link);
 }

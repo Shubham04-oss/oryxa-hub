@@ -491,6 +491,21 @@ describe("this Mac's end of the line", () => {
       assert.equal(getEventListeners(signal, "abort").length, 0);
     });
 
+    test("an answer that came late is no place in the conversation", async () => {
+      const { use, called, events, emit, did, lines } = await calling();
+      const answer = use();
+      const call = await called();
+      lines[0]?.down({ ...result(2, call, "Not run."), isError: true, late: true } as Down);
+      assert.deepEqual(await answer, { output: "Not run.", isError: true });
+      emit({ type: "end", end: "done" });
+      await until(() => events().at(-1)?.type === "end");
+      // What the cloud said since is at 2 as well, and is news here.
+      const history = [{ at: 2, who: "agent" as const, text: "From the cloud" }];
+      lines[0]?.down(turn({ turn: "ses_a.turn_2", at: 3, text: "Back", history }));
+      await until(() => did.some((line) => line.endsWith("send Back")));
+      assert.match(did.at(-1) ?? "", /From the cloud/);
+    });
+
     test("an agent that died before the answer came says only that, in the answer's step", async () => {
       for (const end of ["failed", "done"] as const) {
         const { use, called, emit, events, lines } = await calling();
@@ -636,6 +651,93 @@ describe("this Mac's end of the line", () => {
     lines[2]?.down(turn());
     await until(() => events().length === 1);
     assert.deepEqual(events(), [{ ...nth, n: 1, type: "text", text: "One" }]);
+  });
+
+  test("over a sleep the work is kept, and told from its log once awake", async () => {
+    const { begin, link, emit, did, events, lines, posts, answers } = setUp();
+    await begin();
+    emit({ type: "text", text: "Half" });
+    await until(() => events().length === 1);
+    // As Electron calls them, on nothing.
+    const { hangUp, resume } = link;
+    hangUp();
+    assert.equal(lines[0]?.ended, true, "the hub is told at once");
+    // It works on in the minutes it is woken for, and tells nobody.
+    emit({ type: "text", text: " a reply" });
+    emit({ type: "end", end: "done" });
+    mock.timers.tick(10 * 60_000);
+    await settle();
+    assert.deepEqual([lines.length, events().length], [1, 1], "no tries while asleep");
+
+    // The network is not back at once: the next try comes in a second, not after a long wait.
+    answers.link = [503];
+    posts.length = 0;
+    resume();
+    await until(() => lines.length === 2);
+    lines[1]?.down(turn());
+    await until(() => events().at(-1)?.type === "end");
+    assert.deepEqual(events(), [
+      { ...nth, n: 1, type: "text", text: "Half" },
+      { ...nth, n: 2, type: "text", text: " a reply" },
+      { ...nth, n: 3, type: "end", end: "done" },
+    ]);
+    assert.deepEqual(did, ["claude 1 send Hi"], "and nothing was done twice");
+  });
+
+  test("waking takes a new line even when the old one seems up", async () => {
+    const { begin, link, lines, did } = setUp();
+    await begin();
+    link.resume();
+    await until(() => lines[0]?.ended);
+    assert.deepEqual([lines.length, lines[1]?.ended], [2, false]);
+    assert.deepEqual(did, ["claude 1 send Hi"]);
+  });
+
+  test("a reply the person went on without is stopped on waking, and says nothing more", async () => {
+    const { begin, link, emit, did, events, lines } = setUp();
+    await begin();
+    link.hangUp();
+    link.resume();
+    await until(() => lines.length === 2);
+    lines[1]?.down({ type: "stop", turn: "ses_a.turn_0" });
+    await until(() => did.includes("claude 1 stop"));
+    emit({ type: "text", text: "Stale" });
+    emit({ type: "end", end: "stopped" });
+    await settle();
+    assert.deepEqual(events(), []);
+  });
+
+  test("a step is never begun twice, though its chat was closed since", async () => {
+    // Off the line for hours, with the network gone: the chat is closed, but not what it had to say.
+    const { begin, link, emit, did, events, lines, hub, posts } = setUp();
+    await begin();
+    link.hangUp();
+    emit({ type: "text", text: "All of it" });
+    emit({ type: "end", end: "done" });
+    mock.timers.tick(IDLE_MS);
+    await settle();
+    assert.equal(did.at(-1), "claude 1 close");
+    link.resume();
+    await until(() => lines.length === 2);
+    lines[1]?.down(turn());
+    await until(() => events().length === 2);
+    assert.deepEqual(
+      events().map(({ type }) => type),
+      ["text", "end"],
+    );
+
+    // Signed out and in again, which forgets it all: it ends there, and is not done anew.
+    hub.person = "person-2";
+    link.signedIn();
+    await until(() => lines.length === 3);
+    hub.person = "person-1";
+    link.signedIn();
+    await until(() => lines.length === 4);
+    posts.length = 0;
+    lines[3]?.down(turn());
+    await until(() => events().length === 1);
+    assert.deepEqual(events(), [{ ...nth, n: 1, type: "end", end: "failed" }]);
+    assert.equal(did.filter((line) => line.includes("send")).length, 1);
   });
 
   test("another person's sign-in ends all of the last one's work before any of theirs", async () => {

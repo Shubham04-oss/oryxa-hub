@@ -362,6 +362,14 @@ export const crossSite = () =>
     message: "This request did not come from the web app.",
   });
 
+/** A person the hub has verified, as eve's caller. `personOf` reads it back (auth-person.ts). */
+export const callerOf = (person: Person) => ({
+  principalType: "user" as const,
+  principalId: person.personId,
+  authenticator: "workos",
+  attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+});
+
 /**
  * The agent's own routes: the session cookie, checked on every request. The person, organization
  * and role come from the verified token and our database only. With no cookie, or with WorkOS not
@@ -375,12 +383,6 @@ export function workosAuth(settings: WorkosSettings | null = workosFromEnv()): A
     if (!fromWebApp(request, settings)) throw crossSite();
     const session = await hub.cookies.open<SessionData>("session", sealed);
     if (!session) throw refused("The session cookie is not valid.");
-    const person = await hub.personOf(session);
-    return {
-      principalType: "user",
-      principalId: person.personId,
-      authenticator: "workos",
-      attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
-    };
+    return callerOf(await hub.personOf(session));
   };
 }

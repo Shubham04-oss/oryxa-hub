@@ -277,9 +277,10 @@ function serveHubChats() {
     if (!removed) link.signedIn();
     else if (cause !== "overwrite") link.close();
   });
-  // Asleep, nothing here answers: the hub is told at once, not when the network notices.
+  // Asleep, nothing here answers: the hub is told at once, not when the network notices. What was
+  // under way stays in memory, and goes on from there.
   powerMonitor.on("suspend", link.hangUp);
-  powerMonitor.on("resume", link.wake);
+  powerMonitor.on("resume", link.resume);
   // Another Mac of theirs may have taken the line: it comes back with the person.
   app.on("browser-window-focus", link.wake);
   app.on("before-quit", link.close);

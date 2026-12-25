@@ -1,7 +1,9 @@
+import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
 import type { MainAgent, Profile } from "#lib/about.ts";
 import {
+  callerOf,
   crossSite,
   fromWebApp,
   readCookie,
@@ -16,7 +18,7 @@ import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
-import { deliver, isLive, MAC_KEY, openLink, SEATS, upBody } from "#lib/mac-link.ts";
+import { deliver, isLive, MAC_KEY, openLink, type PostRest, SEATS, upBody } from "#lib/mac-link.ts";
 import { VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
@@ -24,6 +26,7 @@ type Context = {
   params: Readonly<Record<string, string>>;
   waitUntil: (task: Promise<unknown>) => void;
 };
+type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
 const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
@@ -249,6 +252,24 @@ export function refuseWithoutMac(request: Request, caller: SessionAuthContext | 
   if (request.headers.has(SEAT_HEADER) && !caller?.attributes.mac_seat) throw noMac();
 }
 
+/**
+ * Posts the rest of a reply that paused while their Mac slept, as this person and from the seat it
+ * began at. eve calls no model for it; agent/hooks/mac-rest.ts stops one that comes too late.
+ */
+const postRest =
+  (person: Person, { attachSession }: SessionContext): PostRest =>
+  ({ session, app, text }) => {
+    const caller = callerOf(person);
+    const auth = { ...caller, attributes: { ...caller.attributes, mac_seat: app } };
+    // ponytail: tried once, so a database that is down just then loses it, and the person asks again.
+    attachSession(session)
+      .reply(text, { auth })
+      .catch((error) => {
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error("rest of a reply not posted", { session, error: name });
+      });
+  };
+
 /** The verified person's own profile. */
 export async function profileOf(person: Person): Promise<Profile> {
   const [row] = await transaction(person, (query) =>
@@ -437,10 +458,10 @@ export function hubHandlers(
 
   /** Checks the request came from the web app and who sent it, and turns refusals into answers. */
   const route =
-    (
-      handle: (request: Request, person: Person, context: Context) => Promise<Response>,
-    ): HubHandler =>
-    async (request, context) => {
+    <C extends Context>(
+      handle: (request: Request, person: Person, context: C) => Promise<Response>,
+    ) =>
+    async (request: Request, context: C): Promise<Response> => {
       // Under `eve dev` without WorkOS there is no person to serve, only the local stand-in caller.
       if (!settings || !hub) {
         return answer(404, {
@@ -745,14 +766,14 @@ export function hubHandlers(
     }),
 
     /** The Mac app's line, held open: turns for the person's own Claude or Codex come down it. */
-    openMacLink: route(async (request, person) => {
+    openMacLink: route(async (request, person, context: SessionContext) => {
       // A GET that changes something: it takes the line from the Mac that has it.
       if (request.headers.get("origin") !== settings?.webOrigin) throw crossSite();
       const macKey = request.headers.get(MAC_HEADER) ?? "";
       if (!MAC_KEY.test(macKey)) throw refuse(400, "invalid_mac", "Only the Mac app opens this.");
       // Gone while the hub looked up who it is: it must not take the line from a Mac that is there.
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
-      return new Response(openLink(person, macKey), {
+      return new Response(openLink(person, macKey, postRest(person, context)), {
         headers: {
           "content-type": "text/event-stream",
           "cache-control": "no-store, no-transform",

@@ -8,6 +8,7 @@ import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
+  type Asking,
   askMac,
   type Heard,
   type HubTool,
@@ -201,8 +202,15 @@ async function lastWords(app: Seat, person: Person, event: Ending) {
   const back = (timeZone && clock(until, timeZone)) || (utc && `${utc} UTC`);
   return `Your ${name} plan is used up ${back ? `until ${back}` : "for now"}.`;
 }
-const ASLEEP =
-  "Your Mac stopped answering, so I had to stop here. It may be asleep or offline. Open Oryxa Hub on it and ask again.";
+/** A paused reply's last paragraph starts so: the chat knows it by that (web/src/pages/chat.tsx). */
+const ASLEEP = "Your Mac is asleep.";
+export const saysAsleep = (text: unknown) =>
+  typeof text === "string" && !!text.split("\n\n").at(-1)?.trimStart().startsWith(ASLEEP);
+const OTHER_MAC =
+  "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
+/** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */
+const TOO_LATE =
+  "This action was not run: this Mac was asleep, and the hub takes no more actions for this message. Finish without it, say what is left to do, and that they can ask you to go on.";
 
 // The person's own plan pays, and their app counts it.
 const USAGE = {
@@ -220,6 +228,8 @@ function writer(emit: (part: Part) => void) {
   let ids = 0;
   let open: { kind: "text" | "reasoning"; id: string } | undefined;
   let empty = true;
+  /** eve joins all text with no tool call in between, thoughts or not, into one. */
+  let joins = false;
   /** The Mac's steps still running, and the names they were shown under. */
   const steps = new Map<string, string>();
 
@@ -228,8 +238,8 @@ function writer(emit: (part: Part) => void) {
     open = undefined;
   }
   function write(kind: "text" | "reasoning", said: string) {
-    // Each stretch of text is its own part, so the empty lines before it are not needed.
-    const delta = open?.kind === "text" ? said : said.replace(/^\n+/, "");
+    // The empty lines before a text or a thought of its own are not needed.
+    const delta = kind === "text" && joins ? said : said.replace(/^\n+/, "");
     if (!delta) return;
     if (open?.kind !== kind) {
       shut();
@@ -238,6 +248,7 @@ function writer(emit: (part: Part) => void) {
     }
     // eve counts a reply of only spaces as an empty one.
     if (kind === "text" && delta.trim()) empty = false;
+    if (kind === "text") joins = true;
     emit({ type: `${kind}-delta`, id: open.id, delta });
   }
   function stepped(toolCallId: string, outcome: "done" | "failed" | "refused") {
@@ -247,11 +258,11 @@ function writer(emit: (part: Part) => void) {
     const isError = outcome !== "done";
     emit({ type: "tool-result", toolCallId, toolName, result: outcome, isError, dynamic: true });
   }
-  function finish(unified: "stop" | "tool-calls") {
+  function finish(unified: "stop" | "tool-calls", goesOn = unified === "tool-calls") {
     shut();
-    // eve would wait for the answer to a step left open. One beside a call to the hub's tool did not
-    // break off: it goes on there meanwhile.
-    for (const id of [...steps.keys()]) stepped(id, unified === "stop" ? "failed" : "done");
+    // eve would wait for the answer to a step left open. One beside a call to the hub's tool, or on a
+    // Mac that is asleep, did not break off: it goes on there.
+    for (const id of [...steps.keys()]) stepped(id, goesOn ? "done" : "failed");
     emit({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
   }
 
@@ -266,6 +277,7 @@ function writer(emit: (part: Part) => void) {
       if (event.type === "step") {
         const toolName = `${STEP}${event.kind}`;
         steps.set(event.step, toolName);
+        joins = false;
         emit({
           type: "tool-call",
           toolCallId: event.step,
@@ -288,18 +300,45 @@ function writer(emit: (part: Part) => void) {
       });
       finish("tool-calls");
     },
-    /** Ends the reply, on these words if it broke off. */
-    close(words: string) {
-      shut();
+    /** Ends the reply, on these words if it broke off, or paused. */
+    close(words: string, paused?: boolean) {
       // eve fails a turn whose reply has nothing in it.
-      write("text", words || (empty ? "Done." : ""));
-      finish("stop");
+      const last = words || (empty ? "Done." : "");
+      write("text", last && `\n\n${last}`);
+      finish("stop", paused);
     },
   };
 }
 
+type Sitting = { person: Person; app: Seat; session: string; turn: string };
+
+/**
+ * Hears the rest of a reply that paused, and posts it once, whole. Out here, so that a day's wait
+ * keeps nothing of the turn that is over.
+ */
+function restOf({ person, app, session }: Sitting, mac: Asking, untold: boolean) {
+  let said = "";
+  const post = (words: string) => {
+    const last = words && untold ? `${words} ${MAY_HAVE_RUN}` : words;
+    // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
+    const text = said.trim() ? said.trimEnd() : "";
+    mac.rest({ session, app, text: [text, last || (text ? "" : "Done.")].join("\n\n").trimEnd() });
+  };
+  // ponytail: its steps are not shown, since eve's `reply()` posts text alone.
+  mac.hearRest((event) => {
+    if (event.type === "asleep" || event.type === "stepped") return;
+    if (event.type === "lost") return post(OTHER_MAC);
+    if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
+    untold = false;
+    if (event.type === "text") said += event.text;
+    // What it did parts what it said before from what it says after.
+    else if (!said.endsWith("\n\n")) said += "\n\n";
+    if (event.type === "call") mac.refuse(event.call, TOO_LATE);
+  });
+}
+
 /** The model for a turn that the person's own AI app answers on their Mac. */
-export function macModel(seat: { person: Person; app: Seat; session: string; turn: string }) {
+export function macModel(seat: Sitting) {
   const { person, app, session } = seat;
   // eve's turn ids are a session's own.
   const turn = `${session}.${seat.turn}`;
@@ -353,10 +392,10 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
           abortSignal?.removeEventListener("abort", abort);
         };
         /** Closes the reply on these words, unless it was cut short meanwhile. */
-        const close = (words: string) => {
+        const close = (words: string, paused?: boolean) => {
           if (over) return;
           // The person reads it, and so does whichever agent goes on from here.
-          reply.close(words && untold ? `${words} ${MAY_HAVE_RUN}` : words);
+          reply.close(words && untold ? `${words} ${MAY_HAVE_RUN}` : words, paused);
           end();
           controller.close();
         };
@@ -370,7 +409,11 @@ export function macModel(seat: { person: Person; app: Seat; session: string; tur
         // call to one of its tools.
         const hear = AsyncLocalStorage.bind((event: Heard) => {
           listen();
-          if (event.type === "lost") return close(ASLEEP);
+          if (event.type === "lost") return close(OTHER_MAC);
+          if (event.type === "asleep") {
+            restOf(seat, mac, untold);
+            return close(ASLEEP, true);
+          }
           if (event.type === "end") {
             mac.done();
             return breakOff(event);

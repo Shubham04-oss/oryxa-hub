@@ -128,6 +128,9 @@ export function macLink({
   const chats = new Map<string, Chat>();
   /** The steps under way or not all told yet, by turn. A chat keeps its last one, to tell again. */
   const runs = new Map<string, Run>();
+  /** Every step begun here, and for whom. The hub may ask for one a day later, its log long gone. */
+  const begun = new Set<string>();
+  const nameOf = ({ turn, at }: Turn) => `${person} ${turn} ${at}`;
 
   // ---- What happens here, told to the hub
 
@@ -342,7 +345,8 @@ export function macLink({
     if (!chat) return;
     clearTimeout(chat.idle);
     chats.delete(session);
-    if (chat.run) runs.delete(chat.run.turn);
+    // What the hub has not heard yet, off the line for long, is still to be told.
+    if (chat.run) settle(chat.run);
     chat.run = undefined;
     chat.next = undefined;
     chat.agent.reset();
@@ -377,6 +381,7 @@ export function macLink({
     giveUp(chat);
     if (chat.run) runs.delete(chat.run.turn);
     const run = begin(turn.turn, turn.at);
+    begun.add(nameOf(turn));
     chat.run = run;
     if (!found.has(turn.app)) {
       const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));
@@ -444,7 +449,7 @@ export function macLink({
       const { done, held } = chat.call;
       chat.call = undefined;
       chat.run = run;
-      chat.seen = down.at;
+      if (!down.late) chat.seen = down.at;
       // One that broke off before the answer never got it. Only its end is told: the hub takes
       // anything else said in this step as word that it did.
       const last = held.at(-1);
@@ -453,6 +458,12 @@ export function macLink({
       const { output, isError } = down;
       const words = typeof output === "string" ? output : JSON.stringify(output);
       return done({ output: words ?? "", isError });
+    }
+    // Done once already, whatever became of its log: never a second time.
+    if (begun.has(nameOf(down))) {
+      const run = begin(down.turn, down.at);
+      run.over = true;
+      return add(run, { type: "end", end: "failed" });
     }
     const chat = open(down.session);
     if (!chat.run || chat.run.over) return void start(chat, down);
@@ -519,7 +530,7 @@ export function macLink({
     again = setTimeout(dial, backoff(tries++));
   }
 
-  /** Off the line until `wake`. Work goes on, and the hub waits a minute for it. */
+  /** Off the line until `wake`. Work goes on; after a minute the hub calls this Mac asleep. */
   function hangUp() {
     clearTimeout(again);
     const old = line;
@@ -527,13 +538,18 @@ export function macLink({
     old?.abort.abort();
   }
 
+  /** A new line now, whatever seemed up: over a sleep, a line can die without a word. */
+  function resume() {
+    tries = 0;
+    void dial();
+  }
+
   return {
     /** Gets on the line now, if it is not. */
     wake() {
-      if (line) return;
-      tries = 0;
-      void dial();
+      if (!line) resume();
     },
+    resume,
     /**
      * The sign-in was written anew, perhaps for someone else, which only the hub can say: the line
      * is theirs from now on. The same person's work goes on, told again from its log.
