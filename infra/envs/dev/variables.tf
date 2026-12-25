@@ -140,6 +140,22 @@ variable "composio_apps" {
   default     = false
 }
 
+variable "agentcore_memory" {
+  type        = bool
+  description = "Enable scoped per-person AWS Bedrock AgentCore Memory: provisions the memory resource, extraction strategies, least-privilege IAM on hub_task, and HUB_MEMORY_ID/HUB_MEMORY_REGION."
+  default     = false
+}
+
+variable "memory_region" {
+  type        = string
+  description = "AWS region for the AgentCore Memory resource and HUB_MEMORY_REGION."
+  default     = "ap-south-1"
+  validation {
+    condition     = can(regex("^[a-z]{2}-[a-z0-9-]+-[0-9]$", var.memory_region))
+    error_message = "memory_region must be a valid AWS region name, e.g. ap-south-1."
+  }
+}
+
 variable "cloudflare_sandbox" {
   type        = bool
   description = "Enable per-person Cloudflare Container VMs: creates the R2 bucket, /live/* Worker route, and injects HUB_SANDBOX_URL and HUB_SANDBOX_SECRET into the hub container only."

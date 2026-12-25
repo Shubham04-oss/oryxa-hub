@@ -8,6 +8,7 @@ import { type ReactNode, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole } from "../data/auth.ts";
 import type { ConnectedApp } from "../data/connections.ts";
+import type { MemoryItem } from "../data/memory.ts";
 import {
   deleteData,
   exportData,
@@ -33,6 +34,7 @@ import {
 } from "../ui.tsx";
 import { ActivityTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
+import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
 import { TeamTab } from "./team.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
@@ -44,6 +46,7 @@ export function SettingsPage() {
   const search = useSearch({ strict: false }) as { tab?: SettingsTab };
   const [load, retry] = useLoad(loadSettings);
   const [apps, retryApps, updateApps] = useConnections();
+  const [memories, retryMemories, updateMemories] = useMemories();
   const [deleting, setDeleting] = useState<"idle" | "deleting" | "failed">("idle");
   const close = () =>
     router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
@@ -55,6 +58,9 @@ export function SettingsPage() {
         apps={apps}
         retryApps={retryApps}
         onUpdateApps={updateApps}
+        memories={memories}
+        retryMemories={retryMemories}
+        onUpdateMemories={updateMemories}
         person={session.person}
         deleting={deleting}
         tab={isSettingsTab(search.tab) ? search.tab : undefined}
@@ -97,6 +103,7 @@ function SettingsDialog({ onClose, children }: { onClose: () => void; children: 
 
 const personalTabs = [
   { id: "you", label: "You", icon: "person" },
+  { id: "memory", label: "Memory", icon: "memory" },
   { id: "notify", label: "Notifications", icon: "bell" },
   { id: "apps", label: "Apps", icon: "apps" },
   { id: "account", label: "Account", icon: "card" },
@@ -121,6 +128,9 @@ export function SettingsView(props: {
   apps?: Load<readonly ConnectedApp[]>;
   retryApps?: () => void;
   onUpdateApps?: (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => void;
+  memories?: Load<readonly MemoryItem[]>;
+  retryMemories?: () => void;
+  onUpdateMemories?: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   openUrl?: (url: string) => void;
   person?: Person;
   deleting: "idle" | "deleting" | "failed";
@@ -145,8 +155,23 @@ export function SettingsView(props: {
     props.apps !== undefined &&
     props.apps.state !== "not-available" &&
     (props.apps.state !== "loading" || appsSeen || props.tab === "apps");
+  // Same for Memory: keep the tab mounted during a Try again reload so retrying never jumps tabs.
+  const [memorySeen, setMemorySeen] = useState(
+    () => props.memories?.state === "ready" || props.memories?.state === "unreachable",
+  );
+  if (
+    !memorySeen &&
+    (props.memories?.state === "ready" || props.memories?.state === "unreachable")
+  ) {
+    setMemorySeen(true);
+  }
+  const showMemory =
+    props.memories !== undefined &&
+    props.memories.state !== "not-available" &&
+    (props.memories.state !== "loading" || memorySeen || props.tab === "memory");
   const canShowTab = (tab: SettingsTab) => {
     if (tab === "apps") return showApps;
+    if (tab === "memory") return showMemory;
     if (tab === "mac") return Boolean(mac);
     if (tab === "org" || tab === "activity") return isAdmin;
     return true;
@@ -219,6 +244,16 @@ export function SettingsView(props: {
       <Tabs.Panel value="notify" className="settings-panel">
         <Notifications person={person} profile={profile} />
       </Tabs.Panel>
+      {showMemory && props.memories && (
+        <Tabs.Panel value="memory" className="settings-panel">
+          <MemoryTab
+            load={props.memories}
+            retry={props.retryMemories ?? (() => {})}
+            onUpdate={props.onUpdateMemories ?? (() => {})}
+            timeZone={profile?.timeZone || undefined}
+          />
+        </Tabs.Panel>
+      )}
       <Tabs.Panel value="account" className="settings-panel">
         <Account {...props} name={profile?.name ?? ""} />
       </Tabs.Panel>

@@ -25,6 +25,10 @@ signup_allow     = "you@example.com, example.com" # who may sign up: addresses a
 # the hub does not start (docs/deploy.md, Connected apps).
 # composio_apps = true
 
+# Scoped per-person AgentCore Memory (docs/deploy.md, Memory). Off by default until applied.
+# agentcore_memory = true
+# memory_region    = "ap-south-1"
+
 # Per-person Cloudflare Container VMs (vm/README.md). Deploy vm/ with wrangler and set the matching
 # HUB_SANDBOX_SECRET value in AWS Secrets Manager before enabling.
 # cloudflare_sandbox  = true

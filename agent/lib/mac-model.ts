@@ -40,6 +40,7 @@ const BY_NAME = "eve__tool";
 const FOR_MAC = new Set([
   ...["eve__search", BY_NAME, "connect_app", "change_profile"],
   ...["browser_open", "browser_look", "browser_act"],
+  ...["person__remember", "person__forget", "person__list"],
 ]);
 const isOfferedToMac = (name: string) => FOR_MAC.has(name);
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */

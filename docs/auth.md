@@ -212,8 +212,29 @@ forwarded.
 - One helper, `personOf(auth)` (`agent/lib/auth-person.ts`), turns that into `{ orgId, personId,
   role }`, or null for a caller who is no signed-in person (the local stand-in, a schedule). Every
   piece of our code that touches a person's data calls it. Nothing else reads identity.
-- Memory is scoped by `[orgId, personId]` from that helper. If the scope cannot be resolved, eve
-  turns memory off for the turn; it never falls back to a shared scope.
+- Memory is scoped by `[orgId, personId]` from that helper (`agent/memory/person.ts`,
+  `agent/lib/memory.ts`). Every person gets one `actorId = "<orgId>_<personId>"` and one
+  slash-terminated root prefix `/users/<orgId>_<personId>/` (validated UUIDs), covering direct
+  records and AWS strategy sub-namespaces (`/users/{actorId}/facts/`,
+  `/users/{actorId}/preferences/`). Every list and recall uses `namespacePath`, every update or
+  delete fetches the target record and verifies `belongsToNamespace` against that slash-terminated
+  prefix first (`404 memory_not_found` otherwise) while preserving the record's own sub-namespace on
+  update, and `person__forget` deletes only explicit IDs (`query` inspects candidates without
+  deleting). Recalled records unwrap `USER_PREFERENCE` JSON and wrap every record in
+  `recalledMemory(...)` so `seenAddress()` never treats URLs from memory as person-given.
+  `HUB_MEMORY_ENDPOINT` accepts loopback URLs only (`localhost`, `127.0.0.1`, `[::1]`). If the scope
+  cannot be resolved or `HUB_MEMORY_ID` is unset, memory turns off cleanly and never falls back to a
+  shared scope. `"Forget everything"` and removing a team member delete every memory record under
+  the person's prefix **and** purge all raw conversational events (`ListSessions` → `ListEvents` →
+  `DeleteEvent`); stored records and source events are removed immediately, though already-queued
+  AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
+  (`ap-south-1`), with the AWS caveat that built-in extraction strategies may process memory text
+  via Asia-Pacific cross-region Bedrock inference profiles.
+
+**The AgentCore Memory stand-in.** `node test/agentcore-memory-stand-in.ts` runs an in-memory HTTP
+stand-in on 127.0.0.1:4300 (`PORT` changes it) implementing the AWS SDK REST-JSON protocol. Run the
+hub with `HUB_MEMORY_ID`, `HUB_MEMORY_REGION` and `HUB_MEMORY_ENDPOINT` set to its address. The
+tests use the same stand-in in-process; no test calls AWS.
 
 ### 3.4 Permission levels
 
@@ -256,10 +277,11 @@ forwarded.
 
 ### 3.5 eve to AWS
 
-- The Fargate task has one IAM role. It may: read its own secrets, read and write its AgentCore
-  Memory resource, publish to the one event bus, call AgentCore Web Search (`web_search`, in
-  `ap-northeast-1`), send email as `signin@<domain>` once `own_email` is on, and manage schedules in
-  its own schedule group. Nothing else.
+- The Fargate task has one IAM role. It may: read its own secrets, publish to the one event bus,
+  call AgentCore Web Search (`web_search`, in `ap-northeast-1`), read and write its one AgentCore
+  Memory resource (scoped strictly to that memory's ARN once `agentcore_memory` is on), send email
+  as `signin@<domain>` once `own_email` is on, and manage schedules in its own schedule group.
+  Nothing else.
 - Each event consumer has its own role, with insert rights on its one table.
 
 ### 3.6 eve to the database
@@ -426,7 +448,15 @@ The operator public key is configuration, not a secret.
 - A connected app belongs to the person who started and finished it: another person sees, finishes, uses
   and disconnects none of it. Every send asks on `do_anything` too, an unlisted tool is denied, the key
   goes to Composio's API only, and a failed disconnect leaves the row (`test/connections.test.ts`).
-- One person's memory is never recalled into another person's turn.
+- One person's memory is never recalled into another person's turn, another person in the same org
+  gets `404` trying to edit or delete a record ID they do not own, `namespacePath` covers direct and
+  extracted `/facts/` and `/preferences/` records (unwrapping preference JSON and preserving
+  sub-namespaces on edit), `person__forget` never bulk-deletes query results and deletes only
+  explicit IDs, `seenAddress()` ignores URLs inside recalled memory, capture filters injected/tool
+  content, skips forget turns and turns with no new user message (including Mac sleep-resume
+  `reply()` turns) and deduplicates by `operationId`, `HUB_MEMORY_ENDPOINT` rejects non-loopback
+  hosts, recall/capture fail open without logging content, and `"Forget everything"` /
+  `member.removed` delete both stored records and paginated raw events (`test/memory.test.ts`).
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another
   secret, a pending sign-in, a bearer token, and a cookie whose token is expired, from another

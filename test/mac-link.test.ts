@@ -1180,6 +1180,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const TOOLS = [
     ...["eve__search", "eve__tool", "connect_app", "change_profile"],
     ...["browser_open", "browser_look", "browser_act"],
+    ...["person__remember", "person__forget", "person__list"],
   ];
   /** The hub's own tools kept off the Mac: the Mac's agent has its own shell, files and web. */
   const KEPT = [

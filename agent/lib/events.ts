@@ -16,6 +16,8 @@ export const SOURCE = "oryxa.hub";
 
 // eve's ids (`ses_…`, `turn_0`): word characters and dashes only, so never prose.
 const eveId = z.string().regex(/^[\w-]{1,128}$/);
+// AgentCore Memory record ids: word characters and dashes only, never memory content.
+const memoryRecordId = z.string().regex(/^[\w-]{1,128}$/);
 const count = z.number().int().nonnegative();
 // Who an event is about comes from verified auth, never from what the model said.
 const envelope = {
@@ -305,6 +307,35 @@ export const HubEvent = z.discriminatedUnion("type", [
       to: z.uuid(),
       self_role: z.enum(["admin", "owner"]),
     }),
+  }),
+  // Scoped per-person AgentCore Memory lifecycle: record ids and counts only, never memory content.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("memory.saved"),
+    data: z.strictObject({ memory: memoryRecordId }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("memory.changed"),
+    data: z.strictObject({ memory: memoryRecordId }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("memory.deleted"),
+    data: z.strictObject({ memory: memoryRecordId }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("memory.cleared"),
+    data: z.strictObject({ deleted: count }),
   }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;
