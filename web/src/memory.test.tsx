@@ -11,6 +11,7 @@ import { MemoryTab } from "./pages/memory.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import { router } from "./router.tsx";
 import {
+  asMacApp,
   draw,
   key,
   loading,
@@ -43,7 +44,7 @@ const settings = {
   },
 };
 
-const sampleMemories: MemoryItem[] = [
+const sampleMemories: readonly [MemoryItem, MemoryItem] = [
   {
     id: "mem-1",
     content: "Prefers concise morning briefs at 08:30 IST.",
@@ -69,6 +70,7 @@ function StatefulMemoryTab({ initial = sampleMemories }: { initial?: readonly Me
 }
 
 beforeEach(() => {
+  asMacApp();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -135,7 +137,7 @@ describe("MemoryTab interactions and focus retention", () => {
     const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
     await press("button", "Edit memory", firstRow());
 
-    const input = firstRow().querySelector("input") as HTMLInputElement;
+    const input = firstRow().querySelector("textarea") as HTMLTextAreaElement;
     expect(input).not.toBeNull();
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe("Prefers concise morning briefs at 08:30 IST.");
@@ -157,6 +159,210 @@ describe("MemoryTab interactions and focus retention", () => {
     expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
   });
 
+  it("preserves line breaks in multi-line textarea edits and saves on Cmd/Ctrl+Enter", async () => {
+    const requests: { method: string; url: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method: init?.method ?? "GET", url, body: parsed });
+      return Response.json({
+        ok: true,
+        memory: {
+          id: "mem-1",
+          content: parsed.content,
+          createdAt: "2026-12-24T09:15:00.000Z",
+        },
+      });
+    });
+
+    const at = await draw(<StatefulMemoryTab />);
+    const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
+    await press("button", "Edit memory", firstRow());
+
+    const textarea = firstRow().querySelector("textarea") as HTMLTextAreaElement;
+    const multiLine = "Line 1: Morning brief at 08:00 IST\nLine 2: Bullet points only";
+    await type(textarea, multiLine);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          metaKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(firstRow().querySelector(".memory-text")?.textContent).toBe(multiLine),
+    );
+    expect(requests).toEqual([
+      {
+        method: "PATCH",
+        url: "/eve/v1/hub/memories/mem-1",
+        body: { content: multiLine },
+      },
+    ]);
+  });
+
+  it("does not clobber editing row B when an in-flight save for row A finishes", async () => {
+    let finishSaveA!: (res: Response) => void;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (url === "/eve/v1/hub/memories/mem-1" && init?.method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          finishSaveA = resolve;
+        });
+      }
+      return Response.json({
+        ok: true,
+        memory: { id: "mem-2", content: parsed.content, createdAt: "2026-12-23T14:30:00.000Z" },
+      });
+    });
+
+    const at = await draw(<StatefulMemoryTab />);
+    const rowAt = (index: number) => at.querySelectorAll("li.memory-row")[index] as HTMLElement;
+
+    // Start saving A (PATCH stays in flight).
+    await press("button", "Edit memory", rowAt(0));
+    await type(rowAt(0).querySelector("textarea") as HTMLTextAreaElement, "A updated");
+    await press("button", "Save", rowAt(0));
+
+    // While A is saving, start editing B and type a draft.
+    await press("button", "Edit memory", rowAt(1));
+    const textareaB = rowAt(1).querySelector("textarea") as HTMLTextAreaElement;
+    expect(textareaB).not.toBeNull();
+    await type(textareaB, "B draft in progress");
+
+    // Now A's save resolves: row A updates, while row B keeps its edit form, draft and focus!
+    await act(async () => {
+      finishSaveA(
+        Response.json({
+          ok: true,
+          memory: {
+            id: "mem-1",
+            content: "A updated",
+            createdAt: "2026-12-24T09:15:00.000Z",
+          },
+        }),
+      );
+    });
+
+    await vi.waitFor(() => expect(rowAt(0).textContent).toContain("A updated"));
+    const stillEditingB = rowAt(1).querySelector("textarea") as HTMLTextAreaElement;
+    expect(stillEditingB).not.toBeNull();
+    expect(stillEditingB.value).toBe("B draft in progress");
+    expect(document.activeElement).toBe(stillEditingB);
+  });
+
+  it("keeps row B's Undo banner intact when B is deleted while row A's Undo is in flight", async () => {
+    let finishUndoA!: (res: Response) => void;
+    let restoreCalls = 0;
+    const postBodies: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (init?.method === "DELETE") return Response.json({ ok: true });
+      if (init?.method === "POST" && url === "/eve/v1/hub/memories") {
+        restoreCalls += 1;
+        postBodies.push(parsed.content);
+        if (restoreCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            finishUndoA = resolve;
+          });
+        }
+        return Response.json({
+          ok: true,
+          memory: {
+            id: "mem-2-restored",
+            content: parsed.content,
+            createdAt: "2026-12-25T10:02:00.000Z",
+          },
+        });
+      }
+      if (url === "/eve/v1/hub/memories") {
+        // Stale background refresh from Undo A (should be ignored because B was deleted meanwhile).
+        return Response.json({
+          memories: [
+            {
+              id: "mem-1-restored",
+              content: sampleMemories[0].content,
+              createdAt: "2026-12-25T10:01:00.000Z",
+            },
+            sampleMemories[1],
+          ],
+        });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const at = await draw(<StatefulMemoryTab />);
+
+    // 1. Delete A, then click Undo (POST stays in flight).
+    await press("button", "Delete memory", at.querySelectorAll("li.memory-row")[0]);
+    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(1));
+    await press("button", "Undo", at);
+
+    // 2. While A's Undo POST is still in flight, delete B.
+    await press("button", "Delete memory", at.querySelectorAll("li.memory-row")[0]);
+    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(0));
+    expect(named("button", "Undo", at)).toBeDefined();
+
+    // 3. A's Undo finishes: A returns to the list, AND B's Undo banner MUST still be visible!
+    await act(async () => {
+      finishUndoA(
+        Response.json({
+          ok: true,
+          memory: {
+            id: "mem-1-restored",
+            content: sampleMemories[0].content,
+            createdAt: "2026-12-25T10:01:00.000Z",
+          },
+        }),
+      );
+    });
+
+    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(1));
+    expect(at.textContent).toContain(sampleMemories[0].content);
+    expect(at.textContent).not.toContain(sampleMemories[1].content);
+    expect(named("button", "Undo", at)).toBeDefined();
+
+    // 4. Clicking Undo now restores B cleanly as well.
+    await press("button", "Undo", at);
+    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(2));
+    expect(at.textContent).toContain(sampleMemories[1].content);
+    expect(named("button", "Undo", at)).toBeUndefined();
+    expect(postBodies).toEqual([sampleMemories[0].content, sampleMemories[1].content]);
+  });
+
+  it("allows deleting row B while row A's delete request is still in flight", async () => {
+    const pendingDeletes = new Map<string, (res: Response) => void>();
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") {
+        return new Promise<Response>((resolve) => {
+          pendingDeletes.set(url, resolve);
+        });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const at = await draw(<StatefulMemoryTab />);
+    const rows = () => at.querySelectorAll("li.memory-row");
+
+    // Click Delete on A (in flight), then immediately click Delete on B (must NOT be ignored!).
+    await press("button", "Delete memory", rows()[0]);
+    await press("button", "Delete memory", rows()[1]);
+    expect([...pendingDeletes.keys()]).toEqual([
+      "/eve/v1/hub/memories/mem-1",
+      "/eve/v1/hub/memories/mem-2",
+    ]);
+
+    await act(async () => {
+      pendingDeletes.get("/eve/v1/hub/memories/mem-1")?.(Response.json({ ok: true }));
+      pendingDeletes.get("/eve/v1/hub/memories/mem-2")?.(Response.json({ ok: true }));
+    });
+    await vi.waitFor(() => expect(rows()).toHaveLength(0));
+    expect(named("button", "Undo", at)).toBeDefined();
+  });
+
   it("cancels inline edit via Cancel or Escape without saving and restores focus", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
@@ -164,11 +370,11 @@ describe("MemoryTab interactions and focus retention", () => {
     const at = await draw(<StatefulMemoryTab />);
     const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
     await press("button", "Edit memory", firstRow());
-    const input = firstRow().querySelector("input") as HTMLInputElement;
+    const input = firstRow().querySelector("textarea") as HTMLTextAreaElement;
     await type(input, "Unsaved change");
     await key(input, "Escape");
 
-    expect(firstRow().querySelector("input")).toBeNull();
+    expect(firstRow().querySelector("textarea")).toBeNull();
     expect(firstRow().textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
     expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -176,7 +382,7 @@ describe("MemoryTab interactions and focus retention", () => {
     // Cancel button also exits cleanly and restores focus.
     await press("button", "Edit memory", firstRow());
     await press("button", "Cancel", firstRow());
-    expect(firstRow().querySelector("input")).toBeNull();
+    expect(firstRow().querySelector("textarea")).toBeNull();
     expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
   });
 

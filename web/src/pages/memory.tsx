@@ -100,6 +100,8 @@ type PendingFocus =
   | { kind: "edit-input" }
   | { kind: "edit-button"; id: string };
 
+type UndoEntry = { key: number; item: MemoryItem };
+
 export function MemoryTab(props: {
   load: Load<readonly MemoryItem[]>;
   retry: () => void;
@@ -108,10 +110,10 @@ export function MemoryTab(props: {
 }) {
   const [editingId, setEditingId] = useState<string>();
   const [draft, setDraft] = useState("");
-  const [savingId, setSavingId] = useState<string>();
-  const [deletingId, setDeletingId] = useState<string>();
-  const [deleted, setDeleted] = useState<MemoryItem>();
-  const [undoing, setUndoing] = useState(false);
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [undoStack, setUndoStack] = useState<readonly UndoEntry[]>([]);
+  const [undoingKeys, setUndoingKeys] = useState<ReadonlySet<number>>(() => new Set());
   const [clearing, setClearing] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [failed, setFailed] = useState<string>();
@@ -119,8 +121,15 @@ export function MemoryTab(props: {
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
-  const editInputRef = useRef<HTMLInputElement>(null);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const editingIdRef = useRef<string | undefined>(undefined);
+  const savingIdsRef = useRef(new Set<string>());
+  const deletingIdsRef = useRef(new Set<string>());
+  const undoingKeysRef = useRef(new Set<number>());
+  const undoStackRef = useRef<readonly UndoEntry[]>([]);
+  const undoSeq = useRef(0);
+  const mutationEpoch = useRef(0);
 
   // Restore focus intentionally whenever an edit, delete, undo or clear unmounts a focused control.
   useEffect(() => {
@@ -142,6 +151,7 @@ export function MemoryTab(props: {
 
   const startEdit = useCallback((item: MemoryItem) => {
     setFailed(undefined);
+    editingIdRef.current = item.id;
     setEditingId(item.id);
     setDraft(item.content);
     setPendingFocus({ kind: "edit-input" });
@@ -149,95 +159,133 @@ export function MemoryTab(props: {
 
   const cancelEdit = useCallback((id: string) => {
     setFailed(undefined);
-    setEditingId(undefined);
-    setDraft("");
+    if (editingIdRef.current === id) {
+      editingIdRef.current = undefined;
+      setEditingId(undefined);
+      setDraft("");
+    }
     setPendingFocus({ kind: "edit-button", id });
   }, []);
 
   const saveEdit = useCallback(
     async (item: MemoryItem) => {
       const next = draft.trim();
-      if (!next || next.length > MAX_MEMORY_LENGTH || savingId) return;
+      if (!next || next.length > MAX_MEMORY_LENGTH || savingIdsRef.current.has(item.id)) return;
       if (next === item.content) {
         cancelEdit(item.id);
         return;
       }
       setFailed(undefined);
-      setSavingId(item.id);
+      savingIdsRef.current.add(item.id);
+      setSavingIds(new Set(savingIdsRef.current));
+      mutationEpoch.current += 1;
       try {
         const updated = await updateMemory(item.id, next);
         props.onUpdate((items) => items.map((row) => (row.id === item.id ? updated : row)));
-        setEditingId(undefined);
-        setDraft("");
-        setPendingFocus({ kind: "edit-button", id: item.id });
+        // Only clear editing state if the person has not started editing another memory meanwhile.
+        if (editingIdRef.current === item.id) {
+          editingIdRef.current = undefined;
+          setEditingId(undefined);
+          setDraft("");
+          setPendingFocus({ kind: "edit-button", id: item.id });
+        }
       } catch {
         setFailed("Could not save that change. Try again.");
       } finally {
-        setSavingId(undefined);
+        savingIdsRef.current.delete(item.id);
+        setSavingIds(new Set(savingIdsRef.current));
       }
     },
-    [draft, savingId, cancelEdit, props.onUpdate],
+    [draft, cancelEdit, props.onUpdate],
   );
 
   const removeOne = useCallback(
     async (item: MemoryItem) => {
-      if (deletingId || clearing) return;
+      if (deletingIdsRef.current.has(item.id) || clearing) return;
       setFailed(undefined);
-      setDeletingId(item.id);
+      deletingIdsRef.current.add(item.id);
+      setDeletingIds(new Set(deletingIdsRef.current));
+      mutationEpoch.current += 1;
       try {
         await deleteMemory(item.id);
-        if (editingId === item.id) {
+        if (editingIdRef.current === item.id) {
+          editingIdRef.current = undefined;
           setEditingId(undefined);
           setDraft("");
         }
         props.onUpdate((items) => items.filter((row) => row.id !== item.id));
-        setDeleted(item);
+        const entry: UndoEntry = { key: ++undoSeq.current, item };
+        undoStackRef.current = [...undoStackRef.current, entry];
+        setUndoStack(undoStackRef.current);
         setPendingFocus({ kind: "undo" });
       } catch {
         setFailed("Could not delete that memory. Try again.");
       } finally {
-        setDeletingId(undefined);
+        deletingIdsRef.current.delete(item.id);
+        setDeletingIds(new Set(deletingIdsRef.current));
       }
     },
-    [deletingId, clearing, editingId, props.onUpdate],
+    [clearing, props.onUpdate],
   );
 
-  const undoDelete = useCallback(async () => {
-    if (!deleted || undoing) return;
-    setFailed(undefined);
-    setUndoing(true);
-    try {
-      const restored = await saveMemory(deleted.content);
-      props.onUpdate((items) => [restored, ...items.filter((row) => row.id !== restored.id)]);
-      setDeleted(undefined);
-      setPendingFocus({ kind: "edit-button", id: restored.id });
-      // Refresh in the background so ordering and timestamps stay exact.
-      listMemories().then(
-        (fresh) => props.onUpdate(() => fresh),
-        () => undefined,
-      );
-    } catch {
-      setFailed("Could not restore that memory. Try again.");
-    } finally {
-      setUndoing(false);
-    }
-  }, [deleted, undoing, props.onUpdate]);
+  const undoDelete = useCallback(
+    async (target: UndoEntry) => {
+      if (undoingKeysRef.current.has(target.key)) return;
+      setFailed(undefined);
+      undoingKeysRef.current.add(target.key);
+      setUndoingKeys(new Set(undoingKeysRef.current));
+      const myEpoch = ++mutationEpoch.current;
+      try {
+        const restored = await saveMemory(target.item.content);
+        props.onUpdate((items) => [restored, ...items.filter((row) => row.id !== restored.id)]);
+        undoStackRef.current = undoStackRef.current.filter((entry) => entry.key !== target.key);
+        setUndoStack(undoStackRef.current);
+        if (undoStackRef.current.length === 0) {
+          setPendingFocus({ kind: "edit-button", id: restored.id });
+        }
+        // Refresh in the background only if no newer mutation happened while this restore was in flight.
+        listMemories().then(
+          (fresh) => {
+            if (mutationEpoch.current === myEpoch) props.onUpdate(() => fresh);
+          },
+          () => undefined,
+        );
+      } catch {
+        setFailed("Could not restore that memory. Try again.");
+      } finally {
+        undoingKeysRef.current.delete(target.key);
+        setUndoingKeys(new Set(undoingKeysRef.current));
+      }
+    },
+    [props.onUpdate],
+  );
 
-  const dismissUndo = useCallback(() => {
-    setDeleted(undefined);
-    const firstId = props.load.state === "ready" ? props.load.data[0]?.id : undefined;
-    setPendingFocus(firstId ? { kind: "edit-button", id: firstId } : { kind: "heading" });
-  }, [props.load]);
+  const dismissUndo = useCallback(
+    (key: number) => {
+      undoStackRef.current = undoStackRef.current.filter((entry) => entry.key !== key);
+      setUndoStack(undoStackRef.current);
+      if (undoStackRef.current.length === 0) {
+        const firstId = props.load.state === "ready" ? props.load.data[0]?.id : undefined;
+        setPendingFocus(firstId ? { kind: "edit-button", id: firstId } : { kind: "heading" });
+      } else {
+        setPendingFocus({ kind: "undo" });
+      }
+    },
+    [props.load],
+  );
 
   const forgetAll = useCallback(async () => {
     if (clearing) return;
     setFailed(undefined);
     setClearing(true);
+    mutationEpoch.current += 1;
     try {
       await clearMemories();
+      editingIdRef.current = undefined;
       setEditingId(undefined);
       setDraft("");
-      setDeleted(undefined);
+      undoStackRef.current = [];
+      setUndoStack([]);
       props.onUpdate(() => []);
       setPendingFocus({ kind: "heading" });
     } catch {
@@ -248,15 +296,18 @@ export function MemoryTab(props: {
   }, [clearing, props.onUpdate]);
 
   const onEditKeyDown = useCallback(
-    (id: string, event: KeyboardEvent<HTMLInputElement>) => {
+    (item: MemoryItem, event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key === "Escape") {
         // Keep Settings open; Escape here cancels only inline editing.
         event.preventDefault();
         event.stopPropagation();
-        cancelEdit(id);
+        cancelEdit(item.id);
+      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        void saveEdit(item);
       }
     },
-    [cancelEdit],
+    [cancelEdit, saveEdit],
   );
 
   const setEditButtonRef = useCallback((id: string) => {
@@ -265,6 +316,13 @@ export function MemoryTab(props: {
       else editButtons.current.delete(id);
     };
   }, []);
+
+  // Show the newest undoable deletion that is not already restoring; fall back to a restoring
+  // entry so "Restoring…" stays visible while its POST is in flight.
+  const activeUndo =
+    [...undoStack].reverse().find((entry) => !undoingKeys.has(entry.key)) ??
+    undoStack[undoStack.length - 1];
+  const activeUndoing = activeUndo ? undoingKeys.has(activeUndo.key) : false;
 
   const { load } = props;
 
@@ -286,7 +344,7 @@ export function MemoryTab(props: {
         {load.state === "not-available" && <Notice>Not available.</Notice>}
         {load.state === "ready" && (
           <>
-            {deleted && (
+            {activeUndo && (
               <div className="memory-undo" role="status" aria-live="polite">
                 <span className="memory-undo-says">Memory deleted.</span>
                 <span className="settings-actions">
@@ -294,12 +352,16 @@ export function MemoryTab(props: {
                     ref={undoRef}
                     small
                     kind="do"
-                    waiting={undoing}
-                    onClick={() => void undoDelete()}
+                    waiting={activeUndoing}
+                    onClick={() => void undoDelete(activeUndo)}
                   >
-                    {undoing ? "Restoring…" : "Undo"}
+                    {activeUndoing ? "Restoring…" : "Undo"}
                   </Button>
-                  <IconButton label="Dismiss" icon="close" onClick={dismissUndo} />
+                  <IconButton
+                    label="Dismiss"
+                    icon="close"
+                    onClick={() => dismissUndo(activeUndo.key)}
+                  />
                 </span>
               </div>
             )}
@@ -311,7 +373,9 @@ export function MemoryTab(props: {
                 <ul className="settings-box memory-list" aria-label="Saved memories">
                   {load.data.map((item) => {
                     const editing = editingId === item.id;
-                    const busy = savingId === item.id || deletingId === item.id || clearing;
+                    const saving = savingIds.has(item.id);
+                    const deleting = deletingIds.has(item.id);
+                    const busy = saving || deleting || clearing;
                     const trimmed = draft.trim();
                     const saveDisabled = busy || !trimmed || trimmed.length > MAX_MEMORY_LENGTH;
                     const when = formatSavedAt(item.createdAt, props.timeZone);
@@ -325,21 +389,22 @@ export function MemoryTab(props: {
                               void saveEdit(item);
                             }}
                           >
-                            <input
+                            <textarea
                               ref={editInputRef}
-                              className="field"
+                              className="field memory-textarea"
                               aria-label="Edit memory text"
+                              rows={3}
                               maxLength={MAX_MEMORY_LENGTH}
                               value={draft}
                               onChange={(event) => setDraft(event.target.value)}
-                              onKeyDown={(event) => onEditKeyDown(item.id, event)}
+                              onKeyDown={(event) => onEditKeyDown(item, event)}
                             />
                             <span className="settings-actions">
                               <Button small onClick={() => cancelEdit(item.id)}>
                                 Cancel
                               </Button>
                               <Button type="submit" small kind="do" waiting={saveDisabled}>
-                                {savingId === item.id ? "Saving…" : "Save"}
+                                {saving ? "Saving…" : "Save"}
                               </Button>
                             </span>
                           </form>

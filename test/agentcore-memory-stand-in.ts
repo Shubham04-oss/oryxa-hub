@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net";
 export const MEMORY_ID = "oryxa_hub_stand_in";
 export const MEMORY_REGION = "ap-south-1";
 
-type StoredRecord = {
+export type StoredRecord = {
   memoryRecordId: string;
   memoryId: string;
   namespaces: string[];
@@ -24,7 +24,7 @@ type StoredRecord = {
   metadata?: Record<string, unknown>;
 };
 
-type StoredEvent = {
+export type StoredEvent = {
   memoryId: string;
   actorId: string;
   sessionId: string;
@@ -60,7 +60,6 @@ const STOPWORDS = new Set([
   "remember",
   "forget",
   "please",
-  "about",
   "my",
   "me",
   "is",
@@ -97,7 +96,9 @@ function relevanceScore(query: string, content: string): number {
       hits += 1;
     }
   }
-  return hits > 0 ? hits / qTokens.length : 0;
+  // Real AWS RetrieveMemoryRecords has no minimum relevance threshold and returns top-K records
+  // even when query terms don't match.
+  return hits > 0 ? 0.2 + 0.8 * (hits / qTokens.length) : 0.05;
 }
 
 function toEpochSeconds(value: unknown, fallbackMs: number): number {
@@ -111,6 +112,18 @@ function toEpochSeconds(value: unknown, fallbackMs: number): number {
   return fallbackMs / 1000;
 }
 
+/** AWS normalizes every stored namespace to have both a leading `/` and a trailing `/`. */
+function normalizeStoredNamespace(raw: string): string {
+  const trimmed = raw.trim();
+  const withLead = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
+}
+
+/**
+ * Intentionally strict about trailing slashes on caller inputs so tests catch missing-slash bugs:
+ * - `namespace` requires exact match against AWS's normalized `/.../` stored namespaces.
+ * - `namespacePath` matches a slash-terminated parent prefix (`ns === path || ns.startsWith(path)`).
+ */
 function matchesScope(
   namespaces: readonly string[],
   namespace?: string,
@@ -118,8 +131,8 @@ function matchesScope(
 ): boolean {
   if (namespace) return namespaces.includes(namespace);
   if (namespacePath) {
-    const prefix = namespacePath.endsWith("/") ? namespacePath : `${namespacePath}/`;
-    return namespaces.some((ns) => ns === namespacePath || ns.startsWith(prefix));
+    if (!namespacePath.startsWith("/") || !namespacePath.endsWith("/")) return false;
+    return namespaces.some((ns) => ns === namespacePath || ns.startsWith(namespacePath));
   }
   return false;
 }
@@ -128,6 +141,7 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
   const records = new Map<string, StoredRecord>();
   const events: StoredEvent[] = [];
   const eventsByClientToken = new Map<string, StoredEvent>();
+  const extractedEventIds = new Set<string>();
   /** Every HTTP call made by the SDK client, for assertions. */
   const calls: { method: string; path: string; query: Record<string, string>; body: Json }[] = [];
   const state = {
@@ -137,8 +151,102 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
     delayMs: 0,
     /** Optional hook to inject a poisoned cross-namespace record into retrieve/list responses. */
     injectWrongNamespace: null as StoredRecord | null,
+    /** Optional page-size cap for ListSessions / ListEvents / ListMemoryRecords pagination tests. */
+    maxPageSize: undefined as number | undefined,
   };
   let seq = 0;
+
+  function pageLimit(requested: number): number {
+    const base = Math.max(1, requested);
+    return state.maxPageSize ? Math.min(base, state.maxPageSize) : base;
+  }
+
+  function addRecord(input: {
+    memoryId?: string;
+    namespaces: readonly string[];
+    text: string;
+    memoryStrategyId: string;
+    timestamp?: number;
+    metadata?: Record<string, unknown>;
+  }): StoredRecord {
+    seq += 1;
+    const id = newId("mem");
+    const ts = input.timestamp ?? (Date.now() + seq) / 1000;
+    const record: StoredRecord = {
+      memoryRecordId: id,
+      memoryId: input.memoryId ?? MEMORY_ID,
+      namespaces: input.namespaces.map(normalizeStoredNamespace),
+      content: { text: input.text },
+      memoryStrategyId: input.memoryStrategyId,
+      createdAt: ts,
+      timestamp: ts,
+      ...(input.metadata && { metadata: input.metadata }),
+    };
+    records.set(id, record);
+    return record;
+  }
+
+  function addExtractedFact(actorId: string, text: string, memoryId = MEMORY_ID): StoredRecord {
+    return addRecord({
+      memoryId,
+      namespaces: [`/users/${actorId}/facts/`],
+      text,
+      memoryStrategyId: "semantic",
+    });
+  }
+
+  function addExtractedPreference(
+    actorId: string,
+    pref: { preference: string; context?: string; categories?: string[] },
+    memoryId = MEMORY_ID,
+  ): StoredRecord {
+    return addRecord({
+      memoryId,
+      namespaces: [`/users/${actorId}/preferences/`],
+      text: JSON.stringify({
+        context: pref.context ?? "Captured from user conversation.",
+        preference: pref.preference,
+        categories: pref.categories ?? ["preferences"],
+      }),
+      memoryStrategyId: "user_preference",
+    });
+  }
+
+  /**
+   * Simulates AWS AgentCore's async SEMANTIC (`/users/{actorId}/facts/`) and USER_PREFERENCE
+   * (`/users/{actorId}/preferences/`, JSON payload) extraction strategies over stored events.
+   */
+  function simulateExtraction(actorId?: string): StoredRecord[] {
+    const created: StoredRecord[] = [];
+    for (const evt of events) {
+      if (actorId && evt.actorId !== actorId) continue;
+      if (extractedEventIds.has(evt.eventId)) continue;
+      extractedEventIds.add(evt.eventId);
+      for (const item of evt.payload) {
+        const conv = (
+          item as { conversational?: { role?: string; content?: { text?: string } } } | undefined
+        )?.conversational;
+        const text = conv?.content?.text?.trim();
+        if (conv?.role !== "USER" || !text) continue;
+        if (/\b(prefer|prefers|like|likes|always|favorite|favourite)\b/i.test(text)) {
+          created.push(
+            addExtractedPreference(
+              evt.actorId,
+              {
+                context: `The user stated in chat: ${text}`,
+                preference: text,
+                categories: ["user preferences"],
+              },
+              evt.memoryId,
+            ),
+          );
+        } else {
+          created.push(addExtractedFact(evt.actorId, text, evt.memoryId));
+        }
+      }
+    }
+    return created;
+  }
 
   function summaryOf(record: StoredRecord, score?: number) {
     return {
@@ -194,18 +302,110 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
       if (tokenKey && eventsByClientToken.has(tokenKey)) {
         return [201, { event: eventsByClientToken.get(tokenKey) }];
       }
+      seq += 1;
       const stored: StoredEvent = {
         memoryId,
         actorId,
         sessionId,
         eventId: newId("evt"),
-        eventTimestamp: toEpochSeconds(body.eventTimestamp, Date.now()),
+        eventTimestamp: toEpochSeconds(body.eventTimestamp, Date.now() + seq),
         payload: body.payload,
         ...(clientToken && { clientToken }),
       };
       events.push(stored);
       if (tokenKey) eventsByClientToken.set(tokenKey, stored);
       return [201, { event: stored }];
+    }
+
+    // POST /memories/{memoryId}/actor/{actorId}/sessions -> ListSessions
+    const listSessionsMatch = /^\/memories\/([^/]+)\/actor\/([^/]+)\/sessions$/.exec(pathname);
+    if (method === "POST" && listSessionsMatch) {
+      const memoryId = decodeURIComponent(listSessionsMatch[1] ?? "");
+      const actorId = decodeURIComponent(listSessionsMatch[2] ?? "");
+      const maxResults = pageLimit(Number(body.maxResults ?? 20));
+      const offset = body.nextToken ? Math.max(0, Number(body.nextToken)) : 0;
+      const bySession = new Map<
+        string,
+        { sessionId: string; actorId: string; createdAt: number }
+      >();
+      for (const evt of events) {
+        if (evt.memoryId !== memoryId || evt.actorId !== actorId) continue;
+        const existing = bySession.get(evt.sessionId);
+        if (!existing || evt.eventTimestamp < existing.createdAt) {
+          bySession.set(evt.sessionId, {
+            sessionId: evt.sessionId,
+            actorId: evt.actorId,
+            createdAt: evt.eventTimestamp,
+          });
+        }
+      }
+      const all = [...bySession.values()].sort(
+        (a, b) => b.createdAt - a.createdAt || b.sessionId.localeCompare(a.sessionId),
+      );
+      const slice = all.slice(offset, offset + maxResults);
+      const nextToken = offset + maxResults < all.length ? String(offset + maxResults) : undefined;
+      return [200, { sessionSummaries: slice, ...(nextToken && { nextToken }) }];
+    }
+
+    // POST /memories/{memoryId}/actor/{actorId}/sessions/{sessionId} -> ListEvents
+    const listEventsMatch = /^\/memories\/([^/]+)\/actor\/([^/]+)\/sessions\/([^/]+)$/.exec(
+      pathname,
+    );
+    if (method === "POST" && listEventsMatch) {
+      const memoryId = decodeURIComponent(listEventsMatch[1] ?? "");
+      const actorId = decodeURIComponent(listEventsMatch[2] ?? "");
+      const sessionId = decodeURIComponent(listEventsMatch[3] ?? "");
+      const includePayloads = body.includePayloads !== false;
+      const maxResults = pageLimit(Number(body.maxResults ?? 20));
+      const offset = body.nextToken ? Math.max(0, Number(body.nextToken)) : 0;
+      const filtered = events
+        .filter(
+          (evt) =>
+            evt.memoryId === memoryId && evt.actorId === actorId && evt.sessionId === sessionId,
+        )
+        .sort((a, b) => b.eventTimestamp - a.eventTimestamp || b.eventId.localeCompare(a.eventId));
+      const slice = filtered.slice(offset, offset + maxResults).map((evt) => ({
+        memoryId: evt.memoryId,
+        actorId: evt.actorId,
+        sessionId: evt.sessionId,
+        eventId: evt.eventId,
+        eventTimestamp: evt.eventTimestamp,
+        payload: includePayloads ? evt.payload : [],
+      }));
+      const nextToken =
+        offset + maxResults < filtered.length ? String(offset + maxResults) : undefined;
+      return [200, { events: slice, ...(nextToken && { nextToken }) }];
+    }
+
+    // DELETE /memories/{memoryId}/actor/{actorId}/sessions/{sessionId}/events/{eventId} -> DeleteEvent
+    const deleteEventMatch =
+      /^\/memories\/([^/]+)\/actor\/([^/]+)\/sessions\/([^/]+)\/events\/([^/]+)$/.exec(pathname);
+    if (method === "DELETE" && deleteEventMatch) {
+      const memoryId = decodeURIComponent(deleteEventMatch[1] ?? "");
+      const actorId = decodeURIComponent(deleteEventMatch[2] ?? "");
+      const sessionId = decodeURIComponent(deleteEventMatch[3] ?? "");
+      const eventId = decodeURIComponent(deleteEventMatch[4] ?? "");
+      const index = events.findIndex(
+        (evt) =>
+          evt.memoryId === memoryId &&
+          evt.actorId === actorId &&
+          evt.sessionId === sessionId &&
+          evt.eventId === eventId,
+      );
+      if (index < 0) {
+        return [
+          404,
+          { message: "Event not found." },
+          { "x-amzn-errortype": "ResourceNotFoundException" },
+        ];
+      }
+      const [removed] = events.splice(index, 1);
+      if (removed?.clientToken) {
+        eventsByClientToken.delete(
+          `${removed.memoryId}|${removed.actorId}|${removed.sessionId}|${removed.clientToken}`,
+        );
+      }
+      return [200, { eventId }];
     }
 
     // POST /memories/{memoryId}/retrieve -> RetrieveMemoryRecords
@@ -224,13 +424,13 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
           { "x-amzn-errortype": "ValidationException" },
         ];
       }
+      // Return top-K records in scope with NO minimum score threshold (matching real AWS).
       const matched = [...records.values()]
         .filter(
           (rec) =>
             rec.memoryId === memoryId && matchesScope(rec.namespaces, namespace, namespacePath),
         )
         .map((rec) => ({ rec, score: relevanceScore(query, rec.content.text) }))
-        .filter(({ score }) => score > 0)
         .sort((a, b) => b.score - a.score || b.rec.createdAt - a.rec.createdAt)
         .slice(0, topK)
         .map(({ rec, score }) => summaryOf(rec, score));
@@ -246,7 +446,7 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
       const memoryId = decodeURIComponent(listMatch[1] ?? "");
       const namespace = typeof body.namespace === "string" ? body.namespace : undefined;
       const namespacePath = typeof body.namespacePath === "string" ? body.namespacePath : undefined;
-      const maxResults = Math.max(1, Number(body.maxResults ?? 20));
+      const maxResults = pageLimit(Number(body.maxResults ?? 20));
       const offset = body.nextToken ? Math.max(0, Number(body.nextToken)) : 0;
       if (!namespace && !namespacePath) {
         return [
@@ -296,22 +496,17 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
           });
           continue;
         }
-        seq += 1;
-        const id = newId("mem");
-        const ts = toEpochSeconds(item.timestamp, Date.now() + seq);
-        records.set(id, {
-          memoryRecordId: id,
+        const created = addRecord({
           memoryId,
           namespaces,
-          content: { text },
+          text,
           memoryStrategyId:
             typeof item.memoryStrategyId === "string" ? item.memoryStrategyId : "direct",
-          createdAt: ts,
-          timestamp: ts,
+          timestamp: toEpochSeconds(item.timestamp, Date.now() + seq + 1),
           ...(item.metadata ? { metadata: item.metadata as Record<string, unknown> } : {}),
         });
         successfulRecords.push({
-          memoryRecordId: id,
+          memoryRecordId: created.memoryRecordId,
           status: "SUCCEEDED",
           requestIdentifier,
         });
@@ -341,6 +536,7 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
         const sourceNamespaces = Array.isArray(item.sourceNamespaces)
           ? item.sourceNamespaces.map(String)
           : undefined;
+        // Strict match against stored normalized namespaces (never auto-adds missing slashes).
         if (sourceNamespaces && !sourceNamespaces.some((ns) => existing.namespaces.includes(ns))) {
           failedRecords.push({
             memoryRecordId: id,
@@ -353,7 +549,7 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
         const text = (item.content as { text?: unknown } | undefined)?.text;
         if (typeof text === "string") existing.content = { text };
         if (Array.isArray(item.namespaces) && item.namespaces.length > 0) {
-          existing.namespaces = item.namespaces.map(String);
+          existing.namespaces = item.namespaces.map((ns) => normalizeStoredNamespace(String(ns)));
         }
         existing.timestamp = toEpochSeconds(item.timestamp, Date.now());
         successfulRecords.push({ memoryRecordId: id, status: "SUCCEEDED" });
@@ -396,16 +592,19 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
     if (method === "GET" && getMatch) {
       const memoryId = decodeURIComponent(getMatch[1] ?? "");
       const recordId = decodeURIComponent(getMatch[2] ?? "");
+      const ns = searchParams.get("namespace") ?? undefined;
       const existing = records.get(recordId);
-      if (!existing || existing.memoryId !== memoryId) {
+      if (
+        !existing ||
+        existing.memoryId !== memoryId ||
+        (ns && !existing.namespaces.includes(ns))
+      ) {
         return [
           404,
           { message: "Memory record not found." },
           { "x-amzn-errortype": "ResourceNotFoundException" },
         ];
       }
-      // Deliberately return the record with its actual namespaces (just like AWS without an IAM
-      // condition key) so tests prove application-level namespace ownership checks enforce isolation.
       return [200, { memoryRecord: summaryOf(existing) }];
     }
 
@@ -472,14 +671,19 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
     records,
     events,
     calls,
+    addExtractedFact,
+    addExtractedPreference,
+    simulateExtraction,
     reset() {
       records.clear();
       events.length = 0;
       eventsByClientToken.clear();
+      extractedEventIds.clear();
       calls.length = 0;
       state.down = false;
       state.delayMs = 0;
       state.injectWrongNamespace = null;
+      state.maxPageSize = undefined;
     },
     close: () =>
       new Promise<void>((resolve) => {

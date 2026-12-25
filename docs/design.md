@@ -103,20 +103,29 @@ connect eve's `person` memory slot to AWS Bedrock AgentCore Memory when `HUB_MEM
 by default until the owner enables `agentcore_memory = true` in OpenTofu). Every operation partitions
 strictly by `[orgId, personId]` from verified session auth (`personOf`), never from model input:
 
-- **Hybrid direct-record + event-capture strategy.** Explicit saves, edits, deletes and listing
-  (`person__remember`, `person__forget`, `person__list` and `Settings → Memory`) use direct memory
-  record APIs (`BatchCreateMemoryRecords`, `BatchUpdateMemoryRecords`, `DeleteMemoryRecord`,
-  `ListMemoryRecords`) under `/users/<orgId>/<personId>` for instant visibility, exact user-edited
-  wording and immediate verifiable `"Forget that"` deletion. Completed turns also capture clean
-  person/assistant conversational text via `CreateEvent` (`actorId = "<orgId>_<personId>"`,
-  idempotent on eve's `operationId`) with recalled memory, tool outputs and system/injected messages
-  strictly stripped out, feeding AgentCore's semantic and user-preference extraction strategies.
-- **Fail-open recall and `seenAddress()` safety.** `recall["turn.started"]` queries
-  `RetrieveMemoryRecords` scoped to `/users/<orgId>/<personId>` with a 2.5 s timeout, fails open on
-  errors or stalls (logging sanitized `"memory: unavailable:"` only), returns stable record IDs, and
-  wraps every recalled record in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
-  never treats URLs from memory as person-given. Removing a team member best-effort wipes their
-  memories.
+- **Hybrid direct-record + event-capture strategy.** Every person has one `actorId = "<orgId>_<personId>"`
+  and one slash-terminated root namespace `/users/<orgId>_<personId>/`. Explicit saves (`person__remember`,
+  Settings Undo) write direct records to `/users/<orgId>_<personId>/`; completed turns capture clean
+  person/assistant conversational text via `CreateEvent` (idempotent on eve's `operationId`, with recalled
+  memory, tool outputs and injected messages stripped, and skipping turns with no new person-authored
+  message—including Mac sleep-resume `reply()` continuations—or turns that invoked `person__forget`) so
+  AgentCore's built-in `SEMANTIC` and `USER_PREFERENCE` strategies extract durable facts and preferences
+  into `/users/{actorId}/facts/` and `/users/{actorId}/preferences/`. Listing (`ListMemoryRecords`) and
+  recall (`RetrieveMemoryRecords`) query via `namespacePath = "/users/<orgId>_<personId>/"` so direct and
+  extracted records appear together, with `USER_PREFERENCE` JSON payloads unwrapped into readable text;
+  inline edits preserve each record's own sub-namespace; and `person__forget` deletes only explicit IDs
+  (`query` alone returns candidates without deleting anything, because AWS `RetrieveMemoryRecords` has no
+  minimum relevance threshold).
+- **Fail-open recall, `seenAddress()` safety, complete deletion, and regional processing.**
+  `recall["turn.started"]` queries `RetrieveMemoryRecords` via `namespacePath` with a 2.5 s timeout, fails
+  open on errors or stalls (logging sanitized `"memory: unavailable:"` only), returns stable record IDs,
+  and wraps every recalled record in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
+  never treats URLs from memory as person-given. `"Forget everything"` (`DELETE /eve/v1/hub/memories`) and
+  `member.removed` delete every memory record under `/users/<orgId>_<personId>/` **and** purge all raw
+  conversational events for that `actorId` (`ListSessions` → `ListEvents` → `DeleteEvent`); stored records
+  and source events are removed immediately, though any already-queued AWS async extraction job can take
+  about a minute to settle. While the AgentCore Memory store sits in Mumbai (`ap-south-1`), AWS's built-in
+  extraction strategies may route extraction inference across Asia-Pacific cross-region Bedrock profiles.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
 by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:
@@ -152,7 +161,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   what a command prints or writes, stay on the Mac.
 - **The hub's tools (ORY-404).** Each step carries the tools on a closed list in `agent/lib/mac-model.ts`
   that this person has here: finding and running their connected apps' actions, connecting an app, their
-  profile and the browser. A tool added to the hub stays off the Mac until someone puts it on that list.
+  profile, their memory (`person__remember`, `person__forget`, `person__list`), and the browser. A tool
+  added to the hub stays off the Mac until someone puts it on that list.
   A call comes up the line and ends the model's step, so eve asks, runs and records it like any other
   call, and the next step takes the result down. A call to anything else ends the Mac's work instead.
   The Mac holds no login or key for any app, and its agent makes one call at a time.

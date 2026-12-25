@@ -577,8 +577,8 @@ export function teamHandlers(
         }
       }
 
-      // Post-commit: best-effort wipe of the removed member's AgentCore Memory records.
-      let memoryCleared = 0;
+      // Post-commit: best-effort wipe of the removed member's AgentCore Memory records and events.
+      let memoryCleared: { deleted: number; deletedEvents: number } | null = null;
       let activeMemory: MemorySettings | null = null;
       try {
         activeMemory = memorySettings === undefined ? memoryFromEnv() : memorySettings;
@@ -590,11 +590,10 @@ export function teamHandlers(
       }
       if (activeMemory) {
         try {
-          const cleared = await memoryStore(activeMemory).clear({
+          memoryCleared = await memoryStore(activeMemory).clear({
             orgId: person.orgId,
             personId: targetId,
           });
-          memoryCleared = cleared.deleted;
         } catch (reason) {
           console.error("memory: wipe failed:", {
             personId: targetId,
@@ -657,7 +656,7 @@ export function teamHandlers(
               },
             ]
           : []),
-        ...(memoryCleared > 0
+        ...(memoryCleared && (memoryCleared.deleted > 0 || memoryCleared.deletedEvents > 0)
           ? [
               {
                 id: eventId("memory.cleared", targetId, removed.changedAt),
@@ -666,7 +665,7 @@ export function teamHandlers(
                 org: person.orgId,
                 person: targetId,
                 type: "memory.cleared" as const,
-                data: { deleted: memoryCleared },
+                data: { deleted: memoryCleared.deleted },
               },
             ]
           : []),

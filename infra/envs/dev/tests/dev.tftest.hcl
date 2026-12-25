@@ -753,15 +753,18 @@ run "agentcore_memory_provisions_scoped_resources_and_iam_when_enabled" {
       aws_bedrockagentcore_memory.main[0].name == "oryxa_hub_dev" &&
       aws_bedrockagentcore_memory.main[0].region == "ap-south-1" &&
       aws_bedrockagentcore_memory_strategy.semantic[0].type == "SEMANTIC" &&
-      aws_bedrockagentcore_memory_strategy.user_preference[0].type == "USER_PREFERENCE"
+      aws_bedrockagentcore_memory_strategy.semantic[0].namespace_templates == toset(["/users/{actorId}/facts/"]) &&
+      aws_bedrockagentcore_memory_strategy.user_preference[0].type == "USER_PREFERENCE" &&
+      aws_bedrockagentcore_memory_strategy.user_preference[0].namespace_templates == toset(["/users/{actorId}/preferences/"])
     )
-    error_message = "With agentcore_memory on, the memory resource and semantic/user-preference strategies must be created."
+    error_message = "With agentcore_memory on, the memory resource and slash-terminated semantic/user-preference strategies must be created."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.hub_memory[0].policy).Statement == [{
       Effect = "Allow"
       Action = [
         "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListSessions",
         "bedrock-agentcore:ListEvents",
         "bedrock-agentcore:DeleteEvent",
         "bedrock-agentcore:RetrieveMemoryRecords",

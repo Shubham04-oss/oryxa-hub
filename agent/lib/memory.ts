@@ -12,7 +12,7 @@ import { recalledMemory } from "#lib/read-page.ts";
 export type MemorySettings = {
   memoryId: string;
   region: string;
-  /** Optional API endpoint override (https, or http on loopback for the local stand-in). */
+  /** Optional loopback API endpoint override for the local stand-in (localhost, 127.0.0.1, [::1]). */
   endpoint?: string;
 };
 
@@ -48,7 +48,17 @@ const RECALL_TOP_K = 10;
 const RECALL_TIMEOUT_MS = 2_500;
 const CAPTURE_TIMEOUT_MS = 5_000;
 const CRUD_TIMEOUT_MS = 8_000;
+const CLEAR_TIMEOUT_MS = 30_000;
 const DELETE_BATCH_SIZE = 50;
+const EVENT_DELETE_CONCURRENCY = 10;
+
+function loopbackEndpoint(name: string, value: string): string {
+  const url = urlSetting(name, value);
+  if (!LOOPBACK.has(url.hostname)) {
+    throw new Error(`${name} must use a loopback host (localhost, 127.0.0.1, or [::1])`);
+  }
+  return url.origin;
+}
 
 /** AgentCore Memory settings from the environment, or null when HUB_MEMORY_ID is unset. */
 export function memoryFromEnv(env: NodeJS.ProcessEnv = process.env): MemorySettings | null {
@@ -62,7 +72,7 @@ export function memoryFromEnv(env: NodeJS.ProcessEnv = process.env): MemorySetti
     throw new Error("HUB_MEMORY_REGION is not an AWS region, such as ap-south-1");
   }
   const rawEndpoint = env.HUB_MEMORY_ENDPOINT?.trim();
-  const endpoint = rawEndpoint ? urlSetting("HUB_MEMORY_ENDPOINT", rawEndpoint).origin : undefined;
+  const endpoint = rawEndpoint ? loopbackEndpoint("HUB_MEMORY_ENDPOINT", rawEndpoint) : undefined;
   return { memoryId, region, endpoint };
 }
 
@@ -71,21 +81,29 @@ function assertUuid(value: string, label: string): string {
   return value;
 }
 
-/**
- * Strict per-person namespace in AgentCore Memory: `/users/<orgId>/<personId>`.
- * Always derived from verified session auth, never from model or request arguments.
- */
-export function memoryNamespace(person: Pick<Person, "orgId" | "personId">): string {
-  const orgId = assertUuid(person.orgId, "orgId");
-  const personId = assertUuid(person.personId, "personId");
-  return `/users/${orgId}/${personId}`;
-}
-
-/** Per-person actor identifier for AgentCore Memory conversational events. */
+/** Per-person actor identifier for AgentCore Memory conversational events and namespace roots. */
 export function memoryActorId(person: Pick<Person, "orgId" | "personId">): string {
   const orgId = assertUuid(person.orgId, "orgId");
   const personId = assertUuid(person.personId, "personId");
   return `${orgId}_${personId}`;
+}
+
+/**
+ * Strict slash-terminated per-person namespace root in AgentCore Memory:
+ * `/users/<orgId>_<personId>/`. Matches both direct records and AWS strategy sub-namespaces
+ * (`/users/{actorId}/facts/`, `/users/{actorId}/preferences/`). Always derived from verified
+ * session auth, never from model or request arguments.
+ */
+export function memoryNamespace(person: Pick<Person, "orgId" | "personId">): string {
+  return `/users/${memoryActorId(person)}/`;
+}
+
+/** Normalizes an AgentCore Memory namespace to have both a leading and a trailing slash. */
+export function normalizeNamespace(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("..") || trimmed.includes("//")) return "";
+  const withLead = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withLead.endsWith("/") ? withLead : `${withLead}/`;
 }
 
 /** Trims and checks memory text (1..1000 chars, no disallowed control characters); null if invalid. */
@@ -153,10 +171,38 @@ async function sdkClient(settings: MemorySettings): Promise<MemorySdkClient> {
   return created;
 }
 
+/**
+ * Unwraps AWS AgentCore USER_PREFERENCE JSON records (`{"context": ..., "preference": ...,
+ * "categories": ...}`) into readable text while leaving plain text and arbitrary JSON intact.
+ */
+export function unwrapMemoryText(raw: string): string {
+  const text = raw.trim();
+  if (!text.startsWith("{") || !text.endsWith("}")) return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return text;
+  const record = parsed as Record<string, unknown>;
+  const hasShape =
+    "preference" in record &&
+    ("context" in record || "categories" in record || Object.keys(record).length === 1);
+  if (!hasShape) return text;
+  if (typeof record.preference === "string" && record.preference.trim()) {
+    return record.preference.trim();
+  }
+  if (typeof record.context === "string" && record.context.trim()) {
+    return record.context.trim();
+  }
+  return text;
+}
+
 function textOfContent(content: unknown): string {
   if (typeof content !== "object" || content === null) return "";
   const text = (content as { text?: unknown }).text;
-  return typeof text === "string" ? text.trim() : "";
+  return typeof text === "string" ? unwrapMemoryText(text) : "";
 }
 
 function isoOfDate(value: unknown): string {
@@ -169,19 +215,34 @@ function isoOfDate(value: unknown): string {
   return new Date(0).toISOString();
 }
 
-function belongsToNamespace(namespaces: readonly string[] | undefined, expected: string): boolean {
-  return Array.isArray(namespaces) && namespaces.includes(expected);
+/**
+ * True when the record has at least one namespace and every namespace falls inside the caller's
+ * slash-terminated root prefix (direct `/users/<actorId>/` or extracted `/facts/`, `/preferences/`).
+ */
+export function belongsToNamespace(
+  namespaces: readonly string[] | undefined,
+  prefix: string,
+): boolean {
+  const expected = normalizeNamespace(prefix);
+  if (!expected || !Array.isArray(namespaces) || namespaces.length === 0) return false;
+  return namespaces.every((ns) => {
+    if (typeof ns !== "string") return false;
+    const normalized = normalizeNamespace(ns);
+    return normalized.length > 0 && (normalized === expected || normalized.startsWith(expected));
+  });
 }
+
+type OwnedMemoryRecord = MemoryRecordItem & { namespaces: string[] };
 
 /** Direct AgentCore Memory operations, always partitioned by verified `memoryNamespace(person)`. */
 export function memoryStore(settings: MemorySettings, options: { client?: MemorySdkClient } = {}) {
   const getClient = () => (options.client ? Promise.resolve(options.client) : sdkClient(settings));
 
-  async function listAll(
+  async function listAllRecords(
     person: Pick<Person, "orgId" | "personId">,
     opts: { signal?: AbortSignal; limit?: number; timeoutMs?: number } = {},
-  ): Promise<MemoryRecordItem[]> {
-    const namespace = memoryNamespace(person);
+  ): Promise<OwnedMemoryRecord[]> {
+    const namespacePath = memoryNamespace(person);
     const limit = opts.limit;
     const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
     try {
@@ -189,7 +250,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
         import("@aws-sdk/client-bedrock-agentcore"),
         getClient(),
       ]);
-      const items: MemoryRecordItem[] = [];
+      const items: OwnedMemoryRecord[] = [];
       let nextToken: string | undefined;
       do {
         const pageSize =
@@ -197,7 +258,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
         const output = await client.send(
           new ListMemoryRecordsCommand({
             memoryId: settings.memoryId,
-            namespace,
+            namespacePath,
             maxResults: pageSize,
             ...(nextToken && { nextToken }),
           }),
@@ -207,12 +268,14 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
           const id = validateMemoryRecordId(summary.memoryRecordId);
           const content = textOfContent(summary.content);
           if (!id || !content) continue;
-          // Defense-in-depth: never surface a record outside the caller's exact namespace.
-          if (summary.namespaces && !belongsToNamespace(summary.namespaces, namespace)) continue;
+          // Defense-in-depth: never surface a record outside the caller's slash-terminated prefix.
+          if (!belongsToNamespace(summary.namespaces, namespacePath)) continue;
+          const namespaces = (summary.namespaces ?? []).map(normalizeNamespace).filter(Boolean);
           items.push({
             id,
             content,
             createdAt: isoOfDate(summary.createdAt ?? summary.timestamp),
+            namespaces,
           });
         }
         nextToken = output.nextToken;
@@ -226,36 +289,38 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
     }
   }
 
-  async function getOwned(
+  async function getOwnedRecord(
     person: Pick<Person, "orgId" | "personId">,
     recordId: string,
     opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-  ): Promise<MemoryRecordItem | null> {
+  ): Promise<OwnedMemoryRecord | null> {
     const id = validateMemoryRecordId(recordId);
     if (!id) return null;
-    const namespace = memoryNamespace(person);
+    const namespacePath = memoryNamespace(person);
     const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
     try {
       const [{ GetMemoryRecordCommand }, client] = await Promise.all([
         import("@aws-sdk/client-bedrock-agentcore"),
         getClient(),
       ]);
+      // Omit `namespace` so extracted records under `/facts/` and `/preferences/` can be fetched
+      // before our strict prefix ownership check validates `record.namespaces`.
       const output = await client.send(
         new GetMemoryRecordCommand({
           memoryId: settings.memoryId,
           memoryRecordId: id,
-          namespace,
         }),
         { abortSignal },
       );
       const record = output.memoryRecord;
       if (!record || record.memoryRecordId !== id) return null;
-      // Strict ownership check: a record without the caller's exact namespace does not exist to them.
-      if (!belongsToNamespace(record.namespaces, namespace)) return null;
+      if (!belongsToNamespace(record.namespaces, namespacePath)) return null;
+      const namespaces = (record.namespaces ?? []).map(normalizeNamespace).filter(Boolean);
       return {
         id,
         content: textOfContent(record.content),
         createdAt: isoOfDate(record.createdAt ?? record.timestamp),
+        namespaces,
       };
     } catch (error) {
       if (isNotFoundError(error)) return null;
@@ -263,11 +328,110 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
     }
   }
 
+  async function getOwned(
+    person: Pick<Person, "orgId" | "personId">,
+    recordId: string,
+    opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<MemoryRecordItem | null> {
+    const owned = await getOwnedRecord(person, recordId, opts);
+    if (!owned) return null;
+    return { id: owned.id, content: owned.content, createdAt: owned.createdAt };
+  }
+
+  async function deleteActorEvents(
+    person: Pick<Person, "orgId" | "personId">,
+    abortSignal: AbortSignal,
+  ): Promise<number> {
+    const actorId = memoryActorId(person);
+    const [{ ListSessionsCommand, ListEventsCommand, DeleteEventCommand }, client] =
+      await Promise.all([import("@aws-sdk/client-bedrock-agentcore"), getClient()]);
+
+    const sessionIds: string[] = [];
+    let sessionToken: string | undefined;
+    try {
+      do {
+        const output = await client.send(
+          new ListSessionsCommand({
+            memoryId: settings.memoryId,
+            actorId,
+            maxResults: 100,
+            ...(sessionToken && { nextToken: sessionToken }),
+          }),
+          { abortSignal },
+        );
+        for (const summary of output.sessionSummaries ?? []) {
+          if (summary.sessionId) sessionIds.push(summary.sessionId);
+        }
+        sessionToken = output.nextToken;
+      } while (sessionToken);
+    } catch (error) {
+      if (isNotFoundError(error)) return 0;
+      throw error;
+    }
+
+    let deletedEvents = 0;
+    for (const sessionId of sessionIds) {
+      const eventIds: string[] = [];
+      let eventToken: string | undefined;
+      try {
+        do {
+          const output = await client.send(
+            new ListEventsCommand({
+              memoryId: settings.memoryId,
+              actorId,
+              sessionId,
+              includePayloads: false,
+              maxResults: 100,
+              ...(eventToken && { nextToken: eventToken }),
+            }),
+            { abortSignal },
+          );
+          for (const event of output.events ?? []) {
+            if (event.eventId) eventIds.push(event.eventId);
+          }
+          eventToken = output.nextToken;
+        } while (eventToken);
+      } catch (error) {
+        if (isNotFoundError(error)) continue;
+        throw error;
+      }
+
+      for (let i = 0; i < eventIds.length; i += EVENT_DELETE_CONCURRENCY) {
+        const chunk = eventIds.slice(i, i + EVENT_DELETE_CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (id) => {
+            try {
+              await client.send(
+                new DeleteEventCommand({
+                  memoryId: settings.memoryId,
+                  actorId,
+                  sessionId,
+                  eventId: id,
+                }),
+                { abortSignal },
+              );
+              deletedEvents += 1;
+            } catch (error) {
+              if (!isNotFoundError(error)) throw error;
+            }
+          }),
+        );
+      }
+    }
+    return deletedEvents;
+  }
+
   return {
-    list: (
+    list: async (
       person: Pick<Person, "orgId" | "personId">,
       opts: { signal?: AbortSignal; limit?: number; timeoutMs?: number } = {},
-    ) => listAll(person, { ...opts, limit: opts.limit ?? MAX_LIST_MEMORIES }),
+    ): Promise<MemoryRecordItem[]> => {
+      const records = await listAllRecords(person, {
+        ...opts,
+        limit: opts.limit ?? MAX_LIST_MEMORIES,
+      });
+      return records.map(({ id, content, createdAt }) => ({ id, content, createdAt }));
+    },
 
     getOwned,
 
@@ -320,9 +484,8 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
     ): Promise<MemoryRecordItem | null> {
       const text = validateMemoryText(rawText);
       if (!text) throw new Error("invalid memory text");
-      const existing = await getOwned(person, recordId, opts);
+      const existing = await getOwnedRecord(person, recordId, opts);
       if (!existing) return null;
-      const namespace = memoryNamespace(person);
       const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
       try {
         const [{ BatchUpdateMemoryRecordsCommand }, client] = await Promise.all([
@@ -337,8 +500,9 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
                 memoryRecordId: existing.id,
                 timestamp: new Date(),
                 content: { text },
-                namespaces: [namespace],
-                sourceNamespaces: [namespace],
+                // Preserve the record's own sub-namespace (e.g. `/facts/` or `/preferences/`).
+                namespaces: existing.namespaces,
+                sourceNamespaces: existing.namespaces,
               },
             ],
           }),
@@ -359,9 +523,8 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
       recordId: string,
       opts: { signal?: AbortSignal; timeoutMs?: number } = {},
     ): Promise<boolean> {
-      const existing = await getOwned(person, recordId, opts);
+      const existing = await getOwnedRecord(person, recordId, opts);
       if (!existing) return false;
-      const namespace = memoryNamespace(person);
       const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
       try {
         const [{ DeleteMemoryRecordCommand }, client] = await Promise.all([
@@ -372,7 +535,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
           new DeleteMemoryRecordCommand({
             memoryId: settings.memoryId,
             memoryRecordId: existing.id,
-            namespace,
+            namespace: existing.namespaces[0],
           }),
           { abortSignal },
         );
@@ -386,34 +549,40 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
     async clear(
       person: Pick<Person, "orgId" | "personId">,
       opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-    ): Promise<{ deleted: number }> {
-      const namespace = memoryNamespace(person);
-      const all = await listAll(person, { signal: opts.signal, timeoutMs: opts.timeoutMs });
-      if (all.length === 0) return { deleted: 0 };
-      const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? CRUD_TIMEOUT_MS);
+    ): Promise<{ deleted: number; deletedEvents: number }> {
+      const timeoutMs = opts.timeoutMs ?? CLEAR_TIMEOUT_MS;
+      const abortSignal = combineSignal(opts.signal, timeoutMs);
+      const all = await listAllRecords(person, { signal: opts.signal, timeoutMs });
       try {
-        const [{ BatchDeleteMemoryRecordsCommand }, client] = await Promise.all([
-          import("@aws-sdk/client-bedrock-agentcore"),
-          getClient(),
-        ]);
         let deleted = 0;
-        for (let i = 0; i < all.length; i += DELETE_BATCH_SIZE) {
-          const batch = all.slice(i, i + DELETE_BATCH_SIZE);
-          const output = await client.send(
-            new BatchDeleteMemoryRecordsCommand({
-              memoryId: settings.memoryId,
-              records: batch.map((item) => ({ memoryRecordId: item.id, namespace })),
-            }),
-            { abortSignal },
-          );
-          deleted += output.successfulRecords?.length ?? 0;
-          if ((output.failedRecords?.length ?? 0) > 0) {
-            throw Object.assign(new Error("memory batch delete failed"), {
-              name: "MemoryDeleteFailed",
-            });
+        if (all.length > 0) {
+          const [{ BatchDeleteMemoryRecordsCommand }, client] = await Promise.all([
+            import("@aws-sdk/client-bedrock-agentcore"),
+            getClient(),
+          ]);
+          for (let i = 0; i < all.length; i += DELETE_BATCH_SIZE) {
+            const batch = all.slice(i, i + DELETE_BATCH_SIZE);
+            const output = await client.send(
+              new BatchDeleteMemoryRecordsCommand({
+                memoryId: settings.memoryId,
+                records: batch.map((item) => ({
+                  memoryRecordId: item.id,
+                  namespace: item.namespaces[0],
+                })),
+              }),
+              { abortSignal },
+            );
+            deleted += output.successfulRecords?.length ?? 0;
+            if ((output.failedRecords?.length ?? 0) > 0) {
+              throw Object.assign(new Error("memory batch delete failed"), {
+                name: "MemoryDeleteFailed",
+              });
+            }
           }
         }
-        return { deleted };
+        // Always purge raw conversational events too so strategies cannot re-extract cleared facts.
+        const deletedEvents = await deleteActorEvents(person, abortSignal);
+        return { deleted, deletedEvents };
       } catch (error) {
         return unavailable(error);
       }
@@ -426,7 +595,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
     ): Promise<MemoryRecordItem[]> {
       const cleaned = query.trim().slice(0, 2000);
       if (!cleaned) return [];
-      const namespace = memoryNamespace(person);
+      const namespacePath = memoryNamespace(person);
       const topK = opts.topK ?? RECALL_TOP_K;
       const abortSignal = combineSignal(opts.signal, opts.timeoutMs ?? RECALL_TIMEOUT_MS);
       try {
@@ -437,7 +606,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
         const output = await client.send(
           new RetrieveMemoryRecordsCommand({
             memoryId: settings.memoryId,
-            namespace,
+            namespacePath,
             searchCriteria: { searchQuery: cleaned, topK },
             maxResults: topK,
           }),
@@ -448,7 +617,7 @@ export function memoryStore(settings: MemorySettings, options: { client?: Memory
           const id = validateMemoryRecordId(summary.memoryRecordId);
           const content = textOfContent(summary.content);
           if (!id || !content) continue;
-          if (summary.namespaces && !belongsToNamespace(summary.namespaces, namespace)) continue;
+          if (!belongsToNamespace(summary.namespaces, namespacePath)) continue;
           items.push({
             id,
             content,
@@ -557,8 +726,46 @@ export function extractRecallQuery(input: readonly unknown[]): string {
   return parts.join("\n").trim();
 }
 
+function lastCleanUserIndex(messages: readonly unknown[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const raw = messages[i];
+    if (typeof raw !== "object" || raw === null) continue;
+    const clean = cleanMessageText(raw as LooseMessage);
+    if (clean?.role === "user") return i;
+  }
+  return -1;
+}
+
+/** True when the current turn's messages invoked `person__forget` (directly or via `eve__tool`). */
+export function turnInvokedForget(messages: readonly unknown[]): boolean {
+  const lastUser = lastCleanUserIndex(messages);
+  const start = lastUser >= 0 ? lastUser + 1 : 0;
+  for (let i = start; i < messages.length; i++) {
+    const raw = messages[i];
+    if (typeof raw !== "object" || raw === null) continue;
+    const msg = raw as LooseMessage;
+    if ((msg.role !== "assistant" && msg.role !== "tool") || !Array.isArray(msg.content)) continue;
+    for (const part of msg.content) {
+      if (typeof part !== "object" || part === null) continue;
+      const item = part as { type?: unknown; toolName?: unknown; input?: unknown };
+      if (item.type !== "tool-call" && item.type !== "tool-result") continue;
+      if (item.toolName === "person__forget") return true;
+      if (
+        item.toolName === "eve__tool" &&
+        typeof item.input === "object" &&
+        item.input !== null &&
+        (item.input as { name?: unknown }).name === "person__forget"
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Extracts only the current turn's clean person/assistant text for event capture.
+ * Returns `[]` when `turnInput` contains no new person-authored text (e.g. `reply()` turns).
  * Excludes recalled-memory blocks, tool calls/results, summaries, system and injected messages.
  */
 export function extractCleanTurnMessages(
@@ -571,24 +778,11 @@ export function extractCleanTurnMessages(
     const clean = cleanMessageText(raw as LooseMessage);
     if (clean?.role === "user") userTurn.push(clean);
   }
+  // Never re-capture turns that had no new person-authored message (such as reply() continuations).
+  if (userTurn.length === 0) return [];
 
-  // Collect clean assistant replies after the last genuine user message in the finished history.
-  let lastUserIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const raw = messages[i];
-    if (typeof raw !== "object" || raw === null) continue;
-    const clean = cleanMessageText(raw as LooseMessage);
-    if (clean?.role === "user") {
-      lastUserIndex = i;
-      break;
-    }
-  }
-
+  const lastUserIndex = lastCleanUserIndex(messages);
   const out: { role: "user" | "assistant"; text: string }[] = [...userTurn];
-  if (out.length === 0 && lastUserIndex >= 0) {
-    const fallbackUser = cleanMessageText(messages[lastUserIndex] as LooseMessage);
-    if (fallbackUser) out.push(fallbackUser);
-  }
   const start = lastUserIndex >= 0 ? lastUserIndex + 1 : 0;
   for (let i = start; i < messages.length; i++) {
     const raw = messages[i];
@@ -636,7 +830,8 @@ export type AgentCoreMemoryOptions = {
  *   visibility, exact user edits, and immediate verifiable deletion.
  * - Automatic turn capture writes clean conversational events via CreateEvent (idempotent on
  *   operationId) so AgentCore strategies can extract durable facts asynchronously.
- * - Recall retrieves records scoped to `/users/<orgId>/<personId>` and wraps every record in
+ * - Recall retrieves records scoped via `namespacePath = "/users/<orgId>_<personId>/"` (covering
+ *   direct records plus extracted `/facts/` and `/preferences/`) and wraps every record in
  *   `recalledMemory(...)` so `seenAddress()` ignores URLs from memory.
  */
 export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
@@ -684,6 +879,10 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
         const person = verifiedPersonFor(ctx.memory.scope, ctx.session.auth.current);
         if (!person) return;
         if (ctx.abortSignal.aborted) return;
+        // Skip Mac sleep-resume reply() continuations: they carry no new person message.
+        if (ctx.session.auth.current?.attributes.mac_rest_for) return;
+        // Never feed a turn that forgot a memory back into strategy extraction.
+        if (turnInvokedForget(ctx.messages)) return;
         const clean = extractCleanTurnMessages(ctx.messages, ctx.turn.input);
         if (clean.length === 0) return;
         try {
@@ -764,7 +963,9 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
 
         forget: defineTool({
           description:
-            "Forget a saved memory by its ID, or find and forget matching memories when the person asks to forget something.",
+            "Forget one saved memory by its exact ID. If you do not know the ID yet, call with " +
+            "`query` alone first to inspect matching candidate memories without deleting anything, " +
+            "then call again with `id` for only the specific memory the person asked to forget.",
           inputSchema: z
             .strictObject({
               id: z
@@ -773,7 +974,7 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
                 .min(1)
                 .max(128)
                 .optional()
-                .describe("Exact memory ID from list to delete."),
+                .describe("Exact memory ID from list or a candidate search to delete."),
               query: z
                 .string()
                 .trim()
@@ -781,54 +982,54 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
                 .max(400)
                 .optional()
                 .describe(
-                  "Short description of the memory to find and delete when no ID is known.",
+                  "Search query to list candidate memories without deleting anything when no ID is known.",
                 ),
             })
             .superRefine((input, issueCtx) => {
               if (!input.id && !input.query) {
                 issueCtx.addIssue({
                   code: "custom",
-                  message: "Provide either id or query.",
+                  message: "Provide either id to delete or query to inspect candidates.",
+                });
+              }
+              if (input.id && input.query) {
+                issueCtx.addIssue({
+                  code: "custom",
+                  message: "Provide either id or query, not both.",
                 });
               }
             }),
           label: {
             start: () => "Forgetting memory",
-            complete: () => "Forgot memory",
+            complete: () => "Updated memory",
           },
           async execute({ id, query }, toolCtx) {
             const person = samePerson(toolCtx.session.auth.current);
-            const deletedIds: string[] = [];
             if (id) {
               const removed = await store.remove(person, id, { signal: toolCtx.abortSignal });
-              if (removed) deletedIds.push(id);
-            } else if (query) {
-              const matches = await store.retrieve(person, query, {
-                topK: 5,
-                signal: toolCtx.abortSignal,
-              });
-              for (const match of matches) {
-                const removed = await store.remove(person, match.id, {
-                  signal: toolCtx.abortSignal,
+              if (removed) {
+                await publish({
+                  id: eventId("memory.deleted", person.personId, id),
+                  version: 1,
+                  time: new Date().toISOString(),
+                  org: person.orgId,
+                  person: person.personId,
+                  session: toolCtx.session.id,
+                  turn: toolCtx.session.turn.id,
+                  type: "memory.deleted",
+                  data: { memory: id },
                 });
-                if (removed) deletedIds.push(match.id);
               }
+              return { deleted: removed, id };
             }
-            const time = new Date().toISOString();
-            for (const deletedId of deletedIds) {
-              await publish({
-                id: eventId("memory.deleted", person.personId, deletedId),
-                version: 1,
-                time,
-                org: person.orgId,
-                person: person.personId,
-                session: toolCtx.session.id,
-                turn: toolCtx.session.turn.id,
-                type: "memory.deleted",
-                data: { memory: deletedId },
-              });
-            }
-            return { deleted: deletedIds.length, ids: deletedIds };
+            const matches = await store.retrieve(person, query ?? "", {
+              topK: 5,
+              signal: toolCtx.abortSignal,
+            });
+            return {
+              deleted: false,
+              candidates: matches.map((match) => ({ id: match.id, content: match.content })),
+            };
           },
         }),
 

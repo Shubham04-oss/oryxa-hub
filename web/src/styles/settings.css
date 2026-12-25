@@ -853,15 +853,21 @@ header > .settings-line {
 .memory-edit {
   display: flex;
   flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
 
-.memory-edit .field {
-  flex: 1;
-  min-width: 180px;
+.memory-edit .memory-textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 12px;
+  resize: vertical;
+  border-radius: var(--radius-card);
+}
+
+.memory-edit .settings-actions {
+  justify-content: flex-end;
 }
 
 .memory-undo {

@@ -448,9 +448,13 @@ policy or `HUB_MEMORY_ID` is created until you turn it on, and Settings hides th
 1. **Turn it on:** set `agentcore_memory = true` (and `memory_region`, default `"ap-south-1"`) in
    `dev.tfvars`.
 2. **Apply:** run `tofu plan -var-file=dev.tfvars -out=dev.tfplan` and `tofu apply dev.tfplan`.
-   This provisions the `aws_bedrockagentcore_memory` resource, its `SEMANTIC` and `USER_PREFERENCE`
-   extraction strategies, a least-privilege IAM policy on `hub_task` scoped strictly to that
-   memory's ARN, and injects `HUB_MEMORY_ID` and `HUB_MEMORY_REGION` into the `hub` container.
+   This provisions the `aws_bedrockagentcore_memory` resource, its `SEMANTIC` (`/users/{actorId}/facts/`)
+   and `USER_PREFERENCE` (`/users/{actorId}/preferences/`) extraction strategies, a least-privilege
+   IAM policy on `hub_task` scoped strictly to that memory's ARN (including `ListSessions`,
+   `ListEvents` and `DeleteEvent` for complete deletion), and injects `HUB_MEMORY_ID` and
+   `HUB_MEMORY_REGION` into the `hub` container. Note that while the memory store lives in Mumbai
+   (`ap-south-1`), AWS's built-in extraction strategies may process memory text across Asia-Pacific
+   cross-region Bedrock inference profiles.
 3. **Deploy** the hub so the running ECS service picks up the new task definition.
 4. **Check it:** tell your agent to remember a preference in one chat, open a new chat and ask about
    it, then open **Settings → Memory** to inspect, edit or forget it. If memory calls fail, the hub

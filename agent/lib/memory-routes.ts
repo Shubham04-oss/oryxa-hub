@@ -51,7 +51,7 @@ const now = () => new Date().toISOString();
 /**
  * Settings → Memory routes under /eve/v1/hub/memories (ORY-399).
  * Identity comes strictly from verified session auth; every operation is partitioned to the
- * caller's `/users/<orgId>/<personId>` namespace and verifies ownership before update/delete.
+ * caller's `/users/<orgId>_<personId>/` namespace prefix and verifies ownership before update/delete.
  */
 export function memoryHandlers(
   settings: WorkosSettings | null,

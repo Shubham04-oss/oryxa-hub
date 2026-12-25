@@ -17,11 +17,14 @@ import { HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { printable } from "#lib/logs.ts";
 import {
   agentCoreMemory,
+  belongsToNamespace,
   extractCleanTurnMessages,
   memoryActorId,
   memoryFromEnv,
   memoryNamespace,
   memoryStore,
+  turnInvokedForget,
+  unwrapMemoryText,
 } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { seenAddress } from "#lib/read-page.ts";
@@ -89,6 +92,7 @@ const completedCtx = (opts: {
   operationId: string;
   input: readonly unknown[];
   messages: readonly unknown[];
+  auth?: SessionAuthContext;
 }): MemoryTurnCompletedContext =>
   ({
     abortSignal: new AbortController().signal,
@@ -98,7 +102,7 @@ const completedCtx = (opts: {
     memory: { slot: "person", scope: scopeFor(opts.orgId, opts.personId) },
     session: {
       id: opts.sessionId,
-      auth: { current: authFor(opts.orgId, opts.personId) },
+      auth: { current: opts.auth ?? authFor(opts.orgId, opts.personId) },
     },
   }) as unknown as MemoryTurnCompletedContext;
 
@@ -164,7 +168,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     }
   };
 
-  test("memoryFromEnv returns null when unset, validates settings, and partitions strictly by [orgId, personId]", () => {
+  test("memoryFromEnv returns null when unset, restricts endpoint to loopback, and partitions by slash-terminated [orgId, personId]", () => {
     assert.equal(memoryFromEnv({}), null);
     assert.deepEqual(
       memoryFromEnv({
@@ -174,23 +178,75 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       }),
       { memoryId: MEMORY_ID, region: MEMORY_REGION, endpoint: standIn.url },
     );
+    assert.deepEqual(
+      memoryFromEnv({
+        HUB_MEMORY_ID: MEMORY_ID,
+        HUB_MEMORY_ENDPOINT: "https://localhost:4300",
+      }),
+      { memoryId: MEMORY_ID, region: "ap-south-1", endpoint: "https://localhost:4300" },
+    );
+    assert.deepEqual(
+      memoryFromEnv({
+        HUB_MEMORY_ID: MEMORY_ID,
+        HUB_MEMORY_ENDPOINT: "http://[::1]:4300",
+      }),
+      { memoryId: MEMORY_ID, region: "ap-south-1", endpoint: "http://[::1]:4300" },
+    );
     assert.deepEqual(memoryFromEnv({ HUB_MEMORY_ID: MEMORY_ID }), {
       memoryId: MEMORY_ID,
       region: "ap-south-1",
       endpoint: undefined,
     });
     assert.throws(() => memoryFromEnv({ HUB_MEMORY_ID: "../bad" }));
-    assert.throws(() =>
-      memoryFromEnv({ HUB_MEMORY_ID: MEMORY_ID, HUB_MEMORY_ENDPOINT: "http://evil.example" }),
-    );
+    for (const badEndpoint of [
+      "http://evil.example",
+      "https://evil.example",
+      "https://bedrock-agentcore.ap-south-1.amazonaws.com",
+      "ftp://127.0.0.1:4300",
+    ]) {
+      assert.throws(
+        () => memoryFromEnv({ HUB_MEMORY_ID: MEMORY_ID, HUB_MEMORY_ENDPOINT: badEndpoint }),
+        badEndpoint,
+      );
+    }
 
-    assert.equal(
-      memoryNamespace({ orgId: ORG_A, personId: PERSON_A }),
-      `/users/${ORG_A}/${PERSON_A}`,
-    );
+    const nsA = memoryNamespace({ orgId: ORG_A, personId: PERSON_A });
+    assert.equal(nsA, `/users/${ORG_A}_${PERSON_A}/`);
     assert.equal(memoryActorId({ orgId: ORG_A, personId: PERSON_A }), `${ORG_A}_${PERSON_A}`);
     assert.throws(() => memoryNamespace({ orgId: "../x", personId: PERSON_A }));
     assert.throws(() => memoryNamespace({ orgId: ORG_A, personId: "not-a-uuid" }));
+
+    // Prefix ownership checks: matches direct + strategy sub-namespaces, rejects collisions/foreign/traversal.
+    assert.equal(belongsToNamespace([nsA], nsA), true);
+    assert.equal(belongsToNamespace([`/users/${ORG_A}_${PERSON_A}`], nsA), true);
+    assert.equal(belongsToNamespace([`${nsA}facts/`], nsA), true);
+    assert.equal(belongsToNamespace([`${nsA}preferences/`], nsA), true);
+    assert.equal(belongsToNamespace([`/users/${ORG_A}_${PERSON_A}2/`], nsA), false);
+    assert.equal(belongsToNamespace([`/users/${ORG_A}_${PERSON_B}/`], nsA), false);
+    assert.equal(belongsToNamespace([`${nsA}../${ORG_A}_${PERSON_B}/`], nsA), false);
+    assert.equal(belongsToNamespace([nsA, `/users/${ORG_A}_${PERSON_B}/`], nsA), false);
+    assert.equal(belongsToNamespace([], nsA), false);
+    assert.equal(belongsToNamespace(undefined, nsA), false);
+
+    // Preference JSON unwrapping handles AWS USER_PREFERENCE payloads while preserving normal text/JSON.
+    assert.equal(
+      unwrapMemoryText(
+        JSON.stringify({
+          context: "The user asked for oat milk in coffee.",
+          preference: "Prefers oat milk in coffee",
+          categories: ["food", "beverages"],
+        }),
+      ),
+      "Prefers oat milk in coffee",
+    );
+    assert.equal(
+      unwrapMemoryText(
+        JSON.stringify({ context: "Only context here", preference: "", categories: [] }),
+      ),
+      "Only context here",
+    );
+    assert.equal(unwrapMemoryText("Plain fact text."), "Plain fact text.");
+    assert.equal(unwrapMemoryText('{"port":3000}'), '{"port":3000}');
   });
 
   test("slot scope turns memory off for unauthenticated, non-user, and mismatched callers", async () => {
@@ -350,8 +406,8 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     const forgetB = (await toolsB.forget.execute(
       { id: savedA.memory.id },
       toolExecCtx(ORG_A, PERSON_B, "ses_b"),
-    )) as { deleted: number; ids: string[] };
-    assert.deepEqual(forgetB, { deleted: 0, ids: [] });
+    )) as { deleted: boolean; id: string };
+    assert.deepEqual(forgetB, { deleted: false, id: savedA.memory.id });
     assert.equal(standIn.records.has(savedA.memory.id), true);
 
     // Defense-in-depth: even if the backend somehow leaked another namespace in retrieve/list,
@@ -359,7 +415,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     standIn.state.injectWrongNamespace = {
       memoryRecordId: "mem_leaked_other_org",
       memoryId: MEMORY_ID,
-      namespaces: [`/users/${ORG_B}/${PERSON_A}`],
+      namespaces: [`/users/${ORG_B}_${PERSON_A}/`],
       content: { text: "Secret from another org" },
       memoryStrategyId: "direct",
       createdAt: Date.now() / 1000,
@@ -370,29 +426,165 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     assert.deepEqual(await store.retrieve({ orgId: ORG_A, personId: PERSON_B }, "Secret"), []);
   });
 
-  test("person__forget removes memories by query or ID so subsequent recall does not return them", async () => {
+  test("recalls, lists, edits (preserving sub-namespace), and deletes AWS-extracted /facts/ and /preferences/ JSON records via namespacePath", async () => {
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+    const store = memoryStore(standIn.settings);
+    const personA = { orgId: ORG_A, personId: PERSON_A };
+    const actorA = memoryActorId(personA);
+    const nsPrefix = memoryNamespace(personA);
+
+    // Direct save lands under `/users/<actorId>/`.
+    const direct = await store.save(personA, "Leads the Mumbai platform team.");
+
+    // Simulate AWS SEMANTIC and USER_PREFERENCE strategy extraction from captured turns.
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_ext_1",
+        operationId: "op_ext_1",
+        input: [{ role: "user", content: "I prefer dark mode and concise bulleted updates." }],
+        messages: [
+          { role: "user", content: "I prefer dark mode and concise bulleted updates." },
+          { role: "assistant", content: "Got it." },
+        ],
+      }),
+    );
+    const extracted = standIn.simulateExtraction(actorA);
+    assert.equal(extracted.length, 1);
+    assert.deepEqual(extracted[0]?.namespaces, [`/users/${actorA}/preferences/`]);
+
+    const fact = standIn.addExtractedFact(actorA, "Deployed service to ap-south-1.");
+    const pref = standIn.addExtractedPreference(actorA, {
+      context: "The user asked for all morning briefs at 08:00 IST.",
+      preference: "Prefers morning briefs at 08:00 IST",
+      categories: ["schedule", "briefs"],
+    });
+
+    // List and recall use slash-terminated `namespacePath` and return all direct + extracted records
+    // with USER_PREFERENCE JSON unwrapped into clean readable text.
+    const listed = await store.list(personA);
+    assert.equal(listed.length, 4);
+    assert.ok(
+      listed.some((m) => m.id === direct.id && m.content === "Leads the Mumbai platform team."),
+    );
+    assert.ok(
+      listed.some(
+        (m) => m.id === fact.memoryRecordId && m.content === "Deployed service to ap-south-1.",
+      ),
+    );
+    assert.ok(
+      listed.some(
+        (m) => m.id === pref.memoryRecordId && m.content === "Prefers morning briefs at 08:00 IST",
+      ),
+    );
+    assert.equal(
+      listed.some((m) => m.content.includes('"categories"')),
+      false,
+      "preference JSON must be unwrapped before surfacing",
+    );
+
+    const recalled = await provider.recall["turn.started"](
+      startedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_ext_2",
+        input: "morning brief preference",
+      }),
+    );
+    assert.ok(recalled);
+    assert.equal(recalled.messages.length, 4);
+    assert.ok(
+      recalled.messages.some((m) => m.content.includes("Prefers morning briefs at 08:00 IST")),
+    );
+    assert.equal(
+      recalled.messages.some((m) => m.content.includes('"categories"')),
+      false,
+    );
+
+    // Verify wire calls used slash-terminated `namespacePath` (never unslashed exact `namespace`).
+    const listCall = standIn.calls.find((c) => c.path.endsWith("/memoryRecords"));
+    const retrieveCall = standIn.calls.find((c) => c.path.endsWith("/retrieve"));
+    assert.equal(listCall?.body.namespacePath, nsPrefix);
+    assert.equal(listCall?.body.namespace, undefined);
+    assert.equal(retrieveCall?.body.namespacePath, nsPrefix);
+    assert.equal(retrieveCall?.body.namespace, undefined);
+
+    // Updating an extracted `/facts/` or `/preferences/` record preserves its original sub-namespace.
+    const editedFact = await store.update(
+      personA,
+      fact.memoryRecordId,
+      "Deployed service to eu-central-1.",
+    );
+    assert.equal(editedFact?.content, "Deployed service to eu-central-1.");
+    assert.deepEqual(standIn.records.get(fact.memoryRecordId)?.namespaces, [
+      `/users/${actorA}/facts/`,
+    ]);
+
+    const editedPref = await store.update(
+      personA,
+      pref.memoryRecordId,
+      "Prefers morning briefs at 08:15 IST",
+    );
+    assert.equal(editedPref?.content, "Prefers morning briefs at 08:15 IST");
+    assert.deepEqual(standIn.records.get(pref.memoryRecordId)?.namespaces, [
+      `/users/${actorA}/preferences/`,
+    ]);
+
+    // Deleting an extracted `/facts/` record succeeds using its own namespace.
+    assert.equal(await store.remove(personA, fact.memoryRecordId), true);
+    assert.equal(standIn.records.has(fact.memoryRecordId), false);
+  });
+
+  test("person__forget never bulk-deletes query results: query returns candidates and only explicit ID deletes", async () => {
     const provider = agentCoreMemory({ settings: () => standIn.settings });
     const tools = await provider.tools?.(
       toolsCtx({ orgId: ORG_A, personId: PERSON_A, sessionId: "ses_f1" }),
     );
     assert.ok(tools);
 
-    await tools.remember.execute(
+    const oatMilk = (await tools.remember.execute(
       { text: "Drinks oat milk espresso every morning." },
       toolExecCtx(ORG_A, PERSON_A, "ses_f1"),
-    );
-    const keep = (await tools.remember.execute(
-      { text: "Deploys backend services to ap-south-1." },
+    )) as { memory: { id: string } };
+    const allergy = (await tools.remember.execute(
+      { text: "Severe penicillin allergy." },
       toolExecCtx(ORG_A, PERSON_A, "ses_f1"),
     )) as { memory: { id: string } };
     published();
 
-    // "Forget that" via query deletes only the matching coffee memory.
-    const forgot = (await tools.forget.execute(
-      { query: "oat milk espresso" },
+    // Schema refuses passing neither id nor query, or both together.
+    const std =
+      "~standard" in tools.forget.inputSchema ? tools.forget.inputSchema["~standard"] : null;
+    assert.ok(
+      std && typeof std === "object" && "validate" in std && typeof std.validate === "function",
+    );
+    const emptyCheck = await std.validate({});
+    assert.ok("issues" in emptyCheck && (emptyCheck.issues?.length ?? 0) > 0);
+    const bothCheck = await std.validate({ id: oatMilk.memory.id, query: "oat milk" });
+    assert.ok("issues" in bothCheck && (bothCheck.issues?.length ?? 0) > 0);
+
+    // Calling forget with `query` inspects top-K candidates WITHOUT deleting anything — even when
+    // real AWS RetrieveMemoryRecords returns unrelated records like the penicillin allergy!
+    const search = (await tools.forget.execute(
+      { query: "oat milk" },
       toolExecCtx(ORG_A, PERSON_A, "ses_f1"),
-    )) as { deleted: number; ids: string[] };
-    assert.equal(forgot.deleted, 1);
+    )) as { deleted: boolean; candidates: { id: string; content: string }[] };
+    assert.equal(search.deleted, false);
+    assert.equal(search.candidates.length, 2, "realistic AWS top-K includes unrelated records");
+    assert.equal(search.candidates[0]?.id, oatMilk.memory.id);
+    assert.ok(search.candidates.some((c) => c.id === allergy.memory.id));
+    assert.equal(standIn.records.has(oatMilk.memory.id), true);
+    assert.equal(standIn.records.has(allergy.memory.id), true);
+    assert.deepEqual(published(), []);
+
+    // After inspecting candidates, deleting ONLY the explicit oat milk ID removes oat milk
+    // while leaving the penicillin allergy completely intact.
+    const forgot = (await tools.forget.execute(
+      { id: oatMilk.memory.id },
+      toolExecCtx(ORG_A, PERSON_A, "ses_f1"),
+    )) as { deleted: boolean; id: string };
+    assert.deepEqual(forgot, { deleted: true, id: oatMilk.memory.id });
 
     const afterForget = await provider.recall["turn.started"](
       startedCtx({
@@ -402,16 +594,23 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
         input: "What espresso do I drink?",
       }),
     );
-    assert.equal(afterForget, null);
+    assert.ok(afterForget);
+    assert.equal(
+      afterForget.messages.some(
+        (m) => m.id === oatMilk.memory.id || m.content.includes("oat milk"),
+      ),
+      false,
+    );
 
-    // Unrelated memory remains intact.
     const remaining = (await tools.list.execute({}, toolExecCtx(ORG_A, PERSON_A, "ses_f2"))) as {
-      memories: { id: string }[];
+      memories: { id: string; content: string }[];
     };
     assert.deepEqual(
       remaining.memories.map((m) => m.id),
-      [keep.memory.id],
+      [allergy.memory.id],
     );
+    assert.equal(remaining.memories[0]?.content, "Severe penicillin allergy.");
+
     const evs = published();
     assert.equal(evs.length, 1);
     assert.equal(evs[0]?.type, "memory.deleted");
@@ -527,6 +726,206 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
         },
       },
     ]);
+  });
+
+  test("capture skips forget turns, no-user-message turns, and Mac sleep-resume reply() turns", async () => {
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+
+    // 1. Empty or injected-only turn.input -> skipped (never falls back to an older user message).
+    const earlierHistory = [
+      { role: "user", content: "Old user message that must not be re-captured." },
+      { role: "assistant", content: "Continuation reply." },
+    ];
+    assert.deepEqual(extractCleanTurnMessages(earlierHistory, []), []);
+    assert.deepEqual(
+      extractCleanTurnMessages(earlierHistory, [
+        { role: "user", kind: "memory.load", content: "<recalled_memory>old</recalled_memory>" },
+        { role: "user", origin: "injected", content: "framework prompt" },
+      ]),
+      [],
+    );
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_1",
+        operationId: "op_skip_empty",
+        input: [],
+        messages: earlierHistory,
+      }),
+    );
+
+    // 2. Mac sleep-resume reply() turn (carries mac_rest_for attribute) -> skipped even if eve's
+    // activeTurn passes the earlier user message as turn.input.
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_1",
+        operationId: "op_skip_rest",
+        input: [{ role: "user", content: "Paused Mac turn message" }],
+        messages: [
+          { role: "user", content: "Paused Mac turn message" },
+          { role: "assistant", content: "Half a wo\n\nYour Mac is asleep." },
+          { role: "assistant", content: "rd. Done." },
+        ],
+        auth: {
+          ...authFor(ORG_A, PERSON_A),
+          attributes: {
+            org_id: ORG_A,
+            person_id: PERSON_A,
+            role: "member",
+            mac_seat: "claude",
+            mac_rest_for: "turn_0",
+          },
+        },
+      }),
+    );
+
+    // 3. Turn invoking person__forget directly -> skipped so forgotten facts are never re-learned.
+    const forgetMessages = [
+      { role: "user", content: "Forget that I drink oat milk." },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "c_f1",
+            toolName: "person__forget",
+            input: { id: "mem_1" },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c_f1",
+            toolName: "person__forget",
+            output: { type: "json", value: { deleted: true, id: "mem_1" } },
+          },
+        ],
+      },
+      { role: "assistant", content: "Forgot that." },
+    ];
+    assert.equal(turnInvokedForget(forgetMessages), true);
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_2",
+        operationId: "op_skip_forget_direct",
+        input: [{ role: "user", content: "Forget that I drink oat milk." }],
+        messages: forgetMessages,
+      }),
+    );
+
+    // 4. Turn invoking person__forget via eve__tool -> also skipped.
+    const viaEveTool = [
+      { role: "user", content: "Forget my old address." },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "c_f2",
+            toolName: "eve__tool",
+            input: { name: "person__forget", input: { id: "mem_2" } },
+          },
+        ],
+      },
+      { role: "assistant", content: "Forgot it." },
+    ];
+    assert.equal(turnInvokedForget(viaEveTool), true);
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_2",
+        operationId: "op_skip_forget_evetool",
+        input: [{ role: "user", content: "Forget my old address." }],
+        messages: viaEveTool,
+      }),
+    );
+    assert.equal(standIn.events.length, 0);
+
+    // 5. A later normal turn in the same session after an earlier forget turn IS still captured.
+    const laterTurn = [
+      ...forgetMessages,
+      { role: "user", content: "I prefer green tea now." },
+      { role: "assistant", content: "Noted." },
+    ];
+    assert.equal(turnInvokedForget(laterTurn), false);
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_2",
+        operationId: "op_later_normal",
+        input: [{ role: "user", content: "I prefer green tea now." }],
+        messages: laterTurn,
+      }),
+    );
+    assert.equal(standIn.events.length, 1);
+  });
+
+  test("clear deletes direct, /facts/, /preferences/ records AND paginated raw events across sessions", async () => {
+    const store = memoryStore(standIn.settings);
+    const personA = { orgId: ORG_A, personId: PERSON_A };
+    const personB = { orgId: ORG_A, personId: PERSON_B };
+    const actorA = memoryActorId(personA);
+    const actorB = memoryActorId(personB);
+
+    // Seed direct, extracted /facts/, and extracted /preferences/ records for Person A.
+    await store.save(personA, "Direct memory A");
+    standIn.addExtractedFact(actorA, "Extracted fact A");
+    standIn.addExtractedPreference(actorA, { preference: "Extracted preference A" });
+
+    // Seed 3 sessions x 3 events = 9 raw events for Person A, and 1 session for Person B.
+    for (let s = 0; s < 3; s++) {
+      for (let e = 0; e < 3; e++) {
+        await store.recordEvent(personA, {
+          sessionId: `ses_a_${s}`,
+          clientToken: `tok_a_${s}_${e}`,
+          messages: [{ role: "user", text: `Session ${s} event ${e}` }],
+        });
+      }
+    }
+    await store.save(personB, "Direct memory B");
+    await store.recordEvent(personB, {
+      sessionId: "ses_b_0",
+      clientToken: "tok_b_0",
+      messages: [{ role: "user", text: "Person B private event" }],
+    });
+
+    // Force multi-page pagination on ListSessions, ListEvents, and ListMemoryRecords.
+    standIn.state.maxPageSize = 2;
+    const cleared = await store.clear(personA);
+    assert.deepEqual(cleared, { deleted: 3, deletedEvents: 9 });
+    assert.deepEqual(await store.list(personA), []);
+    assert.equal(
+      standIn.events.filter((e) => e.actorId === actorA).length,
+      0,
+      "all raw events for actor A must be deleted",
+    );
+
+    // Re-running extraction after clear creates zero re-extracted records for actor A.
+    assert.deepEqual(standIn.simulateExtraction(actorA), []);
+
+    // Person B's records and raw events are untouched.
+    assert.equal((await store.list(personB)).length, 1);
+    assert.equal(standIn.events.filter((e) => e.actorId === actorB).length, 1);
+
+    // Clearing when 0 memory records exist still deletes raw events.
+    await store.recordEvent(personA, {
+      sessionId: "ses_only_events",
+      clientToken: "tok_only_events",
+      messages: [{ role: "user", text: "Event with no extracted record yet" }],
+    });
+    const clearedEventsOnly = await store.clear(personA);
+    assert.deepEqual(clearedEventsOnly, { deleted: 0, deletedEvents: 1 });
+    assert.equal(standIn.events.filter((e) => e.actorId === actorA).length, 0);
   });
 
   test("recall and capture fail open on 503 or timeout and never log content, queries, or emails", async () => {
@@ -870,11 +1269,33 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
       404,
     );
 
-    // Alice clears remaining memories via DELETE /memories; Bob's memory stays untouched!
+    // Alice clears remaining memories via DELETE /memories (also purging extracted records + raw events);
+    // Bob's memory stays untouched!
+    memStandIn.addExtractedPreference(memoryActorId(alice.person), {
+      preference: "Alice's extracted preference",
+    });
+    await memoryStore(memStandIn.settings).recordEvent(alice.person, {
+      sessionId: "ses_alice_http",
+      clientToken: "tok_alice_http_1",
+      messages: [{ role: "user", text: "Alice raw event" }],
+    });
+    const listBeforeClear = await callMemory(routes, alice.cookie, "GET", "memories");
+    assert.ok(
+      (listBeforeClear.body.memories as { content: string }[]).some(
+        (m) => m.content === "Alice's extracted preference",
+      ),
+      "GET /memories unwraps extracted preference JSON",
+    );
+
     const cleared = await callMemory(routes, alice.cookie, "DELETE", "memories");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.body, { ok: true, deleted: 1 });
+    assert.deepEqual(cleared.body, { ok: true, deleted: 2 });
     assert.deepEqual((await callMemory(routes, alice.cookie, "GET", "memories")).body.memories, []);
+    assert.equal(
+      memStandIn.events.filter((e) => e.actorId === memoryActorId(alice.person)).length,
+      0,
+      "DELETE /memories purges raw conversation events too",
+    );
     assert.deepEqual(
       (
         (await callMemory(routes, bob.cookie, "GET", "memories")).body.memories as { id: string }[]
@@ -908,15 +1329,28 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
     assert.equal(down.body.code, "memory_unavailable");
   });
 
-  test("member.removed clears the removed member's memories and stays resilient when memory is down", async () => {
+  test("member.removed clears the removed member's direct, extracted records and raw events, staying resilient when memory is down", async () => {
     const owner = await signedIn("org_mem_team", "user_owner_t", "owner@example.com");
     const member1 = await signedIn("org_mem_team", "user_member_t1", "member1@example.com");
     const member2 = await signedIn("org_mem_team", "user_member_t2", "member2@example.com");
     const store = memoryStore(memStandIn.settings);
 
     await store.save(owner.person, "Owner note must survive");
+    await store.recordEvent(owner.person, {
+      sessionId: "ses_owner",
+      clientToken: "tok_owner_1",
+      messages: [{ role: "user", text: "Owner event must survive" }],
+    });
     await store.save(member1.person, "Removed member note 1");
-    await store.save(member1.person, "Removed member note 2");
+    memStandIn.addExtractedFact(memoryActorId(member1.person), "Removed member extracted fact");
+    memStandIn.addExtractedPreference(memoryActorId(member1.person), {
+      preference: "Removed member extracted preference",
+    });
+    await store.recordEvent(member1.person, {
+      sessionId: "ses_m1",
+      clientToken: "tok_m1_1",
+      messages: [{ role: "user", text: "Removed member raw event" }],
+    });
     await store.save(member2.person, "Second member note");
     published();
 
@@ -934,17 +1368,25 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
       return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
 
-    // Happy path: removes member1 and wipes member1's 2 memories without touching owner's.
+    // Happy path: removes member1 and wipes direct + extracted records + raw events without touching owner's.
     const r1 = await removeMember(member1.person.personId);
     assert.equal(r1.status, 200);
     assert.deepEqual(await store.list(member1.person), []);
+    assert.equal(
+      memStandIn.events.filter((e) => e.actorId === memoryActorId(member1.person)).length,
+      0,
+    );
     assert.equal((await store.list(owner.person)).length, 1);
+    assert.equal(
+      memStandIn.events.filter((e) => e.actorId === memoryActorId(owner.person)).length,
+      1,
+    );
 
     const evs = published();
     const clearedEvent = evs.find((e) => e.type === "memory.cleared");
     assert.ok(clearedEvent && clearedEvent.type === "memory.cleared");
     assert.equal(clearedEvent.person, member1.person.personId);
-    assert.equal(clearedEvent.data.deleted, 2);
+    assert.equal(clearedEvent.data.deleted, 3);
 
     // Fault-tolerance: when AgentCore Memory is down (503), member removal still succeeds and logs IDs only.
     memStandIn.state.down = true;

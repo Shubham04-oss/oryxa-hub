@@ -1,6 +1,7 @@
 # Scoped per-person AgentCore Memory (ORY-363, ORY-399). Off until `agentcore_memory` is true.
-# Explicit saves/edits/deletes use direct memory records under `/users/<orgId>/<personId>`, while
-# turn-capture events feed built-in semantic and user-preference strategies per `<orgId>_<personId>`.
+# Direct records live under `/users/<orgId>_<personId>/`, while turn-capture events (actorId =
+# `<orgId>_<personId>`) feed built-in semantic and user-preference strategies under
+# `/users/{actorId}/facts/` and `/users/{actorId}/preferences/`, all queried via `namespacePath`.
 resource "aws_bedrockagentcore_memory" "main" {
   count                 = var.agentcore_memory ? 1 : 0
   region                = var.memory_region
@@ -16,7 +17,7 @@ resource "aws_bedrockagentcore_memory_strategy" "semantic" {
   name                = "semantic"
   type                = "SEMANTIC"
   description         = "Extracts durable facts per person"
-  namespace_templates = ["/users/{actorId}/facts"]
+  namespace_templates = ["/users/{actorId}/facts/"]
 }
 
 resource "aws_bedrockagentcore_memory_strategy" "user_preference" {
@@ -26,7 +27,7 @@ resource "aws_bedrockagentcore_memory_strategy" "user_preference" {
   name                = "user_preference"
   type                = "USER_PREFERENCE"
   description         = "Extracts user preferences per person"
-  namespace_templates = ["/users/{actorId}/preferences"]
+  namespace_templates = ["/users/{actorId}/preferences/"]
   depends_on          = [aws_bedrockagentcore_memory_strategy.semantic]
 }
 
@@ -40,6 +41,7 @@ resource "aws_iam_role_policy" "hub_memory" {
       Effect = "Allow"
       Action = [
         "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListSessions",
         "bedrock-agentcore:ListEvents",
         "bedrock-agentcore:DeleteEvent",
         "bedrock-agentcore:RetrieveMemoryRecords",
