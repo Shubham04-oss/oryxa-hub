@@ -13,6 +13,21 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/auth-person.ts: insert into identity", "part of person.created: how they arrive"],
   ["agent/lib/auth-person.ts: insert into profile", "part of person.created: their empty page"],
   ["agent/lib/auth-person.ts: insert into agent", "agent.created"],
+  ["agent/lib/brief.ts: insert into conversation", "conversation.started"],
+  [
+    "agent/lib/brief.ts: update conversation",
+    "none: links eve session and marks brief conversation active",
+  ],
+  [
+    "agent/lib/brief.ts: update conversation",
+    "none: clears brief conversation turn_state to idle after non-completed turn",
+  ],
+  ["agent/lib/brief.ts: update schedule_occurrence", "none: the turn's own turn.failed says so"],
+  ["agent/lib/brief.ts: insert into brief", "brief.sent"],
+  [
+    "agent/lib/brief.ts: update conversation",
+    "part of brief.sent: records brief summary and marks conversation idle",
+  ],
   [
     "agent/lib/connections.ts: insert into connection",
     "none: a link nobody has finished; finishing it is connection.connected",
@@ -36,6 +51,31 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/hub-routes.ts: insert into conversation", "conversation.started"],
   ["agent/lib/hub-routes.ts: update conversation", "conversation.changed"],
+  [
+    "agent/lib/scheduler.ts: update schedule_occurrence",
+    "none: records occurrence outcome (dispatched, skipped, or failed)",
+  ],
+  ["agent/lib/scheduler.ts: insert into schedule", "schedule.created"],
+  [
+    "agent/lib/scheduler.ts: update schedule",
+    "none: soft-removes uncommitted schedule row when EventBridge CreateSchedule fails",
+  ],
+  ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
+  ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
+  ["agent/lib/scheduler.ts: update schedule", "schedule.removed"],
+  [
+    "agent/lib/scheduler.ts: insert into schedule_occurrence",
+    "none: idempotent occurrence claim for manual invoke",
+  ],
+  [
+    "agent/lib/scheduler.ts: insert into schedule_occurrence",
+    "none: exactly-once occurrence claim for EventBridge SQS tick",
+  ],
+  [
+    "agent/lib/scheduler.ts: update schedule_occurrence",
+    "none: marks skipped_disabled occurrence when schedule is inactive or removed",
+  ],
+  ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
   ["agent/lib/team-routes.ts: update agent", "agent.changed"],

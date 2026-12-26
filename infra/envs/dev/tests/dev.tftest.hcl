@@ -29,7 +29,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:logs:ap-south-1:000000000000:log-group:/oryxa-hub-dev/mock" }
   }
   mock_resource "aws_sqs_queue" {
-    defaults = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mock.fifo" }
+    defaults = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mock.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-mock.fifo"
+    }
   }
   mock_resource "aws_sns_topic" {
     defaults = { arn = "arn:aws:sns:ap-south-1:000000000000:oryxa-hub-dev-alarms" }
@@ -136,6 +139,7 @@ run "edge_forwards_only_the_web_apps_routes" {
     condition = !anytrue([
       for path in [
         "/", "/index.html", "/eve/v1/info", "/eve/v1/slack", "/eve/v1/callback/x",
+        "/eve/v1/internal/schedules/warm",
         "/eve/v1/connections/x/callback/y", "/.well-known/workflow/v1/flow",
         "/.well-known/workflow/v1/webhook/x", "/x/eve/v1/health", "/eve/v1/health/x",
         "/eve/v1/sessions", "/eve/v1/auth", "/eve/v1/auth/", "/eve/v1/hub", "/eve/v1/hub/",
@@ -815,5 +819,155 @@ run "agentcore_memory_supports_custom_region" {
       local.hub_environment.HUB_MEMORY_REGION == "us-east-1"
     )
     error_message = "memory_region must propagate to the memory resource, strategies, and HUB_MEMORY_REGION."
+  }
+}
+
+run "scheduler_is_off_by_default" {
+  assert {
+    condition = (
+      length(aws_scheduler_schedule_group.main) == 0 &&
+      length(aws_sqs_queue.schedules) == 0 &&
+      length(aws_sqs_queue.schedules_dead) == 0 &&
+      length(aws_iam_role.scheduler_delivery) == 0 &&
+      length(aws_iam_role_policy.scheduler_delivery) == 0 &&
+      length(aws_iam_role_policy.hub_scheduler) == 0 &&
+      length(aws_cloudwatch_metric_alarm.schedules_dead) == 0 &&
+      length(aws_cloudwatch_metric_alarm.schedules_waiting) == 0
+    )
+    error_message = "With scheduler off, zero EventBridge Scheduler, SQS, IAM, or alarm resources may be created."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        aws_ecs_task_definition.hub.container_definitions,
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+        aws_iam_role_policy.hub_task.policy,
+      ] : strcontains(text, "HUB_SCHEDULER_") || strcontains(text, "CreateSchedule")
+    ])
+    error_message = "With scheduler off, no task env or IAM policy may reference EventBridge Scheduler."
+  }
+}
+
+run "scheduler_provisions_fifo_queue_scoped_iam_alarms_and_hub_env_when_enabled" {
+  variables {
+    scheduler = true
+  }
+  override_resource {
+    target = aws_sqs_queue.schedules[0]
+    values = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-schedules.fifo"
+    }
+  }
+  override_resource {
+    target = aws_sqs_queue.schedules_dead[0]
+    values = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules-dead.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-schedules-dead.fifo"
+    }
+  }
+  override_resource {
+    target = aws_iam_role.scheduler_delivery[0]
+    values = { arn = "arn:aws:iam::000000000000:role/oryxa-hub-dev-scheduler-delivery" }
+  }
+  assert {
+    condition = (
+      aws_scheduler_schedule_group.main[0].name == "oryxa-hub-dev" &&
+      aws_sqs_queue.schedules[0].name == "oryxa-hub-dev-schedules.fifo" &&
+      aws_sqs_queue.schedules[0].fifo_queue == true &&
+      aws_sqs_queue.schedules[0].content_based_deduplication == true &&
+      aws_sqs_queue.schedules[0].visibility_timeout_seconds == 120 &&
+      aws_sqs_queue.schedules[0].message_retention_seconds == 10800 &&
+      aws_sqs_queue.schedules[0].sqs_managed_sse_enabled == true &&
+      jsondecode(aws_sqs_queue.schedules[0].redrive_policy) == {
+        deadLetterTargetArn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules-dead.fifo"
+        maxReceiveCount     = 5
+      } &&
+      aws_sqs_queue.schedules_dead[0].name == "oryxa-hub-dev-schedules-dead.fifo" &&
+      aws_sqs_queue.schedules_dead[0].fifo_queue == true &&
+      aws_sqs_queue.schedules_dead[0].content_based_deduplication == true &&
+      aws_sqs_queue.schedules_dead[0].message_retention_seconds == 1209600 &&
+      aws_sqs_queue.schedules_dead[0].sqs_managed_sse_enabled == true
+    )
+    error_message = "Scheduler must provision its group, encrypted FIFO queues with content-based deduplication, 120s visibility, and 5-retry DLQ."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.scheduler_delivery[0].assume_role_policy).Statement == [{
+      Effect    = "Allow"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = {
+          "aws:SourceAccount" = "000000000000"
+          "aws:SourceArn"     = "arn:aws:scheduler:ap-south-1:000000000000:schedule-group/oryxa-hub-dev"
+        }
+      }
+    }]
+    error_message = "The delivery role must trust scheduler.amazonaws.com scoped to this account and schedule group."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.scheduler_delivery[0].policy).Statement == [{
+      Effect   = "Allow"
+      Action   = "sqs:SendMessage"
+      Resource = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo"
+    }]
+    error_message = "The delivery role may only SendMessage to the schedules queue."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_scheduler[0].policy).Statement == [
+      {
+        Effect = "Allow"
+        Action = [
+          "scheduler:CreateSchedule",
+          "scheduler:GetSchedule",
+          "scheduler:UpdateSchedule",
+          "scheduler:DeleteSchedule",
+        ]
+        Resource = "arn:aws:scheduler:ap-south-1:000000000000:schedule/oryxa-hub-dev/*"
+      },
+      {
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = "arn:aws:iam::000000000000:role/oryxa-hub-dev-scheduler-delivery"
+        Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Resource = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo"
+      },
+    ]
+    error_message = "The hub task's scheduler IAM policy must be strictly least-privilege and never read the DLQ."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.schedules_dead[0].dimensions.QueueName == "oryxa-hub-dev-schedules-dead.fifo" &&
+      aws_cloudwatch_metric_alarm.schedules_dead[0].threshold == 0 &&
+      aws_cloudwatch_metric_alarm.schedules_dead[0].alarm_actions == toset([aws_sns_topic.alarms.arn]) &&
+      aws_cloudwatch_metric_alarm.schedules_waiting[0].dimensions.QueueName == "oryxa-hub-dev-schedules.fifo" &&
+      aws_cloudwatch_metric_alarm.schedules_waiting[0].threshold == 900 &&
+      aws_cloudwatch_metric_alarm.schedules_waiting[0].alarm_actions == toset([aws_sns_topic.alarms.arn])
+    )
+    error_message = "Both schedule alarms must watch the schedule queues and notify the alarms SNS topic."
+  }
+  assert {
+    condition = (
+      one([for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SCHEDULER_GROUP"]) == "oryxa-hub-dev" &&
+      one([for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SCHEDULER_QUEUE_ARN"]) == "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo" &&
+      one([for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SCHEDULER_QUEUE_URL"]) == "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-schedules.fifo" &&
+      one([for e in jsondecode(aws_ecs_task_definition.hub.container_definitions)[0].environment : e.value if e.name == "HUB_SCHEDULER_ROLE_ARN"]) == "arn:aws:iam::000000000000:role/oryxa-hub-dev-scheduler-delivery"
+    )
+    error_message = "With scheduler on, HUB_SCHEDULER_* env vars must be injected into the hub container."
+  }
+  assert {
+    condition = !anytrue([
+      for text in [
+        jsonencode(jsondecode(aws_ecs_task_definition.hub.container_definitions)[1]), # cloudflared
+        aws_ecs_task_definition.migrate.container_definitions,
+        aws_ecs_task_definition.events.container_definitions,
+      ] : strcontains(text, "HUB_SCHEDULER_")
+    ])
+    error_message = "Only the hub container may receive HUB_SCHEDULER_* env vars."
   }
 }

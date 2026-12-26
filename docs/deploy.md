@@ -210,6 +210,7 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_SANDBOX_SECRET` | Secret `oryxa-hub-dev/hub/sandbox-secret`, only while `cloudflare_sandbox` is true. Unset, per-person Cloudflare VMs stay disabled |
 | `HUB_SANDBOX_URL` | `sandbox_url` in `dev.tfvars`, only while `cloudflare_sandbox` is true (`vm/README.md`) |
 | `HUB_MEMORY_ID`, `HUB_MEMORY_REGION` | `agentcore_memory` and `memory_region` (default `ap-south-1`), through the task definition only while `agentcore_memory` is true. Unset, AgentCore Memory stays off and Settings hides the Memory tab |
+| `HUB_SCHEDULER_GROUP`, `HUB_SCHEDULER_QUEUE_ARN`, `HUB_SCHEDULER_QUEUE_URL`, `HUB_SCHEDULER_ROLE_ARN` | `scheduler` (default `false`), through the task definition only while `scheduler` is true. Unset, schedules stay Postgres-only with no AWS EventBridge clocks or SQS polling |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
 | `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
@@ -461,6 +462,32 @@ policy or `HUB_MEMORY_ID` is created until you turn it on, and Settings hides th
    fails open and logs `memory: unavailable:` with the AWS error name only.
 
 To turn it off, set `agentcore_memory = false`, apply and deploy.
+
+## Schedules (Morning Brief)
+
+Runtime dynamic schedules (ORY-364) use AWS EventBridge Scheduler delivering IDs-only ticks to an
+encrypted SQS FIFO queue (`infra/envs/dev/scheduler.tf`). Off by default (`scheduler = false`): no
+schedule group, FIFO queues, delivery role, hub IAM policy, alarms, or `HUB_SCHEDULER_*` environment
+variables are created until you turn it on.
+
+1. **Turn it on:** set `scheduler = true` in `dev.tfvars`.
+2. **Apply:** run `tofu plan -var-file=dev.tfvars -out=dev.tfplan` and `tofu apply dev.tfplan`.
+   This provisions the `oryxa-hub-dev` EventBridge Scheduler group, encrypted FIFO queues
+   (`oryxa-hub-dev-schedules.fifo` with 120 s visibility timeout, 3 hours of retention and `maxReceiveCount = 5` redrive
+   to `oryxa-hub-dev-schedules-dead.fifo`), the `scheduler-delivery` IAM role scoped by
+   `aws:SourceAccount` and `aws:SourceArn`, least-privilege `hub_task` IAM grants (manage clocks in
+   this group, pass only `scheduler-delivery` to `scheduler.amazonaws.com`, and receive/delete only
+   on the primary schedules queue — never the DLQ), CloudWatch alarms (`schedules-dead` and
+   `schedules-waiting`) wired to the alarms SNS topic, and injects `HUB_SCHEDULER_*` into the `hub`
+   container only.
+3. **Deploy** the hub so the running ECS service starts the SQS FIFO long-poller.
+4. **Check it once:** set your time zone in Settings, ask the agent for a brief a few minutes from
+   now, and see it arrive. No test calls AWS, so this is the first real clock; it also shows that
+   Scheduler takes the zone as Node names it (`Asia/Calcutta` for `Asia/Kolkata`).
+
+To turn it off, set `scheduler = false`, apply and deploy. This deletes everyone's clocks, and
+turning it on again does not bring them back, though the agent still calls those briefs on: each
+person has to set theirs again.
 
 ## Upgrading eve
 

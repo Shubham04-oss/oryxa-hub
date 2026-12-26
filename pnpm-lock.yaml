@@ -197,6 +197,9 @@ importers:
       '@aws-sdk/client-eventbridgev2':
         specifier: 3.1193.0
         version: 3.1193.0
+      '@aws-sdk/client-scheduler':
+        specifier: 3.1193.0
+        version: 3.1193.0
       '@aws-sdk/client-sesv2':
         specifier: 3.1193.0
         version: 3.1193.0
@@ -376,6 +379,10 @@ packages:
 
   '@aws-sdk/client-eventbridgev2@3.1193.0':
     resolution: {integrity: sha512-AL+iZ8g+HCfFJk0F+MLnmZOZsPgu9qp+uBlyOKB87cOgZXXKjc8wFA2k1RON4eE69EjDur47Q0f37vQHXaRTfw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-scheduler@3.1193.0':
+    resolution: {integrity: sha512-ZKX2MUq+ANefJo+bi/V1L+2UovAr7vGAVe+bgfKEcAXvamTtsnFDfe3V+fSRVf+KsdzlzqU2oooqYm28xaSk9A==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sesv2@3.1193.0':
@@ -3593,6 +3600,17 @@ snapshots:
       tslib: 2.9.1
 
   '@aws-sdk/client-eventbridgev2@3.1193.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.2
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-scheduler@3.1193.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2

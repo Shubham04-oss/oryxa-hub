@@ -16,6 +16,7 @@
 | --- | --- | --- | --- |
 | **Name, job, instructions** | Read each turn | Read from hub on window focus | Same |
 | **Profile** | Reads & changes (`change_profile`) | Reads only | Reads only |
+| **Morning brief** | Sets, changes & stops (`morning_brief`) | Same, through the hub | Same, through the hub |
 | **Memory** | Not built yet (`ORY-363`) | Off (`auto-memory` off) | Off |
 | **Built-in tools** | `web_search`, `read_page`, `browser_*`, `change_profile` | Shell, files, web search, web fetch, questions | Shell, files, cached search |
 | **Connected apps / MCP** | Track B (Composio dynamic MCP) | Blocked (`strictMcpConfig: true`) | Blocked (isolated `codex/` dir) |

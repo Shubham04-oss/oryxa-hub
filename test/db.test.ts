@@ -10,14 +10,17 @@ const nobody: Scope = { orgId: null, personId: null };
 const TABLES = [
   "agent",
   "audit_log",
+  "brief",
   "connection",
   "conversation",
   "identity",
+  "inbox_item",
   "org",
   "org_invitation",
   "person",
   "profile",
   "schedule",
+  "schedule_occurrence",
   "slack_install",
   "usage_ledger",
   "workos_org",
@@ -62,15 +65,31 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
       "insert into agent (org_id, person_id, kind, name) values ($1, $2, 'main', 'Main')",
       [orgId, personId],
     );
-    await query(
+    const [sched] = await query<{ id: string }>(
       `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone,
          payload, creator, clock_name)
-       values ($1, $2, 'brief', 'brief', 'morning', '0 9 * * *', 'Asia/Kolkata', '{}', '{}', $3)`,
+       values ($1, $2, 'brief', 'brief', 'morning', '0 9 * * *', 'Asia/Kolkata', '{}', '{}', $3)
+       returning id`,
       [orgId, personId, `clock-${personId}`],
     );
     await query(
-      "insert into conversation (org_id, person_id, id, title) values ($1, $2, uuidv7(), 'Plans')",
+      `insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+       values ($1, 'tick:2026-12-26T03:30:00Z', $2, $3, '2026-12-26T03:30:00Z', 'dispatched')`,
+      [sched?.id, orgId, personId],
+    );
+    const [conv] = await query<{ id: string }>(
+      "insert into conversation (org_id, person_id, id, title) values ($1, $2, uuidv7(), 'Plans') returning id",
       [orgId, personId],
+    );
+    await query(
+      `insert into brief (org_id, person_id, brief_date, conversation_id, session_id, items)
+       values ($1, $2, '2026-12-26', $3, 'ses_brief', '[]'::jsonb)`,
+      [orgId, personId, conv?.id],
+    );
+    await query(
+      `insert into inbox_item (org_id, person_id, conversation_id, session_id, interaction_id, kind, title)
+       values ($1, $2, $3, 'ses_inbox', 'int_1', 'approval', 'Approve action')`,
+      [orgId, personId, conv?.id],
     );
     await query(
       `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url, connected_at)
@@ -167,9 +186,18 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, conversations or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, conversations or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
-      for (const table of ["profile", "agent", "schedule", "conversation", "connection"]) {
+      for (const table of [
+        "profile",
+        "agent",
+        "schedule",
+        "schedule_occurrence",
+        "brief",
+        "inbox_item",
+        "conversation",
+        "connection",
+      ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
           [a1],
@@ -194,6 +222,23 @@ describe("the hub's database", needsDatabase, () => {
         await query("update connection set removed_at = now() where person_id = $1 returning id", [
           a2,
         ]),
+        [],
+      );
+      assert.deepEqual(
+        await query("update brief set items = '[]'::jsonb where person_id = $1 returning id", [a2]),
+        [],
+      );
+      assert.deepEqual(
+        await query("update inbox_item set status = 'settled' where person_id = $1 returning id", [
+          a2,
+        ]),
+        [],
+      );
+      assert.deepEqual(
+        await query(
+          "update schedule_occurrence set status = 'failed' where person_id = $1 returning schedule_id",
+          [a2],
+        ),
         [],
       );
     });
@@ -260,6 +305,9 @@ describe("the hub's database", needsDatabase, () => {
         "profile",
         "agent",
         "schedule",
+        "schedule_occurrence",
+        "brief",
+        "inbox_item",
         "conversation",
         "connection",
         "usage_ledger",
@@ -289,6 +337,10 @@ describe("the hub's database", needsDatabase, () => {
       "delete from conversation",
       "delete from connection",
       "delete from org_invitation",
+      "delete from schedule",
+      "delete from schedule_occurrence",
+      "delete from brief",
+      "delete from inbox_item",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
       "update usage_ledger set input_tokens = 0",
       "delete from usage_ledger",

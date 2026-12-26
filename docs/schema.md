@@ -178,8 +178,8 @@ create table profile (
 private to the person, rather than on `person`, which their whole organization can read **(call)**.
 
 `quiet_start` and `quiet_end` (ORY-398, `0006_quiet_hours.sql`) come from the same page: both or
-neither, and they may cross midnight. Only the web app reads them yet: nothing the agent does waits
-for them.
+neither, and they may cross midnight. Scheduled Morning Brief ticks honor them in the person's IANA
+time zone (`isInQuietHours` in `agent/lib/scheduler.ts`), skipping with zero model calls.
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -215,28 +215,23 @@ column for which tools each may use.
 
 A new agent starts at `ask` **(call)**. The person raises it to `do_anything` when they trust it.
 
-### `schedule`: timers set at run time
+### `schedule`, `schedule_occurrence`, `brief` and `inbox_item`: runtime schedules, briefs, and inbox
 
-```sql
-create table schedule (
-  id         uuid primary key default uuidv7(),
-  org_id     uuid not null references org (id),
-  person_id  uuid not null,                    -- with org_id, a key into person
-  collection text not null,                     -- eve's name for the kind of schedule: 'brief'
-  namespace  text not null,                     -- eve's key for who may manage it
-  name       text not null,
-  expression text not null,                     -- a cron line, or one instant
-  time_zone  text not null,
-  enabled    boolean not null default true,
-  payload    jsonb not null,
-  creator    jsonb not null,                    -- who created it: ids, never credentials
-  clock_name text not null unique,              -- the EventBridge Scheduler entry that fires it
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-```
+`0010_schedules_and_inbox.sql` (ORY-364) evolved `schedule` (`display_name`, `expression_json`,
+`state in ('active', 'inactive', 'completed')`, `removed_at`, keeping `enabled` in sync with
+`state = 'active'`, plus `schedule_live_name` and `schedule_person_collection` indexes) and
+`conversation` (`kind in ('chat', 'brief')`, `turn_state in ('idle', 'working', 'waiting')`,
+`turn_updated_at`, `last_summary` <= 240 chars + indexes), and added three forced-RLS per-person
+tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
 
-A sketch. The timer spike (ORY-364) fixes the exact columns to eve's schedule provider contract.
+- **`schedule_occurrence`** (`primary key (schedule_id, execution_id)`): exactly-once claim ledger
+  for EventBridge Scheduler ticks and manual invocations, tracking `status in ('claimed',
+  'dispatched', 'skipped_paused', 'skipped_quiet', 'skipped_disabled', 'failed')` and `session_id`.
+- **`brief`** (`unique (person_id, brief_date)`): one daily Morning Brief summary per person per
+  local calendar date, referencing `conversation (person_id, id)` and holding extracted
+  `[{ text, href }]` items (up to 10).
+- **`inbox_item`** (`unique (person_id, session_id, interaction_id)`): open and settled approvals
+  and questions across a person's sessions (ready for the ORY-377 Inbox routes).
 
 ### `conversation`: the person's list of conversations
 
@@ -338,7 +333,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -366,7 +361,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and either `person_id = app.person_id` or `app.person_id` is an active `owner` or `admin` in `app.org_id` |
@@ -517,8 +512,8 @@ whose write is gone fails it too.
 | `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
 | `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
 | `memory.cleared` | `deleted`: count of deleted records | audit | Yes |
-| `schedule.created`, `schedule.changed`, `schedule.removed` | `collection` | audit | Later |
-| `brief.sent` | `items` | audit | Later |
+| `schedule.created`, `schedule.changed`, `schedule.removed` | `schedule`: our row's id, `collection` | audit | Yes |
+| `brief.sent` | `items`: extracted bullet count | audit | Yes |
 
 `turn.completed`:
 

@@ -101,7 +101,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     gateway = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
-      paid.push(Buffer.concat(chunks).toString("utf8"));
+      // The hub knows the gateway only by this path: whatever else finds the port is not the hub.
+      if (request.url?.startsWith("/compat/")) paid.push(Buffer.concat(chunks).toString("utf8"));
       response.writeHead(200, { "content-type": "text/event-stream" });
       const say = (choice: object) =>
         response.write(
@@ -166,7 +167,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
   });
   after(async () => {
     over.abort();
-    if (eve?.pid) process.kill(-eve.pid, "SIGKILL");
+    // One that never started has no group to end, and a throw here leaves the servers open for good.
+    if (eve?.pid && eve.exitCode === null) process.kill(-eve.pid, "SIGKILL");
     await workos?.close();
     await composio?.close();
     bus?.close();
@@ -253,7 +255,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const turn = await using(SEND, email, "do_anything");
     assert.deepEqual(turn.first.tools.map(({ name }) => name).sort(), [
       ...["browser_act", "browser_look", "browser_open", "change_profile", "connect_app"],
-      ...["eve__search", "eve__tool"],
+      ...["eve__search", "eve__tool", "morning_brief"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
@@ -355,7 +357,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       await until("a pause", () => turns(chat).at(0), GRACE_MS + 20_000).then((turn) =>
         assert.deepEqual(turn, paused),
       );
-    assert.equal(paid.length, 0, "our cloud never steps in by itself");
+    assert.equal(paid.length, 0, `our cloud never steps in by itself: ${paid}`);
 
     const more = await hub("POST", `session/${leaves.sessionId}`, { message: "Carry on." });
     assert.equal(more.status, 202);
@@ -393,7 +395,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       downs.filter(({ type }) => type !== "stop"),
       [],
     );
-    assert.equal(paid.length, 0, "neither the rest nor that word calls a model");
+    assert.equal(paid.length, 0, `neither the rest nor that word calls a model: ${paid}`);
     assert.deepEqual(turns(leaves), [paused, ["completed", "From our cloud."]]);
     // The rest is no turn of its own to whoever counts them.
     await until("its turn", () => count("turn.completed", leaves) === 2 || undefined);

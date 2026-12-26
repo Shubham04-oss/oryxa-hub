@@ -272,8 +272,16 @@ tests use the same stand-in in-process; no test calls AWS.
 - A connected app's tool follows its kind, from the hub's own list (section 3.8), never from what the
   app's server says it is: reading never asks, a change follows the level, and what reaches other
   people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
-- A scheduled run has nobody present to approve. A tool that would need approval fails in a
-  scheduled run instead of waiting **(call)**, and the agent reports it in the brief.
+- A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
+  that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
+  `send` calls even on `do_anything`), instructing the agent to mention what needs approval in the
+  brief instead **(call)**. Scheduled runs always execute on the cloud gateway (`gatewayModel()`),
+  never attaching `mac_seat`.
+- Cold-start schedule delivery warms `target.deliver` through a loopback-only
+  `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
+  headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked
+  with `timingSafeEqual`). EventBridge Scheduler `Target.Input` and SQS FIFO messages carry IDs and
+  timestamps only — never prompts, emails, or secrets.
 
 ### 3.5 eve to AWS
 
@@ -485,6 +493,14 @@ The operator public key is configuration, not a secret.
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog
   (`desktop/src/local/link.test.ts`).
+- Scheduled runs revalidate creator membership in Postgres (`removed_at is null`, auto-disabling
+  the schedule and EventBridge clock on removal), run strictly on the cloud gateway (no `mac_seat`),
+  deny any `"user-approval"` call in `askFirst` and `askForApps`, enforce RLS isolation across
+  people in the same org, deduplicate EventBridge retries and racing pollers to exactly one
+  `schedule_occurrence` and one `brief`, skip paused agents and quiet hours (including midnight
+  wraps) with zero LLM calls, reject unauthenticated/non-loopback `/eve/v1/internal/schedules/warm`
+  calls, and keep AWS EventBridge inputs IDs-only (`test/scheduler.test.ts`,
+  `test/permission.test.ts`).
 
 These are in `test/auth.test.ts` and `test/auth-routes.test.ts`, against the WorkOS stand-in; no
 test calls WorkOS.

@@ -1,0 +1,132 @@
+import { schedules } from "eve/schedules";
+import { defineTool } from "eve/tools";
+import * as z from "zod";
+import { personOf } from "#lib/auth-person.ts";
+import { transaction } from "#lib/db.ts";
+import { onlyTheRequester } from "#lib/permission.ts";
+import { isInQuietHours, schedulerFromEnv } from "#lib/scheduler.ts";
+import brief, { briefMutationApproval } from "../schedules/brief.ts";
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const refused = (reason: string) => ({ status: "refused" as const, reason });
+
+// Our own tool over eve's schedules rather than eve's eight: a Mac gets it by name, and the hub
+// itself can call it, which it cannot do with the ones eve makes (agent/channels/hub.ts).
+export default defineTool({
+  description:
+    "The person's one morning brief: a short list of what needs them, sent at a time they choose, also " +
+    "when their computer is off. Use action get to see it, set to start or change it, and stop to " +
+    "end it. When it is unavailable, say that briefs are not switched on yet.",
+  inputSchema: z
+    .strictObject({
+      action: z.enum(["get", "set", "stop"]),
+      time: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .optional()
+        .describe("When it comes, HH:MM on a 24-hour clock in their own time zone. set needs it."),
+      days: z
+        .array(z.int().min(0).max(6))
+        .min(1)
+        .max(7)
+        .optional()
+        .describe("The days it comes, 0 for Sunday to 6 for Saturday. Every day when left out."),
+      focus: z
+        .string()
+        .max(1000)
+        .optional()
+        .describe("What to look at first. Left out it stays as it was; an empty string clears it."),
+    })
+    .refine(({ action, time }) => action !== "set" || time !== undefined, "set needs a time."),
+  label: {
+    start: ({ action }) =>
+      action === "get" ? "Checking your brief" : "Changing your morning brief",
+    complete: ({ action }) =>
+      action === "get" ? "Checked your brief" : "Changed your morning brief",
+  },
+  approval: {
+    // Nobody is asked for what only reads, or cannot be done yet.
+    request: (ctx) =>
+      (ctx.toolInput as { action?: string } | undefined)?.action === "get" || !schedulerFromEnv()
+        ? "not-applicable"
+        : briefMutationApproval(ctx),
+    response: onlyTheRequester,
+    prompt: ({ input }) => {
+      if (input.action !== "set") return "Stop your morning brief?";
+      const days = input.days ? daysOf(input.days).map((day) => DAYS[day]) : ["every day"];
+      const focus = input.focus?.trim() ? ` Focus: ${input.focus.trim()}` : "";
+      return `Send you a brief at ${input.time}, ${days.join(", ")}?${focus}`;
+    },
+  },
+  async execute({ action, time, days, focus }, ctx) {
+    const mine = await schedules(brief);
+    const { data } = await mine.list({ limit: 100 });
+    if (!schedulerFromEnv()) return { status: "unavailable" as const };
+    const person = personOf(ctx.session.auth.current);
+    if (!person) return refused("Only a signed-in person has a morning brief.");
+    const [current] = data;
+    if (action === "stop") {
+      for (const { name } of data) await mine.delete(name);
+      return { status: "off" as const };
+    }
+
+    const [row] = await transaction(person, (query) =>
+      query<{ zone: string | null; quiet_start: string | null; quiet_end: string | null }>(
+        `select p.time_zone as zone, to_char(pr.quiet_start, 'HH24:MI') as quiet_start,
+                to_char(pr.quiet_end, 'HH24:MI') as quiet_end
+           from person p left join profile pr on pr.person_id = p.id
+          where p.id = $1`,
+        [person.personId],
+      ),
+    );
+    // Every tick inside them is skipped, so a brief set there would never come.
+    const isQuiet = (hour = 0, minute = 0) =>
+      isInQuietHours(
+        new Date(Date.UTC(2026, 0, 1, hour, minute)),
+        "UTC",
+        row?.quiet_start,
+        row?.quiet_end,
+      );
+    if (action === "get") {
+      if (current?.state !== "active") return { status: "off" as const };
+      const timing = current.expression;
+      const [minute, hour] = timing.type === "cron" ? timing.cron.split(" ").map(Number) : [];
+      return {
+        status: "on" as const,
+        timing,
+        ...(isQuiet(hour, minute) && { problem: "It is in their quiet hours, so it never comes." }),
+      };
+    }
+    if (!row?.zone) {
+      return refused("Their time zone is not known. Ask for it, and save it with change_profile.");
+    }
+    const [hour, minute] = (time as string).split(":").map(Number);
+    if (isQuiet(hour, minute)) {
+      return refused(
+        `${time} is in their quiet hours, ${row.quiet_start} to ${row.quiet_end}, when nothing is sent.`,
+      );
+    }
+    // ponytail: keeps the time zone it was set in; move it with the profile's when people ask.
+    const expression = {
+      type: "cron" as const,
+      cron: `${minute} ${hour} * * ${days ? daysOf(days).join(",") : "*"}`,
+      timezone: row.zone,
+    };
+    if (!current) {
+      await mine.create({ name: "morning-brief", expression, payload: focus ? { focus } : {} });
+    } else {
+      await mine.update(current.name, {
+        expression,
+        ...(focus !== undefined && { payload: focus ? { focus } : {} }),
+      });
+      if (current.state !== "active") await mine.enable(current.name);
+    }
+    // One brief a person: two calls at once each saw none and made one. Whichever ends last keeps
+    // the first of them, and says which that is.
+    const [kept, ...extra] = (await mine.list({ limit: 100 })).data;
+    for (const { name } of extra) await mine.delete(name);
+    return { status: "on" as const, timing: kept?.expression ?? expression };
+  },
+});
+
+const daysOf = (days: number[]) => [...new Set(days)].sort();

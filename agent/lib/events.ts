@@ -18,6 +18,8 @@ export const SOURCE = "oryxa.hub";
 const eveId = z.string().regex(/^[\w-]{1,128}$/);
 // AgentCore Memory record ids: word characters and dashes only, never memory content.
 const memoryRecordId = z.string().regex(/^[\w-]{1,128}$/);
+// Dynamic schedule collection names (`brief`, `billing/requests`): never prose.
+const scheduleCollection = z.string().regex(/^[\w/-]{1,64}$/);
 const count = z.number().int().nonnegative();
 // Who an event is about comes from verified auth, never from what the model said.
 const envelope = {
@@ -336,6 +338,35 @@ export const HubEvent = z.discriminatedUnion("type", [
     person: z.uuid(),
     type: z.literal("memory.cleared"),
     data: z.strictObject({ deleted: count }),
+  }),
+  // Dynamic schedules and daily briefs: ids and counts only, never prompts or brief prose.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("schedule.created"),
+    data: z.strictObject({ schedule: z.uuid(), collection: scheduleCollection }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("schedule.changed"),
+    data: z.strictObject({ schedule: z.uuid(), collection: scheduleCollection }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("schedule.removed"),
+    data: z.strictObject({ schedule: z.uuid(), collection: scheduleCollection }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("brief.sent"),
+    data: z.strictObject({ items: count }),
   }),
 ]);
 export type HubEvent = z.infer<typeof HubEvent>;

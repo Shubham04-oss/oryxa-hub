@@ -262,7 +262,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
 | `DELETE agents/:id` | `{ ok }`; marked removed. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
-| `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Only the web app reads the quiet hours yet | |
+| `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Morning brief ticks honor quiet hours | |
 | `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive }] }`, newest first, at most 100 | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
@@ -295,8 +295,30 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
-person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390); its
-pause is kept but not acted on yet.
+person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390);
+paused agents refuse new chat messages and skip scheduled Morning Brief ticks with zero model calls.
+
+**Dynamic schedules and Morning Brief (ORY-364).** `agent/lib/scheduler.ts`,
+`agent/instrumentation/schedules.ts`, and `agent/schedules/brief.ts` back eve's
+`defineDynamicSchedules` with Postgres (`schedule`, `schedule_occurrence`, `brief`) under forced
+RLS and AWS EventBridge Scheduler delivering IDs-only ticks to an encrypted SQS FIFO queue (gated
+behind `var.scheduler = false` in OpenTofu until the owner applies infra). Scheduled runs revalidate
+the creator in Postgres, run strictly on the cloud gateway (`gatewayModel()`, never burning BYO Mac
+Claude/Codex quotas), skip when the main agent is paused or during the person's quiet hours with
+zero LLM calls, deduplicate across retries and overlapping hub instances via SQS FIFO content-based
+deduplication plus Postgres `schedule_occurrence` claims, bind `target.deliver` after cold boot via
+a loopback-only `/eve/v1/internal/schedules/warm` route guarded by an ephemeral per-process RAM
+nonce, and deny any tool call that would pause for user approval. A claim whose hub died is taken
+over by the queue's next delivery.
+
+The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
+`stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing
+time zone, and says briefs are unavailable while `scheduler` is off. It is our own rather than the
+ones eve makes, because `invokeTool` cannot run those, and the warm-up needs it. eve bundles
+`agent/instrumentation/` apart from the agent, so the poller and the rest of the hub hold two copies
+of `agent/lib/scheduler.ts`; what they share is kept on the process (`Symbol.for`), and
+`test/brief-turn.test.ts` proves it on a real hub that has just restarted. Settled brief turns extract up to
+10 concise bullets into `brief` and publish `brief.sent` (IDs and item count only).
 
 ## 9. The person's cloud computer and browser
 
