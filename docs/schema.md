@@ -310,7 +310,7 @@ create table usage_ledger (
   occurred_at        timestamptz not null,
   org_id             uuid not null,
   person_id          uuid not null,
-  agent_id           uuid,                      -- turn events carry no agent yet
+  agent_id           uuid,                      -- absent for a brief, and before ORY-409
   session_id         text not null,
   turn_id            text not null,
   body               text not null check (body in ('cloud', 'local')),
@@ -553,7 +553,7 @@ The row events name their rows by id, never by name: an organization's name is t
 - `agent.created`: `kind` is `main` for the one a sign-in creates, `specialist` for one the person
   makes; `agent` is the new agent's id.
 - A turn's own events (`turn.*`, `approval.*`, `tool.used`) carry `agent`, the one its conversation is
-  with. A brief's turn, and one from a page older than ORY-409, carry none.
+  with. A brief's turn carries none, nor does the first turn from a page that names no chat.
 - `agent.changed`: `fields` names the columns that changed (`name`, `job`, `instructions`,
   `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
 - `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.

@@ -267,7 +267,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent }] }`, newest first, at most 100 | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
-| `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
+| `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, schedule, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
@@ -289,9 +289,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
 sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
-person picked one of them in the message box. `x-oryxa-chat: <conversation id>` says which conversation a
-message is in, so that its first one, sent before the hub has eve's session, goes to the right agent; one
-the person does not have answers `404 conversation_not_found`. Later ones go by eve's session.
+person picked one of them in the message box. `x-oryxa-chat: <conversation id>`, on every message,
+says which conversation it is in, so that it goes to the right agent; one the person does not have answers
+`404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
+and from then on the session says which it is, whatever the header says.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and

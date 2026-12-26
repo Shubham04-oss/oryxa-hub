@@ -223,7 +223,7 @@ export async function refuseWhenOff(caller: SessionAuthContext | null): Promise<
   }
 }
 
-/** Which of the person's chats a message is in: a first one comes before the hub has eve's session. */
+/** Which of the person's chats a message is in: a first one has no session of eve's to go by. */
 const CHAT_HEADER = "x-oryxa-chat";
 const SESSION_PATH = /\/session\/([\w-]{1,128})(?:\/|$)/;
 
@@ -239,6 +239,42 @@ export function refuseUnknownChat(request: Request, caller: SessionAuthContext |
   if (request.headers.has(CHAT_HEADER) && personOf(caller) && !agentIn(caller)) {
     throw conversationNotFound();
   }
+}
+
+/** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
+export async function saveSession(
+  person: Person,
+  id: string,
+  session: string,
+  waitUntil: Context["waitUntil"],
+): Promise<void> {
+  const saved = await transaction(person, async (query) => {
+    const [row] = await query<Pick<ConversationRow, "session_id">>(
+      "select session_id from conversation where id = $1 for update",
+      [id],
+    );
+    if (!row) throw conversationNotFound();
+    if (row.session_id === session) return false;
+    // One conversation is one eve session for life; another session is another conversation.
+    if (row.session_id) {
+      throw refuse(409, "session_recorded", "This conversation already has its session.");
+    }
+    await query("update conversation set session_id = $2 where id = $1", [id, session]);
+    return true;
+  });
+  if (!saved) return;
+  waitUntil(
+    publish({
+      id: eventId("conversation.changed", person.personId, id, session),
+      version: 1,
+      time: now(),
+      org: person.orgId,
+      person: person.personId,
+      session,
+      type: "conversation.changed",
+      data: { conversation: id, fields: ["session_id"] },
+    }),
+  );
 }
 
 const SEAT_HEADER = "x-oryxa-seat";
@@ -767,35 +803,7 @@ export function hubHandlers(
     /** Once its first message is accepted: the eve session that reopens it anywhere. */
     recordSession: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
-      const session = sessionIn(await body(request));
-      const recorded = await transaction(person, async (query) => {
-        const [row] = await query<Pick<ConversationRow, "session_id">>(
-          "select session_id from conversation where id = $1 for update",
-          [id],
-        );
-        if (!row) throw conversationNotFound();
-        if (row.session_id === session) return false;
-        // One conversation is one eve session for life; another session is another conversation.
-        if (row.session_id) {
-          throw refuse(409, "session_recorded", "This conversation already has its session.");
-        }
-        await query("update conversation set session_id = $2 where id = $1", [id, session]);
-        return true;
-      });
-      if (recorded) {
-        waitUntil(
-          publish({
-            id: eventId("conversation.changed", person.personId, id, session),
-            version: 1,
-            time: now(),
-            org: person.orgId,
-            person: person.personId,
-            session,
-            type: "conversation.changed",
-            data: { conversation: id, fields: ["session_id"] },
-          }),
-        );
-      }
+      await saveSession(person, id, sessionIn(await body(request)), waitUntil);
       return answer(200, { ok: true });
     }),
 

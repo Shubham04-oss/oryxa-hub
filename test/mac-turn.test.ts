@@ -355,22 +355,20 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.ok(!turn.facts.some(({ type }) => type === "interaction.opened"));
   });
 
-  test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
+  /** A chat with a new agent, which asks first, though the main one may do anything. */
+  async function withLawyer(name: string) {
     type Made = { agent: { id: string } };
-    const make = async (name: string, change: object) => {
-      const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
-      assert.equal((await hub("PATCH", `hub/agents/${agent.id}`, change)).status, 200);
-      return agent.id;
-    };
-    await db.superuser(
-      "update agent set permission = 'do_anything', instructions = 'Speak as the front door.'",
-    );
-    const lawyer = await make("Lawyer", { instructions: "Quote the clause." });
+    await db.superuser("update agent set permission = 'do_anything' where kind = 'main'");
+    const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
+    const change = { instructions: "Quote the clause." };
+    assert.equal((await hub("PATCH", `hub/agents/${agent.id}`, change)).status, 200);
     const chat = randomUUID();
-    await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: lawyer });
+    await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
+    return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
+  }
 
-    // Its first turn, on the Mac, before the chat's row has eve's session.
-    const { sessionId, facts, step } = await begin({ "x-oryxa-chat": chat });
+  test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
+    const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");
     const call = { name: DRAFT, input: email };
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     assert.equal(first.type === "turn" && first.permission, "ask");
@@ -391,12 +389,29 @@ describe("a turn on their own Mac", needsDatabase, () => {
     for (const type of ["approval.requested", "approval.decided", "tool.used", "turn.completed"])
       assert.equal((await about(type as HubEvent["type"])).agent, lawyer, type);
 
-    // The next one, in our cloud, goes by the row alone: nothing names the chat.
-    await hub("PATCH", `hub/conversations/${chat}`, { session: sessionId });
+    // The next one, in our cloud, goes by the row alone: nothing names the chat. The hub put eve's
+    // session there itself, so a page that closed before it could say so changes nothing.
+    type Saved = { conversation: { session: string } };
+    const { conversation } = await look<Saved>(`conversations/${chat}`);
+    assert.equal(conversation.session, sessionId);
+    await about("conversation.changed");
     assert.equal((await hub("POST", `session/${sessionId}`, { message: "And now?" })).status, 202);
     assert.equal((await about("turn.completed", 1)).agent, lawyer);
     assert.match(paid.join(), /Quote the clause\./);
     assert.doesNotMatch(paid.join(), /front door/);
+  });
+
+  test("an agent removed while its turn waits: the main one goes on, in its own words", async () => {
+    const { lawyer, sessionId, facts, step } = await withLawyer("Paralegal");
+    const call = { name: DRAFT, input: email };
+    await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
+    await until("a question", () => facts.find(({ type }) => type === "interaction.opened"));
+    assert.equal((await hub("DELETE", `hub/agents/${lawyer}`)).status, 200);
+    assert.equal((await hub("POST", `session/${sessionId}`, { message: "Go on." })).status, 202);
+    await until("our cloud's answer", () => paid[0]);
+    assert.match(paid.join(), /front door/);
+    assert.doesNotMatch(paid.join(), /Quote the clause|Paralegal/);
+    assert.deepEqual(composio.used, []);
   });
 
   test("a tool of the hub's that the Mac was not offered runs for nobody, by its name either", async () => {

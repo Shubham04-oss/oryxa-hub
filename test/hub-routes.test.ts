@@ -676,10 +676,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {
     const ada = await newPerson();
     const lawyer = await specialist(ada, "Lawyer");
+    const cook = await specialist(ada, "Cook");
     const [withLawyer, withMain, older] = [randomUUID(), randomUUID(), randomUUID()];
+    const withCook = randomUUID();
     const begin = (id: string, agent?: string) =>
       ada.call("PUT", `conversations/${id}`, { title: "Plans", ...(agent && { agent }) });
     assert.equal((await begin(withLawyer, lawyer)).status, 200);
+    assert.equal((await begin(withCook, cook)).status, 200);
     assert.equal((await begin(withMain, ada.main)).status, 200);
     // As an older page starts one, which knows of no other agent.
     assert.equal((await begin(older)).status, 200);
@@ -691,16 +694,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { conversations = [] } = (await ada.call("GET", "conversations")).body;
       return Object.fromEntries(conversations.map(({ id, agent }) => [id, agent]));
     };
-    assert.deepEqual(await agents(), {
-      [withLawyer]: lawyer,
-      [withMain]: ada.main,
-      [older]: ada.main,
-    });
+    const rest = { [withCook]: cook, [withMain]: ada.main, [older]: ada.main };
+    assert.deepEqual(await agents(), { ...rest, [withLawyer]: lawyer });
     const one = await ada.call("GET", `conversations/${withLawyer}`);
     assert.equal(one.body.conversation?.agent, lawyer);
 
     await ada.call("DELETE", `agents/${lawyer}`);
-    assert.deepEqual(new Set(Object.values(await agents())), new Set([ada.main]));
+    assert.deepEqual(await agents(), { ...rest, [withLawyer]: ada.main });
   });
 
   test("a conversation begins only with a live agent of the person's own", async () => {
@@ -1027,6 +1027,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
   test("an answer from the Inbox reaches the turn that waits for it, as this person, once", async () => {
     const ada = await newPerson();
+    const chat = randomUUID();
+    const agent = await specialist(ada, "Lawyer");
+    await ada.call("PUT", `conversations/${chat}`, { title: "Write to Grace", agent });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_send" });
     const asked = asks("int_1", SEND);
     await hears(ada, "ses_send", turnOf(...asked));
     const id = await itemIn(ada);
@@ -1044,12 +1048,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       (await ada.call("POST", `inbox/${id}`, { optionId: "deny" })).body.status,
       "already",
     );
+    const who = callerOf({ orgId: ada.org, personId: ada.person, role: "owner" });
     assert.deepEqual(given, [
       {
         session: "ses_send",
         answers: [{ interactionId: "int_1", optionId: "approve" }],
         options: {
-          auth: callerOf({ orgId: ada.org, personId: ada.person, role: "owner" }),
+          // With its chat's agent, for an answer that comes too late and begins a turn of its own.
+          auth: { ...who, attributes: { ...who.attributes, agent_id: agent } },
           idempotencyKey: eventId("inbox.answer", id, "approve"),
         },
       },
@@ -1548,10 +1554,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       await turn(lawyer, "paused");
       assert.deepEqual(await first(lawyer), PAUSED);
       assert.match((await first(ada.main)).body.error, LET_THROUGH);
-      // Later ones go by eve's session, whatever chat a page says they are in, or none.
-      await ada.call("PATCH", `conversations/${chats[lawyer]}`, { session: "session_x" });
       const next = (more?: Record<string, string>) =>
         ask(ada.cookie, "POST", "session/:sessionId", { message: "Hi" }, undefined, more);
+      assert.deepEqual(await next({ "x-oryxa-chat": chats[lawyer] ?? "" }), PAUSED);
+      // Once the row has eve's session, that says it, whatever chat a page says it is in, or none.
+      await ada.call("PATCH", `conversations/${chats[lawyer]}`, { session: "session_x" });
       assert.deepEqual(await next(), PAUSED);
       assert.deepEqual(await next({ "x-oryxa-chat": chats[ada.main] ?? "" }), PAUSED);
       assert.deepEqual(await ask(ada.cookie, "POST", "session/:sessionId/compact", {}), PAUSED);
