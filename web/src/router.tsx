@@ -85,9 +85,20 @@ const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } 
   tab: isSettingsTab(search.tab) ? search.tab : undefined,
 });
 
+/** Whom a new conversation is with, until the hub knows it (agents.tsx). */
+const chatSearch = (search: Record<string, unknown>): { agent?: string } => ({
+  agent: text(search.agent),
+});
+
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
-const chat = createRoute({ getParentRoute: () => app, id: "chat", component: ChatPage });
+// Said here and not on /chat/$id itself: there, the router's types lose the other pages' searches.
+const chat = createRoute({
+  getParentRoute: () => app,
+  id: "chat",
+  component: ChatPage,
+  validateSearch: chatSearch,
+});
 
 const NewChat = () => <Navigate to="/chat/$id" params={{ id: newChatId() }} replace />;
 

@@ -1,0 +1,324 @@
+// The sidebar on the left, as the design canvas draws it (Main): the person's agents, their
+// teammates, and what is the person's own.
+import { useNavigate } from "@tanstack/react-router";
+import { type CSSProperties, type MouseEvent, useState } from "react";
+import { type AgentView, useAgents } from "./agents.tsx";
+import type { Person } from "./auth.tsx";
+import { isAdminRole, isCode } from "./data/auth.ts";
+import { newChatId } from "./data/chats.ts";
+import type { TeamMember } from "./data/team.ts";
+import { Menu } from "./menu.tsx";
+import { memberDisplayName } from "./pages/team.tsx";
+import { usePanel } from "./panel.tsx";
+import { Question } from "./question.tsx";
+import { Icon, IconButton, Mascot } from "./ui.tsx";
+
+export function Side(props: {
+  person: Person;
+  /** What the person is called. */
+  name: string;
+  inboxCount: number;
+  /** Everyone, the person included; unset until the hub answers. */
+  team?: readonly TeamMember[];
+  onSignOut: () => void;
+}) {
+  // Hidden rather than taken away, so what is folded in it stays so.
+  return (
+    <nav className="app-side" id="side" aria-label="Main" hidden={!usePanel().side}>
+      <Agents />
+      {props.team && <Teammates team={props.team} person={props.person} />}
+      <You {...props} />
+    </nav>
+  );
+}
+
+function Agents() {
+  const agents = useAgents();
+  const panel = usePanel();
+  const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
+  const [failed, setFailed] = useState<string>();
+  const [leaving, setLeaving] = useState<AgentView>();
+  const { all = [agents.open] } = agents;
+  const chatWith = (agent?: string) =>
+    navigate({ to: "/chat/$id", params: { id: newChatId() }, search: { agent } });
+  const run = (act: Promise<unknown>) => {
+    setFailed(undefined);
+    act.catch(() => setFailed("Did not save. Try again."));
+  };
+  const add = () => {
+    setAdding(true);
+    setFailed(undefined);
+    agents
+      .add()
+      .then(
+        // Its name and its job come first, and the panel has both.
+        async (id) => {
+          await chatWith(id);
+          panel.show("job");
+        },
+        (error) =>
+          setFailed(
+            isCode(error, "too_many_agents")
+              ? "That is as many agents as you can have."
+              : "Did not add it. Try again.",
+          ),
+      )
+      .finally(() => setAdding(false));
+  };
+  const remove = ({ id }: AgentView) => {
+    setLeaving(undefined);
+    if (!id) return;
+    // Its conversation goes on with the main agent, which is not what the person had open.
+    const open = agents.open.id === id;
+    run(agents.remove(id).then(() => (open ? chatWith() : undefined)));
+  };
+  return (
+    <>
+      <ul className="side-list side-agents" aria-label="Agents">
+        {all.map((agent) => (
+          <AgentRow
+            key={agent.id ?? "main"}
+            agent={agent}
+            on={agent.id === agents.open.id}
+            onPick={() => void chatWith(agent.id)}
+            onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
+            onRemove={() => setLeaving(agent)}
+          />
+        ))}
+        {/* One without a name yet is the new one. */}
+        {agents.all?.every((agent) => agent.main || agent.named) && (
+          <li>
+            <button type="button" className="side-row side-new" disabled={adding} onClick={add}>
+              <Icon name="plus" />
+              New agent
+            </button>
+          </li>
+        )}
+        {failed && (
+          <li className="error side-error" role="alert">
+            {failed}
+          </li>
+        )}
+      </ul>
+      {leaving && (
+        <Question
+          title={`Remove ${leaving.name}?`}
+          facts={[
+            ["Now", "It stops, and leaves your list."],
+            ["Stays", `Its chats. ${all.find(({ main }) => main)?.name} goes on with them.`],
+          ]}
+          no="Keep it"
+          yes="Remove"
+          danger
+          onNo={() => setLeaving(undefined)}
+          onYes={() => remove(leaving)}
+        />
+      )}
+    </>
+  );
+}
+
+/** The colour of its planet, for the picture inside (styles/ui.css). */
+export const planet = (tint: string) => ({ "--planet": tint }) as CSSProperties;
+
+function AgentRow(props: {
+  agent: AgentView;
+  on: boolean;
+  onPick: () => void;
+  onTurn: () => void;
+  onRemove: () => void;
+}) {
+  const { agent } = props;
+  const more = `More for ${agent.name}`;
+  return (
+    <li
+      className="side-agent"
+      style={planet(agent.off ? "grayscale(1)" : agent.tint)}
+      // As a shortcut: the button it presses is there for the keyboard too.
+      onContextMenu={(event: MouseEvent) => {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLElement>("[aria-haspopup=menu]")?.click();
+      }}
+    >
+      <button
+        type="button"
+        className="side-row side-pick"
+        aria-pressed={props.on}
+        title={agent.name}
+        onClick={props.onPick}
+      >
+        <Mascot size={24} className="mascot side-planet" />
+        <span className="side-name trunc">{agent.name}</span>
+        {agent.off && <span className="side-says">Off</span>}
+      </button>
+      {agent.ready && (
+        <Menu
+          label={more}
+          width={160}
+          side="right"
+          align="start"
+          trigger={
+            <IconButton label={more} title="More" icon="more" className="side-more side-act" />
+          }
+          items={[
+            {
+              id: "turn",
+              name: agent.off ? "Turn on" : "Turn off",
+              icon: "power",
+              onPick: props.onTurn,
+            },
+            ...(agent.main
+              ? []
+              : [
+                  {
+                    id: "remove",
+                    name: "Remove",
+                    icon: "bin" as const,
+                    ruleAbove: true,
+                    onPick: props.onRemove,
+                  },
+                ]),
+          ]}
+        />
+      )}
+    </li>
+  );
+}
+
+/** Past this many, the first five and a way to see the rest: one left over is not hidden behind it. */
+const MOST = 6;
+
+function Teammates({ team, person }: { team: readonly TeamMember[]; person: Person }) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(true);
+  const [everyone, setEveryone] = useState(false);
+  const toTeam = () => void navigate({ to: "/settings", search: { tab: "team" } });
+  const mates = team
+    .toSorted((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+    // By when they joined, the person included, so everyone sees one person in one colour.
+    .map((mate, index) => ({ ...mate, name: memberDisplayName(mate), tone: index % 5 }))
+    .filter(({ id }) => id !== person.id);
+  const canInvite = isAdminRole(person.role);
+  const many = mates.length > MOST;
+  if (!mates.length && !canInvite) return null;
+  return (
+    <div className="side-team">
+      <div className="side-head">
+        <button
+          type="button"
+          className="side-row"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name="mates" />
+          Teammates
+          {!open && mates.length > 0 && <span className="side-says">{mates.length}</span>}
+          <span className="side-fold" data-open={open || undefined}>
+            <Icon name="chevron" size={12} />
+          </span>
+        </button>
+        {canInvite && mates.length > 0 && (
+          <IconButton label="Invite someone" icon="plus" className="side-more" onClick={toTeam} />
+        )}
+      </div>
+      {open && (
+        <ul className="side-list side-branch" aria-label="Teammates">
+          {mates.slice(0, many && !everyone ? MOST - 1 : undefined).map((mate) => (
+            <li key={mate.id}>
+              <button
+                type="button"
+                className="side-row"
+                title={mate.title || undefined}
+                onClick={toTeam}
+              >
+                <span className="side-face" data-tone={mate.tone} aria-hidden="true">
+                  {[...mate.name][0]?.toUpperCase()}
+                </span>
+                <span className="side-name trunc">{mate.name}</span>
+              </button>
+            </li>
+          ))}
+          {many && (
+            <li>
+              <button
+                type="button"
+                className="side-row side-quiet"
+                onClick={() => setEveryone(!everyone)}
+              >
+                <span className="side-name">{everyone ? "View less" : "View more"}</span>
+                {!everyone && <span className="side-says">{mates.length - MOST + 1}</span>}
+              </button>
+            </li>
+          )}
+          {!mates.length && (
+            <li>
+              <button type="button" className="side-row side-quiet" onClick={toTeam}>
+                <span className="side-face">
+                  <Icon name="plus" size={11} />
+                </span>
+                Invite someone
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function You(props: { person: Person; name: string; inboxCount: number; onSignOut: () => void }) {
+  const navigate = useNavigate();
+  return (
+    <div className="side-you">
+      <Menu
+        label="You"
+        width={232}
+        side="top"
+        align="start"
+        trigger={
+          <button type="button" className="side-row">
+            <span className="side-face" aria-hidden="true">
+              {[...props.name][0]?.toUpperCase()}
+            </span>
+            <span className="side-name">
+              <span className="trunc">{props.name}</span>
+              <span className="side-org trunc">{props.person.organizationName}</span>
+            </span>
+            <Icon name="up-down" />
+          </button>
+        }
+        items={[
+          {
+            id: "inbox",
+            name: "Inbox",
+            icon: "bell",
+            more: props.inboxCount ? String(props.inboxCount) : undefined,
+            onPick: () => void navigate({ to: "/inbox" }),
+          },
+          {
+            id: "today",
+            name: "Today",
+            icon: "calendar",
+            onPick: () => void navigate({ to: "/today" }),
+          },
+          {
+            id: "settings",
+            name: "Settings",
+            icon: "settings",
+            // The Mac app's own menu has the shortcut; a browser does not.
+            more: document.documentElement.classList.contains("mac-app") ? "⌘," : undefined,
+            onPick: () => void navigate({ to: "/settings" }),
+          },
+          {
+            id: "sign-out",
+            name: "Sign out",
+            icon: "sign-out",
+            ruleAbove: true,
+            onPick: props.onSignOut,
+          },
+        ]}
+      />
+    </div>
+  );
+}

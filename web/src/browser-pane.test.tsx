@@ -3,11 +3,11 @@
 import { act, useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentsProvider } from "./agents.tsx";
 import { AgentBrowser, BrowserView, lastBrowser } from "./browser-pane.tsx";
 import type { Control } from "./data/browser.ts";
 import { FrameView } from "./frame.tsx";
 import type { LiveViewProps } from "./live-view.tsx";
-import { MainAgentProvider } from "./main-agent.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
 
@@ -165,7 +165,7 @@ describe("where the agent's browser is shown", () => {
     });
     const person = { id: "u", email: "a@b.c", organizationName: "", role: "", standIn: false };
     const page = await draw(
-      <MainAgentProvider>
+      <AgentsProvider>
         <PanelProvider>
           <FrameView
             person={person}
@@ -187,7 +187,7 @@ describe("where the agent's browser is shown", () => {
             />
           </FrameView>
         </PanelProvider>
-      </MainAgentProvider>,
+      </AgentsProvider>,
     );
     return { page, calls, given };
   }

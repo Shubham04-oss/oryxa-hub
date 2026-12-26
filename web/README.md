@@ -66,7 +66,7 @@ and the top-level `code` of the JSON body.
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
-| `409 agent_paused` | "Your agent is off." with "Turn on"; the message stays in the box |
+| `409 agent_paused` | "Your agent is off.", or its name, with "Turn on"; the message stays in the box |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
 Chat calls eve's own routes and handles these in `src/pages/chat.tsx`. Every other page calls the
@@ -82,14 +82,14 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app: Claude, Codex or our cloud (`oryxa.seat`) | `localStorage`, for that person | They sign out |
-| The panel's width, and whether it is open | `localStorage`, for that person | Never: it says nothing about them |
+| The panel's width, whether it is open, and whether the sidebar is | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
 ## The design
 
 The owner's design canvas, [Oryxa Hub: web and Mac](https://claude.ai/artifact/3YuEm6S9brzxcUqK9tvrwT),
 is the design truth: sizes, colours, words and icon paths are copied from its source, not judged by
-eye. This app follows version `1797951402-7b7b`. What the canvas draws with no data behind it is left
+eye. This app follows version `1797951402-7b7b`, and the sidebar version `1798315903-2a19`. What the canvas draws with no data behind it is left
 out, never filled with samples. The Mac app's sign-in screens are not built yet and keep the look
 they have, whose values and rules stay in `src/styles/sign-in.css`.
 
@@ -116,14 +116,14 @@ later one may lean on an earlier one:
 | --- | --- |
 | `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
 | `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
-| `frame.css` | The header, the page, the panel beside it, the agent's browser and its small window |
+| `frame.css` | The header, the sidebar, the page, the panel beside it, the agent's browser and its small window |
 | `chat.css` | The thread, the tool row, a question's choices and the message box |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | Today and Inbox |
 
-Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; nothing else has
-a colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
+Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; only agents'
+planets and teammates' faces have another colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
 Motion runs only when the person has not asked for less.
 
 The shared pieces are in `src/ui.tsx` (buttons, icons, notices, the card that asks), `src/menu.tsx`
@@ -134,8 +134,8 @@ canvas, "Oryxa Hub home":
 
 | File | What | Artifact asset |
 | --- | --- | --- |
-| `agent-main.svg` | The main agent (the planet) | `ef9ae6f58622fe1d6c6345bd68811d86` |
-| `agent-specialist.svg` | A specialist (the moon) | `86b61e9ce563d041c405b49c06a4260a` |
+| `agent-main.svg` | An agent (the planet), turned to a colour of its own by `src/agents.tsx` | `ef9ae6f58622fe1d6c6345bd68811d86` |
+| `agent-specialist.svg` | The moon, in the day dial and on the pages outside the frame | `86b61e9ce563d041c405b49c06a4260a` |
 | `comet.svg` | The comet mark | `881e4b9750859dbdaf3debfe2ccba94a` |
 
 ## Inside the Mac app
@@ -183,10 +183,11 @@ an app without the bridge (see "Layout"), shows no pick and never sends the head
 ```
 src/auth.tsx           who is signed in, as the hub's `me` answers
 src/router.tsx         the routes; "/" opens a new conversation, and Settings opens over the last one
-src/frame.tsx          the header, the page and the panel beside it
-src/main-agent.tsx     the person's main agent, loaded once and shared
-src/panel.tsx          what the panel shows and how wide it is, for whoever asks it to
-src/agent-panel.tsx    the panel itself: the agent, then one of its four views
+src/frame.tsx          the header, the page between the sidebar and the panel
+src/side.tsx           the sidebar: the agents, the teammates, and the person's own menu
+src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
+src/panel.tsx          what the panel shows and how wide it is, and whether the sidebar is there
+src/agent-panel.tsx    the panel itself: the open chat's agent, then one of its four views
 src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
 src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
@@ -215,10 +216,10 @@ without the bridge, has no such tab.
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | Who answers (Claude, Codex or our cloud), in the Mac app | Real |
 | List of older conversations | Real |
-| The agent: its name, job, instructions, permission, on or off | Real: the hub keeps them. Its turns read only the permission so far, so the rest is kept but not acted on. While it is off this app holds a message back, and the hub refuses one |
+| The agents: making and removing one; each one's name, job, instructions, permission, on or off | Real: the hub keeps them, and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
-| Today, Inbox (`/today`, `/inbox`), from the account menu | Real. The brief part of Today needs the hub's scheduler; without it the page says briefs are not switched on |
+| Today, Inbox (`/today`, `/inbox`), from the menu under the person's name | Real. The brief part of Today needs the hub's scheduler; without it the page says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |

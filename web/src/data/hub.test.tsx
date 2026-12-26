@@ -243,6 +243,22 @@ describe("the hub's data routes", () => {
     keepHeld("p1", "c2", []);
   });
 
+  it("conversations: one that waits is still with the agent it was written to", async () => {
+    fakeHub({ "/eve/v1/hub/conversations": [[200, { conversations: [] }]] });
+    const at = new Date(0).toISOString();
+    keepHeld("p1", "c1", [{ id: "h1", at, text: "Find a train", files: [], agent: "s1" }]);
+    expect(await listChats("p1")).toEqual([
+      { id: "c1", title: "Find a train", lastActive: at, agent: "s1" },
+    ]);
+    keepHeld("p1", "c1", []);
+  });
+
+  it("conversations: a new one says whom it is with", async () => {
+    const calls = fakeHub({ "/eve/v1/hub/conversations/c1": [[200, { ok: true }]] });
+    await touchChat("c1", "Find a train", "s1");
+    expect(calls[0]?.body).toEqual({ title: "Find a train", agent: "s1" });
+  });
+
   it("conversations: listed, opened from eve's session, started and recorded on the hub", async () => {
     const list = [{ id: "c2", title: "Hire", lastActive: new Date(0).toISOString() }];
     const conversation = { id: "c2", title: "Hire", lastActive: list[0]?.lastActive };

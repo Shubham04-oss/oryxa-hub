@@ -92,14 +92,14 @@ it("another conversation starts with an empty box", async () => {
   expect(title()).toBe("New chat");
 });
 
-it("Inbox and Today open from the account menu, and under no conversation's name", async () => {
+it("Inbox and Today open from the person's menu, and under no conversation's name", async () => {
   await open("/chat/c1");
   expect(title()).toBe("Acme renewal");
   for (const [row, words] of [
     ["Inbox", "Nothing is waiting."],
     ["Today", "Nothing needs you."],
   ] as const) {
-    await press("button", "AAda, account");
+    await press("button", "AAdaAcme");
     await press("menuitem", row);
     expect(document.querySelector("h1")?.textContent).toBe(row);
     expect(document.querySelector("main")?.textContent).toContain(words);

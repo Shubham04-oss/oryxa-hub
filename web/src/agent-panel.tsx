@@ -1,13 +1,15 @@
-// The panel on the right: the person's agent, and one thing about it at a time. Its conversations, its
-// browser, what it may do and what its job is.
+// The panel on the right: the agent of the open conversation, and one thing about it at a time. Its
+// conversations, its browser, what it may do and what its job is.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tabs } from "@base-ui/react/tabs";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { type AgentView, useAgent, useAgents } from "./agents.tsx";
+import { UNNAMED } from "./data/agents.ts";
+import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import { type Draft, useDraft } from "./draft.ts";
-import { type MainAgent, useMainAgent } from "./main-agent.tsx";
 import { catchFocus, type PanelView, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { type Day, Sessions } from "./sessions.tsx";
@@ -33,7 +35,7 @@ const views: Record<PanelView, { name: string; icon: IconName }> = {
 
 /** What the agent is doing, in the words the panel says it with. */
 export function stateOf(
-  agent: MainAgent,
+  agent: AgentView,
   reachable: boolean,
   doing: "working" | "waiting" | undefined,
 ): "Cannot be reached" | "Off" | "Waiting" | "Working" | "Idle" {
@@ -43,16 +45,17 @@ export function stateOf(
   return doing === "working" || agent.state === "working" ? "Working" : "Idle";
 }
 
-/** What the person has typed about their agent. The frame holds it, so it outlives a closed panel. */
+/** What the person has typed about each agent. The frame holds it, so it outlives a closed panel. */
 export function useAgentDrafts() {
-  const agent = useMainAgent();
+  const agent = useAgent();
+  const of = agent.id ?? "";
   return {
-    name: useDraft(agent.name === "Your agent" ? "" : agent.name, (text) =>
-      // The hub always has a name. "Main" is the one it gives, which is said as "Your agent".
-      agent.change({ name: text.trim() || "Main" }),
+    name: useDraft(of, agent.named ? agent.name : "", (text) =>
+      // The hub always has a name.
+      agent.change({ name: text.trim() || UNNAMED[agent.main ? "main" : "specialist"] }),
     ),
-    job: useDraft(agent.job, (text) => agent.change({ job: text })),
-    instructions: useDraft(agent.instructions, (text) => agent.change({ instructions: text })),
+    job: useDraft(of, agent.job, (text) => agent.change({ job: text })),
+    instructions: useDraft(of, agent.instructions, (text) => agent.change({ instructions: text })),
   };
 }
 
@@ -67,7 +70,8 @@ export function AgentPanel(props: {
   /** The person's own; this browser's until they give one. */
   timeZone?: string;
 }) {
-  const agent = useMainAgent();
+  const agent = useAgent();
+  const { all, owner } = useAgents();
   const panel = usePanel();
   const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
   const { page, view, watching } = panel;
@@ -75,16 +79,17 @@ export function AgentPanel(props: {
   const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
   // The Mac's menu can hide the panel while the person types in it, and React says nothing of a
   // field that goes away with the keyboard in it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on the way out; it reads only refs.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each agent, on the way out; it reads only refs.
   useEffect(
     () => () => {
       for (const draft of [name, job, instructions]) draft.field.onBlur();
     },
-    [],
+    [agent.id],
   );
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
-      {!watching && <Face agent={agent} state={state} name={name} />}
+      {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
+      {!watching && <Face key={`face ${agent.id}`} agent={agent} state={state} name={name} />}
       <div className={watching ? "panel-bar" : "panel-pick"}>
         <Switcher />
         {watching && <Address />}
@@ -92,7 +97,9 @@ export function AgentPanel(props: {
       <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
         {view === "sessions" && (
           <Sessions
-            chats={props.chats}
+            chats={
+              all ? props.chats?.filter((chat) => owner(chat.agent) === agent.id) : props.chats
+            }
             chatId={props.chatId}
             timeZone={props.timeZone}
             folded={folded}
@@ -104,8 +111,10 @@ export function AgentPanel(props: {
           />
         )}
         {view === "browser" && (watching ? <PageSlot /> : <NoPage />)}
-        {view === "permission" && <Permissions agent={agent} />}
-        {view === "job" && <Job ready={agent.ready} job={job} instructions={instructions} />}
+        {view === "permission" && <Permissions key={agent.id} agent={agent} />}
+        {view === "job" && (
+          <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
+        )}
       </Tabs.Panel>
     </Tabs.Root>
   );
@@ -114,10 +123,12 @@ export function AgentPanel(props: {
 // Mounted because the person asked to rename, so the keyboard goes there.
 const takeFocus = (el: HTMLElement | null) => el?.focus();
 
-function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name: Draft }) {
+function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name: Draft }) {
   const { agent, state, name } = props;
   const pencil = useRef<HTMLButtonElement>(null);
   const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
+  // A new one has no name to show, so it asks for one.
+  const naming = name.held || (agent.ready && !agent.main && !agent.named);
   return (
     <>
       <div className="face" data-off={state === "Off" || undefined}>
@@ -130,7 +141,7 @@ function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name
           onClick={() => (name.held ? name.send() : name.hold(name.text))}
         />
       </div>
-      {name.held ? (
+      {naming ? (
         <form
           className="face-form"
           onSubmit={(event) => {
@@ -142,7 +153,7 @@ function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name
           <input
             ref={takeFocus}
             aria-label="Name"
-            placeholder="Your agent"
+            placeholder={agent.main ? "Your agent" : "Name it"}
             maxLength={40}
             value={name.text}
             onChange={(event) => name.hold(event.target.value)}
@@ -153,7 +164,13 @@ function Face(props: { agent: MainAgent; state: ReturnType<typeof stateOf>; name
             }}
             {...name.field}
           />
-          {name.failed && <NotSaved />}
+          {isCode(name.why, "name_taken") ? (
+            <span className="error" role="alert">
+              Another of your agents has that name.
+            </span>
+          ) : (
+            name.failed && <NotSaved />
+          )}
         </form>
       ) : (
         <h2 className="face-name trunc" title={agent.name}>
@@ -294,18 +311,18 @@ function PanelCard(props: { title: string; line: string; children?: ReactNode })
   );
 }
 
-function Permissions({ agent }: { agent: MainAgent }) {
+function Permissions({ agent }: { agent: AgentView }) {
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = useId();
-  const change = (next: Parameters<MainAgent["change"]>[0]) =>
+  const change = (next: Parameters<AgentView["change"]>[0]) =>
     agent.change(next).then(
       () => setFailed(false),
       () => setFailed(true),
     );
   const on = !agent.off;
   const mac = document.documentElement.classList.contains("mac-app");
-  const choice = (value: MainAgent["permission"], label: string, lines: string[]) => (
+  const choice = (value: AgentView["permission"], label: string, lines: string[]) => (
     <Radio.Root
       value={value}
       className="permission"
@@ -346,9 +363,9 @@ function Permissions({ agent }: { agent: MainAgent }) {
       </RadioGroup>
       {agent.ready && (
         <div className="on-off">
-          <span className="on-off-says">{on ? "Your agent is on" : "Your agent is off"}</span>
+          <span className="on-off-says trunc">{`${agent.name} is ${on ? "on" : "off"}`}</span>
           <Switch
-            label="Your agent"
+            label={agent.name}
             on={on}
             onChange={(turnOn) => void change({ state: turnOn ? "idle" : "paused" })}
           />

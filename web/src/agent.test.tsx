@@ -4,8 +4,8 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stateOf } from "./agent-panel.tsx";
+import { AgentsProvider, type AgentView } from "./agents.tsx";
 import { FrameView } from "./frame.tsx";
-import { type MainAgent, MainAgentProvider } from "./main-agent.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 
@@ -46,7 +46,7 @@ async function open(
   });
   const person = { id: "u1", email: "a@b.c", organizationName: "", role: "member", standIn: false };
   const page = await draw(
-    <MainAgentProvider>
+    <AgentsProvider>
       <PanelProvider>
         <FrameView
           person={person}
@@ -59,7 +59,7 @@ async function open(
           <p>page</p>
         </FrameView>
       </PanelProvider>
-    </MainAgentProvider>,
+    </AgentsProvider>,
   );
   return { page, sent, stored };
 }
@@ -107,7 +107,7 @@ describe("the switcher", () => {
 });
 
 describe("its state, in words", () => {
-  const agent = (state: MainAgent["state"]) => ({ state }) as MainAgent;
+  const agent = (state: AgentView["state"]) => ({ state }) as AgentView;
 
   it("being off or out of reach comes before what it was doing", () => {
     expect(stateOf(agent("idle"), true, undefined)).toBe("Idle");

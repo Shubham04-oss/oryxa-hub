@@ -15,11 +15,11 @@ import type { Load } from "./ui.tsx";
 // React's own switch for tests that act outside a test library.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function inRouter(node: ReactNode) {
+async function inRouter(node: ReactNode, at = "/") {
   const root = createRootRoute({ component: () => node });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: [at] }),
   });
   await router.load();
   return <RouterProvider router={router} />;
@@ -37,15 +37,15 @@ export function asMacApp(): void {
   });
 }
 
-/** Draws `node` on the page for this test alone, and gives back what it is drawn in. */
-export async function draw(node: ReactNode): Promise<HTMLElement> {
+/** Draws `node` on the page for this test alone, at the address `at`, and gives back what it is drawn in. */
+export async function draw(node: ReactNode, at?: string): Promise<HTMLElement> {
   const page = document.body.appendChild(document.createElement("div"));
   const root = createRoot(page);
   onTestFinished(async () => {
     await act(async () => root.unmount());
     page.remove();
   });
-  const app = await inRouter(node);
+  const app = await inRouter(node, at);
   await act(async () => root.render(app));
   return page;
 }
@@ -59,6 +59,7 @@ function Reads({ read }: { read: () => void }) {
 export async function inside<T>(
   Provider: ComponentType<{ children: ReactNode }>,
   use: () => T,
+  at?: string,
 ): Promise<() => T> {
   let seen!: T;
   await draw(
@@ -69,6 +70,7 @@ export async function inside<T>(
         }}
       />
     </Provider>,
+    at,
   );
   return () => seen;
 }

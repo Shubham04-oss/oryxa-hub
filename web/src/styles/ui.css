@@ -58,6 +58,11 @@
   flex-shrink: 0;
 }
 
+/* An agent's planet has its colour (side.tsx sets it), wherever it shows. */
+:is(.mascot, .planet) {
+  filter: var(--planet, none);
+}
+
 /* Something waits for the person. Always beside its words. */
 .dot {
   flex-shrink: 0;
