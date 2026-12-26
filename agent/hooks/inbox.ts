@@ -1,13 +1,21 @@
-import { deliveries, interaction, reply, turn } from "eve/events";
+import {
+  deliveries,
+  type Interaction,
+  interaction,
+  openInteractions,
+  reply,
+  turn,
+} from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { choiceOf } from "#lib/inbox.ts";
+import { saysAsleep } from "#lib/mac-model.ts";
 
 const TOOL = /^[\w.-]{1,128}$/;
-// Postgres keeps no NUL, and the person should see that one was there.
-const kept = (text: string) => text.replaceAll("\0", "\uFFFD");
+// Postgres keeps no NUL and no half of a character, and the person should see that one was there.
+const kept = (text: string) => Buffer.from(text).toString().replaceAll("\0", "\uFFFD");
 
 async function keep(ctx: HookContext, work: (person: Person) => Promise<unknown>) {
   try {
@@ -26,6 +34,18 @@ function askedIn(ctx: HookContext, interactionId: string) {
   if (!asked) throw Object.assign(new Error(), { name: "NotInView" });
   return asked;
 }
+
+const settle = (person: Person, session: string, asked: Interaction, outcome: string) => {
+  const choice = choiceOf(asked);
+  return transaction(person, (query) =>
+    query(
+      `update inbox_item set status = 'settled', outcome = $3,
+         choice_label = coalesce($4, choice_label), settled_at = now(), updated_at = now()
+       where session_id = $1 and interaction_id = $2`,
+      [session, asked.interactionId, outcome, choice && kept(choice)],
+    ),
+  );
+};
 
 // Our copy of what the person's conversations ask and end with, for the Inbox and Today. eve owns it.
 export default defineHook({
@@ -55,24 +75,23 @@ export default defineHook({
               kept(head),
               kept(prompt),
               call && TOOL.test(call.name) ? call.name : null,
-              JSON.stringify(options),
+              JSON.stringify(options, (_key, value) =>
+                typeof value === "string" ? kept(value) : value,
+              ),
               allowFreeform,
             ],
           ),
         );
       }),
     "interaction.settled": (event, ctx) =>
+      keep(ctx, (person) =>
+        settle(person, ctx.session.id, askedIn(ctx, event.data.interactionId), event.data.outcome),
+      ),
+    // A step that asks two things settles neither until both are answered.
+    "response.admitted": (_event, ctx) =>
       keep(ctx, async (person) => {
-        const { interactionId, outcome } = event.data;
-        const choice = choiceOf(askedIn(ctx, interactionId));
-        await transaction(person, (query) =>
-          query(
-            `update inbox_item set status = 'settled', outcome = $3,
-               choice_label = coalesce($4, choice_label), settled_at = now(), updated_at = now()
-             where session_id = $1 and interaction_id = $2`,
-            [ctx.session.id, interactionId, outcome, choice && kept(choice)],
-          ),
-        );
+        for (const asked of openInteractions(ctx.view))
+          if (asked.answer) await settle(person, ctx.session.id, asked, "answered");
       }),
     "turn.settled": (event, ctx) =>
       keep(ctx, async (person) => {
@@ -80,8 +99,10 @@ export default defineHook({
         // The rest of a reply that paused begins in the middle of what it said.
         const rest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
         if (turn(ctx.view, turnId)?.outcome !== "completed") return;
-        const summary = chatSummary(reply(ctx.view, turnId), rest);
-        if (!summary) return;
+        const said = reply(ctx.view, turnId);
+        const summary = chatSummary(said, rest);
+        // One that paused as their Mac fell asleep is not over.
+        if (!summary || saysAsleep(said.at(-1)?.value)) return;
         // ponytail: a first turn over before the web app recorded its session is not listed.
         await transaction(person, (query) =>
           query(

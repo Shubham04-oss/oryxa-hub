@@ -4,7 +4,7 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { useId, useState } from "react";
 import { YOU_DECIDE } from "./tool-row.tsx";
-import { type Answer, type AnswerState, Button, Icon } from "./ui.tsx";
+import { type Answer, type AnswerState, Button, Closed, Icon } from "./ui.tsx";
 
 export function Choice(props: {
   title: string;
@@ -77,8 +77,8 @@ export function Choice(props: {
           )}
         </div>
       </div>
-      {props.state === "already" ? (
-        <p className="caption">Already answered.</p>
+      {props.state === "sent" || props.state === "already" ? (
+        <Closed state={props.state} />
       ) : (
         <div className="ask-buttons">
           <Button type="submit" kind="do" waiting={!whole}>

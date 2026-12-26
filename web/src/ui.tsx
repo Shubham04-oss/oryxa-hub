@@ -28,7 +28,7 @@ export type Load<T> =
 /** Runs a data-layer read; any failure other than NotAvailable means the hub cannot be reached. */
 export function useLoad<T>(
   read: () => Promise<T>,
-): [Load<T>, () => void, (update: (data: T) => T) => void] {
+): [Load<T>, () => void, (update: (data: T) => T) => void, (data: T) => void] {
   const [load, setLoad] = useState<Load<T>>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a read runs once per attempt, not per render.
@@ -51,7 +51,12 @@ export function useLoad<T>(
       setLoad((l) => (l.state === "ready" ? { state: "ready", data: change(l.data) } : l)),
     [],
   );
-  return [load, retry, update];
+  // Shows what another read brought, after one that failed too; the first is left to finish.
+  const show = useCallback(
+    (data: T) => setLoad((l) => (l.state === "loading" ? l : { state: "ready", data })),
+    [],
+  );
+  return [load, retry, update, show];
 }
 
 /**
@@ -59,17 +64,17 @@ export function useLoad<T>(
  * page left as it is, once a minute and when they come back to this window. Its third is that read.
  */
 export function useFresh<T>(read: () => Promise<T>): [Load<T>, () => void, () => void] {
-  const [load, retry, update] = useLoad(read);
+  const [load, retry, , show] = useLoad(read);
   const asked = useRef(0);
   const refresh = useCallback(() => {
     asked.current += 1;
     const mine = asked.current;
     read().then(
       // Only the last one asked for: an earlier one may be slower, and older.
-      (fresh) => mine === asked.current && update(() => fresh),
+      (fresh) => mine === asked.current && show(fresh),
       () => undefined,
     );
-  }, [read, update]);
+  }, [read, show]);
   useEffect(() => {
     addEventListener("focus", refresh);
     const tick = setInterval(refresh, 60_000);
@@ -315,7 +320,7 @@ export function Notice(props: {
   );
 }
 
-export type AnswerState = "idle" | "sending" | "failed" | "already";
+export type AnswerState = "idle" | "sending" | "failed" | "sent" | "already";
 export type Answer = { optionId: string } | { text: string };
 export type Option = { readonly id: string; readonly label: string };
 
@@ -350,8 +355,8 @@ export function AskCard(props: {
       </div>
       {props.detail}
       {props.code && <pre className="ask-code">{props.code}</pre>}
-      {state === "already" ? (
-        <p className="caption">Already answered.</p>
+      {state === "sent" || state === "already" ? (
+        <Closed state={state} />
       ) : (
         <>
           {props.options.length > 0 && (
@@ -403,6 +408,13 @@ export function AskCard(props: {
     </section>
   );
 }
+
+/** Where the buttons were, once nothing more can be answered here. */
+export const Closed = ({ state }: { state: "sent" | "already" }) => (
+  <p className="caption" role="status">
+    {state === "sent" ? "Answered." : "This is no longer waiting."}
+  </p>
+);
 
 /** How long something has waited, in the largest whole unit: "5 min", "3 h", "2 days". */
 export function waited(since: string, now = Date.now()): string {

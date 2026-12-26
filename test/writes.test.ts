@@ -6,11 +6,11 @@ import { test } from "node:test";
 
 /** Each write, as `file: statement table`, with the event it publishes or why it needs none. */
 const WRITES: [write: string, publishes: string][] = [
+  ["agent/hooks/inbox.ts: update inbox_item", "none: a copy of eve's; approval.decided says so"],
   [
     "agent/hooks/inbox.ts: insert into inbox_item",
     "none: a copy of eve's; approval.requested says so",
   ],
-  ["agent/hooks/inbox.ts: update inbox_item", "none: a copy of eve's; approval.decided says so"],
   ["agent/hooks/inbox.ts: update conversation", "none: the turn's own turn.completed says so"],
   ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],

@@ -1,9 +1,11 @@
-import type { RouteHandlerArgs } from "eve/channels";
+import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type Interaction, interaction } from "eve/events";
+import { SessionNotActiveError } from "eve/sessions";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
+import { eventId } from "#lib/events.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
 
 // ponytail: the newest only; page through older ones once someone has more.
@@ -24,14 +26,14 @@ type OpenRow = {
 };
 
 /** What waits for the person, newest first, whichever conversation asks it. */
-export async function openItems(query: Query, limit = OPEN_LISTED) {
+export async function openItems(query: Query) {
   // By its session: the web app records a conversation's a moment after its first turn begins.
   const rows = await query<OpenRow>(
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
             (select c.id from conversation c where c.session_id = i.session_id limit 1)
               as conversation_id
        from inbox_item i where status = 'open' order by opened_at desc, id desc limit $1`,
-    [limit],
+    [OPEN_LISTED],
   );
   return rows.map((row) => ({
     id: row.id,
@@ -67,6 +69,10 @@ export function choiceOf({ request, answer }: Interaction): string | null {
 }
 
 export type Given = { optionId: string } | { text: string };
+
+/** Whether eve can never go on with a conversation, as after an upgrade: nothing in it waits any more. */
+const isOver = (error: unknown) =>
+  SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
 
 /**
  * Answers one item as this person, in the turn that waits for it: "already" when it was answered or
@@ -119,26 +125,30 @@ export async function answerItem(
     if (!awaited(view).has(item.interaction_id)) {
       // Its end was missed here, such as by a hub that went down: it waits for nobody.
       const ended = interaction(view, item.interaction_id);
-      await settle(ended?.outcome ?? "abandoned", ended ? choiceOf(ended) : null);
+      const outcome = ended?.outcome ?? (ended?.answer ? "answered" : "abandoned");
+      await settle(outcome, ended ? choiceOf(ended) : null);
       return "already";
     }
     if (!(await settle("answered", choice.slice(0, 200)))) return "already";
     try {
+      // ponytail: an answer in the chat, or a stop, in the moment since the read makes this one a new
+      // message, as it would from the chat; eve has no way yet to answer only what is open.
       await session.respond([{ interactionId: item.interaction_id, ...given }], {
         auth: callerOf(person),
-        // The same on another try, so an answer that did arrive is never sent twice.
-        idempotencyKey: `inbox:${id}`,
+        // The same for the same answer on another try, so one that did arrive is never sent twice.
+        idempotencyKey: eventId("inbox.answer", id, "text" in given ? given.text : given.optionId),
       });
     } catch (error) {
+      const over = isOver(error);
       // ponytail: a hub that dies right here leaves it open in its chat only.
       await transaction(person, (query) =>
         query(
-          `update inbox_item set status = 'open', outcome = null, choice_label = null,
-             settled_at = null, updated_at = now()
+          `update inbox_item set status = $2, outcome = $3, choice_label = null, updated_at = now()
            where id = $1 and outcome = 'answered'`,
-          [id],
+          [id, ...(over ? ["settled", "abandoned"] : ["open", null])],
         ),
       );
+      if (over) return "already";
       throw error;
     }
     return "ok";

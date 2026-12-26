@@ -928,7 +928,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         answers: [{ interactionId: "int_1", optionId: "approve" }],
         options: {
           auth: callerOf({ orgId: ada.org, personId: ada.person, role: "owner" }),
-          idempotencyKey: `inbox:${id}`,
+          idempotencyKey: eventId("inbox.answer", id, "approve"),
         },
       },
     ]);
@@ -957,6 +957,66 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
   });
 
+  test("one the chat has answered no longer waits, though eve still holds the step for another", async () => {
+    const ada = await newPerson();
+    const both = [...asks("int_1", SEND), ...asks("int_2", { ...SEND, prompt: "Send another?" })];
+    await hears(ada, "ses_two", turnOf(...both.slice(0, 2)));
+    await hears(ada, "ses_two", turnOf(...both));
+    const { open } = (await ada.call("GET", "inbox")).body;
+    const first = open?.find(({ prompt }) => prompt === SEND.prompt)?.id;
+    const value = { optionId: "deny" };
+    const answered = turnOf(
+      ...both,
+      ["response.submitted", { responseId: "r1", interactionId: "int_1", deliveryId: "d1", value }],
+      ["response.admitted", { responseId: "r1" }],
+    );
+    // Its hook has not run yet: a yes from here must not replace the no.
+    const given = sessionWith(answered);
+    const late = await ada.call("POST", `inbox/${first}`, { optionId: "approve" });
+    assert.deepEqual([late.body.status, given], ["already", []]);
+    await superuser(`update inbox_item set status = 'open', outcome = null where id = '${first}'`);
+    await hears(ada, "ses_two", answered);
+    const after = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual(
+      after.open?.map(({ prompt }) => prompt),
+      ["Send another?"],
+    );
+    assert.deepEqual(
+      after.decided?.map(({ id, choice }) => [id, choice]),
+      [[first, "Deny"]],
+    );
+  });
+
+  test("one in a conversation that eve can no longer go on with is closed, not asked for ever", async () => {
+    const { SessionStrandedError } = await import("eve/channels");
+    const ada = await newPerson();
+    const facts = turnOf(...asks("int_1", SEND));
+    await hears(ada, "ses_stranded", facts);
+    const id = await itemIn(ada);
+    const stranded = Object.assign(Object.create(SessionStrandedError.prototype), {
+      message: "built by another eve",
+    });
+    const attachSession = () => ({
+      async *stream() {
+        yield* facts;
+      },
+      respond: () => Promise.reject(stranded),
+    });
+    eve = { ...noEve, attachSession };
+    const answered = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
+    assert.deepEqual([answered.status, answered.body.status], [200, "already"]);
+    const { open, decided } = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual([open, decided], [[], []]);
+  });
+
+  test("a choice Postgres could not keep as it is still reaches the Inbox", async () => {
+    const ada = await newPerson();
+    const options = [{ id: "a", label: "One\u0000\ud800" }];
+    await hears(ada, "ses_odd", turnOf(...asks("int_1", { ...SEND, options })));
+    const [item] = (await ada.call("GET", "inbox")).body.open ?? [];
+    assert.deepEqual(item?.options, [{ id: "a", label: "One\ufffd\ufffd" }]);
+  });
+
   test("an answer that did not reach eve leaves the item open to answer again", async (t) => {
     const ada = await newPerson();
     const facts = turnOf(...asks("int_1", SEND));
@@ -966,15 +1026,24 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     sessionWith(new Error("the stream is down"));
     const unread = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
     assert.deepEqual([unread.status, unread.body.code], [503, "answer_not_sent"]);
+    const keys: string[] = [];
     const attachSession = () => ({
       async *stream() {
         yield* facts;
       },
-      respond: () => Promise.reject(new Error("the database is down")),
+      respond: (_answers: unknown, { idempotencyKey }: { idempotencyKey: string }) => {
+        keys.push(idempotencyKey);
+        return Promise.reject(new Error("the database is down"));
+      },
     });
     eve = { ...noEve, attachSession };
-    const unsent = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
-    assert.deepEqual([unsent.status, unsent.body.code], [503, "answer_not_sent"]);
+    for (const optionId of ["approve", "approve", "deny"]) {
+      const unsent = await ada.call("POST", `inbox/${id}`, { optionId });
+      assert.deepEqual([unsent.status, unsent.body.code], [503, "answer_not_sent"]);
+    }
+    // eve takes a key once, whatever comes with it: the same answer again is one, another is not.
+    assert.equal(keys[0], keys[1]);
+    assert.notEqual(keys[0], keys[2]);
     assert.equal(await itemIn(ada), id);
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 1);
   });

@@ -101,25 +101,6 @@
   margin: 0;
 }
 
-.detail {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
-  margin: 0;
-  padding: 10px 13px;
-  font: var(--type-label);
-  background: var(--wash-soft);
-  border-radius: var(--radius-box);
-}
-
-.detail dt {
-  color: var(--ink-muted);
-}
-
-.detail dd {
-  margin: 0;
-}
-
 .see-all {
   width: fit-content;
   font: var(--type-label);

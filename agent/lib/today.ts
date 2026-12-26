@@ -26,7 +26,7 @@ async function briefSchedule(query: Query) {
 /** One look: what waits, today's brief and when it comes, and the chats that finished this week. */
 export const todayOf = (person: Person) =>
   transaction(person, async (query) => {
-    const waiting = await openItems(query, 5);
+    const waiting = await openItems(query);
     const [me] = await query<{ time_zone: string | null }>(
       "select time_zone from person where id = $1",
       [person.personId],

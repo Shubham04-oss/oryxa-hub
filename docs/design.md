@@ -270,7 +270,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
-| `GET today` | `{ waiting, brief, schedule, finished }`: up to 5 open items; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
+| `GET today` | `{ waiting, brief, schedule, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time }` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed` |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
@@ -299,10 +299,12 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 **Inbox and Today (ORY-377).** eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
 copy of each in `inbox_item` as it opens and settles, and the last words of each chat's finished turn
 in `conversation.last_summary`. An answer from the Inbox first reads the session: eve turns an answer
-that nothing waits for into a new message, so one is only sent to an item that eve still has open, and
-one that eve has ended is closed here instead. Our row is taken before the answer goes, so two windows
-send one. The pages read again once a minute, when the window comes back, and after an answer; the hub
-pushes nothing to them.
+that nothing waits for into a new message, and lets a second answer replace the first while a step
+waits for something else as well. So one is only sent to an item that eve still has open and nobody has
+answered; one that eve has ended, or can never go on with after an upgrade, is closed here instead. Our
+row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
+the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
+place there cannot be pressed for its first 0.7 seconds.
 
 Not served yet: whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and

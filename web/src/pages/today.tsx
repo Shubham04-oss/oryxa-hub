@@ -15,7 +15,7 @@ import {
   useFresh,
   waited,
 } from "../ui.tsx";
-import { OpenItemCard, useAnswers, useShown } from "./inbox.tsx";
+import { OpenItemCard, useAnswers, useKeyboardKept, useShown } from "./inbox.tsx";
 
 export function TodayPage() {
   const [load, retry, refresh] = useFresh(loadToday);
@@ -150,7 +150,7 @@ function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: 
   );
 }
 
-/** Up to five items, one card at a time, the newest first; answering never leaves the page. */
+/** What waits, one card at a time, the newest first; answering never leaves the page. */
 function Waiting(props: {
   items: OpenItem[];
   states: Record<string, AnswerState>;
@@ -160,9 +160,16 @@ function Waiting(props: {
   const [item, show] = useShown(items);
   const total = items.length;
   const at = item ? items.indexOf(item) : 0;
+  const [place, kept] = useKeyboardKept();
   const step = (by: number) => show(items[(at + by + total) % total]?.id);
   return (
-    <section className="section" aria-labelledby="waiting-heading">
+    <section
+      className="section"
+      aria-labelledby="waiting-heading"
+      ref={place}
+      tabIndex={-1}
+      {...kept}
+    >
       <div className="section-head">
         <h2 id="waiting-heading">
           Waiting on you {total > 0 && <span className="needs-count">{total}</span>}

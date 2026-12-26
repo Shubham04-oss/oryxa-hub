@@ -621,26 +621,21 @@ export function wordsOf({ request: { title, prompt }, call }: Asked): {
   const appTool = call ? describeAppTool(call.name) : undefined;
   const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
   if (appTool) {
+    // A tool's raw name is no title. Under one it stays: what a yes covers is never left out.
     const hasArgs = formatToolArgs(call?.input).length > 0;
-    if (title && !hasRaw(title)) {
-      return { title, line: !hasArgs && prompt && !hasRaw(prompt) ? prompt : undefined };
-    }
+    const under = (text?: string) => (!hasArgs && text) || undefined;
+    if (title && !hasRaw(title)) return { title, line: under(prompt) };
     if (prompt) {
       const nl = prompt.indexOf("\n");
       const head = (nl === -1 ? prompt : prompt.slice(0, nl)).trim();
       const rest = nl === -1 ? "" : prompt.slice(nl + 1).trim();
       if (head && !hasRaw(head)) {
-        if (nl !== -1) {
-          return { title: head, line: !hasArgs && rest && !hasRaw(rest) ? rest : undefined };
-        }
+        if (nl !== -1) return { title: head, line: under(rest) };
         const [, asks, after] = /^(.*?\?)\s+([\s\S]+)$/.exec(head) ?? [];
-        if (asks) {
-          return { title: asks, line: !hasArgs && after && !hasRaw(after) ? after : undefined };
-        }
-        return { title: head };
+        return asks ? { title: asks, line: under(after) } : { title: head };
       }
     }
-    return { title: appTool.ask };
+    return { title: appTool.ask, line: under(prompt) };
   }
   if (title) return { title, line: prompt };
   const [, asks, rest] =

@@ -26,13 +26,14 @@ export async function viewOf(
 
 /**
  * What its running turn waits on the person for, sign-ins apart. An answer to anything else is not
- * refused by eve: it becomes a new message.
+ * refused by eve: it becomes a new message. Nor is one to what they have answered while the step waits
+ * for something else as well: it takes that answer's place.
  */
 export const awaited = (view: SessionView): ReadonlySet<string> =>
   new Set(
     activeTurn(view)
       ? openInteractions(view)
-          .filter(({ request }) => request.kind !== "sign-in")
+          .filter(({ request, answer }) => request.kind !== "sign-in" && answer === undefined)
           .map(({ interactionId }) => interactionId)
       : [],
   );

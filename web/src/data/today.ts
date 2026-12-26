@@ -6,7 +6,7 @@ import type { OpenItem } from "./inbox.ts";
 export type Schedule = { time: string; days: number[] | null };
 
 export type Today = {
-  /** Up to five, newest first. */
+  /** Newest first. */
   waiting: OpenItem[];
   brief: { conversationId: string; items: string[] } | null;
   /** Null when none is set; "unavailable" on a hub that cannot send any. */

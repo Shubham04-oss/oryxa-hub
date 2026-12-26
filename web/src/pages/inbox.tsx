@@ -1,8 +1,9 @@
 // Everything waiting for the person's yes, no or answer, then what they already decided.
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { frameChanged } from "../data/frame.ts";
 import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { useFocusKept } from "../panel.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -22,7 +23,7 @@ export function useAnswers(refresh: () => void) {
     set(id, "sending");
     answer(id, given).then(
       (result) => {
-        set(id, result === "already" ? "already" : "idle");
+        set(id, result === "already" ? "already" : "sent");
         if (result === "ok") refresh();
         frameChanged();
       },
@@ -43,12 +44,22 @@ export function useShown(items: readonly OpenItem[]) {
   return [item, show] as const;
 }
 
+/** Where the keyboard goes when what it was on is answered and gone: the heading of the list. */
+export function useKeyboardKept() {
+  const place = useRef<HTMLElement>(null);
+  return [place, useFocusKept(() => place.current?.focus())] as const;
+}
+
 /** An item as the chat has it, so both say the same. */
 const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem): Asked => ({
   request: { kind, title: title || undefined, prompt, options, allowFreeform: freeform },
   call: tool ? { callId: id, name: tool } : undefined,
 });
 
+// Long enough to see that the card is another one, short enough not to be in the way.
+const SEEN_MS = 700;
+
+/** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
   item: OpenItem;
   /** How many wait behind it, for the edges of the next two. */
@@ -57,9 +68,14 @@ export function OpenItemCard(props: {
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const soon = setTimeout(() => setSeen(true), SEEN_MS);
+    return () => clearTimeout(soon);
+  }, []);
   return (
     <div className="section">
-      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)}>
+      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} inert={!seen}>
         <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
@@ -103,10 +119,11 @@ function Items(props: {
 }) {
   const { open, decided } = props.inbox;
   const [item, show] = useShown(open);
+  const [place, kept] = useKeyboardKept();
   return (
-    <div className="split">
+    <div className="split" {...kept}>
       <div className="split-list">
-        <section aria-labelledby="open-heading">
+        <section aria-labelledby="open-heading" ref={place} tabIndex={-1}>
           <h2 id="open-heading" className="list-heading">
             Open {open.length > 0 && <span className="needs-count">{open.length}</span>}
           </h2>

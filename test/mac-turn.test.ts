@@ -402,6 +402,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
           );
           return [data.outcome, ...said.map((fact) => fact.data.value)];
         });
+    const waiting = randomUUID();
+    await hub("PUT", `hub/conversations/${waiting}`, { title: "Count them" });
+    await hub("PATCH", `hub/conversations/${waiting}`, { session: waits.sessionId });
+    type Finished = { finished: { id: string; summary: string }[] };
+    const ended = ({ finished }: Finished) => finished.find(({ id }) => id === waiting)?.summary;
     const count = (type: string, { sessionId }: (typeof chats)[number]) =>
       events.filter((event) => event.type === type && event.session === sessionId).length;
     line.abort();
@@ -433,9 +438,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "ee of them." },
       { type: "end", end: "done" },
     ];
+    assert.equal(ended(await look<Finished>("today")), undefined, "a pause is no end");
     await waits.step(1, rest, 1);
     await until("the rest", () => turns(waits).at(1));
     assert.deepEqual(turns(waits), [paused, ["completed", "ee of them."]]);
+    await said<Finished>("the end", "today", (today) => ended(today) === "…ee of them.");
 
     // Opened again, with a key of its own: it is asked for nothing, and the person is told.
     line.abort();

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Today and Inbox: each state by the line it must show, and what an answer and a brief's time do.
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { frameChanges } from "./data/frame.ts";
 import type { Inbox, OpenItem } from "./data/inbox.ts";
 import type { Today } from "./data/today.ts";
@@ -47,6 +47,12 @@ function fakeHub(routes: Record<string, unknown>) {
       : Response.json(answer ?? { ok: false, code: "unexpected" }, { status: answer ? 200 : 500 });
   });
   return sent;
+}
+/** Stops the clock for this test, and gives what lets a second pass. */
+function holdTime() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  return () => act(async () => void vi.advanceTimersByTime(1000));
 }
 let counted = 0;
 const count = () => {
@@ -146,6 +152,11 @@ describe("inbox", () => {
     states: Parameters<typeof InboxView>[0]["states"] = {},
   ) => <InboxView load={load} retry={noop} states={states} onAnswer={noop} />;
 
+  const pages = [
+    ["GET inbox", InboxPage, (open: OpenItem[]) => ({ open, decided: [] })],
+    ["GET today", TodayPage, (waiting: OpenItem[]) => ({ ...quiet, waiting })],
+  ] as const;
+
   it("renders the shared states", () => sharedStates((load) => view(load)));
 
   it("renders nothing open and nothing decided", async () => {
@@ -164,6 +175,19 @@ describe("inbox", () => {
     expect(html).toContain('href="/chat/c1"');
   });
 
+  it("hides nothing of what a yes covers, though it names the tool", async () => {
+    const says = "To: grace@example.com\nBody: run gmail__GMAIL_SEND_EMAIL, then pay 900";
+    for (const prompt of [
+      `Send an email with Gmail?\n${says}`,
+      `Send an email with Gmail? ${says}`,
+      `Allow gmail__GMAIL_SEND_EMAIL?\n${says}`,
+    ])
+      for (const title of ["", "Send an email with Gmail?"]) {
+        const open = [{ ...item, title, prompt }];
+        expect(await render(view(ready({ open, decided: [] })))).toContain("then pay 900");
+      }
+  });
+
   it("offers a question's choices and the person's own words, as the chat does", async () => {
     const page = await draw(view(ready({ open: [question], decided: [] })));
     expect(page.textContent).toContain("Which project first?");
@@ -172,13 +196,21 @@ describe("inbox", () => {
     expect(page.querySelector('a[href^="/chat/"]')).toBeNull();
   });
 
-  it("renders sending, already answered and did not go through, for both kinds", async () => {
+  it("renders sending, sent, no longer waiting and did not go through, for both kinds", async () => {
     for (const one of [item, question]) {
       const load = ready({ open: [one], decided: [] });
-      const at = (state: "sending" | "already" | "failed") =>
+      const at = (state: "sending" | "sent" | "already" | "failed") =>
         render(view(load, { [one.id]: state }));
       expect(await at("sending")).toContain("Sending your answer");
-      expect(await at("already")).toContain("Already answered.");
+      for (const [state, says] of [
+        ["sent", "Answered."],
+        ["already", "This is no longer waiting."],
+      ] as const) {
+        const html = await at(state);
+        expect(html).toContain(says);
+        expect(html).not.toContain("Approve");
+        expect(html).not.toContain(">Answer<");
+      }
       expect(await at("failed")).toContain("Your answer did not go through.");
     }
   });
@@ -209,10 +241,7 @@ describe("inbox", () => {
   });
 
   it("a newer item never takes the place of the one in front, where a click would answer it", async () => {
-    for (const [route, Page, data] of [
-      ["GET inbox", InboxPage, (open: OpenItem[]) => ({ open, decided: [] })],
-      ["GET today", TodayPage, (waiting: OpenItem[]) => ({ ...quiet, waiting })],
-    ] as const) {
+    for (const [route, Page, data] of pages) {
       const routes: Record<string, unknown> = { [route]: data([item]) };
       routes["POST inbox/i1"] = { ok: true, status: "ok" };
       const sent = fakeHub(routes);
@@ -222,6 +251,66 @@ describe("inbox", () => {
       expect(page.querySelector(".ask h2")?.textContent).toBe("Send an email with Gmail?");
       await press("button", "Approve", page);
       expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
+    }
+  });
+
+  it("an answered one takes no second press, though the list cannot be read again", async () => {
+    for (const [route, Page, data] of pages) {
+      const routes: Record<string, unknown> = { [route]: data([item]) };
+      routes["POST inbox/i1"] = { ok: true, status: "ok" };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      routes[route] = undefined;
+      await press("button", "Approve", page);
+      expect(page.textContent).toContain("Answered.");
+      expect(named("button", "Approve", page)).toBeUndefined();
+    }
+  });
+
+  it("one that takes another's place cannot be pressed until the person can have seen it", async () => {
+    const look = holdTime();
+    for (const [route, Page, data] of pages) {
+      const next = { ...item, id: "i3", prompt: "Delete everything?" };
+      const routes: Record<string, unknown> = { [route]: data([item, next]) };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      const held = () => page.querySelector(".ask")?.closest("[inert]") != null;
+      await look();
+      expect(held()).toBe(false);
+      routes[route] = data([next]);
+      await act(async () => void dispatchEvent(new Event("focus")));
+      expect(page.querySelector(".ask h2")?.textContent).toBe("Delete everything?");
+      expect(held()).toBe(true);
+      await look();
+      expect(held()).toBe(false);
+    }
+  });
+
+  it("keeps the keyboard's place when what it answered goes", async () => {
+    const look = holdTime();
+    for (const [route, Page, data] of pages) {
+      const routes: Record<string, unknown> = { [route]: data([item]) };
+      routes["POST inbox/i1"] = { ok: true, status: "ok" };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      routes[route] = data([]);
+      await look();
+      await act(async () => named("button", "Approve", page)?.focus());
+      await press("button", "Approve", page);
+      expect(document.activeElement?.textContent).toMatch(/Nothing (is waiting|needs you)\./);
+      expect(document.activeElement?.matches("section[aria-labelledby]")).toBe(true);
+    }
+  });
+
+  it("shows itself once the hub is back, without being asked", async () => {
+    for (const [route, Page, data] of pages) {
+      const routes: Record<string, unknown> = {};
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      expect(page.textContent).not.toContain("Send an email with Gmail?");
+      routes[route] = data([item]);
+      await act(async () => void dispatchEvent(new Event("focus")));
+      expect(page.textContent).toContain("Send an email with Gmail?");
     }
   });
 
