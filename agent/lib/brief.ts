@@ -98,6 +98,19 @@ function summaryOf(replyText: string, items: readonly BriefItem[]): string {
   return cleanText(replyText, MAX_ITEM_CHARS);
 }
 
+/** What a chat's turn ended on, in one line: the last it said to the person, without its markdown. */
+export function chatSummary(parts: readonly ContentObservation[], midway = false): string {
+  const said = parts.flatMap(({ kind, value }) =>
+    kind === "text" && typeof value === "string" ? [value] : [],
+  );
+  const words = (said.at(-1) ?? "")
+    .slice(0, 2000)
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*|`|^\s*(?:#+|[-*>])\s+/gm, "")
+    .trim();
+  return cleanText(words && midway ? `…${words}` : words, MAX_ITEM_CHARS);
+}
+
 /**
  * Upserts the `conversation` row (`kind = 'brief'`) for a scheduled brief delivery and publishes
  * `conversation.started` the first time that conversation row is inserted.

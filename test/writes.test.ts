@@ -6,6 +6,12 @@ import { test } from "node:test";
 
 /** Each write, as `file: statement table`, with the event it publishes or why it needs none. */
 const WRITES: [write: string, publishes: string][] = [
+  ["agent/hooks/inbox.ts: update inbox_item", "none: a copy of eve's; approval.decided says so"],
+  [
+    "agent/hooks/inbox.ts: insert into inbox_item",
+    "none: a copy of eve's; approval.requested says so",
+  ],
+  ["agent/hooks/inbox.ts: update conversation", "none: the turn's own turn.completed says so"],
   ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],
   ["agent/lib/auth-person.ts: insert into workos_org", "part of org.created: its WorkOS twin"],
@@ -51,6 +57,11 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/hub-routes.ts: insert into conversation", "conversation.started"],
   ["agent/lib/hub-routes.ts: update conversation", "conversation.changed"],
+  [
+    "agent/lib/inbox.ts: update inbox_item",
+    "none: taken for one answer, which eve settles; approval.decided says so",
+  ],
+  ["agent/lib/inbox.ts: update inbox_item", "none: given back when the answer did not reach eve"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",

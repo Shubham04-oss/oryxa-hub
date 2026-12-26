@@ -59,6 +59,7 @@ export function traces(key: string | undefined, host = POSTHOG) {
 
 /** The hub's own error lines, by their first words; test/telemetry.test.ts fails on one left out. */
 export const HUB_LINES = new Set([
+  "answer not sent",
   "app event not built",
   "approval event not built",
   "brief not saved",
@@ -69,6 +70,7 @@ export const HUB_LINES = new Set([
   "event not published",
   "event refused",
   "hub database: idle connection lost:",
+  "inbox not kept",
   "memory: unavailable:",
   "memory: wipe failed:",
   "rest of a reply not posted",

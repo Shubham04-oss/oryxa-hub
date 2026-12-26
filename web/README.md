@@ -120,7 +120,7 @@ later one may lean on an earlier one:
 | `chat.css` | The thread, the tool row, a question's choices and the message box |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
-| `pages.css` | Today and Inbox, both hidden |
+| `pages.css` | Today and Inbox |
 
 Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; nothing else has
 a colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
@@ -217,13 +217,11 @@ without the bridge, has no such tab.
 | List of older conversations | Real |
 | The agent: its name, job, instructions, permission, on or off | Real: the hub keeps them. Its turns read only the permission so far, so the rest is kept but not acted on. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
-| Inbox count | Always 0 until the hub serves the inbox |
-| Today, Inbox | Hidden: their addresses open a new chat. The pages and their stand-in data stay in `src/pages/` and `src/data/` |
+| Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
+| Today, Inbox (`/today`, `/inbox`), from the account menu | Real. The brief part of Today needs the hub's scheduler; without it the page says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
 | Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |
 | Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |
-
-The hidden pages' stand-in data is marked on screen, lives in memory and resets on reload.

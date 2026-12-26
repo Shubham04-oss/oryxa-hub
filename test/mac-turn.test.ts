@@ -3,6 +3,7 @@
 // WorkOS, Composio, the AI gateway and the event bus are stand-ins.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -223,6 +224,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const call = { name, input };
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     return {
+      sessionId,
       first: first as Extract<Down, { type: "turn" }>,
       /** The card in the chat, once eve has put it there. */
       asked: () =>
@@ -288,6 +290,53 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("approval.decided");
   });
 
+  type Item = { id: string; prompt: string; conversationId: string };
+  const look = async <Answer>(path: string) =>
+    (await (await hub("GET", `hub/${path}`)).json()) as Answer;
+  /** Asks the hub until it says so: its hooks run a moment after the chat has heard. */
+  async function said<Answer>(what: string, path: string, find: (answer: Answer) => boolean) {
+    for (let n = 0; n < 100; n++) {
+      const answer = await look<Answer>(path);
+      if (find(answer)) return answer;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return assert.fail(`never: ${what}`);
+  }
+
+  test("answered from the Inbox, the turn goes on where it was: on the Mac, once", async () => {
+    const turn = await using(DRAFT, email, "ask");
+    const chat = randomUUID();
+    await hub("PUT", `hub/conversations/${chat}`, { title: "Write to Bob" });
+    await hub("PATCH", `hub/conversations/${chat}`, { session: turn.sessionId });
+    const card = await turn.asked();
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const [item] = open as [Item];
+    // All of what the card in the chat asks, so nobody says yes to less.
+    assert.deepEqual([open.length, item.prompt], [1, card.request.prompt]);
+    assert.equal(item.conversationId, chat);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    assert.deepEqual(composio.used, [], "nothing before the yes");
+
+    const answer = (optionId: string) => hub("POST", `hub/inbox/${item.id}`, { optionId });
+    assert.deepEqual(await (await answer("approve")).json(), { ok: true, status: "ok" });
+    assert.equal((await turn.finish()).isError, false);
+    assert.equal(composio.used.length, 1);
+    await turn.event("turn.completed");
+    assert.equal(paid.length, 0, `the turn keeps its own Claude: ${paid}`);
+    assert.deepEqual(await (await answer("deny")).json(), { ok: true, status: "already" });
+    const { decided } = await look<{ decided: { title: string; choice: string }[] }>("inbox");
+    assert.deepEqual(decided[0]?.choice, "Approve");
+    const { finished } = await said<{ finished: object[] }>("its end", "today", (today) =>
+      Boolean(today.finished.length),
+    );
+    assert.deepEqual(
+      { ...finished[0], at: "" },
+      {
+        ...{ id: chat, title: "Write to Bob", summary: "All done.", at: "" },
+      },
+    );
+  });
+
   test("a change asks on ask, and a no is told to the Mac and runs nothing", async () => {
     const turn = await using(DRAFT, email, "ask");
     await turn.answer(await turn.asked(), "deny");
@@ -327,10 +376,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
   test("stopped while the card is open, nothing runs and the Mac stops waiting", async () => {
     const turn = await using(SEND, email, "ask");
     await turn.asked();
+    const count = (n: number) =>
+      said<{ inboxCount: number }>(`${n}`, "frame", ({ inboxCount }) => inboxCount === n);
+    await count(1);
     assert.equal((await turn.cancel()).status, 202);
     const stop = await until("a stop", () => downs.find(({ type }) => type === "stop"));
     assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
     assert.deepEqual(composio.used, []);
+    await count(0);
   });
 
   test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {
@@ -349,6 +402,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
           );
           return [data.outcome, ...said.map((fact) => fact.data.value)];
         });
+    const waiting = randomUUID();
+    await hub("PUT", `hub/conversations/${waiting}`, { title: "Count them" });
+    await hub("PATCH", `hub/conversations/${waiting}`, { session: waits.sessionId });
+    type Finished = { finished: { id: string; summary: string }[] };
+    const ended = ({ finished }: Finished) => finished.find(({ id }) => id === waiting)?.summary;
     const count = (type: string, { sessionId }: (typeof chats)[number]) =>
       events.filter((event) => event.type === type && event.session === sessionId).length;
     line.abort();
@@ -380,9 +438,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "ee of them." },
       { type: "end", end: "done" },
     ];
+    assert.equal(ended(await look<Finished>("today")), undefined, "a pause is no end");
     await waits.step(1, rest, 1);
     await until("the rest", () => turns(waits).at(1));
     assert.deepEqual(turns(waits), [paused, ["completed", "ee of them."]]);
+    await said<Finished>("the end", "today", (today) => ended(today) === "…ee of them.");
 
     // Opened again, with a key of its own: it is asked for nothing, and the person is told.
     line.abort();

@@ -125,7 +125,7 @@ describe("the card that asks", () => {
 
   it("answers once while the answer is on its way, and can be tried again when it fails", async () => {
     const answered = vi.fn();
-    const card = (state: "sending" | "failed" | "already") => (
+    const card = (state: "sending" | "failed" | "already" | "sent") => (
       <AskCard icon="chat" title="?" options={options} state={state} onAnswer={answered} />
     );
     const sending = await draw(card("sending"));
@@ -136,8 +136,13 @@ describe("the card that asks", () => {
     expect(failed.querySelector("[role=alert]")?.textContent).toContain("Try again.");
     await press("button", "Approve", failed);
     expect(answered).toHaveBeenCalledOnce();
-    const already = await draw(card("already"));
-    expect(already.textContent).toContain("Already answered.");
-    expect(already.querySelector("button")).toBeNull();
+    for (const [state, says] of [
+      ["sent", "Answered."],
+      ["already", "This is no longer waiting."],
+    ] as const) {
+      const over = await draw(card(state));
+      expect(over.querySelector("[role=status]")?.textContent).toBe(says);
+      expect(over.querySelector("button")).toBeNull();
+    }
   });
 });

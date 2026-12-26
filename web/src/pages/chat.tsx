@@ -37,6 +37,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
+import { frameChanged } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import { keepSeat, keptSeat, type Seat } from "../data/this-mac.ts";
 import { useMainAgent } from "../main-agent.tsx";
@@ -132,6 +133,8 @@ export async function retryOnExpired<T>(
 }
 
 type Prompt = ReturnType<typeof openInteractions>[number];
+/** What a card asks, which the Inbox has too, without the rest of its turn. */
+export type Asked = Pick<Prompt, "request" | "call">;
 
 /**
  * The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). It goes
@@ -421,6 +424,18 @@ export function Conversation(props: {
     }
   });
 
+  // The frame counts what waits, from the hub's own note of it, made a moment after this page hears.
+  const waiting = prompts.map((p) => p.interactionId).join();
+  const counted = useRef(waiting);
+  useEffect(() => {
+    if (counted.current === waiting) return;
+    const soon = setTimeout(() => {
+      counted.current = waiting;
+      frameChanged();
+    }, 1000);
+    return () => clearTimeout(soon);
+  }, [waiting]);
+
   const working = agent.status === "busy";
   useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
   const running = activeTurn(agent.view);
@@ -599,30 +614,28 @@ const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
-function wordsOf({ request: { title, prompt }, call }: Prompt): { title: string; line?: string } {
+export function wordsOf({ request: { title, prompt }, call }: Asked): {
+  title: string;
+  line?: string;
+} {
   const appTool = call ? describeAppTool(call.name) : undefined;
   const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
   if (appTool) {
+    // A tool's raw name is no title. Under one it stays: what a yes covers is never left out.
     const hasArgs = formatToolArgs(call?.input).length > 0;
-    if (title && !hasRaw(title)) {
-      return { title, line: !hasArgs && prompt && !hasRaw(prompt) ? prompt : undefined };
-    }
+    const under = (text?: string) => (!hasArgs && text) || undefined;
+    if (title && !hasRaw(title)) return { title, line: under(prompt) };
     if (prompt) {
       const nl = prompt.indexOf("\n");
       const head = (nl === -1 ? prompt : prompt.slice(0, nl)).trim();
       const rest = nl === -1 ? "" : prompt.slice(nl + 1).trim();
       if (head && !hasRaw(head)) {
-        if (nl !== -1) {
-          return { title: head, line: !hasArgs && rest && !hasRaw(rest) ? rest : undefined };
-        }
+        if (nl !== -1) return { title: head, line: under(rest) };
         const [, asks, after] = /^(.*?\?)\s+([\s\S]+)$/.exec(head) ?? [];
-        if (asks) {
-          return { title: asks, line: !hasArgs && after && !hasRaw(after) ? after : undefined };
-        }
-        return { title: head };
+        return asks ? { title: asks, line: under(after) } : { title: head };
       }
     }
-    return { title: appTool.ask };
+    return { title: appTool.ask, line: under(prompt) };
   }
   if (title) return { title, line: prompt };
   const [, asks, rest] =
@@ -960,8 +973,8 @@ function ProfileRows({ input }: { input: unknown }) {
   );
 }
 
-function PromptCard(props: {
-  prompt: Prompt;
+export function PromptCard(props: {
+  prompt: Asked;
   state?: AnswerState;
   onAnswer: (answer: Answer) => void;
 }) {

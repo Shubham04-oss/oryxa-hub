@@ -277,6 +277,53 @@ describe("a morning brief", needsDatabase, () => {
     await db.superuser("update profile set quiet_start = '08:00', quiet_end = '11:00'");
     assert.match(await ask({ action: "get" }), /never comes/);
 
+    // From Today: their own click, so nobody is asked again on an agent that asks. It keeps the days.
+    await db.superuser("update agent set permission = 'ask'");
+    const save = (time: string | null) =>
+      fetch(`${url}/eve/v1/hub/brief`, { method: "PUT", headers, body: JSON.stringify({ time }) });
+    const schedule = async () => {
+      const today = await fetch(`${url}/eve/v1/hub/today`, { headers });
+      return ((await today.json()) as { schedule: { time: string; days: number[] } }).schedule;
+    };
+    const { days } = await schedule();
+    assert.ok(days.length === 5 || days.length === 2, `${days}`);
+    assert.equal((await save("10:15")).status, 409, "in their quiet hours");
+    assert.equal((await save("11:15")).status, 200);
+    assert.deepEqual(await schedule(), { time: "11:15", days });
+    assert.equal((await save(null)).status, 200);
+    assert.equal(await schedule(), null);
+
+    // Of two asked in one step, the one answered in the chat leaves the Inbox at once, though eve
+    // settles neither until both are answered.
+    const waiting = async (n: number) =>
+      until(`${n} in the Inbox`, async () => {
+        const inbox = await fetch(`${url}/eve/v1/hub/inbox`, { headers });
+        const { open } = (await inbox.json()) as { open: { id: string; prompt: string }[] };
+        return open.length === n ? open : undefined;
+      });
+    const both = [{ action: "set", time: "12:00" }, { action: "stop" }];
+    const message = `CALL${JSON.stringify(both)}END`;
+    const body = JSON.stringify({ message });
+    const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
+    const { sessionId } = (await chat.json()) as { sessionId: string };
+    await waiting(2);
+    const [stopIt] = await db.superuser<{ interaction_id: string }>(
+      "select interaction_id from inbox_item where status = 'open' and prompt ~ 'Stop'",
+    );
+    const said = [{ interactionId: stopIt?.interaction_id, optionId: "deny" }];
+    const answered = await fetch(`${url}/eve/v1/session/${sessionId}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ answers: said }) },
+    });
+    assert.equal(answered.status, 202);
+    const [left] = await waiting(1);
+    assert.match(left?.prompt ?? "", /12:00/);
+    const yes = await fetch(`${url}/eve/v1/hub/inbox/${left?.id}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ optionId: "approve" }) },
+    });
+    assert.deepEqual(await yes.json(), { ok: true, status: "ok" });
+    await until("the brief both answers leave", async () => (await schedule())?.time === "12:00");
+    await waiting(0);
+
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });
     assert.equal(warm.status, 403);

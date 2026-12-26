@@ -1,29 +1,31 @@
 // Everything waiting for the person's yes, no or answer, then what they already decided.
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { answer, type Inbox, inboxIsStandIn, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { useEffect, useRef, useState } from "react";
+import { frameChanged } from "../data/frame.ts";
+import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { useFocusKept } from "../panel.tsx";
 import {
   type Answer,
   type AnswerState,
-  AskCard,
   Empty,
   type Load,
   Loaded,
-  StandIn,
-  useLoad,
+  useFresh,
   waited,
 } from "../ui.tsx";
+import { type Asked, PromptCard, wordsOf } from "./chat.tsx";
 
-/** Answering, shared by Inbox and Today: busy while sending, then the list reloads. */
-export function useAnswers(reload: () => void) {
+/** Answering, shared by Inbox and Today: busy while sending, then the list and the count follow. */
+export function useAnswers(refresh: () => void) {
   const [states, setStates] = useState<Record<string, AnswerState>>({});
   const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));
   const respond = (id: string, given: Answer) => {
     set(id, "sending");
     answer(id, given).then(
       (result) => {
-        set(id, result === "already" ? "already" : "idle");
-        if (result === "ok") reload();
+        set(id, result === "already" ? "already" : "sent");
+        if (result === "ok") refresh();
+        frameChanged();
       },
       () => set(id, "failed"),
     );
@@ -31,46 +33,66 @@ export function useAnswers(reload: () => void) {
   return { states, respond };
 }
 
+/**
+ * The item in front: the one picked, or else the newest. It stays until it is gone, so a newer one
+ * never takes its place under a click.
+ */
+export function useShown(items: readonly OpenItem[]) {
+  const [shown, show] = useState<string>();
+  const item = items.find(({ id }) => id === shown) ?? items[0];
+  if (item && item.id !== shown) show(item.id);
+  return [item, show] as const;
+}
+
+/** Where the keyboard goes when what it was on is answered and gone: the heading of the list. */
+export function useKeyboardKept() {
+  const place = useRef<HTMLElement>(null);
+  return [place, useFocusKept(() => place.current?.focus())] as const;
+}
+
+/** An item as the chat has it, so both say the same. */
+const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem): Asked => ({
+  request: { kind, title: title || undefined, prompt, options, allowFreeform: freeform },
+  call: tool ? { callId: id, name: tool } : undefined,
+});
+
+// Long enough to see that the card is another one, short enough not to be in the way.
+const SEEN_MS = 700;
+
+/** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
   item: OpenItem;
+  /** How many wait behind it, for the edges of the next two. */
+  behind?: number;
   state?: AnswerState;
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const soon = setTimeout(() => setSeen(true), SEEN_MS);
+    return () => clearTimeout(soon);
+  }, []);
   return (
-    <AskCard
-      icon="chat"
-      title={item.what}
-      line={`Why: ${item.why}`}
-      detail={
-        <>
-          <dl className="detail">
-            <dt>Exact action</dt>
-            <dd>{item.action}</dd>
-            <dt>What it touches</dt>
-            <dd>{item.touches}</dd>
-          </dl>
-          <p className="caption">
-            {item.who}. Waiting {waited(item.since)}.
-          </p>
-          {item.conversationId && (
-            <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
-              Open the conversation
-            </Link>
-          )}
-        </>
-      }
-      options={item.options}
-      freeform={item.freeform}
-      state={props.state}
-      onAnswer={props.onAnswer}
-    />
+    <div className="section">
+      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} inert={!seen}>
+        <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
+      </div>
+      <p className="caption">
+        Waiting {waited(item.since)}.{" "}
+        {item.conversationId && (
+          <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
+            Open the conversation
+          </Link>
+        )}
+      </p>
+    </div>
   );
 }
 
 export function InboxPage() {
-  const [load, retry] = useLoad(loadInbox);
-  const { states, respond } = useAnswers(retry);
+  const [load, retry, refresh] = useFresh(loadInbox);
+  const { states, respond } = useAnswers(refresh);
   return <InboxView load={load} retry={retry} states={states} onAnswer={respond} />;
 }
 
@@ -80,91 +102,91 @@ export function InboxView(props: {
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
-  const [picked, setPicked] = useState<string>();
   return (
     <div className="page wide">
-      <div className="page-head">
-        <h1>Inbox</h1>
-        {inboxIsStandIn && <StandIn />}
-      </div>
+      <h1>Inbox</h1>
       <Loaded load={props.load} retry={props.retry}>
-        {(inbox) => {
-          // The picked item, or the newest one once it is answered or before any is picked.
-          const item = inbox.open.find((i) => i.id === picked) ?? inbox.open[0];
-          return (
-            <div className="split">
-              <div className="split-list">
-                <section aria-labelledby="open-heading">
-                  <h2 id="open-heading" className="list-heading">
-                    Open{" "}
-                    {inbox.open.length > 0 && (
-                      <span className="needs-count">{inbox.open.length}</span>
-                    )}
-                  </h2>
-                  {inbox.open.length === 0 ? (
-                    <Empty>Nothing is waiting.</Empty>
-                  ) : (
-                    <ul className="list">
-                      {inbox.open.map((open) => (
-                        <li key={open.id}>
-                          <button
-                            type="button"
-                            className="list-row"
-                            aria-pressed={open.id === item?.id}
-                            onClick={() => setPicked(open.id)}
-                          >
-                            <span className="dot" aria-hidden="true" />
-                            <span className="list-row-text">
-                              <span className="list-row-top">
-                                <strong className="trunc">{open.who}</strong>
-                                <span className="caption">{waited(open.since)}</span>
-                              </span>
-                              <span className="trunc">{open.what}</span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-                <section aria-labelledby="decided-heading">
-                  <h2 id="decided-heading" className="list-heading">
-                    Decided
-                  </h2>
-                  {inbox.decided.length === 0 ? (
-                    <Empty>Nothing decided yet.</Empty>
-                  ) : (
-                    <ul className="list">
-                      {inbox.decided.map((done) => (
-                        <li key={done.id} className="list-row decided">
-                          <span className="list-row-text">
-                            <span className="list-row-top">
-                              <span className="trunc">{done.what}</span>
-                              <span className="caption" title={new Date(done.at).toLocaleString()}>
-                                {waited(done.at)} ago
-                              </span>
-                            </span>
-                            <span className="caption">You chose: {done.choice}.</span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              </div>
-              {item && (
-                <div className="split-detail">
-                  <OpenItemCard
-                    item={item}
-                    state={props.states[item.id]}
-                    onAnswer={(a) => props.onAnswer(item.id, a)}
-                  />
-                </div>
-              )}
-            </div>
-          );
-        }}
+        {(inbox) => <Items inbox={inbox} states={props.states} onAnswer={props.onAnswer} />}
       </Loaded>
+    </div>
+  );
+}
+
+function Items(props: {
+  inbox: Inbox;
+  states: Record<string, AnswerState>;
+  onAnswer: (id: string, answer: Answer) => void;
+}) {
+  const { open, decided } = props.inbox;
+  const [item, show] = useShown(open);
+  const [place, kept] = useKeyboardKept();
+  return (
+    <div className="split" {...kept}>
+      <div className="split-list">
+        <section aria-labelledby="open-heading" ref={place} tabIndex={-1}>
+          <h2 id="open-heading" className="list-heading">
+            Open {open.length > 0 && <span className="needs-count">{open.length}</span>}
+          </h2>
+          {open.length === 0 ? (
+            <Empty>Nothing is waiting.</Empty>
+          ) : (
+            <ul className="list">
+              {open.map((one) => (
+                <li key={one.id}>
+                  <button
+                    type="button"
+                    className="list-row"
+                    aria-pressed={one.id === item?.id}
+                    onClick={() => show(one.id)}
+                  >
+                    <span className="dot" aria-hidden="true" />
+                    <span className="list-row-text">
+                      <span className="list-row-top">
+                        <span className="trunc">{wordsOf(askedBy(one)).title}</span>
+                        <span className="caption">{waited(one.since)}</span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section aria-labelledby="decided-heading">
+          <h2 id="decided-heading" className="list-heading">
+            Decided
+          </h2>
+          {decided.length === 0 ? (
+            <Empty>Nothing decided yet.</Empty>
+          ) : (
+            <ul className="list">
+              {decided.map((done) => (
+                <li key={done.id} className="list-row decided">
+                  <span className="list-row-text">
+                    <span className="list-row-top">
+                      <span className="trunc">{done.title}</span>
+                      <span className="caption" title={new Date(done.at).toLocaleString()}>
+                        {waited(done.at)} ago
+                      </span>
+                    </span>
+                    {done.choice && <span className="caption trunc">You chose: {done.choice}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+      {item && (
+        <div className="split-detail">
+          <OpenItemCard
+            key={item.id}
+            item={item}
+            state={props.states[item.id]}
+            onAnswer={(given) => props.onAnswer(item.id, given)}
+          />
+        </div>
+      )}
     </div>
   );
 }

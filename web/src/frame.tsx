@@ -31,7 +31,7 @@ import {
   Notice,
   narrow,
   Unreachable,
-  useLoad,
+  useFresh,
 } from "./ui.tsx";
 
 export function AppFrame() {
@@ -87,23 +87,20 @@ function SignedInFrame(props: {
   signOutFailed: boolean;
   children: ReactNode;
 }) {
-  const [frame, retryFrame, updateFrame] = useLoad(loadFrame);
+  const [frame, retryFrame, refreshFrame] = useFresh(loadFrame);
   const [timeZone, setTimeZone] = useState<string>();
   // A change saved on another page shows here at once, without "Loading" or a reload.
   useEffect(() => {
     // One that does not arrive shows with the next page load.
     const readZone = () => void loadTimeZone().then(setTimeZone, () => undefined);
     const refresh = () => {
-      void loadFrame().then(
-        (fresh) => updateFrame(() => fresh),
-        () => undefined,
-      );
+      refreshFrame();
       readZone();
     };
     readZone();
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
-  }, [updateFrame]);
+  }, [refreshFrame]);
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
@@ -189,8 +186,11 @@ export function FrameView(props: {
   // Settings opens over a conversation, which goes on behind it and stays the one that is open.
   const [chatId, setChatId] = useState(openChat);
   if (openChat && openChat !== chatId) setChatId(openChat);
-  // Blank until the hub answers: a conversation of last week must not say "New chat" first.
-  const title = props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
+  // Blank until the hub answers: a conversation of last week must not say "New chat" first. Today
+  // and Inbox have a heading of their own.
+  const onChat = pathname !== "/today" && pathname !== "/inbox";
+  const title =
+    onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
 
@@ -252,6 +252,19 @@ export function FrameView(props: {
             </button>
           }
           items={[
+            {
+              id: "inbox",
+              name: "Inbox",
+              icon: "bell",
+              more: openCount ? String(openCount) : undefined,
+              onPick: () => void navigate({ to: "/inbox" }),
+            },
+            {
+              id: "today",
+              name: "Today",
+              icon: "calendar",
+              onPick: () => void navigate({ to: "/today" }),
+            },
             {
               id: "settings",
               name: "Settings",

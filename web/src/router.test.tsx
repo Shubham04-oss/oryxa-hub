@@ -24,6 +24,8 @@ const hub: Record<string, object> = {
   "hub/agents": { agents: [agent] },
   "hub/profile": { profile },
   "hub/conversations": { conversations: list },
+  "hub/inbox": { open: [], decided: [] },
+  "hub/today": { waiting: [], brief: null, schedule: null, finished: [] },
 };
 beforeEach(() =>
   vi.stubGlobal("fetch", async (url: string) => {
@@ -88,6 +90,21 @@ it("another conversation starts with an empty box", async () => {
   await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c2" } }));
   expect(box()?.value).toBe("");
   expect(title()).toBe("New chat");
+});
+
+it("Inbox and Today open from the account menu, and under no conversation's name", async () => {
+  await open("/chat/c1");
+  expect(title()).toBe("Acme renewal");
+  for (const [row, words] of [
+    ["Inbox", "Nothing is waiting."],
+    ["Today", "Nothing needs you."],
+  ] as const) {
+    await press("button", "AAda, account");
+    await press("menuitem", row);
+    expect(document.querySelector("h1")?.textContent).toBe(row);
+    expect(document.querySelector("main")?.textContent).toContain(words);
+    expect(title()).toBe("");
+  }
 });
 
 it("Settings at its own address opens over a new conversation", async () => {

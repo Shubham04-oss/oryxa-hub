@@ -268,9 +268,12 @@
   letter-spacing: var(--track-h3);
 }
 
+/* As it was written: what a yes sends has lines of its own, and a long word must not run off. */
 .ask-words p {
   font: 400 13px / 18px var(--font-sans);
   color: var(--ink-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .ask-code {

@@ -12,10 +12,12 @@ import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { ConnectedPage } from "./pages/connected.tsx";
+import { InboxPage } from "./pages/inbox.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
+import { TodayPage } from "./pages/today.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -91,9 +93,8 @@ const NewChat = () => <Navigate to="/chat/$id" params={{ id: newChatId() }} repl
 
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),
-  // Hidden, their pages kept in pages/ (ORY-387). The Mac app's 0.1.0 menu still opens these two.
-  createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),
-  createRoute({ getParentRoute: () => app, path: "/inbox", component: NewChat }),
+  createRoute({ getParentRoute: () => app, path: "/today", component: TodayPage }),
+  createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
   // The panel shows the agent now (agent-panel.tsx). An older Mac app's menu still opens the first.
   createRoute({ getParentRoute: () => app, path: "/agents", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/agents/$id", component: NewChat }),
