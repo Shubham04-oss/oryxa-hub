@@ -13,7 +13,12 @@ export type ChatSummary = {
   /** Whom it is with; unset for one that waits here with no agent said, which is the main one's. */
   agent?: string;
 };
-export type SavedChat = { session?: ClientSessionState; events?: readonly SessionStreamEvent[] };
+export type SavedChat = {
+  session?: ClientSessionState;
+  events?: readonly SessionStreamEvent[];
+  /** Whom it is with; unset for one the hub does not have. */
+  agent?: string;
+};
 
 const listeners = new Set<() => void>();
 
@@ -55,14 +60,12 @@ export function newChatId(): string {
 /** Only a conversation in this person's own list; anything else starts empty. */
 export async function loadChat(id: string): Promise<SavedChat> {
   try {
-    const { conversation } = await hub<{ conversation: { session: string | null } }>(
-      "GET",
-      path(id),
-    );
+    const { conversation } = await hub<{
+      conversation: { session: string | null; agent?: string };
+    }>("GET", path(id));
+    const { session, agent } = conversation;
     // From the start: eve replays the whole conversation.
-    return conversation.session
-      ? { session: { sessionId: conversation.session, streamIndex: 0 } }
-      : {};
+    return { agent, ...(session && { session: { sessionId: session, streamIndex: 0 } }) };
   } catch (error) {
     if (isCode(error, "conversation_not_found")) return {};
     return unlisted({})(error);

@@ -552,6 +552,12 @@
   margin: 12px 0 13px;
 }
 
+.panel-unsaved {
+  margin: 0 12px 12px;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .panel-bar {
   display: flex;
   flex-shrink: 0;

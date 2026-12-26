@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // The conversation in each of its states, the agent's Markdown, and what each hub answer means.
+import { useLocation } from "@tanstack/react-router";
 import { act, type ReactNode, useReducer } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -57,6 +58,12 @@ function Switches(props: { first: ReactNode; then: ReactNode }) {
   return over ? props.then : props.first;
 }
 
+let where = "";
+function Where() {
+  where = useLocation().href;
+  return null;
+}
+
 let panel: Panel;
 function PanelProbe() {
   panel = usePanel();
@@ -103,7 +110,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
   const reopen = vi.fn();
   const at = await draw(
     <SessionProvider value={session}>
-      <AgentsProvider>
+      <AgentsProvider chats={[]}>
         <PanelProvider>
           <Switches
             first={<Conversation id="c1" saved={saved} reopen={reopen} />}
@@ -854,6 +861,33 @@ describe("a conversation with another agent than the main one", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("A train to Goa");
     // eve sends these with every request it makes for the conversation, the answers included.
     expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1" });
+  });
+
+  it("one that can't go on after an update makes way for another with the same agent", async () => {
+    const { ClientError } = await import("eve/client");
+    const stranded = new ClientError(409, JSON.stringify({ code: "session_stranded" }));
+    const { at } = await open({ error: stranded }, <Where />, {}, "/chat/c1?agent=s1");
+    await press("button", "New conversation", at);
+    expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
+  });
+
+  it("one that was removed elsewhere is found out, and the words are in the box again", async () => {
+    let gone = false;
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (gone && init.method === "PUT") {
+        return Response.json({ ok: false, code: "agent_not_found" }, { status: 404 });
+      }
+      const answer = await usual(url, init);
+      if (!gone || !url.endsWith("hub/agents")) return answer;
+      return Response.json({ agents: (await answer.json()).agents.slice(0, 1) });
+    });
+    const { at } = await open({}, undefined, {}, "/chat/c1?agent=s1");
+    gone = true;
+    await write(at, "A train to Goa");
+    const field = at.querySelector("textarea");
+    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message your agent"]);
+    expect(eve.now.send).not.toHaveBeenCalled();
   });
 
   it("only that agent being off holds a message, which remembers whom it is to", async () => {

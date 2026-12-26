@@ -4,6 +4,7 @@ import { useLocation } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -53,12 +54,18 @@ export type Agents = {
   all?: readonly AgentView[];
   /** The one the open conversation is with. */
   open: AgentView;
+  /** The one a conversation is with, and not `ready` until that is known. */
+  of(chatId?: string): AgentView;
+  /** Notes whom a conversation is with, for one the list does not have. */
+  learn(chatId: string, agent?: string): void;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** Whose a conversation is: the main one goes on with those of an agent that is gone. */
   owner(agent?: string): string | undefined;
   /** Makes one with no name yet, and gives its id. */
   add(): Promise<string>;
+  /** The one just made, until it has been asked for its name. */
+  justMade: RefObject<string | undefined>;
   remove(id: string): Promise<void>;
 };
 
@@ -86,15 +93,14 @@ export function useAgents(): Agents {
 /** The agent of the open conversation. */
 export const useAgent = (): AgentView => useAgents().open;
 
-/** The conversation in the address, or the last one that was, and the agent it was opened with. */
+/** The conversation in the address, or the last one that was, and the agent the address opens it with. */
 function useOpenChat() {
   const { pathname, search } = useLocation();
   const { agent } = search as { agent?: unknown };
-  const id = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
-  const here = { id, agent: typeof agent === "string" ? agent : undefined };
-  const [open, setOpen] = useState(here);
-  if (id && (id !== open.id || here.agent !== open.agent)) setOpen(here);
-  return open;
+  const here = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
+  const [last, setLast] = useState(here);
+  if (here && here !== last) setLast(here);
+  return { id: here ?? last, agent: here && typeof agent === "string" ? agent : undefined };
 }
 
 export function AgentsProvider(props: {
@@ -167,11 +173,13 @@ export function AgentsProvider(props: {
       }),
     [inTurn],
   );
+  const justMade = useRef<string>(undefined);
   const add = useCallback(
     () =>
       inTurn(async () => {
         latest.current += 1;
         const made = await createAgent();
+        justMade.current = made.id;
         setRows((now) => now && [...now.filter((row) => row.id !== made.id), made]);
         return made.id;
       }),
@@ -187,11 +195,16 @@ export function AgentsProvider(props: {
     [inTurn],
   );
 
+  // Kept for each: the address changes a moment before the page does, and what waits in the
+  // conversation that is going must not be taken for the next one's.
+  const [told, setTold] = useState<Readonly<Record<string, string | undefined>>>({});
+  const learn = useCallback(
+    (chatId: string, agent?: string) =>
+      setTold((now) => (agent || !(chatId in now) ? { ...now, [chatId]: agent } : now)),
+    [],
+  );
   const chat = useOpenChat();
-  const wanted = chats?.find(({ id }) => id === chat.id)?.agent ?? chat.agent;
-  // ponytail: the hub lists the newest 100, so an older one of another agent's shows as the main one's
-  // until something is said in it. The hub itself still gives it to its own agent.
-  const unsure = chat.id !== undefined && !wanted && !chats;
+  if (chat.id && chat.agent && !told[chat.id]) learn(chat.id, chat.agent);
   const value = useMemo<Agents>(() => {
     const view = (agent: Agent, index: number): AgentView => {
       const main = isMain(agent);
@@ -214,29 +227,29 @@ export function AgentsProvider(props: {
     const all = rows?.map(view);
     const owner = (agent?: string) =>
       all ? (all.find(({ id }) => id === agent) ?? all.find(({ main }) => main))?.id : agent;
-    const open = !unsure && all?.find(({ id }) => id === owner(wanted));
-    return {
-      all,
-      open: open || {
-        id: wanted,
-        main: true,
-        name: "Your agent",
-        named: false,
-        tint: "none",
-        job: "",
-        instructions: "",
-        permission: "ask",
-        state: unreachable ? "unreachable" : "idle",
-        off: false,
-        ready: false,
-        // Not known whose the conversation is: a change must not go to another agent.
-        change: (next) => (unsure ? Promise.reject(new NotAvailable()) : change(wanted, next)),
-      },
-      chatId: chat.id,
-      owner,
-      add,
-      remove,
+    const of = (chatId?: string): AgentView => {
+      const wanted = chatId && (chats?.find(({ id }) => id === chatId)?.agent ?? told[chatId]);
+      const unsure = chatId !== undefined && !wanted && !chats && !(chatId in told);
+      const known = !unsure && all?.find(({ id }) => id === owner(wanted));
+      return (
+        known || {
+          id: wanted,
+          main: true,
+          name: "Your agent",
+          named: false,
+          tint: "none",
+          job: "",
+          instructions: "",
+          permission: "ask",
+          state: unreachable ? "unreachable" : "idle",
+          off: false,
+          ready: false,
+          // Not known whose the conversation is: a change must not go to another agent.
+          change: (next) => (unsure ? Promise.reject(new NotAvailable()) : change(wanted, next)),
+        }
+      );
     };
-  }, [rows, unreachable, unsure, wanted, chat.id, change, add, remove]);
+    return { all, open: of(chat.id), of, learn, chatId: chat.id, owner, add, justMade, remove };
+  }, [rows, unreachable, chats, told, learn, chat.id, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }

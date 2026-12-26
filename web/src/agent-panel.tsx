@@ -77,6 +77,9 @@ export function AgentPanel(props: {
   const { page, view, watching } = panel;
   const { name, job, instructions } = props.drafts;
   const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
+  const unsaved = all?.find(({ id = "" }) =>
+    [name, job, instructions].some((draft) => draft.elsewhere.includes(id)),
+  )?.name;
   // The Mac's menu can hide the panel while the person types in it, and React says nothing of a
   // field that goes away with the keyboard in it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each agent, on the way out; it reads only refs.
@@ -88,12 +91,16 @@ export function AgentPanel(props: {
   );
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
-      {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
-      {!watching && <Face key={`face ${agent.id}`} agent={agent} state={state} name={name} />}
+      {!watching && <Face agent={agent} state={state} name={name} />}
       <div className={watching ? "panel-bar" : "panel-pick"}>
         <Switcher />
         {watching && <Address />}
       </div>
+      {unsaved && (
+        <p className="error panel-unsaved" role="alert">
+          {`What you wrote about ${unsaved} did not save. Pick ${unsaved} to try again.`}
+        </p>
+      )}
       <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
         {view === "sessions" && (
           <Sessions
@@ -111,6 +118,7 @@ export function AgentPanel(props: {
           />
         )}
         {view === "browser" && (watching ? <PageSlot /> : <NoPage />)}
+        {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
         {view === "permission" && <Permissions key={agent.id} agent={agent} />}
         {view === "job" && (
           <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
@@ -120,15 +128,20 @@ export function AgentPanel(props: {
   );
 }
 
-// Mounted because the person asked to rename, so the keyboard goes there.
-const takeFocus = (el: HTMLElement | null) => el?.focus();
-
 function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name: Draft }) {
   const { agent, state, name } = props;
+  const { justMade } = useAgents();
   const pencil = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
   const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
   // A new one has no name to show, so it asks for one.
   const naming = name.held || (agent.ready && !agent.main && !agent.named);
+  // The keyboard goes there when the person asked: with the pencil, or by making a new one.
+  useEffect(() => {
+    if (!name.held && justMade.current !== agent.id) return;
+    justMade.current = undefined;
+    field.current?.focus();
+  }, [name.held, agent.id, justMade]);
   return (
     <>
       <div className="face" data-off={state === "Off" || undefined}>
@@ -151,7 +164,7 @@ function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name
           }}
         >
           <input
-            ref={takeFocus}
+            ref={field}
             aria-label="Name"
             placeholder={agent.main ? "Your agent" : "Name it"}
             maxLength={40}

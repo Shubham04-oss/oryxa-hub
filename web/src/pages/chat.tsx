@@ -4,14 +4,14 @@ import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useAgent } from "../agents.tsx";
+import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice } from "../choice.tsx";
 import { Composer, SeatPicker } from "../composer.tsx";
-import { whoIsSignedIn } from "../data/auth.ts";
+import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
   type FilePart,
@@ -174,6 +174,9 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return whole;
 }
 
+/** What was in the box of a new conversation as the person left it, and whom it was to. */
+type Unsent = { draft: string; files: FilePart[]; to?: string };
+
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
@@ -182,18 +185,28 @@ export function ChatPage() {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
+  const unsent = useRef<Unsent>(undefined);
   return (
     <>
-      <OpenChat key={open ?? last} id={open ?? last} />
+      <OpenChat key={open ?? last} id={open ?? last} unsent={unsent} />
       <Outlet />
     </>
   );
 }
 
-/** Asks the hub which eve session the conversation is, if any, before opening it. */
-function OpenChat({ id }: { id: string }) {
-  const [load, retry] = useLoad(() => loadChat(id));
-  if (load.state === "ready") return <Conversation id={id} saved={load.data} reopen={retry} />;
+/** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
+function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undefined> }) {
+  const { learn } = useAgents();
+  const person = useSession().person?.id ?? "";
+  const [load, retry] = useLoad(async () => {
+    const saved = await loadChat(id);
+    // The hub has not heard of one whose first message still waits here.
+    learn(id, saved.agent ?? heldIn(person, id)[0]?.agent);
+    return saved;
+  });
+  if (load.state === "ready") {
+    return <Conversation id={id} saved={load.data} unsent={unsent} reopen={retry} />;
+  }
   return (
     <section className="chat" data-new>
       <Loaded load={load} retry={retry}>
@@ -208,6 +221,8 @@ export function Conversation(props: {
   saved: SavedChat;
   /** Opens it again as the hub has it now. */
   reopen: () => void;
+  /** Left by the one before, and for the one after. */
+  unsent?: RefObject<Unsent | undefined>;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
 }) {
@@ -217,7 +232,7 @@ export function Conversation(props: {
   const person = session.person?.id ?? "";
   const navigate = useNavigate();
   // Whom this conversation is with. eve's own part of it is `agent`.
-  const other = useAgent();
+  const other = useAgents().of(id);
   const panel = usePanel();
   const agent = useEveAgent({
     // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
@@ -245,8 +260,14 @@ export function Conversation(props: {
       ? { held: [], draft: wordsIn(held), files: files.filter((f) => f.data), lost }
       : { held, draft: "", files: [], lost };
   });
-  const [draft, setDraft] = useState(kept.draft);
-  const [files, setFiles] = useState<FilePart[]>(kept.files);
+  // Typed to another agent and not sent, so picking this one was putting that right.
+  const [moved] = useState(() => {
+    const was = props.unsent?.current;
+    const isNew = !saved.session && !heldIn(person, id).length;
+    return isNew && was && was.to !== other.id ? was : undefined;
+  });
+  const [draft, setDraft] = useState(moved?.draft ?? kept.draft);
+  const [files, setFiles] = useState<FilePart[]>(moved?.files ?? kept.files);
   const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
@@ -316,6 +337,8 @@ export function Conversation(props: {
       });
       record(delivery.sessionId);
     } catch (error) {
+      // Removed on another Mac: read again, so what is tried next is for the one shown.
+      if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
       throw error;
     }
@@ -347,7 +370,14 @@ export function Conversation(props: {
   const on = other.ready && (other.state === "idle" || other.state === "working");
   useEffect(() => {
     const [first] = held;
-    if (!on || !first || sending.current || agent.status === "resuming") return;
+    if (!first || sending.current || agent.status === "resuming") return;
+    // Its agent is gone, and what was written to one is not for another: it is the person's to send.
+    if (other.ready && first.agent && first.agent !== other.id) {
+      giveBack(held);
+      setHeld([]);
+      return held.forEach(markGone);
+    }
+    if (!on) return;
     sending.current = true;
     void (async () => {
       try {
@@ -439,6 +469,17 @@ export function Conversation(props: {
     }, 1000);
     return () => clearTimeout(soon);
   }, [waiting]);
+
+  const unsent = props.unsent;
+  const leaves = useRef<Unsent>(undefined);
+  const begun = saved.session || held.length || agent.messages.length;
+  leaves.current = begun ? undefined : { draft, files, to: other.id };
+  useEffect(
+    () => () => {
+      if (unsent) unsent.current = leaves.current;
+    },
+    [unsent],
+  );
 
   const working = agent.status === "busy";
   useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
@@ -582,7 +623,13 @@ export function Conversation(props: {
         }}
         onStop={() => void agent.cancel().catch(() => {})}
         onSignOut={session.signOut}
-        onNew={() => void navigate({ to: "/chat/$id", params: { id: newChatId() } })}
+        onNew={() =>
+          void navigate({
+            to: "/chat/$id",
+            params: { id: newChatId() },
+            search: { agent: other.id },
+          })
+        }
         onAnswer={(interactionId, answer) => {
           setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
           authed(() => agent.respond([{ interactionId, ...answer }])).then(

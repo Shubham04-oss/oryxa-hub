@@ -107,6 +107,7 @@ function SignedInFrame(props: {
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
   const [chats, setChats] = useState<readonly ChatSummary[]>();
   const person = props.person.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -124,7 +125,7 @@ function SignedInFrame(props: {
       live = false;
       stop();
     };
-  }, [person]);
+  }, [person, check]);
   const [unsaved, setUnsaved] = useState<Profile>();
   useEffect(() => onUnsaved(person, setUnsaved), [person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
@@ -222,6 +223,12 @@ export function FrameView(props: {
     now.current.tuckSide();
     if (narrow() && now.current.open) now.current.toggle();
   }, [pathname]);
+  // A browser drops the keyboard where what it was on is hidden.
+  const sideButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const side = document.getElementById("side");
+    if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
+  }, [panel.side]);
   const lastChat = useRef(chatId);
   useEffect(() => {
     if (lastChat.current && lastChat.current !== chatId) leave();
@@ -246,10 +253,7 @@ export function FrameView(props: {
   const kind = panel.watching ? "browser" : "other";
   const wide = open && panel.wide && panel.watching;
   /** What the page and the panel share: the window, without the sidebar where that is beside them. */
-  const room = () => {
-    const width = globalThis.innerWidth || 1280;
-    return panel.side && width >= 960 ? width - 252 : width;
-  };
+  const room = () => (globalThis.innerWidth || 1280) - panel.sideWidth;
   const share = (100 * panel.widths[kind]) / room();
   return (
     <div
@@ -265,6 +269,7 @@ export function FrameView(props: {
           label="Sidebar"
           icon="sidebar"
           className="panel-button"
+          ref={sideButton}
           aria-expanded={panel.side}
           aria-controls="side"
           onClick={panel.toggleSide}
@@ -273,7 +278,7 @@ export function FrameView(props: {
         <Link
           to="/chat/$id"
           params={{ id: newChatId() }}
-          search={{ agent: agent.main ? undefined : agent.id }}
+          search={{ agent: agent.id }}
           className="btn other new-chat"
         >
           <Icon name="plus" />

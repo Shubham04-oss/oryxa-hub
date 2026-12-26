@@ -3,7 +3,7 @@
 // teammates, and what is theirs.
 import { useLocation } from "@tanstack/react-router";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import type { ChatSummary } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
@@ -143,6 +143,21 @@ describe("the agents", () => {
     expect(face()).toBe("Ledger");
   });
 
+  it("one with no name yet asks for it, but never takes the keyboard from the person", async () => {
+    agents[1].name = "New agent";
+    await open({}, "/chat/c1?agent=s1");
+    const box = document.body.appendChild(document.createElement("textarea"));
+    onTestFinished(() => box.remove());
+    box.focus();
+    await act(async () => panel.toggle());
+    await act(async () => panel.toggle());
+    const name = document.querySelector("aside form input");
+    expect(name).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+    await press("button", "Rename");
+    expect(document.activeElement).toBe(name);
+  });
+
   it("says why one was not made", async () => {
     await open();
     refuses = "too_many_agents";
@@ -226,6 +241,27 @@ describe("the agents", () => {
     expect(job().value).toBe("");
     await act(async () => void (await new Promise((done) => setTimeout(done, 900))));
     expect(sent).toEqual(['PATCH s1 {"job":"Finds trains"}']);
+  });
+
+  it("says so when it did not save, though another is open by then", async () => {
+    await open({}, "/chat/c1?agent=s1");
+    await act(async () => panel.show("job"));
+    const job = () => document.querySelector("aside label input") as HTMLInputElement;
+    await act(async () => job().focus());
+    await type(job(), "Finds trains");
+    refuses = "http_error";
+    await act(async () => job().blur());
+    await press("button", "Your agent", side());
+    const aside = () => document.querySelector("aside")?.textContent;
+    expect(aside()).toContain("What you wrote about Scout did not save.");
+    refuses = undefined;
+    await press("button", "Scout", side());
+    expect(job().value).toBe("Finds trains");
+    expect(aside()).not.toContain("What you wrote about Scout");
+    await act(async () => job().focus());
+    await act(async () => job().blur());
+    expect(sent.at(-1)).toBe('PATCH s1 {"job":"Finds trains"}');
+    expect(aside()).not.toContain("did not save");
   });
 
   it("a question about one is not answered for another", async () => {
@@ -350,13 +386,36 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(true);
   });
 
+  it("leaves the keyboard on its button when it goes away with it", async () => {
+    await open();
+    await act(async () => panel.setPage(page));
+    const scout = named("button", "Scout", side()) as HTMLElement;
+    await act(async () => scout.focus());
+    await act(async () => panel.show("browser"));
+    expect(document.activeElement).toBe(named("button", "Sidebar"));
+  });
+
   it("folds in a small window, where it covers the page until something is picked", async () => {
+    let small = false;
+    const resized: (() => void)[] = [];
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("59.99rem"),
-      addEventListener() {},
+      get matches() {
+        return small && query.includes("59.99rem");
+      },
+      addEventListener: (_: string, listen: () => void) => resized.push(listen),
       removeEventListener() {},
     }));
-    await open();
+    await open({}, "/today");
+    expect(shown()).toBe(true);
+    small = true;
+    await act(async () => {
+      for (const listen of resized) listen();
+    });
+    expect(shown()).toBe(false);
+    // The page it is on already, too.
+    await press("button", "Sidebar");
+    await press("button", "AAdaAcme", side());
+    await press("menuitem", "Today");
     expect(shown()).toBe(false);
     await press("button", "Sidebar");
     expect(shown()).toBe(true);

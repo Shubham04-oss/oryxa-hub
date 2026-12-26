@@ -7,6 +7,8 @@ import {
   Outlet,
   useLocation,
 } from "@tanstack/react-router";
+import { useState } from "react";
+import { useAgent } from "./agents.tsx";
 import { newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
@@ -100,7 +102,15 @@ const chat = createRoute({
   validateSearch: chatSearch,
 });
 
-const NewChat = () => <Navigate to="/chat/$id" params={{ id: newChatId() }} replace />;
+/** With the agent of the conversation that was open, as the header's New chat. */
+function NewChat() {
+  const { id: agent } = useAgent();
+  // Once: each new element of these moves again.
+  const [go] = useState(() => (
+    <Navigate to="/chat/$id" params={{ id: newChatId() }} search={{ agent }} replace />
+  ));
+  return go;
+}
 
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),

@@ -12,6 +12,8 @@ export type Draft = {
   failed: boolean;
   /** What the last save was refused with. */
   why?: unknown;
+  /** What the others are about whose text did not save. */
+  elsewhere: readonly string[];
   /** Holds `text`, and saves it after a pause. */
   type(text: string): void;
   /** Holds `text` until the person leaves the field; `undefined` lets go of what was typed. */
@@ -87,6 +89,9 @@ export function useDraft(of: string, saved: string, save: (text: string) => Prom
     held: is.typed !== undefined,
     failed: is.failed !== undefined,
     why: is.failed,
+    elsewhere: [...slots].flatMap(([other, { failed }]) =>
+      other !== of && failed !== undefined ? [other] : [],
+    ),
     type: (text) => {
       hold(text);
       is.timer = setTimeout(send, PAUSE);

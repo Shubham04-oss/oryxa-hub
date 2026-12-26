@@ -29,6 +29,8 @@ export type PanelWidths = { browser: number; other: number };
 export type Panel = {
   /** The sidebar on the left is shown. */
   side: boolean;
+  /** What it takes of the window's width: nothing while it lies over the page. */
+  sideWidth: number;
   toggleSide(): void;
   /** Puts it away where it lies over the page, as following a link there does. */
   tuckSide(): void;
@@ -210,6 +212,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
     at.view === "browser" && !at.pip && page !== undefined && page.state !== "closed";
   // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
   const tight = small || (open && watching);
+  const side = tight ? squeezed : wantsSide;
   const [wasTight, setWasTight] = useState(tight);
   if (wasTight !== tight) {
     setWasTight(tight);
@@ -223,7 +226,9 @@ export function PanelProvider({ person, children }: { person?: string; children:
 
   const panel = useMemo<Panel>(
     () => ({
-      side: tight ? squeezed : wantsSide,
+      side,
+      // As --side-width in styles/tokens.css.
+      sideWidth: side && !small ? 252 : 0,
       toggleSide: () => {
         if (tight) return setSqueezed(!squeezed);
         setWantsSide(!wantsSide);
@@ -267,6 +272,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
     }),
     [
       key,
+      side,
       small,
       tight,
       squeezed,

@@ -3,10 +3,10 @@
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -137,4 +137,154 @@ it("says so when what was set in Settings did not save after it closed, and send
   expect(sent).toEqual(["Ada L", "Ada L"]);
   expect(lost()).toBe(false);
   expect(named("button", "Try again")).toBeUndefined();
+});
+
+describe("with more than one agent", () => {
+  type Row = typeof agent & { job: string; instructions: string };
+  const row = (id: string, name: string, state = "idle"): Row => ({
+    ...agent,
+    ...{ id, name, state, kind: id === "a1" ? "main" : "specialist", job: "", instructions: "" },
+  });
+  let agents: Row[];
+  /** Conversations the hub has, as it lists them and as it answers for one. */
+  let listed: object[];
+  let kept: Record<string, object>;
+  let listFails: number;
+  /** Every write but the agents' own. */
+  let sent: string[];
+  const mates = ["Ada", "Bo"].map((displayName, i) => ({
+    ...{ id: `u${i + 1}`, displayName, title: "", email: null, role: "member", timeZone: "" },
+    ...{ status: "active", joinedAt: `2026-01-0${i + 1}T00:00:00Z`, removedAt: null },
+  }));
+
+  beforeEach(() => {
+    [agents, listed, kept, listFails, sent] = [
+      [row("a1", "Main"), row("s1", "Scout")],
+      [],
+      {},
+      0,
+      [],
+    ];
+    sessionStorage.clear();
+    localStorage.clear();
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+      const [path, method] = [url.replace("/eve/v1/", ""), init.method ?? "GET"];
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      const [, id] = /^hub\/agents\/(.+)/.exec(path) ?? [];
+      if (id && method === "DELETE") agents = agents.filter((one) => one.id !== id);
+      if (id && method === "PATCH")
+        agents = agents.map((o) => (o.id === id ? { ...o, ...body } : o));
+      if (id) return Response.json({ ok: true, agent: agents.find((one) => one.id === id) });
+      if (method !== "GET") sent.push(`${method} ${path} ${JSON.stringify(body)}`);
+      if (path === "auth/me")
+        return Response.json({
+          person: "u1",
+          organization: { id: "o1", name: "Acme" },
+          role: "member",
+        });
+      if (path === "hub/agents") return Response.json({ agents });
+      if (path === "hub/team/members") return Response.json({ members: mates });
+      if (path === "hub/conversations") {
+        listFails -= 1;
+        if (listFails >= 0)
+          return Response.json({ ok: false, code: "unexpected" }, { status: 503 });
+        return Response.json({ conversations: listed });
+      }
+      const chat = kept[path.replace("hub/conversations/", "")];
+      return chat ? Response.json({ conversation: chat }) : usual(url);
+    });
+  });
+
+  const hint = () => box()?.placeholder;
+  const face = () => document.querySelector("aside h2")?.textContent;
+  const write = async (text: string) => {
+    await type(box() as HTMLTextAreaElement, text);
+    await key(box() as Element, "Enter");
+  };
+
+  it("a listed conversation is with its own, in the box and in the panel", async () => {
+    listed = [{ ...list[0], id: "c2", agent: "s1" }];
+    await open("/chat/c2");
+    expect([hint(), face()]).toEqual(["Message Scout", "Scout"]);
+  });
+
+  it("so is one too old for the list, which the hub is asked about by itself", async () => {
+    kept = { c9: { id: "c9", title: "Old", agent: "s1", session: null } };
+    agents = [row("a1", "Main", "paused"), row("s1", "Scout")];
+    await open("/chat/c9");
+    expect([hint(), face()]).toEqual(["Message Scout", "Scout"]);
+  });
+
+  it("the panel works though the list did not load", async () => {
+    listFails = 1;
+    await open("/");
+    expect([hint(), face()]).toEqual(["Message your agent", "Your agent"]);
+    expect((named("button", "Rename") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Try again reads the conversations too", async () => {
+    listed = [{ ...list[0], id: "c2", agent: "s1" }];
+    listFails = 1;
+    let up = false;
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      up || !url.endsWith("/health") ? usual(url, init) : Response.json({}, { status: 503 }),
+    );
+    await open("/chat/c2");
+    expect(title()).toBe("");
+    up = true;
+    await press("button", "Try again");
+    expect(title()).toBe("Acme renewal");
+  });
+
+  it("a message that waits for one is never sent to the next one that is picked", async () => {
+    agents = [row("a1", "Main"), row("s1", "Scout", "paused")];
+    const app = await open("/chat/c7?agent=s1");
+    await write("For Scout alone");
+    expect(document.body.textContent).toContain("Scout is off.");
+    await press("button", "Your agent");
+    expect(hint()).toBe("Message your agent");
+    expect(sent).toEqual([]);
+    // It is still there, waiting for the same one.
+    await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c7" } }));
+    expect(hint()).toBe("Message Scout");
+    expect(document.body.textContent).toContain("For Scout alone");
+    expect(document.body.textContent).toContain("Scout is off.");
+    expect(sent).toEqual([]);
+  });
+
+  it("a message that waits for one that is removed is the person's again, and goes to nobody", async () => {
+    agents = [row("a1", "Main"), row("s1", "Scout", "paused")];
+    const app = await open("/chat/c7?agent=s1");
+    await write("For Scout alone");
+    await press("button", "More for Scout");
+    await press("menuitem", "Remove");
+    await press("button", "Remove");
+    expect(sent).toEqual([]);
+    await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c7" } }));
+    expect([hint(), box()?.value]).toEqual(["Message your agent", "For Scout alone"]);
+    expect(sent).toEqual([]);
+  });
+
+  it("what is typed to one before anything is sent goes along to another that is picked", async () => {
+    const app = await open("/");
+    await type(box() as HTMLTextAreaElement, "A train to Goa");
+    await press("button", "Scout");
+    expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
+    // Another with the same one starts empty, as it always has.
+    await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());
+    expect([hint(), box()?.value]).toEqual(["Message Scout", ""]);
+    // The Mac app's New Chat is the same thing.
+    await act(async () => app.navigate({ to: "/" }));
+    expect(hint()).toBe("Message Scout");
+  });
+
+  it("the teammates are in the sidebar", async () => {
+    await open("/");
+    const names = [...document.querySelectorAll("[aria-label=Teammates] li")].map(
+      (li) => li.textContent,
+    );
+    expect(names).toEqual(["BBo"]);
+  });
 });

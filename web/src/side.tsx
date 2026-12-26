@@ -269,6 +269,12 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
 
 function You(props: { person: Person; name: string; inboxCount: number; onSignOut: () => void }) {
   const navigate = useNavigate();
+  const { tuckSide } = usePanel();
+  const open = (to: "/inbox" | "/today" | "/settings") => {
+    // Said here too: on the page it is on already, no move follows.
+    tuckSide();
+    void navigate({ to });
+  };
   return (
     <div className="side-you">
       <Menu
@@ -294,13 +300,13 @@ function You(props: { person: Person; name: string; inboxCount: number; onSignOu
             name: "Inbox",
             icon: "bell",
             more: props.inboxCount ? String(props.inboxCount) : undefined,
-            onPick: () => void navigate({ to: "/inbox" }),
+            onPick: () => open("/inbox"),
           },
           {
             id: "today",
             name: "Today",
             icon: "calendar",
-            onPick: () => void navigate({ to: "/today" }),
+            onPick: () => open("/today"),
           },
           {
             id: "settings",
@@ -308,7 +314,7 @@ function You(props: { person: Person; name: string; inboxCount: number; onSignOu
             icon: "settings",
             // The Mac app's own menu has the shortcut; a browser does not.
             more: document.documentElement.classList.contains("mac-app") ? "⌘," : undefined,
-            onPick: () => void navigate({ to: "/settings" }),
+            onPick: () => open("/settings"),
           },
           {
             id: "sign-out",
