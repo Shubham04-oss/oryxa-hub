@@ -166,7 +166,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
   });
   after(async () => {
     over.abort();
-    if (eve?.pid) process.kill(-eve.pid, "SIGKILL");
+    // One that never started has no group to end, and a throw here leaves the servers open for good.
+    if (eve?.pid && eve.exitCode === null) process.kill(-eve.pid, "SIGKILL");
     await workos?.close();
     await composio?.close();
     bus?.close();
@@ -253,7 +254,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const turn = await using(SEND, email, "do_anything");
     assert.deepEqual(turn.first.tools.map(({ name }) => name).sort(), [
       ...["browser_act", "browser_look", "browser_open", "change_profile", "connect_app"],
-      ...["eve__search", "eve__tool"],
+      ...["eve__search", "eve__tool", "morning_brief"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);

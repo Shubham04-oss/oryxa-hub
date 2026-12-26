@@ -18,6 +18,12 @@ export async function permissionOf(person: Person): Promise<Permission> {
   return row?.permission === "do_anything" ? "do_anything" : "ask";
 }
 
+/** Scheduled runs have nobody present to answer an approval card. */
+export const SCHEDULED_APPROVAL_DENIED = {
+  type: "denied",
+  reason: "Scheduled runs cannot pause for approval; mention what needs approval in the brief.",
+} as const;
+
 /**
  * The request policy of every tool that changes something: on `ask` the call waits for the
  * person's yes, on `do_anything` it runs. A tool that only reads sets no approval, so it never
@@ -28,7 +34,10 @@ export const askFirst: ApprovalPolicy = async ({ session }) => {
   // Nobody to ask, and nobody whose rows these are: the local stand-in, a schedule, a service.
   if (!person)
     return { type: "denied", reason: "Only a signed-in person's agent can change this." };
-  return (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
+  const decision = (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
+  return decision === "user-approval" && session.schedule !== undefined
+    ? SCHEDULED_APPROVAL_DENIED
+    : decision;
 };
 
 /**
@@ -42,7 +51,9 @@ export const askForApps: ApprovalPolicy = async (ctx) => {
   }
   const kind = kindOf(ctx.toolName);
   if (!kind) return { type: "denied", reason: "The hub does not offer this action." };
-  if (kind === "send") return "user-approval";
+  if (kind === "send") {
+    return ctx.session.schedule !== undefined ? SCHEDULED_APPROVAL_DENIED : "user-approval";
+  }
   // The server's own hint can only make a read stricter, never a change looser.
   if (kind === "read" && ctx.toolAnnotations?.destructiveHint !== true) return "not-applicable";
   return askFirst(ctx);

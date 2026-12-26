@@ -1,9 +1,12 @@
-import { DELETE, defineChannel, GET, PATCH, POST, PUT } from "eve/channels";
+import { DELETE, defineChannel, GET, PATCH, POST, PUT, type RouteHandlerArgs } from "eve/channels";
 import { workosFromEnv } from "#lib/auth.ts";
+import { personOf } from "#lib/auth-person.ts";
+import { type HubReceiveTarget, recordBriefConversation } from "#lib/brief.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
+import { isValidWarmRequest } from "#lib/scheduler.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
@@ -14,7 +17,51 @@ const hub = hubHandlers(settings, composio);
 const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
 
-export default defineChannel({
+/** Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API. */
+export async function warmScheduleDeliver(
+  request: Request,
+  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool">,
+): Promise<Response> {
+  const headers = { "content-type": "application/json", "cache-control": "no-store" };
+  if (!isValidWarmRequest(request, context.requestIp)) {
+    return new Response(JSON.stringify({ ok: false, code: "forbidden", error: "Forbidden." }), {
+      status: 403,
+      headers,
+    });
+  }
+  const result = await context.invokeTool(
+    "morning_brief",
+    { action: "get" },
+    {
+      auth: {
+        authenticator: "hub-scheduler-warm",
+        principalType: "service",
+        principalId: "scheduler-warm",
+        attributes: {},
+      },
+    },
+  );
+  if (result.outcome !== "completed") {
+    return new Response(
+      JSON.stringify({ ok: false, code: "warm_failed", error: "Warm-up failed." }),
+      { status: 500, headers },
+    );
+  }
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+}
+
+export default defineChannel<undefined, void, HubReceiveTarget>({
+  async receive({ message, target, ...send }, { from }) {
+    const person = personOf(send.auth);
+    if (!person || person.orgId !== target.orgId || person.personId !== target.personId) {
+      throw new Error("Brief delivery target does not match verified session auth.");
+    }
+    // Insert the conversation row before dispatch so fast turns can always locate it.
+    await recordBriefConversation(person, target);
+    const delivery = await from(`brief:${target.conversationId}`).send(message, send);
+    await recordBriefConversation(person, target, delivery.sessionId);
+    return delivery;
+  },
   routes: [
     GET("/eve/v1/hub/frame", hub.frame),
     GET("/eve/v1/hub/agents", hub.agents),
@@ -53,5 +100,7 @@ export default defineChannel({
     POST("/eve/v1/hub/org/transfer-ownership", team.transferOwnership),
     GET("/eve/v1/hub/org/usage", team.usage),
     GET("/eve/v1/hub/org/audit", team.audit),
+    // Never forwarded by Cloudflare Tunnel; loopback + ephemeral RAM nonce only.
+    POST("/eve/v1/internal/schedules/warm", warmScheduleDeliver),
   ],
 });

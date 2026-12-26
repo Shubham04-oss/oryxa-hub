@@ -40,6 +40,12 @@ locals {
     var.agentcore_memory ? {
       HUB_MEMORY_ID     = aws_bedrockagentcore_memory.main[0].id
       HUB_MEMORY_REGION = var.memory_region
+    } : {},
+    var.scheduler ? {
+      HUB_SCHEDULER_GROUP     = aws_scheduler_schedule_group.main[0].name
+      HUB_SCHEDULER_QUEUE_ARN = aws_sqs_queue.schedules[0].arn
+      HUB_SCHEDULER_QUEUE_URL = aws_sqs_queue.schedules[0].url
+      HUB_SCHEDULER_ROLE_ARN  = aws_iam_role.scheduler_delivery[0].arn
   } : {})
   logs = {
     for stream in ["hub", "cloudflared", "migrate", "events"] : stream => {

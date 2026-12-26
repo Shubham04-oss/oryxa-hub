@@ -38,6 +38,10 @@ locals {
       "memory.changed",
       "memory.deleted",
       "memory.cleared",
+      "schedule.created",
+      "schedule.changed",
+      "schedule.removed",
+      "brief.sent",
     ]
   }
 }

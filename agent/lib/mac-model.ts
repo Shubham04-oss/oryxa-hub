@@ -38,7 +38,7 @@ const BY_NAME = "eve__tool";
  * the web, so a tool the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile"],
+  ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
   ...["browser_open", "browser_look", "browser_act"],
   ...["person__remember", "person__forget", "person__list"],
 ]);

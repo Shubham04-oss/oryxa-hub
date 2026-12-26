@@ -18,7 +18,13 @@ import { type Person, personFor, personOf } from "#lib/auth-person.ts";
 import { type Act, browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
 import { mainAgentOf, profileOf } from "#lib/hub-routes.ts";
-import { askFirst, onlyTheRequester, permissionOf } from "#lib/permission.ts";
+import {
+  askFirst,
+  askForApps,
+  onlyTheRequester,
+  permissionOf,
+  SCHEDULED_APPROVAL_DENIED,
+} from "#lib/permission.ts";
 import browserAct from "#tools/browser_act.ts";
 import changeProfile from "#tools/change_profile.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -304,6 +310,47 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     yes = [];
     await permit(ada, "do_anything");
     assert.equal(await asked(caller(ada), "hetzner.com"), "approved");
+  });
+
+  test("scheduled runs deny any call that would pause for user approval in askFirst and askForApps", async () => {
+    const scheduled = { definition: "brief", instance: "morning--1", occurrenceId: "tick:1" };
+    const ctxFor = (who: SessionAuthContext, toolName: string) =>
+      ({
+        toolName,
+        session: { auth: { current: who }, schedule: scheduled },
+      }) as unknown as ApprovalContext;
+
+    // On `ask`, askFirst denies instead of returning "user-approval".
+    await permit(ada, "ask");
+    assert.deepEqual(
+      await askFirst(ctxFor(caller(ada), "change_profile")),
+      SCHEDULED_APPROVAL_DENIED,
+    );
+    // In askForApps: read is allowed, change on `ask` is denied, send is denied.
+    assert.equal(
+      await askForApps(ctxFor(caller(ada), "gmail__GMAIL_FETCH_EMAILS")),
+      "not-applicable",
+    );
+    assert.deepEqual(
+      await askForApps(ctxFor(caller(ada), "gmail__GMAIL_CREATE_EMAIL_DRAFT")),
+      SCHEDULED_APPROVAL_DENIED,
+    );
+    assert.deepEqual(
+      await askForApps(ctxFor(caller(ada), "gmail__GMAIL_SEND_EMAIL")),
+      SCHEDULED_APPROVAL_DENIED,
+    );
+
+    // On `do_anything`, askFirst approves changes, but send STILL denies in scheduled runs!
+    await permit(ada, "do_anything");
+    assert.equal(await askFirst(ctxFor(caller(ada), "change_profile")), "approved");
+    assert.equal(
+      await askForApps(ctxFor(caller(ada), "gmail__GMAIL_CREATE_EMAIL_DRAFT")),
+      "approved",
+    );
+    assert.deepEqual(
+      await askForApps(ctxFor(caller(ada), "gmail__GMAIL_SEND_EMAIL")),
+      SCHEDULED_APPROVAL_DENIED,
+    );
   });
 
   test("the browser card names the site and the first step in full", () => {

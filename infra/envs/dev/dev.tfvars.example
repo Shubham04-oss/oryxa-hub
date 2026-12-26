@@ -29,6 +29,9 @@ signup_allow     = "you@example.com, example.com" # who may sign up: addresses a
 # agentcore_memory = true
 # memory_region    = "ap-south-1"
 
+# EventBridge Scheduler + SQS FIFO dynamic schedules for Morning Brief (docs/deploy.md, Schedules).
+# scheduler = true
+
 # Per-person Cloudflare Container VMs (vm/README.md). Deploy vm/ with wrangler and set the matching
 # HUB_SANDBOX_SECRET value in AWS Secrets Manager before enabling.
 # cloudflare_sandbox  = true

@@ -1,0 +1,1385 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { SchedulerClient } from "@aws-sdk/client-scheduler";
+import type { SQSClient } from "@aws-sdk/client-sqs";
+import { getCurrentAuth } from "eve/context";
+import type {
+  ScheduleCreate,
+  ScheduleDelivery,
+  ScheduleExpression,
+  ScheduleList,
+  SchedulePage,
+  SchedulePatch,
+  ScheduleProvider,
+  ScheduleProviderContext,
+  ScheduleRecord,
+  ScheduleState,
+} from "eve/schedules";
+import * as z from "zod";
+import { type Person, personOf } from "#lib/auth-person.ts";
+import { transaction } from "#lib/db.ts";
+import { eventId, publish } from "#lib/events.ts";
+
+/** EventBridge Scheduler + SQS FIFO settings (docs/deploy.md, Schedules). */
+export type SchedulerSettings = {
+  groupName: string;
+  queueArn: string;
+  queueUrl: string;
+  roleArn: string;
+  region: string;
+};
+
+/** Minimal AWS SDK client surfaces so tests can inject an in-memory stand-in directly. */
+export type SchedulerSdkClient = Pick<SchedulerClient, "send">;
+export type SqsSdkClient = Pick<SQSClient, "send">;
+
+type DeliverFn = (delivery: ScheduleDelivery<unknown>) => Promise<void>;
+
+/** Wire payload placed in AWS EventBridge Scheduler Target.Input — IDs only, never user prose. */
+export const ScheduleTick = z.strictObject({
+  orgId: z.uuid(),
+  personId: z.uuid(),
+  scheduleId: z.uuid(),
+  name: z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[0-9A-Za-z][0-9A-Za-z._-]*$/),
+  collection: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[\w/-]{1,64}$/),
+  scheduledAt: z.iso.datetime({ offset: true }),
+});
+export type ScheduleTick = z.infer<typeof ScheduleTick>;
+
+export type OccurrenceStatus =
+  "claimed" | "dispatched" | "skipped_paused" | "skipped_quiet" | "skipped_disabled" | "failed";
+
+export type TickOutcome =
+  "dispatched" | "duplicate" | "skipped_disabled" | "skipped_paused" | "skipped_quiet";
+
+const REGION = /^[a-z]{2}-[a-z0-9-]+-\d$/;
+const GROUP_NAME = /^[0-9A-Za-z_.-]{1,64}$/;
+const SQS_ARN = /^arn:aws:sqs:([a-z]{2}-[a-z0-9-]+-\d):\d{12}:[\w.-]+\.fifo$/;
+const ROLE_ARN = /^arn:aws:iam::\d{12}:role\/[\w+=,.@/-]{1,512}$/;
+const SQS_URL_REGION = /^https:\/\/sqs\.([a-z]{2}-[a-z0-9-]+-\d)\.amazonaws\.com\//;
+const ZONE = /^[A-Za-z][\w+-]*(\/[\w+-]+)*$/;
+const SINGLE_AT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const DISPLAY_NAME_SUFFIX =
+  /--[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+/**
+ * What the poller and the rest of the hub share. eve loads `agent/instrumentation/` apart from the
+ * agent, so each has its own copy of this module, and a plain module variable would be two.
+ */
+type Shared = {
+  warmNonce: string;
+  deliver: Map<string, DeliverFn>;
+  /** Verified UI action scope (for Settings routes that call schedule tools on an explicit click). */
+  uiAction: AsyncLocalStorage<Person>;
+  /** Lets schedule.disable()/delete() inside auth()/run() act under RLS while a tick is delivered. */
+  delivery: AsyncLocalStorage<{ orgId: string; personId: string }>;
+};
+const SHARED = Symbol.for("oryxa.hub.scheduler");
+const onProcess = globalThis as { [SHARED]?: Shared };
+onProcess[SHARED] ??= {
+  warmNonce: randomBytes(32).toString("hex"),
+  deliver: new Map(),
+  uiAction: new AsyncLocalStorage(),
+  delivery: new AsyncLocalStorage(),
+};
+const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = onProcess[SHARED];
+
+/** Ephemeral per-process RAM nonce authenticating loopback cold-start warm requests. */
+export const WARM_HEADER = "x-oryxa-schedule-warm";
+
+/** Header set for internal loopback warm requests (never persisted or sent off-host). */
+export function warmHeaders(): Record<string, string> {
+  return { [WARM_HEADER]: warmNonce };
+}
+
+/** Verifies a cold-start warm request arrived over loopback with this process's RAM nonce. */
+export function isValidWarmRequest(request: Request, requestIp: string | null): boolean {
+  if (
+    request.headers.has("cf-connecting-ip") ||
+    request.headers.has("x-forwarded-for") ||
+    request.headers.has("forwarded")
+  ) {
+    return false;
+  }
+  if (requestIp !== null && !LOOPBACK_IPS.has(requestIp)) return false;
+  try {
+    const url = new URL(request.url);
+    if (!LOOPBACK_HOSTS.has(url.hostname)) return false;
+  } catch {
+    return false;
+  }
+  const supplied = request.headers.get(WARM_HEADER);
+  if (!supplied) return false;
+  const expectedBuf = Buffer.from(warmNonce, "utf8");
+  const suppliedBuf = Buffer.from(supplied, "utf8");
+  return expectedBuf.length === suppliedBuf.length && timingSafeEqual(expectedBuf, suppliedBuf);
+}
+
+/**
+ * Runs a verified UI action (e.g. `PUT /eve/v1/hub/brief`) so schedule mutations authorized by the
+ * person's explicit click in Settings can run under RLS without pausing for a chat approval card.
+ */
+export function withVerifiedUiAction<T>(person: Person, fn: () => Promise<T>): Promise<T> {
+  return uiActionScope.run(person, fn);
+}
+
+/** Returns the verified person for an active UI action scope, if any. */
+export function verifiedUiPerson(): Person | undefined {
+  return uiActionScope.getStore();
+}
+
+/** Returns the verified `{ orgId, personId }` scope of an active occurrence delivery, if any. */
+export function activeDeliveryScope(): { orgId: string; personId: string } | undefined {
+  return deliveryScope.getStore();
+}
+
+/** EventBridge Scheduler settings from the environment, or null when scheduler is off. */
+export function schedulerFromEnv(env: NodeJS.ProcessEnv = process.env): SchedulerSettings | null {
+  const groupName = env.HUB_SCHEDULER_GROUP?.trim() || "";
+  const queueArn = env.HUB_SCHEDULER_QUEUE_ARN?.trim() || "";
+  const roleArn = env.HUB_SCHEDULER_ROLE_ARN?.trim() || "";
+  const queueUrl = env.HUB_SCHEDULER_QUEUE_URL?.trim() || "";
+  if (!groupName && !queueArn && !roleArn) return null;
+  if (!groupName || !queueArn || !roleArn) {
+    throw new Error(
+      "HUB_SCHEDULER_GROUP, HUB_SCHEDULER_QUEUE_ARN, and HUB_SCHEDULER_ROLE_ARN must all be set together",
+    );
+  }
+  if (!GROUP_NAME.test(groupName)) {
+    throw new Error("HUB_SCHEDULER_GROUP is not a valid EventBridge Scheduler group name");
+  }
+  const arnMatch = SQS_ARN.exec(queueArn);
+  if (!arnMatch) {
+    throw new Error("HUB_SCHEDULER_QUEUE_ARN must be an AWS SQS FIFO queue ARN");
+  }
+  if (!ROLE_ARN.test(roleArn)) {
+    throw new Error("HUB_SCHEDULER_ROLE_ARN must be an AWS IAM role ARN");
+  }
+  const region = arnMatch[1] as string;
+  return { groupName, queueArn, queueUrl, roleArn, region };
+}
+
+/** Queue URL and AWS region for the SQS FIFO schedule poller, or null when unset. */
+export function schedulerQueueFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): { queueUrl: string; region: string } | null {
+  const queueUrl = env.HUB_SCHEDULER_QUEUE_URL?.trim();
+  if (!queueUrl) return null;
+  const fromArn = SQS_ARN.exec(env.HUB_SCHEDULER_QUEUE_ARN?.trim() ?? "")?.[1];
+  const fromUrl = SQS_URL_REGION.exec(queueUrl)?.[1];
+  const fromEnv = env.AWS_REGION?.trim();
+  const region = fromArn ?? fromUrl ?? fromEnv ?? "ap-south-1";
+  if (!REGION.test(region)) {
+    throw new Error("Unable to determine a valid AWS region for HUB_SCHEDULER_QUEUE_URL");
+  }
+  return { queueUrl, region };
+}
+
+/** Validates an IANA time zone name such as `Asia/Kolkata` or `UTC`. */
+export function isValidTimeZone(zone: string): boolean {
+  if (!zone || zone.length > 64 || !ZONE.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Parses one numeric cron field (allowing `*`, `,`, `-`, `/` with numeric bounds only). */
+function validateCronField(field: string, min: number, max: number, label: string): void {
+  if (!field) throw new Error(`Invalid cron ${label}: empty field.`);
+  const parts = field.split(",");
+  for (const part of parts) {
+    if (!part) throw new Error(`Invalid cron ${label}: empty list item.`);
+    const slash = part.split("/");
+    if (slash.length > 2) throw new Error(`Invalid cron ${label}: "${part}".`);
+    const [base, stepRaw] = slash;
+    if (stepRaw !== undefined) {
+      if (!/^\d+$/.test(stepRaw)) throw new Error(`Invalid cron ${label} step: "${stepRaw}".`);
+      const step = Number(stepRaw);
+      if (!Number.isSafeInteger(step) || step < 1 || step > max - min + 1) {
+        throw new Error(`Invalid cron ${label} step: ${stepRaw}.`);
+      }
+    }
+    if (base === "*") continue;
+    const dash = (base ?? "").split("-");
+    if (dash.length > 2) throw new Error(`Invalid cron ${label}: "${part}".`);
+    const nums = dash.map((token) => {
+      if (!/^\d+$/.test(token)) throw new Error(`Invalid cron ${label} token: "${token}".`);
+      const value = Number(token);
+      if (!Number.isSafeInteger(value) || value < min || value > max) {
+        throw new Error(`Invalid cron ${label} value ${token} (expected ${min}-${max}).`);
+      }
+      return value;
+    });
+    if (nums.length === 2 && (nums[0] as number) > (nums[1] as number)) {
+      throw new Error(`Invalid cron ${label} range: "${base}".`);
+    }
+  }
+}
+
+/** Shifts Unix weekday numbers (0=Sun..6=Sat) to AWS EventBridge Scheduler (1=Sun..7=Sat), preserving `/step`. */
+function shiftUnixDowToAws(field: string): string {
+  return field
+    .split(",")
+    .map((part) => {
+      const [base, step] = part.split("/");
+      const shiftedBase =
+        base === "*"
+          ? "*"
+          : (base as string)
+              .split("-")
+              .map((token) => String(Number(token) + 1))
+              .join("-");
+      return step === undefined ? shiftedBase : `${shiftedBase}/${step}`;
+    })
+    .join(",");
+}
+
+/** Validates and normalizes an eve `ScheduleExpression` for AWS EventBridge Scheduler. */
+export function validateScheduleExpression(expression: ScheduleExpression): ScheduleExpression {
+  if (expression.timezone !== undefined && !isValidTimeZone(expression.timezone)) {
+    throw new Error(`Invalid IANA timezone: "${expression.timezone}".`);
+  }
+  if (expression.type === "single") {
+    const match = SINGLE_AT.exec(expression.at);
+    if (!match) {
+      throw new Error(
+        `Invalid single schedule datetime "${expression.at}"; expected YYYY-MM-DDTHH:mm.`,
+      );
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const check = new Date(Date.UTC(year, month - 1, day, hour, minute));
+    if (
+      month < 1 ||
+      month > 12 ||
+      hour > 23 ||
+      minute > 59 ||
+      check.getUTCFullYear() !== year ||
+      check.getUTCMonth() !== month - 1 ||
+      check.getUTCDate() !== day
+    ) {
+      throw new Error(`Invalid calendar date or time in single schedule: "${expression.at}".`);
+    }
+    return {
+      type: "single",
+      at: expression.at,
+      ...(expression.timezone !== undefined ? { timezone: expression.timezone } : {}),
+    };
+  }
+
+  const normalizedCron = expression.cron.trim().replace(/\s+/gu, " ");
+  const fields = normalizedCron.split(" ");
+  if (fields.length !== 5) {
+    throw new Error(`Cron expression must have 5 fields; got ${fields.length}.`);
+  }
+  const [minute, hour, dom, month, dow] = fields as [string, string, string, string, string];
+  validateCronField(minute, 0, 59, "minute");
+  validateCronField(hour, 0, 23, "hour");
+  validateCronField(dom, 1, 31, "day-of-month");
+  validateCronField(month, 1, 12, "month");
+  validateCronField(dow, 0, 6, "day-of-week");
+  if (dom !== "*" && dow !== "*") {
+    throw new Error("Cron expression cannot constrain both day-of-month and day-of-week.");
+  }
+  if (
+    expression.jitter !== undefined &&
+    (!Number.isSafeInteger(expression.jitter) || expression.jitter < 1 || expression.jitter > 15)
+  ) {
+    throw new Error("Cron jitter must be a whole number of minutes from 1 through 15.");
+  }
+  return {
+    type: "cron",
+    cron: normalizedCron,
+    ...(expression.timezone !== undefined ? { timezone: expression.timezone } : {}),
+    ...(expression.jitter !== undefined ? { jitter: expression.jitter } : {}),
+  };
+}
+
+/**
+ * Converts a validated 5-field Unix cron or `single` ScheduleExpression to AWS EventBridge
+ * Scheduler's 6-field `cron(min hour dom month dow *)` (with `?` on unused dom/dow and 1=Sun..7=Sat)
+ * or `at(YYYY-MM-DDTHH:mm:00)`.
+ */
+export function toAwsScheduleExpression(expression: ScheduleExpression): string {
+  const valid = validateScheduleExpression(expression);
+  if (valid.type === "single") {
+    return `at(${valid.at}:00)`;
+  }
+  const [minute, hour, dom, month, dow] = valid.cron.split(" ") as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  // AWS EventBridge Scheduler forbids `*` in both dom and dow: exactly one must be `?`.
+  if (dow === "*") {
+    return `cron(${minute} ${hour} ${dom} ${month} ? *)`;
+  }
+  return `cron(${minute} ${hour} ? ${month} ${shiftUnixDowToAws(dow)} *)`;
+}
+
+function parseMinutes(hhmm: string | null | undefined): number | null {
+  if (!hhmm) return null;
+  const match = HHMM.exec(hhmm.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/**
+ * Whether `now` falls inside the person's quiet hours `[quietStart, quietEnd)` in their IANA time
+ * zone. Handles both same-day windows (e.g. `13:00`–`15:00`) and midnight-crossing windows (e.g.
+ * `22:00`–`07:00`).
+ */
+export function isInQuietHours(
+  now: Date,
+  timeZone: string | null | undefined,
+  quietStart: string | null | undefined,
+  quietEnd: string | null | undefined,
+): boolean {
+  const start = parseMinutes(quietStart);
+  const end = parseMinutes(quietEnd);
+  if (start === null || end === null || start === end) return false;
+  const zone = timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0") % 24;
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+  const current = hour * 60 + minute;
+  return start < end ? current >= start && current < end : current >= start || current < end;
+}
+
+/** Calendar date (`YYYY-MM-DD`) of `now` in the given IANA time zone (default UTC). */
+export function localDateInTimeZone(now: Date, timeZone: string | null | undefined): string {
+  const zone = timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "1970";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+/** Parses and strictly validates an SQS schedule tick body (IDs only). */
+export function parseScheduleTick(body: string | undefined): ScheduleTick | null {
+  if (!body) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  const checked = ScheduleTick.safeParse(parsed);
+  return checked.success ? checked.data : null;
+}
+
+/** Updates one `schedule_occurrence` row's status (and optional session id) under forced RLS. */
+export async function markOccurrenceStatus(
+  scope: { orgId: string; personId: string },
+  scheduleId: string,
+  executionId: string,
+  status: OccurrenceStatus,
+  sessionId?: string,
+  onlyIfClaimed = false,
+): Promise<void> {
+  await transaction(scope, (query) =>
+    query(
+      `update schedule_occurrence
+          set status = $3,
+              session_id = coalesce($4, session_id),
+              updated_at = now()
+        where schedule_id = $1 and execution_id = $2${onlyIfClaimed ? " and status = 'claimed'" : ""}`,
+      [scheduleId, executionId, status, sessionId ?? null],
+    ),
+  );
+}
+
+type ScheduleDbRow = {
+  id: string;
+  org_id: string;
+  person_id: string;
+  collection: string;
+  namespace: string;
+  name: string;
+  display_name: string;
+  expression: string;
+  expression_json: ScheduleExpression;
+  time_zone: string;
+  enabled: boolean;
+  state: ScheduleState;
+  payload: unknown;
+  creator: unknown;
+  clock_name: string;
+  removed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+};
+
+function displayNameOf(name: string): string {
+  return name.replace(DISPLAY_NAME_SUFFIX, "");
+}
+
+function creatorOf(payload: unknown): unknown {
+  if (typeof payload !== "object" || payload === null) return {};
+  const envelope = (payload as { envelope?: { principal?: unknown } }).envelope;
+  return envelope?.principal ?? {};
+}
+
+function toScheduleRecord(row: ScheduleDbRow): ScheduleRecord {
+  const expression =
+    row.expression_json && typeof row.expression_json === "object" && "type" in row.expression_json
+      ? row.expression_json
+      : ({
+          type: "cron",
+          cron: row.expression,
+          ...(row.time_zone ? { timezone: row.time_zone } : {}),
+        } as ScheduleExpression);
+  return {
+    scheduleId: row.id,
+    name: row.name,
+    displayName: row.display_name || displayNameOf(row.name),
+    expression,
+    state: row.state,
+    createdAt: row.created_at.getTime(),
+    updatedAt: row.updated_at.getTime(),
+  };
+}
+
+function isAwsNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    ((error as { name?: string }).name === "ResourceNotFoundException" ||
+      (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404)
+  );
+}
+
+function isPermanentDeliveryDenial(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.name === "PermanentScheduleMessageError" ||
+    error.message.includes('Scheduled execution is no longer authorized: "auth" returned null') ||
+    error.message.includes("Scheduled execution auth must resolve the schedule creator")
+  );
+}
+
+const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+
+let cachedSchedulerClient: { region: string; client: SchedulerSdkClient } | undefined;
+
+async function defaultSchedulerClient(region: string): Promise<SchedulerSdkClient> {
+  if (cachedSchedulerClient?.region === region) return cachedSchedulerClient.client;
+  const { SchedulerClient } = await import("@aws-sdk/client-scheduler");
+  const client = new SchedulerClient({ region });
+  cachedSchedulerClient = { region, client };
+  return client;
+}
+
+function awsScheduleCommandInput(
+  settings: SchedulerSettings,
+  row: {
+    id: string;
+    org_id: string;
+    person_id: string;
+    collection: string;
+    name: string;
+    clock_name: string;
+    state: ScheduleState;
+    expression_json: ScheduleExpression;
+  },
+) {
+  const expr = validateScheduleExpression(row.expression_json);
+  return {
+    Name: row.clock_name,
+    GroupName: settings.groupName,
+    ScheduleExpression: toAwsScheduleExpression(expr),
+    ScheduleExpressionTimezone: expr.timezone ?? "UTC",
+    State: row.state === "active" ? ("ENABLED" as const) : ("DISABLED" as const),
+    FlexibleTimeWindow:
+      expr.type === "cron" && expr.jitter !== undefined
+        ? { Mode: "FLEXIBLE" as const, MaximumWindowInMinutes: expr.jitter }
+        : { Mode: "OFF" as const },
+    ...(expr.type === "single" ? { ActionAfterCompletion: "DELETE" as const } : {}),
+    Target: {
+      Arn: settings.queueArn,
+      RoleArn: settings.roleArn,
+      SqsParameters: { MessageGroupId: row.person_id },
+      // Omit <aws.scheduler.execution-id> so SQS FIFO content_based_deduplication drops retries.
+      // IDs only — never user prompts, emails, or prose.
+      Input: JSON.stringify({
+        orgId: row.org_id,
+        personId: row.person_id,
+        scheduleId: row.id,
+        name: row.name,
+        collection: row.collection,
+        scheduledAt: "<aws.scheduler.scheduled-time>",
+      }),
+    },
+  };
+}
+
+export type EventBridgeProviderOptions = {
+  /** Explicit settings override (`null` forces Postgres-only; `undefined` reads process.env). */
+  settings?: SchedulerSettings | null;
+  /** Optional stand-in EventBridge Scheduler SDK client for tests. */
+  schedulerClient?: SchedulerSdkClient;
+  /** Optional loopback HTTP port for cold-start warm-up (defaults to PORT or 3000). */
+  port?: number;
+  /** Optional clock override for deterministic tests. */
+  now?: () => Date;
+  /** Where eve's delivery callbacks are kept; its own map unless given one. */
+  deliver?: Map<string, DeliverFn>;
+  /** Optional warm hook override for unit tests without an HTTP server. */
+  warm?: (collection: string, signal?: AbortSignal) => Promise<void>;
+};
+
+/**
+ * Dynamic schedule provider backed by Postgres `schedule` (under forced RLS) and AWS EventBridge
+ * Scheduler clocks delivering IDs-only ticks to SQS FIFO.
+ *
+ * When `HUB_SCHEDULER_GROUP` is unset (`eve dev` or `var.scheduler = false`), persists schedules in
+ * Postgres and supports manual `invoke()` without calling AWS.
+ */
+export class EventBridgeScheduleProvider implements ScheduleProvider {
+  readonly kind = "aws-eventbridge-scheduler";
+  // `#`, not `private`: eve refuses a provider with an own key it does not know.
+  readonly #deliverByCollection: Map<string, DeliverFn>;
+  readonly #warmInFlight = new Map<string, Promise<void>>();
+  readonly #opCache = new Map<string, unknown>();
+  readonly #options: EventBridgeProviderOptions;
+
+  constructor(options: EventBridgeProviderOptions = {}) {
+    this.#options = options;
+    this.#deliverByCollection = options.deliver ?? new Map();
+  }
+
+  validateExpression(expression: ScheduleExpression): void {
+    validateScheduleExpression(expression);
+  }
+
+  /** Registers an eve `target.deliver` callback for `collection` (used by tests and caching). */
+  bindDeliver(collection: string, deliver: DeliverFn): void {
+    this.#deliverByCollection.set(collection, deliver);
+  }
+
+  /** Returns the currently cached `target.deliver` callback for `collection`, if bound. */
+  getDeliver(collection: string): DeliverFn | undefined {
+    return this.#deliverByCollection.get(collection);
+  }
+
+  /** Clears cached `target.deliver` bindings (for cold-start tests). */
+  clearDeliver(): void {
+    this.#deliverByCollection.clear();
+  }
+
+  private captureTarget(context: ScheduleProviderContext): void {
+    if (context.target.deliver) {
+      this.#deliverByCollection.set(context.collection, context.target.deliver);
+    }
+  }
+
+  private currentScope(): { orgId: string; personId: string } | null {
+    const ui = uiActionScope.getStore();
+    if (ui) return { orgId: ui.orgId, personId: ui.personId };
+    const delivery = deliveryScope.getStore();
+    if (delivery) return delivery;
+    const person = personOf(getCurrentAuth());
+    return person ? { orgId: person.orgId, personId: person.personId } : null;
+  }
+
+  private requireScope(): { orgId: string; personId: string } {
+    const scope = this.currentScope();
+    if (!scope) throw new Error("Only a signed-in person can manage schedules.");
+    return scope;
+  }
+
+  private resolveSettings(): SchedulerSettings | null {
+    if (this.#options.settings !== undefined) return this.#options.settings;
+    return schedulerFromEnv();
+  }
+
+  private async awsClient(settings: SchedulerSettings): Promise<SchedulerSdkClient> {
+    return this.#options.schedulerClient ?? defaultSchedulerClient(settings.region);
+  }
+
+  private rememberOp<T>(operationId: string, value: T): T {
+    if (this.#opCache.size >= 512) {
+      const oldest = this.#opCache.keys().next().value;
+      if (oldest !== undefined) this.#opCache.delete(oldest);
+    }
+    this.#opCache.set(operationId, value);
+    return value;
+  }
+
+  async create<TPayload>(
+    context: ScheduleProviderContext,
+    schedule: ScheduleCreate<TPayload>,
+  ): Promise<ScheduleRecord> {
+    this.captureTarget(context);
+    if (this.#opCache.has(context.operationId)) {
+      return this.#opCache.get(context.operationId) as ScheduleRecord;
+    }
+    const scope = this.requireScope();
+    const expr = validateScheduleExpression(schedule.expression);
+    const exprText = expr.type === "cron" ? expr.cron : expr.at;
+    const timeZone = expr.timezone ?? "UTC";
+    const displayName = displayNameOf(schedule.name);
+    const creator = creatorOf(schedule.payload);
+
+    const [row] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `with new_id as (select uuidv7() as id)
+         insert into schedule (
+           id, org_id, person_id, collection, namespace, name, display_name,
+           expression, expression_json, time_zone, enabled, state,
+           payload, creator, clock_name
+         )
+         select
+           id, $1, $2, $3, $4, $5, $6,
+           $7, $8::jsonb, $9, true, 'active',
+           $10::jsonb, $11::jsonb, 's-' || id::text
+         from new_id
+         returning *`,
+        [
+          scope.orgId,
+          scope.personId,
+          context.collection,
+          context.namespace,
+          schedule.name,
+          displayName,
+          exprText,
+          JSON.stringify(expr),
+          timeZone,
+          JSON.stringify(schedule.payload),
+          JSON.stringify(creator),
+        ],
+      ),
+    );
+    if (!row) throw new Error("Failed to insert schedule row.");
+
+    const settings = this.resolveSettings();
+    if (settings) {
+      try {
+        const client = await this.awsClient(settings);
+        const { CreateScheduleCommand } = await import("@aws-sdk/client-scheduler");
+        await client.send(new CreateScheduleCommand(awsScheduleCommandInput(settings, row)), {
+          abortSignal: context.abortSignal,
+        });
+      } catch (error) {
+        // Keep Postgres and EventBridge consistent: soft-remove the uncommitted clock row.
+        await transaction(scope, (query) =>
+          query(
+            `update schedule
+                set enabled = false, state = 'inactive', removed_at = now(), updated_at = now()
+              where id = $1`,
+            [row.id],
+          ),
+        ).catch(() => {});
+        throw error;
+      }
+    }
+
+    await publish({
+      id: eventId("schedule.created", row.id),
+      version: 1,
+      time: (this.#options.now?.() ?? new Date()).toISOString(),
+      org: scope.orgId,
+      person: scope.personId,
+      type: "schedule.created",
+      data: { schedule: row.id, collection: context.collection },
+    });
+
+    return this.rememberOp(context.operationId, toScheduleRecord(row));
+  }
+
+  async list(context: ScheduleProviderContext, queryInput: ScheduleList): Promise<SchedulePage> {
+    this.captureTarget(context);
+    const scope = this.currentScope();
+    // Loopback warm-up calls `list` with a service principal to bind `target.deliver` cleanly.
+    if (!scope) return { cursor: null, data: [] };
+
+    const limit = queryInput.limit ?? 20;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("Schedule list limit must be an integer from 1 through 100.");
+    }
+    const offset = queryInput.cursor === undefined ? 0 : Number(queryInput.cursor);
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error("Invalid schedule cursor.");
+    }
+
+    const rows = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and removed_at is null
+          order by name asc
+          limit $3 offset $4`,
+        [context.collection, context.namespace, limit + 1, offset],
+      ),
+    );
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      cursor: hasMore ? String(offset + pageRows.length) : null,
+      data: pageRows.map(toScheduleRecord),
+    };
+  }
+
+  async get(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord | null> {
+    this.captureTarget(context);
+    const scope = this.currentScope();
+    if (!scope) return null;
+    const [row] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    return row ? toScheduleRecord(row) : null;
+  }
+
+  async getPayload(context: ScheduleProviderContext, name: string): Promise<unknown> {
+    this.captureTarget(context);
+    const scope = this.currentScope();
+    if (!scope) return null;
+    const [row] = await transaction(scope, (query) =>
+      query<{ payload: unknown }>(
+        `select payload from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    return row?.payload ?? null;
+  }
+
+  async update<TPayload>(
+    context: ScheduleProviderContext,
+    name: string,
+    patch: SchedulePatch<TPayload>,
+  ): Promise<ScheduleRecord> {
+    this.captureTarget(context);
+    if (this.#opCache.has(context.operationId)) {
+      return this.#opCache.get(context.operationId) as ScheduleRecord;
+    }
+    const scope = this.requireScope();
+    const nextExpr =
+      patch.expression !== undefined ? validateScheduleExpression(patch.expression) : undefined;
+
+    const [current] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    if (!current) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+
+    const mergedExpr = nextExpr ?? current.expression_json;
+    const mergedPayload = patch.payload !== undefined ? patch.payload : current.payload;
+    const mergedCreator = patch.payload !== undefined ? creatorOf(patch.payload) : current.creator;
+    const exprText = mergedExpr.type === "cron" ? mergedExpr.cron : mergedExpr.at;
+    const timeZone = mergedExpr.timezone ?? "UTC";
+
+    const settings = this.resolveSettings();
+    if (settings && current.state !== "completed") {
+      await this.syncAwsClock(
+        settings,
+        { ...current, expression_json: mergedExpr },
+        context.abortSignal,
+        true,
+      );
+    }
+
+    const [updated] = await transaction(scope, (query) =>
+      query<ScheduleDbRow & { changed_at: string }>(
+        `update schedule
+            set expression = $2,
+                expression_json = $3::jsonb,
+                time_zone = $4,
+                payload = $5::jsonb,
+                creator = $6::jsonb,
+                updated_at = now()
+          where id = $1 and removed_at is null
+         returning *, (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+        [
+          current.id,
+          exprText,
+          JSON.stringify(mergedExpr),
+          timeZone,
+          JSON.stringify(mergedPayload),
+          JSON.stringify(mergedCreator),
+        ],
+      ),
+    );
+    if (!updated) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+
+    await publish({
+      id: eventId("schedule.changed", updated.id, updated.changed_at),
+      version: 1,
+      time: (this.#options.now?.() ?? new Date()).toISOString(),
+      org: scope.orgId,
+      person: scope.personId,
+      type: "schedule.changed",
+      data: { schedule: updated.id, collection: context.collection },
+    });
+
+    return this.rememberOp(context.operationId, toScheduleRecord(updated));
+  }
+
+  async enable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.setState(context, name, "active");
+  }
+
+  async disable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.setState(context, name, "inactive");
+  }
+
+  private async setState(
+    context: ScheduleProviderContext,
+    name: string,
+    state: "active" | "inactive",
+  ): Promise<ScheduleRecord> {
+    this.captureTarget(context);
+    if (this.#opCache.has(context.operationId)) {
+      return this.#opCache.get(context.operationId) as ScheduleRecord;
+    }
+    const scope = this.requireScope();
+
+    const [current] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    if (!current) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+
+    const settings = this.resolveSettings();
+    if (settings) {
+      await this.syncAwsClock(
+        settings,
+        { ...current, state },
+        context.abortSignal,
+        state === "active",
+      );
+    }
+
+    const enabled = state === "active";
+    const [updated] = await transaction(scope, (query) =>
+      query<ScheduleDbRow & { changed_at: string }>(
+        `update schedule
+            set state = $2,
+                enabled = $3,
+                updated_at = now()
+          where id = $1 and removed_at is null
+         returning *, (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+        [current.id, state, enabled],
+      ),
+    );
+    if (!updated) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+
+    await publish({
+      id: eventId("schedule.changed", updated.id, updated.changed_at),
+      version: 1,
+      time: (this.#options.now?.() ?? new Date()).toISOString(),
+      org: scope.orgId,
+      person: scope.personId,
+      type: "schedule.changed",
+      data: { schedule: updated.id, collection: context.collection },
+    });
+
+    return this.rememberOp(context.operationId, toScheduleRecord(updated));
+  }
+
+  async delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
+    this.captureTarget(context);
+    if (this.#opCache.has(context.operationId)) {
+      return this.#opCache.get(context.operationId) as boolean;
+    }
+    const scope = this.requireScope();
+
+    const [current] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    if (!current) return this.rememberOp(context.operationId, false);
+
+    // Delete the EventBridge clock before marking Postgres removed so a failed AWS call never
+    // leaves an orphaned clock firing after the row looks deleted.
+    const settings = this.resolveSettings();
+    if (settings) {
+      const client = await this.awsClient(settings);
+      const { DeleteScheduleCommand } = await import("@aws-sdk/client-scheduler");
+      try {
+        await client.send(
+          new DeleteScheduleCommand({ GroupName: settings.groupName, Name: current.clock_name }),
+          { abortSignal: context.abortSignal },
+        );
+      } catch (error) {
+        if (!isAwsNotFound(error)) throw error;
+      }
+    }
+
+    const updated = await transaction(scope, (query) =>
+      query<{ id: string }>(
+        `update schedule
+            set enabled = false,
+                state = 'inactive',
+                removed_at = now(),
+                updated_at = now()
+          where id = $1 and removed_at is null
+         returning id`,
+        [current.id],
+      ),
+    );
+    const removed = updated.length > 0;
+    if (removed) {
+      await publish({
+        id: eventId("schedule.removed", current.id),
+        version: 1,
+        time: (this.#options.now?.() ?? new Date()).toISOString(),
+        org: scope.orgId,
+        person: scope.personId,
+        type: "schedule.removed",
+        data: { schedule: current.id, collection: context.collection },
+      });
+    }
+    return this.rememberOp(context.operationId, removed);
+  }
+
+  async invoke(context: ScheduleProviderContext, name: string): Promise<void> {
+    this.captureTarget(context);
+    const scope = this.requireScope();
+    const [row] = await transaction(scope, (query) =>
+      query<ScheduleDbRow>(
+        `select * from schedule
+          where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
+        [context.collection, context.namespace, name],
+      ),
+    );
+    if (!row) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+    if (row.state === "completed") {
+      throw new Error(`Completed schedule ${JSON.stringify(name)} cannot be invoked.`);
+    }
+
+    const executionId = `manual:${context.operationId}`;
+    const scheduledAt = (this.#options.now?.() ?? new Date()).toISOString();
+    const claimed = await transaction(scope, (query) =>
+      query<{ schedule_id: string }>(
+        `insert into schedule_occurrence (
+           schedule_id, execution_id, org_id, person_id, scheduled_at, status
+         )
+         values ($1, $2, $3, $4, $5::timestamptz, 'claimed')
+         on conflict (schedule_id, execution_id) do nothing
+         returning schedule_id`,
+        [row.id, executionId, scope.orgId, scope.personId, scheduledAt],
+      ),
+    );
+    if (claimed.length === 0) return;
+
+    const deliver = context.target.deliver ?? this.#deliverByCollection.get(context.collection);
+    if (!deliver) return;
+
+    try {
+      await deliveryScope.run(scope, () =>
+        deliver({
+          payload: row.payload,
+          occurrence: { executionId, name: row.name, scheduleId: row.id, scheduledAt },
+        }),
+      );
+      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, true);
+    } catch (error) {
+      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, true).catch(
+        () => {},
+      );
+      throw error;
+    }
+  }
+
+  private async syncAwsClock(
+    settings: SchedulerSettings,
+    row: ScheduleDbRow,
+    abortSignal: AbortSignal | undefined,
+    recreateIfMissing: boolean,
+  ): Promise<void> {
+    const client = await this.awsClient(settings);
+    const { CreateScheduleCommand, UpdateScheduleCommand } = await import(
+      "@aws-sdk/client-scheduler"
+    );
+    const input = awsScheduleCommandInput(settings, row);
+    try {
+      await client.send(new UpdateScheduleCommand(input), { abortSignal });
+    } catch (error) {
+      if (!isAwsNotFound(error)) throw error;
+      if (recreateIfMissing) {
+        await client.send(new CreateScheduleCommand(input), { abortSignal });
+      }
+    }
+  }
+
+  /**
+   * Ensures `target.deliver` is bound for `collection`, warming via the loopback-only internal
+   * endpoint after a cold boot when no tool call has bound it yet.
+   */
+  async ensureDeliver(collection: string, signal?: AbortSignal): Promise<DeliverFn> {
+    const existing = this.#deliverByCollection.get(collection);
+    if (existing) return existing;
+
+    let warming = this.#warmInFlight.get(collection);
+    if (!warming) {
+      warming = (async () => {
+        if (this.#options.warm) {
+          await this.#options.warm(collection, signal);
+          return;
+        }
+        const port = this.#options.port ?? (Number(process.env.PORT) || 3000);
+        const url = `http://127.0.0.1:${port}/eve/v1/internal/schedules/warm`;
+        let lastError: unknown;
+        // Brief retry while the HTTP server finishes binding on cold container start.
+        for (const delay of [0, 250, 750]) {
+          if (delay > 0) await sleep(delay, undefined, { signal });
+          try {
+            const response = await fetch(url, {
+              method: "POST",
+              headers: warmHeaders(),
+              signal: signal ?? AbortSignal.timeout(5_000),
+            });
+            if (response.ok) return;
+            lastError = new Error(`Warm endpoint answered ${response.status}`);
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
+      })().finally(() => {
+        this.#warmInFlight.delete(collection);
+      });
+      this.#warmInFlight.set(collection, warming);
+    }
+
+    await warming;
+    const bound = this.#deliverByCollection.get(collection);
+    if (!bound) throw new Error(`Schedule target.deliver was not bound for "${collection}".`);
+    return bound;
+  }
+
+  /**
+   * Processes one SQS FIFO schedule tick with Postgres exactly-once claiming.
+   * Returns a settled outcome when the SQS message should be deleted, or throws on transient error
+   * so SQS FIFO redelivers up to `maxReceiveCount = 5` -> DLQ.
+   */
+  async processTick(tick: ScheduleTick, signal?: AbortSignal): Promise<TickOutcome> {
+    const scope = { orgId: tick.orgId, personId: tick.personId };
+    const executionId = `tick:${tick.scheduledAt}`;
+
+    const claimed = await transaction(scope, async (query) => {
+      const [row] = await query<ScheduleDbRow>(
+        `select * from schedule where id = $1 and collection = $2 and name = $3`,
+        [tick.scheduleId, tick.collection, tick.name],
+      );
+      if (!row) return { kind: "missing" as const };
+
+      // A hub that died after its claim leaves it `claimed`; SQS redelivers after 2 minutes, and that
+      // redelivery takes it over. eve's idempotency key keeps a send that did go out to one session.
+      const won = await query<{ schedule_id: string }>(
+        `insert into schedule_occurrence (
+           schedule_id, execution_id, org_id, person_id, scheduled_at, status
+         )
+         values ($1, $2, $3, $4, $5::timestamptz, 'claimed')
+         on conflict (schedule_id, execution_id) do update
+           set status = 'claimed', updated_at = now()
+           where schedule_occurrence.status = 'failed'
+              or (schedule_occurrence.status = 'claimed'
+                  and schedule_occurrence.updated_at < now() - interval '1 minute')
+         returning schedule_id`,
+        [row.id, executionId, tick.orgId, tick.personId, tick.scheduledAt],
+      );
+      if (won.length === 0) return { kind: "duplicate" as const };
+
+      if (row.removed_at !== null || row.state !== "active" || !row.enabled) {
+        await query(
+          `update schedule_occurrence
+              set status = 'skipped_disabled', updated_at = now()
+            where schedule_id = $1 and execution_id = $2`,
+          [row.id, executionId],
+        );
+        return { kind: "skipped_disabled" as const };
+      }
+      return { kind: "claimed" as const, row };
+    });
+
+    if (claimed.kind === "missing" || claimed.kind === "skipped_disabled") {
+      return "skipped_disabled";
+    }
+    if (claimed.kind === "duplicate") return "duplicate";
+
+    const { row } = claimed;
+    try {
+      const deliver = await this.ensureDeliver(tick.collection, signal);
+      await deliveryScope.run(scope, () =>
+        deliver({
+          payload: row.payload,
+          occurrence: {
+            executionId,
+            name: row.name,
+            scheduleId: row.id,
+            scheduledAt: tick.scheduledAt,
+          },
+        }),
+      );
+
+      const completedSingle =
+        row.expression_json?.type === "single"
+          ? await transaction(scope, (query) =>
+              query<{ changed_at: string }>(
+                `update schedule
+                    set state = 'completed', enabled = false, updated_at = now()
+                  where id = $1 and state = 'active'
+                 returning (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+                [row.id],
+              ),
+            )
+          : [];
+      if (completedSingle[0]) {
+        await publish({
+          id: eventId("schedule.changed", row.id, completedSingle[0].changed_at),
+          version: 1,
+          time: (this.#options.now?.() ?? new Date()).toISOString(),
+          org: scope.orgId,
+          person: scope.personId,
+          type: "schedule.changed",
+          data: { schedule: row.id, collection: tick.collection },
+        });
+      }
+      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, true);
+      const [occ] = await transaction(scope, (query) =>
+        query<{ status: OccurrenceStatus }>(
+          `select status from schedule_occurrence where schedule_id = $1 and execution_id = $2`,
+          [row.id, executionId],
+        ),
+      );
+      const finalStatus = occ?.status ?? "dispatched";
+
+      if (
+        finalStatus === "skipped_paused" ||
+        finalStatus === "skipped_quiet" ||
+        finalStatus === "skipped_disabled"
+      ) {
+        return finalStatus;
+      }
+      return "dispatched";
+    } catch (error) {
+      if (isPermanentDeliveryDenial(error)) {
+        await markOccurrenceStatus(scope, row.id, executionId, "skipped_disabled").catch(() => {});
+        return "skipped_disabled";
+      }
+      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, true).catch(
+        () => {},
+      );
+      throw error;
+    }
+  }
+}
+
+/** Shared hub schedule provider used by `agent/schedules/brief.ts` and the SQS FIFO poller. */
+export const hubScheduleProvider = new EventBridgeScheduleProvider({
+  deliver: onProcess[SHARED].deliver,
+});
+
+/**
+ * Best-effort disables a removed member's AWS EventBridge Scheduler clocks post-commit.
+ * Logs `{ personId, error }` only on failure (never user prose).
+ */
+export async function disablePersonClocks(
+  clockNames: readonly string[],
+  options?: {
+    personId?: string;
+    settings?: SchedulerSettings | null;
+    schedulerClient?: SchedulerSdkClient;
+  },
+): Promise<void> {
+  if (clockNames.length === 0) return;
+  let settings: SchedulerSettings | null;
+  try {
+    settings = options?.settings !== undefined ? options.settings : schedulerFromEnv();
+  } catch (error) {
+    console.error("scheduler: clock disable failed:", {
+      personId: options?.personId,
+      error: errorName(error),
+    });
+    return;
+  }
+  if (!settings) return;
+
+  const client = options?.schedulerClient ?? (await defaultSchedulerClient(settings.region));
+  const { GetScheduleCommand, UpdateScheduleCommand } = await import("@aws-sdk/client-scheduler");
+
+  for (const clockName of clockNames) {
+    try {
+      const current = await client.send(
+        new GetScheduleCommand({ GroupName: settings.groupName, Name: clockName }),
+      );
+      if (
+        !current.ScheduleExpression ||
+        !current.FlexibleTimeWindow ||
+        !current.Target ||
+        current.State === "DISABLED"
+      ) {
+        continue;
+      }
+      await client.send(
+        new UpdateScheduleCommand({
+          Name: clockName,
+          GroupName: settings.groupName,
+          ScheduleExpression: current.ScheduleExpression,
+          ScheduleExpressionTimezone: current.ScheduleExpressionTimezone,
+          StartDate: current.StartDate,
+          EndDate: current.EndDate,
+          Description: current.Description,
+          KmsKeyArn: current.KmsKeyArn,
+          ActionAfterCompletion: current.ActionAfterCompletion,
+          FlexibleTimeWindow: current.FlexibleTimeWindow,
+          Target: current.Target,
+          State: "DISABLED",
+        }),
+      );
+    } catch (error) {
+      if (isAwsNotFound(error)) continue;
+      console.error("scheduler: clock disable failed:", {
+        personId: options?.personId,
+        error: errorName(error),
+      });
+    }
+  }
+}
+
+export type PollerOptions = {
+  queueUrl: string;
+  region: string;
+  provider?: EventBridgeScheduleProvider;
+  sqsClient?: SqsSdkClient;
+  waitTimeSeconds?: number;
+  errorBackoffMs?: number;
+};
+
+/** Receives and processes at most one SQS FIFO schedule tick. Returns count handled. */
+export async function pollScheduleQueueOnce(
+  options: PollerOptions,
+  signal?: AbortSignal,
+): Promise<number> {
+  const { DeleteMessageCommand, ReceiveMessageCommand, SQSClient } = await import(
+    "@aws-sdk/client-sqs"
+  );
+  const sqs = options.sqsClient ?? new SQSClient({ region: options.region });
+  const provider = options.provider ?? hubScheduleProvider;
+  const { Messages = [] } = await sqs.send(
+    new ReceiveMessageCommand({
+      QueueUrl: options.queueUrl,
+      MaxNumberOfMessages: 1,
+      WaitTimeSeconds: options.waitTimeSeconds ?? 20,
+    }),
+    { abortSignal: signal },
+  );
+
+  let handled = 0;
+  for (const message of Messages) {
+    const tick = parseScheduleTick(message.Body);
+    if (!tick) {
+      // Leave malformed message on the queue so SQS redelivers to DLQ and alarms the owner.
+      console.error("scheduler: malformed tick", { id: message.MessageId });
+      continue;
+    }
+    try {
+      await provider.processTick(tick, signal);
+      if (message.ReceiptHandle) {
+        // Delete with a short bounded timeout even if shutdown was requested mid-tick.
+        await sqs.send(
+          new DeleteMessageCommand({
+            QueueUrl: options.queueUrl,
+            ReceiptHandle: message.ReceiptHandle,
+          }),
+          { abortSignal: AbortSignal.timeout(5_000) },
+        );
+      }
+      handled++;
+    } catch (error) {
+      // Transient error: leave on queue for SQS FIFO redelivery (up to maxReceiveCount = 5 -> DLQ).
+      console.error("scheduler: tick failed", {
+        id: tick.scheduleId,
+        personId: tick.personId,
+        error: errorName(error),
+      });
+    }
+  }
+  return handled;
+}
+
+export type SchedulePollerHandle = {
+  stop: () => Promise<void>;
+};
+
+/** Starts the long-polling SQS FIFO loop for EventBridge Scheduler ticks; stops cleanly on abort/SIGTERM. */
+export function startSchedulePoller(options: PollerOptions): SchedulePollerHandle {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const backoffMs = options.errorBackoffMs ?? 2_000;
+  let sharedSqs: SqsSdkClient | undefined = options.sqsClient;
+
+  const onSignal = () => controller.abort();
+  process.once("SIGTERM", onSignal);
+  process.once("SIGINT", onSignal);
+
+  const loop = (async () => {
+    if (!sharedSqs) {
+      const { SQSClient } = await import("@aws-sdk/client-sqs");
+      sharedSqs = new SQSClient({ region: options.region });
+    }
+    while (!signal.aborted) {
+      try {
+        await pollScheduleQueueOnce({ ...options, sqsClient: sharedSqs }, signal);
+      } catch (error) {
+        if (signal.aborted) break;
+        console.error("scheduler: poll failed:", { error: errorName(error) });
+        await sleep(backoffMs, undefined, { signal }).catch(() => {});
+      }
+    }
+  })();
+
+  return {
+    async stop() {
+      process.removeListener("SIGTERM", onSignal);
+      process.removeListener("SIGINT", onSignal);
+      controller.abort();
+      await loop;
+    },
+  };
+}

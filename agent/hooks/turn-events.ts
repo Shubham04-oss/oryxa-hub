@@ -1,6 +1,7 @@
-import { deliveries, failure, runs, turn } from "eve/events";
+import { deliveries, failure, reply, runs, turn } from "eve/events";
 import { defineHook } from "eve/hooks";
 import { personOf } from "#lib/auth-person.ts";
+import { saveBriefTurnOutcome } from "#lib/brief.ts";
 import { publish, turnEvent } from "#lib/events.ts";
 import { turnOver } from "#lib/mac-link.ts";
 
@@ -16,6 +17,27 @@ export default defineHook({
         // The rest of a reply that paused: the turn it is of has published its own.
         if (deliveries(ctx.view, { turnId }).some(({ reply }) => reply)) return;
         const observed = turn(ctx.view, turnId);
+        if (person && observed && ctx.session.schedule?.definition === "brief") {
+          try {
+            await saveBriefTurnOutcome({
+              person,
+              sessionId: ctx.session.id,
+              turnId,
+              outcome: observed.outcome,
+              replyParts: reply(ctx.view, turnId),
+              scheduleInstance: ctx.session.schedule.instance,
+              occurrenceId: ctx.session.schedule.occurrenceId,
+              now: ctx.now,
+            });
+          } catch (error) {
+            const name = error instanceof Error ? error.name : typeof error;
+            console.error("brief not saved", {
+              session: ctx.session.id,
+              turn: turnId,
+              error: name,
+            });
+          }
+        }
         const built =
           observed &&
           turnEvent({

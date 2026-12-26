@@ -32,6 +32,11 @@ import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish, publishInOrder } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
 import { type MemorySettings, MemoryUnavailable, memoryFromEnv, memoryStore } from "#lib/memory.ts";
+import {
+  disablePersonClocks,
+  type SchedulerSdkClient,
+  type SchedulerSettings,
+} from "#lib/scheduler.ts";
 import { type VmSettings, vmClient, vmFromEnv } from "#lib/vm.ts";
 
 type Context = {
@@ -262,6 +267,7 @@ export function teamHandlers(
   settings: WorkosSettings | null,
   composioSettings?: ComposioSettings | null,
   memorySettings?: MemorySettings | null,
+  schedulerOptions?: { settings?: SchedulerSettings | null; client?: SchedulerSdkClient },
 ) {
   const hub = settings && sessions(settings);
   const workos = settings ? workosClient(settings) : null;
@@ -460,8 +466,11 @@ export function teamHandlers(
            returning id, kind, ${CHANGED_AT}`,
             [targetId],
           );
-          await query(
-            "update schedule set enabled = false, updated_at = now() where person_id = $1 and enabled = true",
+          const disabledSchedules = await query<{ clock_name: string }>(
+            `update schedule
+                set enabled = false, state = 'inactive', updated_at = now()
+              where person_id = $1 and (enabled = true or state = 'active')
+             returning clock_name`,
             [targetId],
           );
           const removedConnections = await query<{
@@ -478,12 +487,22 @@ export function teamHandlers(
           return {
             changedAt: updated?.changed_at ?? "",
             pausedAgents,
+            disabledClocks: disabledSchedules.map((row) => row.clock_name),
             removedConnections,
             workosOrgId: wOrg?.workos_org_id ?? null,
             workosUserId: ident?.subject ?? null,
           };
         },
       );
+
+      // Post-commit: best-effort disable the removed member's EventBridge Scheduler clocks.
+      if (removed.disabledClocks.length > 0) {
+        await disablePersonClocks(removed.disabledClocks, {
+          personId: targetId,
+          settings: schedulerOptions?.settings,
+          schedulerClient: schedulerOptions?.client,
+        });
+      }
 
       // Post-commit: deactivate WorkOS membership and revoke ONLY sessions for this organization.
       if (removed.workosOrgId && removed.workosUserId && workos) {

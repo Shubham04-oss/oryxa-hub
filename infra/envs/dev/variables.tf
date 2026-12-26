@@ -146,6 +146,12 @@ variable "agentcore_memory" {
   default     = false
 }
 
+variable "scheduler" {
+  type        = bool
+  description = "Enable AWS EventBridge Scheduler + SQS FIFO dynamic schedules (Morning Brief): provisions schedule group, FIFO queues, delivery role, least-privilege hub IAM, alarms, and HUB_SCHEDULER_* env vars."
+  default     = false
+}
+
 variable "memory_region" {
   type        = string
   description = "AWS region for the AgentCore Memory resource and HUB_MEMORY_REGION."
