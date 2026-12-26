@@ -124,8 +124,6 @@ export async function recordBriefConversation(
       `update conversation
           set session_id = coalesce(session_id, $2),
               kind = 'brief',
-              turn_state = 'working',
-              turn_updated_at = now(),
               last_active_at = now()
         where id = $1`,
       [target.conversationId, sessionId ?? null],
@@ -196,6 +194,13 @@ export async function saveBriefTurnOutcome(input: {
           where id = $1`,
         [conv.id],
       );
+      // Its tick is off the queue by now, so nothing tries again: this and the log are all that tell.
+      await query(
+        `update schedule_occurrence set status = 'failed', updated_at = now()
+          where session_id = $1 or ($2::text is not null and execution_id = $2)`,
+        [sessionId, occurrenceId ?? null],
+      );
+      console.error("brief turn failed", { session: sessionId, turn: turnId });
       return null;
     }
 

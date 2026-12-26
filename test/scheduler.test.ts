@@ -538,7 +538,16 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       }),
     ]);
 
-    assert.equal(p1 + p2, 2);
+    // The one that came second leaves its message until the first is done, then throws it away.
+    assert.ok(p1 + p2 >= 1);
+    standIn.expireVisibility();
+    await pollScheduleQueueOnce({
+      queueUrl: standIn.settings.queueUrl,
+      region: standIn.settings.region,
+      provider,
+      sqsClient: standIn.sqsClient,
+      waitTimeSeconds: 0,
+    });
     assert.equal(standIn.queue.length, 0);
     assert.equal(sent.length, 1, "exactly one brief must be dispatched across racing pollers");
 
@@ -655,7 +664,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     );
     const ids = { orgId: ada.orgId, personId: ada.personId, scheduleId };
     const tick = { ...ids, name, collection: "brief", scheduledAt };
-    assert.equal(await provider.processTick(tick), "duplicate");
+    // Left on the queue, not thrown away: whoever holds it may yet die.
+    await assert.rejects(provider.processTick(tick), /Another hub/);
     assert.equal(sent.length, 0);
     // SQS gives it again after its two minutes.
     await db.superuser(
@@ -665,6 +675,15 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.equal(await provider.processTick(tick), "dispatched");
     assert.equal(await provider.processTick(tick), "duplicate");
     assert.equal(sent.length, 1);
+
+    // A turn that then fails is on record as failed, not as a brief that went out.
+    const { sessionId } = sent[0] as { sessionId: string };
+    const turn = { sessionId, turnId: "turn_1", replyParts: [], now: new Date() };
+    assert.equal(await saveBriefTurnOutcome({ ...turn, person: ada, outcome: "failed" }), null);
+    const [row] = await db.superuser<{ status: string }>(
+      `select status from schedule_occurrence where schedule_id = '${scheduleId}'`,
+    );
+    assert.equal(row?.status, "failed");
   });
 
   test("auto-disables removed member schedules on auth() and on DELETE /team/members/:id", async () => {

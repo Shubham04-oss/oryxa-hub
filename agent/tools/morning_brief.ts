@@ -14,7 +14,7 @@ const refused = (reason: string) => ({ status: "refused" as const, reason });
 // itself can call it, which it cannot do with the ones eve makes (agent/channels/hub.ts).
 export default defineTool({
   description:
-    "The person's morning brief: a short list of what needs them, sent at a time they choose, also " +
+    "The person's one morning brief: a short list of what needs them, sent at a time they choose, also " +
     "when their computer is off. Use action get to see it, set to start or change it, and stop to " +
     "end it. When it is unavailable, say that briefs are not switched on yet.",
   inputSchema: z
@@ -65,9 +65,6 @@ export default defineTool({
     const person = personOf(ctx.session.auth.current);
     if (!person) return refused("Only a signed-in person has a morning brief.");
     const [current] = data;
-    if (action === "get") {
-      return { status: current?.state === "active" ? "on" : "off", timing: current?.expression };
-    }
     if (action === "stop") {
       for (const { name } of data) await mine.delete(name);
       return { status: "off" as const };
@@ -82,16 +79,33 @@ export default defineTool({
         [person.personId],
       ),
     );
+    // Every tick inside them is skipped, so a brief set there would never come.
+    const isQuiet = (hour = 0, minute = 0) =>
+      isInQuietHours(
+        new Date(Date.UTC(2026, 0, 1, hour, minute)),
+        "UTC",
+        row?.quiet_start,
+        row?.quiet_end,
+      );
+    if (action === "get") {
+      if (current?.state !== "active") return { status: "off" as const };
+      const timing = current.expression;
+      const [minute, hour] = timing.type === "cron" ? timing.cron.split(" ").map(Number) : [];
+      return {
+        status: "on" as const,
+        timing,
+        ...(isQuiet(hour, minute) && { problem: "It is in their quiet hours, so it never comes." }),
+      };
+    }
     if (!row?.zone) {
       return refused("Their time zone is not known. Ask for it, and save it with change_profile.");
     }
-    // Every tick inside them is skipped, so this brief would never come.
-    if (isInQuietHours(new Date(`2026-01-01T${time}Z`), "UTC", row.quiet_start, row.quiet_end)) {
+    const [hour, minute] = (time as string).split(":").map(Number);
+    if (isQuiet(hour, minute)) {
       return refused(
         `${time} is in their quiet hours, ${row.quiet_start} to ${row.quiet_end}, when nothing is sent.`,
       );
     }
-    const [hour, minute] = (time as string).split(":").map(Number);
     // ponytail: keeps the time zone it was set in; move it with the profile's when people ask.
     const expression = {
       type: "cron" as const,
@@ -107,7 +121,11 @@ export default defineTool({
       });
       if (current.state !== "active") await mine.enable(current.name);
     }
-    return { status: "on" as const, timing: expression };
+    // One brief a person: two calls at once each saw none and made one. Whichever ends last keeps
+    // the first of them, and says which that is.
+    const [kept, ...extra] = (await mine.list({ limit: 100 })).data;
+    for (const { name } of extra) await mine.delete(name);
+    return { status: "on" as const, timing: kept?.expression ?? expression };
   },
 });
 

@@ -473,7 +473,7 @@ variables are created until you turn it on.
 1. **Turn it on:** set `scheduler = true` in `dev.tfvars`.
 2. **Apply:** run `tofu plan -var-file=dev.tfvars -out=dev.tfplan` and `tofu apply dev.tfplan`.
    This provisions the `oryxa-hub-dev` EventBridge Scheduler group, encrypted FIFO queues
-   (`oryxa-hub-dev-schedules.fifo` with 120 s visibility timeout and `maxReceiveCount = 5` redrive
+   (`oryxa-hub-dev-schedules.fifo` with 120 s visibility timeout, 3 hours of retention and `maxReceiveCount = 5` redrive
    to `oryxa-hub-dev-schedules-dead.fifo`), the `scheduler-delivery` IAM role scoped by
    `aws:SourceAccount` and `aws:SourceArn`, least-privilege `hub_task` IAM grants (manage clocks in
    this group, pass only `scheduler-delivery` to `scheduler.amazonaws.com`, and receive/delete only
@@ -485,7 +485,9 @@ variables are created until you turn it on.
    now, and see it arrive. No test calls AWS, so this is the first real clock; it also shows that
    Scheduler takes the zone as Node names it (`Asia/Calcutta` for `Asia/Kolkata`).
 
-To turn it off, set `scheduler = false`, apply and deploy.
+To turn it off, set `scheduler = false`, apply and deploy. This deletes everyone's clocks, and
+turning it on again does not bring them back, though the agent still calls those briefs on: each
+person has to set theirs again.
 
 ## Upgrading eve
 

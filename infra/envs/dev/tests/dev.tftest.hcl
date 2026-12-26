@@ -878,6 +878,7 @@ run "scheduler_provisions_fifo_queue_scoped_iam_alarms_and_hub_env_when_enabled"
       aws_sqs_queue.schedules[0].fifo_queue == true &&
       aws_sqs_queue.schedules[0].content_based_deduplication == true &&
       aws_sqs_queue.schedules[0].visibility_timeout_seconds == 120 &&
+      aws_sqs_queue.schedules[0].message_retention_seconds == 10800 &&
       aws_sqs_queue.schedules[0].sqs_managed_sse_enabled == true &&
       jsondecode(aws_sqs_queue.schedules[0].redrive_policy) == {
         deadLetterTargetArn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules-dead.fifo"
@@ -897,22 +898,21 @@ run "scheduler_provisions_fifo_queue_scoped_iam_alarms_and_hub_env_when_enabled"
       Principal = { Service = "scheduler.amazonaws.com" }
       Action    = "sts:AssumeRole"
       Condition = {
-        StringEquals = { "aws:SourceAccount" = "000000000000" }
-        ArnLike      = { "aws:SourceArn" = "arn:aws:scheduler:ap-south-1:000000000000:schedule/oryxa-hub-dev/*" }
+        StringEquals = {
+          "aws:SourceAccount" = "000000000000"
+          "aws:SourceArn"     = "arn:aws:scheduler:ap-south-1:000000000000:schedule-group/oryxa-hub-dev"
+        }
       }
     }]
     error_message = "The delivery role must trust scheduler.amazonaws.com scoped to this account and schedule group."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.scheduler_delivery[0].policy).Statement == [{
-      Effect = "Allow"
-      Action = "sqs:SendMessage"
-      Resource = [
-        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo",
-        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules-dead.fifo",
-      ]
+      Effect   = "Allow"
+      Action   = "sqs:SendMessage"
+      Resource = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules.fifo"
     }]
-    error_message = "The delivery role may only SendMessage to the schedules queues."
+    error_message = "The delivery role may only SendMessage to the schedules queue."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.hub_scheduler[0].policy).Statement == [

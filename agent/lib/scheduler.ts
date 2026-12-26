@@ -692,7 +692,9 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           abortSignal: context.abortSignal,
         });
       } catch (error) {
-        // Keep Postgres and EventBridge consistent: soft-remove the uncommitted clock row.
+        // Keep Postgres and EventBridge consistent: a create that timed out may still have made the
+        // clock, and the row goes with it.
+        await this.#deleteClock(settings, row.clock_name).catch(() => {});
         await transaction(scope, (query) =>
           query(
             `update schedule
@@ -937,16 +939,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     // leaves an orphaned clock firing after the row looks deleted.
     const settings = this.resolveSettings();
     if (settings) {
-      const client = await this.awsClient(settings);
-      const { DeleteScheduleCommand } = await import("@aws-sdk/client-scheduler");
-      try {
-        await client.send(
-          new DeleteScheduleCommand({ GroupName: settings.groupName, Name: current.clock_name }),
-          { abortSignal: context.abortSignal },
-        );
-      } catch (error) {
-        if (!isAwsNotFound(error)) throw error;
-      }
+      await this.#deleteClock(settings, current.clock_name, context.abortSignal);
     }
 
     const updated = await transaction(scope, (query) =>
@@ -1022,6 +1015,18 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         () => {},
       );
       throw error;
+    }
+  }
+
+  async #deleteClock(settings: SchedulerSettings, name: string, abortSignal?: AbortSignal) {
+    const client = await this.awsClient(settings);
+    const { DeleteScheduleCommand } = await import("@aws-sdk/client-scheduler");
+    try {
+      await client.send(new DeleteScheduleCommand({ GroupName: settings.groupName, Name: name }), {
+        abortSignal,
+      });
+    } catch (error) {
+      if (!isAwsNotFound(error)) throw error;
     }
   }
 
@@ -1123,7 +1128,14 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
          returning schedule_id`,
         [row.id, executionId, tick.orgId, tick.personId, tick.scheduledAt],
       );
-      if (won.length === 0) return { kind: "duplicate" as const };
+      if (won.length === 0) {
+        const [held] = await query<{ status: OccurrenceStatus }>(
+          "select status from schedule_occurrence where schedule_id = $1 and execution_id = $2",
+          [row.id, executionId],
+        );
+        if (held?.status === "claimed") return { kind: "held" as const };
+        return { kind: "duplicate" as const };
+      }
 
       if (row.removed_at !== null || row.state !== "active" || !row.enabled) {
         await query(
@@ -1141,6 +1153,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       return "skipped_disabled";
     }
     if (claimed.kind === "duplicate") return "duplicate";
+    // Whoever holds it may yet die, so it stays on the queue until they are done.
+    if (claimed.kind === "held") throw new Error("Another hub is delivering this tick.");
 
     const { row } = claimed;
     try {

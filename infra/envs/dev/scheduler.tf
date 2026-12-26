@@ -25,7 +25,9 @@ resource "aws_sqs_queue" "schedules" {
   fifo_queue                  = true
   content_based_deduplication = true
   visibility_timeout_seconds  = 120
-  sqs_managed_sse_enabled     = true
+  # A brief hours late is no use: after an outage the old ones lapse, and `schedules_waiting` has said so.
+  message_retention_seconds = 10800
+  sqs_managed_sse_enabled   = true
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.schedules_dead[0].arn
     maxReceiveCount     = 5
@@ -43,8 +45,11 @@ resource "aws_iam_role" "scheduler_delivery" {
       Principal = { Service = "scheduler.amazonaws.com" }
       Action    = "sts:AssumeRole"
       Condition = {
-        StringEquals = { "aws:SourceAccount" = local.account_id }
-        ArnLike      = { "aws:SourceArn" = local.scheduler_schedule_arn }
+        # Scheduler presents its schedule group here, never a schedule; it refuses the role otherwise.
+        StringEquals = {
+          "aws:SourceAccount" = local.account_id
+          "aws:SourceArn"     = "arn:aws:scheduler:${var.region}:${local.account_id}:schedule-group/${local.name}"
+        }
       }
     }]
   })
@@ -52,14 +57,14 @@ resource "aws_iam_role" "scheduler_delivery" {
 
 resource "aws_iam_role_policy" "scheduler_delivery" {
   count = var.scheduler ? 1 : 0
-  name  = "send-to-schedule-queues"
+  name  = "send-to-schedules"
   role  = aws_iam_role.scheduler_delivery[0].name
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
       Action   = "sqs:SendMessage"
-      Resource = [aws_sqs_queue.schedules[0].arn, aws_sqs_queue.schedules_dead[0].arn]
+      Resource = aws_sqs_queue.schedules[0].arn
     }]
   })
 }

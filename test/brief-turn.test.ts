@@ -99,11 +99,14 @@ describe("a morning brief", needsDatabase, () => {
     } else {
       // The person's message is the call it makes: what a real model would work out from their words.
       const input = /CALL(.*?)END/.exec(asked)?.[1]?.replaceAll("\\", "");
-      const call = { name: "morning_brief", arguments: input };
+      const calls = [JSON.parse(input ?? "")].flat().map((one, index) => ({
+        ...{ index, id: `call_${index}`, type: "function" },
+        function: { name: "morning_brief", arguments: JSON.stringify(one) },
+      }));
       say({
         delta: {
           role: "assistant",
-          tool_calls: [{ index: 0, id: "call_1", type: "function", function: call }],
+          tool_calls: calls,
         },
       });
       say({ delta: {}, finish_reason: "tool_calls" });
@@ -262,6 +265,17 @@ describe("a morning brief", needsDatabase, () => {
 
     assert.match(await ask({ action: "stop" }), /"?status\W+off/);
     assert.equal(stopped.length, 1);
+
+    // Two at once, as a model does for "nine in the week, ten at the weekend": one is left.
+    await ask([
+      { action: "set", time: "09:00", days: [1, 2, 3, 4, 5] },
+      { action: "set", time: "10:00", days: [0, 6] },
+    ]);
+    const live = await db.superuser("select 1 from schedule where removed_at is null");
+    assert.equal(live.length, 1);
+    // Quiet hours changed to cover it: it says so, rather than that all is well.
+    await db.superuser("update profile set quiet_start = '08:00', quiet_end = '11:00'");
+    assert.match(await ask({ action: "get" }), /never comes/);
 
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });
