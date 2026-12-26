@@ -22,10 +22,7 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/brief.ts: update conversation",
     "none: clears brief conversation turn_state to idle after non-completed turn",
   ],
-  [
-    "agent/lib/brief.ts: update schedule_occurrence",
-    "none: the turn's own turn.failed says so",
-  ],
+  ["agent/lib/brief.ts: update schedule_occurrence", "none: the turn's own turn.failed says so"],
   ["agent/lib/brief.ts: insert into brief", "brief.sent"],
   [
     "agent/lib/brief.ts: update conversation",
