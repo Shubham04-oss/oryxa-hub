@@ -277,6 +277,22 @@ describe("a morning brief", needsDatabase, () => {
     await db.superuser("update profile set quiet_start = '08:00', quiet_end = '11:00'");
     assert.match(await ask({ action: "get" }), /never comes/);
 
+    // From Today: their own click, so nobody is asked again on an agent that asks. It keeps the days.
+    await db.superuser("update agent set permission = 'ask'");
+    const save = (time: string | null) =>
+      fetch(`${url}/eve/v1/hub/brief`, { method: "PUT", headers, body: JSON.stringify({ time }) });
+    const schedule = async () => {
+      const today = await fetch(`${url}/eve/v1/hub/today`, { headers });
+      return ((await today.json()) as { schedule: { time: string; days: number[] } }).schedule;
+    };
+    const { days } = await schedule();
+    assert.ok(days.length === 5 || days.length === 2, `${days}`);
+    assert.equal((await save("10:15")).status, 409, "in their quiet hours");
+    assert.equal((await save("11:15")).status, 200);
+    assert.deepEqual(await schedule(), { time: "11:15", days });
+    assert.equal((await save(null)).status, 200);
+    assert.equal(await schedule(), null);
+
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });
     assert.equal(warm.status, 403);

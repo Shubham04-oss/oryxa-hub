@@ -7,21 +7,14 @@ import {
   type EveChannel,
   eveChannel,
 } from "eve/channels/eve";
-import {
-  activeTurn,
-  emptySessionView,
-  foldEvents,
-  openInteractions,
-  type ReceivedEvent,
-} from "eve/events";
 import type { Session } from "eve/sessions";
 import { workosAuth } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { refuseWhenOff, refuseWithoutMac, seated } from "#lib/hub-routes.ts";
+import { awaited, viewOf } from "#lib/session-view.ts";
 
 const SESSION_PATH = "/eve/v1/session/:sessionId";
 const COMPACT_PATH = "/eve/v1/session/:sessionId/compact";
-const STREAM_READ_TIMEOUT_MS = 10_000;
 
 /** Caches one authenticator per Request so route wrappers and eveChannel never verify twice. */
 function oncePerRequest(auth: EveAuthFn): EveAuthFn {
@@ -85,20 +78,8 @@ async function awaitingAnswers(
   signal?: AbortSignal,
 ): Promise<boolean> {
   if (answers.length === 0) return false;
-  const timeout = AbortSignal.timeout(STREAM_READ_TIMEOUT_MS);
-  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const events: ReceivedEvent[] = [];
-    for await (const event of session.stream({ follow: false, signal: stop })) {
-      events.push(event);
-    }
-    const view = foldEvents(emptySessionView(), events);
-    if (!activeTurn(view)) return false;
-    const open = new Set(
-      openInteractions(view)
-        .filter((item) => item.request.kind !== "sign-in")
-        .map((item) => item.interactionId),
-    );
+    const open = awaited(await viewOf(session, signal));
     return answers.every((answer) => open.has(answer.interactionId));
   } catch {
     return false;

@@ -257,7 +257,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, agentState }` | |
+| `GET frame` | `{ displayName, inboxCount, agentState }`; `inboxCount` is how many approvals and questions are open | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
@@ -268,6 +268,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
+| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
+| `GET today` | `{ waiting, brief, schedule, finished }`: up to 5 open items; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
+| `PUT brief` | `{ time }` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed` |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
@@ -289,10 +293,18 @@ person picked one of them in the message box.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
-`404 not_configured` without WorkOS; the `connections` routes also without Composio's key, and the
-`memories` routes without `HUB_MEMORY_ID`.
+`404 not_configured` without WorkOS; the `connections` routes also without Composio's key, the
+`memories` routes without `HUB_MEMORY_ID`, and `PUT brief` without the scheduler.
 
-Not served yet: the inbox (`inboxCount` is 0), whether a turn is running (`agentState` is `idle` or
+**Inbox and Today (ORY-377).** eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
+copy of each in `inbox_item` as it opens and settles, and the last words of each chat's finished turn
+in `conversation.last_summary`. An answer from the Inbox first reads the session: eve turns an answer
+that nothing waits for into a new message, so one is only sent to an item that eve still has open, and
+one that eve has ended is closed here instead. Our row is taken before the answer goes, so two windows
+send one. The pages read again once a minute, when the window comes back, and after an answer; the hub
+pushes nothing to them.
+
+Not served yet: whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
 person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390);

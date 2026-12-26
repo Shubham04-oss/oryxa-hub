@@ -14,13 +14,6 @@
   max-width: 1080px;
 }
 
-.page-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
 .section {
   display: flex;
   flex-direction: column;
@@ -61,6 +54,15 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+}
+
+.brief-time {
+  width: auto;
+}
+
+/* Under the name of the conversation that ended with it. */
+.finished-words {
+  display: block;
 }
 
 .rows {

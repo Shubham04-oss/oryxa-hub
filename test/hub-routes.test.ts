@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, test } from "node:test";
-import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { after, afterEach, before, beforeEach, describe, test } from "node:test";
+import { emptySessionView, foldEvents } from "eve/events";
+import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { vmIdFor } from "#lib/vm.ts";
@@ -43,6 +44,13 @@ type Answer = {
   url?: string;
   protocol?: string;
   control?: string;
+  status?: string;
+  open?: Record<string, unknown>[];
+  decided?: Record<string, unknown>[];
+  waiting?: Record<string, unknown>[];
+  brief?: unknown;
+  schedule?: unknown;
+  finished?: Record<string, unknown>[];
 };
 type Conversation = { id: string; title: string; lastActive: string };
 
@@ -65,6 +73,10 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PATCH conversations/:id": "recordSession",
     "GET browser/:id": "browser",
     "PUT browser/:id": "handBrowser",
+    "GET inbox": "inbox",
+    "POST inbox/:id": "answerItem",
+    "GET today": "today",
+    "PUT brief": "saveBrief",
   };
   const name = routes[`${method} ${id === undefined ? first : `${first}/:id`}`];
   assert.ok(name, `${method} ${path}`);
@@ -72,6 +84,12 @@ function handlerFor(hub: Hub, method: string, path: string) {
   const params: Record<string, string> = id === undefined ? {} : { id: decodeURIComponent(id) };
   return { handler: hub[name], params };
 }
+
+/** eve, as the routes that need it find it. */
+const noEve = {
+  attachSession: (): never => assert.fail("this route reaches no session"),
+  invokeTool: (): never => assert.fail("this route calls no tool"),
+};
 
 describe("the data behind the web app's pages", needsDatabase, () => {
   let db: HubDatabase;
@@ -118,6 +136,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       .filter(({ type }) => !SIGN_IN_EVENTS.has(type));
   }
 
+  let eve: Record<keyof typeof noEve, (...given: never[]) => unknown> = noEve;
+  afterEach(() => {
+    eve = noEve;
+  });
+
   /** One request to a data route, as the browser sends it; its events are published before it returns. */
   async function request(
     cookie: string,
@@ -138,8 +161,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       }),
       {
         params,
-        waitUntil: (task) => background.push(task),
-        attachSession: () => assert.fail("only the Mac's line reaches a session"),
+        waitUntil: (task: Promise<unknown>) => background.push(task),
+        ...(eve as typeof noEve),
       },
     );
     await Promise.all(background);
@@ -736,6 +759,364 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
   });
 
+  type Browser = Awaited<ReturnType<typeof newPerson>>;
+  type Fact = Parameters<typeof foldEvents>[1] extends Iterable<infer One> ? One : never;
+  const APPROVE = [
+    { id: "approve", label: "Approve" },
+    { id: "deny", label: "Deny" },
+  ];
+  /** eve's events of one running turn, in order, as its stream gives them. */
+  const turnOf = (...facts: [type: string, data: object][]) =>
+    (
+      [
+        ["session.started", {}],
+        ["turn.started", { turnId: "turn_1", cause: { policy: "system" }, follows: null }],
+        ...facts,
+      ] as const
+    ).map(([type, data], line) => ({
+      type,
+      data,
+      meta: { position: { line, index: 0 }, at: "2026-12-26T00:00:00.000Z", endOfLine: true },
+    })) as unknown as Fact[];
+  const asks = (interactionId: string, request: object): [string, object][] => [
+    [
+      "call.requested",
+      {
+        callId: `call_${interactionId}`,
+        capability: { name: "gmail__GMAIL_SEND_EMAIL", kind: "tool" },
+        input: {},
+        owner: { runId: "run_1" },
+      },
+    ],
+    [
+      "interaction.opened",
+      { interactionId, subject: { callId: `call_${interactionId}` }, request },
+    ],
+  ];
+  const settles = (interactionId: string, outcome: string): [string, object] => [
+    "interaction.settled",
+    { interactionId, outcome },
+  ];
+  const SEND = {
+    kind: "approval",
+    prompt: "Send an email with Gmail?\nTo: grace@example.com",
+    options: APPROVE,
+  };
+
+  /** What eve's hook does with the last of a session's events. */
+  async function hears(browser: Browser, session: string, facts: Fact[]) {
+    const { default: hook } = await import("#hooks/inbox.ts");
+    const last = facts.at(-1) as Fact;
+    const run = hook.events?.[last.type as "interaction.opened"] as
+      | ((event: unknown, ctx: unknown) => Promise<void>)
+      | undefined;
+    const person = { orgId: browser.org, personId: browser.person, role: "member" as const };
+    await run?.(last, {
+      session: { id: session, auth: { current: callerOf(person) } },
+      view: foldEvents(emptySessionView(), facts),
+      now: new Date(),
+    });
+  }
+  /** An eve session with these events, and the answers it was given; read by so many at the same time. */
+  function sessionWith(facts: Fact[] | Error, readers = 1) {
+    let reading = 0;
+    const given: { session: string; answers: unknown; options: Record<string, unknown> }[] = [];
+    const attachSession = (session: string) => ({
+      async *stream() {
+        if (facts instanceof Error) throw facts;
+        reading += 1;
+        while (reading < readers) await new Promise((resolve) => setTimeout(resolve, 1));
+        yield* facts;
+      },
+      async respond(answers: unknown, options: Record<string, unknown>) {
+        given.push({ session, answers, options });
+      },
+    });
+    eve = { ...noEve, attachSession };
+    return given;
+  }
+  const itemIn = async (browser: Browser) =>
+    (await browser.call("GET", "inbox")).body.open?.[0]?.id as string;
+
+  test("what a chat asks waits in the Inbox and is counted, until it settles", async () => {
+    const ada = await newPerson();
+    const chat = randomUUID();
+    await ada.call("PUT", `conversations/${chat}`, { title: "Write to Grace" });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_write" });
+    const facts: [string, object][] = asks("int_1", SEND);
+    await hears(ada, "ses_write", turnOf(...facts));
+    // The same event twice is one item, and a sign-in is no approval: its own card has it.
+    await hears(ada, "ses_write", turnOf(...facts));
+    await hears(ada, "ses_write", turnOf(...asks("int_2", { kind: "sign-in", prompt: "Sign in" })));
+
+    const { open, decided } = (await ada.call("GET", "inbox")).body;
+    const [{ id, since, ...item } = {}] = open ?? [];
+    assert.equal(open?.length, 1);
+    assert.match(String(id), /^[0-9a-f-]{36}$/);
+    assert.ok(Math.abs(Date.now() - Date.parse(String(since))) < 60_000);
+    assert.deepEqual(item, {
+      kind: "approval",
+      title: "",
+      prompt: SEND.prompt,
+      tool: "gmail__GMAIL_SEND_EMAIL",
+      options: APPROVE,
+      freeform: false,
+      conversationId: chat,
+    });
+    assert.deepEqual(decided, []);
+    assert.equal((await ada.call("GET", "frame")).body.inboxCount, 1);
+    assert.deepEqual((await ada.call("GET", "today")).body.waiting, open);
+
+    // Answered in the chat, or anywhere else: it is gone from here too.
+    await hears(ada, "ses_write", turnOf(...facts, settles("int_1", "declined")));
+    const after = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual(after.open, []);
+    assert.equal(after.decided?.[0]?.title, "Send an email with Gmail?");
+    assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
+  });
+
+  test("one that ended without the person's answer is not listed as decided", async () => {
+    const ada = await newPerson();
+    const facts = asks("int_1", SEND);
+    await hears(ada, "ses_stopped", turnOf(...facts));
+    await hears(ada, "ses_stopped", turnOf(...facts, settles("int_1", "withdrawn")));
+    const { open, decided } = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual([open, decided], [[], []]);
+  });
+
+  test("the Inbox hook never throws, whatever it is handed", async (t) => {
+    const { default: hook } = await import("#hooks/inbox.ts");
+    const log = t.mock.method(console, "error", () => {});
+    const ada = await newPerson();
+    const person = { orgId: ada.org, personId: ada.person, role: "member" as const };
+    for (const type of ["interaction.opened", "interaction.settled", "turn.settled"] as const) {
+      const run = hook.events?.[type] as unknown as (event: object, ctx: object) => Promise<void>;
+      const session = { id: "ses_x", auth: { current: callerOf(person) } };
+      await run({ type, data: {} }, { session, view: undefined, now: new Date() });
+    }
+    assert.deepEqual(
+      log.mock.calls.map(({ arguments: [line, detail] }) => [
+        line,
+        (detail as { session: string }).session,
+      ]),
+      Array(3).fill(["inbox not kept", "ses_x"]),
+    );
+  });
+
+  test("an answer from the Inbox reaches the turn that waits for it, as this person, once", async () => {
+    const ada = await newPerson();
+    const asked = asks("int_1", SEND);
+    await hears(ada, "ses_send", turnOf(...asked));
+    const id = await itemIn(ada);
+    const given = sessionWith(turnOf(...asked), 2);
+    // Two windows at once: one of them answers, and the other is told so.
+    const both = await Promise.all([
+      ada.call("POST", `inbox/${id}`, { optionId: "approve" }),
+      ada.call("POST", `inbox/${id}`, { optionId: "approve" }),
+    ]);
+    assert.deepEqual(both.map(({ status, body }) => [status, body.status]).sort(), [
+      [200, "already"],
+      [200, "ok"],
+    ]);
+    assert.equal(
+      (await ada.call("POST", `inbox/${id}`, { optionId: "deny" })).body.status,
+      "already",
+    );
+    assert.deepEqual(given, [
+      {
+        session: "ses_send",
+        answers: [{ interactionId: "int_1", optionId: "approve" }],
+        options: {
+          auth: callerOf({ orgId: ada.org, personId: ada.person, role: "owner" }),
+          idempotencyKey: `inbox:${id}`,
+        },
+      },
+    ]);
+    // Decided at once, before eve's hook has heard of it; the hook then keeps what was chosen.
+    for (const heard of [false, true]) {
+      if (heard) await hears(ada, "ses_send", turnOf(...asked, settles("int_1", "accepted")));
+      const { open, decided } = (await ada.call("GET", "inbox")).body;
+      assert.deepEqual(open, []);
+      assert.deepEqual(
+        decided?.map(({ title, choice }) => [title, choice]),
+        [["Send an email with Gmail?", "Approve"]],
+      );
+    }
+  });
+
+  test("an answer nothing waits for is never sent: eve would make it a new message", async () => {
+    const ada = await newPerson();
+    const facts = asks("int_1", SEND);
+    await hears(ada, "ses_gone", turnOf(...facts));
+    const id = await itemIn(ada);
+    // Settled, but this hub went down before its hook ran.
+    const given = sessionWith(turnOf(...facts, settles("int_1", "withdrawn")));
+    const answered = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
+    assert.deepEqual([answered.status, answered.body.status], [200, "already"]);
+    assert.deepEqual(given, []);
+    assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
+  });
+
+  test("an answer that did not reach eve leaves the item open to answer again", async (t) => {
+    const ada = await newPerson();
+    const facts = turnOf(...asks("int_1", SEND));
+    await hears(ada, "ses_down", facts);
+    const id = await itemIn(ada);
+    t.mock.method(console, "error", () => {});
+    sessionWith(new Error("the stream is down"));
+    const unread = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
+    assert.deepEqual([unread.status, unread.body.code], [503, "answer_not_sent"]);
+    const attachSession = () => ({
+      async *stream() {
+        yield* facts;
+      },
+      respond: () => Promise.reject(new Error("the database is down")),
+    });
+    eve = { ...noEve, attachSession };
+    const unsent = await ada.call("POST", `inbox/${id}`, { optionId: "approve" });
+    assert.deepEqual([unsent.status, unsent.body.code], [503, "answer_not_sent"]);
+    assert.equal(await itemIn(ada), id);
+    assert.equal((await ada.call("GET", "frame")).body.inboxCount, 1);
+  });
+
+  test("an answer that is not one of those offered is refused; own words only where asked for", async () => {
+    const ada = await newPerson();
+    const question = { kind: "question", prompt: "Which one?", options: [{ id: "a", label: "A" }] };
+    await hears(ada, "ses_ask", turnOf(...asks("int_1", SEND)));
+    const approval = await itemIn(ada);
+    for (const bad of [
+      {},
+      { optionId: "do_anything" },
+      { optionId: "approve", text: "and this" },
+      { text: "yes" },
+      { optionId: "approve", extra: true },
+    ]) {
+      const refused = await ada.call("POST", `inbox/${approval}`, bad);
+      assert.deepEqual([refused.status, refused.body.code], [400, "invalid_answer"]);
+    }
+    const facts = turnOf(...asks("int_2", { ...question, allowFreeform: true }));
+    await hears(ada, "ses_ask", facts);
+    const own = await itemIn(ada);
+    assert.notEqual(own, approval);
+    for (const text of ["", "   ", "x".repeat(4001), "nul\u0000"]) {
+      assert.equal((await ada.call("POST", `inbox/${own}`, { text })).status, 400);
+    }
+    const given = sessionWith(facts);
+    assert.equal((await ada.call("POST", `inbox/${own}`, { text: " Neither " })).body.status, "ok");
+    assert.deepEqual(given[0]?.answers, [{ interactionId: "int_2", text: "Neither" }]);
+    assert.equal((await ada.call("GET", "inbox")).body.decided?.[0]?.choice, "Neither");
+  });
+
+  test("one person never sees or answers what another is asked", async () => {
+    const ada = await newPerson("org_01ASKED");
+    await hears(ada, "ses_ada", turnOf(...asks("int_1", SEND)));
+    const id = await itemIn(ada);
+    for (const other of [await newPerson("org_01ASKED"), await newPerson()]) {
+      const { open, decided } = (await other.call("GET", "inbox")).body;
+      assert.deepEqual([open, decided], [[], []]);
+      assert.deepEqual((await other.call("GET", "today")).body.waiting, []);
+      assert.equal((await other.call("GET", "frame")).body.inboxCount, 0);
+      const refused = await other.call("POST", `inbox/${id}`, { optionId: "approve" });
+      assert.deepEqual([refused.status, refused.body.code], [404, "inbox_item_not_found"]);
+    }
+    assert.equal((await ada.call("POST", "inbox/not-an-id", { optionId: "approve" })).status, 404);
+    assert.equal(await itemIn(ada), id);
+  });
+
+  test("today: the brief of this day where the person is, and what finished this week", async () => {
+    const ada = await newPerson();
+    const empty = (await ada.call("GET", "today")).body;
+    assert.deepEqual(empty, { waiting: [], brief: null, schedule: "unavailable", finished: [] });
+    // Kiritimati is a day ahead of Pago Pago at every hour, so one of the two briefs is not today's.
+    await superuser(
+      `update person set time_zone = 'Pacific/Kiritimati' where id = '${ada.person}'`,
+    );
+    const chat = randomUUID();
+    await ada.call("PUT", `conversations/${chat}`, { title: "Brief" });
+    for (const [zone, text] of [
+      ["Pacific/Kiritimati", "Two invoices are due"],
+      ["Pacific/Pago_Pago", "Yesterday's"],
+    ]) {
+      await superuser(
+        `insert into brief (org_id, person_id, brief_date, conversation_id, items)
+         values ('${ada.org}', '${ada.person}', (now() at time zone '${zone}')::date, '${chat}',
+                 '${JSON.stringify([{ text, href: `/chat/${chat}` }]).replaceAll("'", "''")}')`,
+      );
+    }
+    const chats = [];
+    for (const [title, summary, days, kind] of [
+      ["Invoices", "All three are paid.", 1, "chat"],
+      ["Old", "Done long ago.", 8, "chat"],
+      ["Still going", "", 0, "chat"],
+      ["Morning brief", "Two invoices are due", 0, "brief"],
+    ] as const) {
+      const id = randomUUID();
+      chats.push(id);
+      await superuser(
+        `insert into conversation (org_id, person_id, id, title, last_summary, kind, turn_updated_at)
+         values ('${ada.org}', '${ada.person}', '${id}', '${title}', '${summary}', '${kind}',
+                 now() - interval '${days} days')`,
+      );
+    }
+    const { brief, finished } = (await ada.call("GET", "today")).body;
+    assert.deepEqual(brief, { conversationId: chat, items: ["Two invoices are due"] });
+    assert.deepEqual(
+      finished?.map(({ at, ...one }) => one),
+      [{ id: chats[0], title: "Invoices", summary: "All three are paid." }],
+    );
+  });
+
+  test("the brief's time: kept with its days, turned off, and a refusal passed on", async (t) => {
+    const ada = await newPerson();
+    const off = await ada.call("PUT", "brief", { time: "09:00" });
+    assert.deepEqual([off.status, off.body.code], [404, "not_configured"]);
+    const QUEUE = "ap-south-1:123456789012:hub-test-schedules.fifo";
+    Object.assign(process.env, {
+      HUB_SCHEDULER_GROUP: "hub-test",
+      HUB_SCHEDULER_QUEUE_ARN: `arn:aws:sqs:${QUEUE}`,
+      HUB_SCHEDULER_ROLE_ARN: "arn:aws:iam::123456789012:role/hub-test-scheduler-delivery",
+    });
+    t.after(() => {
+      for (const name of ["GROUP", "QUEUE_ARN", "ROLE_ARN"])
+        delete process.env[`HUB_SCHEDULER_${name}`];
+    });
+    assert.equal((await ada.call("GET", "today")).body.schedule, null);
+    for (const bad of [{}, { time: "9" }, { time: "24:00" }, { time: "09:00", days: [1] }]) {
+      const refused = await ada.call("PUT", "brief", bad);
+      assert.deepEqual([refused.status, refused.body.code], [400, "invalid_brief"]);
+    }
+    const asked: unknown[][] = [];
+    let output: object = { status: "on" };
+    const invokeTool = async (...given: unknown[]) => {
+      asked.push(given);
+      return { outcome: "completed", output, modelOutput: output };
+    };
+    eve = { ...noEve, invokeTool };
+    const auth = callerOf({ orgId: ada.org, personId: ada.person, role: "owner" });
+    assert.deepEqual((await ada.call("PUT", "brief", { time: "09:00" })).body, { ok: true });
+    assert.deepEqual(asked.pop(), ["morning_brief", { action: "set", time: "09:00" }, { auth }]);
+
+    const expression = { type: "cron", cron: "5 9 * * 1,5", timezone: "Asia/Kolkata" };
+    await superuser(
+      `insert into schedule (org_id, person_id, collection, namespace, name, expression,
+                             expression_json, time_zone, payload, creator, clock_name)
+       values ('${ada.org}', '${ada.person}', 'brief', 'n', 'morning-brief', '${expression.cron}',
+               '${JSON.stringify(expression)}', '${expression.timezone}', '{}', '{}', 's-1')`,
+    );
+    assert.deepEqual((await ada.call("GET", "today")).body.schedule, {
+      time: "09:05",
+      days: [1, 5],
+    });
+    // A new time is not a new choice of days.
+    await ada.call("PUT", "brief", { time: "10:30" });
+    assert.deepEqual(asked.pop()?.[1], { action: "set", time: "10:30", days: [1, 5] });
+    await ada.call("PUT", "brief", { time: null });
+    assert.deepEqual(asked.pop()?.[1], { action: "stop" });
+    output = { status: "refused", reason: "Their time zone is not known." };
+    const refused = await ada.call("PUT", "brief", { time: "10:30" });
+    assert.deepEqual([refused.status, refused.body.code], [409, "brief_refused"]);
+  });
+
   test("a request from another site, or with no origin, is refused on every changing route", async () => {
     const ada = await newPerson();
     const changes: [string, string, object][] = [
@@ -744,6 +1125,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PUT", "profile", { name: "Evil", timeZone: "", workStart: "", workEnd: "" }],
       ["PUT", `conversations/${randomUUID()}`, { title: "Evil" }],
       ["PATCH", `conversations/${randomUUID()}`, { session: "ses_evil" }],
+      ["POST", `inbox/${randomUUID()}`, { optionId: "approve" }],
+      ["PUT", "brief", { time: "09:00" }],
     ];
     for (const [method, path, body] of changes) {
       for (const origin of ["https://evil.example", null]) {
@@ -771,6 +1154,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["GET", `conversations/${randomUUID()}`],
       ["PUT", `conversations/${randomUUID()}`],
       ["PATCH", `conversations/${randomUUID()}`],
+      ["GET", "inbox"],
+      ["POST", `inbox/${randomUUID()}`],
+      ["GET", "today"],
+      ["PUT", "brief"],
     ];
     const answers = async (cookie: string) => {
       const codes = [];
@@ -1244,7 +1631,7 @@ describe("without WorkOS (`eve dev`)", () => {
       const response = await handler(new Request("http://127.0.0.1:3000/eve/v1/hub/x"), {
         params: {},
         waitUntil: () => {},
-        attachSession: () => assert.fail("only the Mac's line reaches a session"),
+        ...noEve,
       });
       assert.equal(response.status, 404, name);
       assert.equal(((await response.json()) as Answer).code, "not_configured", name);

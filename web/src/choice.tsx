@@ -77,16 +77,20 @@ export function Choice(props: {
           )}
         </div>
       </div>
-      <div className="ask-buttons">
-        <Button type="submit" kind="do" waiting={!whole}>
-          Answer
-        </Button>
-        {props.freeform && (
-          <Button waiting={busy} onClick={() => props.onAnswer({ text: YOU_DECIDE })}>
-            You decide
+      {props.state === "already" ? (
+        <p className="caption">Already answered.</p>
+      ) : (
+        <div className="ask-buttons">
+          <Button type="submit" kind="do" waiting={!whole}>
+            Answer
           </Button>
-        )}
-      </div>
+          {props.freeform && (
+            <Button waiting={busy} onClick={() => props.onAnswer({ text: YOU_DECIDE })}>
+              You decide
+            </Button>
+          )}
+        </div>
+      )}
       {busy && (
         <p className="caption" role="status">
           Sending your answer

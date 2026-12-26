@@ -37,6 +37,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
+import { frameChanged } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import { keepSeat, keptSeat, type Seat } from "../data/this-mac.ts";
 import { useMainAgent } from "../main-agent.tsx";
@@ -132,6 +133,8 @@ export async function retryOnExpired<T>(
 }
 
 type Prompt = ReturnType<typeof openInteractions>[number];
+/** What a card asks, which the Inbox has too, without the rest of its turn. */
+export type Asked = Pick<Prompt, "request" | "call">;
 
 /**
  * The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). It goes
@@ -421,6 +424,18 @@ export function Conversation(props: {
     }
   });
 
+  // The frame counts what waits, from the hub's own note of it, made a moment after this page hears.
+  const waiting = prompts.map((p) => p.interactionId).join();
+  const counted = useRef(waiting);
+  useEffect(() => {
+    if (counted.current === waiting) return;
+    const soon = setTimeout(() => {
+      counted.current = waiting;
+      frameChanged();
+    }, 1000);
+    return () => clearTimeout(soon);
+  }, [waiting]);
+
   const working = agent.status === "busy";
   useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
   const running = activeTurn(agent.view);
@@ -599,7 +614,10 @@ const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
-function wordsOf({ request: { title, prompt }, call }: Prompt): { title: string; line?: string } {
+export function wordsOf({ request: { title, prompt }, call }: Asked): {
+  title: string;
+  line?: string;
+} {
   const appTool = call ? describeAppTool(call.name) : undefined;
   const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
   if (appTool) {
@@ -960,8 +978,8 @@ function ProfileRows({ input }: { input: unknown }) {
   );
 }
 
-function PromptCard(props: {
-  prompt: Prompt;
+export function PromptCard(props: {
+  prompt: Asked;
   state?: AnswerState;
   onAnswer: (answer: Answer) => void;
 }) {

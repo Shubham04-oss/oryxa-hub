@@ -61,16 +61,14 @@ describe("app frame", () => {
     expect(page).toContain('href="/chat/');
     expect(page).toContain("a@example.com");
     expect(page).not.toContain("<nav");
-    // Hidden: an approval already shows in its conversation.
-    for (const label of ["Today", "Inbox"]) expect(page).not.toContain(label);
   });
 
-  it("the account menu has Settings, and signs out", async () => {
+  it("the account menu has Inbox with its count, Today and Settings, and signs out", async () => {
     const signOut = vi.fn();
-    await draw(frame({ onSignOut: signOut }));
+    await draw(frame({ onSignOut: signOut, frame: ready({ ...data, inboxCount: 3 }) }));
     await press("button", "Aa@example.com, account");
     const rows = [...document.querySelectorAll("[role=menuitem]")].map((row) => row.textContent);
-    expect(rows).toEqual(["Settings", "Sign out"]);
+    expect(rows).toEqual(["Inbox3", "Today", "Settings", "Sign out"]);
     expect(named("menu", "Account")).toBeDefined();
     await press("menuitem", "Sign out");
     expect(signOut).toHaveBeenCalledOnce();
@@ -154,9 +152,9 @@ describe("app frame", () => {
   });
 });
 
-it("the hidden pages' addresses open a chat: the Mac app's 0.1.0 menu still sends people there", () => {
+it("the agents' old addresses open a chat: an older Mac app's menu still sends people there", () => {
   const chat = router.routesByPath["/"].options.component;
-  for (const path of ["/today", "/inbox", "/agents", "/agents/$id"] as const)
+  for (const path of ["/agents", "/agents/$id"] as const)
     expect(router.routesByPath[path].options.component, path).toBe(chat);
 });
 

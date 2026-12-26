@@ -18,7 +18,9 @@ import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
+import { answerItem, type Given, inboxOf } from "#lib/inbox.ts";
 import { deliver, isLive, MAC_KEY, openLink, type PostRest, SEATS, upBody } from "#lib/mac-link.ts";
+import { saveBrief, todayOf } from "#lib/today.ts";
 import { VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
@@ -27,6 +29,7 @@ type Context = {
   waitUntil: (task: Promise<unknown>) => void;
 };
 type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
+type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
 const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
@@ -421,6 +424,27 @@ function controlIn(input: Record<string, unknown>): Control {
   return control;
 }
 
+/** The answer to one item: one of its choices, or the person's own words. */
+function answerIn(input: Record<string, unknown>): Given {
+  const { optionId } = input;
+  if (strictKeys(input, ["optionId"]) && typeof optionId === "string") return { optionId };
+  const text = strictKeys(input, ["text"]) && typeof input.text === "string" ? input.text : "";
+  if (!text.trim() || text.length > 4000 || CONTROL_IN_TEXT.test(text)) {
+    throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
+  }
+  return { text: text.trim() };
+}
+
+/** When the brief comes, or null to stop it. */
+function briefTimeIn(input: Record<string, unknown>): string | null {
+  const { time } = input;
+  if (strictKeys(input, ["time"]) && time === null) return null;
+  if (!strictKeys(input, ["time"]) || typeof time !== "string" || !TIME.test(time)) {
+    throw refuse(400, "invalid_brief", "A brief comes at a time, such as 09:00.");
+  }
+  return time;
+}
+
 /** What Composio's verifier put in the address the person came back to. */
 function sessionUriIn(input: Record<string, unknown>): string {
   const { sessionUri } = input;
@@ -501,18 +525,17 @@ export function hubHandlers(
     frame: route(async (_request, person) => {
       // person's policy shows the whole org, so the id picks this person's display_name.
       const [row] = await transaction(person, (query) =>
-        query<{ name: string | null; paused: boolean | null }>(
+        query<{ name: string | null; paused: boolean | null; open: number }>(
           `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
-                   where kind = 'main' and removed_at is null) as paused`,
+                   where kind = 'main' and removed_at is null) as paused,
+                  (select count(*)::int from inbox_item where status = 'open') as open`,
           [person.personId],
         ),
       );
       return answer(200, {
         displayName: row?.name || null,
-        // ponytail: no inbox yet. Open items are approvals and questions waiting in the person's
-        // eve sessions; this counts them once the Inbox route reads them.
-        inboxCount: 0,
+        inboxCount: row?.open ?? 0,
         agentState: row?.paused ? "paused" : "idle",
       });
     }),
@@ -709,6 +732,24 @@ export function hubHandlers(
           }),
         );
       }
+      return answer(200, { ok: true });
+    }),
+
+    inbox: route(async (_request, person) => answer(200, await inboxOf(person))),
+
+    /** The answer goes to the turn that waits for it, whatever page or Mac the turn began on. */
+    answerItem: route(async (request, person, { params, attachSession }: SessionContext) => {
+      const given = answerIn(await body(request));
+      const id = params.id ?? "";
+      if (!UUID.test(id)) throw refuse(404, "inbox_item_not_found", "Nothing like that waits.");
+      const status = await answerItem(person, id, given, attachSession, request.signal);
+      return answer(200, { ok: true, status });
+    }),
+
+    today: route(async (_request, person) => answer(200, await todayOf(person))),
+
+    saveBrief: route(async (request, person, { invokeTool }: ToolContext) => {
+      await saveBrief(person, briefTimeIn(await body(request)), invokeTool);
       return answer(200, { ok: true });
     }),
 

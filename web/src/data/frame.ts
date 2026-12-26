@@ -8,7 +8,7 @@ export const frameChanged = () => frameChanges.dispatchEvent(new Event("change")
 export type Frame = {
   /** The name the person chose; null until they choose one, and the frame shows their email. */
   displayName: string | null;
-  /** Always 0 until the hub serves the inbox. */
+  /** What waits for their yes or answer, in every conversation. */
   inboxCount: number;
 };
 

@@ -1,112 +1,241 @@
-// Today and Inbox, in each state: checked for the line that state must show.
-import { describe, expect, it } from "vitest";
-import type { OpenItem } from "./data/inbox.ts";
-import { InboxView } from "./pages/inbox.tsx";
-import { TodayView } from "./pages/today.tsx";
-import { noop, ready, render, sharedStates } from "./test-kit.tsx";
+// @vitest-environment happy-dom
+// Today and Inbox: each state by the line it must show, and what an answer and a brief's time do.
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { frameChanges } from "./data/frame.ts";
+import type { Inbox, OpenItem } from "./data/inbox.ts";
+import type { Today } from "./data/today.ts";
+import { InboxPage, InboxView } from "./pages/inbox.tsx";
+import { TodayPage, TodayView } from "./pages/today.tsx";
+import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
 
 const item: OpenItem = {
   id: "i1",
-  who: "Your agent",
-  what: "Delete the old draft.",
-  why: "It is a duplicate.",
-  action: "Delete one file.",
-  touches: "drafts/old.md",
-  since: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  kind: "approval",
+  title: "",
+  prompt: "Send an email with Gmail?\nTo: grace@example.com\nSubject: Hi",
+  tool: "gmail__GMAIL_SEND_EMAIL",
   options: [
     { id: "approve", label: "Approve" },
     { id: "deny", label: "Deny" },
   ],
   freeform: false,
+  since: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  conversationId: "c1",
 };
+const question: OpenItem = {
+  ...item,
+  id: "i2",
+  kind: "question",
+  prompt: "Which project first?",
+  tool: "ask_question",
+  options: [{ id: "hub", label: "The hub" }],
+  freeform: true,
+  conversationId: null,
+};
+const quiet: Today = { waiting: [], brief: null, schedule: null, finished: [] };
+
+/** A hub that answers each `METHOD path` with what `routes` says now, and what it was sent. */
+function fakeHub(routes: Record<string, unknown>) {
+  const sent: [string, unknown][] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const route = `${init?.method ?? "GET"} ${url.replace("/eve/v1/hub/", "")}`;
+    if (init?.body) sent.push([route, JSON.parse(String(init.body))]);
+    const answer = routes[route];
+    return answer instanceof Response
+      ? answer.clone()
+      : Response.json(answer ?? { ok: false, code: "unexpected" }, { status: answer ? 200 : 500 });
+  });
+  return sent;
+}
+let counted = 0;
+const count = () => {
+  counted += 1;
+};
+beforeEach(() => {
+  counted = 0;
+  frameChanges.addEventListener("change", count);
+});
+afterEach(() => {
+  frameChanges.removeEventListener("change", count);
+  vi.unstubAllGlobals();
+});
 
 describe("today", () => {
-  const today = (load: Parameters<typeof TodayView>[0]["load"]) =>
-    render(<TodayView load={load} retry={noop} states={{}} onAnswer={noop} />);
-  const data = {
-    waiting: [],
-    brief: null,
-    briefTime: "09:00",
-    finished: [],
-    firstDay: false,
-  };
+  const view = (load: Parameters<typeof TodayView>[0]["load"]) => (
+    <TodayView load={load} retry={noop} refresh={noop} states={{}} onAnswer={noop} />
+  );
+  const today = (data: Partial<Today>) => render(view(ready({ ...quiet, ...data })));
 
-  it("renders the shared states", () =>
-    sharedStates((load) => <TodayView load={load} retry={noop} states={{}} onAnswer={noop} />));
+  it("renders the shared states", () => sharedStates(view));
 
-  it("renders nothing needing you, no brief yet and nothing new", async () => {
-    const html = await today(ready(data));
+  it("says when nothing waits, no brief is set and nothing has finished", async () => {
+    const html = await today({});
     expect(html).toContain("Nothing needs you.");
-    expect(html).toContain("No brief yet. It arrives at 09:00.");
-    expect(html).toContain("Change the time");
+    expect(html).toContain("No morning brief is set.");
+    expect(html).toContain("Nothing finished in the last week.");
+    expect(html).toContain("Turn on");
+    expect(html).not.toContain("Turn off");
   });
 
-  it("says so on the first day", async () => {
-    expect(await today(ready({ ...data, firstDay: true }))).toContain("nothing has happened yet");
+  it("says when the brief comes, and on which days", async () => {
+    const daily = await today({ schedule: { time: "09:00", days: null } });
+    expect(daily).toContain("No brief yet today.");
+    expect(daily).toContain("It comes at 09:00, every day.");
+    expect(daily).toContain("Change the time");
+    expect(daily).toContain("Turn off");
+    const some = await today({ schedule: { time: "09:05", days: [1, 5] } });
+    expect(some).toContain("It comes at 09:05 on Mon, Fri.");
+  });
+
+  it("offers no time where briefs are not switched on", async () => {
+    const html = await today({ schedule: "unavailable" });
+    expect(html).toContain("Morning briefs are not switched on yet.");
+    expect(html).not.toContain("Turn on");
   });
 
   it("leads with what is waiting, then the brief, then what finished", async () => {
-    const html = await today(
-      ready({
-        ...data,
-        waiting: [item],
-        brief: { date: "18 Dec", items: [{ text: "Two PRs merged", href: "/inbox" }] },
-        finished: [{ id: "f", agent: "Your agent", what: "Filed notes.", at: item.since }],
-      }),
+    const html = await today({
+      waiting: [item],
+      brief: { conversationId: "b1", items: ["Two invoices are due"] },
+      finished: [{ id: "c2", title: "Notes", summary: "Filed them.", at: item.since }],
+    });
+    const order = ["Send an email with Gmail?", "Two invoices are due", "Notes", "Filed them."].map(
+      (words) => html.indexOf(words),
     );
-    const order = ["Delete the old draft.", "Two PRs merged", "Filed notes."].map((t) =>
-      html.indexOf(t),
-    );
-    expect(order.every((n) => n >= 0)).toBe(true);
+    expect(order).not.toContain(-1);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain("See all");
+    for (const href of ["/chat/b1", "/chat/c2", "/inbox"]) expect(html).toContain(`href="${href}"`);
   });
 
   it("shows the newest waiting item in front and how many wait", async () => {
-    const older = { ...item, id: "i0", what: "Rename the folder." };
-    const html = await today(ready({ ...data, waiting: [item, older] }));
-    expect(html).toContain("Delete the old draft.");
-    expect(html).not.toContain("Rename the folder.");
+    const html = await today({ waiting: [item, question] });
+    expect(html).toContain("Send an email with Gmail?");
+    expect(html).not.toContain("Which project first?");
     expect(html).toContain("1 of 2");
     expect(html).toContain("Next");
+  });
+
+  it("sets the brief's time and stops it, and says why one was refused", async () => {
+    const routes: Record<string, unknown> = { "GET today": quiet, "PUT brief": { ok: true } };
+    const sent = fakeHub(routes);
+    const page = await draw(<TodayPage />);
+    const box = () => page.querySelector<HTMLInputElement>("input[type=time]") as HTMLInputElement;
+    await type(box(), "10:15");
+    routes["GET today"] = { ...quiet, schedule: { time: "10:15", days: null } };
+    await press("button", "Turn on");
+    expect(sent.pop()).toEqual(["PUT brief", { time: "10:15" }]);
+    expect(page.textContent).toContain("It comes at 10:15, every day.");
+
+    routes["PUT brief"] = Response.json({ ok: false, code: "brief_refused" }, { status: 409 });
+    await type(box(), "23:00");
+    await press("button", "Change the time");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("quiet hours");
+
+    routes["PUT brief"] = { ok: true };
+    routes["GET today"] = quiet;
+    await press("button", "Turn off");
+    expect(sent.pop()).toEqual(["PUT brief", { time: null }]);
+    expect(page.textContent).toContain("No morning brief is set.");
   });
 });
 
 describe("inbox", () => {
-  const inbox = (
+  const view = (
     load: Parameters<typeof InboxView>[0]["load"],
     states: Parameters<typeof InboxView>[0]["states"] = {},
-  ) => render(<InboxView load={load} retry={noop} states={states} onAnswer={noop} />);
+  ) => <InboxView load={load} retry={noop} states={states} onAnswer={noop} />;
 
-  it("renders the shared states", () =>
-    sharedStates((load) => <InboxView load={load} retry={noop} states={{}} onAnswer={noop} />));
+  it("renders the shared states", () => sharedStates((load) => view(load)));
 
   it("renders nothing open and nothing decided", async () => {
-    const html = await inbox(ready({ open: [], decided: [] }));
+    const html = await render(view(ready({ open: [], decided: [] })));
     expect(html).toContain("Nothing is waiting.");
     expect(html).toContain("Nothing decided yet.");
   });
 
-  it("describes the action in full before Approve, with how long it waited", async () => {
-    const html = await inbox(ready({ open: [item], decided: [] }));
-    expect(html.indexOf("drafts/old.md")).toBeLessThan(html.indexOf("Approve"));
+  it("asks what the chat asks, in full before Approve, with how long it waited", async () => {
+    const html = await render(view(ready({ open: [item], decided: [] })));
+    for (const words of ["To: grace@example.com", "Subject: Hi"]) {
+      expect(html).toContain(words);
+      expect(html.lastIndexOf(words)).toBeLessThan(html.indexOf("Approve"));
+    }
     expect(html).toContain("Waiting 2 h");
+    expect(html).toContain('href="/chat/c1"');
   });
 
-  it("renders sending, already answered and did not go through", async () => {
-    const one = ready({ open: [item], decided: [] });
-    expect(await inbox(one, { i1: "sending" })).toContain("Sending your answer");
-    expect(await inbox(one, { i1: "already" })).toContain("Already answered.");
-    expect(await inbox(one, { i1: "failed" })).toContain("Your answer did not go through.");
+  it("offers a question's choices and the person's own words, as the chat does", async () => {
+    const page = await draw(view(ready({ open: [question], decided: [] })));
+    expect(page.textContent).toContain("Which project first?");
+    expect(page.querySelector("[role=radio]")).not.toBeNull();
+    expect(page.querySelector(".pick-own")).not.toBeNull();
+    expect(page.querySelector('a[href^="/chat/"]')).toBeNull();
+  });
+
+  it("renders sending, already answered and did not go through, for both kinds", async () => {
+    for (const one of [item, question]) {
+      const load = ready({ open: [one], decided: [] });
+      const at = (state: "sending" | "already" | "failed") =>
+        render(view(load, { [one.id]: state }));
+      expect(await at("sending")).toContain("Sending your answer");
+      expect(await at("already")).toContain("Already answered.");
+      expect(await at("failed")).toContain("Your answer did not go through.");
+    }
   });
 
   it("renders a decided item", async () => {
-    const html = await inbox(
-      ready({
-        open: [],
-        decided: [{ id: "d", what: "Send it.", choice: "Approve", at: item.since }],
-      }),
-    );
-    expect(html).toContain("You chose: Approve.");
+    const decided = [{ id: "d", title: "Send it?", choice: "Approve", at: item.since }];
+    expect(await render(view(ready({ open: [], decided })))).toContain("You chose: Approve");
+  });
+
+  it("an answer goes to the hub, and the list and the count follow without a blank page", async () => {
+    const routes: Record<string, unknown> = {
+      "GET inbox": { open: [item], decided: [] } satisfies Inbox,
+      "POST inbox/i1": { ok: true, status: "ok" },
+    };
+    const sent = fakeHub(routes);
+    const page = await draw(<InboxPage />);
+    routes["GET inbox"] = {
+      open: [],
+      decided: [
+        { id: "i1", title: "Send an email with Gmail?", choice: "Approve", at: item.since },
+      ],
+    } satisfies Inbox;
+    await press("button", "Approve");
+    expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
+    expect(page.textContent).toContain("Nothing is waiting.");
+    expect(page.textContent).toContain("You chose: Approve");
+    expect(counted).toBe(1);
+  });
+
+  it("a newer item never takes the place of the one in front, where a click would answer it", async () => {
+    for (const [route, Page, data] of [
+      ["GET inbox", InboxPage, (open: OpenItem[]) => ({ open, decided: [] })],
+      ["GET today", TodayPage, (waiting: OpenItem[]) => ({ ...quiet, waiting })],
+    ] as const) {
+      const routes: Record<string, unknown> = { [route]: data([item]) };
+      routes["POST inbox/i1"] = { ok: true, status: "ok" };
+      const sent = fakeHub(routes);
+      const page = await draw(<Page />);
+      routes[route] = data([{ ...item, id: "i3", prompt: "Delete everything?" }, item]);
+      await act(async () => void dispatchEvent(new Event("focus")));
+      expect(page.querySelector(".ask h2")?.textContent).toBe("Send an email with Gmail?");
+      await press("button", "Approve", page);
+      expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
+    }
+  });
+
+  it("is read again when the person comes back to the window", async () => {
+    const routes: Record<string, unknown> = { "GET inbox": { open: [], decided: [] } };
+    fakeHub(routes);
+    const page = await draw(<InboxPage />);
+    expect(page.textContent).toContain("Nothing is waiting.");
+    routes["GET inbox"] = { open: [item], decided: [] };
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(page.textContent).toContain("Send an email with Gmail?");
+    // One that fails leaves what is there.
+    routes["GET inbox"] = undefined;
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(named("button", "Approve")).toBeDefined();
   });
 });

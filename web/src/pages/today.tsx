@@ -1,8 +1,9 @@
-// What is waiting on you, today's brief, and what your agents did since you last looked.
+// What is waiting on you, today's brief and when it comes, and what your agent finished lately.
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { isCode } from "../data/auth.ts";
 import type { OpenItem } from "../data/inbox.ts";
-import { loadToday, type Today, todayIsStandIn } from "../data/today.ts";
+import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
 import {
   type Answer,
   type AnswerState,
@@ -11,77 +12,77 @@ import {
   IconButton,
   type Load,
   Loaded,
-  Mascot,
-  StandIn,
-  useLoad,
+  useFresh,
   waited,
 } from "../ui.tsx";
-import { OpenItemCard, useAnswers } from "./inbox.tsx";
+import { OpenItemCard, useAnswers, useShown } from "./inbox.tsx";
 
 export function TodayPage() {
-  const [load, retry] = useLoad(loadToday);
-  const { states, respond } = useAnswers(retry);
-  return <TodayView load={load} retry={retry} states={states} onAnswer={respond} />;
+  const [load, retry, refresh] = useFresh(loadToday);
+  const { states, respond } = useAnswers(refresh);
+  return (
+    <TodayView load={load} retry={retry} refresh={refresh} states={states} onAnswer={respond} />
+  );
 }
+
+const noBrief = (schedule: Today["schedule"]) => {
+  if (schedule === "unavailable") return "Morning briefs are not switched on yet.";
+  return schedule ? "No brief yet today." : "No morning brief is set.";
+};
 
 export function TodayView(props: {
   load: Load<Today>;
   retry: () => void;
+  /** Reads it again without a blank page. */
+  refresh: () => void;
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>Today</h1>
-        {todayIsStandIn && <StandIn />}
-      </div>
+      <h1>Today</h1>
       <Loaded load={props.load} retry={props.retry}>
-        {(today) => (
+        {({ waiting, brief, schedule, finished }) => (
           <>
-            <Waiting items={today.waiting} states={props.states} onAnswer={props.onAnswer} />
+            <Waiting items={waiting} states={props.states} onAnswer={props.onAnswer} />
             <section className="section" aria-labelledby="brief-heading">
               <h2 id="brief-heading">Today's brief</h2>
-              {today.brief ? (
-                <div className="card">
-                  <p className="caption">{today.brief.date}</p>
-                  <ul className="rows">
-                    {today.brief.items.map((item) => (
-                      <li key={item.href + item.text} className="row">
-                        <a href={item.href}>{item.text}</a>
+              {brief ? (
+                <>
+                  <ul className="card rows">
+                    {brief.items.map((text) => (
+                      <li key={text} className="row">
+                        {text}
                       </li>
                     ))}
                   </ul>
-                </div>
+                  <Link to="/chat/$id" params={{ id: brief.conversationId }} className="see-all">
+                    Open the brief
+                  </Link>
+                </>
               ) : (
-                <div className="card line">
-                  <p>No brief yet. It arrives at {today.briefTime}.</p>
-                  {/* Schedules is not built yet, so changing the time leads nowhere for now. */}
-                  <Button small waiting aria-describedby="brief-later">
-                    Change the time
-                  </Button>
-                  <span id="brief-later" className="caption">
-                    Schedules arrive later.
-                  </span>
-                </div>
+                <Empty>{noBrief(schedule)}</Empty>
+              )}
+              {schedule !== "unavailable" && (
+                <BriefTime key={schedule?.time} schedule={schedule} refresh={props.refresh} />
               )}
             </section>
-            <section className="section" aria-labelledby="since-heading">
-              <h2 id="since-heading">Since you last looked</h2>
-              {today.firstDay ? (
-                <Empty>Your first day: nothing has happened yet.</Empty>
-              ) : today.finished.length === 0 ? (
-                <Empty>Nothing new.</Empty>
+            <section className="section" aria-labelledby="finished-heading">
+              <h2 id="finished-heading">Recently finished</h2>
+              {finished.length === 0 ? (
+                <Empty>Nothing finished in the last week.</Empty>
               ) : (
                 <ul className="card rows">
-                  {today.finished.map((item) => (
-                    <li key={item.id} className="row">
-                      <Mascot size={22} />
+                  {finished.map((chat) => (
+                    <li key={chat.id} className="row">
                       <span className="row-main">
-                        {item.agent}: {item.what}
+                        <Link to="/chat/$id" params={{ id: chat.id }}>
+                          {chat.title}
+                        </Link>
+                        <span className="caption finished-words">{chat.summary}</span>
                       </span>
-                      <span className="caption" title={new Date(item.at).toLocaleString()}>
-                        {waited(item.at)} ago
+                      <span className="caption" title={new Date(chat.at).toLocaleString()}>
+                        {waited(chat.at)} ago
                       </span>
                     </li>
                   ))}
@@ -95,18 +96,71 @@ export function TodayView(props: {
   );
 }
 
-/** Up to five items, newest first, one card at a time; answering never leaves the page. */
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const comesAt = ({ time, days }: Schedule) =>
+  `It comes at ${time}${days ? ` on ${days.map((day) => DAYS[day]).join(", ")}` : ", every day"}.`;
+
+/** When the brief comes: set, moved or stopped. Its days are changed by asking the agent. */
+function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: () => void }) {
+  const [time, setTime] = useState(schedule?.time ?? "09:00");
+  const [state, setState] = useState<"idle" | "saving" | "refused" | "failed">("idle");
+  const saving = state === "saving";
+  const save = (next: string | null) => {
+    setState("saving");
+    saveBrief(next).then(
+      () => {
+        setState("idle");
+        refresh();
+      },
+      (error) => setState(isCode(error, "brief_refused") ? "refused" : "failed"),
+    );
+  };
+  return (
+    <form
+      className="card line"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save(time);
+      }}
+    >
+      <p>{schedule ? comesAt(schedule) : "A short list of what needs you, sent every day."}</p>
+      <input
+        type="time"
+        className="field brief-time"
+        aria-label="When your brief comes"
+        value={time}
+        onChange={(event) => setTime(event.target.value)}
+      />
+      <Button type="submit" small waiting={saving || !time || time === schedule?.time}>
+        {schedule ? "Change the time" : "Turn on"}
+      </Button>
+      {schedule && (
+        <Button small waiting={saving} onClick={() => save(null)}>
+          Turn off
+        </Button>
+      )}
+      {(state === "refused" || state === "failed") && (
+        <p className="error" role="alert">
+          {state === "refused"
+            ? "It needs your time zone, in Settings, and a time outside your quiet hours."
+            : "That did not save. Try again."}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** Up to five items, one card at a time, the newest first; answering never leaves the page. */
 function Waiting(props: {
   items: OpenItem[];
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
-  const [index, setIndex] = useState(0);
-  const total = props.items.length;
-  // An answered item leaves the list, so the place is kept within what is left.
-  const at = Math.min(index, Math.max(0, total - 1));
-  const item = props.items[at];
-  const step = (by: number) => setIndex((at + by + total) % total);
+  const { items } = props;
+  const [item, show] = useShown(items);
+  const total = items.length;
+  const at = item ? items.indexOf(item) : 0;
+  const step = (by: number) => show(items[(at + by + total) % total]?.id);
   return (
     <section className="section" aria-labelledby="waiting-heading">
       <div className="section-head">
@@ -125,14 +179,13 @@ function Waiting(props: {
       </div>
       {item ? (
         <>
-          <div className="deck" data-more={Math.min(total - 1, 2)}>
-            <OpenItemCard
-              key={item.id}
-              item={item}
-              state={props.states[item.id]}
-              onAnswer={(a) => props.onAnswer(item.id, a)}
-            />
-          </div>
+          <OpenItemCard
+            key={item.id}
+            item={item}
+            behind={total - 1}
+            state={props.states[item.id]}
+            onAnswer={(given) => props.onAnswer(item.id, given)}
+          />
           <Link to="/inbox" className="see-all">
             See all
           </Link>

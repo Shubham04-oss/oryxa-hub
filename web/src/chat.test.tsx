@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
+import { frameChanges } from "./data/frame.ts";
 import { forgetSeat, keptSeat, type ThisMac } from "./data/this-mac.ts";
 import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
@@ -1454,6 +1455,26 @@ describe("telling the person", () => {
       chatId: "c1",
       id: "new",
     });
+  });
+
+  it("has the frame count again a moment after what waits has changed, and not before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
+    await open();
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(counted).not.toHaveBeenCalled();
+    for (const [prompts, times] of [
+      [[prompt("new")], 1],
+      [[], 2],
+    ] as const) {
+      await change({ view: { prompts } });
+      await change({ view: { prompts } });
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(counted).toHaveBeenCalledTimes(times);
+    }
   });
 
   it("says that a turn is done, not that one failed or was stopped", async () => {

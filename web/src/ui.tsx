@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 
@@ -51,6 +52,33 @@ export function useLoad<T>(
     [],
   );
   return [load, retry, update];
+}
+
+/**
+ * `useLoad` for what changes without the person, which the hub sends no word of: read again, with the
+ * page left as it is, once a minute and when they come back to this window. Its third is that read.
+ */
+export function useFresh<T>(read: () => Promise<T>): [Load<T>, () => void, () => void] {
+  const [load, retry, update] = useLoad(read);
+  const asked = useRef(0);
+  const refresh = useCallback(() => {
+    asked.current += 1;
+    const mine = asked.current;
+    read().then(
+      // Only the last one asked for: an earlier one may be slower, and older.
+      (fresh) => mine === asked.current && update(() => fresh),
+      () => undefined,
+    );
+  }, [read, update]);
+  useEffect(() => {
+    addEventListener("focus", refresh);
+    const tick = setInterval(refresh, 60_000);
+    return () => {
+      removeEventListener("focus", refresh);
+      clearInterval(tick);
+    };
+  }, [refresh]);
+  return [load, retry, refresh];
 }
 
 /** The quiet "Loading" line; it shimmers unless the person asked for less motion. */
@@ -110,11 +138,6 @@ export function Switch(props: { label: string; on: boolean; onChange: (on: boole
 /** One line when a section has nothing to show. */
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
-}
-
-/** Marks what the hub cannot serve yet, so nobody mistakes it for real data. */
-export function StandIn() {
-  return <span className="stand-in">Stand-in data</span>;
 }
 
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
