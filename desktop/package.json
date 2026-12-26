@@ -1,7 +1,7 @@
 {
   "name": "@oryxa-hub/desktop",
   "productName": "Oryxa Hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Oryxa Hub for Mac: a window onto the hub's web app",
   "private": true,
   "type": "module",
