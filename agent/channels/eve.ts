@@ -8,9 +8,15 @@ import {
   eveChannel,
 } from "eve/channels/eve";
 import type { Session } from "eve/sessions";
+import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
-import { personOf } from "#lib/auth-person.ts";
-import { refuseWhenOff, refuseWithoutMac, seated } from "#lib/hub-routes.ts";
+import {
+  chatOf,
+  refuseUnknownChat,
+  refuseWhenOff,
+  refuseWithoutMac,
+  seated,
+} from "#lib/hub-routes.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
 
 const SESSION_PATH = "/eve/v1/session/:sessionId";
@@ -29,17 +35,23 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
   };
 }
 
-/** `auth`, whose caller also has the seat at their Mac that the request asks for. */
-const withSeat =
+/**
+ * `auth`, whose caller also has the seat at their Mac that the request asks for and, for anything
+ * that can begin a turn, the agent its chat is with.
+ */
+const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
   async (request) => {
     const caller = await auth(request);
-    return caller && seated(request, caller);
+    if (!caller) return caller;
+    const sitting = seated(request, caller);
+    return request.method === "POST" ? withAgent(sitting, chatOf(request)) : sitting;
   };
 
-/** Refuses a new message while the person's main agent is off, or for a Mac that is not there. */
+/** Refuses a new message to an agent that is off, in no chat of theirs, or for a Mac not there. */
 async function refuseMessage(request: Request, caller: EveAuthResult | null): Promise<void> {
-  await refuseWhenOff(personOf(caller));
+  refuseUnknownChat(request, caller);
+  await refuseWhenOff(caller);
   refuseWithoutMac(request, caller);
 }
 
@@ -160,7 +172,7 @@ export function guardEveRoutes(
 
 // The web app's signed-in people first. localDev() stays last (unwrapped so eve recognizes it),
 // so `eve dev` works without WorkOS; everywhere else it skips, and unauthenticated requests fail.
-const auth: readonly EveAuthFn[] = [oncePerRequest(withSeat(workosAuth())), localDev()];
+const auth: readonly EveAuthFn[] = [oncePerRequest(withTurn(workosAuth())), localDev()];
 const base = eveChannel({
   auth,
   // Every new message comes through here. Reading a conversation, stopping a turn and answering

@@ -1,5 +1,6 @@
 import { defineAgent } from "eve";
 import { defineDynamic } from "eve/models";
+import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { macModel, seatOf } from "#lib/mac-model.ts";
 import { gatewayModel } from "#lib/model.ts";
@@ -13,7 +14,7 @@ export default defineAgent({
     if (!app || !turn) return gatewayModel();
     const person = personOf(auth);
     if (!person) throw new Error("a turn on a Mac belongs to a signed-in person");
-    return macModel({ person, app, session: session.id, turn: turn.id });
+    return macModel({ person, agent: agentIn(auth), app, session: session.id, turn: turn.id });
   }),
   // No shell or file tools by default: the agent gets only the tools this repository adds.
   defaultTools: false,

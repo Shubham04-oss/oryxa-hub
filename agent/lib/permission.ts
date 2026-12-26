@@ -1,22 +1,15 @@
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
+import { type AgentSetup, agentIn, agentOf } from "#lib/agents.ts";
 import { kindOf } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { browserState, site } from "#lib/browser.ts";
-import { transaction } from "#lib/db.ts";
 
-/** What the person's main agent may do alone (docs/design.md, section 3). */
-export type Permission = "ask" | "do_anything";
+/** What an agent may do alone (docs/design.md, section 3). */
+export type Permission = AgentSetup["permission"];
 
-/** The main agent's permission, from the verified person's own row; anything else is `ask`. */
-export async function permissionOf(person: Person): Promise<Permission> {
-  // Row-level security shows only this person's agents.
-  const [row] = await transaction(person, (query) =>
-    query<{ permission: Permission }>(
-      "select permission from agent where kind = 'main' and removed_at is null",
-    ),
-  );
-  return row?.permission === "do_anything" ? "do_anything" : "ask";
-}
+/** One agent's permission, from the verified person's own row; `ask` for one that is not there. */
+export const permissionOf = async (person: Person, agent: string | null): Promise<Permission> =>
+  (await agentOf(person, agent))?.permission === "do_anything" ? "do_anything" : "ask";
 
 /** Scheduled runs have nobody present to answer an approval card. */
 export const SCHEDULED_APPROVAL_DENIED = {
@@ -34,7 +27,8 @@ export const askFirst: ApprovalPolicy = async ({ session }) => {
   // Nobody to ask, and nobody whose rows these are: the local stand-in, a schedule, a service.
   if (!person)
     return { type: "denied", reason: "Only a signed-in person's agent can change this." };
-  const decision = (await permissionOf(person)) === "do_anything" ? "approved" : "user-approval";
+  const permission = await permissionOf(person, agentIn(session.auth.current));
+  const decision = permission === "do_anything" ? "approved" : "user-approval";
   return decision === "user-approval" && session.schedule !== undefined
     ? SCHEDULED_APPROVAL_DENIED
     : decision;

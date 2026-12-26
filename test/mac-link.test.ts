@@ -926,7 +926,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const rests: Parameters<PostRest>[0][] = [];
     const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest)));
     const mac = wake();
-    const { model } = macModel({ person, app: "claude", session: "ses_a", turn: "turn_1" });
+    const { model } = macModel({
+      person,
+      agent: null,
+      app: "claude",
+      session: "ses_a",
+      turn: "turn_1",
+    });
     let n = 0;
     let at = 1;
     const say = (event: Record<string, unknown>) =>

@@ -56,20 +56,19 @@ instructions, tools, skills, connections, memory scope and which sub-agents are 
 agent/
 ├─ agent.ts               picks the model
 ├─ instructions.md        the nature: fixed, the same for everyone
-├─ instructions/          per person: their main agent's row, their profile, what it can use
+├─ instructions/          per person: the chat's agent's row, their profile, what it can use
 ├─ channels/slack.ts      who may talk to it, and who they are
 ├─ hooks/                 publishes each settled turn, approval and app call as an event
 ├─ memory/                scoped to the person
 ├─ schedules/             the brief, and timers set at run time
 ├─ tools/                 a tool that changes something follows the permission level
-├─ connections/apps.ts    one MCP connection per app the person connected
-└─ subagents/
-    └─ specialist/        one generic specialist; its job is loaded from the database
+└─ connections/apps.ts    one MCP connection per app the person connected
 ```
 
 A person's agents are **rows, not files**: a name, a job, instructions, allowed tools, a run mode
-and a permission level. The main agent is one of those rows. Every other row is run by the one
-generic specialist. Built-in specialist types can be added later as their own folders.
+and a permission level. The main agent is one of those rows, and the person makes the others. A chat is
+with one of them, and the same build answers as it: its name, job, instructions, permission and off
+switch, over the person's one memory and one cloud computer (ORY-409).
 
 Two simple controls per agent:
 
@@ -95,7 +94,7 @@ Two simple controls per agent:
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
 [desktop/README.md](../desktop/README.md)) has no window or conversation of its own: it answers the
-hub's chat, with the main agent's name, job, instructions and permission, and the person's profile, as
+hub's chat, with that chat's agent's name, job, instructions and permission, and the person's profile, as
 the hub sends them. Its files stay on that Mac.
 
 **Around the chat on the Mac (ORY-407, the owner's decision of 2026-12-25).** The Mac app adds four
@@ -242,7 +241,7 @@ running sign-in or OAuth completion in the browser. `oryxa://open` raises the ex
 without navigating away from the open chat.
 
 Inside the Mac app, the web app shows and sets: what is waiting on you, your
-agents, timers, memory, usage and activity. It also offers chat with the main agent, on eve's own
+agents, timers, memory, usage and activity. It also offers chat with each of them, on eve's own
 conversation routes. The web app holds no access logic; the hub decides.
 
 The owner builds it. Its pages, and what each one needs from the hub, are a Notion database
@@ -260,13 +259,14 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET frame` | `{ displayName, inboxCount, agentState }`; `inboxCount` is how many approvals and questions are open | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
+| `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
 | `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
-| `DELETE agents/:id` | `{ ok }`; marked removed. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
+| `DELETE agents/:id` | `{ ok }`; marked removed, and its conversations go to the main agent. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
 | `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Morning brief ticks honor quiet hours | |
 | `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
-| `GET conversations` | `{ conversations: [{ id, title, lastActive }] }`, newest first, at most 100 | |
-| `GET conversations/:id` | `{ conversation: { id, title, lastActive, session } }`, `session` eve's or null; `404 conversation_not_found` | |
-| `PUT conversations/:id` | `{ title }`, before each message: lists it with that title, or marks it active (the title stays the first line): `{ ok }`. `400 invalid_conversation` | `conversation.started`, once |
+| `GET conversations` | `{ conversations: [{ id, title, lastActive, agent }] }`, newest first, at most 100 | |
+| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
+| `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
@@ -289,7 +289,9 @@ organization and person. A change must carry the web app's `Origin`, and publish
 The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
 sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
-person picked one of them in the message box.
+person picked one of them in the message box. `x-oryxa-chat: <conversation id>` says which conversation a
+message is in, so that its first one, sent before the hub has eve's session, goes to the right agent; one
+the person does not have answers `404 conversation_not_found`. Later ones go by eve's session.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
@@ -309,8 +311,9 @@ place there cannot be pressed for its first 0.7 seconds.
 Not served yet: whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
-person's profile (ORY-381) and the main agent's name, job, instructions and permission (ORY-390);
-paused agents refuse new chat messages and skip scheduled Morning Brief ticks with zero model calls.
+person's profile (ORY-381) and its agent's name, job, instructions and permission (ORY-390, ORY-409);
+an agent that is off refuses new messages in its own chats, and the main one's briefs are skipped, with
+zero model calls.
 
 **Dynamic schedules and Morning Brief (ORY-364).** `agent/lib/scheduler.ts`,
 `agent/instrumentation/schedules.ts`, and `agent/schedules/brief.ts` back eve's

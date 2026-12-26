@@ -1,7 +1,8 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
-import type { MainAgent, Profile } from "#lib/about.ts";
+import type { Profile } from "#lib/about.ts";
+import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
 import {
   callerOf,
   crossSite,
@@ -32,6 +33,8 @@ type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
 type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
+/** For each person, their main one included. */
+const MOST_AGENTS = 20;
 const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -81,8 +84,10 @@ type ConversationRow = {
   title: string;
   last_active_at: Date;
   session_id: string | null;
+  agent: string;
 };
-const CONVERSATION_COLUMNS = "id, title, last_active_at, session_id";
+const CONVERSATION_COLUMNS = `id, title, last_active_at, session_id,
+  coalesce(agent_id, ${MAIN}) as agent`;
 // eve's session ids (`ses_…`): word characters and dashes only, as the table's check holds them.
 const EVE_ID = /^[\w-]{1,128}$/;
 // ponytail: the newest 100 only; page through older ones once someone has more.
@@ -128,6 +133,7 @@ const conversationOut = (row: ConversationRow) => ({
   id: row.id,
   title: row.title,
   lastActive: row.last_active_at.toISOString(),
+  agent: row.agent,
 });
 
 const conversationId = (param: string | undefined): string => {
@@ -206,29 +212,33 @@ const profileOut = (row: ProfileRow | undefined) => ({
   quietEnd: row?.quiet_end ?? "",
 });
 
-/** The verified person's own main agent, as they set it up. */
-export async function mainAgentOf(person: Person): Promise<MainAgent | null> {
-  const [row] = await transaction(person, (query) =>
-    query<MainAgent>(
-      "select name, job, instructions from agent where kind = 'main' and removed_at is null",
-    ),
-  );
-  return row ?? null;
-}
-
 /**
- * Refuses a new message to the verified person's main agent while they have it off. A caller who is
+ * Refuses a new message to the verified caller's agent while they have it off. A caller who is
  * nobody of ours, such as the local stand-in under `eve dev`, has no agent to turn off.
  */
-export async function refuseWhenOff(person: Person | null): Promise<void> {
-  if (!person) return;
-  const [row] = await transaction(person, (query) =>
-    query<{ paused: boolean }>(
-      `select paused_at is not null as paused from agent
-       where kind = 'main' and removed_at is null`,
-    ),
-  );
-  if (row?.paused) throw refuse(409, "agent_paused", "Your agent is off.");
+export async function refuseWhenOff(caller: SessionAuthContext | null): Promise<void> {
+  const person = personOf(caller);
+  if (person && (await agentOf(person, agentIn(caller)))?.paused) {
+    throw refuse(409, "agent_paused", "Your agent is off.");
+  }
+}
+
+/** Which of the person's chats a message is in: a first one comes before the hub has eve's session. */
+const CHAT_HEADER = "x-oryxa-chat";
+const SESSION_PATH = /\/session\/([\w-]{1,128})(?:\/|$)/;
+
+/** How a request on eve's own session routes says which chat it is for (`withAgent`). */
+export function chatOf(request: Request): { session: string | null; chat: string | null } {
+  const chat = request.headers.get(CHAT_HEADER) ?? "";
+  const [, session = null] = SESSION_PATH.exec(new URL(request.url).pathname) ?? [];
+  return { session, chat: UUID.test(chat) ? chat : null };
+}
+
+/** Refuses a message that names a chat the person does not have: no other agent takes it instead. */
+export function refuseUnknownChat(request: Request, caller: SessionAuthContext | null): void {
+  if (request.headers.has(CHAT_HEADER) && personOf(caller) && !agentIn(caller)) {
+    throw conversationNotFound();
+  }
 }
 
 const SEAT_HEADER = "x-oryxa-seat";
@@ -396,14 +406,20 @@ export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
   return { ...profile, ...quiet };
 }
 
-/** A new conversation's title: its first line, as the web app cuts it. */
-function titleIn(input: Record<string, unknown>): string {
+/** A new conversation: its first line as its title, as the web app cuts it, and whom it is with. */
+function conversationIn(input: Record<string, unknown>): { title: string; agent?: string } {
   const title =
-    strictKeys(input, ["title"]) && typeof input.title === "string" ? input.title.trim() : "";
+    strictKeys(input, ["title", "agent"]) && typeof input.title === "string"
+      ? input.title.trim()
+      : "";
   if (!title || title.length > 80 || CONTROL.test(title)) {
     throw refuse(400, "invalid_conversation", "A title is 1 to 80 characters on one line.");
   }
-  return title;
+  if (input.agent === undefined) return { title };
+  if (typeof input.agent !== "string") {
+    throw refuse(400, "invalid_conversation", "That is not one of your agents.");
+  }
+  return { title, agent: agentId(input.agent) };
 }
 
 /** The eve session that a conversation's first message started. */
@@ -561,6 +577,44 @@ export function hubHandlers(
       return answer(200, { agent: agentOut(row), laptopPaired });
     }),
 
+    /** By its name alone: the rest is set on its own page, as for any agent. */
+    createAgent: route(async (request, person, { waitUntil }) => {
+      const input = await body(request);
+      if (!strictKeys(input, ["name"])) {
+        throw refuse(400, "invalid_change", "A new agent needs a name, and only that.");
+      }
+      const { name } = agentChange(input);
+      const row = await transaction(person, async (query) => {
+        // One at a time for each person, so the count holds.
+        await query(`select id from agent where id = ${MAIN} for update`);
+        const [live] = await query<{ count: number }>(
+          "select count(*)::int as count from agent where removed_at is null",
+        );
+        if ((live?.count ?? 0) >= MOST_AGENTS) {
+          throw refuse(409, "too_many_agents", `You can have ${MOST_AGENTS} agents.`);
+        }
+        const [made] = await query<AgentRow>(
+          `insert into agent (org_id, person_id, kind, name) values ($1, $2, 'specialist', $3)
+           returning ${AGENT_COLUMNS}`,
+          [person.orgId, person.personId, name],
+        );
+        return made as AgentRow;
+      }).catch(nameTaken);
+      waitUntil(
+        publish({
+          id: eventId("agent.created", row.id),
+          version: 1,
+          time: now(),
+          org: person.orgId,
+          person: person.personId,
+          agent: row.id,
+          type: "agent.created",
+          data: { kind: row.kind },
+        }),
+      );
+      return answer(200, { ok: true, agent: agentOut(row) });
+    }),
+
     changeAgent: route(async (request, person, { params, waitUntil }) => {
       const id = agentId(params.id);
       const change = agentChange(await body(request));
@@ -616,6 +670,8 @@ export function hubHandlers(
           throw refuse(409, "main_agent", "The main agent cannot be removed.");
         // Marked removed, never deleted (docs/schema.md, section 3).
         await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
+        // The main agent goes on with its conversations.
+        await query("update conversation set agent_id = null where agent_id = $1", [id]);
         return row.kind;
       });
       waitUntil(
@@ -665,21 +721,29 @@ export function hubHandlers(
       return answer(200, { conversation: { ...conversationOut(row), session: row.session_id } });
     }),
 
-    /** Before each message: starts the conversation with its first line, or marks it active. */
+    /** Before each message: starts the conversation with its agent, or marks it active. */
     touchConversation: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
-      const title = titleIn(await body(request));
+      const { title, agent } = conversationIn(await body(request));
       const started = await transaction(person, async (query) => {
         const touched = await query(
           "update conversation set last_active_at = now() where id = $1 returning id",
           [id],
         );
         if (touched.length > 0) return false;
+        // Held until this is saved, so an agent removed just then leaves no conversation behind.
+        const [found] = agent
+          ? await query<Pick<AgentRow, "kind">>(
+              "select kind from agent where id = $1 and removed_at is null for share",
+              [agent],
+            )
+          : [{ kind: "main" }];
+        if (!found) throw agentNotFound();
         // Two first messages at once start it once; the one that lost changes nothing.
         const inserted = await query(
-          `insert into conversation (org_id, person_id, id, title) values ($1, $2, $3, $4)
-           on conflict (person_id, id) do nothing returning id`,
-          [person.orgId, person.personId, id, title],
+          `insert into conversation (org_id, person_id, id, title, agent_id)
+           values ($1, $2, $3, $4, $5) on conflict (person_id, id) do nothing returning id`,
+          [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent],
         );
         return inserted.length > 0;
       });

@@ -66,6 +66,7 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     GET("/eve/v1/hub/frame", hub.frame),
     GET("/eve/v1/hub/agents", hub.agents),
     GET("/eve/v1/hub/agents/:id", hub.agent),
+    POST("/eve/v1/hub/agents", hub.createAgent),
     PATCH("/eve/v1/hub/agents/:id", hub.changeAgent),
     DELETE("/eve/v1/hub/agents/:id", hub.removeAgent),
     GET("/eve/v1/hub/profile", hub.profile),

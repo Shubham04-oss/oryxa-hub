@@ -46,6 +46,11 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/connections.ts: update connection", "connection.disconnected"],
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
   ["agent/lib/hub-routes.ts: update agent", "agent.removed"],
+  ["agent/lib/hub-routes.ts: insert into agent", "agent.created"],
+  [
+    "agent/lib/hub-routes.ts: update conversation",
+    "part of agent.removed: its conversations go to the main agent",
+  ],
   ["agent/lib/hub-routes.ts: update profile", "profile.changed"],
   [
     "agent/lib/hub-routes.ts: update person",
