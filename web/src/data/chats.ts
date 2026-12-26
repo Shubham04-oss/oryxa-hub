@@ -6,8 +6,19 @@ import { NotAvailable } from "../ui.tsx";
 import { isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
 
-export type ChatSummary = { id: string; title: string; lastActive: string };
-export type SavedChat = { session?: ClientSessionState; events?: readonly SessionStreamEvent[] };
+export type ChatSummary = {
+  id: string;
+  title: string;
+  lastActive: string;
+  /** Whom it is with; unset for one that waits here with no agent said, which is the main one's. */
+  agent?: string;
+};
+export type SavedChat = {
+  session?: ClientSessionState;
+  events?: readonly SessionStreamEvent[];
+  /** Whom it is with; unset for one the hub does not have. */
+  agent?: string;
+};
 
 const listeners = new Set<() => void>();
 
@@ -17,7 +28,7 @@ export function onChatsChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-const changed = () => {
+export const chatsChanged = () => {
   for (const listener of listeners) listener();
 };
 
@@ -49,14 +60,12 @@ export function newChatId(): string {
 /** Only a conversation in this person's own list; anything else starts empty. */
 export async function loadChat(id: string): Promise<SavedChat> {
   try {
-    const { conversation } = await hub<{ conversation: { session: string | null } }>(
-      "GET",
-      path(id),
-    );
+    const { conversation } = await hub<{
+      conversation: { session: string | null; agent?: string };
+    }>("GET", path(id));
+    const { session, agent } = conversation;
     // From the start: eve replays the whole conversation.
-    return conversation.session
-      ? { session: { sessionId: conversation.session, streamIndex: 0 } }
-      : {};
+    return { agent, ...(session && { session: { sessionId: session, streamIndex: 0 } }) };
   } catch (error) {
     if (isCode(error, "conversation_not_found")) return {};
     return unlisted({})(error);
@@ -71,10 +80,13 @@ const SPACING = /[\s\u0000-\u001f\u007f]+/g;
 export const titleOf = (firstLine: string) =>
   firstLine.split("\n")[0].replace(SPACING, " ").trim().slice(0, 80).trim() || "New conversation";
 
-/** Before each message: creates the list entry or marks it active; the title stays the first line. */
-export async function touchChat(id: string, firstLine: string): Promise<void> {
-  await hub("PUT", path(id), { title: titleOf(firstLine) }).catch(unlisted(undefined));
-  changed();
+/**
+ * Before each message: creates the list entry or marks it active. The title stays the first line, and
+ * `agent` the one it began with.
+ */
+export async function touchChat(id: string, firstLine: string, agent?: string): Promise<void> {
+  await hub("PUT", path(id), { title: titleOf(firstLine), agent }).catch(unlisted(undefined));
+  chatsChanged();
 }
 
 /** Records eve's session for the conversation, once its first message is accepted. */
@@ -143,8 +155,8 @@ export function importOldChats(person: string): Promise<void> {
 export type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 /** What the person wrote, as it goes to the agent. */
 export type Message = { text: string; files: FilePart[] };
-/** One sent while the agent was off, and when. */
-export type Held = Message & { id: string; at: string };
+/** One sent while its agent was off, and when. */
+export type Held = Message & { id: string; at: string; agent?: string };
 
 /** The line a message gives its conversation's title. */
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";
@@ -175,7 +187,7 @@ export function keepHeld(person: string, id: string, held: readonly Held[]): voi
       break;
     } catch {}
   }
-  changed();
+  chatsChanged();
 }
 
 /** This person's conversations in which something waits in this tab. */
@@ -186,7 +198,12 @@ const heldChats = (person: string): ChatSummary[] =>
       const id = key.slice(heldBy(person).length);
       const held = heldIn(person, id);
       const last = held.at(-1);
-      return last ? [{ id, title: titleOf(firstLineOf(held[0])), lastActive: last.at }] : [];
+      const [first] = held;
+      if (!last) return [];
+      const { agent } = first;
+      return [
+        { id, title: titleOf(firstLineOf(first)), lastActive: last.at, ...(agent && { agent }) },
+      ];
     });
 
 // The ids of the held messages that left this browser. A tab made as a copy of another holds the same

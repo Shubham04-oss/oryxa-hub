@@ -23,7 +23,7 @@ export function Menu(props: {
   trigger: ReactElement;
   items: readonly MenuItem[];
   width: number;
-  side?: "top" | "bottom";
+  side?: "top" | "bottom" | "right";
   align?: "start" | "end";
 }) {
   return (

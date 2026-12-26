@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-// The shared agent against a fake hub: what it is called, how a change is saved, and that this
-// window learns what another one changed.
+// The person's agents against a fake hub: which one the open conversation is with, what each is
+// called, how a change is saved, and that this window learns what another one changed.
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
+import { AgentsProvider, useAgent, useAgents } from "./agents.tsx";
+import { type ChatSummary, onChatsChange } from "./data/chats.ts";
 import { inside } from "./test-kit.tsx";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -30,7 +31,7 @@ const answers = (answer: Answer) => async (url: string, init: RequestInit) =>
 /** The agent as a page sees it now. */
 async function show(answer: Answer) {
   vi.stubGlobal("fetch", answers(answer));
-  return inside(MainAgentProvider, useMainAgent);
+  return inside(AgentsProvider, useAgent);
 }
 /** Both answers at once: the list with a specialist before the main agent, and the agent saved. */
 const hub = (agent: object) =>
@@ -188,5 +189,114 @@ describe("the main agent", () => {
     });
     await act(async () => slow?.());
     expect(agent().state).toBe("paused");
+  });
+});
+
+describe("more than one agent", () => {
+  const scout = { ...row, id: "s1", kind: "specialist", name: "Scout", job: "Finds things" };
+  const chat = (id: string, agent?: string): ChatSummary => ({
+    id,
+    title: id,
+    lastActive: new Date(0).toISOString(),
+    agent,
+  });
+
+  /** A hub that keeps the agents it is given; `asked` is every call but the reads. */
+  function keeps(...agents: (typeof row)[]) {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const [, id] = /^\/eve\/v1\/hub\/agents\/?(.*)$/.exec(url) ?? [];
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (init.method === "GET") return Response.json({ agents });
+      asked.push(`${init.method} ${id} ${JSON.stringify(body ?? null)}`);
+      if (init.method === "POST") agents.push({ ...scout, id: "s2", ...body });
+      const at = agents.findIndex((agent) => agent.id === (id || "s2"));
+      if (at < 0) return refused(404, "agent_not_found");
+      if (init.method === "DELETE") agents.splice(at, 1);
+      else agents[at] = { ...agents[at], ...body };
+      return Response.json({ ok: true, agent: agents[at] });
+    });
+    return { agents, asked };
+  }
+
+  /** The open conversation's agent, and all of them, at this address. */
+  const at = (address: string, chats?: ChatSummary[]) =>
+    inside(
+      (props) => <AgentsProvider {...props} chats={chats} />,
+      () => ({ ...useAgents(), agent: useAgent() }),
+      address,
+    );
+
+  it("the open conversation's is the one the hub has it with, whatever its address says", async () => {
+    keeps(row, scout);
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    expect((await at("/chat/c2", chats))().agent).toMatchObject({ id: "s1", name: "Scout" });
+    expect((await at("/chat/c2?agent=a1", chats))().agent.id).toBe("s1");
+    expect((await at("/chat/c1", chats))()).toMatchObject({ chatId: "c1", agent: { id: "a1" } });
+  });
+
+  it("a new one's is the one it was opened with, and the main one without that", async () => {
+    keeps(row, scout);
+    expect((await at("/chat/new?agent=s1", []))().agent.id).toBe("s1");
+    expect((await at("/chat/new", []))().agent.id).toBe("a1");
+    expect((await at("/", []))().agent.id).toBe("a1");
+  });
+
+  it("is not guessed while the conversations are still to come", async () => {
+    const { asked } = keeps(row, scout);
+    const seen = await at("/chat/c2");
+    expect(seen().agent).toMatchObject({ id: undefined, ready: false });
+    // Nothing meant for the one it is with goes to the main one.
+    await act(async () => {
+      await expect(seen().agent.change({ state: "idle" })).rejects.toThrow();
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("is the main one once its own is gone", async () => {
+    keeps(row);
+    const seen = await at("/chat/c2", [chat("c2", "s1")]);
+    expect(seen().agent.id).toBe("a1");
+    expect(seen().owner("s1")).toBe("a1");
+  });
+
+  it("a change goes to the agent it was made on, and to no other", async () => {
+    const { agents, asked } = keeps({ ...row }, { ...scout });
+    const seen = await at("/chat/c2", [chat("c2", "s1")]);
+    await act(async () => seen().agent.change({ state: "paused" }));
+    expect(asked).toEqual(['PATCH s1 {"state":"paused"}']);
+    expect(agents.map(({ state }) => state)).toEqual(["idle", "paused"]);
+    expect(seen().all?.map(({ off }) => off)).toEqual([false, true]);
+  });
+
+  it("a new one is made without a name of its own, and one without a name is grey", async () => {
+    keeps({ ...row }, { ...scout });
+    const seen = await at("/", []);
+    let id = "";
+    await act(async () => {
+      id = await seen().add();
+    });
+    expect(id).toBe("s2");
+    expect(seen().all?.map(({ name, named }) => [name, named])).toEqual([
+      ["Your agent", false],
+      ["Scout", true],
+      ["New agent", false],
+    ]);
+    const tints = seen().all?.map(({ tint }) => tint) ?? [];
+    expect(tints[2]).toBe("grayscale(1)");
+    expect(new Set(tints).size).toBe(3);
+  });
+
+  it("one that is removed leaves the list, and the conversations are read again", async () => {
+    const { asked } = keeps({ ...row }, { ...scout });
+    const seen = await at("/", []);
+    const moved = vi.fn();
+    onTestFinished(onChatsChange(moved));
+    await act(async () => seen().remove("s1"));
+    expect(asked).toEqual(["DELETE s1 null"]);
+    expect(seen().all?.map(({ id }) => id)).toEqual(["a1"]);
+    expect(moved).toHaveBeenCalled();
+    // Removed in another window already: that is what was asked for.
+    await act(async () => seen().remove("s1"));
   });
 });

@@ -3,9 +3,9 @@
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
-import { MainAgentProvider } from "./main-agent.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { isAppPath, router } from "./router.tsx";
 import { draw, loading, named, noop, press, ready, render } from "./test-kit.tsx";
@@ -36,7 +36,7 @@ describe("app frame", () => {
   const data = { displayName: null, inboxCount: 0 };
   type Props = Parameters<typeof FrameView>[0];
   const frame = (props: Partial<Props> = {}) => (
-    <MainAgentProvider>
+    <AgentsProvider>
       <PanelProvider>
         <FrameView
           person={person}
@@ -49,29 +49,17 @@ describe("app frame", () => {
           <p>page</p>
         </FrameView>
       </PanelProvider>
-    </MainAgentProvider>
+    </AgentsProvider>
   );
   const html = (props?: Partial<Props>) => render(frame(props));
 
-  it("shows the title, a new chat and who is signed in, and no navigation", async () => {
+  it("shows the title, a new chat, and who is signed in", async () => {
     const page = await html({ chats: [] });
     expect(page).toContain("New chat</span>");
     // Not said of a conversation the hub has not named yet.
     expect(await html()).not.toContain("New chat</span>");
     expect(page).toContain('href="/chat/');
     expect(page).toContain("a@example.com");
-    expect(page).not.toContain("<nav");
-  });
-
-  it("the account menu has Inbox with its count, Today and Settings, and signs out", async () => {
-    const signOut = vi.fn();
-    await draw(frame({ onSignOut: signOut, frame: ready({ ...data, inboxCount: 3 }) }));
-    await press("button", "Aa@example.com, account");
-    const rows = [...document.querySelectorAll("[role=menuitem]")].map((row) => row.textContent);
-    expect(rows).toEqual(["Inbox3", "Today", "Settings", "Sign out"]);
-    expect(named("menu", "Account")).toBeDefined();
-    await press("menuitem", "Sign out");
-    expect(signOut).toHaveBeenCalledOnce();
   });
 
   it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {

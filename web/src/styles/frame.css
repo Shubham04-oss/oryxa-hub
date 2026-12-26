@@ -1,4 +1,5 @@
-/* The frame around every page: the header, the page, the panel beside it and the small window. */
+/* The frame around every page: the header, the sidebar, the page, the panel beside it and the small
+   window. */
 .bare {
   display: flex;
   flex-direction: column;
@@ -12,11 +13,16 @@
 .app {
   position: relative;
   display: grid;
-  grid-template-rows: var(--header-height) minmax(0, 1fr);
+  grid-template: var(--header-height) minmax(0, 1fr) / minmax(0, 1fr);
   height: 100%;
 }
 
+.app[data-side] {
+  grid-template-columns: var(--side-width) minmax(0, 1fr);
+}
+
 .app-header {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -25,7 +31,7 @@
 }
 
 .app-title {
-  margin-left: 6px;
+  margin-left: 4px;
   font: var(--type-label);
   font-weight: 600;
 }
@@ -36,42 +42,6 @@
   padding: 0 11px;
 }
 
-.account-button {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 6px 0 4px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
-}
-
-.account-button[data-popup-open] {
-  background: #ffffff17;
-}
-
-.avatar {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  font: var(--type-caption);
-  font-weight: 600;
-  color: var(--ink);
-  background: var(--surface-300);
-  border-radius: 50%;
-}
-
-.account-label {
-  max-width: 12rem;
-}
-
 .panel-button {
   width: 26px;
   height: 26px;
@@ -79,6 +49,299 @@
 
 .panel-button[aria-expanded="true"] {
   color: var(--ink);
+}
+
+/* The sidebar: the agents, the teammates on their branch, and the person at the foot. */
+.app-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 10px 0;
+  font: var(--type-label);
+}
+
+.app-side[hidden] {
+  display: none;
+}
+
+.side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Many agents scroll, and leave the teammates some room. */
+.side-agents {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-bottom: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.side-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--ink-muted);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  transition: background-color 0.12s ease;
+}
+
+.side-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-says {
+  flex-shrink: 0;
+  font: var(--type-caption);
+}
+
+.side-more {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 26px;
+  height: 26px;
+}
+
+:is(.side-row, .side-more):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Agents stand bare: the picked one is bright, the rest wait dimmed. */
+.side-agent {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.side-pick {
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px 0 5px;
+}
+
+.side-pick[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.side-planet {
+  opacity: 0.65;
+  transition: opacity 0.15s ease;
+}
+
+.side-pick[aria-pressed="true"] > .side-planet {
+  opacity: 1;
+}
+
+/* What can be done with it stands where its state is said, so that makes room. */
+.side-act {
+  top: 4px;
+  opacity: 0;
+}
+
+.side-act:is(:focus-visible, [data-popup-open]) {
+  opacity: 1;
+}
+
+.side-agent:has(> .side-act:is(:focus-visible, [data-popup-open])) > .side-pick {
+  padding-right: 32px;
+}
+
+.side-agent:has(> .side-act:is(:focus-visible, [data-popup-open])) .side-says {
+  display: none;
+}
+
+@media (hover: hover) {
+  .side-agent:hover > .side-act,
+  .side-agent:hover > .side-pick > .side-planet {
+    opacity: 1;
+  }
+
+  .side-agent:hover > .side-pick {
+    padding-right: 32px;
+  }
+
+  .side-agent:hover .side-says {
+    display: none;
+  }
+}
+
+/* Three dots as drawn: strokes of no length, as wide as the dots. */
+.side-act .icon {
+  stroke-width: 3.6;
+}
+
+.side-new {
+  height: 34px;
+}
+
+.side-error {
+  padding: 4px 10px;
+}
+
+.side-team {
+  flex: 1 1 0;
+  min-height: 96px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.side-head {
+  position: relative;
+}
+
+.side-fold {
+  margin-left: -4px;
+  transition: rotate 0.15s ease;
+}
+
+.side-fold[data-open] {
+  rotate: 180deg;
+}
+
+/* The branch: one trunk from the row above, a round elbow into each, and it ends at the last one. */
+.side-branch {
+  margin: 2px 0 4px;
+}
+
+.side-branch > li {
+  position: relative;
+  padding-left: 28px;
+}
+
+.side-branch > li::before,
+.side-branch > li::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 16px;
+  border-left: 1px solid var(--branch);
+}
+
+.side-branch > li::before {
+  bottom: 0;
+}
+
+.side-branch > li:last-child::before {
+  display: none;
+}
+
+.side-branch > li::after {
+  width: 12px;
+  height: 18px;
+  border-bottom: 1px solid var(--branch);
+  border-bottom-left-radius: 9px;
+}
+
+.side-branch > li:first-child::before,
+.side-branch > li:first-child::after {
+  top: -8px;
+}
+
+.side-branch > li:first-child::after {
+  height: 24px;
+}
+
+.side-branch .side-row {
+  gap: 9px;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  color: var(--ink-soft);
+}
+
+.side-branch .side-quiet {
+  color: var(--ink-muted);
+}
+
+.side-face {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font: 700 11px / 1 var(--font-sans);
+  background: var(--wash-strong);
+  border-radius: 50%;
+}
+
+.side-face[data-tone] {
+  color: #141414;
+}
+
+.side-face[data-tone="0"] {
+  background: var(--tone-coral);
+}
+
+.side-face[data-tone="1"] {
+  background: var(--tone-mint);
+}
+
+.side-face[data-tone="2"] {
+  background: var(--tone-lilac);
+}
+
+.side-face[data-tone="3"] {
+  background: var(--tone-rose);
+}
+
+.side-face[data-tone="4"] {
+  background: var(--tone-green);
+}
+
+.side-you {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 4px 0 8px;
+}
+
+.side-you .side-row {
+  height: 46px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--radius-box);
+}
+
+.side-you .side-row[data-popup-open] {
+  background: #ffffff17;
+}
+
+.side-you .side-face {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  background: #ffffff24;
+}
+
+.side-you .side-name {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.side-org {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+@media (hover: hover) {
+  .side-row:not(:disabled):hover {
+    background: var(--wash);
+  }
 }
 
 /* The page. */
@@ -97,6 +360,10 @@
   background: var(--surface-100);
   border-radius: var(--radius-card);
   box-shadow: inset 0 0 0 1px var(--surface-300);
+}
+
+.app[data-side] .app-main {
+  margin-left: 0;
 }
 
 .banner {
@@ -165,6 +432,10 @@
   padding: 6px 12px 0;
   overflow: hidden;
   font: var(--type-label);
+}
+
+.app[data-side][data-wide] .app-panel {
+  left: var(--side-width);
 }
 
 .app[data-wide] .panel {
@@ -279,6 +550,12 @@
 .panel-pick {
   flex-shrink: 0;
   margin: 12px 0 13px;
+}
+
+.panel-unsaved {
+  margin: 0 12px 12px;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .panel-bar {
@@ -458,7 +735,7 @@
 }
 
 @media (hover: hover) {
-  :is(.account-button, .switcher > button, .session-day, .session):hover {
+  :is(.switcher > button, .session-day, .session):hover {
     background: var(--wash);
   }
 }
@@ -760,6 +1037,30 @@
   -webkit-app-region: no-drag;
 }
 
+/* No room for the sidebar, the page and the panel: the sidebar lies over the page while it is open. */
+@media (max-width: 59.99rem) {
+  .app[data-side] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app[data-side] .app-main {
+    margin-left: 6px;
+  }
+
+  .app[data-side][data-wide] .app-panel {
+    left: 0;
+  }
+
+  .app-side {
+    position: absolute;
+    inset: var(--header-height) auto 0 0;
+    z-index: 30;
+    width: var(--side-width);
+    background: #1c1c1c;
+    box-shadow: inset -1px 0 0 var(--wash-strong);
+  }
+}
+
 /* No room for two: the open panel takes the page's place until it is closed. */
 @media (max-width: 47.99rem) {
   .app[data-panel="open"] .app-page {
@@ -772,10 +1073,6 @@
   }
 
   .edge {
-    display: none;
-  }
-
-  .account-label {
     display: none;
   }
 

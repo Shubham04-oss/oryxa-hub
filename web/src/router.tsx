@@ -7,6 +7,8 @@ import {
   Outlet,
   useLocation,
 } from "@tanstack/react-router";
+import { useState } from "react";
+import { useAgent } from "./agents.tsx";
 import { newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
@@ -85,11 +87,30 @@ const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } 
   tab: isSettingsTab(search.tab) ? search.tab : undefined,
 });
 
+/** Whom a new conversation is with, until the hub knows it (agents.tsx). */
+const chatSearch = (search: Record<string, unknown>): { agent?: string } => ({
+  agent: text(search.agent),
+});
+
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
-const chat = createRoute({ getParentRoute: () => app, id: "chat", component: ChatPage });
+// Said here and not on /chat/$id itself: there, the router's types lose the other pages' searches.
+const chat = createRoute({
+  getParentRoute: () => app,
+  id: "chat",
+  component: ChatPage,
+  validateSearch: chatSearch,
+});
 
-const NewChat = () => <Navigate to="/chat/$id" params={{ id: newChatId() }} replace />;
+/** With the agent of the conversation that was open, as the header's New chat. */
+function NewChat() {
+  const { id: agent } = useAgent();
+  // Once: each new element of these moves again.
+  const [go] = useState(() => (
+    <Navigate to="/chat/$id" params={{ id: newChatId() }} search={{ agent }} replace />
+  ));
+  return go;
+}
 
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),

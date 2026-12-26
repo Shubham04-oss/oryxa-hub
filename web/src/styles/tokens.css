@@ -1,6 +1,6 @@
 /* The one home for design values, copied from the owner's design canvas (web/README.md names it),
    then the element rules that use only them. Dark only, in neutral greys and black. Red is for what
-   can't be undone or went wrong, and nothing else has a colour. */
+   can't be undone or went wrong; only agents' planets and teammates' faces have another colour. */
 :root {
   color-scheme: dark;
 
@@ -33,11 +33,18 @@
   --danger-hover: #c93238;
   /* Claude's own colour, on its logo and nowhere else. */
   --claude: #d97757;
+  /* Teammates, by when they joined: the planet's coral, its ring's mint, its moons' lilac, and two. */
+  --tone-coral: linear-gradient(145deg, #ffab97, #f0806b);
+  --tone-mint: linear-gradient(145deg, #8fe8cb, #4cc49c);
+  --tone-lilac: linear-gradient(145deg, #cbbcf6, #a08be0);
+  --tone-rose: linear-gradient(145deg, #fab0cf, #e07fa8);
+  --tone-green: linear-gradient(145deg, #cfe39d, #9dbd62);
 
   /* Hairlines, never a shadow: on a card, on what floats, and between two rows. */
   --line-card: inset 0 0 0 1px #ffffff1a;
   --line-float: 0 0 0 1px #00000073, inset 0 0 0 1px #ffffff24;
   --line-row: inset 0 1px 0 #ffffff14;
+  --branch: #505050;
 
   /* Type. Inter comes with the app, so no other site sees a visit. */
   --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -70,6 +77,7 @@
 
   /* Layout */
   --header-height: 40px;
+  --side-width: 252px;
   --column: 720px;
   /* Room for the Mac window's buttons when its title bar is hidden. */
   --mac-buttons: 86px;

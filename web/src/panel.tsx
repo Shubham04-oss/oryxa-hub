@@ -27,6 +27,13 @@ export type AgentPage = {
 export type PanelWidths = { browser: number; other: number };
 
 export type Panel = {
+  /** The sidebar on the left is shown. */
+  side: boolean;
+  /** What it takes of the window's width: nothing while it lies over the page. */
+  sideWidth: number;
+  toggleSide(): void;
+  /** Puts it away where it lies over the page, as following a link there does. */
+  tuckSide(): void;
   open: boolean;
   view: PanelView;
   /** The browser fills the page, and the message box moves under it. */
@@ -107,13 +114,21 @@ export function useFocusKept(catches: (() => void) | undefined) {
 
 export const startWidths: PanelWidths = { browser: 560, other: 320 };
 
-type Kept = Partial<PanelWidths & { open: boolean }>;
+type Kept = Partial<PanelWidths & { open: boolean; side: boolean }>;
+
+// Under this the sidebar, the page and the panel do not fit beside each other (styles/frame.css).
+const SMALL = "(max-width: 59.99rem)";
 
 function recall(key: string | undefined): Kept {
   try {
     const kept = JSON.parse((key && localStorage.getItem(key)) || "{}");
     const width = (n: unknown) => (typeof n === "number" && n > 0 ? n : undefined);
-    return { open: kept.open !== false, browser: width(kept.browser), other: width(kept.other) };
+    return {
+      open: kept.open !== false,
+      side: kept.side !== false,
+      browser: width(kept.browser),
+      other: width(kept.other),
+    };
   } catch {
     // unreadable, or a browser that keeps nothing: the panel starts as it is drawn
     return {};
@@ -129,10 +144,16 @@ function remember(key: string | undefined, change: Kept) {
   }
 }
 
-/** `person` is whose width and open or closed this browser keeps; without one, nothing is kept. */
+/** `person` is whose widths, and what of both sides is open, this browser keeps; without one, none. */
 export function PanelProvider({ person, children }: { person?: string; children: ReactNode }) {
   const key = person && `oryxa.panel:${encodeURIComponent(person)}`;
   const [open, setOpen] = useState(() => !narrow() && recall(key).open !== false);
+  const [wantsSide, setWantsSide] = useState(() => recall(key).side !== false);
+  const [small, setSmall] = useState(
+    () => typeof window !== "undefined" && matchMedia(SMALL).matches,
+  );
+  // Shown though there is no room for it, because the person asked.
+  const [squeezed, setSqueezed] = useState(false);
   const [widths, setWidths] = useState<PanelWidths>(() => {
     const { browser = startWidths.browser, other = startWidths.other } = recall(key);
     return { browser, other };
@@ -179,6 +200,25 @@ export function PanelProvider({ person, children }: { person?: string; children:
     return () => query.removeEventListener("change", fit);
   }, [key]);
 
+  useEffect(() => {
+    const query = matchMedia(SMALL);
+    const fit = () => setSmall(query.matches);
+    query.addEventListener("change", fit);
+    return () => query.removeEventListener("change", fit);
+  }, []);
+
+  // The browser view has a page in it.
+  const watching =
+    at.view === "browser" && !at.pip && page !== undefined && page.state !== "closed";
+  // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
+  const tight = small || (open && watching);
+  const side = tight ? squeezed : wantsSide;
+  const [wasTight, setWasTight] = useState(tight);
+  if (wasTight !== tight) {
+    setWasTight(tight);
+    setSqueezed(false);
+  }
+
   // A page that closed gives the room back, and the next one the agent opens does not take it.
   useEffect(() => {
     if (page?.state === "closed") setAt((was) => (was.wide ? { ...was, wide: false } : was));
@@ -186,6 +226,17 @@ export function PanelProvider({ person, children }: { person?: string; children:
 
   const panel = useMemo<Panel>(
     () => ({
+      side,
+      // As --side-width in styles/tokens.css.
+      sideWidth: side && !small ? 252 : 0,
+      toggleSide: () => {
+        if (tight) return setSqueezed(!squeezed);
+        setWantsSide(!wantsSide);
+        remember(key, { side: !wantsSide });
+      },
+      tuckSide: () => {
+        if (small) setSqueezed(false);
+      },
       open,
       ...at,
       show: (view) => {
@@ -213,13 +264,32 @@ export function PanelProvider({ person, children }: { person?: string; children:
       setSlot,
       page,
       setPage,
-      watching: at.view === "browser" && !at.pip && page !== undefined && page.state !== "closed",
+      watching,
       doing,
       setDoing,
       widths,
       setWidth,
     }),
-    [open, at, browserSlot, composerSlot, page, doing, widths, turn, leave, setSlot, setWidth],
+    [
+      key,
+      side,
+      small,
+      tight,
+      squeezed,
+      wantsSide,
+      open,
+      at,
+      watching,
+      browserSlot,
+      composerSlot,
+      page,
+      doing,
+      widths,
+      turn,
+      leave,
+      setSlot,
+      setWidth,
+    ],
   );
   return <PanelContext.Provider value={panel}>{children}</PanelContext.Provider>;
 }

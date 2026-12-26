@@ -8,6 +8,8 @@ import { Button, Icon } from "./ui.tsx";
 
 export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
+  /** Whom it goes to, as its hint says it. */
+  to: string;
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
@@ -100,7 +102,7 @@ export function Composer(props: {
           id={boxId}
           ref={box}
           rows={1}
-          placeholder="Message your agent"
+          placeholder={`Message ${props.to}`}
           value={props.draft}
           disabled={props.blocked}
           onChange={(event) => props.onDraft(event.target.value)}

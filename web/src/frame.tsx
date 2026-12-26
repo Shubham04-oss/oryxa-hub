@@ -1,8 +1,9 @@
-// The frame around every signed-in page: the header, the page, and the panel beside it.
+// The frame around every signed-in page: the header, the sidebar, the page, and the panel beside it.
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
+import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import {
   type ChatSummary,
@@ -20,9 +21,9 @@ import {
   loadTimeZone,
 } from "./data/frame.ts";
 import { onUnsaved, type Profile, saveProfile } from "./data/settings.ts";
-import { MainAgentProvider, useMainAgent } from "./main-agent.tsx";
-import { Menu } from "./menu.tsx";
+import { listMembers, type TeamMember } from "./data/team.ts";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
+import { planet, Side } from "./side.tsx";
 import {
   Icon,
   IconButton,
@@ -106,6 +107,7 @@ function SignedInFrame(props: {
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
   const [chats, setChats] = useState<readonly ChatSummary[]>();
   const person = props.person.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -123,21 +125,39 @@ function SignedInFrame(props: {
       live = false;
       stop();
     };
-  }, [person]);
+  }, [person, check]);
   const [unsaved, setUnsaved] = useState<Profile>();
   useEffect(() => onUnsaved(person, setUnsaved), [person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
   useEffect(() => {
     void hubReachable().then(setReachable);
   }, [check]);
+  // Each read asks WorkOS for the emails too, so not by the minute: once, and after Settings, which is
+  // where the team changes.
+  const inSettings = useLocation({ select: ({ pathname }) => pathname === "/settings" });
+  const [team, setTeam] = useState<readonly TeamMember[]>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
+  useEffect(() => {
+    if (inSettings) return;
+    let live = true;
+    // One that does not arrive leaves the sidebar without them.
+    listMembers().then(
+      ({ members }) => live && setTeam(members),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [inSettings, check]);
   return (
-    <MainAgentProvider>
+    <AgentsProvider chats={chats}>
       <PanelProvider person={person}>
         <FrameView
           person={props.person}
           frame={frame}
           reachable={reachable}
           chats={chats}
+          team={team}
           timeZone={timeZone}
           onRetry={() => {
             setCheck((n) => n + 1);
@@ -157,7 +177,7 @@ function SignedInFrame(props: {
           {props.children}
         </FrameView>
       </PanelProvider>
-    </MainAgentProvider>
+    </AgentsProvider>
   );
 }
 
@@ -167,6 +187,8 @@ export function FrameView(props: {
   reachable: boolean;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** Everyone in the organization, the person included; unset until the hub answers. */
+  team?: readonly TeamMember[];
   /** The person's own; this browser's until they give one. */
   timeZone?: string;
   onRetry: () => void;
@@ -176,16 +198,11 @@ export function FrameView(props: {
   onKeepSettings?: () => void;
   children: ReactNode;
 }) {
-  const agent = useMainAgent();
+  const { open: agent, chatId } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
-  const navigate = useNavigate();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  const openChat = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
-  // Settings opens over a conversation, which goes on behind it and stays the one that is open.
-  const [chatId, setChatId] = useState(openChat);
-  if (openChat && openChat !== chatId) setChatId(openChat);
   // Blank until the hub answers: a conversation of last week must not say "New chat" first. Today
   // and Inbox have a heading of their own.
   const onChat = pathname !== "/today" && pathname !== "/inbox";
@@ -199,11 +216,19 @@ export function FrameView(props: {
   now.current = panel;
   const button = useRef<HTMLButtonElement>(null);
   const kept = useFocusKept(open ? undefined : () => button.current?.focus());
-  // On a narrow screen the panel covers the page, so following a link closes it.
+  // On a narrow screen the panel covers the page, and in a small window the sidebar does, so following
+  // a link closes it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
+    now.current.tuckSide();
     if (narrow() && now.current.open) now.current.toggle();
   }, [pathname]);
+  // A browser drops the keyboard where what it was on is hidden.
+  const sideButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const side = document.getElementById("side");
+    if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
+  }, [panel.side]);
   const lastChat = useRef(chatId);
   useEffect(() => {
     if (lastChat.current && lastChat.current !== chatId) leave();
@@ -227,61 +252,40 @@ export function FrameView(props: {
   // A page beside the chat has its own width, and so its own place in the group's memory.
   const kind = panel.watching ? "browser" : "other";
   const wide = open && panel.wide && panel.watching;
-  const share = (100 * panel.widths[kind]) / (globalThis.innerWidth || 1280);
+  /** What the page and the panel share: the window, without the sidebar where that is beside them. */
+  const room = () => (globalThis.innerWidth || 1280) - panel.sideWidth;
+  const share = (100 * panel.widths[kind]) / room();
   return (
-    <div className="app" data-panel={open ? "open" : "closed"} data-wide={wide || undefined}>
+    <div
+      className="app"
+      data-panel={open ? "open" : "closed"}
+      data-side={panel.side || undefined}
+      data-wide={wide || undefined}
+      // Every planet in the frame is the open agent's; the sidebar gives each its own.
+      style={planet(agent.tint)}
+    >
       <header className="app-header">
+        <IconButton
+          label="Sidebar"
+          icon="sidebar"
+          className="panel-button"
+          ref={sideButton}
+          aria-expanded={panel.side}
+          aria-controls="side"
+          onClick={panel.toggleSide}
+        />
         <span className="app-title trunc">{title}</span>
-        <Link to="/chat/$id" params={{ id: newChatId() }} className="btn other new-chat">
+        <Link
+          to="/chat/$id"
+          params={{ id: newChatId() }}
+          search={{ agent: agent.id }}
+          className="btn other new-chat"
+        >
           <Icon name="plus" />
           New chat
         </Link>
         {/* The hub's stand-in under eve dev, marked where it is always seen. */}
         {props.person.standIn && <span className="stand-in">Stand-in person</span>}
-        <Menu
-          label="Account"
-          width={184}
-          trigger={
-            <button type="button" className="account-button">
-              <span className="avatar" aria-hidden="true">
-                {name.slice(0, 1).toUpperCase()}
-              </span>
-              <span className="account-label trunc">{name}</span>
-              <span className="sr-only">, account</span>
-              <Icon name="chevron" />
-            </button>
-          }
-          items={[
-            {
-              id: "inbox",
-              name: "Inbox",
-              icon: "bell",
-              more: openCount ? String(openCount) : undefined,
-              onPick: () => void navigate({ to: "/inbox" }),
-            },
-            {
-              id: "today",
-              name: "Today",
-              icon: "calendar",
-              onPick: () => void navigate({ to: "/today" }),
-            },
-            {
-              id: "settings",
-              name: "Settings",
-              icon: "settings",
-              // The Mac app's own menu has the shortcut; a browser does not.
-              more: document.documentElement.classList.contains("mac-app") ? "⌘," : undefined,
-              onPick: () => void navigate({ to: "/settings" }),
-            },
-            {
-              id: "sign-out",
-              name: "Sign out",
-              icon: "sign-out",
-              ruleAbove: true,
-              onPick: props.onSignOut,
-            },
-          ]}
-        />
         <IconButton
           label={agent.name}
           icon="panel"
@@ -291,6 +295,13 @@ export function FrameView(props: {
           onClick={panel.toggle}
         />
       </header>
+      <Side
+        person={props.person}
+        name={name}
+        inboxCount={openCount}
+        team={props.team}
+        onSignOut={props.onSignOut}
+      />
       <Group
         className="app-body"
         disabled={wide}
@@ -299,7 +310,7 @@ export function FrameView(props: {
         onLayoutChanged={(layout, { isUserInteraction }) => {
           const size = layout[kind];
           if (isUserInteraction && size) {
-            panel.setWidth(kind, Math.round((size * globalThis.innerWidth) / 100));
+            panel.setWidth(kind, Math.round((size * room()) / 100));
           }
         }}
       >

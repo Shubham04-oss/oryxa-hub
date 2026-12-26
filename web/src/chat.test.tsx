@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 // The conversation in each of its states, the agent's Markdown, and what each hub answer means.
+import { useLocation } from "@tanstack/react-router";
 import { act, type ReactNode, useReducer } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { AgentsProvider } from "./agents.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
 import { frameChanges } from "./data/frame.ts";
 import { forgetSeat, keptSeat, type ThisMac } from "./data/this-mac.ts";
-import { MainAgentProvider } from "./main-agent.tsx";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
 import {
@@ -28,7 +29,10 @@ vi.mock("./notify.ts", { spy: true });
 // eve's side of a conversation, as the tests set it.
 const eve = vi.hoisted(() => ({
   now: {} as Record<string, unknown>,
-  options: {} as { onFinish?: (snapshot: unknown) => void },
+  options: {} as {
+    onFinish?: (snapshot: unknown) => void;
+    headers?: Record<string, string>;
+  },
   redraw: () => {},
 }));
 vi.mock("eve/react", () => ({
@@ -52,6 +56,12 @@ function Switches(props: { first: ReactNode; then: ReactNode }) {
   const [over, now] = useReducer(() => true, false);
   switchOver = now;
   return over ? props.then : props.first;
+}
+
+let where = "";
+function Where() {
+  where = useLocation().href;
+  return null;
 }
 
 let panel: Panel;
@@ -81,7 +91,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The open conversation c1 of the person signed in, with eve as `as` says. */
-async function open(as: object = {}, beside?: ReactNode, saved = {}) {
+async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string) {
   eve.now = {
     messages: [],
     status: "idle",
@@ -100,7 +110,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}) {
   const reopen = vi.fn();
   const at = await draw(
     <SessionProvider value={session}>
-      <MainAgentProvider>
+      <AgentsProvider chats={[]}>
         <PanelProvider>
           <Switches
             first={<Conversation id="c1" saved={saved} reopen={reopen} />}
@@ -108,8 +118,9 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}) {
           />
           {beside}
         </PanelProvider>
-      </MainAgentProvider>
+      </AgentsProvider>
     </SessionProvider>,
+    address,
   );
   const now = switchOver;
   return { at, session, reopen, leave: () => act(async () => now()) };
@@ -817,6 +828,80 @@ describe("the box", () => {
     await act(async () => named("button", "Stop", again.at)?.focus());
     await over();
     expect(document.activeElement).toBe(box(again.at));
+  });
+});
+
+describe("a conversation with another agent than the main one", () => {
+  const scout = { id: "s1", kind: "specialist", name: "Scout", permission: "ask", state: "idle" };
+  const puts: unknown[] = [];
+
+  beforeEach(() => {
+    puts.length = 0;
+    Object.assign(scout, { state: "idle" });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const body = init.body && JSON.parse(String(init.body));
+      if (init.method === "PUT") puts.push([url.replace("/eve/v1/hub/", ""), body]);
+      if (init.method === "PATCH" && url.endsWith("agents/s1")) Object.assign(scout, body);
+      const main = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
+      const me = { person: "p1", organization: { name: "Acme" }, role: "member" };
+      return Response.json({ ...me, agent: { ...scout }, agents: [main, { ...scout }], ok: true });
+    });
+  });
+
+  const write = async (at: HTMLElement, text: string) => {
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, text);
+    await key(at.querySelector("textarea") as Element, "Enter");
+  };
+
+  it("says whom it is to, starts with that agent, and names itself to the hub each time", async () => {
+    const { at } = await open({}, undefined, {}, "/chat/c1?agent=s1");
+    expect(at.querySelector("textarea")?.placeholder).toBe("Message Scout");
+    await write(at, "A train to Goa");
+    expect(puts).toEqual([["conversations/c1", { title: "A train to Goa", agent: "s1" }]]);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("A train to Goa");
+    // eve sends these with every request it makes for the conversation, the answers included.
+    expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1" });
+  });
+
+  it("one that can't go on after an update makes way for another with the same agent", async () => {
+    const { ClientError } = await import("eve/client");
+    const stranded = new ClientError(409, JSON.stringify({ code: "session_stranded" }));
+    const { at } = await open({ error: stranded }, <Where />, {}, "/chat/c1?agent=s1");
+    await press("button", "New conversation", at);
+    expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
+  });
+
+  it("one that was removed elsewhere is found out, and the words are in the box again", async () => {
+    let gone = false;
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (gone && init.method === "PUT") {
+        return Response.json({ ok: false, code: "agent_not_found" }, { status: 404 });
+      }
+      const answer = await usual(url, init);
+      if (!gone || !url.endsWith("hub/agents")) return answer;
+      return Response.json({ agents: (await answer.json()).agents.slice(0, 1) });
+    });
+    const { at } = await open({}, undefined, {}, "/chat/c1?agent=s1");
+    gone = true;
+    await write(at, "A train to Goa");
+    const field = at.querySelector("textarea");
+    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message your agent"]);
+    expect(eve.now.send).not.toHaveBeenCalled();
+  });
+
+  it("only that agent being off holds a message, which remembers whom it is to", async () => {
+    scout.state = "paused";
+    const { at } = await open({}, undefined, {}, "/chat/c1?agent=s1");
+    await write(at, "A train to Goa");
+    expect(at.textContent).toContain("Scout is off.");
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem("oryxa.held:p1:c1") ?? "[]")).toMatchObject([
+      { text: "A train to Goa", agent: "s1" },
+    ]);
+    await press("button", "Turn on", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("A train to Goa");
+    expect(puts).toEqual([["conversations/c1", { title: "A train to Goa", agent: "s1" }]]);
   });
 });
 
@@ -1737,11 +1822,11 @@ describe("in-chat connect_app flow", () => {
     };
     const at = await draw(
       <SessionProvider value={session}>
-        <MainAgentProvider>
+        <AgentsProvider>
           <PanelProvider>
             <Conversation id="c1" saved={{}} reopen={noop} openUrl={(url) => opened.push(url)} />
           </PanelProvider>
-        </MainAgentProvider>
+        </AgentsProvider>
       </SessionProvider>,
     );
 

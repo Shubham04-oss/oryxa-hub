@@ -1,16 +1,17 @@
-// Chat with the main agent: a new one starts with the box in the middle, an open one is its messages
+// Chat with one of the person's agents: a new one starts with the box in the middle, an open one is its messages
 // with the box under them. What waits for the person is a card in the conversation.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice } from "../choice.tsx";
 import { Composer, SeatPicker } from "../composer.tsx";
-import { whoIsSignedIn } from "../data/auth.ts";
+import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
   type FilePart,
@@ -40,7 +41,6 @@ import {
 import { frameChanged } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import { keepSeat, keptSeat, type Seat } from "../data/this-mac.ts";
-import { useMainAgent } from "../main-agent.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
@@ -174,6 +174,9 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return whole;
 }
 
+/** What was in the box of a new conversation as the person left it, and whom it was to. */
+type Unsent = { draft: string; files: FilePart[]; to?: string };
+
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
@@ -182,18 +185,28 @@ export function ChatPage() {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
+  const unsent = useRef<Unsent>(undefined);
   return (
     <>
-      <OpenChat key={open ?? last} id={open ?? last} />
+      <OpenChat key={open ?? last} id={open ?? last} unsent={unsent} />
       <Outlet />
     </>
   );
 }
 
-/** Asks the hub which eve session the conversation is, if any, before opening it. */
-function OpenChat({ id }: { id: string }) {
-  const [load, retry] = useLoad(() => loadChat(id));
-  if (load.state === "ready") return <Conversation id={id} saved={load.data} reopen={retry} />;
+/** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
+function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undefined> }) {
+  const { learn } = useAgents();
+  const person = useSession().person?.id ?? "";
+  const [load, retry] = useLoad(async () => {
+    const saved = await loadChat(id);
+    // The hub has not heard of one whose first message still waits here.
+    learn(id, saved.agent ?? heldIn(person, id)[0]?.agent);
+    return saved;
+  });
+  if (load.state === "ready") {
+    return <Conversation id={id} saved={load.data} unsent={unsent} reopen={retry} />;
+  }
   return (
     <section className="chat" data-new>
       <Loaded load={load} retry={retry}>
@@ -208,6 +221,8 @@ export function Conversation(props: {
   saved: SavedChat;
   /** Opens it again as the hub has it now. */
   reopen: () => void;
+  /** Left by the one before, and for the one after. */
+  unsent?: RefObject<Unsent | undefined>;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
 }) {
@@ -216,9 +231,12 @@ export function Conversation(props: {
   const session = useSession();
   const person = session.person?.id ?? "";
   const navigate = useNavigate();
-  const main = useMainAgent();
+  // Whom this conversation is with. eve's own part of it is `agent`.
+  const other = useAgents().of(id);
   const panel = usePanel();
   const agent = useEveAgent({
+    // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
+    headers: { "x-oryxa-chat": id },
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
     // A reload mid-reply reconnects and carries on.
@@ -228,7 +246,7 @@ export function Conversation(props: {
       const last = turns(view).at(-1);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       const body = titleOf(textOf(messages.find((m) => m.role === "user")));
-      const title = `${main.name} is done`;
+      const title = `${other.name} is done`;
       notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
     },
   });
@@ -242,8 +260,14 @@ export function Conversation(props: {
       ? { held: [], draft: wordsIn(held), files: files.filter((f) => f.data), lost }
       : { held, draft: "", files: [], lost };
   });
-  const [draft, setDraft] = useState(kept.draft);
-  const [files, setFiles] = useState<FilePart[]>(kept.files);
+  // Typed to another agent and not sent, so picking this one was putting that right.
+  const [moved] = useState(() => {
+    const was = props.unsent?.current;
+    const isNew = !saved.session && !heldIn(person, id).length;
+    return isNew && was && was.to !== other.id ? was : undefined;
+  });
+  const [draft, setDraft] = useState(moved?.draft ?? kept.draft);
+  const [files, setFiles] = useState<FilePart[]>(moved?.files ?? kept.files);
   const [lost, setLost] = useState(kept.lost);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
@@ -273,7 +297,7 @@ export function Conversation(props: {
   const [givenBackCalls, setGivenBackCalls] = useState<ReadonlySet<string>>(() => new Set());
   const [givenBackSeq, setGivenBackSeq] = useState(0);
   // Until the hub has said how the agent is, a message goes, and the hub refuses it if it is off.
-  const { off } = main;
+  const { off } = other;
   // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
   const [held, setHeld] = useState<readonly Held[]>(kept.held);
   // The one on its way, which the agent shows from then on.
@@ -300,7 +324,7 @@ export function Conversation(props: {
     const { text, files } = message;
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
-      await touchChat(id, firstLineOf(message));
+      await touchChat(id, firstLineOf(message), other.id);
       const delivery = await authed(() => {
         leaving();
         // The one shown, a pick made just before included. For our cloud nothing is said.
@@ -313,6 +337,8 @@ export function Conversation(props: {
       });
       record(delivery.sessionId);
     } catch (error) {
+      // Removed on another Mac: read again, so what is tried next is for the one shown.
+      if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
       throw error;
     }
@@ -331,7 +357,8 @@ export function Conversation(props: {
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
     if (!off && !held.length) return void send(message).catch(() => giveBack([message]));
-    const next = { ...message, id: crypto.randomUUID(), at: new Date().toISOString() };
+    const at = new Date().toISOString();
+    const next = { ...message, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
     keepHeld(person, id, [...heldIn(person, id), next]);
   };
@@ -340,10 +367,17 @@ export function Conversation(props: {
   const sending = useRef(false);
   const all = useRef(held);
   all.current = held;
-  const on = main.ready && (main.state === "idle" || main.state === "working");
+  const on = other.ready && (other.state === "idle" || other.state === "working");
   useEffect(() => {
     const [first] = held;
-    if (!on || !first || sending.current || agent.status === "resuming") return;
+    if (!first || sending.current || agent.status === "resuming") return;
+    // Its agent is gone, and what was written to one is not for another: it is the person's to send.
+    if (other.ready && first.agent && first.agent !== other.id) {
+      giveBack(held);
+      setHeld([]);
+      return held.forEach(markGone);
+    }
+    if (!on) return;
     sending.current = true;
     void (async () => {
       try {
@@ -418,7 +452,7 @@ export function Conversation(props: {
     for (const prompt of prompts) {
       if (before.has(prompt.interactionId)) continue;
       const what = prompt.request.kind === "question" ? "has a question" : "needs your yes";
-      const title = `${main.name} ${what}`;
+      const title = `${other.name} ${what}`;
       const body = wordsOf(prompt).title;
       notify({ kind: "needs-yes", title, body, chatId: id, id: prompt.interactionId });
     }
@@ -435,6 +469,17 @@ export function Conversation(props: {
     }, 1000);
     return () => clearTimeout(soon);
   }, [waiting]);
+
+  const unsent = props.unsent;
+  const leaves = useRef<Unsent>(undefined);
+  const begun = saved.session || held.length || agent.messages.length;
+  leaves.current = begun ? undefined : { draft, files, to: other.id };
+  useEffect(
+    () => () => {
+      if (unsent) unsent.current = leaves.current;
+    },
+    [unsent],
+  );
 
   const working = agent.status === "busy";
   useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
@@ -478,7 +523,8 @@ export function Conversation(props: {
   return (
     <>
       <ChatView
-        name={main.name}
+        name={other.name}
+        to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
         messages={agent.messages}
         working={working}
         // Waiting only on a card, its buttons are the way to stop.
@@ -536,7 +582,7 @@ export function Conversation(props: {
         turnOnFailed={turnOnFailed}
         onTurnOn={() => {
           setTurnOnFailed(false);
-          main.change({ state: "idle" }).then(
+          other.change({ state: "idle" }).then(
             () => settle("off"),
             () => {
               setTurnOnFailed(true);
@@ -577,7 +623,13 @@ export function Conversation(props: {
         }}
         onStop={() => void agent.cancel().catch(() => {})}
         onSignOut={session.signOut}
-        onNew={() => void navigate({ to: "/chat/$id", params: { id: newChatId() } })}
+        onNew={() =>
+          void navigate({
+            to: "/chat/$id",
+            params: { id: newChatId() },
+            search: { agent: other.id },
+          })
+        }
         onAnswer={(interactionId, answer) => {
           setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
           authed(() => agent.respond([{ interactionId, ...answer }])).then(
@@ -1025,6 +1077,8 @@ export function PromptCard(props: {
 export function ChatView(props: {
   /** What the agent is called. */
   name: string;
+  /** How the box's hint says whom a message goes to. */
+  to?: string;
   messages: readonly EveMessage[];
   working: boolean;
   canStop: boolean;
@@ -1191,6 +1245,7 @@ export function ChatView(props: {
       {failure && (
         <FailureNotice
           failure={failure}
+          name={props.name}
           asleep={asleep?.notice}
           onRetry={props.onRetry}
           onNew={props.onNew}
@@ -1206,6 +1261,7 @@ export function ChatView(props: {
       )}
       <Composer
         box={box}
+        to={props.to ?? "your agent"}
         draft={props.draft}
         onDraft={props.onDraft}
         files={props.files}
@@ -1309,7 +1365,7 @@ export function ChatView(props: {
               <div className="message" data-role="agent">
                 {!thinking && planet}
                 <Notice icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
-                  Your agent is off.
+                  {props.name} is off.
                 </Notice>
                 {props.turnOnFailed && (
                   <p className="error" role="alert">
@@ -1343,6 +1399,8 @@ export function waitingFor(prompt: Prompt): string {
 
 function FailureNotice(props: {
   failure: Failure;
+  /** The agent's. */
+  name: string;
   /** What a reply that paused for their Mac ended on. */
   asleep?: string;
   onRetry: () => void;
@@ -1394,7 +1452,7 @@ function FailureNotice(props: {
     case "off":
       return (
         <Notice role="alert" icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
-          Your agent is off.
+          {props.name} is off.
         </Notice>
       );
     case "expired":
