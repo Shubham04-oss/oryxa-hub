@@ -75,6 +75,7 @@ export const HUB_LINES = new Set([
   "memory: wipe failed:",
   "rest of a reply not posted",
   "sandbox: wipe failed:",
+  "session not kept",
   "scheduler: clock disable failed:",
   "scheduler: malformed tick",
   "scheduler: poll failed:",

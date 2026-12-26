@@ -14,10 +14,11 @@ import type {
   ApprovalResponseDecision,
 } from "eve/tools/approval";
 import { agentText, type Profile, profileText } from "#lib/about.ts";
+import { agentOf } from "#lib/agents.ts";
 import { type Person, personFor, personOf } from "#lib/auth-person.ts";
 import { type Act, browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
-import { mainAgentOf, profileOf } from "#lib/hub-routes.ts";
+import { profileOf } from "#lib/hub-routes.ts";
 import {
   askFirst,
   askForApps,
@@ -30,11 +31,17 @@ import changeProfile from "#tools/change_profile.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
 /** A turn's caller as workosAuth makes it (agent/lib/auth.ts). */
-const caller = (person: Person): SessionAuthContext => ({
+const caller = (person: Person, agent?: string): SessionAuthContext => ({
   principalType: "user",
   principalId: person.personId,
   authenticator: "workos",
-  attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+  attributes: {
+    org_id: person.orgId,
+    person_id: person.personId,
+    role: person.role,
+    // Set by the channel, from the row of the chat the message is in.
+    ...(agent && { agent_id: agent }),
+  },
 });
 // eve dev's local stand-in caller: a user with no organization or person of ours.
 const standIn: SessionAuthContext = {
@@ -153,15 +160,13 @@ test("the profile reaches the model as short lines; an empty one adds nothing", 
 });
 
 test("the agent's own page reaches the model: its name as a name, what is unset not at all", () => {
-  assert.equal(
-    agentText({ name: "Atlas", job: "", instructions: "" }),
-    '# How your person set you up\n\n- You are called "Atlas".',
-  );
-  // The name the hub gives it until its person does.
-  assert.equal(agentText({ name: "Main", job: "", instructions: "" }), null);
-  assert.doesNotMatch(agentText({ name: "Main", job: "Shop", instructions: "" }) ?? "", /Main/);
-  const full = agentText({ name: "Atlas", job: "Runs my shop", instructions: "Prices in rupees." });
-  assert.ok(full);
+  const unset = { main: false, name: "Atlas", job: "", instructions: "" };
+  assert.equal(agentText(unset), '# How your person set you up\n\n- You are called "Atlas".');
+  // Only the main one is their front door. "Main" is the hub's name for it until its person's.
+  const main = agentText({ ...unset, main: true, name: "Main" });
+  assert.match(main, /You are their main agent, and their front door/);
+  assert.doesNotMatch(main, /called/);
+  const full = agentText({ ...unset, job: "Runs my shop", instructions: "Prices in rupees." });
   assert.match(full, /- Your job: Runs my shop/);
   assert.match(full, /never change what you must not do:\n\nPrices in rupees\.$/);
 });
@@ -208,7 +213,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
   };
 
   test("with ask, the call waits for the person's yes, and nothing changes before it", async () => {
-    assert.equal(await permissionOf(ada), "ask");
+    assert.equal(await permissionOf(ada, null), "ask");
     assert.equal(await asks(caller(ada)), "user-approval");
     // eve runs nothing that waits: the profile is as it was, and no change was published.
     assert.equal((await profileOf(ada)).timeZone, "");
@@ -267,8 +272,39 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     await db.superuser(
       `update agent set name = 'Atlas', instructions = 'Be brief.' where person_id = '${ada.personId}'`,
     );
-    assert.deepEqual(await mainAgentOf(ada), { name: "Atlas", job: "", instructions: "Be brief." });
-    assert.deepEqual(await mainAgentOf(grace), { name: "Main", job: "", instructions: "" });
+    const set = async (person: Person) => {
+      const { name, job, instructions } = (await agentOf(person, null)) ?? {};
+      return { name, job, instructions };
+    };
+    assert.deepEqual(await set(ada), { name: "Atlas", job: "", instructions: "Be brief." });
+    assert.deepEqual(await set(grace), { name: "Main", job: "", instructions: "" });
+  });
+
+  test("a turn goes by its own agent's permission, never a looser one of the person's", async () => {
+    const add = async (person: Person, name: string) => {
+      const [row] = await db.superuser<{ id: string }>(
+        `insert into agent (org_id, person_id, kind, name)
+         values ('${person.orgId}', '${person.personId}', 'specialist', '${name}') returning id`,
+      );
+      return row?.id as string;
+    };
+    const [lawyer, hers] = [await add(ada, "Lawyer"), await add(grace, "Hers")];
+    await permit(ada, "do_anything");
+    await permit(grace, "do_anything");
+    await db.superuser(`update agent set permission = 'ask' where id = '${lawyer}'`);
+    assert.equal(await asks(caller(ada, lawyer)), "user-approval");
+    assert.equal(await asks(caller(ada)), "approved");
+    assert.equal((await agentOf(ada, lawyer))?.name, "Lawyer");
+
+    await db.superuser(`update agent set permission = 'do_anything' where id = '${lawyer}'`);
+    assert.equal(await asks(caller(ada, lawyer)), "approved");
+    // Removed while its turn runs: it asks from then on, and does not turn into the main one.
+    await db.superuser(`update agent set removed_at = now() where id = '${lawyer}'`);
+    assert.equal(await asks(caller(ada, lawyer)), "user-approval");
+    assert.equal(await agentOf(ada, lawyer), null);
+    // Nobody's turn can be with someone else's agent.
+    assert.equal(await asks(caller(ada, hers)), "user-approval");
+    assert.equal(await agentOf(ada, hers), null);
   });
 
   test("a caller who is no signed-in person is denied, and the tool changes nothing for them", async () => {

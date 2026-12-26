@@ -52,7 +52,7 @@ type Answer = {
   schedule?: unknown;
   finished?: Record<string, unknown>[];
 };
-type Conversation = { id: string; title: string; lastActive: string };
+type Conversation = { id: string; title: string; lastActive: string; agent: string };
 
 type Hub = ReturnType<typeof hubHandlers>;
 
@@ -63,6 +63,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "GET frame": "frame",
     "GET agents": "agents",
     "GET agents/:id": "agent",
+    "POST agents": "createAgent",
     "PATCH agents/:id": "changeAgent",
     "DELETE agents/:id": "removeAgent",
     "GET profile": "profile",
@@ -122,7 +123,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   beforeEach(() => rmSync(join(dir, ".eve"), { recursive: true, force: true }));
 
   // Sign-in publishes these itself, without waiting (agent/lib/auth-person.ts); they are not the routes'.
-  const SIGN_IN_EVENTS = new Set(["org.created", "person.created", "agent.created"]);
+  const atSignIn = (event: HubEvent) =>
+    event.type === "org.created" ||
+    event.type === "person.created" ||
+    (event.type === "agent.created" && event.data.kind === "main");
   /** What the routes published since the last look. */
   function published(): HubEvent[] {
     let lines: string[] = [];
@@ -133,7 +137,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     return lines
       .filter(Boolean)
       .map((line) => JSON.parse(line) as HubEvent)
-      .filter(({ type }) => !SIGN_IN_EVENTS.has(type));
+      .filter((event) => !atSignIn(event));
   }
 
   let eve: Record<keyof typeof noEve, (...given: never[]) => unknown> = noEve;
@@ -317,6 +321,74 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(new Set(events.map(({ id }) => id)).size, 3, "each change is its own fact");
     // Ids and numbers only: no name, job or instructions in any event.
     assert.doesNotMatch(JSON.stringify(events), /Friday|week|brief/);
+  });
+
+  test("a new agent: by its name alone, asking first, and published", async () => {
+    const ada = await newPerson();
+    const made = await ada.call("POST", "agents", { name: "  Lawyer  " });
+    assert.equal(made.status, 200);
+    const { id, ...rest } = made.body.agent as Agent;
+    assert.deepEqual(rest, {
+      kind: "specialist",
+      name: "Lawyer",
+      job: "",
+      instructions: "",
+      permission: "ask",
+      runMode: "cloud",
+      state: "idle",
+    });
+    assert.deepEqual(
+      (await ada.call("GET", "agents")).body.agents?.map((agent) => agent.id),
+      [ada.main, id],
+    );
+    const [event, ...more] = published();
+    assert.deepEqual(more, []);
+    assert.deepEqual(event, {
+      id: eventId("agent.created", id),
+      version: 1,
+      time: event?.time,
+      org: ada.org,
+      person: ada.person,
+      agent: id,
+      type: "agent.created",
+      data: { kind: "specialist" },
+    });
+  });
+
+  test("a new agent the hub does not take is refused, and nothing is made", async () => {
+    const ada = await newPerson();
+    await ada.call("POST", "agents", { name: "Lawyer" });
+    published();
+    for (const [body, status, code] of [
+      [{}, 400, "invalid_change"],
+      [{ name: " " }, 400, "invalid_change"],
+      [{ name: "x".repeat(101) }, 400, "invalid_change"],
+      [{ job: "Reads contracts." }, 400, "invalid_change"],
+      // How it is set up comes after, on its own page: nothing here can make one that never asks.
+      [{ name: "Quick", permission: "do_anything" }, 400, "invalid_change"],
+      [{ name: "Quick", kind: "main" }, 400, "invalid_change"],
+      [{ name: "lawyer" }, 409, "name_taken"],
+    ] as const) {
+      const refused = await ada.call("POST", "agents", body);
+      assert.deepEqual([refused.status, refused.body.code], [status, code], JSON.stringify(body));
+    }
+    assert.equal((await ada.call("GET", "agents")).body.agents?.length, 2);
+    assert.deepEqual(published(), []);
+  });
+
+  test("a person has at most 20 agents, however many they ask for at once", async () => {
+    const ada = await newPerson();
+    for (let n = 0; n < 17; n++) await specialist(ada, `Agent ${n}`);
+    const asked = await Promise.all(
+      ["A", "B", "C", "D"].map((name) => ada.call("POST", "agents", { name })),
+    );
+    assert.deepEqual(asked.map(({ status }) => status).sort(), [200, 200, 409, 409]);
+    assert.equal(asked.find(({ status }) => status === 409)?.body.code, "too_many_agents");
+    // A removed one makes room.
+    const { agents = [] } = (await ada.call("GET", "agents")).body;
+    assert.equal(agents.length, 20);
+    await ada.call("DELETE", `agents/${agents.at(-1)?.id}`);
+    assert.equal((await ada.call("POST", "agents", { name: "E" })).status, 200);
   });
 
   test("a change the hub does not take is refused, and changes nothing", async () => {
@@ -599,6 +671,56 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     ]);
     // Ids only: never a title, which is the person's own words.
     assert.doesNotMatch(JSON.stringify(events), /offsite|designer|venue/);
+  });
+
+  test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {
+    const ada = await newPerson();
+    const lawyer = await specialist(ada, "Lawyer");
+    const cook = await specialist(ada, "Cook");
+    const [withLawyer, withMain, older] = [randomUUID(), randomUUID(), randomUUID()];
+    const withCook = randomUUID();
+    const begin = (id: string, agent?: string) =>
+      ada.call("PUT", `conversations/${id}`, { title: "Plans", ...(agent && { agent }) });
+    assert.equal((await begin(withLawyer, lawyer)).status, 200);
+    assert.equal((await begin(withCook, cook)).status, 200);
+    assert.equal((await begin(withMain, ada.main)).status, 200);
+    // As an older page starts one, which knows of no other agent.
+    assert.equal((await begin(older)).status, 200);
+    // Its next messages change nothing about whose it is.
+    await begin(withLawyer);
+    await begin(withLawyer, ada.main);
+
+    const agents = async () => {
+      const { conversations = [] } = (await ada.call("GET", "conversations")).body;
+      return Object.fromEntries(conversations.map(({ id, agent }) => [id, agent]));
+    };
+    const rest = { [withCook]: cook, [withMain]: ada.main, [older]: ada.main };
+    assert.deepEqual(await agents(), { ...rest, [withLawyer]: lawyer });
+    const one = await ada.call("GET", `conversations/${withLawyer}`);
+    assert.equal(one.body.conversation?.agent, lawyer);
+
+    await ada.call("DELETE", `agents/${lawyer}`);
+    assert.deepEqual(await agents(), { ...rest, [withLawyer]: ada.main });
+  });
+
+  test("a conversation begins only with a live agent of the person's own", async () => {
+    const ada = await newPerson("org_01WITH");
+    const grace = await newPerson("org_01WITH");
+    const removed = await specialist(ada, "Old");
+    await ada.call("DELETE", `agents/${removed}`);
+    published();
+    for (const [agent, status, code] of [
+      [removed, 404, "agent_not_found"],
+      [grace.main, 404, "agent_not_found"],
+      [randomUUID(), 404, "agent_not_found"],
+      ["main", 404, "agent_not_found"],
+      [7, 400, "invalid_conversation"],
+    ] as const) {
+      const refused = await ada.call("PUT", `conversations/${randomUUID()}`, { title: "x", agent });
+      assert.deepEqual([refused.status, refused.body.code], [status, code], String(agent));
+    }
+    assert.deepEqual((await ada.call("GET", "conversations")).body.conversations, []);
+    assert.deepEqual(published(), []);
   });
 
   test("a conversation the hub does not take is refused, and changes nothing", async () => {
@@ -905,6 +1027,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
   test("an answer from the Inbox reaches the turn that waits for it, as this person, once", async () => {
     const ada = await newPerson();
+    const chat = randomUUID();
+    const agent = await specialist(ada, "Lawyer");
+    await ada.call("PUT", `conversations/${chat}`, { title: "Write to Grace", agent });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_send" });
     const asked = asks("int_1", SEND);
     await hears(ada, "ses_send", turnOf(...asked));
     const id = await itemIn(ada);
@@ -922,12 +1048,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       (await ada.call("POST", `inbox/${id}`, { optionId: "deny" })).body.status,
       "already",
     );
+    const who = callerOf({ orgId: ada.org, personId: ada.person, role: "owner" });
     assert.deepEqual(given, [
       {
         session: "ses_send",
         answers: [{ interactionId: "int_1", optionId: "approve" }],
         options: {
-          auth: callerOf({ orgId: ada.org, personId: ada.person, role: "owner" }),
+          // With its chat's agent, for an answer that comes too late and begins a turn of its own.
+          auth: { ...who, attributes: { ...who.attributes, agent_id: agent } },
           idempotencyKey: eventId("inbox.answer", id, "approve"),
         },
       },
@@ -1189,6 +1317,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("a request from another site, or with no origin, is refused on every changing route", async () => {
     const ada = await newPerson();
     const changes: [string, string, object][] = [
+      ["POST", "agents", { name: "Evil" }],
       ["PATCH", `agents/${ada.main}`, { name: "Evil" }],
       ["DELETE", `agents/${ada.main}`, {}],
       ["PUT", "profile", { name: "Evil", timeZone: "", workStart: "", workEnd: "" }],
@@ -1204,7 +1333,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       }
     }
     assert.equal((await ada.call("GET", "agents", undefined, null)).status, 200, "reads need none");
-    assert.equal((await ada.call("GET", "agents")).body.agents?.[0]?.name, "Main");
+    const { agents } = (await ada.call("GET", "agents")).body;
+    assert.deepEqual(
+      agents?.map(({ name }) => name),
+      ["Main"],
+    );
     assert.deepEqual((await ada.call("GET", "conversations")).body.conversations, []);
     assert.deepEqual(published(), []);
   });
@@ -1367,6 +1500,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       path: string,
       body?: object,
       origin?: string | null,
+      more: Record<string, string> = {},
     ) {
       const route = chat.find((r) => r.method === method && r.path === `/eve/v1/${path}`);
       assert.ok(route, `${method} ${path}`);
@@ -1378,6 +1512,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           headers: {
             ...(cookie && { cookie }),
             ...(resolvedOrigin && { origin: resolvedOrigin }),
+            ...more,
           },
           body: body && JSON.stringify(body),
         }),
@@ -1400,6 +1535,52 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await say(ada.cookie), PAUSED);
       await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
       assert.match((await say(ada.cookie)).body.error, LET_THROUGH);
+    });
+
+    test("each chat is with its own agent: only that one being off stops it", async () => {
+      const ada = await newPerson();
+      const lawyer = await specialist(ada, "Lawyer");
+      const chats = { [lawyer]: randomUUID(), [ada.main]: randomUUID() };
+      for (const [agent, id] of Object.entries(chats))
+        await ada.call("PUT", `conversations/${id}`, { title: "Plans", agent });
+      /** Its first message, which names the chat, as eve's session is not there to go by. */
+      const first = (agent: string) =>
+        ask(ada.cookie, "POST", "session", { message: "Hi" }, undefined, {
+          "x-oryxa-chat": chats[agent] ?? "",
+        });
+      const turn = (agent: string, state: "idle" | "paused") =>
+        ada.call("PATCH", `agents/${agent}`, { state });
+
+      await turn(lawyer, "paused");
+      assert.deepEqual(await first(lawyer), PAUSED);
+      assert.match((await first(ada.main)).body.error, LET_THROUGH);
+      const next = (more?: Record<string, string>) =>
+        ask(ada.cookie, "POST", "session/:sessionId", { message: "Hi" }, undefined, more);
+      assert.deepEqual(await next({ "x-oryxa-chat": chats[lawyer] ?? "" }), PAUSED);
+      // Once the row has eve's session, that says it, whatever chat a page says it is in, or none.
+      await ada.call("PATCH", `conversations/${chats[lawyer]}`, { session: "session_x" });
+      assert.deepEqual(await next(), PAUSED);
+      assert.deepEqual(await next({ "x-oryxa-chat": chats[ada.main] ?? "" }), PAUSED);
+      assert.deepEqual(await ask(ada.cookie, "POST", "session/:sessionId/compact", {}), PAUSED);
+
+      await turn(lawyer, "idle");
+      await turn(ada.main, "paused");
+      assert.match((await first(lawyer)).body.error, LET_THROUGH);
+      assert.notEqual((await next()).body.code, "agent_paused");
+      assert.deepEqual(await first(ada.main), PAUSED);
+    });
+
+    test("a message for a chat that is not the person's goes to no agent", async () => {
+      const ada = await newPerson();
+      const grace = await newPerson(ada.workosOrg);
+      const hers = randomUUID();
+      await grace.call("PUT", `conversations/${hers}`, { title: "Hers" });
+      for (const chat of [hers, randomUUID(), "c1", "' or 1=1 --"]) {
+        const refused = await ask(ada.cookie, "POST", "session", { message: "Hi" }, undefined, {
+          "x-oryxa-chat": chat,
+        });
+        assert.deepEqual([refused.status, refused.body.code], [404, "conversation_not_found"]);
+      }
     });
 
     test("it is only that person's, and only their main agent", async () => {

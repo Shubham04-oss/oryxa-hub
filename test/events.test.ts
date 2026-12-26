@@ -16,6 +16,7 @@ import {
 
 const ORG = "0193c5a2-0000-7000-8000-000000000001";
 const PERSON = "0193c5a2-0000-7000-8000-000000000002";
+const AGENT = "0193c5a2-0000-7000-8000-000000000003";
 const BUS = "arn:aws:events:ap-south-1:000000000000:event-busv2/oryxa-hub-dev/EXAMPLE123";
 
 const settled = {
@@ -75,7 +76,7 @@ test("an event's id comes from the fact it describes, so a repeat has the same i
 });
 
 test("a finished turn is one turn.completed: who, ids and numbers, nothing else", async () => {
-  const event = completed({ org_id: ORG, person_id: PERSON, role: "owner" });
+  const event = completed({ org_id: ORG, person_id: PERSON, role: "owner", agent_id: AGENT });
   assert.deepEqual(event, {
     id: eventId("turn.completed", "ses_abc", "turn_3"),
     type: "turn.completed",
@@ -83,6 +84,7 @@ test("a finished turn is one turn.completed: who, ids and numbers, nothing else"
     time: "2026-12-18T09:00:02.600Z",
     org: ORG,
     person: PERSON,
+    agent: AGENT,
     session: "ses_abc",
     turn: "turn_3",
     data: {
@@ -186,7 +188,7 @@ test("an approval is approval.requested when it opens and approval.decided when 
     turn: "turn_3",
     interactionId: "int_1",
     tool: "change_profile",
-    attributes: { org_id: ORG, person_id: PERSON },
+    attributes: { org_id: ORG, person_id: PERSON, agent_id: AGENT },
     now: new Date(settled.endedAt),
   };
   const asked = approvalEvent(about);
@@ -197,6 +199,7 @@ test("an approval is approval.requested when it opens and approval.decided when 
     time: settled.endedAt,
     org: ORG,
     person: PERSON,
+    agent: AGENT,
     session: "ses_abc",
     turn: "turn_3",
     data: { tool: "change_profile" },
@@ -254,7 +257,7 @@ test("on AWS, the event goes to the bus by PutEvents, keyed for dedup and per-pe
     AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
   });
 
-  const event = completed({ org_id: ORG, person_id: PERSON });
+  const event = completed({ org_id: ORG, person_id: PERSON, agent_id: AGENT });
   assert.equal(await publish(event), true);
   assert.equal(seen.length, 1);
   const { req, body } = seen[0] as { req: IncomingMessage; body: Buffer };

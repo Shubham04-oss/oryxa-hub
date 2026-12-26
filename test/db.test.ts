@@ -330,6 +330,18 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
+  test("a conversation can never be with another person's agent", async () => {
+    const [theirs] = await transaction({ orgId: orgA, personId: a2 }, (query) =>
+      query<{ id: string }>("select id from agent"),
+    );
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query("update conversation set agent_id = $1", [theirs?.id]),
+      ),
+      /foreign key/,
+    );
+  });
+
   test("the hub cannot delete rows, nor write to the ledger and the audit log", async () => {
     for (const sql of [
       "delete from agent",

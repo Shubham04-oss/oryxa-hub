@@ -241,8 +241,10 @@ tests use the same stand-in in-process; no test calls AWS.
 - Each agent row carries `ask` or `do_anything`.
 - A tool that only reads never asks. A tool that changes something follows the level: on `ask` the
   turn pauses and the person gets an approval card in Chat (in their DM, once Slack is on); on
-  `do_anything` it runs. The level is read from the verified person's main agent row on every call
-  (`askFirst` in `agent/lib/permission.ts`), never from what the model says.
+  `do_anything` it runs. The level is read on every call from the row of the agent the chat is with, the
+  verified person's own (`askFirst` in `agent/lib/permission.ts`), never from what the model says. An
+  agent removed while its turn runs asks from then on, until the person's next message, which is the
+  main agent's.
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
 - Reading the outside world never asks, so it must not be able to carry anything out: `read_page`

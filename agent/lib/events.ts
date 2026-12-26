@@ -404,6 +404,7 @@ export function turnEvent(input: {
     // Absent for the local stand-in caller, which has no organization or person.
     org: one("org_id"),
     person: one("person_id"),
+    agent: one("agent_id"),
     session: input.session,
     turn: turn.turnId,
   };
@@ -468,6 +469,7 @@ export function approvalEvent(input: {
     time: input.now.toISOString(),
     org: one("org_id"),
     person: one("person_id"),
+    agent: one("agent_id"),
     session: input.session,
     turn: input.turn,
   };
@@ -518,6 +520,7 @@ export function toolEvent(input: {
     time: input.now.toISOString(),
     org: one("org_id"),
     person: one("person_id"),
+    agent: one("agent_id"),
     session: input.session,
     turn: input.turn,
     type,

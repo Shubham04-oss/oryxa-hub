@@ -187,8 +187,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
   type Asked = { interactionId: string; request: { prompt: string } };
 
   /** A chat whose first message goes to the person's Mac. */
-  async function begin() {
-    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY };
+  async function begin(more = {}) {
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...more };
     const began = await hub("POST", "session", { message: "Go on" }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
     const facts: Fact[] = [];
@@ -353,6 +353,65 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("turn.completed");
     assert.equal(composio.used.length, 1);
     assert.ok(!turn.facts.some(({ type }) => type === "interaction.opened"));
+  });
+
+  /** A chat with a new agent, which asks first, though the main one may do anything. */
+  async function withLawyer(name: string) {
+    type Made = { agent: { id: string } };
+    await db.superuser("update agent set permission = 'do_anything' where kind = 'main'");
+    const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
+    const change = { instructions: "Quote the clause." };
+    assert.equal((await hub("PATCH", `hub/agents/${agent.id}`, change)).status, 200);
+    const chat = randomUUID();
+    await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
+    return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
+  }
+
+  test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
+    const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");
+    const call = { name: DRAFT, input: email };
+    const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
+    assert.equal(first.type === "turn" && first.permission, "ask");
+    assert.match(JSON.stringify(first), /You are called .{0,4}Lawyer.*Quote the clause\./);
+    assert.doesNotMatch(JSON.stringify(first), /front door/);
+    // The main one may do anything; this one asks, and a yes keeps the turn with it.
+    const { data } = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
+    assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    await step(2, [
+      { type: "text", text: "All done." },
+      { type: "end", end: "done" },
+    ]);
+    const about = (type: HubEvent["type"], n = 0) =>
+      until(type, () => events.filter((e) => e.type === type && e.session === sessionId)[n]);
+    for (const type of ["approval.requested", "approval.decided", "tool.used", "turn.completed"])
+      assert.equal((await about(type as HubEvent["type"])).agent, lawyer, type);
+
+    // The next one, in our cloud, goes by the row alone: nothing names the chat. The hub put eve's
+    // session there itself, so a page that closed before it could say so changes nothing.
+    type Saved = { conversation: { session: string } };
+    const { conversation } = await look<Saved>(`conversations/${chat}`);
+    assert.equal(conversation.session, sessionId);
+    await about("conversation.changed");
+    assert.equal((await hub("POST", `session/${sessionId}`, { message: "And now?" })).status, 202);
+    assert.equal((await about("turn.completed", 1)).agent, lawyer);
+    assert.match(paid.join(), /Quote the clause\./);
+    assert.doesNotMatch(paid.join(), /front door/);
+  });
+
+  test("an agent removed while its turn waits: the main one goes on, in its own words", async () => {
+    const { lawyer, sessionId, facts, step } = await withLawyer("Paralegal");
+    const call = { name: DRAFT, input: email };
+    await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
+    await until("a question", () => facts.find(({ type }) => type === "interaction.opened"));
+    assert.equal((await hub("DELETE", `hub/agents/${lawyer}`)).status, 200);
+    assert.equal((await hub("POST", `session/${sessionId}`, { message: "Go on." })).status, 202);
+    await until("our cloud's answer", () => paid[0]);
+    assert.match(paid.join(), /front door/);
+    assert.doesNotMatch(paid.join(), /Quote the clause|Paralegal/);
+    assert.deepEqual(composio.used, []);
   });
 
   test("a tool of the hub's that the Mac was not offered runs for nobody, by its name either", async () => {

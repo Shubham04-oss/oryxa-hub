@@ -210,8 +210,9 @@ create unique index agent_name on agent (person_id, lower(name))
   where removed_at is null;
 ```
 
-The first build creates only `main` rows. `specialist` rows arrive with milestone 4, along with a
-column for which tools each may use.
+Signing in creates the `main` row. The person makes the others, `specialist` rows, at most 20 in all
+**(call)** (ORY-409). `0011_conversation_agent.sql` adds `unique (person_id, id)`, the key a
+conversation points at. Every agent has the same tools until a column says which each may use.
 
 A new agent starts at `ask` **(call)**. The person raises it to `do_anything` when they trust it.
 
@@ -246,9 +247,11 @@ create table conversation (
   id             uuid not null,                  -- the web app's, as in /chat/:id
   session_id     text,                           -- eve's, once the first message is accepted
   title          text not null,                  -- its first line, 1 to 80 characters
+  agent_id       uuid,                           -- whom it is with; null is the main agent
   created_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
-  primary key (person_id, id)
+  primary key (person_id, id),
+  foreign key (person_id, agent_id) references agent (person_id, id)
 );
 
 create index conversation_recent on conversation (person_id, last_active_at desc);
@@ -263,6 +266,12 @@ The web app picks the id before the first message, so the key is the person and 
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
 first line of the first message and never changes; nothing renames or removes a conversation yet,
 as the Chat page offers neither **(call)**.
+
+A conversation is with one agent (ORY-409, `0011_conversation_agent.sql`), named as it begins and never
+changed by a message. This row is the only place that says so: the channel reads it as each message
+comes and keeps the id on the turn's verified caller (`withAgent` in `agent/lib/agents.ts`), where the
+turn's instructions, permission, off switch and events find it. Removing an agent sets its
+conversations back to null, so the main agent goes on with them. A brief is the main agent's.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
@@ -301,7 +310,7 @@ create table usage_ledger (
   occurred_at        timestamptz not null,
   org_id             uuid not null,
   person_id          uuid not null,
-  agent_id           uuid,                      -- turn events carry no agent yet
+  agent_id           uuid,                      -- absent for a brief, and before ORY-409
   session_id         text not null,
   turn_id            text not null,
   body               text not null check (body in ('cloud', 'local')),
@@ -541,7 +550,10 @@ The row events name their rows by id, never by name: an organization's name is t
   **(call)**, so all three of a first sign-in's events share that person's event group and arrive
   in order.
 - `person.created`: `via` is how the person arrived, `workos` today (`slack` is allowed for later).
-- `agent.created`: `kind` is `main` today; `agent` is the new agent's id.
+- `agent.created`: `kind` is `main` for the one a sign-in creates, `specialist` for one the person
+  makes; `agent` is the new agent's id.
+- A turn's own events (`turn.*`, `approval.*`, `tool.used`) carry `agent`, the one its conversation is
+  with. A brief's turn carries none, nor does the first turn from a page that names no chat.
 - `agent.changed`: `fields` names the columns that changed (`name`, `job`, `instructions`,
   `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
 - `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.

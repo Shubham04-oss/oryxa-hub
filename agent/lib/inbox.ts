@@ -1,6 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type Interaction, interaction } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
+import { withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -132,9 +133,10 @@ export async function answerItem(
     if (!(await settle("answered", choice.slice(0, 200)))) return "already";
     try {
       // ponytail: an answer in the chat, or a stop, in the moment since the read makes this one a new
-      // message, as it would from the chat; eve has no way yet to answer only what is open.
+      // message, as it would from the chat; eve has no way yet to answer only what is open. So it
+      // names its agent too.
       await session.respond([{ interactionId: item.interaction_id, ...given }], {
-        auth: callerOf(person),
+        auth: await withAgent(callerOf(person), { session: item.session_id }),
         // The same for the same answer on another try, so one that did arrive is never sent twice.
         idempotencyKey: eventId("inbox.answer", id, "text" in given ? given.text : given.optionId),
       });

@@ -8,11 +8,20 @@ import {
   eveChannel,
 } from "eve/channels/eve";
 import type { Session } from "eve/sessions";
+import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
-import { refuseWhenOff, refuseWithoutMac, seated } from "#lib/hub-routes.ts";
+import {
+  chatOf,
+  refuseUnknownChat,
+  refuseWhenOff,
+  refuseWithoutMac,
+  saveSession,
+  seated,
+} from "#lib/hub-routes.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
 
+const BEGIN_PATH = "/eve/v1/session";
 const SESSION_PATH = "/eve/v1/session/:sessionId";
 const COMPACT_PATH = "/eve/v1/session/:sessionId/compact";
 
@@ -29,17 +38,23 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
   };
 }
 
-/** `auth`, whose caller also has the seat at their Mac that the request asks for. */
-const withSeat =
+/**
+ * `auth`, whose caller also has the seat at their Mac that the request asks for and, for anything
+ * that can begin a turn, the agent its chat is with.
+ */
+const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
   async (request) => {
     const caller = await auth(request);
-    return caller && seated(request, caller);
+    if (!caller) return caller;
+    const sitting = seated(request, caller);
+    return request.method === "POST" ? withAgent(sitting, chatOf(request)) : sitting;
   };
 
-/** Refuses a new message while the person's main agent is off, or for a Mac that is not there. */
+/** Refuses a new message to an agent that is off, in no chat of theirs, or for a Mac not there. */
 async function refuseMessage(request: Request, caller: EveAuthResult | null): Promise<void> {
-  await refuseWhenOff(personOf(caller));
+  refuseUnknownChat(request, caller);
+  await refuseWhenOff(caller);
   refuseWithoutMac(request, caller);
 }
 
@@ -91,10 +106,33 @@ function isHttpRoute(route: RouteDefinition): route is HttpRouteDefinition {
 }
 
 /**
- * Closes the two session-route bypasses of `onMessage`'s refusals (`refuseMessage`):
- * `/compact` (which runs model summarization) and stale `answers` (which eve turns into a new
- * user message when no interaction awaits them). Auth and Origin checks still run first, and
- * `answers` are checked only after eve verifies session membership.
+ * Puts eve's new session on the row of the chat it began in, before the page hears of it: from then
+ * on the row says which agent any message is for, even from a page that never told us the session.
+ */
+async function keepSession(
+  request: Request,
+  response: Response,
+  caller: EveAuthResult,
+  waitUntil: RouteHandlerArgs["waitUntil"],
+) {
+  const person = personOf(caller);
+  const { chat } = chatOf(request);
+  const session = response.headers.get("x-eve-session-id");
+  if (!person || !chat || !session) return;
+  try {
+    await saveSession(person, chat, session, waitUntil);
+  } catch (error) {
+    // The message is on its way, and the page records it too. Ids only.
+    const name = error instanceof Error ? error.name : typeof error;
+    console.error("session not kept", { session, error: name });
+  }
+}
+
+/**
+ * Keeps the session of each new chat, and closes the two session-route bypasses of `onMessage`'s
+ * refusals (`refuseMessage`): `/compact` (which runs model summarization) and stale `answers` (which
+ * eve turns into a new user message when no interaction awaits them). Auth and Origin checks still
+ * run first, and `answers` are checked only after eve verifies session membership.
  */
 export function guardEveRoutes(
   routes: readonly RouteDefinition[],
@@ -102,6 +140,18 @@ export function guardEveRoutes(
 ): RouteDefinition[] {
   return routes.map((route) => {
     if (!isHttpRoute(route) || route.method.toUpperCase() !== "POST") return route;
+    if (route.path === BEGIN_PATH) {
+      return {
+        ...route,
+        async handler(request, args) {
+          const caller = await routeAuth(request, auth);
+          if (caller instanceof Response) return caller;
+          const response = await route.handler(request, args);
+          await keepSession(request, response, caller, args.waitUntil);
+          return response;
+        },
+      };
+    }
     if (route.path === COMPACT_PATH) {
       return {
         ...route,
@@ -160,7 +210,7 @@ export function guardEveRoutes(
 
 // The web app's signed-in people first. localDev() stays last (unwrapped so eve recognizes it),
 // so `eve dev` works without WorkOS; everywhere else it skips, and unauthenticated requests fail.
-const auth: readonly EveAuthFn[] = [oncePerRequest(withSeat(workosAuth())), localDev()];
+const auth: readonly EveAuthFn[] = [oncePerRequest(withTurn(workosAuth())), localDev()];
 const base = eveChannel({
   auth,
   // Every new message comes through here. Reading a conversation, stopping a turn and answering

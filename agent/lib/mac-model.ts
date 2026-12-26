@@ -311,7 +311,14 @@ function writer(emit: (part: Part) => void) {
   };
 }
 
-type Sitting = { person: Person; app: Seat; session: string; turn: string };
+type Sitting = {
+  person: Person;
+  /** Which of theirs; null is the main one. */
+  agent: string | null;
+  app: Seat;
+  session: string;
+  turn: string;
+};
 
 /**
  * Hears the rest of a reply that paused, and posts it once, whole. Out here, so that a day's wait
@@ -372,9 +379,9 @@ export function macModel(seat: Sitting) {
       untold = ran;
       step = { type: "result", turn, at, ...answer };
     } else {
-      const permission = await permissionOf(person);
-      const agent = { about, permission, tools: offered };
-      step = { type: "turn", session, turn, at, app, ...asked, ...agent };
+      const permission = await permissionOf(person, seat.agent);
+      const set = { about, permission, tools: offered };
+      step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();
 
