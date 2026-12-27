@@ -1485,6 +1485,30 @@ describe("beside the panel", () => {
     expect(await watched({ status: "busy", view: { prompts: [waits] } })).toBe("waiting");
   });
 
+  it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {
+    const show = vi.fn(async () => {});
+    window.thisMac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
+    onTestFinished(() => void delete window.thisMac);
+    const [step] = clicking.parts;
+    const seen = {
+      ...step,
+      state: "completed",
+      output: { browser: "mac", url: "https://a.test/" },
+    };
+    const parts = [seen, { ...step, callId: "c" }];
+    const now = { status: "busy", view: { active: { turnId: "t" } } };
+    const { at } = await open({ ...now, messages: [{ ...clicking, parts }] }, <PanelProbe />);
+    expect(panel.onMac).toBe(true);
+    await press("button", "Watch", at);
+    expect(panel).toMatchObject({ open: true, view: "browser", page: undefined });
+    expect(show).toHaveBeenCalledWith("agent");
+    // The same chat, on another computer.
+    delete window.thisMac;
+    const other = await open({ ...now, messages: [{ ...clicking, parts }] }, <PanelProbe />);
+    expect(named("button", "Watch", other.at)).toBeUndefined();
+    expect(panel.page).toBeUndefined();
+  });
+
   it("Watch opens the browser there, and goes while it shows or once the turn is over", async () => {
     const now = { messages: [clicking], status: "busy", view: { active: { turnId: "t" } } };
     const { at } = await open(now, <PanelProbe />);

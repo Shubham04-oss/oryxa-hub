@@ -5,10 +5,10 @@ import { flushSync } from "react-dom";
 import type { MacBrowserBridge, MacPage } from "./data/this-mac.ts";
 import { usePanel } from "./panel.tsx";
 import { pathOf, site } from "./tool-row.tsx";
-import { IconButton, Loading, Notice, PanelCard } from "./ui.tsx";
+import { Button, IconButton, Loading, Mascot, Notice, PanelCard } from "./ui.tsx";
 
 export function MacBrowser() {
-  const { wide, setWide, setSlot } = usePanel();
+  const { wide, setWide, setSlot, doing, onMac } = usePanel();
   const [now, setNow] = useState<MacPage | null>(null);
   const [typed, setTyped] = useState<string>();
   const [refused, setRefused] = useState(false);
@@ -31,6 +31,11 @@ export function MacBrowser() {
     } else setRefused(true);
   };
   const lost = now?.failed && !now.loading;
+  const agents = now?.whose === "agent";
+  const using = agents && onMac && doing === "working";
+  let words = agents ? "Your agent’s page." : "Your agent has a page open.";
+  if (using) words = "Your agent is using this page, on your Mac.";
+  else if (agents && onMac && doing === "waiting") words = "Your agent is waiting for you.";
   return (
     <div className="page-slot">
       <form
@@ -112,10 +117,22 @@ export function MacBrowser() {
           )}
         </div>
       )}
-      {wide && (
-        <div className="browser-foot" data-wide>
-          <span />
-          <div className="browser-composer" ref={composer} />
+      {(wide || agents || now?.other) && (
+        <div className="browser-foot" data-wide={wide || undefined}>
+          {agents || now?.other ? (
+            <p role="status" className="browser-now">
+              <Mascot size={26} className={`mascot ${using ? "nod" : "bob"}`} />
+              <span className="trunc">{words}</span>
+            </p>
+          ) : (
+            <span />
+          )}
+          {wide && <div className="browser-composer" ref={composer} />}
+          {now?.other && (
+            <Button small onClick={() => void browser.show(agents ? "person" : "agent")}>
+              {agents ? "Your page" : "See it"}
+            </Button>
+          )}
         </div>
       )}
     </div>

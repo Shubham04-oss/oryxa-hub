@@ -482,15 +482,30 @@ export function Conversation(props: {
   );
 
   const working = agent.status === "busy";
-  useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined);
   const running = activeTurn(agent.view);
   const browser = lastBrowser(agent.messages);
+  // A page in the Mac app's own Browser has no picture to send for: the app draws it.
+  const onMac = browser?.id === "mac";
+  useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined, onMac);
+  const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
   // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
   const activeBrowser =
     browser ?? (heldBrowser ? { id: "current", url: heldBrowser.url } : undefined);
   const asking = prompts.some((p) => p.call?.name === "browser_act");
+  const watchMac =
+    macBrowser &&
+    (() => {
+      panel.show("browser");
+      void macBrowser.show("agent");
+    });
+  const watchComputer =
+    panel.pip || (panel.open && panel.view === "computer")
+      ? undefined
+      : () => panel.show("computer");
+  // Before its first page is there, one that is asked for from this Mac is opened on it.
+  const watch = onMac || (!browser && macBrowser) ? watchMac : watchComputer;
 
   // Refresh app connection states on mount and whenever this window regains focus while a
   // connect_app card is waiting in the thread, so returning from OAuth switches it to Carry on.
@@ -598,11 +613,7 @@ export function Conversation(props: {
         }}
         failure={sendFailure ?? streamFailure}
         planet={!panel.open}
-        onWatch={
-          panel.pip || (panel.open && panel.view === "computer")
-            ? undefined
-            : () => panel.show("computer")
-        }
+        onWatch={watch}
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}
         draft={draft}
@@ -638,7 +649,7 @@ export function Conversation(props: {
           );
         }}
       />
-      {activeBrowser && (
+      {activeBrowser && !onMac && (
         <AgentBrowser
           key={activeBrowser.id}
           at={activeBrowser}

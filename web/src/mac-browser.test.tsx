@@ -7,7 +7,9 @@ import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, press, type } from "./test-kit.tsx";
 
-const page = {
+const page: MacPage = {
+  whose: "person",
+  other: false,
   url: "https://pipeline.example/pricing?plan=team",
   loading: false,
   back: true,
@@ -28,6 +30,7 @@ const mac = {
   go: vi.fn(async (_typed: string) => true),
   act: vi.fn(async () => {}),
   place: vi.fn(async () => {}),
+  show: vi.fn(async (_whose: string) => {}),
 };
 
 beforeEach(() => {
@@ -229,6 +232,39 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
   await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
   expect(document.activeElement).not.toBe(field());
   settings.remove();
+});
+
+describe("the agent's page", () => {
+  const foot = () => document.querySelector(".browser-foot")?.textContent;
+
+  it("says whose it is, and what the agent of this chat does there", async () => {
+    await open();
+    expect(foot()).toBeUndefined();
+    await act(async () => tell({ ...page, whose: "agent" }));
+    // What the agent of the open chat is doing may be about another page.
+    await act(async () => panel.setDoing("working"));
+    expect(foot()).toBe("Your agent’s page.");
+    await act(async () => panel.setDoing("working", true));
+    expect(foot()).toBe("Your agent is using this page, on your Mac.");
+    await act(async () => panel.setDoing("waiting", true));
+    expect(foot()).toBe("Your agent is waiting for you.");
+    await act(async () => panel.setDoing(undefined, true));
+    expect(foot()).toBe("Your agent’s page.");
+  });
+
+  it("and the person's are a press apart", async () => {
+    await open({ ...page, other: true });
+    expect(foot()).toContain("Your agent has a page open.");
+    await press("button", "See it");
+    expect(mac.show).toHaveBeenLastCalledWith("agent");
+    await act(async () => tell({ ...page, whose: "agent", other: true }));
+    await press("button", "Your page");
+    expect(mac.show).toHaveBeenLastCalledWith("person");
+    // Both stay there with the window filled, round the message box.
+    await press("button", "Expand");
+    expect(foot()).toContain("Your agent’s page.");
+    expect(document.querySelector(".browser-composer")).not.toBeNull();
+  });
 });
 
 describe("a link in the chat", () => {
