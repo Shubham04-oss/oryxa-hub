@@ -54,7 +54,8 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   Terminal window, which is the person's: the agent has its own commands. Typing asks before each letter
   which field has the keys, and on whose site, since a page can hand them on. While the mouse is used,
   every other site's frame on the page is kept from taking it, since a page can bring one under the
-  pointer. Each frame is asked for itself, apart from the page's own scripts. A step carries the hub's
+  pointer. Each frame is asked for itself, apart from the page's own scripts; where none says that the
+  pointer came to it, the step is refused. Of several tabs it is the one in front. A step carries the hub's
   `id`: `{"action":"stop","id":…}` ends it, also one still waiting for the machine to wake, and never
   wakes a machine itself.
 

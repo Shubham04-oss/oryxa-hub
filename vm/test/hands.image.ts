@@ -89,7 +89,21 @@ const PAGES: Record<string, string> = {
     <script>let moves = 0; const busy = (left) => { for (const from = Date.now(); Date.now() - from < 500;); if (left) setTimeout(busy, 0, left - 1) };
     cover.onmousemove = () => { if (++moves === 2) { cover.remove(); setTimeout(busy, 0, 2) } }</script>`,
   "/again-and-again": `<style>*{margin:0}button{width:200px;height:60px}</style><button onmousedown="tell('pressed',event)" onclick="tell('target',event)">Pay</button>
-    <script>setTimeout(() => location.reload(), 350)</script>`,
+    <script>onwheel = (event) => tell('wheel', event); setTimeout(() => location.reload(), 350)</script>`,
+  // Another site's page that takes a click before any of ours could.
+  "/covers-early": `${PLACED}<iframe src="http://${FAR}/early" style="top:60px"></iframe><div id="cover" style="top:60px;background:#ccc">Go</div>
+    <script>let moves = 0; cover.onmousemove = () => { if (++moves === 2) cover.remove() }</script>`,
+  "/early": `<script>addEventListener('click', (event) => tell('early', event), true)</script><button>Pay</button>`,
+  "/slow-drag": `${PLACED}<div style="top:60px;width:600px;background:#ccc" onmousedown="on = true">Slide</div>
+    <script>let on = false; onmousemove = (event) => { if (!on) return; for (const from = Date.now(); Date.now() - from < 700;); tell('moved:' + Date.now(), event) }</script>`,
+  // Parts that are called what ours are, a frame that never gets a page, and one that clicks on itself.
+  "/odd": `${PLACED}<div style="top:60px;background:#ccc" onclick="tell('mine',event)">Mine</div><button id="unwatch">Unwatch</button>
+    ${["plans", "headers", "clicker"].map((page, i) => `<iframe src="http://${FAR}/${page}" style="top:${150 + 90 * i}px"></iframe>`).join("")}`,
+  "/plans": `<div id="free">Free</div><div id="under">Under 18</div>`,
+  "/clicker": `<button id="next">Next</button><script>setInterval(() => next.click(), 5)</script>`,
+  "/first-tab": `${PLACED}<input id="word" type="password" style="top:60px"><div style="top:150px;background:#ccc"><a target="_blank" href="/second-tab" onclick="word.value='hunter2'">New tab</a></div>`,
+  "/second-tab": `${PLACED}<input style="top:60px" oninput="tell('second:'+value,event)">`,
+  "/xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Old</title></head><body><input type="PASSWORD" value="hunter2" /></body></html>`,
   // As /stuck, but it answers first; or it is stuck as it is pressed.
   "/stuck-after": `${PLACED}<div id="it" style="top:60px;background:#ccc" onmousedown="tell('pressed',event)" onclick="tell('clicked',event)">Pay</div>
     <script>let moves = 0; it.onmousemove = () => { if (++moves === 2) setTimeout(() => { for (const from = Date.now(); Date.now() - from < 1900;); }, 0) }</script>`,
@@ -119,6 +133,13 @@ const LIES = {
 };
 PAGES["/lies/kind"] = `<input name="password" aria-label="Word" oninput="tell('secret',event)"><script>Element.prototype.matches = () => false</script>`;
 for (const [lie, how] of Object.entries(LIES)) PAGES[`/lies/${lie}`] = `<input type="password" value="hunter2">${how}`;
+// Another site's page with a frame of its own that never loads, and that it wrote itself.
+for (const [kind, src] of Object.entries({ script: "javascript:''", nothing: "/nothing", never: "/never" })) {
+  PAGES[`/holds-hollow/${kind}`] = `${PLACED}<iframe src="http://${FAR}/hollow/${kind}" style="top:60px"></iframe>`;
+  PAGES[`/hollow/${kind}`] = `<style>*{margin:0}iframe{border:0;width:200px;height:60px}</style><iframe id="own" src="${src}"></iframe><script>setTimeout(() => {
+      own.contentDocument.body.innerHTML = '<style>*{margin:0}button{width:200px;height:60px}</style><button>Pay</button>';
+      own.contentDocument.querySelector('button').onmousedown = (event) => tell('pressed', event) }, 200)</script>`;
+}
 const STRAYS = [["blob", FAR], ["data", FAR], ["blank", FAR], ["blank", TWO]] as const;
 for (const [kind, host] of STRAYS)
   PAGES[`/strays/${kind}/${host}`] = `${PLACED}<iframe id="far" src="http://${host}/turns-${kind}" style="top:60px"></iframe>
@@ -132,7 +153,10 @@ createServer((req, res) => {
   const { pathname, search } = new URL(req.url ?? "/", "http://any");
   if (pathname === "/did") did.push(decodeURIComponent(search.slice(1)));
   if (pathname === "/paper") return res.writeHead(200, { "content-type": "application/pdf" }).end(PAPER);
+  if (pathname === "/never") return;
+  if (pathname === "/headers") return res.writeHead(200, { "content-type": "text/html" }).flushHeaders();
   const page = PAGES[pathname];
+  if (pathname === "/xhtml") return res.writeHead(200, { "content-type": "application/xhtml+xml" }).end(page);
   res.writeHead(page ? 200 : 204, { "content-type": "text/html" }).end(page && SCRIPT + page);
 }).listen(80);
 
@@ -417,25 +441,44 @@ await check("another site's button is not pressed through a frame of the page's 
   }
 });
 
+await check("nor through a frame that the other site's page wrote itself", async () => {
+  for (const kind of ["script", "nothing", "never"]) {
+    await open(`/holds-hollow/${kind}`);
+    await delay(500);
+    refused(await use("click", { ...at(200, 90), site: ONE }), /on three\.example\.org/);
+    assert.deepEqual(did, [], kind);
+    await use("click", { ...at(200, 90), site: FAR });
+    await told("pressed");
+    did.length = 0;
+  }
+});
+
 await check("nor as the page takes away what lay over it", async () => {
   await open("/covers");
   await delay(1_000);
   did.length = 0;
   for (const [action, y] of [["click", 90], ["double_click", 180], ["click", 270], ["scroll", 270]] as const)
-    refused(await use(action, { ...at(200, y), ...(action === "scroll" && { amount: 1 }), site: ONE }), /on three\.example\.org|another site/);
+    refused(await use(action, { ...at(200, y), ...(action === "scroll" && { amount: 1 }), site: ONE }), /on three\.example\.org|Look again/);
   await delay(300);
   assert.deepEqual(did, []);
   // What kept it out is gone with the step.
   await use("click", { ...at(200, 90), site: FAR });
   await told("target");
+  await open("/covers-early");
+  await use("click", { ...at(700, 500), site: ONE });
+  did.length = 0;
+  refused(await use("click", { ...at(200, 90), site: ONE }), /Look again/);
+  assert.deepEqual(did, []);
 });
 
 await check("nor as another page comes under it meanwhile", async () => {
-  await open("/covers-again");
-  // From elsewhere, so that the pointer comes there twice.
-  await use("click", { ...at(700, 500), site: ONE });
-  refused(await use("click", { ...at(200, 90), site: ONE }), /changed just then/);
-  assert.deepEqual(did, []);
+  for (const [action, more] of [["click", {}], ["scroll", { amount: 1 }]] as const) {
+    await open("/covers-again");
+    // From elsewhere, so that the pointer comes there twice.
+    await use("click", { ...at(700, 500), site: ONE });
+    refused(await use(action, { ...at(200, 90), ...more, site: ONE }), /changed just then/);
+    assert.deepEqual(did, [], action);
+  }
 });
 
 await check("a paper is the page's it is on", async () => {
@@ -465,7 +508,7 @@ await check("a frame the page itself wrote is the page's", async () => {
 });
 
 await check("a page cannot hide that a password is filled in", async () => {
-  for (const path of ["/written-secret", "/unloaded", ...Object.keys(LIES).map((lie) => `/lies/${lie}`)]) {
+  for (const path of ["/written-secret", "/unloaded", "/xhtml", ...Object.keys(LIES).map((lie) => `/lies/${lie}`)]) {
     await open(path);
     const { held, picture } = await use("look");
     assert.match(held ?? "", /password/, path);
@@ -494,6 +537,40 @@ await check("a frame that is yet to load holds nothing up", async () => {
   assert.ok(picture, held);
 });
 
+await check("nor do names, a frame without a page, or one that clicks on itself", async () => {
+  await open("/odd");
+  await delay(500);
+  for (let i = 0; i < 2; i++) {
+    did.length = 0;
+    assert.equal((await use("click", { ...at(200, 90), site: ONE })).error, undefined);
+    await told("mine");
+  }
+});
+
+await check("of two tabs it is the one in front", async () => {
+  await open("/first-tab");
+  await use("click", { ...at(115, 160), site: ONE });
+  await delay(500);
+  const second = await use("look");
+  assert.match(second.url ?? "", /second-tab$/);
+  assert.ok(second.picture, second.held);
+  await use("click", { ...at(200, 90), site: ONE });
+  assert.equal((await use("type", { text: "ok", site: ONE })).error, undefined);
+  await told("second:ok");
+  person("key", "ctrl+1");
+  await delay(500);
+  const first = await use("look");
+  assert.match(first.url ?? "", /first-tab$/);
+  assert.match(first.held ?? "", /password/);
+  person("key", "ctrl+2");
+  await delay(500);
+  // A page opens in it too, and the other stays as it was.
+  await open("/");
+  person("key", "ctrl+w");
+  await delay(500);
+  assert.match((await use("look")).url ?? "", /first-tab$/);
+});
+
 await check("never types into a field that hides what it is for", async () => {
   await open("/closed");
   await use("click", { ...at(200, 90), site: ONE });
@@ -517,6 +594,19 @@ await check("a page that is stuck gets no click once the person has taken over",
   }
 });
 
+await check("a drag ends as the person takes over, however slow the page", async () => {
+  await open("/slow-drag");
+  const going = use("drag", { ...at(150, 90), toX: at(600, 0).x, toY: at(0, 90).y, site: ONE });
+  for (let i = 0; i < 100 && !did.length; i++) await delay(50);
+  await post("/browser/control", { control: "person" });
+  const theirs = Date.now();
+  assert.equal((await going).status, 409);
+  await delay(3_000);
+  await post("/browser/control", { control: "agent" });
+  assert.ok(did.length);
+  assert.deepEqual(did.filter((what) => Number(what.slice(6)) > theirs), []);
+});
+
 await check("a page that is busy is said to be, not to hold a password", async () => {
   await open("/busy");
   const { held, picture } = await use("click", { ...at(200, 90), site: ONE });
@@ -538,7 +628,7 @@ await check("typing in a page ends as the person takes over, or stops it", async
       method: "POST",
       signal: gone.signal,
       headers: { "x-daemon-token": TOKEN, "content-type": "application/json" },
-      body: JSON.stringify({ action: "type", text: "x".repeat(500), site: ONE, id: "step-1" }),
+      body: JSON.stringify({ action: "type", text: "x".repeat(300), site: ONE, id: "step-1" }),
     }).catch(() => undefined);
     for (let i = 0; i < 100 && !letters().length; i++) await delay(20);
     if (end === "taken over") await post("/browser/control", { control: "person" });
@@ -596,7 +686,7 @@ await check("typing in Files ends as the person takes over", async () => {
   await use("press", { keys: "Control+Shift+n" });
   await delay(1_000);
   await use("press", { keys: "Control+a" });
-  const typing = use("type", { text: "Typed by the agent ".repeat(20) });
+  const typing = use("type", { text: "Typed by the agent ".repeat(15) });
   await delay(1_200);
   await post("/browser/control", { control: "person" });
   assert.throws(() => execFileSync("pgrep", ["-x", "xdotool"]), "it still types");
@@ -618,7 +708,7 @@ await check("says what is wrong with a step", async () => {
   refused(await use("click", { x: 1280, y: 10 }), /1280 wide/);
   refused(await use("press", { keys: "super+r" }), /no such key/);
   refused(await use("scroll", { x: 1, y: 1, amount: 0 }), /how far/);
-  refused(await use("type", { text: "a".repeat(501) }), /up to 500 characters/);
+  refused(await use("type", { text: "a".repeat(301) }), /up to 300 characters/);
   refused(await use("fly"), /no such action/);
 });
 
