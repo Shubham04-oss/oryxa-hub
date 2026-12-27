@@ -56,7 +56,7 @@ export default defineTool({
   description:
     "See the screen of the person's cloud computer, 1280 by 800 pixels, and use its mouse and keys. " +
     "Every step shows you the screen after it. For what browser_open and browser_act cannot do on a " +
-    "web page, such as a drawing, a map or dragging, and for the windows on its desktop. Never a " +
+    "web page, such as a drawing, a map or dragging, and for the Files window on its desktop. Never a " +
     "password or a code, and never the last step of paying, sending or posting: ask the person to " +
     "do those there themselves.",
   inputSchema,

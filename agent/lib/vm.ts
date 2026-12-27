@@ -411,6 +411,9 @@ const SAFE_PAGE_REFUSALS: readonly RegExp[] = [
   /^Nothing has the keys\. Click where they should go first\.$/,
   /^Another window took the keys halfway\. Look again\.$/,
   /^The page does not answer\. Look at it again\.$/,
+  /^Whose that part of the page is cannot be told\. Ask the person to take over for it\.$/,
+  /^That field hides what it is for\. Ask the person to take over for it\.$/,
+  /^The browser was closed just now, most likely as the person stopped the computer\. Say so, and go on only if they ask\.$/,
 ];
 /** What goes before the reason when typing was cut short. */
 const CUT_SHORT = /^Only the first \d{1,3} characters went in\. /;

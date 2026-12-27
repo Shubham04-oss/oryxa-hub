@@ -134,6 +134,9 @@ test("what the machine refuses is told in its words, and anything else in ours",
     "Only the first 12 characters went in. That is on ads.example. To use the mouse or the keys there, name it as the site.",
     "The page does not answer. Look at it again.",
     "Another window took the keys halfway. Look again.",
+    "Only the first 3 characters went in. Whose that part of the page is cannot be told. Ask the person to take over for it.",
+    "That field hides what it is for. Ask the person to take over for it.",
+    "The browser was closed just now, most likely as the person stopped the computer. Say so, and go on only if they ask.",
   ]) {
     standIn.state.screen = { error };
     await assert.rejects(use({ action: "type", text: "a" }, ctx()), { message: error });
