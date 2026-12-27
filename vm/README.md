@@ -41,6 +41,11 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   Known limits: only a US keyboard's characters reach Terminal and Files, nothing can be pasted into
   them yet, and Files has no viewer for what it lists. A program left running in Terminal does not
   keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
+- **Mouse and keys (`daemon/hands.ts`)**: `/browser/computer` takes one step of the agent's and answers
+  with a picture of the screen (`maim`). On a web page it goes through Playwright, never the screen, only
+  on the site the call names, and never while a field for a password, a code or a card is filled in; in
+  Files and on the dock it goes through `xdotool`. It refuses the browser's own bar and menus, and keys
+  for the Terminal window.
 - **R2 Persistence** (both snapshots encrypted with per-user, per-purpose HKDF-SHA256 + AES-256-GCM
   with AAD `${orgId}:${personId}:${purpose}`):
   - `vms/${orgId}/${personId}/workspace.tar.zst.enc`
@@ -49,7 +54,8 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
 ## Check the desktop
 
 `test/desktop.image.ts` uses the desktop in its own image as a person would, through the live view.
-CI runs it when `vm/` changes; its first lines say how to run it by hand.
+`test/hands.image.ts` uses it as the agent does, with the mouse and the keys on pages of its own. CI
+runs both when `vm/` changes; their first lines say how to run them by hand.
 
 ## Owner Deployment Runbook
 
