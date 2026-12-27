@@ -250,8 +250,8 @@ describe("the noVNC live picture", () => {
     // Paste, close, quit, settings: and ⌘ by itself, which the computer would take for Alt.
     for (const key of ["Meta", "v", "V", "w", "q", ","])
       expect(press(key, { metaKey: true })).toBe("the Mac's");
-    // Select All would mark the whole app: the picture is no text of its own.
-    expect(press("a", { metaKey: true })).toBe("taken");
+    // Select All would mark the whole app, and Undo take back what was typed in the message box.
+    for (const key of ["a", "z", "Z"]) expect(press(key, { metaKey: true })).toBe("taken");
     expect(heard).toEqual([]);
     // The computer's own copy and paste, and every other key.
     expect(press("v", { ctrlKey: true })).toBe("taken");

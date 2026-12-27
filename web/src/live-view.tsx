@@ -91,8 +91,8 @@ export function connectLiveView(params: {
   const onKeyDown = (event: KeyboardEvent) => {
     if (currentControl !== "person" || !event.metaKey) return;
     event.stopPropagation();
-    // The Mac's Select All would mark the whole app.
-    if (event.key.toLowerCase() === "a") event.preventDefault();
+    // The Mac's Select All would mark the whole app, and its Undo change what is in the message box.
+    if (/^[az]$/i.test(event.key)) event.preventDefault();
   };
 
   const onVisibility = () => {
