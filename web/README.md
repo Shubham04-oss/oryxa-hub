@@ -66,6 +66,7 @@ and the top-level `code` of the JSON body.
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
+| `409 not_asked` | Nothing: the answer came after its card had closed, and the card goes as the page hears of that |
 | `409 agent_paused` | "Your agent is off.", or its name, with "Turn on"; the message stays in the box |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
@@ -78,10 +79,10 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 
 | What | Where | Gone when |
 | --- | --- | --- |
-| A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
+| A message sent while the agent is off, until it is turned on, or while another one is still being stopped | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
-| Who answers in the Mac app, Claude, Codex or our cloud, and where their commands and files go (`oryxa.seat`) | `localStorage`, for that person | They sign out |
+| Who answers in the Mac app, Claude, Codex or our cloud, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | The panel's width, whether it is open, and whether the sidebar is | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
@@ -172,14 +173,33 @@ checks it), and shows or hides the panel on the app's View → Show or Hide Pane
 `oryxa-hub:navigate`, query included, which a click on a notification sends too. See
 `desktop/README.md`.
 
-The message box has a pick of who answers, once the person's own Claude or Codex is ready there
-(`SeatPicker` in `src/composer.tsx`): Claude, Codex or our cloud, which it is until they pick. A message
-for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
+The message box has a pick of who answers (`SeatPicker` in `src/composer.tsx`): Claude, Codex or our
+cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
+back to the window, so the menu waits for nothing, and says beside its name why one can't answer. What
+the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.tsx` has the words and the
+buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
 
 The same menu then says where that agent's commands and files go: the cloud computer, which it is until
 they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Browser has no such choice.
+
+A line above the box says when the one they picked can't go on, with the button that helps:
+
+- **Signed out, not installed or too old:** Sign in, Get it or Check again. What they write waits in the
+  box until then, and the card of a question it asked takes no answer.
+- **Its plan is used up:** "Use our cloud", the only thing that has our cloud stand in, since that costs
+  us. It then does until the plan is back, or until Stop or another pick. An app that was started again
+  has forgotten until when, so the page reads it from the reply that ran into the limit.
+- **Their last reply broke off on either:** the line says it for the reply, and goes on with it.
+
+A message goes to the one picked as Send was pressed, also when it waits for the agent to be turned on.
+One to another than is writing first stops that one, and goes once this page sees that it has stopped;
+after 20 seconds without that it is back in the box, with "Cannot reach your agent." The row over the
+stopped reply says "You switched to Codex" only where this page did that: after a reload it says "You
+stopped it". A plan that is back while our cloud still writes lets it finish. In a chat that more than one
+has written in, each reply is marked with who did, read from the model names eve saves (`writersIn` in
+`src/pages/chat.tsx`).
 
 ## Layout
 
@@ -195,6 +215,7 @@ src/tools.tsx          its Tools: what the agent can use here, only shown
 src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
 src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
+src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/composer.tsx       the message box, and who answers in the Mac app; choice.tsx is a question with its
                        choices

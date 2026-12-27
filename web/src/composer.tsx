@@ -1,16 +1,10 @@
 // The box you type in, as the design canvas draws it (Composer): files above the words, Stop while
 // your agent answers, and Send once there is something to send.
-import { type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
+import { type ReactNode, type RefObject, useId, useRef } from "react";
 import type { FilePart } from "./data/chats.ts";
-import {
-  canPickWork,
-  checkBoth,
-  type Seat,
-  type ThisMac,
-  useLooks,
-  type Work,
-} from "./data/this-mac.ts";
+import { canPickWork, type Look, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
+import { AppLogo, useLooks } from "./own-app.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 export function Composer(props: {
@@ -30,13 +24,15 @@ export function Composer(props: {
   seat?: ReactNode;
   /** Nothing can be sent now. */
   blocked: boolean;
+  /** The one they picked can't answer: they may write, and send it once that is put right. */
+  waits?: boolean;
   /** A card in the conversation waits for the person, out of view. */
   waiting?: { says: string; onShow(): void };
 }) {
   const boxId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const { box, files, waiting } = props;
-  const ready = !props.blocked && (props.draft.trim() !== "" || files.length > 0);
+  const ready = !props.blocked && !props.waits && (props.draft.trim() !== "" || files.length > 0);
   const send = () => {
     if (ready) props.onSend();
   };
@@ -152,12 +148,20 @@ export function Composer(props: {
 
 const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 
+/** Why one can't answer, beside its name. Picking it all the same has the chat say what helps. */
+const why: Partial<Record<Look["status"], string>> = {
+  checking: "Checking",
+  signed_out: "Signed out",
+  signing: "Signed out",
+  not_installed: "Not on this Mac",
+  too_old: "Too old",
+  limit: "Used up",
+  no_answer: "Couldn’t check",
+};
+
 const works = { cloud: "Cloud computer", mac: "This Mac" };
 
-/**
- * Who answers the next message, and where one of the person's own apps then works. Not there until one
- * of them can answer.
- */
+/** Who answers the next message, and where one of the person's own apps then works. */
 export function SeatPicker(props: {
   mac: ThisMac;
   seat: Seat;
@@ -166,24 +170,12 @@ export function SeatPicker(props: {
 }) {
   const { mac, seat, work } = props;
   const looks = useLooks(mac);
-  useEffect(() => {
-    const look = () => checkBoth(mac);
-    look();
-    // Installing one, or signing in to it, happens outside this window.
-    addEventListener("focus", look);
-    return () => removeEventListener("focus", look);
-  }, [mac]);
-  // The one picked is always there, so the person can always see it and move off it.
-  const offered = (["claude", "codex", "cloud"] as const).filter(
-    (one) => one === "cloud" || one === seat || looks[one].status === "ready",
-  );
-  if (offered.length < 2) return null;
   const onMac = seat !== "cloud" && work === "mac";
   return (
     <Menu
       label="Who answers"
       side="top"
-      width={170}
+      width={212}
       trigger={
         <button
           type="button"
@@ -191,13 +183,16 @@ export function SeatPicker(props: {
           aria-label={`Who answers: ${seats[seat]}${onMac ? ", working on this Mac" : ""}`}
           title="Who answers"
         >
+          <AppLogo app={seat} size={14} />
           {onMac ? `${seats[seat]} · ${works.mac}` : seats[seat]}
           <Icon name="chevron" size={11} />
         </button>
       }
-      items={offered.map((one) => ({
+      items={(["claude", "codex", "cloud"] as const).map((one) => ({
         id: one,
         name: seats[one],
+        icon: <AppLogo app={one} size={14} />,
+        more: one === "cloud" ? undefined : why[looks[one].status],
         picked: one === seat,
         onPick: () => props.onPick(one, work),
       }))}

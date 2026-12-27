@@ -129,6 +129,35 @@
   top: -3px;
 }
 
+/* Who wrote a reply, in the margin beside its first line. */
+.by {
+  position: absolute;
+  top: 3px;
+  left: -24px;
+}
+
+.by > svg {
+  display: block;
+  color: var(--ink-muted);
+}
+
+.by:has(+ .tools) {
+  top: 7px;
+}
+
+.by:has(+ .message-cards) {
+  top: 18px;
+}
+
+/* The planet stands outside it, and the lines make room for both. */
+.thread:has(.by) .planet {
+  left: -62px;
+}
+
+.thread:has(.by):has(.planet) .message[data-role="agent"] {
+  margin-left: 38px;
+}
+
 /* A card stands apart from what was said before it, as a line of its own would. */
 .message-cards {
   position: relative;
@@ -812,6 +841,10 @@ a.tool-call {
   /* No margin to stand in, so the lines make room for the planet. */
   .thread:has(.planet) .message[data-role="agent"] {
     margin-left: 40px;
+  }
+
+  .thread:has(.by):has(.planet) .message[data-role="agent"] {
+    margin-left: 62px;
   }
 }
 

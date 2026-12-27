@@ -3,7 +3,7 @@
 // WorkOS, Composio, the AI gateway and the event bus are stand-ins.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -12,8 +12,9 @@ import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
+import { isCatalog } from "#lib/mac-model.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
-import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -26,6 +27,15 @@ const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello"
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
+/** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
+const SLACK_STAND_IN = `--import=data:text/javascript,${encodeURIComponent(`
+  const real = globalThis.fetch;
+  globalThis.fetch = (at, more) =>
+    String(at?.url ?? at).startsWith("https://slack.com/")
+      ? Promise.resolve(Response.json({ ok: true, ts: "2.0", channel: "D1" }))
+      : real(at, more);
+`)}`;
 
 async function until<T>(what: string, find: () => T | undefined, ms = 20_000): Promise<T> {
   for (let n = 0; n < ms / 50; n++) {
@@ -170,6 +180,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         AWS_ENDPOINT_URL_EVENTBRIDGEV2: `http://127.0.0.1:${(bus.address() as AddressInfo).port}`,
         AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
         AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
+        ...SLACK,
+        NODE_OPTIONS: SLACK_STAND_IN,
       },
     });
     let said = "";
@@ -209,6 +221,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
   type Asked = { interactionId: string; request: { prompt: string } };
+  type Turn = Extract<Down, { type: "turn" }>;
 
   /** A chat whose first message goes to the person's Mac. */
   async function begin(more = {}) {
@@ -255,7 +268,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     return {
       sessionId,
-      first: first as Extract<Down, { type: "turn" }>,
+      first: first as Turn,
       /** The card in the chat, once eve has put it there. */
       asked: () =>
         until("a question", () => facts.find(({ type }) => type === "interaction.opened")).then(
@@ -637,6 +650,237 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
     assert.deepEqual(composio.used, []);
     await count(0);
+  });
+
+  test("an answer to a card that a stop has closed starts nothing, least of all our cloud", async () => {
+    const turn = await using(SEND, email, "ask");
+    const { interactionId } = await turn.asked();
+    const answers = [{ interactionId, optionId: "approve" }];
+    const late = async () => {
+      const answer = await hub("POST", `session/${turn.sessionId}`, { answers });
+      return [answer.status, ((await answer.json()) as { code?: string }).code];
+    };
+    assert.equal((await turn.cancel()).status, 202);
+    // Right behind the stop, and once the chat has heard of it.
+    assert.deepEqual(await late(), [409, "not_asked"]);
+    await until("its end", () => turn.facts.find(({ type }) => type === "turn.settled"));
+    assert.deepEqual(await late(), [409, "not_asked"]);
+    // The chat goes on as if nobody had answered: nothing came in between.
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await until("our cloud's reply", () => paid.at(0));
+    await turn.event("turn.completed");
+    assert.deepEqual([paid.length, composio.used], [1, []]);
+    assert.equal(turn.facts.filter(({ type }) => type === "turn.started").length, 2);
+  });
+
+  /** What our cloud is asked when eve has made a message of an answer. */
+  const LATE = /response to an earlier interactive prompt/;
+
+  test("answered in the chat and the Inbox at once, it runs once, and the late one is for nobody", async () => {
+    const turn = await using(SEND, email, "ask");
+    const card = await turn.asked();
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const over = (n: number) =>
+      until(
+        `end ${n}`,
+        () => turn.facts.filter(({ type }) => type === "turn.settled").length === n,
+      );
+    // Held right after its look at the card, the Inbox sends its answer once the chat has. By a lock on
+    // the item alone: whoever waits for a row first has it first, and the chat's own hook wants it too.
+    const [item] = await db.superuser<{ org_id: string; person_id: string }>(
+      `select org_id, person_id from inbox_item where id = '${open[0]?.id}'`,
+    );
+    const inbox = await as(db.url("hub_app"), async (holder) => {
+      await holder.query("begin");
+      await holder.query(
+        "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+        [item?.org_id, item?.person_id],
+      );
+      await holder.query("select from inbox_item where id = $1 for update", [open[0]?.id]);
+      const answered = hub("POST", `hub/inbox/${open[0]?.id}`, { optionId: "approve" });
+      const waits =
+        "select pid from pg_locks join pg_stat_activity using (pid) where datname = current_database() and not granted";
+      for (let n = 0; !(await db.superuser(waits)).length; n++) {
+        assert.ok(n < 400, "the Inbox never got to its item");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await turn.answer(card, "approve");
+      await holder.query("commit");
+      return answered;
+    });
+    assert.deepEqual(await inbox.json(), { ok: true, status: "ok" });
+    await turn.finish();
+    await over(2);
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await over(3);
+    // Told of both replies too, or the next test hears of the last one.
+    await until("both told", () => events.filter(({ type }) => type === "turn.completed")[1]);
+    assert.deepEqual([composio.used.length, paid.length], [1, 1]);
+    assert.doesNotMatch(paid.join(), LATE);
+  });
+
+  test("a button in Slack that nothing waits for any more starts nothing either", async () => {
+    const slack = async (body: string, type: string) => {
+      const at = String(Math.floor(Date.now() / 1000));
+      const hmac = createHmac("sha256", SLACK.SLACK_SIGNING_SECRET).update(`v0:${at}:${body}`);
+      const signed = {
+        "x-slack-request-timestamp": at,
+        "x-slack-signature": `v0=${hmac.digest("hex")}`,
+      };
+      const headers = { "content-type": type, ...signed };
+      const taken = await fetch(`${url}/eve/v1/slack`, { method: "POST", headers, body });
+      assert.equal(taken.status, 200);
+    };
+    const write = (text: string, ts: string) => {
+      const where = { type: "message", channel_type: "im", channel: "D1", team: "T1" };
+      const event = { ...where, user: "U1", text, ts, thread_ts: "1.0" };
+      const sent = { type: "event_callback", team_id: "T1", event_id: `Ev${ts}`, event };
+      return slack(JSON.stringify(sent), "application/json");
+    };
+    // The hub knows no person by their Slack yet, so what has none is from here.
+    const over = (n: number) =>
+      until(
+        `end ${n}`,
+        () =>
+          events.filter(({ type, person }) => type === "turn.completed" && !person).length === n,
+      );
+    await write("Hello", "1.0");
+    await over(1);
+    const click = {
+      ...{ type: "block_actions", team: { id: "T1" }, user: { id: "U1", team_id: "T1" } },
+      ...{ channel: { id: "D1" }, message: { ts: "2.0", thread_ts: "1.0" } },
+      actions: [
+        { action_id: `eve_input:tool-approval:${randomUUID()}:button:0`, value: "approve" },
+      ],
+    };
+    const form = new URLSearchParams({ payload: JSON.stringify(click) });
+    await slack(`${form}`, "application/x-www-form-urlencoded");
+    // Slack is told that the click is there before eve has it.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await write("Thanks", "3.0");
+    await over(2);
+    assert.equal(paid.length, 2);
+    assert.match(paid[1] ?? "", /Thanks/);
+    assert.doesNotMatch(paid.join(), LATE);
+  });
+
+  // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.
+  test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
+    const { sessionId, facts, step } = await begin();
+    const began = await step(1, [{ type: "text", text: "I found thr" }]);
+    await until("its words", () => facts.find(({ type }) => type === "content.delta"));
+    assert.equal((await hub("POST", `session/${sessionId}/cancel`, {})).status, 202);
+    const over = (n: number) =>
+      until(`end ${n}`, () => {
+        const ends = facts.filter(({ type }) => type === "turn.settled");
+        return ends.length === n ? ends.map(({ data }) => data.outcome) : undefined;
+      });
+    await over(1);
+    const codex = { "x-oryxa-seat": "codex", "x-oryxa-mac": KEY };
+    await hub("POST", `session/${sessionId}`, { message: "And you?" }, codex);
+    const next = await until("Codex's turn", () =>
+      downs.find((down): down is Turn => down.type === "turn" && down.app === "codex"),
+    );
+    // What it missed, once each: eve keeps the message again and none of the words.
+    const missed = [
+      { at: 1, who: "person", text: "Go on" },
+      { at: 1, who: "agent", text: "I found thr" },
+    ];
+    assert.deepEqual([next.at, next.history], [2, missed]);
+    const { turn } = began as Turn;
+    assert.deepEqual(
+      downs.filter(({ type }) => type === "stop"),
+      [{ type: "stop", turn }],
+    );
+    downs.splice(0);
+    downs.push(next);
+    await step(next.at, [
+      { type: "text", text: "Three." },
+      { type: "end", end: "done" },
+    ]);
+    assert.deepEqual(await over(2), ["cancelled", "completed"]);
+    const wrote = facts
+      .filter(({ type }) => type === "model.started")
+      .map(({ data }) => data.modelId);
+    assert.deepEqual(wrote, ["mac/claude", "mac/codex"]);
+    assert.equal(paid.length, 0);
+
+    // Our cloud is told the same, and that Codex was stopped before it said a word.
+    await hub("POST", `session/${sessionId}`, { message: "Sure?" }, codex);
+    await until("Codex again", () => downs.find((down) => "at" in down && down.at === 3));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await over(3);
+    await hub("POST", `session/${sessionId}`, { message: "You, then" });
+    const asked = JSON.parse(await until("our cloud", () => paid.at(0))).messages as {
+      role: string;
+      content: string | { text: string }[];
+    }[];
+    assert.deepEqual(
+      asked.flatMap(({ role, content }) => {
+        const words =
+          typeof content === "string" ? content : content.map(({ text }) => text).join();
+        return role === "system" || isCatalog(words) ? [] : [`${role}: ${words}`];
+      }),
+      [
+        ...["user: Go on", "assistant: I found thr", "user: And you?", "assistant: Three."],
+        ...["user: Sure?", "user: You, then"],
+      ],
+    );
+    await over(4);
+    // Nothing of that shows as something the person said.
+    assert.deepEqual(
+      conversationOf(facts as never)
+        .messages.filter(({ role }) => role === "user")
+        .map(({ parts }) => parts.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+      [["Go on"], ["And you?"], ["Sure?"], ["You, then"]],
+    );
+  });
+
+  test("a question left open by a stop is told once, and so is what the answer to it has run", async () => {
+    const { sessionId, facts, step } = await begin({ "x-oryxa-seat": "codex" });
+    const questions = [{ question: "Who for?", options: [], many: false }];
+    // Codex goes on after it asked, so the answer to another one stops it.
+    await step(1, [
+      { type: "ask", ask: "q1", text: "Who for?", questions },
+      { type: "text", text: "Going on." },
+    ]);
+    await until("its words", () => JSON.stringify(facts).includes("Going on.") || undefined);
+    const ends = () =>
+      facts.flatMap(({ type, data }) => (type === "turn.settled" ? [data.outcome] : []));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await until("the stop", () => ends()[0]);
+    const answer = `Who for?\n${MAIL}`;
+    await hub("POST", `session/${sessionId}`, { message: answer });
+    await until("a card", () => facts.find(({ type }) => type === "interaction.opened"));
+    const once = (text: string, words: string) => assert.equal(text.split(words).length, 2, words);
+    once(paid[0] ?? "", "Going on.");
+    // The question itself, and the answer that names it.
+    assert.equal(paid[0]?.split("Who for?").length, 3);
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Approve" }, seat);
+    const down = await until("Claude's step", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.app === "claude"),
+    );
+    assert.deepEqual(
+      [down.text, down.history],
+      [
+        answer,
+        [
+          { at: 1, who: "person", text: "Go on" },
+          { at: 1, who: "agent", text: "Who for?\n\nGoing on." },
+        ],
+      ],
+    );
+    once(down.about, "their newest message was already being worked on");
+    once(down.about, `- ${SEND}: done`);
+    assert.doesNotMatch(down.about, /Who for|Going on|stopped the reply/);
+    await step(down.at, [
+      { type: "text", text: "It is sent." },
+      { type: "end", end: "done" },
+    ]);
+    // An answer to such a question is a message like any other, and no late answer.
+    await until("its end", () => ends()[1]);
+    assert.deepEqual([ends(), composio.used.length], [["cancelled", "completed"], 1]);
   });
 
   test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {

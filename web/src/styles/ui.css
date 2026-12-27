@@ -230,6 +230,15 @@
   color: var(--ink-muted);
 }
 
+.notice-line > svg {
+  flex-shrink: 0;
+}
+
+/* A spinner, where a button would stand. */
+.notice-line > .spin {
+  margin-right: 6px;
+}
+
 .notice-says {
   min-width: 0;
   padding-right: 6px;

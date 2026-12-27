@@ -3,6 +3,7 @@
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import {
   type ComponentProps,
+  type ReactElement,
   type ReactNode,
   type Ref,
   useCallback,
@@ -315,16 +316,19 @@ export const inView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "n
 
 /** One line about how things stand, and at most two things to do about it. */
 export function Notice(props: {
-  icon?: IconName;
+  /** One of ours, or an app's own logo. */
+  icon?: IconName | ReactElement;
   children: ReactNode;
   quiet?: Act;
   loud?: Act;
+  /** Buttons that do more than an `Act`, in place of the two. */
+  buttons?: ReactNode;
   role?: "status" | "alert";
   ref?: Ref<HTMLDivElement>;
 }) {
   return (
     <div className="notice-line" role={props.role ?? "status"} ref={props.ref}>
-      {props.icon && <Icon name={props.icon} size={15} />}
+      {typeof props.icon === "string" ? <Icon name={props.icon} size={15} /> : props.icon}
       <span className="notice-says">{props.children}</span>
       {props.quiet && (
         <Button small onClick={props.quiet.onPick}>
@@ -336,6 +340,7 @@ export function Notice(props: {
           {props.loud.label}
         </Button>
       )}
+      {props.buttons}
     </div>
   );
 }

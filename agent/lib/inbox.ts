@@ -132,9 +132,8 @@ export async function answerItem(
     }
     if (!(await settle("answered", choice.slice(0, 200)))) return "already";
     try {
-      // ponytail: an answer in the chat, or a stop, in the moment since the read makes this one a new
-      // message, as it would from the chat; eve has no way yet to answer only what is open. So it
-      // names its agent too.
+      // An answer in the chat, or a stop, in the moment since the read makes this one a new message,
+      // as it would from the chat. So it names its agent too, and agent/hooks/late-answer.ts drops it.
       await session.respond([{ interactionId: item.interaction_id, ...given }], {
         auth: await withAgent(callerOf(person), { session: item.session_id }),
         // The same for the same answer on another try, so one that did arrive is never sent twice.

@@ -530,7 +530,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         { ...who, data: { fields: ["name"] } },
       ],
     );
-    assert.doesNotMatch(JSON.stringify(events), /Ada|Staff|Kolkata|09:30|22:00/);
+    // Without the event's own time, which can be 22:00 too.
+    const said = events.map((event) => ({ ...event, time: "" }));
+    assert.doesNotMatch(JSON.stringify(said), /Ada|Staff|Kolkata|09:30|22:00/);
   });
 
   test("quiet hours: an older page's save leaves them as they are, and empty ones clear them", async () => {
@@ -1704,7 +1706,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       );
     });
 
-    test("stale answers are refused while off, while open approvals and questions still pass", async () => {
+    test("stale answers are refused, off or on, while open approvals and questions still pass", async () => {
       const { localDev } = await import("eve/channels/auth");
       const { workosAuth } = await import("#lib/auth.ts");
       const ada = await newPerson();
@@ -1884,18 +1886,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual([foreign.status, foreign.body.code], [409, "session_not_active"]);
       assert.equal(streamed, 0);
 
-      // Once resumed, answers pass straight through without reading the stream.
+      // Once resumed too: eve would make a paid message of it.
       admitted = true;
       await ada.call("PATCH", `agents/${ada.main}`, { state: "idle" });
-      streamed = 0;
       responded = 0;
       streamEvents = idleSession;
-      assert.equal(
-        (await post({ answers: [{ interactionId: "req_stale", text: "hi" }] })).status,
-        202,
-      );
-      assert.equal(responded, 1);
-      assert.equal(streamed, 0);
+      const stale = await post({ answers: [{ interactionId: "req_stale", text: "hi" }] });
+      assert.deepEqual([stale.status, stale.body.code, responded], [409, "not_asked", 0]);
+      streamEvents = openQuestion;
+      const open = await post({ answers: [{ interactionId: "req_question", text: "B" }] });
+      assert.deepEqual([open.status, responded], [202, 1]);
     });
 
     test("`eve dev`'s stand-in caller, who has no agent of ours, is let through", async (t) => {

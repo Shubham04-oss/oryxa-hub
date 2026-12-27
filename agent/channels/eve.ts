@@ -19,7 +19,7 @@ import {
   saveSession,
   seated,
 } from "#lib/hub-routes.ts";
-import { awaited, viewOf } from "#lib/session-view.ts";
+import { awaited, stoppedNote, viewOf } from "#lib/session-view.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
 const SESSION_PATH = "/eve/v1/session/:sessionId";
@@ -68,6 +68,13 @@ async function refusal(request: Request, caller: EveAuthResult): Promise<Respons
     throw error;
   }
 }
+
+/** To an answer that nothing waits for, say to a card that a stop has just closed. */
+const NOT_ASKED = {
+  ok: false,
+  code: "not_asked",
+  error: "Nothing waits for this answer any more.",
+};
 
 /** Peeks a JSON object body without consuming the original Request stream. */
 async function peekJsonObject(request: Request): Promise<Record<string, unknown> | null> {
@@ -129,10 +136,11 @@ async function keepSession(
 }
 
 /**
- * Keeps the session of each new chat, and closes the two session-route bypasses of `onMessage`'s
- * refusals (`refuseMessage`): `/compact` (which runs model summarization) and stale `answers` (which
- * eve turns into a new user message when no interaction awaits them). Auth and Origin checks still
- * run first, and `answers` are checked only after eve verifies session membership.
+ * Keeps the session of each new chat, puts `/compact` (which runs model summarization) under
+ * `onMessage`'s refusals (`refuseMessage`), and always refuses stale `answers`: with no interaction
+ * awaiting them eve turns them into a new user message, which our cloud answers for money. A message
+ * after a stopped reply takes a note on that reply along. Auth and Origin checks still run first, and
+ * the session is read only after eve verifies its membership.
  */
 export function guardEveRoutes(
   routes: readonly RouteDefinition[],
@@ -171,10 +179,9 @@ export function guardEveRoutes(
           const caller = await routeAuth(request, auth);
           if (caller instanceof Response) return caller;
           const no = await refusal(request, caller);
-          if (!no) return route.handler(request, args);
-          const body = await peekJsonObject(request);
+          const body = no && (await peekJsonObject(request));
           const hasMessage =
-            body !== null &&
+            body &&
             !("answers" in body) &&
             ((typeof body.message === "string" && body.message.length > 0) ||
               (Array.isArray(body.message) && body.message.length > 0));
@@ -184,12 +191,22 @@ export function guardEveRoutes(
             const session = args.attachSession(sessionId);
             return new Proxy(session, {
               get(target, prop) {
+                if (prop === "send") {
+                  const send: Session["send"] = async (message, options) => {
+                    // Without its note the message goes all the same.
+                    const note = await stoppedNote(target, request.signal).catch(() => undefined);
+                    const context = [...(options.context ?? []), ...(note ? [note] : [])];
+                    return target.send(message, note ? { ...options, context } : options);
+                  };
+                  return send;
+                }
                 if (prop === "respond") {
                   const respond: Session["respond"] = async (answers, options) => {
                     if (!(await awaitingAnswers(target, answers, request.signal))) {
-                      refused = no;
+                      refused = no ?? Response.json(NOT_ASKED, { status: 409 });
                       return { sessionId, deliveryId: "" } as never;
                     }
+                    // What closes the card between that look and this is agent/hooks/late-answer.ts's.
                     return target.respond(answers, options);
                   };
                   return respond;

@@ -385,6 +385,15 @@ describe("switching between the person's AI apps", () => {
     assert.doesNotMatch(heard[3] ?? "", /Asha|Nice/);
   });
 
+  test("a question left open is told to the other, who may be the one to hear the answer", () => {
+    const { agent, heard, opened } = setUp();
+    agent.send("codex", "go");
+    void opened[0]?.choose(choices);
+    opened[0]?.emit({ type: "text", text: "Going on." });
+    agent.send("claude", "You decide.");
+    assert.match(heard[1] ?? "", /The other: Which\?\n- A\n[\s\S]*How many\?[\s\S]*\n\nGoing on\./);
+  });
+
   test("the answers given to one are told to the other", async () => {
     const { agent, heard, opened, events } = setUp();
     agent.send("claude", "go");

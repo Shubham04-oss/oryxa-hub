@@ -5,6 +5,7 @@ import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
 import { isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
+import type { Seat, Work } from "./this-mac.ts";
 
 export type ChatSummary = {
   id: string;
@@ -155,8 +156,10 @@ export function importOldChats(person: string): Promise<void> {
 export type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 /** What the person wrote, as it goes to the agent. */
 export type Message = { text: string; files: FilePart[] };
-/** One sent while its agent was off, and when. */
-export type Held = Message & { id: string; at: string; agent?: string };
+/** Who answers a message, and where that one works, as picked when Send was pressed. */
+export type To = { seat: Seat; work: Work };
+/** One sent while its agent was off, and when. One kept by an earlier version has no `To`. */
+export type Held = Message & Partial<To> & { id: string; at: string; agent?: string };
 
 /** The line a message gives its conversation's title. */
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";

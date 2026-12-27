@@ -29,6 +29,8 @@ export function Questions(props: {
   initial?: readonly Said[];
   /** Only a choice will do: no words of their own, and no leaving it to the agent. */
   strict?: boolean;
+  /** Whoever is to hear the answer can't yet, and a line above the box says why. */
+  waits?: boolean;
   state?: AnswerState;
   onAnswer(said?: readonly Said[]): void;
 }) {
@@ -38,7 +40,8 @@ export function Questions(props: {
   const put = (n: number, now: Said) => setGiven(said.with(n, now));
   const formId = useId();
   const busy = props.state === "sending";
-  const whole = !busy && said.every(({ picked, own }) => picked.length > 0 || own.trim());
+  const held = busy || props.waits;
+  const whole = !held && said.every(({ picked, own }) => picked.length > 0 || own.trim());
   return (
     <form
       className="ask pick"
@@ -135,7 +138,7 @@ export function Questions(props: {
             Answer
           </Button>
           {!strict && (
-            <Button waiting={busy} onClick={() => props.onAnswer()}>
+            <Button waiting={held} onClick={() => props.onAnswer()}>
               You decide
             </Button>
           )}

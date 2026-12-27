@@ -57,6 +57,19 @@ export function answersIn(answer: unknown, choices: readonly Choice[]): Answers 
   return whole ? (Object.fromEntries(entries) as Answers) : undefined;
 }
 
+/** What was asked, for whoever is not shown the choices themselves. */
+export const inWords = (choices: readonly Choice[]) =>
+  choices
+    .map(({ question, options }) =>
+      [
+        question,
+        ...options.map(({ label, description }) =>
+          description ? `- ${label}: ${description}` : `- ${label}`,
+        ),
+      ].join("\n"),
+    )
+    .join("\n\n");
+
 /**
  * What a yes allows, as it really is: a character that would hide or reorder part of it is written
  * out, and a gap that would push the rest out of view is counted.
@@ -137,11 +150,12 @@ export function localAgent(
           question: { ...question, detail: inFull(question.detail) },
         }))) === true,
       async choose(choices) {
+        // Theirs to know as well, should the person switch before they answer.
+        said.push({ who: by, text: `${inWords(choices)}\n\n` });
         const answers = answersIn(
           await wait(by, (id) => ({ by, type: "choose", id, choices })),
           choices,
         );
-        // Theirs to know as well, should the person switch.
         for (const [question, answer] of Object.entries(answers ?? {}))
           said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
         return answers;

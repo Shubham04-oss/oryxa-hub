@@ -1,8 +1,6 @@
 // What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
 // picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
 
-import { useCallback, useSyncExternalStore } from "react";
-
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
 
@@ -94,9 +92,12 @@ export type Seat = App | "cloud";
 /** Where their own Claude or Codex runs commands and keeps files: this Mac, or the cloud computer. */
 export type Work = "mac" | "cloud";
 
+/** Our cloud in the place of the one they picked, whose plan is used up: until then, if it is known. */
+export type Lent = { until?: string };
+
 const KEY = "oryxa.seat";
 
-function kept(person: string): { seat?: unknown; work?: unknown } {
+function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
   if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -111,6 +112,17 @@ export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
   return seat === "claude" || seat === "codex" ? seat : "cloud";
 }
+export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+
+/** Whether this time has come. Never for one that is missing, or that we can't read. */
+export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= Date.now();
+
+/**
+ * Who the next message goes to: the one picked, or our cloud while it stands in. It finishes what it
+ * writes when the time comes, for they switched nothing.
+ */
+export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat =>
+  lent && (writer === "cloud" || !hasCome(lent.until)) ? "cloud" : seat;
 
 /**
  * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
@@ -121,9 +133,9 @@ export const keptWork = (person: string): Work =>
   canPickWork() && kept(person).work === "mac" ? "mac" : "cloud";
 
 /** A browser that keeps nothing forgets them with the page: the picks still count until then. */
-export function keepSeat(person: string, seat: Seat, work: Work): void {
+export function keepSeat(person: string, seat: Seat, work: Work, lent?: Lent): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat, work }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent }));
   } catch {}
 }
 
@@ -140,7 +152,7 @@ export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
 type Known = { looks: Looks; asked: Record<App, number>; tell: Set<() => void> };
-/** Once for the whole page, by the Mac that said so: a look starts the app, and takes a second. */
+/** Once for the whole page, by the Mac that said so: Settings and every conversation draw from it. */
 const known = new WeakMap<ThisMac, Known>();
 
 function knownOf(mac: ThisMac): Known {
@@ -149,13 +161,23 @@ function knownOf(mac: ThisMac): Known {
   return now;
 }
 
+export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).looks : unknown);
+
+/** Calls back at every change; returns the way to stop listening. */
+export function onLooks(mac: ThisMac | undefined, listener: () => void): () => void {
+  if (!mac) return () => {};
+  const { tell } = knownOf(mac);
+  tell.add(listener);
+  return () => tell.delete(listener);
+}
+
 function learn(mac: ThisMac, app: App, look: Look): void {
   const now = knownOf(mac);
   now.looks = { ...now.looks, [app]: look };
   for (const listener of now.tell) listener();
 }
 
-/** Has the Mac look at one again. `told`: the person sees that it does (`again`). */
+/** Has the Mac look at one again. `told`: the person asked for it, and is shown that it is under way. */
 export async function check(mac: ThisMac, app: App, told = false): Promise<void> {
   const now = knownOf(mac);
   now.asked[app] += 1;
@@ -170,28 +192,16 @@ export async function check(mac: ThisMac, app: App, told = false): Promise<void>
   learn(mac, app, look);
 }
 
-/** Looks at both, but for one that is known to be ready. */
+/**
+ * Looks at both, but for one that is known to be ready.
+ * ponytail: one that stops being ready says so with its next reply, which has it looked at again.
+ */
 export function checkBoth(mac: ThisMac): void {
   for (const app of ["claude", "codex"] as const)
-    if (knownOf(mac).looks[app].status !== "ready") void check(mac, app);
+    if (looksOf(mac)[app].status !== "ready") void check(mac, app);
 }
 
-/** What the Mac said last of both; it asks nothing itself. */
-export function useLooks(mac: ThisMac | undefined): Looks {
-  const listen = useCallback(
-    (tell: () => void) => {
-      if (!mac) return () => {};
-      const all = knownOf(mac).tell;
-      all.add(tell);
-      return () => void all.delete(tell);
-    },
-    [mac],
-  );
-  const now = () => (mac ? knownOf(mac).looks : unknown);
-  return useSyncExternalStore(listen, now, now);
-}
-
-/** Goes on when Settings is left, and never starts a second. */
+/** Goes on when Settings or the chat is left, and never starts a second. */
 export async function signIn(mac: ThisMac, app: App): Promise<void> {
   const now = knownOf(mac);
   if (now.looks[app].status === "signing") return;
@@ -201,6 +211,27 @@ export async function signIn(mac: ThisMac, app: App): Promise<void> {
   // One that broke says nothing about the app, so look again.
   learn(mac, app, look ?? { status: "checking" });
   if (!look) await check(mac, app);
+}
+
+/**
+ * The moment that a saved reply names, "24 Dec 2026, 18:00" by the clock of their time zone, or with
+ * " UTC" (`clock` in agent/lib/mac-model.ts). This browser's zone stands in for one we don't know.
+ */
+export function momentOf(said: string, timeZone?: string): string | undefined {
+  const [, clock, utc] = /^(\d.*?)( UTC)?$/.exec(said.replace(",", "")) ?? [];
+  const shown = Date.parse(`${clock} UTC`);
+  if (Number.isNaN(shown)) return undefined;
+  try {
+    /** How far their clock is ahead at that moment. */
+    const ahead = (at: number) =>
+      Date.parse(
+        `${new Date(at).toLocaleString("en-US", { timeZone: utc ? "UTC" : timeZone, hourCycle: "h23" })} UTC`,
+      ) - at;
+    // Twice, as the clocks may change between the two.
+    return new Date(shown - ahead(shown - ahead(shown))).toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** "Tue 18:00", or "29 Dec 18:00" once a day's name could mean today. Null when it isn't a time. */

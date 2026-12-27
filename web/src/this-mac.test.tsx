@@ -3,7 +3,15 @@
 // change only there. The rest of the tab is tested in settings.test.tsx.
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { Shortcut, ThisMac } from "./data/this-mac.ts";
+import {
+  type Check,
+  check,
+  looksOf,
+  momentOf,
+  type Shortcut,
+  signIn,
+  type ThisMac,
+} from "./data/this-mac.ts";
 import { ThisMacTab } from "./pages/this-mac.tsx";
 import { draw, named, press } from "./test-kit.tsx";
 
@@ -162,4 +170,73 @@ it("works in an older Mac app, which has one folder and no shortcut", async () =
   expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
   expect(named("button", "Change folder…", page)).toBeUndefined();
   expect(page.textContent).not.toContain("Quick ask");
+});
+
+describe("what the Mac said of an app, kept for the whole page", () => {
+  /** A Mac that answers when the test says so, each look in its own time. */
+  function slow() {
+    const answers: ((now: Check) => void)[] = [];
+    const later = () => new Promise<Check>((done) => void answers.push(done));
+    const mac: ThisMac = { ...older(), check: later, signIn: later };
+    return { mac, answers, says: () => looksOf(mac).claude.status };
+  }
+
+  it("is the newest look's, whichever answers first", async () => {
+    const { mac, answers, says } = slow();
+    const looks = [check(mac, "claude"), check(mac, "claude")];
+    answers[1]({ status: "ready" });
+    answers[0]({ status: "signed_out" });
+    await Promise.all(looks);
+    expect(says()).toBe("ready");
+  });
+
+  it("a look while they sign in counts only if they are in by then", async () => {
+    const { mac, answers, says } = slow();
+    const over = signIn(mac, "claude");
+    void signIn(mac, "claude");
+    expect(answers).toHaveLength(1);
+    const looks = [check(mac, "claude")];
+    answers[1]({ status: "signed_out" });
+    await looks[0];
+    expect(says()).toBe("signing");
+    looks.push(check(mac, "claude"));
+    answers[2]({ status: "ready" });
+    await looks[1];
+    expect(says()).toBe("ready");
+    answers[0]({ status: "ready" });
+    await over;
+    expect(says()).toBe("ready");
+  });
+});
+
+describe("the time a saved reply names", () => {
+  it("is the moment the hub wrote there, in any time zone and month, by summer time and not", () => {
+    for (const timeZone of ["UTC", "Asia/Kolkata", "America/New_York", "Pacific/Auckland"])
+      for (let month = 0; month < 12; month++) {
+        const at = new Date(Date.UTC(2026, month, 28, 13, 5));
+        // As `clock` does it (agent/lib/mac-model.ts).
+        const how = { dateStyle: "medium", timeStyle: "short", timeZone } as const;
+        const said = new Intl.DateTimeFormat("en-GB", how).format(at);
+        expect(momentOf(said, timeZone), `${said} ${timeZone}`).toBe(at.toISOString());
+      }
+    // The hub names UTC where it knows no zone of theirs, whatever they have picked since.
+    expect(momentOf("24 Dec 2026, 18:00 UTC", "Asia/Tokyo")).toBe("2026-12-24T18:00:00.000Z");
+  });
+
+  it("is right on both sides of a night the clocks change", () => {
+    const zone = "America/New_York";
+    expect(momentOf("1 Nov 2026, 00:30", zone)).toBe("2026-11-01T04:30:00.000Z");
+    expect(momentOf("1 Nov 2026, 03:00", zone)).toBe("2026-11-01T08:00:00.000Z");
+    expect(momentOf("8 Mar 2026, 01:00", zone)).toBe("2026-03-08T06:00:00.000Z");
+    expect(momentOf("8 Mar 2026, 04:00", zone)).toBe("2026-03-08T08:00:00.000Z");
+  });
+
+  it("is none where there is nothing to read, or no such zone", () => {
+    for (const [said, zone] of [
+      ["", "UTC"],
+      ["soon", "UTC"],
+      ["24 Dec 2026, 18:00", "Mars/Olympus"],
+    ])
+      expect(momentOf(said ?? "", zone), said).toBeUndefined();
+  });
 });

@@ -1,10 +1,14 @@
 import {
   activeTurn,
+  deliveries,
   emptySessionView,
   foldEvents,
   openInteractions,
+  parts,
   type ReceivedEvent,
+  runs,
   type SessionView,
+  turns,
 } from "eve/events";
 import type { Session } from "eve/sessions";
 
@@ -37,3 +41,44 @@ export const awaited = (view: SessionView): ReadonlySet<string> =>
           .map(({ interactionId }) => interactionId)
       : [],
   );
+
+/**
+ * Whether a turn began with nothing but answers that came too late. eve makes a message of such an
+ * answer, and only its delivery tells: it has no parts, which whatever somebody said has.
+ */
+export function isLateAnswer(view: SessionView, turnId: string): boolean {
+  const began = deliveries(view, { turnId });
+  return began.length > 0 && began.every(({ parts, reply }) => !reply && parts?.length === 0);
+}
+
+/** How the note on a stopped reply begins. Models get it as that reply (`withStopped`, mac-model.ts). */
+export const STOPPED =
+  "The person stopped the reply before this message. What it had said by then, if anything:";
+
+/**
+ * A note for the message that comes after a stopped reply, with the words that eve does not keep:
+ * those of the model call that was cut short. Undefined when the last reply was not stopped.
+ */
+export async function stoppedNote(
+  session: Pick<Session, "stream">,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  // Most messages come after a whole reply: its end, in the last lines, spares reading all of it.
+  const tail = session.stream({ follow: false, startIndex: -20, ...(signal && { signal }) });
+  let stopped = false;
+  for await (const event of tail)
+    if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
+  if (!stopped) return undefined;
+  const view = await viewOf(session, signal);
+  // A late answer's turn is dropped as it begins, so it is no reply, and it was not the person's stop.
+  const last = turns(view)
+    .filter(({ turnId }) => !isLateAnswer(view, turnId))
+    .at(-1);
+  // ponytail: a message sent before the stop began a turn of its own, without a note on the one before.
+  if (last?.outcome !== "cancelled") return undefined;
+  const cut = runs(view, last).filter(({ outcome }) => outcome === "interrupted");
+  const words = cut.flatMap(({ runId }) =>
+    parts(view, { runId, kind: "text" }).map(({ value }) => String(value ?? "")),
+  );
+  return [STOPPED, ...words].join("\n\n");
+}
