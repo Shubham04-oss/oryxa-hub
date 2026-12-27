@@ -464,7 +464,7 @@ export function MemoryTab(props: {
         {confirmingClear && (
           <Question
             title="Forget everything?"
-            line="This can't be undone."
+            line="This can’t be undone."
             no="Keep memories"
             yes="Forget everything"
             danger

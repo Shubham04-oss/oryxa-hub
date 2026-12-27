@@ -20,13 +20,8 @@ export type LiveSession = {
 
 const XK_CONTROL_L = 0xffe3;
 const XK_V = 0x0076;
-const XK_SUPER_L = 0xffeb;
-const XK_SUPER_R = 0xffec;
 
 function sendPasteShortcut(client: RFB) {
-  // The ⌘ of ⌘V is down on the computer too: without this it is not Ctrl+V there.
-  client.sendKey(XK_SUPER_L, "MetaLeft", false);
-  client.sendKey(XK_SUPER_R, "MetaRight", false);
   client.sendKey(XK_CONTROL_L, "ControlLeft", true);
   client.sendKey(XK_V, "KeyV", true);
   client.sendKey(XK_V, "KeyV", false);
@@ -91,11 +86,13 @@ export function connectLiveView(params: {
     );
   };
 
-  // ⌘V is left to the Mac, whose Paste then brings the text (`onPaste` below). noVNC would take the
-  // key and cancel it, and the app lets no page read the clipboard by itself.
+  // ⌘ and what is pressed with it are the Mac's: Quit, Close, and Paste, which then brings the text
+  // (`onPaste` below). noVNC would send them on with Alt, and cancel them here.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (currentControl === "person" && event.metaKey && event.key.toLowerCase() === "v")
-      event.stopPropagation();
+    if (currentControl !== "person" || !event.metaKey) return;
+    event.stopPropagation();
+    // The Mac's Select All would mark the whole app, and its Undo change what is in the message box.
+    if (/^[az]$/i.test(event.key)) event.preventDefault();
   };
 
   const onVisibility = () => {

@@ -215,7 +215,7 @@ describe("the noVNC live picture", () => {
     session.disconnect();
   });
 
-  it("leaves ⌘V to the Mac's own Paste, and sends its text with Ctrl+V", async () => {
+  it("leaves ⌘ to the Mac, and sends what its Paste brings with Ctrl+V", async () => {
     let setControl!: (next: Control) => void;
     const root = await draw(
       <LiveViewHarness
@@ -228,9 +228,13 @@ describe("the noVNC live picture", () => {
     await act(flush);
     const rfb = created[0]?.instance;
     if (!rfb) throw new Error("expected RFB instance");
-    // noVNC's own canvas takes every key it hears, and cancels it: the Mac would then paste nothing.
+    // noVNC's own canvas takes every key it hears, and cancels it: the Mac's menu would then do nothing.
     const canvas = document.createElement("canvas");
-    canvas.addEventListener("keydown", (event) => event.preventDefault());
+    const heard: string[] = [];
+    canvas.addEventListener("keydown", (event) => {
+      heard.push(event.key);
+      event.preventDefault();
+    });
     root.querySelector(".browser-picture")?.append(canvas);
     rfb.dispatchEvent(new CustomEvent("connect"));
 
@@ -240,26 +244,27 @@ describe("the noVNC live picture", () => {
         ...more,
       });
       canvas.dispatchEvent(event);
-      return event.defaultPrevented ? "noVNC's" : "the Mac's";
+      return event.defaultPrevented ? "taken" : "the Mac's";
     };
-    expect(press("v", { metaKey: true })).toBe("noVNC's");
     await act(async () => setControl("person"));
-    expect(press("v", { metaKey: true })).toBe("the Mac's");
-    expect(press("V", { metaKey: true })).toBe("the Mac's");
+    // Paste, close, quit, settings: and ⌘ by itself, which the computer would take for Alt.
+    for (const key of ["Meta", "v", "V", "w", "q", ","])
+      expect(press(key, { metaKey: true })).toBe("the Mac's");
+    // Select All would mark the whole app, and Undo take back what was typed in the message box.
+    for (const key of ["a", "z", "Z"]) expect(press(key, { metaKey: true })).toBe("taken");
+    expect(heard).toEqual([]);
     // The computer's own copy and paste, and every other key.
-    expect(press("v", { ctrlKey: true })).toBe("noVNC's");
-    expect(press("a", { metaKey: true })).toBe("noVNC's");
+    expect(press("v", { ctrlKey: true })).toBe("taken");
+    expect(press("a", {})).toBe("taken");
+    expect(heard).toEqual(["v", "a"]);
     expect(rfb.actions).toEqual([]);
 
     const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
       clipboardData: { getData: () => "from the Mac" },
     });
     canvas.dispatchEvent(paste);
-    // noVNC heard ⌘ go down, and holds it on the computer.
     expect(rfb.actions).toEqual([
       "paste:from the Mac",
-      "key:ffeb:MetaLeft:false",
-      "key:ffec:MetaRight:false",
       "key:ffe3:ControlLeft:true",
       "key:76:KeyV:true",
       "key:76:KeyV:false",

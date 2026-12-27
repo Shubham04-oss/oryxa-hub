@@ -802,7 +802,7 @@ header > .settings-line {
 
 .activity-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
   gap: 8px;
   margin: 0;
 }
@@ -811,7 +811,7 @@ header > .settings-line {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 14px 16px;
+  padding: 14px 12px;
   background: var(--wash-soft);
   border-radius: var(--radius-box);
   box-shadow: var(--line-card);
@@ -824,7 +824,7 @@ header > .settings-line {
 
 .activity-stat dd {
   margin: 0;
-  font: 600 20px / 26px var(--font-sans);
+  font: 600 18px / 26px var(--font-sans);
 }
 
 .activity-table-wrap {
@@ -853,7 +853,6 @@ header > .settings-line {
 .activity-table td:first-child {
   text-align: left;
   white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .activity-table tbody tr {
@@ -863,6 +862,7 @@ header > .settings-line {
 .activity-table.activity-daily th,
 .activity-table.activity-daily td {
   padding: 8px 16px;
+  white-space: nowrap;
 }
 
 .activity-bar-cell {
