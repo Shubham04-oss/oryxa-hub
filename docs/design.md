@@ -165,6 +165,12 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
   As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
   test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30` (configured in `infra/envs/dev/ecs.tf`), it takes about 30 seconds.
+- **What it asks** (ORY-392). A question goes up as an `ask`: its choices, and the same in words. The hub
+  saves both in the reply, as a call to `mac_ask` and the words after it. The chat draws a card from the
+  call in place of the words, and sends the answer as the person's next message, in plain words, so
+  nothing waits on the Mac and either side can go on from it. Claude's question ends its reply; Codex goes
+  on meanwhile. A hub that takes them says `x-oryxa-can: ask` on the line; to one that does not, the app
+  sends the words alone.
 - **No fallback.** A message that asks for the Mac while it is not connected is refused with
   `409 mac_not_connected`. It never goes to the paid gateway instead.
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
@@ -291,8 +297,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs or the VM is asleep, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
-| `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
+| `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
 The three `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the

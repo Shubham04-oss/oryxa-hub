@@ -207,6 +207,11 @@ describe("what the person is asked", () => {
     assert.deepEqual(choicesOf({ questions: [asked] }), [
       { question: "Which?", options: [{ label: "A", description: "a" }], many: true },
     ]);
+    // What a model leaves out, the hub would refuse the whole reply for.
+    assert.deepEqual(
+      choicesOf({ questions: [{ question: "Which?", options: [{ label: "A" }] }] }),
+      [{ question: "Which?", options: [{ label: "A", description: "" }], many: false }],
+    );
   });
 
   test("shows everything about a tool it doesn't know", () => {

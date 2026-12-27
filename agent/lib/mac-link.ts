@@ -112,6 +112,22 @@ const up = z.discriminatedUnion("type", [
     step: id,
     outcome: z.enum(["done", "failed", "refused"]),
   }),
+  /** Questions for the person, answered by their next message. `text` is all of them in words. */
+  z.strictObject({
+    ...numbered,
+    type: z.literal("ask"),
+    ask: id,
+    text: z.string().min(1).max(40_000),
+    questions: z
+      .array(
+        z.strictObject({
+          question: z.string().max(40_000),
+          options: z.array(z.strictObject({ label: z.string(), description: z.string() })),
+          many: z.boolean(),
+        }),
+      )
+      .min(1),
+  }),
   z.strictObject({
     ...numbered,
     type: z.literal("call"),

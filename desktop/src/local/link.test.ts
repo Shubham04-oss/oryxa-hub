@@ -4,7 +4,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
-import type { BrowseAnswer, Down, PageStep, Up } from "../../../agent/lib/mac-link.ts";
+import {
+  type BrowseAnswer,
+  type Down,
+  type PageStep,
+  type Up,
+  upBody,
+} from "../../../agent/lib/mac-link.ts";
 import type { App, Check, Driver, Opening, Question, TurnEvent } from "./driver.ts";
 import {
   backoff,
@@ -102,7 +108,7 @@ describe("this Mac's end of the line", () => {
     const answers: Record<"link" | "events" | "page", (number | "hang")[]> = {
       ...{ link: [], events: [], page: [] },
     };
-    const hub = { renews: false, renewals: 0, person: "person-1" };
+    const hub = { renews: false, renewals: 0, person: "person-1", can: "" };
     const states: LinkState[] = [];
     const notified: string[] = [];
     const people: (string | undefined)[] = [];
@@ -164,7 +170,9 @@ describe("this Mac's end of the line", () => {
           },
         });
         lines.push(line);
-        return new Response(body, { headers: { "x-oryxa-person": hub.person } });
+        return new Response(body, {
+          headers: { "x-oryxa-person": hub.person, ...(hub.can && { "x-oryxa-can": hub.can }) },
+        });
       },
       async renew() {
         hub.renewals++;
@@ -421,6 +429,64 @@ describe("this Mac's end of the line", () => {
       assert.equal(await answer, false, cut);
       assert.ok(!states.includes("waiting"), cut);
     }
+  });
+
+  const which = [{ question: "Which?", options: [{ label: "A", description: "" }], many: true }];
+
+  test("a hub that takes questions gets them whole, and Claude's still end the reply", async () => {
+    const { begin, opened, emit, events, hub, did, notified } = setUp();
+    hub.can = "ask";
+    await begin();
+    void opened[0]?.opening.choose(which);
+    await until(() => did.includes("claude 1 stop"));
+    emit({ type: "text", text: "They would rather not say." });
+    emit({ type: "end", end: "stopped" });
+    await until(() => events().at(-1)?.type === "end");
+    const [ask, ...more] = events();
+    assert.ok(ask?.type === "ask" && ask.ask);
+    assert.deepEqual([ask.text, ask.questions], ["Which?\n- A", which]);
+    assert.ok(upBody.safeParse({ events: events() }).success);
+    assert.deepEqual(more, [{ ...nth, n: 2, type: "end", end: "done" }]);
+    assert.deepEqual(notified, ["question"]);
+  });
+
+  test("Codex goes on after its question, and its next message is no longer one", async () => {
+    const { begin, opened, emit, events, hub, did, notified, lines } = setUp();
+    hub.can = "ask";
+    await begin({ app: "codex" });
+    void opened[0]?.opening.choose(which);
+    emit({ type: "text", text: "Going on." });
+    emit({ type: "end", end: "done" });
+    await until(() => events().at(-1)?.type === "end");
+    assert.deepEqual(
+      events().map(({ type }) => type),
+      ["ask", "text", "end"],
+    );
+    assert.ok(!did.includes("codex 1 stop"));
+    lines[0]?.down(turn({ app: "codex", turn: "ses_a.turn_1", at: 2, text: "Which?\nA" }));
+    await until(() => did.includes("codex 1 send Which?\nA"));
+    emit({ type: "end", end: "done" });
+    await settle();
+    assert.deepEqual(notified, ["question", "done"]);
+  });
+
+  test("asking nothing at all is no card, which the hub would refuse", async () => {
+    const { begin, opened, emit, events, hub } = setUp();
+    hub.can = "ask";
+    await begin();
+    void opened[0]?.opening.choose([]);
+    emit({ type: "end", end: "stopped" });
+    await until(() => events().at(-1)?.type === "end");
+    assert.ok(upBody.safeParse({ events: events() }).success);
+  });
+
+  test("questions too long for one event are words", async () => {
+    const { begin, opened, events, hub } = setUp();
+    hub.can = "ask";
+    await begin();
+    void opened[0]?.opening.choose([{ question: "x".repeat(33_000), options: [], many: false }]);
+    await until(() => events().length > 0);
+    assert.equal(events()[0]?.type, "text");
   });
 
   test("a question about the work ends the reply, and is answered in the chat", async () => {

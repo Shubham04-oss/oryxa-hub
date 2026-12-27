@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
-import { Choice } from "../choice.tsx";
+import { Choice, Questions, withAsks } from "../choice.tsx";
 import { Composer, SeatPicker } from "../composer.tsx";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
@@ -259,6 +259,12 @@ export function Conversation(props: {
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
+      const { open } = withAsks(messages);
+      if (open) {
+        const title = `${other.name} has a question`;
+        const body = titleOf(open.asks[0].question);
+        return notify({ kind: "needs-yes", title, body, chatId: id, id: open.id });
+      }
       const body = titleOf(textOf(messages.find((m) => m.role === "user")));
       const title = `${other.name} is done`;
       notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
@@ -372,12 +378,12 @@ export function Conversation(props: {
   };
 
   /** Sends a message, or keeps it here while the agent is off, or while others still wait to go. */
-  const say = (message: Message) => {
+  const say = async (message: Message) => {
     setSendFailure(undefined);
     setLost([]);
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!off && !held.length) return void send(message).catch(() => giveBack([message]));
+    if (!off && !held.length) return send(message).catch(() => giveBack([message]));
     const at = new Date().toISOString();
     const next = { ...message, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
@@ -502,6 +508,10 @@ export function Conversation(props: {
     [unsent],
   );
 
+  // What their own Claude or Codex asked, which their next message answers.
+  const { open } = withAsks(agent.messages, held);
+  const waits = prompts.length > 0 || !!open;
+
   const working = agent.status === "busy";
   const running = activeTurn(agent.view);
   const browser = lastBrowser(agent.messages);
@@ -533,7 +543,7 @@ export function Conversation(props: {
     // Used up without a time, only the reply knows.
     (looks[who].status === "ready" && !(cutApp === who && cut?.[2] === "for now"));
   useAgentDoing(
-    prompts.length ? "waiting" : working ? "working" : undefined,
+    waits ? "waiting" : working ? "working" : undefined,
     onMac,
     // An app without a Browser works on its Mac, whatever is picked.
     agent.status === "resuming"
@@ -638,7 +648,7 @@ export function Conversation(props: {
               () => {
                 setGivenBackCalls((prev) => new Set([...prev, callId]));
                 setGivenBackSeq((n) => n + 1);
-                if (!prompts.length) say({ text: "The page is yours again.", files: [] });
+                if (!waits) say({ text: "The page is yours again.", files: [] });
               },
               () => setGiveBackFailed(true),
             )
@@ -705,6 +715,13 @@ export function Conversation(props: {
             () => setAnswers((a) => ({ ...a, [interactionId]: "failed" })),
           );
         }}
+        onAnswerAsk={(askId, text) => {
+          setAnswers((a) => ({ ...a, [askId]: "sending" }));
+          // One that did not go is in the box, as any message is.
+          void say({ text, files: [] }).finally(() =>
+            setAnswers((a) => ({ ...a, [askId]: "idle" })),
+          );
+        }}
       />
       <AgentBrowser
         used={usedComputer}
@@ -716,7 +733,7 @@ export function Conversation(props: {
         // yes carries on with that, and a message would take its question away. One that never used it
         // waits for nothing.
         onGivenBack={() => {
-          if (usedComputer && !prompts.length) say({ text: "The page is yours again.", files: [] });
+          if (usedComputer && !waits) say({ text: "The page is yours again.", files: [] });
         }}
       />
     </>
@@ -1183,6 +1200,8 @@ export function ChatView(props: {
   onSignOut: () => void;
   onNew: () => void;
   onAnswer: (interactionId: string, answer: Answer) => void;
+  /** The card of what their own Claude or Codex asks, answered in words. */
+  onAnswerAsk?: (askId: string, text: string) => void;
 }) {
   const { prompts, held } = props;
   const messages = wholeReplies(props.messages);
@@ -1190,6 +1209,7 @@ export function ChatView(props: {
   const paused = messages.at(-1);
   const asleep = held.length || props.failure ? undefined : beforeSleep(paused);
   if (paused && asleep) messages[messages.length - 1] = { ...paused, parts: asleep.parts };
+  const { shown, rows, open } = withAsks(messages, held);
   const failure = props.failure ?? (asleep && "asleep");
   const box = useRef<HTMLTextAreaElement>(null);
   const kept = useFocusKept(() => {
@@ -1213,7 +1233,11 @@ export function ChatView(props: {
   const thread = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState<string>();
   const inline = prompts.filter((p) => p.call && placed.has(p.call.callId));
-  const inlineIds = inline.map((p) => p.interactionId).join(" ");
+  const cardsInline = [
+    ...inline.map((p) => ({ id: p.interactionId, says: waitingFor(p) })),
+    ...(open ? [{ id: open.id, says: `Waiting for your answer: ${open.asks[0].question}` }] : []),
+  ];
+  const inlineIds = cardsInline.map(({ id }) => id).join(" ");
   useEffect(() => {
     const root = thread.current;
     setAway(undefined);
@@ -1235,14 +1259,14 @@ export function ChatView(props: {
     return () => observer.disconnect();
   }, [inlineIds]);
   // While the browser fills the page it covers the whole conversation, cards included.
-  const awayPrompt = props.slot ? inline[0] : inline.find((p) => p.interactionId === away);
+  const awayCard = props.slot ? cardsInline[0] : cardsInline.find(({ id }) => id === away);
   // A reply is live while its turn runs, though the person may have written since (eve steers).
   const isLive = (message: EveMessage) =>
     (props.working || props.resuming) &&
     (message.metadata?.turnId === undefined
       ? message === last
       : message.metadata.turnId === props.liveTurn);
-  const lines = messages.flatMap((message, msgIndex) => {
+  const lines = shown.flatMap((message, msgIndex) => {
     const turnId = message.metadata?.turnId;
     const row = toolRow(message.parts, isLive(message), {
       byYou: turnId !== undefined && props.byYou?.(turnId),
@@ -1253,8 +1277,10 @@ export function ChatView(props: {
     const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
+    const asked = open?.at === msgIndex ? open : undefined;
     // Nothing to show yet, or only what its card said.
-    if (!row && !cards.length && !connectCards.length && !heldBrowserCard && !says) return [];
+    if (!row && !asked && !cards.length && !connectCards.length && !heldBrowserCard && !says)
+      return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some(isOnScreen);
     const goesOn = turnId !== undefined && turnId === props.liveTurn;
@@ -1263,6 +1289,7 @@ export function ChatView(props: {
         message,
         row,
         cards,
+        asked,
         connectCards,
         heldBrowserCard,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
@@ -1322,14 +1349,14 @@ export function ChatView(props: {
         seat={props.seat}
         blocked={blocked}
         waiting={
-          awayPrompt && {
-            says: waitingFor(awayPrompt),
+          awayCard && {
+            says: awayCard.says,
             onShow: () => {
               if (props.slot) props.onLeaveSlot?.();
               // After the chat is back on the page, when the box was away from it.
               requestAnimationFrame(() =>
                 thread.current
-                  ?.querySelector(`[data-interaction="${CSS.escape(awayPrompt.interactionId)}"]`)
+                  ?.querySelector(`[data-interaction="${CSS.escape(awayCard.id)}"]`)
                   ?.scrollIntoView({ block: "nearest" }),
               );
             },
@@ -1353,10 +1380,12 @@ export function ChatView(props: {
         // Reversed, so the newest line stays in view as a reply streams in.
         <div className="thread" role="log" ref={thread}>
           <div className="thread-lines">
-            {lines.map(({ message, row, cards, connectCards, heldBrowserCard, onWatch }, index) =>
-              message.role === "user" ? (
+            {lines.map((line, index) => {
+              const { message, row, cards, asked, connectCards, heldBrowserCard, onWatch } = line;
+              return message.role === "user" ? (
                 <Mine
                   key={message.id}
+                  answered={rows.get(message)}
                   text={textOf(message)}
                   files={message.parts.flatMap((p) =>
                     p.type === "file" ? [p.filename ?? p.mediaType] : [],
@@ -1379,6 +1408,17 @@ export function ChatView(props: {
                         {card(p)}
                       </div>
                     )),
+                    ...(asked
+                      ? [
+                          <div key={asked.id} data-interaction={asked.id}>
+                            <Questions
+                              asks={asked.asks}
+                              state={props.answers[asked.id]}
+                              onAnswer={(said) => props.onAnswerAsk?.(asked.id, asked.words(said))}
+                            />
+                          </div>,
+                        ]
+                      : []),
                     ...connectCards.map((c) => (
                       <ConnectCard
                         key={`connect-${c.callId}`}
@@ -1404,11 +1444,16 @@ export function ChatView(props: {
                       : []),
                   ]}
                 />
-              ),
-            )}
+              );
+            })}
             {held.map((message, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: what waits only grows, or goes from the front.
-              <Mine key={index} text={message.text} files={message.files.map((f) => f.filename)} />
+              <Mine
+                // biome-ignore lint/suspicious/noArrayIndexKey: what waits only grows, or goes from the front.
+                key={index}
+                answered={rows.get(message)}
+                text={message.text}
+                files={message.files.map((f) => f.filename)}
+              />
             ))}
             {isOff && (
               <div className="message" data-role="agent">
@@ -1512,7 +1557,19 @@ function FailureNotice(props: {
 }
 
 /** What the person said, in a soft box at the right, with its files under it. */
-function Mine(props: { text: string; files: readonly string[]; failed?: boolean }) {
+function Mine(props: {
+  text: string;
+  files: readonly string[];
+  failed?: boolean;
+  /** It answered a card: a row that says so, in its place. */
+  answered?: Row;
+}) {
+  if (props.answered)
+    return (
+      <article className="message" data-role="agent">
+        <ToolRow row={props.answered} />
+      </article>
+    );
   return (
     <article className="message" data-role="user">
       <span className="sr-only">You</span>

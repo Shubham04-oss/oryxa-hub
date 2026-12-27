@@ -298,7 +298,10 @@ export async function saveSession(
 const SEAT_HEADER = "x-oryxa-seat";
 /** Set by the Mac app's own process, never by a page (desktop/src/rules.ts). */
 const MAC_HEADER = "x-oryxa-mac";
-/** What this version of the app can do besides answer: `browse`. An older one does not say. */
+/**
+ * What this version of the app can do besides answer: `browse`. An older one does not say. On the
+ * hub's answer, what it takes besides words: `ask`.
+ */
 const CAN_HEADER = "x-oryxa-can";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
@@ -974,6 +977,7 @@ export function hubHandlers(
           "cache-control": "no-store, no-transform",
           "x-accel-buffering": "no",
           [PERSON_HEADER]: person.personId,
+          [CAN_HEADER]: "ask",
         },
       });
     }),
