@@ -103,6 +103,7 @@ describe("this Mac's end of the line", () => {
     const hub = { renews: false, renewals: 0, person: "person-1" };
     const states: LinkState[] = [];
     const notified: string[] = [];
+    const people: (string | undefined)[] = [];
     const folder = join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Workspace");
 
     const driver = (app: App): Driver => ({
@@ -162,6 +163,7 @@ describe("this Mac's end of the line", () => {
       folder,
       onState: (state) => states.push(state),
       onNotify: (kind) => notified.push(kind),
+      onPerson: (person) => people.push(person),
       ask: (question, closed) =>
         new Promise((answer) => {
           asked.push({ question, closed, answer });
@@ -171,7 +173,7 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
-      ...{ states, notified, folder },
+      ...{ states, notified, folder, people },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -836,6 +838,37 @@ describe("this Mac's end of the line", () => {
     assert.equal(lines.length, 1, "the two never take it from each other in turns");
     link.wake();
     await until(() => lines.length === 2);
+  });
+
+  test("the app is told who is signed in, by the hub's word alone, and when nobody is", async () => {
+    const { link, lines, hub, people } = setUp();
+    link.wake();
+    assert.deepEqual(people, [], "nobody yet, whatever the page says");
+    await until(() => people.length === 1);
+    hub.person = "person-2";
+    link.signedIn();
+    await until(() => people.length === 2);
+    link.close();
+    assert.deepEqual(people, ["person-1", "person-2", undefined]);
+    // Back as the same one: theirs again.
+    link.signedIn();
+    await until(() => people.length === 4);
+    assert.equal(people[3], "person-2");
+    // A Mac off the line for a while is still theirs.
+    lines[2]?.drop();
+    await until(() => lines.length === 4);
+    await settle();
+    assert.ok(people.slice(3).every((person) => person === "person-2"));
+  });
+
+  test("the app is told that nobody is signed in when the hub says so itself", async () => {
+    const { link, lines, answers, people } = setUp();
+    link.wake();
+    await until(() => people.length === 1);
+    answers.link.push(401, 401);
+    lines[0]?.drop();
+    await until(() => people.length === 2);
+    assert.deepEqual(people, ["person-1", undefined]);
   });
 
   test("waking from sleep takes no line back from another Mac, nor one signed out of", async () => {

@@ -599,9 +599,9 @@ export function Conversation(props: {
         failure={sendFailure ?? streamFailure}
         planet={!panel.open}
         onWatch={
-          panel.pip || (panel.open && panel.view === "browser")
+          panel.pip || (panel.open && panel.view === "computer")
             ? undefined
-            : () => panel.show("browser")
+            : () => panel.show("computer")
         }
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}

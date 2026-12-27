@@ -2,9 +2,10 @@
 // The agent in the panel, against a fake hub: its name, its state, what it may do and its job. What
 // the person types is never lost, whatever the hub answers.
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stateOf } from "./agent-panel.tsx";
 import { AgentsProvider, type AgentView } from "./agents.tsx";
+import type { ThisMac } from "./data/this-mac.ts";
 import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
@@ -84,18 +85,32 @@ const holdTime = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"]
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 describe("the switcher", () => {
-  it("says what the panel shows, and opens into all four", async () => {
+  it("says what the panel shows, and opens into each", async () => {
     await open();
     await press("button", "Showing Sessions. Switch");
     const tabs = [...document.querySelectorAll("[role=tab]")].map((el) =>
       el.getAttribute("aria-label"),
     );
-    expect(tabs).toEqual(["Sessions", "Browser", "Permission", "Job"]);
+    // A Browser is there only in a Mac app that has one.
+    expect(tabs).toEqual(["Sessions", "Computer", "Permission", "Job"]);
     expect(document.activeElement).toBe(named("tab", "Sessions"));
     await press("tab", "Job");
     // What was pressed is gone, so the keyboard is on what took its place.
     expect(document.activeElement).toBe(named("button", "Showing Job. Switch"));
     expect(named("tabpanel", "Job")).toBeDefined();
+  });
+
+  it("has the Mac app's own Browser, whose bar is there before any page is", async () => {
+    const browser = { watch: () => noop, place: noop };
+    window.thisMac = { browser } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    const { page } = await open();
+    await pick("Browser");
+    expect(named("button", "Showing Browser. Switch")).toBeDefined();
+    expect(page.querySelector("[aria-label=Address]")).not.toBeNull();
+    expect(says()).toContain("No page open");
+    // The room is the page's: the agent's picture steps aside.
+    expect(page.querySelector(".face")).toBeNull();
   });
 
   it("Escape puts it back as it was", async () => {

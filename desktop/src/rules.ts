@@ -273,7 +273,7 @@ function overlap(a: Rect, b: Rect): number {
   return w > 0 && h > 0 ? w * h : 0;
 }
 
-function isRect(value: unknown): value is Rect {
+export function isRect(value: unknown): value is Rect {
   if (typeof value !== "object" || value === null) return false;
   const r = value as Record<string, unknown>;
   return (

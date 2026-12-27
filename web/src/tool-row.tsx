@@ -54,6 +54,16 @@ export function site(url: unknown): string {
   }
 }
 
+/** The rest of an address after its site, or nothing for a site's first page. */
+export function pathOf(url: string): string {
+  try {
+    const { pathname } = new URL(url);
+    return pathname === "/" ? "" : pathname;
+  } catch {
+    return "";
+  }
+}
+
 /** Sent as the person's own words when they leave a question to their agent. */
 export const YOU_DECIDE = "You decide.";
 
@@ -1095,7 +1105,9 @@ function StepLine({ step }: { step: Step }) {
       <a className="tool-call" href={step.href} target="_blank" rel="noreferrer">
         {inner}
         <Icon name="open" size={11} />
-        <span className="sr-only">, opens in your browser</span>
+        <span className="sr-only">
+          {window.thisMac?.browser ? ", opens in the Browser" : ", opens in your browser"}
+        </span>
       </a>
     );
   return <p className="tool-call">{inner}</p>;

@@ -15,8 +15,8 @@ it("opens on what it is asked to show, though it was closed", async () => {
   expect(panel()).toMatchObject({ open: true, view: "sessions" });
   await tell((p) => p.toggle());
   expect(panel().open).toBe(false);
-  await tell((p) => p.show("browser"));
-  expect(panel()).toMatchObject({ open: true, view: "browser", wide: false, pip: false });
+  await tell((p) => p.show("computer"));
+  expect(panel()).toMatchObject({ open: true, view: "computer", wide: false, pip: false });
 });
 
 it("the browser is in one place at a time: the panel, the whole page or its small window", async () => {
@@ -26,10 +26,10 @@ it("the browser is in one place at a time: the panel, the whole page or its smal
   await tell((p) => p.show("job"));
   expect(panel()).toMatchObject({ view: "job", pip: true });
   await tell((p) => p.setWide(true));
-  expect(panel()).toMatchObject({ view: "browser", wide: true, pip: false });
+  expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
   await tell((p) => p.setPip(true));
   await tell((p) => p.setPip(false));
-  expect(panel()).toMatchObject({ view: "browser", wide: false, pip: false });
+  expect(panel()).toMatchObject({ view: "computer", wide: false, pip: false });
 });
 
 it("hands each slot's element to whoever draws into it", async () => {
@@ -44,13 +44,13 @@ it("hands each slot's element to whoever draws into it", async () => {
 it("the switcher leaves the small window where it is, and closing the panel starts it over", async () => {
   const { panel, tell } = await show();
   await tell((p) => p.setPip(true));
-  await tell((p) => p.pick("browser"));
-  expect(panel()).toMatchObject({ view: "browser", pip: true });
+  await tell((p) => p.pick("computer"));
+  expect(panel()).toMatchObject({ view: "computer", pip: true });
   await tell((p) => p.toggle());
   expect(panel()).toMatchObject({ open: false, view: "sessions", pip: true });
   // Its page comes back to the panel, so the panel opens for it.
   await tell((p) => p.setPip(false));
-  expect(panel()).toMatchObject({ open: true, view: "browser", pip: false });
+  expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
 });
 
 const page = { url: "https://a.com/x", state: "live", mine: false } as const;
@@ -59,7 +59,7 @@ it("another conversation leaves the last one's small window and expanded page be
   const { panel, tell } = await show();
   await tell((p) => p.setWide(true));
   await tell((p) => p.leave());
-  expect(panel()).toMatchObject({ view: "browser", wide: false });
+  expect(panel()).toMatchObject({ view: "computer", wide: false });
   await tell((p) => p.setPip(true));
   await tell((p) => p.leave());
   expect(panel().pip).toBe(false);
@@ -74,6 +74,30 @@ it("a page that closed gives the room back, and the next one does not take it", 
   expect(panel()).toMatchObject({ wide: false, watching: false });
   await tell((p) => p.setPage(page));
   expect(panel()).toMatchObject({ wide: false, watching: true });
+});
+
+describe("the Mac app's own Browser", () => {
+  it("is a view of its own, with the room a page needs, whatever the agent's computer does", async () => {
+    const { panel, tell } = await show();
+    await tell((p) => p.show("browser"));
+    expect(panel()).toMatchObject({ open: true, view: "browser", watching: true });
+    await tell((p) => p.setWide(true, "browser"));
+    expect(panel()).toMatchObject({ view: "browser", wide: true });
+    await tell((p) => p.setPage({ ...page, state: "closed" }));
+    expect(panel()).toMatchObject({ view: "browser", wide: true });
+    await tell((p) => p.setWide(false, "browser"));
+    expect(panel()).toMatchObject({ view: "browser", wide: false });
+  });
+
+  it("leaves the computer in its small window, which expands to the computer", async () => {
+    const { panel, tell } = await show();
+    await tell((p) => p.setPage(page));
+    await tell((p) => p.setPip(true));
+    await tell((p) => p.show("browser"));
+    expect(panel()).toMatchObject({ view: "browser", pip: true, watching: true });
+    await tell((p) => p.setWide(true));
+    expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
+  });
 });
 
 describe("what this browser keeps", () => {

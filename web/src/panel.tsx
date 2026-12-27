@@ -13,9 +13,10 @@ import {
 } from "react";
 import { narrow } from "./ui.tsx";
 
-export type PanelView = "sessions" | "browser" | "permission" | "job";
+/** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
+export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job";
 
-/** The page the agent of the open conversation was last in, as the browser pane has it. */
+/** The page the agent of the open conversation was last in on its computer (browser-pane.tsx). */
 export type AgentPage = {
   url: string;
   state: "loading" | "live" | "failed" | "closed";
@@ -23,7 +24,7 @@ export type AgentPage = {
   mine: boolean;
 };
 
-/** The page is wider than the rest, so each kind of view keeps a width of its own. */
+/** A page is wider than the rest, so each kind of view keeps a width of its own. */
 export type PanelWidths = { browser: number; other: number };
 
 export type Panel = {
@@ -36,16 +37,17 @@ export type Panel = {
   tuckSide(): void;
   open: boolean;
   view: PanelView;
-  /** The browser fills the page, and the message box moves under it. */
+  /** What it shows fills the page, and the message box moves under it. */
   wide: boolean;
-  /** The browser is in its small window, over the chat. */
+  /** The computer is in its small window, over the chat. */
   pip: boolean;
-  /** Opens the panel on this view. The browser comes back from its small window for it. */
+  /** Opens the panel on this view. The computer comes back from its small window for it. */
   show(view: PanelView): void;
   /** The same from the panel's own switcher, which leaves the small window where it is. */
   pick(view: PanelView): void;
   toggle(): void;
-  setWide(on: boolean): void;
+  /** Expands the computer, unless it is said which. */
+  setWide(on: boolean, view?: "browser" | "computer"): void;
   setPip(on: boolean): void;
   /** Another conversation opened: the last one's small window and expanded page stay behind. */
   leave(): void;
@@ -158,7 +160,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
     const { browser = startWidths.browser, other = startWidths.other } = recall(key);
     return { browser, other };
   });
-  // The browser is in one place at a time: beside the chat, filling the page, or in its window.
+  // The computer is in one place at a time: beside the chat, filling the page, or in its window.
   const [at, setAt] = useState<{ view: PanelView; wide: boolean; pip: boolean }>({
     view: "sessions",
     wide: false,
@@ -207,9 +209,10 @@ export function PanelProvider({ person, children }: { person?: string; children:
     return () => query.removeEventListener("change", fit);
   }, []);
 
-  // The browser view has a page in it.
+  // There is a page in it, or the Mac's own Browser, whose bar is there without one too.
   const watching =
-    at.view === "browser" && !at.pip && page !== undefined && page.state !== "closed";
+    at.view === "browser" ||
+    (at.view === "computer" && !at.pip && page !== undefined && page.state !== "closed");
   // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
   const tight = small || (open && watching);
   const side = tight ? squeezed : wantsSide;
@@ -221,7 +224,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
 
   // A page that closed gives the room back, and the next one the agent opens does not take it.
   useEffect(() => {
-    if (page?.state === "closed") setAt((was) => (was.wide ? { ...was, wide: false } : was));
+    if (page?.state === "closed")
+      setAt((was) => (was.wide && was.view === "computer" ? { ...was, wide: false } : was));
   }, [page?.state]);
 
   const panel = useMemo<Panel>(
@@ -241,22 +245,22 @@ export function PanelProvider({ person, children }: { person?: string; children:
       ...at,
       show: (view) => {
         turn(true);
-        setAt((was) => ({ view, wide: false, pip: was.pip && view !== "browser" }));
+        setAt((was) => ({ view, wide: false, pip: was.pip && view !== "computer" }));
       },
       pick: (view) => setAt((was) => ({ view, wide: false, pip: was.pip })),
       toggle: () => {
         turn(!open);
         setAt((was) => ({ view: "sessions", wide: false, pip: was.pip }));
       },
-      setWide: (on) => {
+      setWide: (on, view) => {
         if (on) turn(true);
-        setAt({ view: "browser", wide: on, pip: false });
+        setAt((was) => ({ view: view ?? (on ? "computer" : was.view), wide: on, pip: false }));
       },
       setPip: (on) => {
         if (!on) turn(true);
         // There is no chat to be over while the panel covers it.
         else if (narrow()) turn(false);
-        setAt({ view: on ? "sessions" : "browser", wide: false, pip: on });
+        setAt({ view: on ? "sessions" : "computer", wide: false, pip: on });
       },
       leave,
       browserSlot,

@@ -372,14 +372,14 @@ describe("the sidebar itself", () => {
   it("makes room for a live page beside the chat, unless it is asked for, and comes back", async () => {
     await open();
     await act(async () => panel.setPage(page));
-    await act(async () => panel.show("browser"));
+    await act(async () => panel.show("computer"));
     expect(shown()).toBe(false);
     await press("button", "Sidebar");
     expect(shown()).toBe(true);
     await act(async () => panel.show("sessions"));
     expect(shown()).toBe(true);
     // Asked for once, not from now on.
-    await act(async () => panel.show("browser"));
+    await act(async () => panel.show("computer"));
     expect(shown()).toBe(false);
     // Closed, the panel shows no page.
     await act(async () => panel.toggle());
@@ -391,7 +391,7 @@ describe("the sidebar itself", () => {
     await act(async () => panel.setPage(page));
     const scout = named("button", "Scout", side()) as HTMLElement;
     await act(async () => scout.focus());
-    await act(async () => panel.show("browser"));
+    await act(async () => panel.show("computer"));
     expect(document.activeElement).toBe(named("button", "Sidebar"));
   });
 

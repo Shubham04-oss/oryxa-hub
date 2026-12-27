@@ -176,13 +176,13 @@ function keysIn(text: string): Set<string> {
 
 /** Every address a host name resolves to. */
 export type Resolve = (hostname: string) => Promise<LookupAddress[]>;
-const resolveHost: Resolve = (hostname) => lookup(hostname, { all: true, verbatim: true });
+export const resolveHost: Resolve = (hostname) => lookup(hostname, { all: true, verbatim: true });
 
 /**
  * The socket's own DNS lookup: it answers only with addresses it checked, so the connection goes to
  * an address that passed, and a second lookup (a DNS rebind) never gets a say.
  */
-function checkedLookup(resolve: Resolve, refused: (ip: string) => boolean): LookupFunction {
+export function checkedLookup(resolve: Resolve, refused: (ip: string) => boolean): LookupFunction {
   return (hostname, options, callback) => {
     resolve(hostname)
       .then((found) => {

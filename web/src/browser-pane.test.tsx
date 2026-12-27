@@ -206,7 +206,7 @@ describe("where the agent's browser is shown", () => {
     );
     return { page, calls, given };
   }
-  const watch = () => act(async () => panel.show("browser"));
+  const watch = () => act(async () => panel.show("computer"));
   /** The place the picture is in now, by what is round it. */
   const where = () => {
     const el = document.querySelector("#live");
@@ -429,7 +429,7 @@ describe("where the agent's browser is shown", () => {
     const says = () => page.querySelector("aside")?.textContent;
     await watch();
     await press("button", "Small window");
-    await act(async () => panel.pick("browser"));
+    await act(async () => panel.pick("computer"));
     expect(says()).toContain("hetzner.com is still live there.");
     await press("button", "Bring it back");
     expect(where()).toBe("panel");
@@ -438,8 +438,8 @@ describe("where the agent's browser is shown", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(says()).toContain("This browser has closed");
-    expect(says()).toContain("Ask your agent to open the page again.");
+    expect(says()).toContain("Asleep");
+    expect(says()).toContain("It wakes when your agent needs it.");
     expect(named("button", "Take over")).toBeUndefined();
     expect(where()).toBe("nowhere");
   });
@@ -464,7 +464,7 @@ describe("where the agent's browser is shown", () => {
   it("an old conversation's browser is known to be gone before anyone looks", async () => {
     const { page } = await show(() => refused(404, "browser_not_found"));
     await watch();
-    expect(page.textContent).toContain("This browser has closed");
+    expect(page.textContent).toContain("Asleep");
     expect(picture.connects).toBe(0);
   });
 
@@ -472,7 +472,7 @@ describe("where the agent's browser is shown", () => {
     let asleep = true;
     const { page } = await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
-    expect(page.textContent).toContain("This browser has closed");
+    expect(page.textContent).toContain("Asleep");
     asleep = false;
     await act(async () => use("call_2"));
     expect(where()).toBe("panel");

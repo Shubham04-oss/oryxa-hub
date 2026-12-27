@@ -21,6 +21,30 @@ export type Shortcut = {
   choices: { value: string; name: string }[];
 };
 
+/** The page open in the app's own Browser (desktop/src/browser.ts). */
+export type MacPage = {
+  url: string;
+  loading: boolean;
+  back: boolean;
+  forward: boolean;
+  /** It did not open. */
+  failed: boolean;
+};
+
+/** The app's own Browser. Its page is drawn by the app, over this one, and never read here. */
+export type MacBrowserBridge = {
+  /** Tells of the page now and at every change, until the function it gives back is called. */
+  watch(tell: (now: MacPage | null) => void): () => void;
+  /** True when the link opened here, false when it went to the person's own browser. */
+  open(link: string): Promise<boolean>;
+  /** Opens an address, or a search. False when it is nothing to open. */
+  go(typed: string): Promise<boolean>;
+  /** `focus` gives the page the keys. */
+  act(what: "back" | "forward" | "reload" | "stop" | "outside" | "focus"): Promise<void>;
+  /** Where on this page it is drawn; null for nowhere. */
+  place(at: { x: number; y: number; width: number; height: number } | null): Promise<void>;
+};
+
 /** Those marked `?` are missing from the Mac app's first versions, which show this same page. */
 export type ThisMac = {
   version(): Promise<string>;
@@ -37,6 +61,7 @@ export type ThisMac = {
   setShortcut?(value: string): Promise<Shortcut>;
   opensAtLogin(): Promise<boolean>;
   openAtLogin(on: boolean): Promise<void>;
+  browser?: MacBrowserBridge;
 };
 
 declare global {

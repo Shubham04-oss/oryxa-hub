@@ -20,6 +20,7 @@ import {
   Tray,
   type WebFrameMain,
 } from "electron";
+import { macBrowser } from "./browser.ts";
 import type { Question } from "./local/driver.ts";
 import { type LinkState, macLink } from "./local/link.ts";
 import {
@@ -89,6 +90,14 @@ let hub: BrowserWindow | undefined;
 const isWebApp = (frame: WebFrameMain | null | undefined) =>
   !!frame && frame === hub?.webContents.mainFrame && route(frame.url, origin) === "window";
 
+const browser = macBrowser({
+  hub: origin,
+  window: () => hub,
+  onChange(now) {
+    if (isWebApp(hub?.webContents.mainFrame)) hub?.webContents.send("mac:browser", now);
+  },
+});
+
 function createWindow(url = origin) {
   const win = new BrowserWindow({
     width: 1280,
@@ -120,6 +129,8 @@ function createWindow(url = origin) {
   hub = win;
   win.on("closed", () => {
     hub = undefined;
+    // Nobody is left to hear the Browser's page.
+    browser.place(undefined);
   });
   const page = win.webContents;
 
@@ -164,7 +175,11 @@ function createWindow(url = origin) {
       }
     }
   };
-  page.on("did-navigate", (_event, url) => fit(url));
+  page.on("did-navigate", (_event, url) => {
+    fit(url);
+    // The page that made room for the Browser's is gone.
+    browser.place(undefined);
+  });
   page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (isMainFrame) fit(url);
   });
@@ -194,6 +209,8 @@ function raise(url?: string): BrowserWindow {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  // Else the keys would go on going to the Browser's page, if the person was last in it.
+  win.webContents.focus();
   return win;
 }
 
@@ -338,6 +355,7 @@ const link = macLink({
   ask,
   onState: drawTray,
   onNotify: notify,
+  onPerson: browser.setPerson,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. */
@@ -371,11 +389,12 @@ function serveHubChats() {
     );
 }
 
-/** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */
-function togglePanel() {
+/** The panel's button, or the Browser's address box, from the menu: the web app listens for these. */
+function tell(what: "toggle-sidebar" | "address") {
+  hub?.webContents.focus();
   void hub?.webContents
-    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
-    // no web app in the window to toggle
+    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:${what}"))`)
+    // no web app in the window to hear it
     .catch(() => undefined);
 }
 
@@ -397,6 +416,8 @@ function menu() {
       label: "File",
       submenu: [
         { label: "New Chat", accelerator: "CmdOrCtrl+N", click: () => go(pages.newChat) },
+        // Also the way out of the Browser's page for someone without a mouse.
+        { label: "Open Location…", accelerator: "CmdOrCtrl+L", click: () => tell("address") },
         { type: "separator" },
         { role: "close" },
       ],
@@ -405,11 +426,20 @@ function menu() {
     {
       label: "View",
       submenu: [
-        { role: "reload" },
+        {
+          label: "Reload",
+          accelerator: "CmdOrCtrl+R",
+          // The page the person is in: the Browser's, or the web app's.
+          click: () => browser.reloaded() || hub?.webContents.reload(),
+        },
         // the page's code is the web app's; inspecting it is for building the app
         ...(app.isPackaged ? [] : [{ role: "toggleDevTools" } as const]),
         { type: "separator" },
-        { label: "Show or Hide Panel", accelerator: "Ctrl+Cmd+S", click: togglePanel },
+        {
+          label: "Show or Hide Panel",
+          accelerator: "Ctrl+Cmd+S",
+          click: () => tell("toggle-sidebar"),
+        },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
@@ -485,6 +515,7 @@ void app.whenReady().then(() => {
     window: () => hub,
     onWorkspace: link.setFolder,
     onShortcut: quickAsk,
+    browser,
   });
   listenForShortcut(quickAsk);
   app.on("will-quit", () => globalShortcut.unregisterAll());

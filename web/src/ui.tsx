@@ -145,6 +145,17 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
+/** What a view of the panel says when there is nothing in it. */
+export function PanelCard(props: { title: string; line: string; children?: ReactNode }) {
+  return (
+    <div className="panel-card">
+      <h3>{props.title}</h3>
+      <p>{props.line}</p>
+      {props.children}
+    </div>
+  );
+}
+
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
     <Notice role="alert" loud={{ label: "Try again", onPick: onRetry }}>
@@ -209,6 +220,8 @@ const icons = {
   pip: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM12.5 12H18v4h-5.5z",
   plus: "M12 5v14M5 12h14",
   power: "M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0",
+  reload: "M20 12a8 8 0 1 1-2.4-5.7M20 4v4h-4",
+  screen: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 21h6M12 17v4",
   search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5",
   send: "M12 19V5M5 12l7-7 7 7",
   sessions: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",

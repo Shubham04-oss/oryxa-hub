@@ -1,7 +1,8 @@
 // What the app uses on this Mac, and the answers to the web app's Settings → This Mac
 // (mac-preload.ts). Every answer is safe for a page from the network to ask for: it reads the state
 // of the person's Claude and Codex, opens what they would open themselves, and changes the workspace
-// only to a folder they picked in the Mac's own dialog.
+// only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
+// of the page and never what is on it.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
   shell,
   type WebFrameMain,
 } from "electron";
+import type { BrowserAct, MacBrowser } from "./browser.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
 import type { App, Driver } from "./local/driver.ts";
@@ -59,6 +61,7 @@ export function serveThisMac({
   window,
   onWorkspace,
   onShortcut,
+  browser,
 }: {
   /** Whether a frame is the web app's own page, in its own window. */
   isWebApp: (frame: WebFrameMain | null) => boolean;
@@ -67,6 +70,7 @@ export function serveThisMac({
   onWorkspace: (folder: string) => void;
   /** What the shortcut does. */
   onShortcut: () => void;
+  browser: MacBrowser;
 }) {
   const handle = (channel: string, act: (...args: unknown[]) => unknown) =>
     ipcMain.handle(`mac:${channel}`, (event, ...args: unknown[]) => {
@@ -110,5 +114,10 @@ export function serveThisMac({
     return shortcutNow(globalShortcut, value);
   });
   handle("opens-at-login", () => app.getLoginItemSettings().openAtLogin);
+  handle("browser-now", browser.now);
+  handle("browser-open", browser.open);
+  handle("browser-go", browser.go);
+  handle("browser-act", (what) => browser.act(what as BrowserAct));
+  handle("browser-place", browser.place);
   handle("open-at-login", (on) => app.setLoginItemSettings({ openAtLogin: on === true }));
 }

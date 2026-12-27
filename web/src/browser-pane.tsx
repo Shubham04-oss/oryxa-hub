@@ -63,7 +63,7 @@ export function AgentBrowser(props: {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
-  const shown = panel.pip || (panel.open && panel.view === "browser");
+  const shown = panel.pip || (panel.open && panel.view === "computer");
   // Disconnect in hidden tabs so idle containers can sleep; reconnect cleanly when visible again.
   const active = shown && !hidden;
   const activeRef = useRef(active);
@@ -235,7 +235,7 @@ export function AgentBrowser(props: {
       {panel.pip && (
         <SmallWindow
           site={site(url)}
-          right={panel.open ? panel.widths.other : 0}
+          right={panel.open ? panel.widths[panel.watching ? "browser" : "other"] : 0}
           working={working}
           still={state !== "failed"}
           onBack={() => panel.setPip(false)}

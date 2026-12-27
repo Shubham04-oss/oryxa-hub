@@ -15,8 +15,8 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   the header leaves them 86px. The window opens where it was last, moved back onto a screen that
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
   800×600, which keeps the panel beside the page.
-- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
-  Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
+- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Open
+  Location… ⌘L, Close Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
   names the app menu after the app, so the design's "oryxa" reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
   `src/rules.ts`), the way a link inside it does, so nothing reloads. Show or Hide Panel sends the
   page an `oryxa-hub:toggle-sidebar` event, named for what stood there before, which the web app's
@@ -42,6 +42,13 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   closed: while it is open, that is the web app's to tell. For a yes on one of the app's own cards, which
   the web app knows nothing of, it shows the second whenever the window is not in front. Neither says what
   about. A click opens the window, and those left go once it is in front.
+- **A Browser of its own** (ORY-411, `src/browser.ts`), in the panel beside the chat: an address box that
+  also searches, Back, Forward, Reload, "Open in your browser" and Expand. Links in the chat open in it; with ⌘
+  held they open in the person's own browser. One page at a time, on this Mac, with nothing in the
+  cloud. The web app draws the bar and says where there is room; the app draws the page there, over the web
+  app, so the page steps aside while a menu, a question or Settings lies over it. Sign-ins made in it are
+  kept, apart for each person who signs in to the hub on this Mac. [Its rules](#rules-srcrulests-tested-in-srcrulestestts)
+  are below.
 
 The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
 sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
@@ -176,11 +183,36 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
 ## Rules (`src/rules.ts`, tested in `src/rules.test.ts`)
 
 - **Links.** The web app's own pages stay in the window, `target=_blank` and `window.open`
-  included. Any other http or https page opens in the default browser (`shell.openExternal`).
+  included. Any other http or https page opens in the default browser (`shell.openExternal`), but for a
+  link in the chat, which the web app hands to the Browser.
   Every other scheme (`file:`, `javascript:`, `data:`, `mailto:`, other apps' links) is refused.
   Look-alike hosts, the same host over plain http, and the same host on another port are other
   sites. Server redirects are judged in the same way. Only the window's main frame is guarded:
   frames inside the page are the web app's business, as they are in a browser.
+- **The Browser's pages (`src/browsing.ts`, `src/gate.ts`).** They are strangers', so each runs in a view
+  with a session of its own, sandboxed, with no preload and no `window.thisMac`.
+  - Never the hub: signed in to it there, a page could give the person's yes for them.
+  - Never this Mac or the network it is on, for the page or anything in it, calls included. Every
+    connection goes through a small proxy in the app (`gate.ts`), which looks a name up once and connects to
+    the address it checked, so a name can't answer one way to the check and another to the page. This
+    Mac's own networks count too, since with IPv6 they have addresses the whole internet can name.
+  - But for an address there that the person typed: it opens for them, with what that page asks for there. No
+    other page can load it, lead to it or send a form to it. Only a name that nobody out there can own
+    counts: `localhost`, an IP address, one word, or one that ends in `.localhost`, `.local`, `.internal` or
+    `.home.arpa`. Any other leads where its owner says, so on this network it opens nowhere here.
+  - Only http and https, and no address that carries a sign-in.
+  - The bar names the page that shows, never one that was only asked for. A page never takes the keyboard:
+    it is the page's once the person clicks in it, opens something from the bar, or presses Return on
+    its room. ⌘L (File → Open Location…) brings it back to the bar.
+  - No camera, microphone, location, notifications, screen or client certificates; a copy button works. A
+    page's own `alert()` boxes don't show, what would open a window opens in the same place, and only a
+    download the person clicked for asks where to be kept.
+  - Whose sign-ins it uses is what the hub said of the line (`x-oryxa-person`), never what a page says.
+    When someone else signs in, or nobody is, the page closes.
+  - It goes straight out, so behind a company's own proxy it opens nothing, nor with a VPN that gives every
+    name a made-up address; links then open in the person's own browser.
+  - Any program on this Mac can use that small proxy, for no more than it could reach by itself. A call a
+    stranger's page makes can knock on a typed address through it, but say nothing of its own there.
 - **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts
   three: `oryxa://open` (with no path, query, hash, userinfo or port — focuses the existing window
   without navigating, or creates it if closed), `oryxa://connected?session_uri=…` (an app sign-in
@@ -207,8 +239,9 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
   (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
   (never whose they are), their sign-ins, the workspace folder, the quick ask shortcut, and opening at
-  login. It is a page from the network, so that bridge never carries a command, a file or a message to
-  the agent, and `src/this-mac.ts` answers only the web app's own top page. The page can open the dialog
+  login; and for the Browser, its address, where to go, and where the page has room. It is a page from the
+  network, so that bridge never carries a command, a file, a message to the agent or a word of the Browser's
+  page, and `src/this-mac.ts` answers only the web app's own top page. The page can open the dialog
   that picks a workspace, but never name a folder itself; it is told the folder with `~` for the
   person's home. A shortcut must be one from the list. Main sends the page four fixed scripts: a page to
   open (the menu's, or a link's), quick ask, Show or Hide Panel, and a request to renew its sign-in, so
@@ -236,10 +269,11 @@ pnpm install
 pnpm --filter @oryxa-hub/web dev         # the web app on http://localhost:5173, with the agent
 pnpm --filter @oryxa-hub/desktop start   # the Mac app, onto it
 pnpm --filter @oryxa-hub/desktop check   # lint, types and the rules' tests
+pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile pages, in a real Electron
 ```
 
-The first `start` downloads Electron's binary: Electron 45 has no install script, and fetches its
-binary when it first runs. `check` never runs it, so CI downloads none.
+Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
+`test:electron`, never at `check`. CI runs both.
 
 ## Build
 
@@ -278,6 +312,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - Attached files, in a chat answered on this Mac: it is only told their names.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
+- The agent in the Browser: its own page is still the cloud computer's (ORY-411).
+- More than one page in the Browser, bookmarks, history, and a password manager.
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. The web app tells only of the chat it has open, and only those who turned that on.
