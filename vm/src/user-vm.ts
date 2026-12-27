@@ -76,6 +76,8 @@ export class UserVm extends Container<Env> {
   #wipeEpoch = 0;
   #schemaReady = false;
   #lastRequestMs = 0;
+  /** The mouse and key steps still waiting for the machine to wake, by the hub's id for each. */
+  #wakingFor = new Set<unknown>();
 
   constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
     super(ctx, env);
@@ -987,6 +989,16 @@ export class UserVm extends Container<Env> {
       }
     }
 
+    let step: { action?: unknown; id?: unknown } = {};
+    if (request.method === "POST" && url.pathname === "/v1/browser/computer") {
+      step = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as typeof step;
+      if (step.action !== "stop") this.#wakingFor.add(step.id);
+      else {
+        this.#wakingFor.delete(step.id);
+        if (isWiped || !this.#isOn()) return json(200, { ok: true });
+      }
+    }
+
     let isCleanupRemove = false;
     if (request.method === "POST" && url.pathname === "/v1/fs/remove") {
       const parsedRemove = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as {
@@ -1127,6 +1139,10 @@ export class UserVm extends Container<Env> {
             error: error instanceof Error ? error.message : "URL refused.",
           });
         }
+      }
+      const isStep = url.pathname === "/v1/browser/computer" && step.action !== "stop";
+      if (isStep && !this.#wakingFor.delete(step.id)) {
+        return json(409, { ok: false, code: "page_refused", error: "The person stopped it." });
       }
       this.#setMeta("browser_active", "1");
     }

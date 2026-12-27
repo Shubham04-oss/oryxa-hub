@@ -3,7 +3,7 @@
 // the page, not the browser's address bar, menus or saved passwords.
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import type { CDPSession, Page } from "playwright-core";
+import type { CDPSession, Frame, Page } from "playwright-core";
 
 export class PageRefused extends Error {
   override name = "PageRefused";
@@ -12,7 +12,30 @@ export class PageRefused extends Error {
 export const SECRET_FIELD_SELECTOR = [
   "input[type=password]",
   ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
+  // One that the page's "show password" button turned into plain text.
+  ...["name", "id"].map((where) => `input[type=text][${where}*="passw" i]`),
 ].join(", ");
+
+/**
+ * A way to ask a frame what in it has the keys: `keys=any` finds it, `keys=secret` only where it is a
+ * field for a secret, and `keys=frame` where they are in a frame of its own. Nothing is found in a frame
+ * that does not have them. Playwright runs it apart from the page's own scripts, which could lie to it.
+ */
+const KEYS_ENGINE = `({
+  query(root, which) { return this.queryAll(root, which)[0]; },
+  queryAll(root, which) {
+    const page = root.ownerDocument ?? root;
+    if (!page.hasFocus()) return [];
+    let it = page.activeElement ?? page.documentElement;
+    while (it.shadowRoot?.activeElement) it = it.shadowRoot.activeElement;
+    const secret = ${JSON.stringify(SECRET_FIELD_SELECTOR)};
+    const kinds = { any: "*", frame: "iframe, frame, object, embed", secret };
+    return it.matches(kinds[which]) ? [it] : [];
+  },
+})`;
+/** Before the browser's first page opens: Playwright takes no new way to ask after that. */
+export const learnKeys = (selectors: { register(name: string, script: string, how: object): Promise<void> }) =>
+  selectors.register("keys", KEYS_ENGINE, { contentScript: true });
 
 export function siteOf(address: string): string {
   try {
@@ -24,7 +47,8 @@ export function siteOf(address: string): string {
 }
 
 export const SCREEN = { width: 1280, height: 800 } as const;
-const MOST_TYPED = 1_000;
+/** Each letter asks every frame of the page first: this many take up to half a minute, and the hub waits one. */
+const MOST_TYPED = 500;
 const MOST_SCROLLED = 30;
 
 export type Point = { x: number; y: number };
@@ -201,7 +225,7 @@ export function createHands(options: {
 
   /**
    * Whose page a frame holds, by what the browser itself says: a page could lie about what is under the
-   * pointer, or has the keys, to have the agent use another site inside it.
+   * pointer, to have the agent use another site inside it.
    * ponytail: of a page within a page within a page, the middle one's.
    */
   async function siteOfFrame(cdp: CDPSession, page: Page, frame: string): Promise<string> {
@@ -218,57 +242,91 @@ export function createHands(options: {
     return siteOf(url) || siteOf(page.url());
   }
 
-  /** The site that a click there, or the next key, would reach. */
-  async function reaches(page: Page, at?: Point): Promise<string> {
+  /** The site that a click there would reach. */
+  async function reaches(page: Page, at: Point): Promise<string> {
     const cdp = await page.context().newCDPSession(page);
     try {
-      if (at) {
-        // It counts from the top of the whole page, not of the part that shows.
-        const { cssVisualViewport: seen } = await cdp.send("Page.getLayoutMetrics");
-        const { backendNodeId, frameId } = await cdp.send("DOM.getNodeForLocation", {
-          x: Math.floor(at.x + seen.pageX),
-          y: Math.floor(at.y + seen.pageY),
-        });
-        const { node } = await cdp.send("DOM.describeNode", { backendNodeId });
-        return await siteOfFrame(cdp, page, node.frameId ?? frameId);
-      }
-      const { frameTree } = await cdp.send("Page.getFrameTree");
-      const frameId = frameTree.frame.id;
-      const { executionContextId } = await cdp.send("Page.createIsolatedWorld", { frameId, worldName: "oryxa" });
-      const { result } = await cdp.send("Runtime.evaluate", { contextId: executionContextId, expression: "document.activeElement" });
-      if (!result.objectId) return siteOf(page.url());
-      const { node } = await cdp.send("DOM.describeNode", { objectId: result.objectId });
+      // It counts from the top of the whole page, not of the part that shows.
+      const { cssVisualViewport: seen } = await cdp.send("Page.getLayoutMetrics");
+      const { backendNodeId, frameId } = await cdp.send("DOM.getNodeForLocation", {
+        x: Math.floor(at.x + seen.pageX),
+        y: Math.floor(at.y + seen.pageY),
+      });
+      const { node } = await cdp.send("DOM.describeNode", { backendNodeId });
       return await siteOfFrame(cdp, page, node.frameId ?? frameId);
     } finally {
       await cdp.detach().catch(() => {});
     }
   }
 
-  /** Whether any of its fields for a password, a code or a card is so. A part that does not answer may hold one. */
-  const anySecretField = (page: Page, so: "filled" | "focused"): Promise<boolean> =>
+  /** Whether any field for a password, a code or a card is filled in. A part that does not answer may hold one. */
+  const anySecretFilled = (page: Page): Promise<boolean> =>
     Promise.race([
       Promise.all(
         page.frames().map((frame) =>
           frame
             .locator(SECRET_FIELD_SELECTOR)
-            .evaluateAll((fields, so) => {
-              const all = fields as unknown as { value?: string; getRootNode(): { activeElement?: unknown } }[];
-              return all.some((el) => (so === "filled" ? el.value !== "" : el.getRootNode().activeElement === el));
-            }, so)
+            .evaluateAll((fields) => (fields as unknown as { value?: string }[]).some((el) => el.value !== ""))
             .catch(() => false),
         ),
       ).then((found) => found.includes(true)),
       delay(2_000, true),
     ]);
 
-  /** Refuses a page the call may not use: on another site than the one it names, and has a yes for. */
-  async function mayUse(page: Page, named: string, at?: Point): Promise<void> {
+  /** Refuses a page that nothing may be done on now. */
+  async function mayBeUsed(page: Page): Promise<void> {
     if (!siteOf(page.url())) throw new PageRefused("The browser is not on a web page. Open one first.");
-    if (await anySecretField(page, "filled")) throw new PageRefused(SECRET_THERE);
-    const here = await reaches(page, at);
+    if (await anySecretFilled(page)) throw new PageRefused(SECRET_THERE);
+  }
+
+  /** Refuses another site than the one the call names, and has a yes for. */
+  const mayReach = (here: string, named: string) => {
     if (here !== named)
       throw new PageRefused(`That is on ${here}. To use the mouse or the keys there, name it as the site.`);
+  };
+
+  /** Refuses the next key unless it goes to the site that is named, and to no field for a secret. */
+  async function mayPress(page: Page, named: string): Promise<void> {
+    const frames = page.frames();
+    const has = (frame: Frame, which: "any" | "secret" | "frame") =>
+      frame
+        .locator(`keys=${which}`)
+        .count()
+        .then(Boolean, () => false);
+    const found = await Promise.race([Promise.all(frames.map((frame) => has(frame, "any"))), delay(2_000)]);
+    if (!found) throw new PageRefused("The page does not answer. Look at it again.");
+    // Those round it say so too.
+    const [it] = frames.filter(
+      (frame, i) => found[i] && !frame.childFrames().some((inner) => found[frames.indexOf(inner)]),
+    );
+    if (!it || (await has(it, "frame"))) throw new PageRefused("The page changed just then. Look again.");
+    // One without an address, such as `about:blank`, is written by the page round it.
+    let owner: Frame | null = it;
+    while (owner && !siteOf(owner.url())) owner = owner.parentFrame();
+    mayReach(siteOf(owner?.url() ?? ""), named);
+    if (await has(it, "secret")) throw new PageRefused(`Never type a password, a code or a card. ${ASK_THEM}`);
   }
+
+  /**
+   * For a second, a right click opens only a menu of the page's own: the browser's would stay over the
+   * page, where the agent can neither use nor close it.
+   */
+  const withoutBrowsersMenu = (page: Page) =>
+    Promise.race([
+      Promise.all(
+        page.frames().map((frame) =>
+          frame
+            .evaluate(() => {
+              const w = globalThis as unknown as EventTarget;
+              const keep = (event: Event) => event.preventDefault();
+              w.addEventListener("contextmenu", keep);
+              setTimeout(() => w.removeEventListener("contextmenu", keep), 1_000);
+            })
+            .catch(() => {}),
+        ),
+      ),
+      delay(1_000),
+    ]);
 
   async function useMouse(step: MouseStep, mayAct: () => void): Promise<void> {
     const win = await windowAt(step.at);
@@ -279,9 +337,11 @@ export function createHands(options: {
       const at = on(step.at);
       if (at.x < 0 || at.y < 0)
         throw new PageRefused("That is the browser's own bar. To go to an address, use browser_open.");
-      await mayUse(page, step.site, at);
+      await mayBeUsed(page);
+      mayReach(await reaches(page, at), step.site);
       // What is dropped on another site's part of the page is given to that site.
-      if (step.action === "drag") await mayUse(page, step.site, on(step.to));
+      if (step.action === "drag") mayReach(await reaches(page, on(step.to)), step.site);
+      if (step.action === "right_click") await withoutBrowsersMenu(page);
       mayAct();
       // In front, as a click brings it there.
       await xdo("windowactivate", win.id);
@@ -331,15 +391,29 @@ export function createHands(options: {
       const [page, other] = await shown();
       if (!page) throw new PageRefused("The browser is not on a web page. Open one first.");
       if (other) throw new PageRefused(TWO_WINDOWS);
-      // Line by line: after Enter it may be another page that has the keys.
-      const parts = step.action === "type" ? step.text.split(/(?<=\n)/) : [step.keys.page];
-      for (const part of parts) {
-        await mayUse(page, step.site);
-        if (await anySecretField(page, "focused"))
-          throw new PageRefused(`Never type a password, a code or a card. ${ASK_THEM}`);
+      await mayBeUsed(page);
+      if (step.action === "press") {
+        await mayPress(page, step.site);
         mayAct();
-        if (step.action === "type") await page.keyboard.type(part);
-        else await page.keyboard.press(part);
+        await page.keyboard.press(step.keys.page);
+      } else {
+        // Letter by letter: a page can hand the keys on at any of them, to another field or site.
+        const letters = [...step.text];
+        for (const [typed, letter] of letters.entries()) {
+          try {
+            if (letters[typed - 1] === "\n") {
+              // Time for it to begin to leave, where Enter leads to another page.
+              await delay(100);
+              await mayBeUsed(page);
+            }
+            await mayPress(page, step.site);
+          } catch (error) {
+            if (!typed || !(error instanceof PageRefused)) throw error;
+            throw new PageRefused(`Only the first ${typed} characters went in. ${error.message}`);
+          }
+          mayAct();
+          await page.keyboard.type(letter);
+        }
       }
       await page.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => {});
       return;
@@ -353,8 +427,17 @@ export function createHands(options: {
       throw new PageRefused("Only a US keyboard's letters and signs reach this window.");
     mayAct();
     // Held for a moment, as a finger does: a window's own small screen misses some keys otherwise.
-    if (step.action === "type") await xdo("type", "--delay", 30, "--", step.text);
-    else await xdo("keydown", step.keys.screen, "sleep", 0.08, "keyup", step.keys.screen);
+    if (step.action === "press") {
+      await xdo("keydown", step.keys.screen, "sleep", 0.08, "keyup", step.keys.screen);
+      return;
+    }
+    // A few at a time, for as long as the same window has the keys and the agent the screen.
+    for (const some of step.text.match(/[^]{1,10}/g) ?? []) {
+      if ((await xdo("getactivewindow").catch(() => "")) !== active)
+        throw new PageRefused("Another window took the keys halfway. Look again.");
+      mayAct();
+      await xdo("type", "--delay", 30, "--", some);
+    }
   }
 
   /** Why the screen is not shown now, if it is not. */
@@ -362,7 +445,7 @@ export function createHands(options: {
     for (const page of await shown()) {
       // Its settings list the passwords it keeps.
       if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url())) return `The browser shows its own settings. ${ASK_THEM}`;
-      if (await anySecretField(page, "filled")) return SECRET_THERE;
+      if (await anySecretFilled(page)) return SECRET_THERE;
     }
     return undefined;
   }
@@ -374,6 +457,7 @@ export function createHands(options: {
         await ("at" in step ? useMouse(step, mayAct) : useKeys(step, mayAct));
         // What a click does is rarely drawn at once.
         await delay(700);
+        mayAct();
       }
       // The first picture is not of a desktop that is still being drawn.
       await run("timeout", ["5", "xdotool", "search", "--sync", "--onlyvisible", "--name", "^dock$"]).catch(() => {});

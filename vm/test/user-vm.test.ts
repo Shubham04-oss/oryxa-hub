@@ -1292,6 +1292,7 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
           if (late.length) return cfResponse("{}");
           for (const [path, body] of [
             ["/v1/browser/close", {}],
+            ["/v1/browser/computer", { action: "stop", id: "step-1" }],
             ["/v1/fs/remove", { path: "/tmp/.eve/a", cleanupOnly: true }],
           ] as const) {
             late.push(signedPost(path, body).then((request) => vm.fetch(request)));
@@ -1306,6 +1307,32 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal((await turn(vm, "stop")).changed, true);
       for (const { status } of await Promise.all(late)) assert.equal(status, 200);
       assert.equal(harness.startTokens.length, 1);
+    });
+
+    test("and a mouse step stopped while the machine wakes for it is never done", async () => {
+      const did: string[] = [];
+      const harness = createFakeHarness({
+        bootDelayMs: 50,
+        answers: {
+          "/browser/computer": async (request) => {
+            const { action, id } = (await request.json()) as { action: string; id: string };
+            if (action !== "stop") did.push(id);
+            return cfResponse("{}");
+          },
+        },
+      });
+      const vm = await newVm(harness);
+      const step = async (body: Record<string, unknown>) => {
+        const res = await vm.fetch(await signedPost("/v1/browser/computer", body));
+        return [res.status, ((await res.json()) as { code?: string }).code];
+      };
+      const click = { action: "click", x: 640, y: 780 };
+      const done = step({ ...click, id: "step-1" });
+      await delay(20);
+      assert.deepEqual(await step({ action: "stop", id: "step-1" }), [200, undefined]);
+      assert.deepEqual(await done, [409, "page_refused"]);
+      assert.deepEqual(await step({ ...click, id: "step-2" }), [200, undefined]);
+      assert.deepEqual(did, ["step-2"]);
     });
 
     test("and what waited while it was stopped does not bring back one that was wiped meanwhile", async () => {

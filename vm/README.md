@@ -45,7 +45,9 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   with a picture of the screen (`maim`). On a web page it goes through Playwright, never the screen, only
   on the site the call names, and never while a field for a password, a code or a card is filled in; in
   Files and on the dock it goes through `xdotool`. It refuses the browser's own bar and menus, and keys
-  for the Terminal window.
+  for the Terminal window. Typing asks before each letter which field has the keys, and on whose site,
+  since a page can hand them on. A step carries the hub's `id`: `{"action":"stop","id":…}` ends it, also
+  one still waiting for the machine to wake, and never wakes a machine itself.
 - **R2 Persistence** (both snapshots encrypted with per-user, per-purpose HKDF-SHA256 + AES-256-GCM
   with AAD `${orgId}:${personId}:${purpose}`):
   - `vms/${orgId}/${personId}/workspace.tar.zst.enc`
