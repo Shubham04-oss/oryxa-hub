@@ -380,9 +380,10 @@ every minute, for a day at most.
   take it. There, Claude and Codex keep their own record of the chat on that Mac's disk, and the
   pictures may be in it.
 - **Which tool when.** `web_search` and `read_page` find and read. The browser is for a page the person
-  wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
-  VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the
-  hub's model and checks what it reaches for first.
+  wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are
+  the VM's. A page that needs the mouse is opened on the VM's screen, also in a chat from the Mac app:
+  the model says so with `browser_open`'s `on`. The tools' descriptions and `agent/instructions.md` say
+  so, and `evals/tools.eval.ts` asks the hub's model and checks what it reaches for first.
 - **The person watches.** The desktop shows live in the panel's Computer, whatever page of the app is open
   and whether or not that chat's agent used it, 560 px wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the

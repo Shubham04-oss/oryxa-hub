@@ -19,12 +19,18 @@ export default defineTool({
       .min(1)
       .max(2048)
       .describe("The page's full address, starting with https:// or http://."),
+    on: z
+      .literal("computer")
+      .optional()
+      .describe(
+        "Only for a page that needs the computer tool: opens it on that screen. Leave out otherwise.",
+      ),
   }),
   label: {
     start: ({ url }) => `Opening ${site(url)}`,
     complete: ({ url }) => `Opened ${site(url)}`,
   },
-  execute: ({ url }, ctx) =>
+  execute: ({ url, on }, ctx) =>
     counted(
       ctx,
       "browser_open",
@@ -38,7 +44,7 @@ export default defineTool({
               "Click a link on the page, search for the page, or ask the person for its address.",
           );
         }
-        return openPage(webAddress(url).href, person, ctx);
+        return openPage({ url: webAddress(url).href, on }, person, ctx);
       },
       () => ({}),
     ),

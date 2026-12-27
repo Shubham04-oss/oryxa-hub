@@ -525,6 +525,17 @@ describe("in the app on the person's Mac", () => {
     assert.deepEqual(asked, []);
   });
 
+  test("the cloud computer has one that is asked for there, and the chat stays with it", async () => {
+    onTheLine();
+    await open({ url: PAGE.url }, fromMac(PAGE.url));
+    asked = [];
+    const there = await open({ url: PAGE.url, on: "computer" }, fromMac(PAGE.url));
+    assert.equal(there.browser, ADA_VM);
+    assert.equal((await look({}, fromMac())).browser, ADA_VM);
+    assert.deepEqual(asked, []);
+    assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, "mac");
+  });
+
   test("a message from anywhere else does nothing on the Mac", async () => {
     onTheLine();
     await open({ url: PAGE.url }, fromMac(PAGE.url));

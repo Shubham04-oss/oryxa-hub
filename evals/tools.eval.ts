@@ -9,6 +9,7 @@ import { missing, NO_MODEL } from "./model.ts";
 const BROWSER = ["browser_open"];
 const WEB = ["web_search", "read_page"];
 const COMPUTER = ["bash", "write_file", "read_file", "edit_file"];
+const SCREEN = ["computer"];
 
 /** What a person says, and any of the tools that may come first; none when no tool should. */
 const requests: [message: string, first: string[]][] = [
@@ -27,6 +28,11 @@ const requests: [message: string, first: string[]][] = [
   ["Save the first 50 prime numbers as a CSV file.", COMPUTER],
   ["Which Python version do you have?", COMPUTER],
   ["Clean up the duplicate rows in contacts.csv.", COMPUTER],
+  ["Convert notes.md in my files to a PDF.", COMPUTER],
+  // Its screen, for what only a picture shows, or only a mouse does.
+  ["What is on your computer's screen right now?", SCREEN],
+  ["Open the Files window on the computer's desktop.", SCREEN],
+  ["Draw a small circle on https://excalidraw.com for me.", BROWSER],
   // Known already.
   ["What is the capital of France?", []],
 ];
