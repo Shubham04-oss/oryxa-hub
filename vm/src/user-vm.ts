@@ -62,6 +62,8 @@ export class UserVm extends Container<Env> {
   override pingEndpoint = "container/health";
 
   readonly #activeLiveClients = new Set<WebSocket>();
+  /** Snapshots the machine is giving us now. */
+  #exports = 0;
   readonly #inFlightBackups = new Map<Promise<void>, SnapshotPurpose>();
   readonly #jtiStore: JtiStore;
   #backupScheduled = false;
@@ -471,6 +473,25 @@ export class UserVm extends Container<Env> {
     await this.#restoreSnapshot(orgId, personId, "browser-profile", bootGen);
   }
 
+  async #exported(purpose: SnapshotPurpose): Promise<Uint8Array> {
+    this.#exports += 1;
+    try {
+      const res = await this.containerFetch(
+        this.#daemonRequest("/backup/export", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ target: purpose }),
+          signal: AbortSignal.timeout(BACKUP_TIMEOUT_MS),
+        }),
+      );
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (!res.ok) throw new Error(`Backup of ${purpose} failed (status ${res.status}).`);
+      return bytes;
+    } finally {
+      this.#exports -= 1;
+    }
+  }
+
   async #backupSnapshot(
     orgId: string,
     personId: string,
@@ -493,20 +514,7 @@ export class UserVm extends Container<Env> {
       const epoch = this.#currentWipeEpoch();
       // What is written from here on may not be in it, and marks it "1" again.
       if (purpose === "workspace") this.#setMeta("dirty", "saving");
-      const res = await this.containerFetch(
-        this.#daemonRequest("/backup/export", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ target: purpose }),
-          signal: AbortSignal.timeout(BACKUP_TIMEOUT_MS),
-        }),
-      );
-      if (!res.ok || res.status === 204) {
-        await this.#drainResponse(res);
-        if (!res.ok) throw new Error(`Backup of ${purpose} failed (status ${res.status}).`);
-        return;
-      }
-      const plaintext = new Uint8Array(await res.arrayBuffer());
+      const plaintext = await this.#exported(purpose);
       if (plaintext.byteLength === 0) return;
       const encrypted = await encryptSnapshot(
         plaintext,
@@ -602,10 +610,11 @@ export class UserVm extends Container<Env> {
 
   /**
    * How many commands run. The library counts what is still being answered. Each live view is one of
-   * those for as long as it is open; anything beyond them is a command.
+   * those for as long as it is open, and so is our own saving; anything beyond them is a command.
    */
   #commands(): number {
-    return Number(Reflect.get(this, "inflightRequests")) - this.#activeLiveClients.size;
+    const answering = Number(Reflect.get(this, "inflightRequests"));
+    return answering - this.#activeLiveClients.size - this.#exports;
   }
 
   /** The library calls it once the container is up: from then on its use is checked. */
@@ -681,6 +690,8 @@ export class UserVm extends Container<Env> {
     await this.#ensureReady(orgId, personId);
     // Given up by now, it stays on, and the browser on it is in use.
     limit.throwIfAborted();
+    // Before the browser is asked to close, which would count as one.
+    let commands = this.#commands();
     // Chromium writes a fresh sign-in down after half a minute, or as it closes.
     const closed = await this.containerFetch(
       this.#daemonRequest("/browser/close", { method: "POST" }),
@@ -688,12 +699,13 @@ export class UserVm extends Container<Env> {
     await this.#drainResponse(closed);
     if (!closed.ok) throw new Error(`Its browser did not close (status ${closed.status}).`);
     // Again for as long as something wrote a file or a command ended meanwhile. No new ones come in.
-    let commands: number;
+    let before: number;
     do {
       limit.throwIfAborted();
-      commands = this.#commands();
+      before = commands;
       await this.#backupAll();
-    } while (this.#getMeta("dirty") === "1" || this.#commands() < commands);
+      commands = this.#commands();
+    } while (this.#isAwake() && (this.#getMeta("dirty") === "1" || commands < before));
   }
 
   /** Stops it, saved as it is by now. */

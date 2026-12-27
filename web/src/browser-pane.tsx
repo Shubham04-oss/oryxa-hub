@@ -212,9 +212,10 @@ export function AgentBrowser(props: {
   );
   useEffect(() => () => setPage(undefined), [setPage]);
 
-  // What did not work is not for trying again once the computer is asleep, or awake.
+  // What did not work is not for trying again once the computer is asleep, or awake, nor news to who
+  // comes back to it later.
   // biome-ignore lint/correctness/useExhaustiveDependencies: whenever that changes.
-  useEffect(() => setFailed(false), [state === "closed"]);
+  useEffect(() => setFailed(false), [state === "closed", active]);
 
   // One element holds the picture and is itself moved from place to place: drawn again in another
   // place, the player would connect again.

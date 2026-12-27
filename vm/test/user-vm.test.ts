@@ -1136,6 +1136,7 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       const paths = harness.daemonHits.map(({ path }) => path);
       const closed = paths.indexOf("/browser/close");
       assert.ok(closed > 0 && closed < paths.indexOf("/backup/export"), paths.join(" "));
+      assert.equal(paths.filter((path) => path === "/backup/export").length, 2, "each half is saved once");
     });
 
     test("and what is asked of it while the person stops it is done on the next one", async () => {
@@ -1218,6 +1219,48 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal((await turn(vm, "stop")).changed, true);
       await ended;
       assert.equal(await kept(), "new");
+    });
+
+    test("also when it ended beside the save of every 5 minutes", async () => {
+      let end = () => {};
+      let exports = 0;
+      let periodic: Promise<void> | undefined;
+      const { file, harness, kept } = withFile({
+        "/exec": () => cfResponse(new ReadableStream({ start: (output) => void (end = () => output.close()) })),
+        "/backup/export": async () => {
+          const held = file.holds;
+          exports += 1;
+          if (exports === 2) {
+            // Stop has saved the files. Now the command writes its last and ends, and the other save starts.
+            file.holds = "new";
+            end();
+            periodic = vm.periodicBackup();
+          } else if (exports === 3) await delay(50);
+          return cfResponse(held);
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      const command = await vm.fetch(await signedPost("/v1/exec", { command: "make all" }));
+      const ended = command.text();
+      assert.equal((await turn(vm, "stop")).changed, true);
+      await Promise.all([ended, periodic]);
+      assert.equal(await kept(), "new");
+    });
+
+    test("and one that dies while the person stops it does not keep it busy for ever", async () => {
+      const { harness } = withFile({
+        "/backup/export": () => {
+          // A file came in, and then it is gone.
+          harness.sql.meta.set("dirty", "1");
+          harness.simulateSilentContainerStop();
+          return cfResponse("old");
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      assert.ok((await turn(vm, "stop")).status);
+      assert.equal(harness.startTokens.length, 1);
     });
 
     test("and what only tidies up while the person stops it does not wake it again", async () => {

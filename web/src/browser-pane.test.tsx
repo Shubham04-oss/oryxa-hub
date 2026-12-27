@@ -546,6 +546,21 @@ describe("where the computer is shown", () => {
     expect(says()).not.toContain("That did not work.");
   });
 
+  it("that it did not stop is no news to who comes back to it later", async () => {
+    await show(live, vi.fn(), { turned: () => refused(503, "browser_unavailable") });
+    await watch();
+    await press("button", "Stop the computer");
+    await press("button", "Stop");
+    expect(says()).toContain("That did not work. Try again.");
+    for (const hidden of [true, false]) {
+      await act(async () => {
+        Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(says()).toContain("Your agent has it.");
+  });
+
   it("stays asleep when it did not wake, and says so until it does", async () => {
     let up = false;
     await show(() => (up ? live() : refused(404, "browser_not_found")), vi.fn(), {
