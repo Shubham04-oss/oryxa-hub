@@ -40,40 +40,47 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
         <p className="settings-line">{version && `Version ${version}`}</p>
       </header>
       <div className="settings-scroll">
-        <div className="settings-box">
+        <div className="settings-pair">
           <OwnPlan mac={mac} app="claude" />
           <OwnPlan mac={mac} app="codex" />
         </div>
         <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
-        <div className="settings-box">
-          <Workspace mac={mac} />
-          <QuickAsk mac={mac} />
-          <div className="settings-row">
-            <strong className="settings-what">Open at login</strong>
-            {failed && <NotSaved />}
-            {atLogin !== undefined && (
-              <Switch
-                label="Open at login"
-                on={atLogin}
-                // What the Mac says afterwards, whatever was asked: macOS can keep its own setting.
-                onChange={(on) => void save(() => mac.openAtLogin(on)).then(readLogin)}
-              />
-            )}
-          </div>
-        </div>
-        <h3>Shortcuts</h3>
-        <dl className="settings-box shortcuts">
-          {shortcuts.map(([what, keys]) => (
-            <div key={what} className="settings-row">
-              <dt>{what}</dt>
-              <dd>
-                {keys.map((key) => (
-                  <kbd key={key}>{key}</kbd>
-                ))}
-              </dd>
+        <div className="settings-pair">
+          <section>
+            <h3>On this Mac</h3>
+            <div className="settings-box">
+              <Workspace mac={mac} />
+              <QuickAsk mac={mac} />
+              <div className="settings-row two-lines">
+                <strong className="settings-what">Open at login</strong>
+                {failed && <NotSaved />}
+                {atLogin !== undefined && (
+                  <Switch
+                    label="Open at login"
+                    on={atLogin}
+                    // What the Mac says afterwards, whatever was asked: macOS can keep its own setting.
+                    onChange={(on) => void save(() => mac.openAtLogin(on)).then(readLogin)}
+                  />
+                )}
+              </div>
             </div>
-          ))}
-        </dl>
+          </section>
+          <section>
+            <h3>Shortcuts</h3>
+            <dl className="settings-box shortcuts">
+              {shortcuts.map(([what, keys]) => (
+                <div key={what} className="settings-row">
+                  <dt>{what}</dt>
+                  <dd>
+                    {keys.map((key) => (
+                      <kbd key={key}>{key}</kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
       </div>
     </>
   );
@@ -115,7 +122,7 @@ function Workspace({ mac }: { mac: ThisMac }) {
     setPicking(false);
   };
   return (
-    <div className="settings-row two-lines">
+    <div className="settings-row workspace">
       <span className="settings-what">
         <strong>Workspace</strong>
         <span className="caption">{path}</span>
@@ -250,19 +257,19 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
       </Button>
     ),
     not_installed: (
-      <>
+      <span className="settings-actions">
         {again}
         <a className="btn do small" href={get}>
           Get it
         </a>
-      </>
+      </span>
     ),
     too_old: again,
     no_answer: again,
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a card, not a form's fields.
-    <div className="settings-row settings-card" role="group" aria-label={name}>
+    <div className="settings-box app-card" role="group" aria-label={name}>
       <span className="settings-face">
         <svg
           className={`logo-${app}`}

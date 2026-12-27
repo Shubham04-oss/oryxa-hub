@@ -24,10 +24,10 @@ const edges: Record<Edge, { label: string; other: Edge; first: string }> = {
   workEnd: { label: "Work ends", other: "workStart", first: "19:00" },
 };
 
-// The dial: 0 at the top, the ring 76 from the centre at 88, 88.
-const place = (hour: number, radius = 76) => {
+// The dial: 0 at the top, the ring 150 from the centre at 170, 170.
+const place = (hour: number, radius = 150) => {
   const angle = ((hour - 6) / 12) * Math.PI;
-  return { x: 88 + radius * Math.cos(angle), y: 88 + radius * Math.sin(angle) };
+  return { x: 170 + radius * Math.cos(angle), y: 170 + radius * Math.sin(angle) };
 };
 const hourOf = (time: string) => {
   const [hours, minutes] = time.split(":").map(Number);
@@ -47,10 +47,10 @@ export function arc(start: string, end: string): string {
   const [from, to] = [hourOf(start), hourOf(end)];
   const [a, b] = [place(from), place(to)];
   const long = (to - from + 24) % 24 > 12 ? 1 : 0;
-  return `M${a.x.toFixed(2)} ${a.y.toFixed(2)} A76 76 0 ${long} 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+  return `M${a.x.toFixed(2)} ${a.y.toFixed(2)} A150 150 0 ${long} 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
-const ticks = Array.from({ length: 24 }, (_, hour) => ({ hour, ...place(hour, 61) }));
+const ticks = Array.from({ length: 24 }, (_, hour) => ({ hour, ...place(hour, 124) }));
 
 // Browsers still list these cities under names since changed.
 const renamed: Record<string, string> = {
@@ -232,7 +232,7 @@ export function Day(props: {
         key={edge}
         {...control(edge)}
         className={`day-handle ${edge.startsWith("work") ? "work" : "quiet"}`}
-        style={{ left: x - 13, top: y - 13 }}
+        style={{ left: x - 16, top: y - 16 }}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           // Safari gives a pressed button no focus.
@@ -264,48 +264,50 @@ export function Day(props: {
   const city = shown.timeZone && cityOf(shown.timeZone);
   return (
     <div className="day">
-      <div className="day-dial">
-        <svg width="176" height="176" viewBox="0 0 176 176" fill="none" aria-hidden="true">
-          <circle className="day-ring" cx="88" cy="88" r="76" />
-          {isSet("quietStart") && (
-            <path className="day-ring quiet" d={arc(shown.quietStart, shown.quietEnd)} />
-          )}
-          {isSet("workStart") && (
-            <path className="day-ring work" d={arc(shown.workStart, shown.workEnd)} />
-          )}
-          {ticks.map(({ hour, x, y }) => (
-            <circle
-              key={hour}
-              cx={x}
-              cy={y}
-              r={hour % 6 ? 1.25 : 2}
-              fill={hour % 6 ? "#4d4d4d" : "var(--ink-faint)"}
-            />
+      <div className="settings-box day-face">
+        <div className="day-dial">
+          <svg width="340" height="340" viewBox="0 0 340 340" fill="none" aria-hidden="true">
+            <circle className="day-ring" cx="170" cy="170" r="150" />
+            {isSet("quietStart") && (
+              <path className="day-ring quiet" d={arc(shown.quietStart, shown.quietEnd)} />
+            )}
+            {isSet("workStart") && (
+              <path className="day-ring work" d={arc(shown.workStart, shown.workEnd)} />
+            )}
+            {ticks.map(({ hour, x, y }) => (
+              <circle
+                key={hour}
+                cx={x}
+                cy={y}
+                r={hour % 6 ? 1.25 : 2}
+                fill={hour % 6 ? "#4d4d4d" : "var(--ink-faint)"}
+              />
+            ))}
+          </svg>
+          {/* Where the canvas puts them, each centred on its tick. */}
+          {(
+            [
+              [0, 158, 58],
+              [6, 262, 162],
+              [12, 158, 266],
+              [18, 54, 162],
+            ] as const
+          ).map(([hour, left, top]) => (
+            <span key={hour} className="day-hour" style={{ left, top }} aria-hidden="true">
+              {hour}
+            </span>
           ))}
-        </svg>
-        {/* Where the canvas puts them, each centred on its tick. */}
-        {(
-          [
-            [0, 78, 31],
-            [6, 127, 80],
-            [12, 78, 130],
-            [18, 29, 80],
-          ] as const
-        ).map(([hour, left, top]) => (
-          <span key={hour} className="day-hour" style={{ left, top }} aria-hidden="true">
-            {hour}
-          </span>
-        ))}
-        <Mascot size={66} className="day-planet" />
-        {(["quietStart", "quietEnd", "workStart", "workEnd"] as const).map(handle)}
-        <img
-          className="day-moon"
-          src="/agent-specialist.svg"
-          alt={`Now, ${clock}`}
-          width="26"
-          height="26"
-          style={{ left: moon.x - 13, top: moon.y - 13 }}
-        />
+          <Mascot size={124} className="day-planet" />
+          {(["quietStart", "quietEnd", "workStart", "workEnd"] as const).map(handle)}
+          <img
+            className="day-moon"
+            src="/agent-specialist.svg"
+            alt={`Now, ${clock}`}
+            width="28"
+            height="28"
+            style={{ left: moon.x - 14, top: moon.y - 14 }}
+          />
+        </div>
       </div>
       <div className="settings-box">
         <div className="settings-row">

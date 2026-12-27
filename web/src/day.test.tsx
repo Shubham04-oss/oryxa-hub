@@ -71,7 +71,7 @@ async function drag(which: string, ...hours: number[]) {
   const point = (type: string, hour = 0) =>
     act(async () => {
       const angle = ((hour - 6) / 12) * Math.PI;
-      const at = { clientX: 76 * Math.cos(angle), clientY: 76 * Math.sin(angle) };
+      const at = { clientX: 150 * Math.cos(angle), clientY: 150 * Math.sin(angle) };
       el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, ...at }));
     });
   // Passing over a handle, not holding it, moves nothing.
@@ -130,7 +130,7 @@ describe("the dial", () => {
     expect(long("22:00", "08:00")).toBe("0");
     expect(long("20:00", "09:00")).toBe("1");
     expect(long("10:00", "19:00")).toBe("0");
-    expect(arc("00:00", "06:00")).toBe("M88.00 12.00 A76 76 0 0 1 164.00 88.00");
+    expect(arc("00:00", "06:00")).toBe("M170.00 20.00 A150 150 0 0 1 320.00 170.00");
   });
 
   it("puts the moon at now in the person's zone, where it may be tomorrow already", async () => {

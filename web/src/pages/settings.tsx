@@ -418,8 +418,8 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
           {() => (
             <>
               <h3>Your data</h3>
-              <div className="settings-box">
-                <div className="settings-row two-lines">
+              <div className="settings-pair">
+                <div className="settings-box settings-row two-lines">
                   <span className="settings-what">
                     <strong>Export</strong>
                     {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
@@ -429,7 +429,7 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
                     Export
                   </Button>
                 </div>
-                <div className="settings-row two-lines">
+                <div className="settings-box settings-row two-lines">
                   <span className="settings-what">
                     <strong>Delete</strong>
                     <span className="caption">Removes your data for good, then signs you out.</span>

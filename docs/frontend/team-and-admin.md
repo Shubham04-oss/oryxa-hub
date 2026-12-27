@@ -257,5 +257,5 @@
    *Recommended pick:* **Email-only** (never expose raw invite tokens to the browser).
 7. **Multiple `owner`s (with race-free last-owner lock + transfer shortcut) vs strictly 1 `owner`?**
    *Recommended pick:* **Allow 1+ owners** with the last-owner lock and explicit Transfer Ownership flow.
-8. **Settings scaling for `Usage & Audit`:** Keep inside a slightly wider Settings modal (`~720×540`
-   with `Personal` / `Team` nav groups), or give `Usage & Audit` its own full-page view?
+8. **Settings scaling for `Usage & Audit`:** decided: it stays in the Settings window, now `1000×700`
+   (ORY-413).
