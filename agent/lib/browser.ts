@@ -192,10 +192,17 @@ async function stillOnMac(person: Person, call: Call, step: PageStep): Promise<S
   );
 }
 
-/** Opens an address: at the Mac the person wrote from, if its app can, or in their VM browser. */
-export function openPage(address: string, person: Person, call: Call): Promise<Seen> {
+/**
+ * Opens an address: at the Mac the person wrote from, if its app can, or in their VM browser. Always
+ * there with `on`, since only that one is on the screen that the agent's mouse and keys use.
+ */
+export function openPage(
+  { url: address, on }: { url: string; on?: "computer" },
+  person: Person,
+  call: Call,
+): Promise<Seen> {
   return inTurn(call, async () => {
-    const seen = await onMac(person, call, { do: "open", url: address });
+    const seen = on ? undefined : await onMac(person, call, { do: "open", url: address });
     if (seen) return seen;
     const vm = backend();
     const id = vm.vmIdFor(person);
