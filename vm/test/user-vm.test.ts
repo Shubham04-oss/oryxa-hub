@@ -388,11 +388,11 @@ async function minutesPass(
 async function openLiveView(vm: InstanceType<typeof UserVm>): Promise<Response> {
   const vmId = await vmIdFor(ORG_ID, PERSON_ID);
   const { protocol } = await mintLiveTicket({ orgId: ORG_ID, personId: PERSON_ID, vmId, secret: SECRET });
-  return vm.fetch(
-    new Request(`https://vm.internal/live/${vmId}`, {
-      headers: { upgrade: "websocket", "sec-websocket-protocol": protocol },
-    }),
-  );
+  const request = new Request(`https://vm.internal/live/${vmId}`, {
+    headers: { upgrade: "websocket", "sec-websocket-protocol": protocol },
+  });
+  // Cloudflare says where the person is.
+  return vm.fetch(Object.assign(request, { cf: { timezone: "Asia/Kolkata" } }));
 }
 
 async function signedPost(path: string, bodyObj: Record<string, unknown>): Promise<Request> {
@@ -886,16 +886,32 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
         Object.assign(globals, kept);
       });
       const [daemonEnd, display] = socketPair();
+      let clock: string | null = null;
+      let duringSave = () => {};
+      let saves = 0;
       const harness = createFakeHarness({
         bootDelayMs: 0,
         answers: {
-          "/display": () => new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket }),
+          "/backup/export": async (request) => {
+            const { target } = (await request.json()) as { target: string };
+            if (target === "workspace") {
+              saves += 1;
+              duringSave();
+              await settled();
+            }
+            return cfResponse("files");
+          },
+          "/display": (request) => {
+            clock = request.headers.get("x-time-zone");
+            return new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket });
+          },
         },
       });
       const vm = await newVm(harness);
       await openPage(vm);
       const live = await openLiveView(vm);
       assert.equal(live.status, 101);
+      assert.equal(clock, "Asia/Kolkata", "the desktop's clock goes by where the person is");
       const viewer = (live as unknown as { webSocket: FakeSocket }).webSocket;
 
       const taken = await vm.fetch(
@@ -904,8 +920,18 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal(taken.status, 200);
       await taken.json();
 
+      // Closed, the browser no longer has it saved: what they do in Terminal and Files must.
+      await (await vm.fetch(await signedPost("/v1/browser/close", {}))).json();
+      await minutesPass(vm, harness, 6);
+      saves = 0;
+
       // RFB PointerEvent (5): the person moves the mouse. The picture goes the other way.
-      await minutesPass(vm, harness, 20, () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer));
+      const move = () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer);
+      // Also while it is being saved, which must not cost them the next one.
+      duringSave = move;
+      await minutesPass(vm, harness, 26, move);
+      assert.equal(saves, 5, "saved every 5 minutes");
+      duringSave = () => {};
       assert.equal(harness.ctx.container.running, true, "the person is using it");
 
       const given = await vm.fetch(

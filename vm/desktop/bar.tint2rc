@@ -1,0 +1,34 @@
+# The bar at the top: the machine's name, and the time where the person is.
+#-- backgrounds: 1 the bar
+rounded = 0
+border_width = 0
+background_color = #000000 34
+border_color = #000000 0
+
+panel_items = EFC
+panel_monitor = all
+panel_position = top center horizontal
+panel_size = 100% 26
+panel_margin = 0 0
+panel_padding = 0 0 0
+panel_background_id = 1
+panel_layer = bottom
+panel_window_name = bar
+wm_menu = 0
+strut_policy = follow_size
+disable_transparency = 0
+
+execp = new
+execp_command = printf Computer
+execp_interval = 0
+execp_font = Liberation Sans Bold 9
+execp_font_color = #f2f2f2 100
+execp_padding = 14 0
+execp_background_id = 0
+execp_centered = 1
+
+time1_format = %a %-d %b   %H:%M
+time1_font = Liberation Sans 9
+clock_font_color = #d6d6d6 100
+clock_padding = 14 0
+clock_background_id = 0

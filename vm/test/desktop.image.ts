@@ -1,0 +1,325 @@
+// The desktop, checked in the machine's own image, through the live view as the person uses it:
+//   docker build -t oryxa-vm . && docker run --rm --security-opt seccomp=unconfined \
+//     -v "$PWD/test:/opt/oryxa-daemon/test:ro" oryxa-vm node /opt/oryxa-daemon/test/desktop.image.ts
+// Docker's own filter would keep the agent's user from starting an offline program (`unshare`).
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { WebSocket } from "ws";
+import { createDaemonServer } from "../daemon/server.ts";
+
+const TOKEN = "t".repeat(32);
+const started = Date.now();
+const daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
+const post = (path: string, body: object) =>
+  fetch(daemon.url + path, {
+    method: "POST",
+    headers: { "x-daemon-token": TOKEN, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).then((answer) => answer.json() as Promise<Record<string, unknown>>);
+
+/** A live view: what the person sees, and their mouse and keys. */
+async function liveView(timeZone = "Asia/Kolkata") {
+  const ws = new WebSocket(`${daemon.url.replace("http", "ws")}/display`, {
+    headers: { "x-daemon-token": TOKEN, "x-time-zone": timeZone },
+  });
+  let got = Buffer.alloc(0);
+  let wake = () => {};
+  ws.on("message", (data: Buffer) => {
+    got = Buffer.concat([got, data]);
+    wake();
+  });
+  const take = async (bytes: number) => {
+    while (got.length < bytes) await new Promise<void>((resolve) => { wake = resolve; });
+    const taken = got.subarray(0, bytes);
+    got = got.subarray(bytes);
+    return taken;
+  };
+  await new Promise((resolve, reject) => ws.once("open", resolve).once("error", reject));
+  ws.send(await take(12));
+  await take((await take(1))[0] as number);
+  ws.send(Buffer.from([1]));
+  await take(4);
+  ws.send(Buffer.from([1]));
+  const hello = await take(24);
+  const [width, height] = [hello.readUInt16BE(0), hello.readUInt16BE(2)];
+  await take(hello.readUInt32BE(20));
+  ws.send(Buffer.from([2, 0, 0, 1, 0, 0, 0, 0])); // plain pixels only
+  const pointer = (x: number, y: number, buttons: number) => {
+    const event = Buffer.from([5, buttons, 0, 0, 0, 0]);
+    event.writeUInt16BE(x, 2);
+    event.writeUInt16BE(y, 4);
+    ws.send(event);
+  };
+  return {
+    async picture() {
+      const ask = Buffer.alloc(10);
+      ask[0] = 3;
+      ask.writeUInt16BE(width, 6);
+      ask.writeUInt16BE(height, 8);
+      ws.send(ask);
+      const pixels = Buffer.alloc(width * height * 4);
+      const [, , , count] = await take(4).then((head) => [0, 0, 0, head.readUInt16BE(2)]);
+      for (let i = 0; i < (count as number); i++) {
+        const box = await take(12);
+        const [x, y, w, h] = [0, 2, 4, 6].map((at) => box.readUInt16BE(at)) as [number, number, number, number];
+        const part = await take(w * h * 4);
+        for (let row = 0; row < h; row++) {
+          part.copy(pixels, ((y + row) * width + x) * 4, row * w * 4, (row + 1) * w * 4);
+        }
+      }
+      return {
+        at: (x: number, y: number) => [2, 1, 0].map((c) => pixels[(y * width + x) * 4 + c] as number),
+        save(path: string) {
+          const rgb = Buffer.alloc(width * height * 3);
+          for (let i = 0; i < width * height; i++) {
+            for (const c of [0, 1, 2]) rgb[i * 3 + c] = pixels[i * 4 + 2 - c] as number;
+          }
+          writeFileSync(path, Buffer.concat([Buffer.from(`P6 ${width} ${height} 255\n`), rgb]));
+        },
+      };
+    },
+    move: (x: number, y: number) => pointer(x, y, 0),
+    async click(x: number, y: number, button = 1) {
+      pointer(x, y, 0);
+      await delay(60);
+      pointer(x, y, button);
+      await delay(60);
+      pointer(x, y, 0);
+    },
+    async drag(from: [number, number], to: [number, number]) {
+      pointer(...from, 0);
+      await delay(60);
+      for (let i = 0; i <= 10; i++) {
+        pointer(Math.round(from[0] + ((to[0] - from[0]) * i) / 10), Math.round(from[1] + ((to[1] - from[1]) * i) / 10), 1);
+        await delay(30);
+      }
+      pointer(...to, 0);
+    },
+    async type(text: string) {
+      const press = (key: number, down: number) => {
+        const event = Buffer.from([4, down, 0, 0, 0, 0, 0, 0]);
+        event.writeUInt32BE(key, 4);
+        ws.send(event);
+      };
+      for (const char of text) {
+        const key = char === "\n" ? 0xff0d : char.charCodeAt(0);
+        const shift = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(char);
+        if (shift) press(0xffe1, 1);
+        press(key, 1);
+        // Held for a moment, as a finger does: at half a CPU, Enter was lost in 9 of 130 lines without.
+        await delay(char === "\n" ? 80 : 20);
+        press(key, 0);
+        if (shift) press(0xffe1, 0);
+        await delay(8);
+      }
+    },
+    close: () => ws.close(),
+  };
+}
+
+const vmEnv = { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" };
+const as = (user: string, ...command: string[]) =>
+  execFileSync("sudo", ["-n", "-u", user, "-g", user, "--", "/usr/bin/env", ...command], { encoding: "utf8", stdio: "pipe" });
+const listed = (tries = 5): string => {
+  try {
+    return execFileSync("wmctrl", ["-lxG"], { env: vmEnv, encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    if (!tries) throw error;
+    return listed(tries - 1); // A window went just as it was read.
+  }
+};
+/** Each window, without its frame. */
+const windows = () =>
+  listed()
+    .split("\n")
+    .map((line) => line.split(/\s+/))
+    .filter((parts) => parts.length > 6)
+    .map((parts) => {
+      const [x, y, w, h] = parts.slice(2, 6).map(Number) as [number, number, number, number];
+      const is = parts[6] as string;
+      // wmctrl adds a window's frame twice: 1 at the side, 24 at the top.
+      return /Xephyr/.test(is) ? { is, x: x - 1, y: y - 24, w, h } : { is, x, y, w, h };
+    });
+const windowOf = (part: string) => windows().find(({ is }) => is.includes(part));
+const until = async (what: string, holds: () => unknown, ms = 15_000) => {
+  const from = Date.now();
+  for (;;) {
+    if (await holds()) return Date.now() - from;
+    if (Date.now() - from > ms) {
+      const left = [...runningAs("agent"), ...runningAs("screen")].map((line) => line.slice(0, 90));
+      throw new Error([`Never: ${what}. Running:`, ...left].join("\n        "));
+    }
+    await delay(50);
+  }
+};
+const runningAs = (user: string) =>
+  execFileSync("ps", ["-eo", "user,args"], { encoding: "utf8" }).split("\n").filter((line) => line.startsWith(`${user} `) && !line.includes("fs-helper"));
+
+let failed = 0;
+const check = async (name: string, body: () => Promise<unknown>) => {
+  try {
+    const note = await body();
+    console.log(`ok    ${name}${typeof note === "string" ? ` (${note})` : ""}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL  ${name}\n      ${error instanceof Error ? error.message : error}`);
+  }
+};
+const out = process.env.PICTURES;
+const DOCK = { browser: [584, 752], terminal: [640, 752], files: [696, 752] } as const;
+
+const view = await liveView();
+const shows = Date.now() - started;
+
+await check("a live view shows the desktop, without the browser", async () => {
+  const ready = await until("the dock is drawn", async () => {
+    const [r, , b] = (await view.picture()).at(DOCK.browser[0] - 18, DOCK.browser[1]) as [number, number, number];
+    return b > 150 && r < 120;
+  });
+  assert.equal(windowOf("chromium"), undefined);
+  if (out) (await view.picture()).save(`${out}/desktop.ppm`);
+  return `${shows + ready} ms from nothing`;
+});
+
+await check("while the agent has it, the person's mouse does nothing", async () => {
+  await view.click(...DOCK.terminal);
+  await delay(1_000);
+  assert.equal(windowOf("terminal."), undefined);
+});
+
+await post("/browser/control", { control: "person" });
+
+await check("the clock shows the person's time", async () => {
+  const bar = () => execFileSync("pgrep", ["-u", "vm", "-f", "bar.tint2rc"], { encoding: "utf8" }).trim();
+  await until("the bar with their time zone", () => {
+    try {
+      return readFileSync(`/proc/${bar()}/environ`, "utf8").split("\0").includes("TZ=Asia/Kolkata");
+    } catch {
+      return false; // It is starting again.
+    }
+  }, 3_000);
+  // Without its zones the machine would show UTC all the same.
+  assert.equal(execFileSync("date", ["+%z"], { env: { ...vmEnv, TZ: "Asia/Kolkata" }, encoding: "utf8" }), "+0530\n");
+});
+
+await check("the wallpaper has no menu", async () => {
+  const before = (await view.picture()).at(300, 400);
+  for (const button of [1, 2, 4]) await view.click(290, 390, button);
+  await view.move(20, 600);
+  await delay(300);
+  assert.deepEqual((await view.picture()).at(300, 400), before);
+  assert.deepEqual(windows().filter(({ is }) => !is.includes("int2")), []);
+});
+
+await check("the dock opens Terminal, as the agent's user and offline", async () => {
+  rmSync("/workspace/said", { force: true });
+  await view.click(...DOCK.terminal);
+  const ms = await until("its window", () => windowOf("terminal."));
+  const prompt = await until("its program", () => runningAs("agent").some((line) => line.includes("--rcfile")));
+  await delay(1_200);
+  const { x, y, w, h } = windowOf("terminal.") as { x: number; y: number; w: number; h: number };
+  await view.click(x + w / 2, y + h / 2);
+  await view.type('echo $(id -un) $(tail -n +3 /proc/net/dev | cut -d: -f1) $DISPLAY "@{~}" > /workspace/said\n');
+  await until("what was typed ran", () => existsSync("/workspace/said") && readFileSync("/workspace/said", "utf8").length > 1, 5_000);
+  if (out) (await view.picture()).save(`${out}/terminal.ppm`);
+  assert.equal(readFileSync("/workspace/said", "utf8"), "agent lo :98 @{~}\n");
+  return `${ms + prompt} ms to open`;
+});
+
+await check("the program fills its window when that is made larger", async () => {
+  const at = windowOf("terminal.") as { x: number; y: number; w: number; h: number };
+  await view.drag([at.x + at.w - 1, at.y + at.h], [at.x + at.w + 60, at.y + at.h + 40]);
+  await delay(800);
+  const now = windowOf("terminal.") as typeof at;
+  assert.ok(now.w > at.w + 30 && now.h > at.h + 20, `${at.w}x${at.h} became ${now.w}x${now.h}`);
+  const inner = as("agent", "DISPLAY=:98", "XAUTHORITY=/var/lib/oryxa-screens/terminal", "wmctrl", "-lG").split(/\s+/);
+  assert.deepEqual(inner.slice(4, 6).map(Number), [now.w, now.h]);
+});
+
+await check("the agent's user cannot reach the main screen", async () => {
+  assert.throws(() => as("agent", "cat", "/var/lib/oryxa-screens/main"), /Permission denied/);
+  for (const key of ["/var/lib/oryxa-screens/terminal", "/home/vm/.oryxa/Xauthority"]) {
+    assert.throws(() => as("agent", "DISPLAY=:99", `XAUTHORITY=${key}`, "wmctrl", "-l"), /display/i);
+  }
+});
+
+await check("a window put away comes back from the dock, and is not opened twice", async () => {
+  const { x, y } = windowOf("terminal.") as { x: number; y: number };
+  const shown = async () => (await view.picture()).at(x + 300, y + 200).join() === "22,22,24";
+  assert.ok(await shown());
+  await view.click(x + 30, y - 12);
+  await until("it is away", async () => !(await shown()), 3_000);
+  await view.click(...DOCK.terminal);
+  await until("it is back", shown, 3_000);
+  assert.equal(runningAs("screen").length, 1);
+});
+
+await check("closing the window ends all of it", async () => {
+  const { x, y } = windowOf("terminal.") as { x: number; y: number };
+  await view.click(x + 12, y - 12);
+  await until("nothing is left", () => runningAs("screen").length === 0 && runningAs("agent").length === 0, 4_000);
+});
+
+await check("Files opens, and Terminal once more", async () => {
+  await view.click(...DOCK.files);
+  const ms = await until("Files", () => runningAs("agent").some((line) => /thunar/i.test(line)) && windowOf("files."));
+  await view.click(...DOCK.terminal);
+  await until("Terminal", () => windowOf("terminal."));
+  await delay(2_500);
+  if (out) (await view.picture()).save(`${out}/both.ppm`);
+  return `${ms} ms`;
+});
+
+await check("the dock opens the browser, between the bar and the dock, and the agent can use it", async () => {
+  await view.click(...DOCK.browser);
+  const ms = await until("its window", () => windowOf("hromium"));
+  await delay(1_500);
+  if (out) (await view.picture()).save(`${out}/browser.ppm`);
+  const { y, w, h } = windowOf("hromium") as { y: number; w: number; h: number };
+  assert.ok(w === 1280 && y >= 26 && y + h <= 730, `it is ${w} wide, from ${y} to ${y + h}`);
+  await post("/browser/control", { control: "agent" });
+  assert.equal((await post("/browser/look", {})).ok, true);
+  return `${ms} ms`;
+});
+
+await check("the browser stays where it is when the clock changes to another time zone", async () => {
+  const top = () => windowOf("hromium")?.y;
+  const [before, seen] = [top(), new Set<number | undefined>()];
+  const other = await liveView("America/New_York");
+  for (const from = Date.now(); Date.now() - from < 2_500; await delay(20)) seen.add(top());
+  other.close();
+  assert.deepEqual([...seen], [before]);
+  assert.equal(runningAs("vm").filter((line) => line.includes("bar.tint2rc")).length, 1);
+});
+
+await check("a window manager that crashes comes back with the next live view", async () => {
+  const manager = () => runningAs("vm").filter((line) => line.includes("openbox --config")).length;
+  execFileSync("pkill", ["-KILL", "openbox"]);
+  await until("it is gone", () => manager() === 0, 2_000);
+  const other = await liveView();
+  await until("it is back", () => manager() === 1, 3_000);
+  other.close();
+});
+
+await check("closing the browser leaves the desktop, and a dock that falls over comes back", async () => {
+  const inUse = Number(readFileSync("/sys/fs/cgroup/memory.current", "utf8")) / 2 ** 20;
+  await post("/browser/close", {});
+  assert.equal(windowOf("hromium"), undefined);
+  assert.ok(windowOf("terminal."));
+  const dock = () => runningAs("vm").filter((line) => line.includes("dock.tint2rc"));
+  execFileSync("pkill", ["-f", "dock.tint2rc"]);
+  await until("it is gone", () => dock().length === 0, 2_000);
+  await until("it is back", () => dock().length === 1, 2_000);
+  return `${Math.round(inUse)} MB in use with all three open`;
+});
+
+view.close();
+await check("nothing is left when the machine stops", async () => {
+  await daemon.close();
+  await until("all gone", () => runningAs("agent").length + runningAs("screen").length === 0, 4_000);
+  assert.deepEqual(runningAs("vm").filter((line) => /tint2|openbox|Xvnc|chrome/.test(line)), []);
+});
+console.log(failed ? `${failed} failed` : "all ok");
+process.exit(failed ? 1 : 0);

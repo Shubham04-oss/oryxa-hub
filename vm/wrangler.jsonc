@@ -3,6 +3,9 @@
   "name": "oryxa-hub-dev-vm",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  // The hub calls it at its workers.dev address; older versions get no address of their own.
+  "workers_dev": true,
+  "preview_urls": false,
   "containers": [
     {
       "class_name": "UserVm",

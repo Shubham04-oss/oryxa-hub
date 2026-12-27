@@ -1,0 +1,36 @@
+# Windows as in the approved drawing: dark, with three grey dots that show their sign under the mouse.
+border.width: 1
+border.color: #3a3a3e
+padding.width: 7
+padding.height: 4
+window.handle.width: 0
+window.client.padding.width: 0
+window.label.text.justify: center
+
+window.active.title.bg: flat solid
+window.active.title.bg.color: #26262a
+window.active.label.bg: parentrelative
+window.active.label.text.color: #d6d6d6
+window.active.title.separator.color: #26262a
+window.active.button.*.bg: parentrelative
+window.active.button.*.image.color: #7a7a82
+window.active.button.hover.image.color: #f2f2f2
+window.active.button.pressed.image.color: #ffffff
+
+window.inactive.title.bg: flat solid
+window.inactive.title.bg.color: #1f1f22
+window.inactive.label.bg: parentrelative
+window.inactive.label.text.color: #8a8a90
+window.inactive.title.separator.color: #1f1f22
+window.inactive.button.*.bg: parentrelative
+window.inactive.button.*.image.color: #55555b
+window.inactive.button.hover.image.color: #f2f2f2
+
+osd.border.width: 1
+osd.border.color: #3a3a3e
+osd.bg: flat solid
+osd.bg.color: #1a1a1a
+osd.label.bg: parentrelative
+osd.label.text.color: #f2f2f2
+osd.hilight.bg: flat solid
+osd.hilight.bg.color: #3a3a3e

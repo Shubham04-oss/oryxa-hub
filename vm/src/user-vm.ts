@@ -736,9 +736,11 @@ export class UserVm extends Container<Env> {
 
     await this.#expireControlIfNeeded();
     await this.#ensureReady(verified.orgId, verified.personId);
+    // For the clock on its desktop: the machine itself does not know where the person is.
+    const timeZone = String(request.cf?.timezone ?? "");
     const upstreamResponse = await super.fetch(
       this.#daemonRequest("/display", {
-        headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        headers: { Upgrade: "websocket", Connection: "Upgrade", "x-time-zone": timeZone },
       }),
     );
     const upstreamSocket = upstreamResponse.webSocket;
@@ -787,7 +789,12 @@ export class UserVm extends Container<Env> {
       const [type] = new Uint8Array(
         data instanceof Blob ? await data.slice(0, 1).arrayBuffer() : data,
       );
-      if (type !== undefined && RFB_INPUT.has(type) && this.#control() === "person") this.#used();
+      if (type === undefined || !RFB_INPUT.has(type) || this.#control() !== "person") return;
+      this.#used();
+      // What they do in Terminal and Files is saved every 5 minutes too, as the agent's work is.
+      if (!this.#backupScheduled || this.#getMeta("dirty") !== "1") {
+        await this.#markDirtyAndScheduleBackup();
+      }
     });
     upstreamSocket.addEventListener("message", (event) => {
       server.send(event.data);

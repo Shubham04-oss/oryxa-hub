@@ -1,0 +1,33 @@
+# The dock: three icons. Each only touches a file (see the .desktop files); the daemon opens things.
+#-- backgrounds: 1 the dock
+rounded = 16
+border_width = 1
+background_color = #1a1a1a 80
+border_color = #ffffff 14
+
+panel_items = L
+panel_monitor = all
+panel_position = bottom center horizontal
+# As wide as its icons: left to shrink by itself, it paints the wallpaper from the wrong place.
+panel_size = 172 62
+panel_margin = 0 8
+panel_padding = 9 8 10
+panel_background_id = 1
+panel_layer = bottom
+panel_window_name = dock
+wm_menu = 0
+strut_policy = follow_size
+disable_transparency = 0
+
+launcher_padding = 0 0 10
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = 46
+launcher_tooltip = 0
+startup_notifications = 0
+mouse_effects = 1
+mouse_hover_icon_asb = 100 0 8
+mouse_pressed_icon_asb = 100 0 -12
+launcher_item_app = /opt/oryxa-daemon/desktop/browser.desktop
+launcher_item_app = /opt/oryxa-daemon/desktop/terminal.desktop
+launcher_item_app = /opt/oryxa-daemon/desktop/files.desktop

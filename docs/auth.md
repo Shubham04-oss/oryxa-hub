@@ -265,6 +265,11 @@ tests use the same stand-in in-process; no test calls AWS.
   mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
   daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
   the last "Pay" or "Send" to the person is an instruction, not a lock.
+- On the VM's desktop (ORY-412) nothing that runs as the browser's user can start a program: the dock
+  leaves a note, and the daemon opens Browser, Terminal or Files. The last two run as the agent's
+  user without a network, and cannot reach the browser's screen, keys or clipboard. The Terminal
+  window has no network even when the person types in it: the agent runs as the same user, so a
+  program of its own could otherwise go out through that window without the person's yes.
 - The same three tools on the Mac (ORY-411): the hub sends a step, be it to open, look or act, only down the
   line of the person whose verified session sent the message, and only when that message came from that very
   Mac: a session used from elsewhere does nothing there. The Mac's answer
