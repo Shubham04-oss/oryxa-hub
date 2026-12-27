@@ -1,7 +1,7 @@
 // The line between the hub and a person's Mac app: turns go down it as server-sent events, and what
 // their Claude or Codex does comes back as numbered events (docs/design.md, section 4). The app
 // (desktop/src/local/link.ts) takes its types from here, so this file imports nothing of the hub's.
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
 
 /** The person's own AI apps that can answer in the model's place. */
@@ -429,22 +429,32 @@ const browsing = new Map<
   { owner: string; macKey: string; done: (answer: BrowseAnswer) => void }
 >();
 
-export const canBrowse = (person: Owner) => links.get(keyOf(person))?.line?.browses === true;
+/** Names a Mac without its key, which only the app and its line may know. */
+export const macMark = (macKey: string) =>
+  createHash("sha256").update(macKey).digest("hex").slice(0, 16);
+
+/** The mark of the person's Mac on the line, when its app has a Browser. */
+export function browsesAt(person: Owner): string | undefined {
+  const line = links.get(keyOf(person))?.line;
+  return line?.browses ? macMark(line.macKey) : undefined;
+}
 
 /**
- * Has the app's own Browser do one step: `away` when no app that can is on the line.
+ * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.
  * ponytail: an app that quits in the middle of one is waited for until the time is up.
  */
 export async function browseOnMac(
   person: Owner,
+  mark: string,
   session: string,
   step: PageStep,
   signal: AbortSignal,
 ): Promise<BrowseAnswer | "away"> {
   signal.throwIfAborted();
+  if (browsesAt(person) !== mark) return "away";
   const { line } = links.get(keyOf(person)) ?? {};
   const id = randomUUID();
-  if (!line?.browses || !line.send({ type: "browse", id, session, step })) return "away";
+  if (!line?.send({ type: "browse", id, session, step })) return "away";
   const stop = () => links.get(keyOf(person))?.line?.send({ type: "stop", turn: id });
   let over = () => {};
   try {

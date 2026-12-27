@@ -66,12 +66,26 @@ const FRAMES = `<title>Frames</title><button style="position:fixed;inset:0 auto 
   if (location.search === "?flicker") setInterval(() => {
     over.style.pointerEvents = over.style.pointerEvents === "none" ? "auto" : "none" }, 1);
   to.addEventListener("focus", () => over.contentWindow.focus())</script>`;
-const PAY = `<button autofocus style="position:fixed;inset:0;width:100%" onclick="fetch('/paid')">Pay</button><input id=z>
-  <script>onfocus = () => z.focus(); z.oninput = () => fetch("/typed")</script>`;
+const PAY = `<button autofocus style="position:fixed;inset:0;width:100%" onpointerdown="fetch('/pressed')"
+    onclick="fetch('/paid')">Pay</button><input id=z>
+  <script>onfocus = () => z.focus(); z.oninput = () => fetch("/typed"); z.onkeydown = () => fetch("/key")</script>`;
 /** What it does a while after it was clicked. */
 const AFTER = `<title>After</title><input type=file id=file>
   <button onclick="setTimeout(() => file.click(), 1500)">File</button>
   <button onclick="setTimeout(() => { location.href = '/file' }, 1500)">Save</button>`;
+/** Fields that take their words their own way, as an editor does, and a button of a page that hears every press first. */
+const EDITOR = `<title>Editor</title><div id=doc contenteditable role=textbox aria-label=Doc>old</div>
+  <form onsubmit="document.title = 'form'; return false"><label>First <input id=first></label></form>
+  <label>Digits <input id=digits></label><label>Mood <input id=mood></label><textarea aria-label=Lines>one</textarea>
+  <button onclick="document.title = 'sent ' + words">Send</button><script>
+  let words = "old";
+  doc.addEventListener("beforeinput", (event) => { event.preventDefault();
+    if (event.inputType === "insertText") words = event.data; else if (/^delete/.test(event.inputType)) words = "";
+    doc.textContent = words; });
+  digits.addEventListener("beforeinput", (event) => { if (/[^0-9]/.test(event.data ?? "")) event.preventDefault() });
+  first.addEventListener("keydown", () => digits.focus());
+  mood.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.keyCode === 13) document.title = "mood " + mood.value });
+  addEventListener("pointerdown", (event) => event.stopImmediatePropagation(), true)</script>`;
 const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word></label>`;
 
 /** What reached this Mac, and what reached the web. */
@@ -89,13 +103,18 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
     return out.writeHead(302, { location: searchParams.get("url") ?? "" }).end();
   if (pathname === "/file")
     return out.writeHead(200, { "content-disposition": "attachment" }).end("x");
+  if (pathname === "/after")
+    // One of its own ways to hold on to what a click allows it.
+    return out
+      .writeHead(200, { "content-type": "text/html", "permissions-policy": "fullscreen=()" })
+      .end(AFTER);
   out.writeHead(200, { "content-type": "text/html", "access-control-allow-origin": "*" });
   if (pathname === "/shop") return out.end(SHOP);
   if (pathname === "/sign-in") return out.end(SIGN_IN);
   if (pathname === "/card") return out.end(CARD);
   if (pathname === "/frames") return out.end(FRAMES);
   if (pathname === "/pay") return out.end(PAY);
-  if (pathname === "/after") return out.end(AFTER);
+  if (pathname === "/editor") return out.end(EDITOR);
   if (pathname === "/spin")
     return out.end(`<title>Spin</title><script>onload = () => { for (;;); }</script>`);
   if (pathname === "/print")
@@ -551,6 +570,18 @@ async function run() {
     await works(async () => {});
   });
 
+  await check("it types as an editor expects, and Enter does what it does there", async () => {
+    await said(open(`${stranger}/editor`));
+    assert.match(await type("Doc", "Hello"), /textbox "Doc": Hello/);
+    assert.match(await click("button", "Send"), /^sent Hello\n/);
+    assert.match(await type("Doc", ""), /textbox "Doc"(?!: )/);
+    assert.match(await type("Digits", "12ab"), /textbox "Digits"(?!: )/);
+    assert.match(await type("Digits", "12"), /textbox "Digits": 12/);
+    assert.match(await type("First", "Ada", true), /^sent Hello\n/, "Enter only moved on");
+    assert.match(await type("Mood", "good", true), /^mood good\n/);
+    assert.match(await type("Lines", "two", true), /textbox "Lines": two/);
+  });
+
   part = "guards";
   await check(
     "it goes nowhere on this Mac or to the hub, and nowhere the person typed",
@@ -669,10 +700,11 @@ async function run() {
       await wait(200);
       assert.deepEqual(away, [], when);
     }
-    // Now there and now not, so that some presses do reach it.
+    // Now there and now not, so that some presses would reach it.
     await said(open(`${stranger}/frames?flicker`));
     away.length = 0;
     for (let tries = 0; tries < 20; tries++) await click("button", "Next");
+    await wait(200);
     assert.deepEqual(away, []);
     for (let tries = 0; tries < 5; tries++) {
       assert.match(await type("To", "ada", true), /^refused: The page took/);
@@ -686,6 +718,22 @@ async function run() {
       /^refused: The page (is on another site|moved on)/,
     );
   });
+
+  await check(
+    "nothing it does counts as a person's own, so a page gets nothing by it",
+    async () => {
+      await said(open(`${stranger}/shop`));
+      const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+      const now = (code: string) => its?.executeJavaScript(code);
+      await now(`var hands = []; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click",
+      "keydown", "keypress", "keyup"]) addEventListener(type, (event) => {
+        if (event.isTrusted) hands.push(type) }, true); 0`);
+      await click("button", "Menu");
+      await click("button", "Pick", 1);
+      await type("Note", "new", true);
+      assert.deepEqual(await now("[hands, navigator.userActivation.hasBeenActive]"), [[], false]);
+    },
+  );
 
   await check("what a page does after its click is over is not the agent's doing", async () => {
     browser.setPerson("grace");
@@ -709,6 +757,30 @@ async function run() {
     await wait(2_000);
     own.debugger.detach();
     assert.deepEqual([saved, picks], [0, 0]);
+    browser.setPerson("ada");
+  });
+
+  await check("one that is only opening when the person signs out never comes", async () => {
+    browser.setPerson("alan");
+    away.length = 0;
+    app.once("web-contents-created", () => setImmediate(() => browser.setPerson(undefined)));
+    assert.match(await said(open(`${stranger}/shop`)), /^refused: Nobody is signed in/);
+    assert.deepEqual(away, []);
+    // Nor a little later, whenever that is.
+    for (const ms of [0, 1, 2, 4, 6, 8, 12, 20]) {
+      browser.setPerson("alan");
+      app.once("web-contents-created", (_event, its) =>
+        its.once("did-finish-load", () => setTimeout(() => browser.setPerson(undefined), ms)),
+      );
+      await said(open(`${stranger}/shop`));
+      await wait(100);
+      const left = webContents.getAllWebContents().map((one) => one.getURL());
+      assert.deepEqual(
+        left.filter((url) => !url.startsWith("data:")),
+        [],
+        `${ms} ms`,
+      );
+    }
     browser.setPerson("ada");
   });
 

@@ -21,7 +21,7 @@ import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf } from "#lib/inbox.ts";
 import {
-  canBrowse,
+  browsesAt,
   deliver,
   deliverPage,
   isLive,
@@ -307,9 +307,9 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
   if (!person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
-  const browses = canBrowse(person);
+  const browses = browsesAt(person);
   if (!seat && !browses) return caller;
-  const here = { ...(seat && { mac_seat: seat }), ...(browses && { mac_browser: "yes" }) };
+  const here = { ...(seat && { mac_seat: seat }), ...(browses && { mac_browser: browses }) };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 

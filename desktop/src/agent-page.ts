@@ -1,7 +1,10 @@
 // What the agent does on a page in the app's own Browser: reads it, clicks, types and chooses, by role and
 // name, as in the cloud computer's browser (vm/daemon/server.ts). It speaks Chromium's own debugging
-// protocol, so a click is a real one, and a page out of sight takes it too. Its own small scripts run in a
-// world apart, where the page can't have changed what they call.
+// protocol, which reaches a page out of sight too. Its own small scripts run in a world apart, where the page
+// can't have changed what they call. A click, words and Enter are events those scripts send to the thing
+// itself, never a press at a place on the screen: a page could have put another site's frame there. Nor do
+// they count as a person's doing, so they allow a page nothing more, then or later.
+// ponytail: a site that takes only a hand's own clicks gets none. The person does that one.
 import { setTimeout as wait } from "node:timers/promises";
 import type { WebContents } from "electron";
 import type { Act } from "../../agent/lib/mac-link.ts";
@@ -120,21 +123,44 @@ const WHAT = `function () {
 /** Whether the keys go to it, or to what it is a part of. */
 const HAS_KEYS = `const hasKeys = () => { const at = this.getRootNode().activeElement;
   return at === this || !!at?.isContentEditable && at.contains(this); };`;
+const SENDS = `const sends = (Kind, type, more, to = this) => to.dispatchEvent(new Kind(type,
+    { bubbles: true, cancelable: true, composed: true, view: window, ...more }));`;
 /**
- * In one go, and by the page's own document: a page that moves the keys to a frame of another site then
- * can't have the words typed there.
+ * By the page's own document, as an editor hears of it: first asked, and left to it if it takes the words
+ * itself. A page that moves the keys to a frame of another site then can't have the words typed there.
  */
-const WRITE = `function (text) {
-  ${HAS_KEYS}
+const WRITE = `async function (text) {
+  ${HAS_KEYS} ${SENDS}
   this.focus();
   if (this.select) this.select();
-  else this.ownerDocument.getSelection().selectAllChildren(this);
+  else getSelection().selectAllChildren(this);
+  // An editor learns what is selected a moment later.
+  await new Promise((done) => setTimeout(done, 50));
+  const inputType = text ? "insertText" : "deleteContentBackward";
+  if (!sends(InputEvent, "beforeinput", { inputType, data: text || null })) return true;
   if (!hasKeys()) return false;
-  if (text) this.ownerDocument.execCommand("insertText", false, text);
-  else this.ownerDocument.execCommand("delete");
+  document.execCommand(text ? "insertText" : "delete", false, text);
   return true;
 }`;
-const KEEPS = `function () { ${HAS_KEYS} return hasKeys(); }`;
+/** Enter, and what it does where the page leaves it alone: sends the form, or begins a line. */
+const ENTER = `function () {
+  ${HAS_KEYS} ${SENDS}
+  const at = hasKeys() ? this.getRootNode().activeElement : this;
+  const key = (type) => sends(KeyboardEvent, type, { key: "Enter", code: "Enter", keyCode: 13, which: 13 }, at);
+  if (key("keydown") && key("keypress") && hasKeys()) {
+    if (this.tagName !== "INPUT") {
+      if (this.tagName === "TEXTAREA") document.execCommand("insertText", false, "\\n");
+      else if (sends(InputEvent, "beforeinput", { inputType: "insertParagraph" }, at)) document.execCommand("insertParagraph");
+    } else {
+      this.dispatchEvent(new Event("change", { bubbles: true }));
+      const fields = [...this.form?.elements ?? []];
+      const button = fields.find((one) => one.type === "submit");
+      if (button) button.click();
+      else if (fields.filter((one) => one.tagName === "INPUT" && one.type !== "hidden").length === 1) this.form.requestSubmit();
+    }
+  }
+  key("keyup");
+}`;
 const CHANGED = `this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   this.dispatchEvent(new Event("change", { bubbles: true }));`;
 const PICK = `function (value) {
@@ -154,15 +180,21 @@ const CHOOSE = `function (label) {
   ${CHANGED}
   return true;
 }`;
-/**
- * Whether a click there lands on it, or on the label that stands for it. Then hears of the next press, by
- * the first event there is of one: a page can call off those that follow.
- */
-const LANDS = `function (x, y) {
-  globalThis.pressed = false;
-  addEventListener("pointerdown", () => { pressed = true }, { capture: true, once: true });
+/** Clicks it, if a click there would land on it or on the label that stands for it. */
+const CLICK = `function (x, y) {
+  ${SENDS}
   const at = this.getRootNode().elementFromPoint(x, y);
-  return !!at && (this.contains(at) || at.contains(this) && at.childElementCount === 1 || at.closest("label")?.control === this);
+  if (!at || !(this.contains(at) || at.contains(this) && at.childElementCount === 1 || at.closest("label")?.control === this))
+    return false;
+  const mouse = (Kind, type, buttons) => sends(Kind, type,
+    { clientX: x, clientY: y, detail: 1, buttons, pointerId: 1, pointerType: "mouse", isPrimary: true }, at);
+  // A page that calls off the first gets none of the mouse's own but the click.
+  const goes = mouse(PointerEvent, "pointerdown", 1);
+  if (goes && mouse(MouseEvent, "mousedown", 1)) this.focus({ preventScroll: true });
+  mouse(PointerEvent, "pointerup", 0);
+  if (goes) mouse(MouseEvent, "mouseup", 0);
+  mouse(PointerEvent, "click", 0);
+  return true;
 }`;
 
 type What = Record<"list" | "file" | "secret" | "writes" | "picks" | "off", boolean> & {
@@ -194,6 +226,7 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
       functionDeclaration,
       arguments: given.map((value) => ({ value })),
       returnByValue: true,
+      awaitPromise: true,
     });
     if (exceptionDetails) throw new Refused("The page moved on. Look at it again.");
     return result.value as Value;
@@ -220,10 +253,7 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
       if (!what.writes) throw new Refused("Nothing can be typed there.");
       if (!(await on(WRITE, text))) throw new Refused(TOOK);
     }
-    if (wanted.enter) {
-      if (!(await on(KEEPS))) throw new Refused(TOOK);
-      await press(send, "Enter", 13, "\r");
-    }
+    if (wanted.enter) await on(ENTER);
   } else {
     if (what.list)
       throw new Refused("It is a list: choose in it with select, by the choice’s name.");
@@ -233,12 +263,6 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
 }
 
 const TOOK = "The page took the keys away from it. Look at the page again.";
-
-async function press(send: Send, key: string, code: number, text: string) {
-  const down = { key, code: key, windowsVirtualKeyCode: code };
-  await send("Input.dispatchKeyEvent", { type: "keyDown", ...down, text });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...down });
-}
 
 async function click(
   send: Send,
@@ -251,36 +275,11 @@ async function click(
   }).catch(() => ({ quads: [] as number[][] }));
   for (const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] of quads) {
     const [x, y] = [(x1 + x3) / 2, (y1 + y3) / 2];
-    if (!(await on(LANDS, x, y))) continue;
-    const at = { x, y, button: "left", clickCount: 1 };
-    await send("Input.dispatchMouseEvent", { ...at, type: "mouseMoved", button: "none" });
-    // The page may have put something there as the mouse came.
-    if (!(await on(LANDS, x, y))) break;
-    await send("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
-    // Or a frame of another site as it was pressed: let go elsewhere, that is no click. A page that is gone
-    // by now has no frames left.
-    const ours = await on("function () { return pressed; }").catch(() => true);
-    const away = { x: -1, y: -1 };
-    await send("Input.dispatchMouseEvent", { ...at, ...(!ours && away), type: "mouseReleased" });
-    if (!ours) break;
-    return;
+    // What opens under a mouse does so.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    if (await on(CLICK, x, y)) return;
   }
   throw new Refused("It is hidden, or something lies over it. Look at the page again.");
-}
-
-/**
- * Uses up what a click allows a page to do for some seconds after it, such as ask for a file: that would
- * look like the person's own doing by then. Asking for the full screen does, and is refused (browser.ts).
- */
-async function spend(page: WebContents) {
-  const { debugger: wire } = page;
-  const used = apart((method, params) => wire.sendCommand(method, params)).then((contextId) =>
-    wire.sendCommand("Runtime.evaluate", {
-      contextId,
-      expression: `if (navigator.userActivation.isActive) document.documentElement.requestFullscreen().catch(() => {}); 0`,
-    }),
-  );
-  await Promise.race([used.catch(() => undefined), wait(ANSWERS_MS)]);
 }
 
 /** Whether the page still answers: one that is busy with itself holds up every step after. */
@@ -325,6 +324,10 @@ export async function onPage<Got>(
       if (!fetching.delete(requestId)) return;
     } else return;
     lastFetch = Date.now();
+  };
+  // Chromium's own words: a page asks for a file only as a person clicks.
+  const says = ({ message }: { message: string }) => {
+    if (message.startsWith("File chooser dialog can only be shown")) failed ??= new Refused(UPLOAD);
   };
   const leaves = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) left = true;
@@ -377,6 +380,7 @@ export async function onPage<Got>(
   page.on("dom-ready", comes);
   page.on("did-fail-load", fails);
   page.on("render-process-gone", gone);
+  page.on("console-message", says);
   stopped.addEventListener("abort", stop, { once: true });
   try {
     const ready = Promise.all([
@@ -397,12 +401,12 @@ export async function onPage<Got>(
     return await work(send, settled);
   } finally {
     stopped.removeEventListener("abort", stop);
-    if (!page.isDestroyed() && !page.isCrashed()) await spend(page);
     if (!page.isDestroyed()) {
       page.off("did-start-navigation", leaves);
       page.off("dom-ready", comes);
       page.off("did-fail-load", fails);
       page.off("render-process-gone", gone);
+      page.off("console-message", says);
       wire.off("message", hear);
       if (wire.isAttached()) wire.detach();
     }

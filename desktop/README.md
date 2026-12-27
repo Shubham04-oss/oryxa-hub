@@ -217,9 +217,12 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
     typed or not. It clicks and types only while its page is on the site the hub names, the one the
     person's yes was for, and a frame of another site in it gets neither the click nor the words. A field for
     a password, a code or a card is the person's to fill in, and a page with one filled in is not read.
-  - A click of the agent's never downloads, asks for a file or prints: those are the person's to do, and what
-    a click allows a page for some seconds after it is used up when the step ends. A page can't print at
-    all there, not for the person either: "Open in your browser" is the way round.
+  - A click, words and Enter go to the thing itself, by the page's own scripts, never to a place on the screen
+    that a page could put something else in. They don't count as a person's doing, so they never save a file
+    or open the Mac's file box, then or later: those are the person's to do. A site that takes only a hand's
+    own clicks gets none of the agent's.
+  - A page's own `print()` does nothing there, not for the person either: "Open in your browser" is the way
+    round. A frame's, or that of a page it moves on to later, can still bring up the Mac's print box.
   - Each of its steps ends within 40 seconds. A page that stopped answering by then is closed, so that it
     holds up nothing after it.
   - Both pages share the person's sign-ins, so the agent sees what they are signed in to in the Browser.

@@ -163,8 +163,9 @@ export async function inTurn<T>(
 
 /** One step in the app on the Mac the person wrote from, or nothing when it is not there to do it. */
 async function onMac(person: Person, call: Call, step: PageStep): Promise<Seen | undefined> {
-  if (call.session.auth.current?.attributes.mac_browser !== "yes") return undefined;
-  const answer = await browseOnMac(person, call.session.id, step, call.abortSignal);
+  const mark = call.session.auth.current?.attributes.mac_browser;
+  if (typeof mark !== "string") return undefined;
+  const answer = await browseOnMac(person, mark, call.session.id, step, call.abortSignal);
   if (answer === "away") return undefined;
   // Whatever came of it: a page that is slow to come is there the next time.
   browserState.update((state) => (state.id === MAC ? state : { ...state, id: MAC }));

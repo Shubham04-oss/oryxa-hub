@@ -52,6 +52,7 @@ const ASIDE = { width: 1100, height: 800 };
 const IDLE_MS = 30 * 60_000;
 /** One step of the agent's, whatever the page does. Under what the hub waits (agent/lib/mac-link.ts). */
 const STEP_MS = 40_000;
+const NOBODY = "Nobody is signed in to the app on the Mac now.";
 
 /** One of the two pages. */
 type Tab = { view?: WebContentsView; url: string; failed: boolean };
@@ -329,8 +330,7 @@ export function macBrowser({
     const to = webPage(address, hub);
     const own = await whose?.session.catch(() => undefined);
     const out = to && (await isPublic(new URL(to), net));
-    if (!whose || !own || whose !== person)
-      throw new Refused("Nobody is signed in to the app on the Mac now.");
+    if (!whose || !own || whose !== person) throw new Refused(NOBODY);
     if (!out)
       throw new Refused(
         "Only the person opens that address: it is the hub’s own, or on their Mac or its network.",
@@ -338,13 +338,16 @@ export function macBrowser({
     chat = session;
     // Nothing of theirs is taken away: their own page goes on showing.
     if (!tabs.person.view) shown = "agent";
-    if (tabs.agent.view) return () => load(to, own, "agent");
+    // Someone else may be signed in by then, or nobody.
+    const go = async () => whose === person && load(to, own, "agent");
+    if (tabs.agent.view) return go;
     // One that never held a page can't be told how to treat its first: a blank one goes before.
     tabs.agent.view = create(own, "agent");
     const { webContents: page } = tabs.agent.view;
-    await page.loadURL("about:blank");
+    await page.loadURL("about:blank").catch(() => undefined);
+    if (whose !== person) throw new Refused(NOBODY);
     return async () => {
-      await load(to, own, "agent");
+      await go();
       if (!page.isDestroyed()) page.navigationHistory.clear();
       changed();
     };

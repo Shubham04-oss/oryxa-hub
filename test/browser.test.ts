@@ -22,6 +22,7 @@ import {
   type BrowseAnswer,
   type Down,
   deliverPage,
+  macMark,
   openLink,
   type PageStep,
 } from "#lib/mac-link.ts";
@@ -463,7 +464,7 @@ describe("browser tools end-to-end against Cloudflare VM stand-in", () => {
 describe("in the app on the person's Mac", () => {
   const KEY = "a1".repeat(32);
   const fromMac = (said = "") =>
-    ctx(said, new AbortController().signal, ada, { mac_browser: "yes" });
+    ctx(said, new AbortController().signal, ada, { mac_browser: macMark(KEY) });
   const PAGE = {
     url: "https://example.com/",
     title: "Example",

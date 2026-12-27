@@ -26,6 +26,7 @@ import {
   HEARTBEAT_MS,
   isLive,
   MOST_ASLEEP,
+  macMark,
   openLink,
   type PostRest,
   type Step,
@@ -148,7 +149,7 @@ const steps = (mac: ReturnType<typeof macOn>) =>
 test("a page step goes to an app that can browse, and what it saw comes back", async () => {
   const ada = someone();
   const mac = macOn(openLink(ada, KEY, undefined, true));
-  const seen = browseOnMac(ada, "ses_a", { do: "open", url: PAGE.url }, never());
+  const seen = browseOnMac(ada, macMark(KEY), "ses_a", { do: "open", url: PAGE.url }, never());
   await settle();
   const [asked] = steps(mac);
   assert.deepEqual(asked, {
@@ -165,11 +166,19 @@ test("a page step goes to an app that can browse, and what it saw comes back", a
   assert.deepEqual(await seen, { page: PAGE });
 });
 
+test("a page step is only for the Mac the message came from", async () => {
+  const ada = someone();
+  const other = macOn(openLink(ada, OTHER_KEY, undefined, true));
+  assert.equal(await browseOnMac(ada, macMark(KEY), "ses_a", LOOK, never()), "away");
+  assert.deepEqual(steps(other), []);
+  assert.ok(!KEY.includes(macMark(KEY)), "says nothing of the key");
+});
+
 test("an app that cannot browse, or is not there, is never asked to", async () => {
   const ada = someone();
-  assert.equal(await browseOnMac(ada, "ses_a", LOOK, never()), "away");
+  assert.equal(await browseOnMac(ada, macMark(KEY), "ses_a", LOOK, never()), "away");
   const old = macOn(openLink(ada, KEY));
-  assert.equal(await browseOnMac(ada, "ses_a", LOOK, never()), "away");
+  assert.equal(await browseOnMac(ada, macMark(KEY), "ses_a", LOOK, never()), "away");
   await settle();
   assert.deepEqual(old.asked(), []);
 });
@@ -177,7 +186,7 @@ test("an app that cannot browse, or is not there, is never asked to", async () =
 test("a page step is never asked for twice, and its answer may come on the next line", async () => {
   const ada = someone();
   const first = macOn(openLink(ada, KEY, undefined, true));
-  const seen = browseOnMac(ada, "ses_a", LOOK, never());
+  const seen = browseOnMac(ada, macMark(KEY), "ses_a", LOOK, never());
   await settle();
   const id = steps(first)[0]?.id ?? "";
   await first.leave();
@@ -192,13 +201,13 @@ test("a page step with no answer is given up, and one that is stopped is stopped
   const ada = someone();
   const mac = macOn(openLink(ada, KEY, undefined, true));
   mock.timers.enable({ apis: ["setTimeout"] });
-  const slow = browseOnMac(ada, "ses_a", LOOK, never());
+  const slow = browseOnMac(ada, macMark(KEY), "ses_a", LOOK, never());
   mock.timers.tick(BROWSE_MS);
   assert.deepEqual(await slow, { error: { why: "slow" } });
   mock.timers.reset();
 
   const stopped = new AbortController();
-  const cut = browseOnMac(ada, "ses_a", LOOK, stopped.signal);
+  const cut = browseOnMac(ada, macMark(KEY), "ses_a", LOOK, stopped.signal);
   stopped.abort();
   await assert.rejects(cut, { name: "AbortError" });
   await settle();
@@ -813,12 +822,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
 
     const line = await dial({ ...headers, "x-oryxa-can": "browse" });
     const mac = macOn(line.body as ReadableStream<Uint8Array>);
-    assert.deepEqual(asking(headers).attributes, { ...caller.attributes, mac_browser: "yes" });
+    assert.deepEqual(asking(headers).attributes, {
+      ...caller.attributes,
+      mac_browser: macMark(KEY),
+    });
     // A message from elsewhere is for elsewhere: they are not at this Mac.
     assert.equal(asking({ cookie }), caller);
     assert.equal(asking({ cookie, "x-oryxa-mac": OTHER_KEY }), caller);
 
-    const seen = browseOnMac(person, "ses_a", LOOK, never());
+    const seen = browseOnMac(person, macMark(KEY), "ses_a", LOOK, never());
     await settle();
     const id = steps(mac)[0]?.id ?? "";
     const answer = async (from: Headers, body: unknown) => {
