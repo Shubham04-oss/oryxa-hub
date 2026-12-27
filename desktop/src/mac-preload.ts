@@ -1,7 +1,9 @@
-// What the web app's window may ask of this Mac, for Settings → This Mac. It is a page from the
-// network, so this never carries a command, a file or a message to the agent: see this-mac.ts.
+// What the web app's window may ask of this Mac, for Settings → This Mac and the app's own Browser. It
+// is a page from the network, so this never carries a command, a file or a message to the agent: see this-mac.ts.
 import { contextBridge, ipcRenderer } from "electron";
+import type { BrowserAct, PageNow } from "./browser.ts";
 import type { App, Check } from "./local/driver.ts";
+import type { Rect } from "./rules.ts";
 import type { ShortcutNow } from "./tray.ts";
 
 const thisMac = {
@@ -26,6 +28,23 @@ const thisMac = {
   /** Whether the app opens at login. */
   opensAtLogin: (): Promise<boolean> => ipcRenderer.invoke("mac:opens-at-login"),
   openAtLogin: (on: boolean): Promise<void> => ipcRenderer.invoke("mac:open-at-login", on),
+  /** The app's own Browser (browser.ts), whose page is drawn over this one. */
+  browser: {
+    /** Tells of the page that is open, now and at every change; null when none is. */
+    watch(tell: (now: PageNow | null) => void): () => void {
+      const listen = (_event: unknown, now: PageNow | null) => tell(now);
+      ipcRenderer.on("mac:browser", listen);
+      void ipcRenderer.invoke("mac:browser-now").then(tell);
+      return () => void ipcRenderer.off("mac:browser", listen);
+    },
+    /** Opens a link: true when it is here, false when it went to the person's own browser. */
+    open: (link: string): Promise<boolean> => ipcRenderer.invoke("mac:browser-open", link),
+    /** Opens what the person typed, or a search for it. False when it is nothing to open. */
+    go: (typed: string): Promise<boolean> => ipcRenderer.invoke("mac:browser-go", typed),
+    act: (what: BrowserAct): Promise<void> => ipcRenderer.invoke("mac:browser-act", what),
+    /** Where this page has room for it; null puts it out of sight. */
+    place: (at: Rect | null): Promise<void> => ipcRenderer.invoke("mac:browser-place", at),
+  },
 };
 export type ThisMac = typeof thisMac;
 

@@ -137,6 +137,7 @@ export function macLink({
   ask,
   onState,
   onNotify,
+  onPerson,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
   request: (path: "link" | "events", init: RequestInit) => Promise<Response>;
@@ -153,6 +154,8 @@ export function macLink({
    * ("attention"). Never says what about.
    */
   onNotify?: (kind: "done" | "question" | "attention") => void;
+  /** Who is signed in, by the hub's own word, each time it says so; undefined once nobody is. */
+  onPerson?: (person: string | undefined) => void;
 }) {
   const chats = new Map<string, Chat>();
   /** The app's own cards that wait for a yes, in every chat. */
@@ -573,6 +576,7 @@ export function macLink({
           closeAll();
           person = who;
         }
+        onPerson?.(who ?? undefined);
         // An older line still counts until the new one is up: the hub may be on it.
         for await (const down of messages(body, () => {
           listen();
@@ -643,6 +647,7 @@ export function macLink({
       signedOut = true;
       hangUp();
       closeAll();
+      onPerson?.(undefined);
     },
     /**
      * Another workspace, from the next message on. What is under way goes on in the old one until it

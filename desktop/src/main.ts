@@ -20,6 +20,7 @@ import {
   Tray,
   type WebFrameMain,
 } from "electron";
+import { macBrowser } from "./browser.ts";
 import type { Question } from "./local/driver.ts";
 import { type LinkState, macLink } from "./local/link.ts";
 import {
@@ -88,6 +89,14 @@ let hub: BrowserWindow | undefined;
 /** Whether a frame is the web app's own page in that window: not a frame in it, or a page elsewhere. */
 const isWebApp = (frame: WebFrameMain | null | undefined) =>
   !!frame && frame === hub?.webContents.mainFrame && route(frame.url, origin) === "window";
+
+const browser = macBrowser({
+  hub: origin,
+  window: () => hub,
+  onChange(now) {
+    if (isWebApp(hub?.webContents.mainFrame)) hub?.webContents.send("mac:browser", now);
+  },
+});
 
 function createWindow(url = origin) {
   const win = new BrowserWindow({
@@ -164,7 +173,11 @@ function createWindow(url = origin) {
       }
     }
   };
-  page.on("did-navigate", (_event, url) => fit(url));
+  page.on("did-navigate", (_event, url) => {
+    fit(url);
+    // The page that made room for the Browser's is gone.
+    browser.place(undefined);
+  });
   page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
     if (isMainFrame) fit(url);
   });
@@ -338,6 +351,7 @@ const link = macLink({
   ask,
   onState: drawTray,
   onNotify: notify,
+  onPerson: browser.setPerson,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. */
@@ -405,7 +419,12 @@ function menu() {
     {
       label: "View",
       submenu: [
-        { role: "reload" },
+        {
+          label: "Reload",
+          accelerator: "CmdOrCtrl+R",
+          // The page the person is in: the Browser's, or the web app's.
+          click: () => browser.reloaded() || hub?.webContents.reload(),
+        },
         // the page's code is the web app's; inspecting it is for building the app
         ...(app.isPackaged ? [] : [{ role: "toggleDevTools" } as const]),
         { type: "separator" },
@@ -485,6 +504,7 @@ void app.whenReady().then(() => {
     window: () => hub,
     onWorkspace: link.setFolder,
     onShortcut: quickAsk,
+    browser,
   });
   listenForShortcut(quickAsk);
   app.on("will-quit", () => globalShortcut.unregisterAll());
