@@ -15,7 +15,7 @@ import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
-import { createHands, learnKeys, PageRefused, SCREEN, SECRET_FIELD_SELECTOR, siteOf, stepIn } from "./hands.ts";
+import { asks, createHands, learnToAsk, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -1350,7 +1350,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         await rm(resolve(browserProfileDir, lockName), { force: true }).catch(() => {});
       }
       const { chromium, selectors } = await import("playwright-core");
-      keysLearnt ??= learnKeys(selectors);
+      keysLearnt ??= learnToAsk(selectors);
       await keysLearnt;
       // Launch directly via Playwright's anonymous debugging pipe (ZERO --remote-debugging-port TCP).
       const ctx = await chromium.launchPersistentContext(browserProfileDir, {
@@ -1463,12 +1463,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {});
     const url = page.url();
     const title = await page.title();
-    const filledSecret = await page
-      .locator(SECRET_FIELD_SELECTOR)
-      .evaluateAll((fields) =>
-        fields.some((field) => (field as unknown as { value?: string }).value !== ""),
-      );
-    if (filledSecret) {
+    if (await asks(page.mainFrame(), "filled")) {
       return {
         url,
         title,
@@ -1674,13 +1669,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             assertAgentControl(stepSignal);
             await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
           } else {
-            if (
-              await target.evaluate(
-                (el, selector) =>
-                  (el as unknown as { matches(sel: string): boolean }).matches(selector),
-                SECRET_FIELD_SELECTOR,
-              )
-            ) {
+            if (await target.$("asks=this-secret")) {
               throw new PageRefused(
                 "Never type a password, a code or a card. Ask the person to take over for it.",
               );
