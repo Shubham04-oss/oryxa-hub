@@ -530,7 +530,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         { ...who, data: { fields: ["name"] } },
       ],
     );
-    assert.doesNotMatch(JSON.stringify(events), /Ada|Staff|Kolkata|09:30|22:00/);
+    // Without the event's own time, which can be 22:00 too.
+    const said = events.map((event) => ({ ...event, time: "" }));
+    assert.doesNotMatch(JSON.stringify(said), /Ada|Staff|Kolkata|09:30|22:00/);
   });
 
   test("quiet hours: an older page's save leaves them as they are, and empty ones clear them", async () => {
