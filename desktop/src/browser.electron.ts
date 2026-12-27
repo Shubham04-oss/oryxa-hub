@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
-import { app, BrowserWindow, session, shell, type WebContentsView } from "electron";
+import { app, BrowserWindow, session, shell, type WebContentsView, webContents } from "electron";
 import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
 
@@ -44,6 +44,7 @@ const SHOP = `<title>Shop</title><h1>Shop</h1>
   <a href=/file>Bill</a><a href=/two>Next</a><a href="javascript:void open('/three')">New window</a>
   <a id=near>Router</a>
   <button onclick="fetch('/slow').then((got) => got.text()).then((text) => { late.textContent = text })">Load</button>
+  <a href="/later?ms=4000">Slowly</a><button onclick="setTimeout(() => location.assign('/later?ms=4000'), 200)">Go on</button>
   <p id=late></p><div style="height:3000px"></div>
   <button onclick="document.title='far ' + document.hasFocus()">Far away</button>
   <script>near.href = "http://127.0.0.1:" + location.port + "/x"</script>`;
@@ -56,6 +57,10 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   reached.push(`${headers.host}${url}`);
   const { pathname, searchParams } = new URL(url, "http://x");
   if (pathname === "/never") return;
+  if (pathname === "/later") {
+    const page = () => out.end("<title>Came</title><p>Here at last</p>");
+    return setTimeout(page, Number(searchParams.get("ms")));
+  }
   if (pathname === "/to")
     return out.writeHead(302, { location: searchParams.get("url") ?? "" }).end();
   if (pathname === "/file")
@@ -419,7 +424,11 @@ async function run() {
       [`${stranger}/mine`, "person", true],
     );
     assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+    // Nobody could tell where the sound came from.
+    assert.equal(its?.isAudioMuted(), true);
     browser.show("agent");
+    assert.equal(its?.isAudioMuted(), false);
     assert.deepEqual([now()?.url, now()?.whose, now()?.other], [`${stranger}/shop`, "agent", true]);
     assert.deepEqual(win.contentView.children.at(-1)?.getBounds(), room);
     // What the person types is for a page of their own.
@@ -540,6 +549,25 @@ async function run() {
     const seen = await said(step({ do: "look" }));
     assert.match(seen, /not read: a password/);
     assert.doesNotMatch(seen, /Welcome|hunter2/);
+  });
+
+  await check("it waits for a page that is slow to come", async () => {
+    // The first page of a view, and one that takes the place of another.
+    browser.setPerson("grace");
+    assert.match(await said(open(`${stranger}/file`)), /a file to download/);
+    browser.setPerson("ada");
+    browser.setPerson("grace");
+    for (const ms of [1_200, 1_201])
+      assert.match(await said(open(`${stranger}/later?ms=${ms}`)), /^Came\n.*Here at last/);
+    assert.match(await said(open(`${stranger}/later?ms=1201#there`)), /^Came\n/);
+    browser.setPerson("ada");
+    for (const [role, name] of [
+      ["link", "Slowly"],
+      ["button", "Go on"],
+    ] as const) {
+      await said(open(`${stranger}/shop`));
+      assert.match(await click(role, name), /^Came\n/, name);
+    }
   });
 
   await check("a step that fails, or is stopped, leaves the next one free to work", async () => {

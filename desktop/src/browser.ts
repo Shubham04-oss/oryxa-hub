@@ -229,7 +229,7 @@ export function macBrowser({
     // A page that asks for more than ever comes would keep the next one waiting.
     tab.view.webContents.stop();
     // What went wrong comes as did-fail-load.
-    tab.view.webContents.loadURL(to).catch(() => undefined);
+    return tab.view.webContents.loadURL(to).catch(() => undefined);
   }
 
   /** Where the agent's page is while it does not show: with no window at all, no click reaches it. */
@@ -320,7 +320,7 @@ export function macBrowser({
   /** One step at a time: there is one page. */
   let lastStep: Promise<unknown> = Promise.resolve();
 
-  /** Opens an address there, if it leads out to the internet and is not the hub's own. */
+  /** Makes ready to open an address there, if it leads out to the internet and is not the hub's own. */
   async function openForAgent(address: string, session: string) {
     const whose = person;
     const to = webPage(address, hub);
@@ -336,12 +336,13 @@ export function macBrowser({
     chat = session;
     // Nothing of theirs is taken away: their own page goes on showing.
     if (!tabs.person.view) shown = "agent";
-    load(to, own, "agent");
+    tabs.agent.view ??= create(own, "agent");
+    return () => load(to, own, "agent");
   }
 
   async function doStep(step: PageStep, session: string, stopped: AbortSignal) {
     stopped.throwIfAborted();
-    if (step.do === "open") await openForAgent(step.url, session);
+    const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
     const page = tabs.agent.view?.webContents;
     if (!page || chat !== session)
       throw new Refused("Your page in the app’s Browser has closed since. Open it again.");
@@ -349,7 +350,7 @@ export function macBrowser({
     const mine = { download: false };
     atWork = mine;
     try {
-      return await onPage(page, stopped, async (send, settled) => {
+      return await onPage(page, stopped, goes, async (send, settled) => {
         if (step.do === "act") await actOn(send, step.act, () => page.getURL());
         for (let tries = 1; ; tries++) {
           await settled();

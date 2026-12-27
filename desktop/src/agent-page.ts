@@ -25,6 +25,7 @@ const COMES_MS = 20_000;
 const FILLS_MS = 3_000;
 /** It has nothing more to fetch once it asked for nothing this long. */
 const QUIET_MS = 500;
+const WORDS = /^(Script|Stylesheet|XHR|Fetch)$/;
 
 /** As in vm/daemon/server.ts: the agent never types in these, nor reads a page with one filled in. */
 const SECRET = [
@@ -231,32 +232,39 @@ const UPLOAD = "It asks for a file, which is the person’s to add. Ask them to 
 
 /**
  * Holds a page for one step of the agent's: `work` gets the way to speak to it, and `settled`, which
- * waits for the page to come and to fill in. Stopped, all of it ends at once. The page is let go of
- * after, so nothing of this is left on it when the person uses it.
+ * waits for the page to come and to fill in. `goes` sends it somewhere first, once all is listened to.
+ * Stopped, all of it ends at once. The page is let go of after, so nothing of this is left on it when the
+ * person uses it.
  */
 export async function onPage<Got>(
   page: WebContents,
   stopped: AbortSignal,
+  goes: (() => Promise<unknown>) | undefined,
   work: (send: Send, settled: () => Promise<void>) => Promise<Got>,
 ): Promise<Got> {
   const { debugger: wire } = page;
   const fetching = new Set<unknown>();
   let lastFetch = 0;
-  let parsed = true;
+  /** It was asked to go somewhere, and has not begun to. */
+  let asked = !!goes;
+  /** It was left for another page, which has not come yet. */
+  let left = false;
   let failed: Error | undefined;
-  const hear = (_event: unknown, method: string, { requestId }: { requestId?: string }) => {
+  type Heard = { requestId?: string; type?: string };
+  const hear = (_event: unknown, method: string, { requestId, type = "" }: Heard) => {
     if (method === "Page.fileChooserOpened") failed ??= new Refused(UPLOAD);
-    if (method === "Network.requestWillBeSent") fetching.add(requestId);
-    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed")
-      fetching.delete(requestId);
-    else return;
+    // Only what can bring words, or hide them: not the pictures, the ads' frames and the counters.
+    if (method === "Network.requestWillBeSent" && WORDS.test(type)) fetching.add(requestId);
+    else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
+      if (!fetching.delete(requestId)) return;
+    } else return;
     lastFetch = Date.now();
   };
   const leaves = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
-    if (details.isMainFrame && !details.isSameDocument) parsed = false;
+    if (details.isMainFrame && !details.isSameDocument) [left, asked] = [true, false];
   };
   const comes = () => {
-    parsed = true;
+    left = false;
   };
   const fails = (_event: unknown, code: number, words: string, _url: string, isMain: boolean) => {
     // -3: another page took its place, or it became a download.
@@ -273,17 +281,20 @@ export async function onPage<Got>(
     return Promise.race([wire.sendCommand(method, params), over]);
   }) as Send;
   const settled = async () => {
-    lastFetch = Date.now();
     const pause = () => Promise.race([wait(50), over]);
     const late = Date.now() + COMES_MS;
+    lastFetch = Date.now();
+    let full = lastFetch + FILLS_MS;
+    // What was clicked needs a moment to lead somewhere, and what came may lead on.
     await pause();
-    while (page.isLoadingMainFrame() && !parsed && !failed && Date.now() < late) await pause();
-    if (failed) throw failed;
-    if (page.isLoadingMainFrame() && !parsed) throw new DOMException("", "TimeoutError");
-    const full = Date.now() + FILLS_MS;
-    while (Date.now() < full && (fetching.size > 0 || Date.now() - lastFetch < QUIET_MS))
-      await pause();
-    if (failed) throw failed;
+    for (; ; await pause()) {
+      if (failed) throw failed;
+      if (asked || (left && page.isLoadingMainFrame())) {
+        if (Date.now() > late) throw new DOMException("", "TimeoutError");
+        full = Date.now() + FILLS_MS;
+      } else if (Date.now() > full || (fetching.size === 0 && Date.now() - lastFetch >= QUIET_MS))
+        return;
+    }
   };
 
   stopped.throwIfAborted();
@@ -294,7 +305,7 @@ export async function onPage<Got>(
   page.on("did-fail-load", fails);
   stopped.addEventListener("abort", stop, { once: true });
   try {
-    await Promise.all([
+    const ready = Promise.all([
       send("Page.enable"),
       send("Network.enable"),
       // Else the Mac's own dialog would open over whatever the person is doing.
@@ -302,6 +313,14 @@ export async function onPage<Got>(
       // The page thinks it has the keys, which stay with the person.
       send("Emulation.setFocusEmulationEnabled", { enabled: true }),
     ]);
+    if (goes) {
+      // A view that never held a page answers once one comes, and does what it was told in turn.
+      ready.catch(() => undefined);
+      // Over without having left: it was only sent to another place on the same page.
+      void goes().finally(() => {
+        asked = false;
+      });
+    } else await ready;
     return await work(send, settled);
   } finally {
     stopped.removeEventListener("abort", stop);
