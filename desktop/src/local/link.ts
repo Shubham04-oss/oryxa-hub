@@ -314,7 +314,7 @@ export function macLink({
           ].join("\n"),
         );
         const text = asked.join("\n\n");
-        const asCard = takesAsk && text.length <= MOST_TEXT;
+        const asCard = takesAsk && !!text && text.length <= MOST_TEXT;
         chat.asks = true;
         // Claude waits for its answer, so its question ends the reply. Codex waits for none, and goes
         // on with what it can; without a card nobody would see that it asked.

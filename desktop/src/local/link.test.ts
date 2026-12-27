@@ -470,6 +470,16 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(notified, ["question", "done"]);
   });
 
+  test("asking nothing at all is no card, which the hub would refuse", async () => {
+    const { begin, opened, emit, events, hub } = setUp();
+    hub.can = "ask";
+    await begin();
+    void opened[0]?.opening.choose([]);
+    emit({ type: "end", end: "stopped" });
+    await until(() => events().at(-1)?.type === "end");
+    assert.ok(upBody.safeParse({ events: events() }).success);
+  });
+
   test("questions too long for one event are words", async () => {
     const { begin, opened, events, hub } = setUp();
     hub.can = "ask";
