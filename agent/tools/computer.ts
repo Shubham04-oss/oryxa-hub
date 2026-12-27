@@ -16,7 +16,7 @@ const inputSchema = z.strictObject({
   toX: z.int().min(0).max(1279).optional().describe("Where a drag ends."),
   toY: z.int().min(0).max(799).optional().describe("Where a drag ends."),
   amount: z.int().min(-30).max(30).optional().describe("Notches to scroll: below zero is up."),
-  text: z.string().max(500).optional().describe("What to type, where the keys go now."),
+  text: z.string().max(300).optional().describe("What to type, where the keys go now."),
   keys: z.string().max(40).optional().describe("What to press: Enter, ArrowDown, Control+A."),
   site: z
     .string()
