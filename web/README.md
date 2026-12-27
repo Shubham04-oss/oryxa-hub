@@ -116,7 +116,7 @@ later one may lean on an earlier one:
 | --- | --- |
 | `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
 | `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
-| `frame.css` | The header, the sidebar, the page, the panel beside it, the agent's browser and its small window |
+| `frame.css` | The header, the sidebar, the page, the panel beside it, the cloud computer and its small window |
 | `chat.css` | The thread, the tool row, a question's choices and the message box |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |

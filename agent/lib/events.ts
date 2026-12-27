@@ -195,6 +195,14 @@ export const HubEvent = z.discriminatedUnion("type", [
     type: z.literal("browser.handed"),
     data: z.strictObject({ to: z.enum(["agent", "person"]) }),
   }),
+  // The person stopped their cloud computer or woke it. Its going to sleep by itself is no event.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("computer.turned"),
+    data: z.strictObject({ on: z.boolean() }),
+  }),
   // An app connected or disconnected, by our row's id: never Composio's ids or the account's name.
   z.strictObject({
     ...envelope,

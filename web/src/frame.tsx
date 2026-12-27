@@ -5,6 +5,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
+import { AgentBrowser } from "./browser-pane.tsx";
 import {
   type ChatSummary,
   importOldChats,
@@ -231,11 +232,14 @@ export function FrameView(props: {
     const side = document.getElementById("side");
     if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
   }, [panel.side]);
-  const lastChat = useRef(chatId);
+  // Settings opens over the conversation, which stays the page.
+  const page = onChat ? chatId : pathname;
+  const last = useRef({ page, chatId });
   useEffect(() => {
-    if (lastChat.current && lastChat.current !== chatId) leave();
-    lastChat.current = chatId;
-  }, [chatId, leave]);
+    const was = last.current;
+    last.current = { page, chatId };
+    if (was.page !== page) leave(!!was.chatId && was.chatId !== chatId);
+  }, [page, chatId, leave]);
   // The Mac app's View → Show or Hide Panel sends this (desktop/src/main.ts).
   useEffect(() => {
     const listen = () => now.current.toggle();
@@ -337,6 +341,8 @@ export function FrameView(props: {
               </div>
             )}
             {props.children}
+            {/* A conversation has it itself, and says what its agent does there. */}
+            {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
           </main>
         </Panel>
         {open && !wide && (

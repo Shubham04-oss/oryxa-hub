@@ -469,7 +469,8 @@ Where events come from:
   They publish `conversation.started` when a conversation is first listed and
   `conversation.changed` when its eve session is recorded; both ids name the person too, since the
   web app picks the conversation's id. `browser.handed` follows a Take over or Give back accepted by
-  the person's Cloudflare VM; it changes no row, as the VM's Durable Object holds who has the page.
+  the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row, as the
+  VM's Durable Object holds who has the page and whether it runs.
   `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal.
   `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
   row's.
@@ -514,6 +515,7 @@ whose write is gone fails it too.
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
 | `sandbox.wiped` | `target_person`: the removed member's id | audit | Yes |
 | `browser.handed` | `to`: `person` or `agent` | audit | Yes |
+| `computer.turned` | `on` | audit | Yes |
 | `invitation.created` | `invitation`, `role` (`admin` or `member`) | audit | Yes |
 | `invitation.resent` | `invitation` | audit | Yes |
 | `invitation.revoked` | `invitation` | audit | Yes |
@@ -585,6 +587,8 @@ The row events name their rows by id, never by name: an organization's name is t
   hard-wiped (`target_person`).
 - `browser.handed`: the person took the browser's page, or gave it back. Never the browser's id or
   the site it was on.
+- `computer.turned`: the person stopped their cloud computer (`on` is false) or woke it. The agent
+  waking it by using it, and its going to sleep by itself, are not events.
 
 ### Subscribers
 

@@ -430,15 +430,15 @@ describe("Usage & Audit tab", () => {
     expect(emptyHtml).not.toContain("Load older");
   });
 
-  it("includes conversation.changed, memory events, and all 29 event types in the audit filter", () => {
+  it("includes conversation.changed, memory events, and all 30 event types in the audit filter", () => {
     const ids = AUDIT_EVENT_OPTIONS.map((opt) => opt.id);
     expect(ids).toContain("conversation.changed");
     expect(ids).toContain("memory.saved");
     expect(ids).toContain("memory.changed");
     expect(ids).toContain("memory.deleted");
     expect(ids).toContain("memory.cleared");
-    // "all" + all 29 HubEvent types = 30 filter options.
-    expect(new Set(ids).size).toBe(30);
+    // "all" + all 30 HubEvent types = 31 filter options.
+    expect(new Set(ids).size).toBe(31);
   });
 
   it("formats audit event types into clear plain English", () => {
@@ -468,6 +468,12 @@ describe("Usage & Audit tab", () => {
     expect(
       formatAuditEvent(ev("connection.connected", { connection: "c", app: "gmail" }), map),
     ).toBe("Connected Gmail");
+    expect(formatAuditEvent(ev("computer.turned", { on: false }), map)).toBe(
+      "Stopped the cloud computer",
+    );
+    expect(formatAuditEvent(ev("computer.turned", { on: true }), map)).toBe(
+      "Woke the cloud computer",
+    );
     expect(formatAuditEvent(ev("member.reactivated", { target: "p9", role: "member" }), map)).toBe(
       "Reactivated Sam (Removed) as Member",
     );

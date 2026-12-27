@@ -442,7 +442,8 @@
   padding: 2px 14px 0;
 }
 
-.panel h3 {
+.panel h3,
+.asleep h3 {
   font: var(--type-label);
   font-weight: 600;
   letter-spacing: 0;
@@ -939,6 +940,21 @@
 
 .browser-away:last-child {
   margin-bottom: 6px;
+}
+
+/* The computer, asleep: in the panel, or in the small window. */
+.asleep {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 250px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.asleep p:not(.error) {
+  margin-bottom: 8px;
+  color: var(--ink-muted);
 }
 
 /* The one element that holds the picture and moves from place to place. */

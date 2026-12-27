@@ -46,6 +46,7 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "memory.deleted", name: "Memory deleted", more: "Memory" },
   { id: "memory.cleared", name: "Memories cleared", more: "Memory" },
   { id: "browser.handed", name: "Browser handed over", more: "Browser" },
+  { id: "computer.turned", name: "Computer stopped or woken", more: "Browser" },
 ];
 
 const formatCount = (n: number) => COUNT.format(n);
@@ -120,6 +121,8 @@ export function formatAuditEvent(
       return `Disconnected ${appName(str(d.app) || "an app")}`;
     case "browser.handed":
       return d.to === "person" ? "Took over the agent browser" : "Handed browser back to agent";
+    case "computer.turned":
+      return d.on === true ? "Woke the cloud computer" : "Stopped the cloud computer";
     case "approval.requested":
       return `Requested approval for ${str(d.tool) || "a tool"}`;
     case "approval.decided": {

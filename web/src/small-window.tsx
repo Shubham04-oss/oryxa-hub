@@ -1,4 +1,4 @@
-// The agent's page in a window of its own, over the chat: dragged by its picture, or moved with the
+// The computer in a window of its own, over the chat: dragged by its picture, or moved with the
 // arrow keys, and never past the edge of the app.
 // `motion/react` fetches its drag code when it is first needed, which a deploy since then has replaced.
 import { motion, useDragControls, useMotionValue } from "motion/react-sync";
@@ -25,7 +25,6 @@ const steps: Record<string, readonly [number, number]> = {
 const within = (n: number, most: number) => Math.max(0, Math.min(most, n));
 
 export function SmallWindow(props: {
-  site: string;
   /** How much room the panel takes at the right: it opens beside that, over the chat. */
   right: number;
   working: boolean;
@@ -72,7 +71,7 @@ export function SmallWindow(props: {
       <motion.section
         ref={box}
         className="small-window"
-        aria-label="Live page, small window"
+        aria-label="Computer, small window"
         style={{ x, y, right }}
         drag
         dragControls={drag}
@@ -98,7 +97,7 @@ export function SmallWindow(props: {
         </div>
         <div className="small-window-bar">
           <Mascot size={24} className={`mascot ${props.working ? "nod" : "bob"}`} />
-          <span className="small-window-site trunc">{props.site}</span>
+          <span className="small-window-site trunc">Computer</span>
           <IconButton label="Back to the panel" icon="side" onClick={props.onBack} />
           {props.onExpand && <IconButton label="Expand" icon="expand" onClick={props.onExpand} />}
         </div>

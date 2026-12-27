@@ -221,6 +221,8 @@ export async function startVmStandIn(
   const rootTmp = mkdtempSync(join(tmpdir(), "oryxa-vm-stand-in-"));
   const jtiStore = new MemoryJtiStore();
   const vms = new Map<string, UserVmRecord>();
+  /** The ids of those their person has stopped. */
+  const stopped = new Set<string>();
   const activeChildren = new Set<ChildProcess>();
   const activeSockets = new Set<Socket>();
   const calls: { method: string; path: string; orgId?: string; personId?: string }[] = [];
@@ -574,8 +576,16 @@ export async function startVmStandIn(
         ok: true,
         vmId: vm.vmId,
         control: vm.control,
-        running: !state.asleep,
+        running: !state.asleep && !stopped.has(vm.vmId),
       });
+      return;
+    }
+    if (method === "POST" && (pathname === "/v1/vm/wake" || pathname === "/v1/vm/stop")) {
+      const wake = pathname === "/v1/vm/wake";
+      const changed = stopped.has(vm.vmId) === wake;
+      if (wake) stopped.delete(vm.vmId);
+      else stopped.add(vm.vmId);
+      sendJson(res, 200, { ok: true, changed });
       return;
     }
     if (method === "PUT" && pathname === "/v1/browser/control") {
@@ -742,7 +752,7 @@ export async function startVmStandIn(
       if (url.pathname.startsWith("/v1/fs/")) {
         return await handleFs(vm, url.pathname, body, res);
       }
-      if (url.pathname.startsWith("/v1/browser/")) {
+      if (/^\/v1\/(browser|vm)\//.test(url.pathname)) {
         return handleBrowser(vm, method, url.pathname, body, res);
       }
       sendJson(res, 404, { ok: false, code: "not_found", error: "Not found." });

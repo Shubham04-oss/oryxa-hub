@@ -284,6 +284,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE memories` | Forgets every saved memory in caller's namespace: `{ ok, deleted }`. `502 memory_unavailable` | `memory.cleared` |
 | `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs or the VM is asleep, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
+| `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
@@ -367,13 +368,16 @@ every minute, for a day at most.
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
   VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the
   hub's model and checks what it reaches for first.
-- **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
-  wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
+- **The person watches.** The desktop shows live in the panel's Computer, whatever page of the app is open
+  and whether or not that chat's agent used it, 560 px wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the
   panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
-  visible again. A VM that fell asleep shows as asleep until the agent uses its browser again.
+  visible again. A VM that fell asleep shows as asleep until the agent uses its browser again or the
+  person presses Wake it. Stop closes its browser, which is when Chromium writes down a fresh sign-in,
+  saves it and puts it to sleep at once. What the agent asks of it meanwhile waits, then wakes it with
+  what was saved. One that can't be saved within 85 seconds stays on.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
   paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves

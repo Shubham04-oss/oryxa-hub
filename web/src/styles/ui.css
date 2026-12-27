@@ -139,7 +139,7 @@
 }
 
 .btn:is(.waiting, :disabled),
-.icon-button:disabled {
+.icon-button:is(:disabled, [aria-disabled="true"]) {
   color: var(--ink-muted);
   background: var(--wash-hover);
   box-shadow: none;

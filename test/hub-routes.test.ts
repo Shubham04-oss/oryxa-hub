@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, beforeEach, describe, test } from "node:test";
+import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
 import { emptySessionView, foldEvents } from "eve/events";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
@@ -73,6 +73,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT conversations/:id": "touchConversation",
     "PATCH conversations/:id": "recordSession",
     "GET browser/:id": "browser",
+    "PUT computer": "turnComputer",
     "PUT browser/:id": "handBrowser",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
@@ -1391,9 +1392,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(published(), []);
   });
 
-  test("a browser's live picture and its handover are for the person whose browser it is", async (t) => {
-    const ada = await newPerson();
-    const grace = await newPerson();
+  async function cloudComputers(t: TestContext) {
     const vmStandIn = await startVmStandIn();
     const prevUrl = process.env.HUB_SANDBOX_URL;
     const prevSecret = process.env.HUB_SANDBOX_SECRET;
@@ -1406,6 +1405,52 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       else process.env.HUB_SANDBOX_SECRET = prevSecret;
       await vmStandIn.close();
     });
+    return vmStandIn;
+  }
+
+  test("a person stops their own computer and wakes it, and only a change is an event", async (t) => {
+    const ada = await newPerson();
+    const grace = await newPerson();
+    await cloudComputers(t);
+    const awake = async (who: typeof ada) =>
+      (await who.call("GET", "browser/current")).status === 200;
+    assert.ok((await awake(ada)) && (await awake(grace)));
+    published();
+
+    for (const on of [false, false, true, true]) {
+      assert.deepEqual((await ada.call("PUT", "computer", { on })).body, { ok: true });
+      assert.equal(await awake(ada), on);
+      assert.ok(await awake(grace), "nobody else's");
+    }
+    assert.deepEqual(
+      published().map(({ type, person, org, data }) => ({ type, person, org, data })),
+      [false, true].map((on) => ({
+        type: "computer.turned",
+        person: ada.person,
+        org: ada.org,
+        data: { on },
+      })),
+    );
+
+    for (const wrong of [{}, { on: "no" }, { on: true, person: grace.person }]) {
+      const refused = await ada.call("PUT", "computer", wrong);
+      assert.deepEqual([refused.status, refused.body.code], [400, "invalid_computer"]);
+    }
+    const forged = await ada.call("PUT", "computer", { on: false }, "https://evil.test");
+    assert.equal(forged.status, 403);
+    assert.ok(await awake(ada));
+  });
+
+  test("a hub without cloud computers says so", async () => {
+    const ada = await newPerson();
+    const answer = await ada.call("PUT", "computer", { on: true });
+    assert.deepEqual([answer.status, answer.body.code], [404, "computer_not_found"]);
+  });
+
+  test("a browser's live picture and its handover are for the person whose browser it is", async (t) => {
+    const ada = await newPerson();
+    const grace = await newPerson();
+    const vmStandIn = await cloudComputers(t);
 
     const adaVm = vmIdFor({ orgId: ada.org, personId: ada.person });
     published();
