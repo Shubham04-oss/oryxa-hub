@@ -604,6 +604,44 @@
   color: var(--ink);
 }
 
+/* The Mac's Browser: its address is a field, which shows the site first until the person is in it. */
+.page-slot > .panel-bar {
+  gap: 2px;
+  margin-bottom: 0;
+}
+
+.address-box {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+}
+
+.address-box > .address {
+  position: absolute;
+  inset: 0;
+  padding: 0 12px;
+  line-height: 30px;
+  pointer-events: none;
+}
+
+.address-box:focus-within > .address {
+  visibility: hidden;
+}
+
+.address-box:not(:focus-within):has(> .address) > .field {
+  color: transparent;
+}
+
+/* The app draws the page here, over this. */
+.mac-page {
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 6px;
+  background: #ffffff0d;
+  border-radius: var(--radius-card);
+}
+
 .panel-view {
   display: flex;
   flex: 1;
@@ -1014,6 +1052,12 @@
 .small-window-bar .icon-button {
   width: 26px;
   height: 26px;
+}
+
+/* Five in a row: a circle behind each that can't be pressed would weigh more than those that can. */
+.page-slot > .panel-bar > .icon-button:disabled {
+  background: none;
+  opacity: 0.4;
 }
 
 /* Inside the Mac app: the window's own translucent material shows through the header and the panel, as

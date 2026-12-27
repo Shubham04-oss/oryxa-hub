@@ -1,19 +1,20 @@
 // The panel on the right: the agent of the open conversation, and one thing about it at a time. Its
-// conversations, its browser, what it may do and what its job is.
+// conversations, the Mac's Browser, its computer, what it may do and what its job is.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tabs } from "@base-ui/react/tabs";
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import { type Draft, useDraft } from "./draft.ts";
+import { MacBrowser } from "./mac-browser.tsx";
 import { catchFocus, type PanelView, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { type Day, Sessions } from "./sessions.tsx";
-import { site } from "./tool-row.tsx";
+import { pathOf, site } from "./tool-row.tsx";
 import {
   Button,
   Icon,
@@ -23,12 +24,14 @@ import {
   Mascot,
   Notice,
   NotSaved,
+  PanelCard,
   Switch,
 } from "./ui.tsx";
 
 const views: Record<PanelView, { name: string; icon: IconName }> = {
   sessions: { name: "Sessions", icon: "sessions" },
   browser: { name: "Browser", icon: "globe" },
+  computer: { name: "Computer", icon: "screen" },
   permission: { name: "Permission", icon: "shield" },
   job: { name: "Job", icon: "job" },
 };
@@ -75,6 +78,7 @@ export function AgentPanel(props: {
   const panel = usePanel();
   const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
   const { page, view, watching } = panel;
+  const onComputer = watching && view === "computer";
   const { name, job, instructions } = props.drafts;
   const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
   const unsaved = all?.find(({ id = "" }) =>
@@ -92,9 +96,9 @@ export function AgentPanel(props: {
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
       {!watching && <Face agent={agent} state={state} name={name} />}
-      <div className={watching ? "panel-bar" : "panel-pick"}>
+      <div className={onComputer ? "panel-bar" : "panel-pick"}>
         <Switcher />
-        {watching && <Address />}
+        {onComputer && <Address />}
       </div>
       {unsaved && (
         <p className="error panel-unsaved" role="alert">
@@ -117,7 +121,8 @@ export function AgentPanel(props: {
             }
           />
         )}
-        {view === "browser" && (watching ? <PageSlot /> : <NoPage />)}
+        {view === "browser" && <MacBrowser />}
+        {view === "computer" && (watching ? <PageSlot /> : <NoPage />)}
         {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
         {view === "permission" && <Permissions key={agent.id} agent={agent} />}
         {view === "job" && (
@@ -217,20 +222,24 @@ function Switcher() {
             if (event.key === "Escape") turn(false);
           }}
         >
-          {Object.entries(views).map(([id, { name, icon }]) => (
-            <Tabs.Tab
-              key={id}
-              value={id}
-              aria-label={name}
-              title={name}
-              onClick={() => {
-                pick(id as PanelView);
-                turn(false);
-              }}
-            >
-              <Icon name={icon} />
-            </Tabs.Tab>
-          ))}
+          {Object.entries(views).map(
+            ([id, { name, icon }]) =>
+              // An older Mac app has no Browser of its own.
+              (id !== "browser" || window.thisMac?.browser) && (
+                <Tabs.Tab
+                  key={id}
+                  value={id}
+                  aria-label={name}
+                  title={name}
+                  onClick={() => {
+                    pick(id as PanelView);
+                    turn(false);
+                  }}
+                >
+                  <Icon name={icon} />
+                </Tabs.Tab>
+              ),
+          )}
         </Tabs.List>
       ) : (
         <Button
@@ -250,7 +259,7 @@ function Switcher() {
   );
 }
 
-/** Where the page is, and the two other places it can be shown in. */
+/** Where the computer's page is, and the two other places it can be shown in. */
 function Address() {
   const { page, wide, setWide, setPip } = usePanel();
   if (!page) return null;
@@ -274,15 +283,6 @@ function Address() {
   );
 }
 
-function pathOf(url: string): string {
-  try {
-    const { pathname } = new URL(url);
-    return pathname === "/" ? "" : pathname;
-  } catch {
-    return "";
-  }
-}
-
 /** The chat draws the page here (browser-pane.tsx): it knows which one, and who has it. */
 function PageSlot() {
   const { setSlot } = usePanel();
@@ -294,7 +294,10 @@ function NoPage() {
   const { page, pip, setPip } = usePanel();
   if (page?.state === "closed")
     return (
-      <PanelCard title="This browser has closed" line="Ask your agent to open the page again." />
+      <PanelCard
+        title="Asleep"
+        line="Your files and sign-ins are kept. It wakes when your agent needs it."
+      />
     );
   if (page && pip) {
     const host = site(page.url);
@@ -310,17 +313,10 @@ function NoPage() {
     );
   }
   return (
-    <PanelCard title="No page open" line="When your agent opens one, you can watch it here." />
-  );
-}
-
-function PanelCard(props: { title: string; line: string; children?: ReactNode }) {
-  return (
-    <div className="panel-card">
-      <h3>{props.title}</h3>
-      <p>{props.line}</p>
-      {props.children}
-    </div>
+    <PanelCard
+      title="Not in use"
+      line="When your agent opens a page on its computer in the cloud, you can watch it here."
+    />
   );
 }
 

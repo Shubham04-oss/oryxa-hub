@@ -22,6 +22,7 @@ import {
 } from "./data/frame.ts";
 import { onUnsaved, type Profile, saveProfile } from "./data/settings.ts";
 import { listMembers, type TeamMember } from "./data/team.ts";
+import { useLinksHere } from "./mac-browser.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
 import { planet, Side } from "./side.tsx";
 import {
@@ -201,6 +202,7 @@ export function FrameView(props: {
   const { open: agent, chatId } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
+  useLinksHere();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
   // Blank until the hub answers: a conversation of last week must not say "New chat" first. Today

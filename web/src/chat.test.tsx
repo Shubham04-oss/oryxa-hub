@@ -1489,7 +1489,7 @@ describe("beside the panel", () => {
     const now = { messages: [clicking], status: "busy", view: { active: { turnId: "t" } } };
     const { at } = await open(now, <PanelProbe />);
     await press("button", "Watch", at);
-    expect(panel).toMatchObject({ open: true, view: "browser" });
+    expect(panel).toMatchObject({ open: true, view: "computer" });
     expect(named("button", "Watch", at)).toBeUndefined();
     await act(async () => panel.setPip(true));
     expect(named("button", "Watch", at)).toBeUndefined();
@@ -1923,7 +1923,7 @@ describe("in-chat PageHeld browser recovery", () => {
 
     // Open live view switches the panel straight to the browser view via browser/current.
     await press("button", "Open live view", at);
-    expect(panel.view).toBe("browser");
+    expect(panel.view).toBe("computer");
     expect(panel.open).toBe(true);
 
     // Give back hands control to the agent via PUT hub/browser/current and tells the agent to carry on.

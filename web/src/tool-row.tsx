@@ -54,6 +54,16 @@ export function site(url: unknown): string {
   }
 }
 
+/** The rest of an address after its site, or nothing for a site's first page. */
+export function pathOf(url: string): string {
+  try {
+    const { pathname } = new URL(url);
+    return pathname === "/" ? "" : pathname;
+  } catch {
+    return "";
+  }
+}
+
 /** Sent as the person's own words when they leave a question to their agent. */
 export const YOU_DECIDE = "You decide.";
 

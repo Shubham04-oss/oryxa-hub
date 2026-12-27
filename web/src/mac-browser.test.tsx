@@ -1,0 +1,234 @@
+// @vitest-environment happy-dom
+// The Mac app's own Browser, as the panel shows it: the page itself is drawn by the app, over this one.
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MacPage, ThisMac } from "./data/this-mac.ts";
+import { MacBrowser, useLinksHere } from "./mac-browser.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { draw, key, named, press, type } from "./test-kit.tsx";
+
+const page = {
+  url: "https://pipeline.example/pricing?plan=team",
+  loading: false,
+  back: true,
+  forward: false,
+  failed: false,
+};
+const slot = { x: 700, y: 90, width: 540, height: 600 };
+
+let tell!: (now: MacPage | null) => void;
+let panel!: Panel;
+const mac = {
+  watch: vi.fn((to: typeof tell) => {
+    tell = to;
+    to(null);
+    return () => {};
+  }),
+  open: vi.fn(async (_link: string) => true),
+  go: vi.fn(async (_typed: string) => true),
+  act: vi.fn(async () => {}),
+  place: vi.fn(async () => {}),
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.thisMac = { browser: mac } as unknown as ThisMac;
+  // happy-dom lays nothing out: every box that isn't said otherwise is nowhere.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const at = this.className === "mac-page" ? slot : JSON.parse(this.getAttribute("at") ?? "{}");
+    const { x = 0, y = 0, width = 0, height = 0 } = at;
+    return new DOMRect(x, y, width, height);
+  });
+});
+afterEach(() => {
+  delete window.thisMac;
+  vi.restoreAllMocks();
+});
+
+function Seen() {
+  panel = usePanel();
+  return null;
+}
+const open = async (now: MacPage | null = page) => {
+  const at = await draw(
+    <PanelProvider>
+      <MacBrowser />
+      <Seen />
+    </PanelProvider>,
+  );
+  await act(async () => panel.show("browser"));
+  await act(async () => tell(now));
+  return at;
+};
+const field = () => document.querySelector("input") as HTMLInputElement;
+const frames = () => act(async () => new Promise((done) => setTimeout(done, 60)));
+
+describe("its bar", () => {
+  it("says where the page is, and goes back, forward, over again and out", async () => {
+    const at = await open();
+    expect(at.querySelector("strong")?.textContent).toBe("pipeline.example");
+    expect(at.querySelector(".address")?.textContent).toBe("pipeline.example/pricing");
+    expect((named("button", "Forward") as HTMLButtonElement).disabled).toBe(true);
+    for (const [name, what] of [
+      ["Back", "back"],
+      ["Reload", "reload"],
+      ["Open in your browser", "outside"],
+    ] as const) {
+      await press("button", name);
+      expect(mac.act).toHaveBeenLastCalledWith(what);
+    }
+    await act(async () => tell({ ...page, loading: true }));
+    await press("button", "Stop");
+    expect(mac.act).toHaveBeenLastCalledWith("stop");
+  });
+
+  it("opens what is typed, and then says where that is", async () => {
+    await open();
+    await act(async () => field().focus());
+    expect(field().value).toBe(page.url);
+    await type(field(), "example.com");
+    await act(async () => field().form?.requestSubmit());
+    expect(mac.go).toHaveBeenCalledWith("example.com");
+    await act(async () => tell({ ...page, url: "https://example.com/" }));
+    expect(field().value).toBe("https://example.com/");
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  it("keeps what is typed while the page moves on, until Escape", async () => {
+    await open();
+    await act(async () => field().focus());
+    await type(field(), "half an addr");
+    await act(async () => tell({ ...page, url: "https://pipeline.example/next" }));
+    expect(field().value).toBe("half an addr");
+    await key(field(), "Escape");
+    expect(field().value).toBe("https://pipeline.example/next");
+    expect(mac.go).not.toHaveBeenCalled();
+  });
+
+  it("says so when there is nothing to open, and leaves it to be put right", async () => {
+    mac.go.mockResolvedValueOnce(false);
+    await open();
+    await act(async () => field().focus());
+    await type(field(), "file:///etc/passwd");
+    await act(async () => field().form?.requestSubmit());
+    expect(document.querySelector("[role=alert]")?.textContent).toBe("That did not open.");
+    expect(field().value).toBe("file:///etc/passwd");
+    await type(field(), "example.com");
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  });
+});
+
+describe("the page", () => {
+  it("is drawn where the panel has room, and nowhere once the panel shows something else", async () => {
+    await open();
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+    const calls = mac.place.mock.calls.length;
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(mac.place.mock.calls.length, "the same place is not said again").toBe(calls);
+    await act(async () => tell(null));
+    expect(mac.place).toHaveBeenLastCalledWith(null);
+    expect(document.body.textContent).toContain("No page open");
+  });
+
+  it("steps aside for what opens over it, and only for that", async () => {
+    await open();
+    const over = document.createElement("div");
+    over.className = "popup";
+    over.setAttribute("at", JSON.stringify({ x: 0, y: 500, width: 260, height: 200 }));
+    await act(async () => document.body.append(over));
+    await frames();
+    expect(mac.place, "a menu beside it").toHaveBeenLastCalledWith(slot);
+    // It is drawn where it belongs only a moment after it is there.
+    over.setAttribute("at", JSON.stringify({ x: 600, y: 500, width: 260, height: 200 }));
+    await frames();
+    expect(mac.place).toHaveBeenLastCalledWith(null);
+    await act(async () => over.remove());
+    await frames();
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+  });
+
+  it("that did not open says so, and can be tried again", async () => {
+    await open({ ...page, failed: true });
+    expect(mac.place).not.toHaveBeenCalledWith(slot);
+    expect(document.body.textContent).toContain("This page did not open.");
+    await press("button", "Try again");
+    expect(mac.act).toHaveBeenLastCalledWith("reload");
+    await act(async () => tell({ ...page, failed: true, loading: true }));
+    expect(document.body.textContent).not.toContain("This page did not open.");
+  });
+
+  it("fills the window, with the message box under it, and comes back", async () => {
+    await open();
+    expect(panel.composerSlot).toBeNull();
+    await press("button", "Expand");
+    expect(panel).toMatchObject({ view: "browser", wide: true });
+    expect(panel.composerSlot).not.toBeNull();
+    await press("button", "Back beside the chat");
+    expect(panel).toMatchObject({ view: "browser", wide: false });
+    expect(panel.composerSlot).toBeNull();
+  });
+});
+
+function Links() {
+  useLinksHere();
+  return (
+    <>
+      <div className="thread">
+        <a href="https://example.com/a" target="_blank" rel="noreferrer">
+          <b>one</b>
+        </a>
+      </div>
+      <a href="https://example.com/connect" target="_blank" rel="noreferrer">
+        two
+      </a>
+      <Seen />
+    </>
+  );
+}
+
+describe("a link in the chat", () => {
+  /** Whether a click on it was taken, and not left to the browser. */
+  let taken = false;
+  const last = (event: Event) => {
+    taken = event.defaultPrevented;
+    // Left to the browser, it would leave this page.
+    event.preventDefault();
+  };
+  beforeEach(() => addEventListener("click", last));
+  afterEach(() => removeEventListener("click", last));
+  const links = () =>
+    draw(
+      <PanelProvider>
+        <Links />
+      </PanelProvider>,
+    );
+  const click = async (selector: string, how: MouseEventInit = {}) => {
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...how });
+    await act(async () => document.querySelector(selector)?.dispatchEvent(event));
+    return taken;
+  };
+
+  it("opens in the panel", async () => {
+    await links();
+    expect(await click(".thread b")).toBe(true);
+    expect(mac.open).toHaveBeenCalledWith("https://example.com/a");
+    expect(panel).toMatchObject({ open: true, view: "browser" });
+  });
+
+  it("leaves the panel as it was when it went to the person's own browser", async () => {
+    mac.open.mockResolvedValueOnce(false);
+    await links();
+    await click(".thread b");
+    expect(panel.view).toBe("sessions");
+  });
+
+  it("opens outside as before with a key held, elsewhere in the app, or in an older app", async () => {
+    await links();
+    expect(await click(".thread b", { metaKey: true })).toBe(false);
+    expect(await click(".thread b", { button: 1 })).toBe(false);
+    expect(await click("a[href$=connect]")).toBe(false);
+    window.thisMac = {} as ThisMac;
+    expect(await click(".thread b")).toBe(false);
+    expect(mac.open).not.toHaveBeenCalled();
+  });
+});
