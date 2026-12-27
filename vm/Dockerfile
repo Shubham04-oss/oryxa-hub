@@ -39,17 +39,21 @@ RUN printf '{"name":"oryxa-vm-daemon","private":true,"type":"module","dependenci
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
 # The desktop: the bar and dock (tint2), and Terminal and Files, each in a small screen of its own
-# (Xephyr, filled by matchbox).
+# (Xephyr, filled by matchbox). The agent sees it by `maim` and uses its mouse by `xdotool`;
+# `xwininfo` says what is under it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     adwaita-icon-theme \
     hsetroot \
     librsvg2-common \
+    maim \
     matchbox-window-manager \
     thunar \
     tint2 \
     tzdata \
     wmctrl \
+    x11-utils \
     xauth \
+    xdotool \
     xfce4-terminal \
     xserver-xephyr \
     && rm -rf /var/lib/apt/lists/*
@@ -58,6 +62,7 @@ COPY src/auth.ts /opt/oryxa-daemon/src/auth.ts
 COPY daemon/rfb.ts /opt/oryxa-daemon/daemon/rfb.ts
 COPY daemon/fs-helper.ts /opt/oryxa-daemon/daemon/fs-helper.ts
 COPY daemon/desktop.ts /opt/oryxa-daemon/daemon/desktop.ts
+COPY daemon/hands.ts /opt/oryxa-daemon/daemon/hands.ts
 COPY daemon/server.ts /opt/oryxa-daemon/daemon/server.ts
 COPY desktop /opt/oryxa-daemon/desktop
 

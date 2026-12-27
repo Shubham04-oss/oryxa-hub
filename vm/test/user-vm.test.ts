@@ -601,6 +601,9 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     );
     assert.equal(heldRes.status, 409);
     assert.equal(((await heldRes.json()) as { code: string }).code, "page_held");
+    const hands = await vm.fetch(await signedPost("/v1/browser/computer", { action: "look" }));
+    assert.equal(hands.status, 409);
+    assert.equal(((await hands.json()) as { code: string }).code, "page_held");
 
     // Once 60s disconnect grace passes, control auto-expires back to agent lazily on next request!
     clockMs += 5_000;
@@ -613,6 +616,15 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     );
     assert.equal(openAfterExpiry.status, 200);
     await openAfterExpiry.json();
+
+    // What its mouse does in Files is in the workspace, so it is saved like a command's work.
+    assert.notEqual(harness.sql.meta.get("dirty"), "1");
+    const click = { action: "click", x: 640, y: 780 };
+    const clicked = await vm.fetch(await signedPost("/v1/browser/computer", click));
+    assert.equal(clicked.status, 200);
+    await clicked.json();
+    assert.equal(harness.daemonHits.at(-1)?.path, "/browser/computer");
+    assert.equal(harness.sql.meta.get("dirty"), "1");
 
     // Hard 30-minute cap also auto-expires even when no disconnect timestamp is set.
     const takeOver2 = await vm.fetch(

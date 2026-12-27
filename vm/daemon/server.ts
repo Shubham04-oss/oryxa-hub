@@ -15,6 +15,7 @@ import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
+import { createHands, PageRefused, SCREEN, SECRET_FIELD_SELECTOR, siteOf, stepIn } from "./hands.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -59,11 +60,6 @@ const FS_WORKER_TIMEOUT_MS = 60_000;
 const OPENBOX_CONFIG = fileURLToPath(new URL("../desktop/openbox.xml", import.meta.url).href);
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
-const SECRET_FIELD_SELECTOR = [
-  "input[type=password]",
-  ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
-].join(", ");
-
 const PROFILE_EXCLUDES = [
   "--exclude=Cache",
   "--exclude=Code Cache",
@@ -79,10 +75,6 @@ const PROFILE_EXCLUDES = [
 ];
 
 type Control = "agent" | "person";
-
-class PageRefused extends Error {
-  override name = "PageRefused";
-}
 
 class PageHeld extends PageRefused {
   override name = "PageHeld";
@@ -319,7 +311,7 @@ export function buildXvncArgs(
     "-auth",
     xauthPath,
     "-geometry",
-    "1280x800",
+    `${SCREEN.width}x${SCREEN.height}`,
     "-depth",
     "24",
     "-SecurityTypes",
@@ -394,15 +386,6 @@ async function readJson<T = Record<string, unknown>>(
   const raw = await readBodyBytes(req, maxBytes);
   if (raw.length === 0) return {} as T;
   return JSON.parse(raw.toString("utf8")) as T;
-}
-
-function siteOf(address: string): string {
-  try {
-    const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return /^https?:$/.test(url.protocol) ? url.host.replace(/^www\./, "") : "";
-  } catch {
-    return "";
-  }
 }
 
 function scrubBrowserError(error: unknown): { status: number; code: string; error: string } {
@@ -1268,6 +1251,10 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     return env;
   }
 
+  const hands = createHands({
+    env: buildBrowserEnv,
+    pages: () => browserContext?.pages() ?? [],
+  });
   const desktop = createDesktop({
     env: buildBrowserEnv,
     openBrowser: ensureBrowserRunning,
@@ -1570,6 +1557,19 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     if (pathname === "/browser/close") {
       await closeBrowser();
       return sendJson(res, 200, { ok: true });
+    }
+    // The desktop as a whole: in the same queue, since the browser is on it.
+    if (pathname === "/browser/computer") {
+      try {
+        const step = stepIn(body);
+        const seen = await enqueueBrowser((signal) =>
+          raceWithAbort(ensureScreenRunning().then(() => hands.use(step, () => assertAgentControl(signal))), signal),
+        );
+        return sendJson(res, 200, { ok: true, ...seen });
+      } catch (error) {
+        const scrubbed = scrubBrowserError(error);
+        return sendJson(res, scrubbed.status, { ok: false, code: scrubbed.code, error: scrubbed.error });
+      }
     }
 
     const action =

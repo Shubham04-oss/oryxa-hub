@@ -1101,7 +1101,8 @@ export class UserVm extends Container<Env> {
     if (
       url.pathname === "/v1/browser/open" ||
       url.pathname === "/v1/browser/look" ||
-      url.pathname === "/v1/browser/act"
+      url.pathname === "/v1/browser/act" ||
+      url.pathname === "/v1/browser/computer"
     ) {
       await this.#expireControlIfNeeded();
       if (this.#control() === "person") {
@@ -1159,7 +1160,8 @@ export class UserVm extends Container<Env> {
       this.#getMeta("wiped") !== "1" && this.#currentWipeEpoch() === requestWipeEpoch;
     if (
       wipeUnchanged &&
-      (url.pathname === "/v1/exec" ||
+      (url.pathname === "/v1/browser/computer" ||
+        url.pathname === "/v1/exec" ||
         url.pathname === "/v1/fs/write" ||
         url.pathname === "/v1/fs/mkdir" ||
         (url.pathname === "/v1/fs/remove" && !isCleanupRemove))
