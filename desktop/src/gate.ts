@@ -8,6 +8,10 @@ import { isNear, type Net } from "./browsing.ts";
 /** One request is under 300 bytes, and comes at once from Chromium. */
 const REQUEST_MS = 10_000;
 const CONNECT_MS = 30_000;
+/** For one of a host's addresses before the next is tried: long enough for a lost first packet. */
+const EACH_MS = 2_000;
+/** Between signs of life on a quiet line, which a router at home forgets after some minutes. */
+const ALIVE_MS = 45_000;
 const [VERSION, NO_SIGN_IN, CONNECT, BY_NAME] = [5, 0, 1, 3];
 const reply = (code: number) => Buffer.from([VERSION, code, 0, 1, 0, 0, 0, 0, 0, 0]);
 const [OPEN, NOT_ALLOWED, UNREACHABLE] = [0, 2, 4];
@@ -58,7 +62,11 @@ export async function openGate({
     const typed = isTyped(host, port);
     if (!typed && isNear(host, isAway)) return socket.end(reply(NOT_ALLOWED));
     socket.setTimeout(CONNECT_MS);
-    const out = connect({ host, port, lookup: typed ? asTyped : onlyAway, autoSelectFamily: true });
+    const out = connect({
+      ...{ host, port, lookup: typed ? asTyped : onlyAway },
+      ...{ autoSelectFamily: true, autoSelectFamilyAttemptTimeout: EACH_MS },
+      ...{ keepAlive: true, keepAliveInitialDelay: ALIVE_MS, noDelay: true },
+    });
     socket.on("close", () => out.destroy());
     let there = false;
     out.on("error", () => (there ? socket.destroy() : socket.end(reply(UNREACHABLE))));
@@ -67,7 +75,6 @@ export async function openGate({
       // A page may keep a quiet line open for hours.
       socket.setTimeout(0);
       socket.setNoDelay(true);
-      out.setNoDelay(true);
       socket.write(reply(OPEN));
       socket.pipe(out).pipe(socket);
     });

@@ -197,7 +197,9 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
     the address it checked, so a name can't answer one way to the check and another to the page. This
     Mac's own networks count too, since with IPv6 they have addresses the whole internet can name.
   - But for an address there that the person typed: it opens for them, with what that page asks for there. No
-    other page can load it, lead to it or send a form to it.
+    other page can load it, lead to it or send a form to it. Only a name that nobody out there can own
+    counts: `localhost`, an IP address, one word, or one that ends in `.localhost`, `.local`, `.internal` or
+    `.home.arpa`. Any other leads where its owner says, so on this network it opens nowhere here.
   - Only http and https, and no address that carries a sign-in.
   - The bar names the page that shows, never one that was only asked for. A page never takes the keyboard:
     it is the page's once the person clicks in it, opens something from the bar, or presses Return on
@@ -207,8 +209,10 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
     download the person clicked for asks where to be kept.
   - Whose sign-ins it uses is what the hub said of the line (`x-oryxa-person`), never what a page says.
     When someone else signs in, or nobody is, the page closes.
-  - It goes straight out, so behind a company's own proxy it opens nothing. With a VPN that gives every name a
-    made-up address, it opens only what the person types; links open in their own browser.
+  - It goes straight out, so behind a company's own proxy it opens nothing, nor with a VPN that gives every
+    name a made-up address; links then open in the person's own browser.
+  - Any program on this Mac can use that small proxy, for no more than it could reach by itself. A call a
+    stranger's page makes can knock on a typed address through it, but say nothing of its own there.
 - **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts
   three: `oryxa://open` (with no path, query, hash, userinfo or port — focuses the existing window
   without navigating, or creates it if closed), `oryxa://connected?session_uri=…` (an app sign-in

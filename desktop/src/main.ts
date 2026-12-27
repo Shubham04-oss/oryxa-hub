@@ -129,6 +129,8 @@ function createWindow(url = origin) {
   hub = win;
   win.on("closed", () => {
     hub = undefined;
+    // Nobody is left to hear the Browser's page.
+    browser.place(undefined);
   });
   const page = win.webContents;
 

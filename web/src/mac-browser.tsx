@@ -204,7 +204,8 @@ export function useMacBrowser() {
       );
     };
     const address = () => {
-      if (!window.thisMac?.browser) return;
+      // Settings, or a question, is in front of it.
+      if (!window.thisMac?.browser || document.querySelector(".dim, .settings-backdrop")) return;
       flushSync(() => show.current("browser"));
       document.querySelector<HTMLInputElement>(".address-box input")?.focus();
     };

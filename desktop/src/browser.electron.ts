@@ -12,6 +12,7 @@ const names: Record<string, string[]> = {
   "other.test": ["::1"],
   "hub.test": ["::1"],
   "router.test": ["127.0.0.1"],
+  "api.internal": ["127.0.0.1"],
   // Its first answer is fine, and its second is not.
   "rebinds.test": ["::1", "127.0.0.1"],
 };
@@ -81,7 +82,7 @@ async function run() {
   let last: PageNow | null = null;
   const browser = macBrowser({
     hub: `http://hub.test:${port}`,
-    window: () => win,
+    window: () => (win.isDestroyed() ? undefined : win),
     onChange: (now) => {
       last = now;
     },
@@ -234,11 +235,13 @@ async function run() {
     near.length = 0;
     // It may ask for more there, which then counts as typed as well.
     assert.equal(
-      await js(`fetch("http://router.test:${port}/api").then((got) => got.status)`),
+      await js(`fetch("http://api.internal:${port}/api").then((got) => got.status)`),
       200,
     );
-    for (const to of [mine, `http://router.test:${port}`])
+    for (const to of [mine, `http://api.internal:${port}`])
       for (const code of [
+        `window.open("${to}/x")`,
+        `Object.assign(document.createElement("a"), { href: "${to}/x", target: "_blank" }).click()`,
         `fetch("${to}/x", { mode: "no-cors" })`,
         `location.href = "${to}/x"`,
         `location.href = "/to?url=" + encodeURIComponent("${to}/x")`,
@@ -252,20 +255,83 @@ async function run() {
     assert.deepEqual(near, []);
   });
 
+  await check("a name whose owner leads it here, and away again, gets nothing by it", async () => {
+    names["turns.test"] = ["127.0.0.1"];
+    near.length = 0;
+    await browser.go(`http://turns.test:${port}/`);
+    await until(() => last?.failed === true);
+    names["turns.test"] = ["::1"];
+    await browser.go(`http://turns.test:${port}/`);
+    await until(() => last?.failed === false && !last.loading);
+    for (const to of ["127.0.0.1", "localhost", "router.test"])
+      await js(`fetch("http://${to}:${port}/x", { mode: "no-cors" }).catch(() => 0)`);
+    assert.deepEqual(near, []);
+  });
+
+  await check(
+    "a page that asks for more than ever comes does not hold up the next one",
+    async () => {
+      await start();
+      await js(`for (let n = 0; n < 60; n++) fetch("/never?" + n).catch(() => 0); 0`);
+      await wait(300);
+      await start("/next");
+    },
+  );
+
   await check("nothing is saved to this Mac that the person did not ask for", async () => {
     await start();
     const saved: string[] = [];
     const own = page().session;
-    own.on("will-download", (event) => event.defaultPrevented || saved.push("a file"));
+    own.on("will-download", (event, item) => {
+      if (event.defaultPrevented) return;
+      saved.push(item.getURL());
+      event.preventDefault();
+    });
     await page().executeJavaScript(`location.href = "/file"; 0`, false);
     await wait(400);
     assert.deepEqual(saved, []);
+    // Nor while they do not see it, though they did ask.
+    browser.place(undefined);
+    await js(`location.href = "/file"; 0`);
+    await wait(400);
+    assert.deepEqual(saved, []);
+    browser.place(room);
+    await js(`location.href = "/file"; 0`);
+    await until(() => saved.length === 1);
   });
 
   await check("a page gets no notices, no place and no way to hold the app", async () => {
     await start();
-    assert.equal(await js(`Notification.requestPermission()`), "denied");
     assert.equal(await js(`alert("x"); confirm("y")`), false);
+    // Chromium itself refuses them to a page that is neither https nor on this Mac.
+    await browser.go(`localhost:${port}/`);
+    await at(`http://localhost:${port}/`);
+    assert.equal(await js("isSecureContext"), true);
+    assert.equal(await js("Notification.requestPermission()"), "denied");
+    const place = "new Promise((done) => navigator.geolocation.getCurrentPosition(done, done))";
+    assert.equal(await js(`${place}.then(({ code }) => code)`), 1);
+    for (const name of ["camera", "microphone", "geolocation", "midi"])
+      assert.equal(
+        await js(`navigator.permissions.query({ name: "${name}" }).then(({ state }) => state)`),
+        "denied",
+        name,
+      );
+  });
+
+  await check("no site learns which certificates this Mac has", async () => {
+    let sent: unknown[] = [];
+    const event = { preventDefault: () => sent.push("asked") };
+    const certificate = { subjectName: "Ada" };
+    page().emit(
+      "select-client-certificate",
+      event,
+      stranger,
+      [certificate],
+      (...given: unknown[]) => {
+        sent = [...sent, given];
+      },
+    );
+    assert.deepEqual(sent, ["asked", []]);
   });
 
   await check("sign-ins are kept apart, by person and from the hub's", async () => {
@@ -279,6 +345,14 @@ async function run() {
     browser.setPerson("ada");
     await start();
     assert.equal(await js("document.cookie"), "who=ada");
+  });
+
+  await check("a page falls silent with the window closed", async () => {
+    const left = page();
+    assert.equal(left.isAudioMuted(), false);
+    win.destroy();
+    browser.place(undefined);
+    assert.equal(left.isAudioMuted(), true);
   });
 }
 

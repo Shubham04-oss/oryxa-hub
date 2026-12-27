@@ -44,11 +44,14 @@ export function isAway(address: string, here: readonly Network[] = networks()): 
   return !near.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
 }
 
-/** A name that is always this Mac's or its own network's, whatever answers to it. */
+/**
+ * A name that is always this Mac's or its own network's, whatever answers to it: nobody out there can
+ * own one of these.
+ */
 export const isNear = (name: string, away: (ip: string) => boolean) =>
   isIP(name.replace(/^\[(.*)\]$/, "$1"))
     ? !away(name)
-    : !name.includes(".") || /\.(localhost|local)$/i.test(name);
+    : !name.includes(".") || /\.(localhost|local|internal|home\.arpa)$/i.test(name);
 
 /**
  * The address to open for what the person typed: theirs, or a search for it. Nothing for no words, and
@@ -110,19 +113,20 @@ export async function isPublic(url: URL, { resolve, isAway }: Net): Promise<bool
 }
 
 /**
- * The page to open for what the person typed, if any, and its host when that is on this Mac or its
- * network. Only those count as typed: a site out there could lead its own name to the person's network
- * once let in.
+ * The page to open for what the person typed, if any, and its host when its name alone says that it is on
+ * this Mac or its network. Where a name leads doesn't count: who owns it says that, and could lead it to
+ * the person's network once let in.
+ * ponytail: so a name of the network's own that anyone could own, router.example.com, opens nowhere here.
  */
-export async function typedPage(
+export function typedPage(
   text: string,
   hub: string,
-  net: Net,
-): Promise<{ page: string; near?: string } | undefined> {
+  { isAway }: Net,
+): { page: string; near?: string } | undefined {
   const page = webPage(typedAddress(text), hub);
   if (!page) return undefined;
   const url = new URL(page);
-  return (await isPublic(url, net)) ? { page } : { page, near: url.host };
+  return isNear(nameOf(url), isAway) ? { page, near: url.host } : { page };
 }
 
 export type Rules = {
@@ -137,19 +141,17 @@ export type Rules = {
  * the one that leads there, or the address that sent it on; undefined for the person themselves. What a
  * page they typed asks for on this Mac or its network counts as typed too.
  */
-export async function mayLoad(
+export function mayLoad(
   { url, by }: { url: string; by: string | undefined },
   { hub, typed, net }: Rules,
-): Promise<boolean> {
+): boolean {
   const to = parse(url);
   if (!to || isHub(to, hub)) return false;
   const byTheirs = by !== undefined && typed.has(parse(by)?.host ?? "");
   if (typed.has(to.host)) return byTheirs || by === undefined;
-  if (byTheirs && !(await isPublic(to, net))) {
-    typed.add(to.host);
-    return true;
-  }
-  return !isNear(nameOf(to), net.isAway);
+  if (!isNear(nameOf(to), net.isAway)) return true;
+  if (byTheirs) typed.add(to.host);
+  return byTheirs;
 }
 
 /** Whether the person typed the host that a connection goes to. */

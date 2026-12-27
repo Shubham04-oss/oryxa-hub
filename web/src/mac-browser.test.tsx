@@ -220,6 +220,15 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
   await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
   expect(panel).toMatchObject({ open: true, view: "browser" });
   expect(document.activeElement).toBe(field());
+
+  // Behind Settings, nobody would see where they type.
+  (document.activeElement as HTMLElement).blur();
+  const settings = document.createElement("div");
+  settings.className = "settings-backdrop";
+  document.body.append(settings);
+  await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
+  expect(document.activeElement).not.toBe(field());
+  settings.remove();
 });
 
 describe("a link in the chat", () => {

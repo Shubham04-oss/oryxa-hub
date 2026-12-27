@@ -93,10 +93,7 @@ export function macBrowser({
         under.get(id) ??
         (resourceType === "mainFrame" ? initiatorOrigin : (frame?.top?.url ?? "a worker"));
       under.set(id, url);
-      void mayLoad({ url, by }, { hub, typed: theirs, net }).then(
-        (may) => answer({ cancel: !may }),
-        () => answer({ cancel: true }),
-      );
+      answer({ cancel: !mayLoad({ url, by }, { hub, typed: theirs, net }) });
     });
     own.webRequest.onCompleted({ urls }, ({ id }) => under.delete(id));
     own.webRequest.onErrorOccurred({ urls }, ({ id }) => under.delete(id));
@@ -155,10 +152,12 @@ export function macBrowser({
       event.preventDefault();
       (answer as () => void)();
     });
-    // One page at a time: what would open a window opens here.
+    // One page at a time: what would open a window opens here. Asked about first: what is loaded from here
+    // looks as if the person had opened it.
     page.setWindowOpenHandler(({ url }) => {
       const to = webPage(url, hub);
-      if (to) load(to, own);
+      const may = to && mayLoad({ url: to, by: page.getURL() }, { hub, typed, net });
+      if (may) load(to, own);
       return { action: "deny" };
     });
     page.on("will-navigate", (event) => {
@@ -199,6 +198,8 @@ export function macBrowser({
     // address that never comes, and look like it.
     url ||= to;
     draw();
+    // A page that asks for more than ever comes would keep the next one waiting.
+    view.webContents.stop();
     // What went wrong comes as did-fail-load.
     view.webContents.loadURL(to).catch(() => undefined);
   }
@@ -282,7 +283,7 @@ export function macBrowser({
     async go(text: unknown): Promise<boolean> {
       const [whose, mine] = [person, ++asked];
       if (typeof text !== "string" || !whose) return false;
-      const to = await typedPage(text, hub, net);
+      const to = typedPage(text, hub, net);
       const own = await whose.session.catch(() => undefined);
       if (!to || !own || whose !== person || mine !== asked) return false;
       if (to.near) typed.add(to.near);

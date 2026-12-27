@@ -149,7 +149,6 @@ const names: Record<string, string[]> = {
   "cdn.example.com": ["93.184.215.15", "2606:4700::1"],
   "rebind.example.com": ["93.184.215.14", "192.168.1.1"],
   "router.home": ["192.168.1.1"],
-  "api.home": ["192.168.1.2"],
 };
 const resolve = async (host: string) => {
   const found = names[host];
@@ -163,13 +162,13 @@ describe("what a page in the Browser may ask for", () => {
     mayLoad({ url, by }, { hub, typed, net });
   const stranger = "https://example.com/";
 
-  test("is anything on the web", async () => {
-    assert.equal(await may("https://example.com/"), true);
-    assert.equal(await may("https://cdn.example.com/a.js", stranger), true);
-    assert.equal(await may("wss://cdn.example.com/live", stranger), true);
+  test("is anything on the web", () => {
+    assert.equal(may("https://example.com/"), true);
+    assert.equal(may("https://cdn.example.com/a.js", stranger), true);
+    assert.equal(may("wss://cdn.example.com/live", stranger), true);
   });
 
-  test("is nothing on this Mac or its network", async () => {
+  test("is nothing on this Mac or its network", () => {
     for (const url of [
       "http://127.0.0.1:3000/",
       "http://localhost:3000/",
@@ -179,38 +178,42 @@ describe("what a page in the Browser may ask for", () => {
       "http://2130706433/",
       "http://0x7f.1/",
       "http://printer.local/",
+      "http://api.internal/",
+      "http://nas.home.arpa/",
       "ws://192.168.1.1/",
     ])
       for (const by of [undefined, stranger, "null", ""])
-        assert.equal(await may(url, by), false, `${url} by ${by}`);
+        assert.equal(may(url, by), false, `${url} by ${by}`);
   });
 
-  test("is what the person typed, for them and for that page alone", async () => {
+  test("is what the person typed, for them and for that page alone", () => {
     const typed = new Set(["localhost:3000"]);
     const page = "http://localhost:3000";
     // Theirs: opened, reloaded, gone back to.
-    assert.equal(await may(`${page}/`, undefined, typed), true);
-    assert.equal(await may(`${page}/app.js`, `${page}/`, typed), true);
+    assert.equal(may(`${page}/`, undefined, typed), true);
+    assert.equal(may(`${page}/app.js`, `${page}/`, typed), true);
     // A stranger's page neither reads it, sends the person to it, nor posts a form there.
     for (const by of [stranger, "null", ""])
-      assert.equal(await may(`${page}/delete?all=1`, by, typed), false, by);
+      assert.equal(may(`${page}/delete?all=1`, by, typed), false, by);
     // Another port is another program.
-    assert.equal(await may("http://localhost:9000/", undefined, typed), false);
+    assert.equal(may("http://localhost:9000/", undefined, typed), false);
   });
 
-  test("is what a page they typed asks for there, which then counts as typed", async () => {
+  test("is what a page they typed asks for there, which then counts as typed", () => {
     const typed = new Set(["localhost:3000"]);
     const page = "http://localhost:3000/";
-    assert.equal(await may("http://127.0.0.1:8000/api", page, typed), true);
-    assert.equal(await may("http://api.home/", page, typed), true);
-    assert.equal(await may("https://cdn.example.com/a.js", page, typed), true);
-    assert.deepEqual([...typed], ["localhost:3000", "127.0.0.1:8000", "api.home"]);
-    assert.equal(await may("http://api.home/", stranger, typed), false);
+    assert.equal(may("http://127.0.0.1:8000/api", page, typed), true);
+    assert.equal(may("http://api.internal/", page, typed), true);
+    assert.equal(may("https://cdn.example.com/a.js", page, typed), true);
+    // A name anyone could own never does, wherever it leads now.
+    assert.equal(may("http://router.home/", page, typed), true);
+    assert.deepEqual([...typed], ["localhost:3000", "127.0.0.1:8000", "api.internal"]);
+    assert.equal(may("http://api.internal/", stranger, typed), false);
   });
 
-  test("is never the hub", async () => {
+  test("is never the hub", () => {
     for (const by of [undefined, stranger])
-      assert.equal(await may("https://hub.example.com/", by, new Set(["hub.example.com"])), false);
+      assert.equal(may("https://hub.example.com/", by, new Set(["hub.example.com"])), false);
   });
 });
 
@@ -226,24 +229,25 @@ describe("a link", () => {
 });
 
 describe("what the person typed", () => {
-  test("opens, and its host counts as theirs only on this Mac or its network", async () => {
+  test("opens, and its host counts as theirs only when its name can't be a stranger's", () => {
     const go = (text: string) => typedPage(text, hub, net);
-    // Else it could lead its own name to the person's network later, and be let in.
-    assert.deepEqual(await go("example.com/a"), { page: "https://example.com/a" });
-    assert.deepEqual(await go("a search"), { page: "https://www.google.com/search?q=a+search" });
-    assert.deepEqual(await go("localhost:3000/x"), {
+    assert.deepEqual(go("example.com/a"), { page: "https://example.com/a" });
+    assert.deepEqual(go("a search"), { page: "https://www.google.com/search?q=a+search" });
+    assert.deepEqual(go("localhost:3000/x"), {
       page: "http://localhost:3000/x",
       near: "localhost:3000",
     });
-    assert.deepEqual(await go("http://router.home"), {
-      page: "http://router.home/",
-      near: "router.home",
+    assert.deepEqual(go("http://192.168.1.1"), {
+      page: "http://192.168.1.1/",
+      near: "192.168.1.1",
     });
+    // Its owner could lead it to this network now, and to a page of theirs next.
+    assert.deepEqual(go("http://router.home"), { page: "http://router.home/" });
   });
 
-  test("is not the hub, nor no address at all", async () => {
+  test("is not the hub, nor no address at all", () => {
     for (const text of ["hub.example.com", hub, "", "file:///etc/passwd"])
-      assert.equal(await typedPage(text, hub, net), undefined, text);
+      assert.equal(typedPage(text, hub, net), undefined, text);
   });
 
   test("is known again by the host and port of a connection", () => {
