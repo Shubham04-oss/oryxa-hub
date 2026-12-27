@@ -223,6 +223,9 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
         ? "cloud"
         : undefined;
 
+/** How long a message waits for the one writing to stop. */
+const STOP_WAIT_MS = 20_000;
+
 /** The last message this page sent: to whom, and as eve took it, once it has. */
 type Sent = { seat: Seat; as?: { deliveryId: string } };
 /** Who is writing, or is about to: eve shows a message's turn only some time after it took it. */
@@ -450,14 +453,22 @@ export function Conversation(props: {
   };
 
   const stopping = useRef<Promise<void>>(undefined);
-  /** Stops whoever writes. Over once eve has: only then can the hub tell the next one what it missed. */
+  /**
+   * Stops whoever writes. Over once this page sees that eve has: only then can the hub tell the next
+   * one what it missed. Fails when that takes too long, so that no message waits for it for ever.
+   */
   const stop = () => {
     stopping.current ??= (async () => {
-      const stopped = await agent.cancel();
-      await stopped.result();
-      // This page hears of it on a line of its own, a moment sooner or later.
-      const heard = () => delivery(viewRef.current, stopped.deliveryId)?.status === "settled";
-      for (let n = 0; n < 40 && !heard(); n++) await new Promise((next) => setTimeout(next, 50));
+      const limit = Date.now() + STOP_WAIT_MS;
+      let id: string | undefined;
+      const asked = agent.cancel().then(({ deliveryId }) => {
+        id = deliveryId;
+      });
+      while (!id || delivery(viewRef.current, id)?.status !== "settled") {
+        if (Date.now() > limit) throw new Error("the stop takes too long");
+        const next = new Promise<void>((done) => setTimeout(done, 50));
+        await Promise.race([asked.then(() => next), next]);
+      }
     })().finally(() => {
       stopping.current = undefined;
     });
@@ -469,7 +480,7 @@ export function Conversation(props: {
   async function makeWay(to: Seat) {
     const mark = (turnId: string | undefined) =>
       turnId && setSwitched((now) => ({ ...now, [turnId]: to }));
-    await stopping.current?.catch(() => {});
+    await stopping.current;
     // Again for a message that waited behind the stopped one: eve begins it then.
     for (let tries = 0; ; tries++) {
       const who = writing();

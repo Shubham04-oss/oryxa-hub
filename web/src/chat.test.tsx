@@ -1944,11 +1944,13 @@ describe("who wrote what", () => {
     });
     const cancel = vi.fn(async () => {
       did.push(`stop ${nameOf(all.at(-1)?.modelId ?? "")}`);
-      const result = async () => {
-        await holds;
-        await end("cancelled");
-      };
-      return { deliveryId: `c${stops++}`, result };
+      const deliveryId = `c${stops}`;
+      void Promise.resolve(holds).then(() => {
+        stops++;
+        return end("cancelled");
+      });
+      // Its own word may never come: the page goes by what it sees.
+      return { deliveryId, result: () => new Promise(noop) };
     });
     /** What was done by now. Outside act(), which would draw nothing until it is over. */
     const has = async (...what: string[]) => {
@@ -2026,6 +2028,41 @@ describe("who wrote what", () => {
     await go();
     await chat.has("stop claude", "You, then to codex");
     expect(rows(at)).toEqual(["You stopped it"]);
+  });
+
+  it("a stop that never comes through gives the message back, and holds up no other", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    picked("codex");
+    const chat = going("mac/claude");
+    const go = chat.slow();
+    const { at } = await open({ ...chat.eve, status: "busy" });
+    const box = at.querySelector("textarea");
+    await press("button", "Stop", at);
+    await pass(5_000);
+    await say(at, "And you?");
+    await pass(14_000);
+    expect(box?.value).toBe("");
+    // One wait for both, not a second one for the message.
+    await pass(2_000);
+    expect(box?.value).toBe("And you?");
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    expect(chat.did).toEqual(["stop claude"]);
+    await press("button", "Send", at);
+    await go();
+    await pass(1_000);
+    expect(chat.did.slice(1)).toEqual(["stop claude", "And you? to codex"]);
+  });
+
+  it("a stop that cannot even be asked for is given up on as well", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    picked("codex");
+    const { at } = await open({ ...going("mac/claude").eve, cancel: () => new Promise(noop) });
+    await say(at, "And you?");
+    await act(() => vi.advanceTimersByTimeAsync(21_000));
+    expect(at.querySelector("textarea")?.value).toBe("And you?");
   });
 
   it("a third message stops the second, whose turn this page has not seen yet", async () => {

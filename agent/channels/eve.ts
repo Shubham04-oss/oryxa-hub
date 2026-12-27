@@ -206,8 +206,7 @@ export function guardEveRoutes(
                       refused = no ?? Response.json(NOT_ASKED, { status: 409 });
                       return { sessionId, deliveryId: "" } as never;
                     }
-                    // ponytail: a stop that lands between that look and this still makes a message of
-                    // it; eve cannot answer only what is open.
+                    // What closes the card between that look and this is agent/hooks/late-answer.ts's.
                     return target.respond(answers, options);
                   };
                   return respond;

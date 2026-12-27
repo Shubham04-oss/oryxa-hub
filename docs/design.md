@@ -185,7 +185,9 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   first line, ahead of the next message (`stoppedNote`, eve's `context`). Both models then read them as the
   reply they were, and the message once (`withStopped`). The chat does not show the note.
 - **An answer nobody waits for (ORY-392).** eve makes a new message of an answer to a closed card, and our
-  cloud would answer that one for money. The hub looks first, and refuses it with `409 not_asked`.
+  cloud would answer that one for money. The hub looks first, and refuses it with `409 not_asked`. One
+  whose card closes in the moment after that look, or that comes from a button in Slack, is dropped as its
+  turn begins (`agent/hooks/late-answer.ts`): its delivery has no parts, which a message always has.
 - **A plan that is used up (ORY-392).** Our cloud stands in only from "Use our cloud" in the chat, and
   the person's own answers again once the plan is back, or from "Stop".
 - **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud

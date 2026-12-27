@@ -3,7 +3,7 @@
 // WorkOS, Composio, the AI gateway and the event bus are stand-ins.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -27,6 +27,15 @@ const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello"
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
+/** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
+const SLACK_STAND_IN = `--import=data:text/javascript,${encodeURIComponent(`
+  const real = globalThis.fetch;
+  globalThis.fetch = (at, more) =>
+    String(at?.url ?? at).startsWith("https://slack.com/")
+      ? Promise.resolve(Response.json({ ok: true, ts: "2.0", channel: "D1" }))
+      : real(at, more);
+`)}`;
 
 async function until<T>(what: string, find: () => T | undefined, ms = 20_000): Promise<T> {
   for (let n = 0; n < ms / 50; n++) {
@@ -171,6 +180,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         AWS_ENDPOINT_URL_EVENTBRIDGEV2: `http://127.0.0.1:${(bus.address() as AddressInfo).port}`,
         AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
         AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
+        ...SLACK,
+        NODE_OPTIONS: SLACK_STAND_IN,
       },
     });
     let said = "";
@@ -660,6 +671,88 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("turn.completed");
     assert.deepEqual([paid.length, composio.used], [1, []]);
     assert.equal(turn.facts.filter(({ type }) => type === "turn.started").length, 2);
+  });
+
+  /** What our cloud is asked when eve has made a message of an answer. */
+  const LATE = /response to an earlier interactive prompt/;
+
+  test("answered in the chat and the Inbox at once, it runs once, and the late one is for nobody", async () => {
+    const turn = await using(SEND, email, "ask");
+    const card = await turn.asked();
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const over = (n: number) =>
+      until(
+        `end ${n}`,
+        () => turn.facts.filter(({ type }) => type === "turn.settled").length === n,
+      );
+    // Held right after its look at the card, the Inbox sends its answer once the chat has.
+    await db.migrator.query("begin; lock table inbox_item in share mode");
+    let inbox: Promise<Response>;
+    try {
+      inbox = hub("POST", `hub/inbox/${open[0]?.id}`, { optionId: "approve" });
+      const held = "select from pg_locks where relation = 'inbox_item'::regclass and not granted";
+      for (let n = 0; !(await db.migrator.query(held)).rowCount; n++) {
+        assert.ok(n < 400, "the Inbox never got to its item");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await turn.answer(card, "approve");
+    } finally {
+      await db.migrator.query("commit");
+    }
+    assert.deepEqual(await (await inbox).json(), { ok: true, status: "ok" });
+    await turn.finish();
+    await over(2);
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await over(3);
+    // Told of both replies too, or the next test hears of the last one.
+    await until("both told", () => events.filter(({ type }) => type === "turn.completed")[1]);
+    assert.deepEqual([composio.used.length, paid.length], [1, 1]);
+    assert.doesNotMatch(paid.join(), LATE);
+  });
+
+  test("a button in Slack that nothing waits for any more starts nothing either", async () => {
+    const slack = async (body: string, type: string) => {
+      const at = String(Math.floor(Date.now() / 1000));
+      const hmac = createHmac("sha256", SLACK.SLACK_SIGNING_SECRET).update(`v0:${at}:${body}`);
+      const signed = {
+        "x-slack-request-timestamp": at,
+        "x-slack-signature": `v0=${hmac.digest("hex")}`,
+      };
+      const headers = { "content-type": type, ...signed };
+      const taken = await fetch(`${url}/eve/v1/slack`, { method: "POST", headers, body });
+      assert.equal(taken.status, 200);
+    };
+    const write = (text: string, ts: string) => {
+      const where = { type: "message", channel_type: "im", channel: "D1", team: "T1" };
+      const event = { ...where, user: "U1", text, ts, thread_ts: "1.0" };
+      const sent = { type: "event_callback", team_id: "T1", event_id: `Ev${ts}`, event };
+      return slack(JSON.stringify(sent), "application/json");
+    };
+    // The hub knows no person by their Slack yet, so what has none is from here.
+    const over = (n: number) =>
+      until(
+        `end ${n}`,
+        () =>
+          events.filter(({ type, person }) => type === "turn.completed" && !person).length === n,
+      );
+    await write("Hello", "1.0");
+    await over(1);
+    const click = {
+      ...{ type: "block_actions", team: { id: "T1" }, user: { id: "U1", team_id: "T1" } },
+      ...{ channel: { id: "D1" }, message: { ts: "2.0", thread_ts: "1.0" } },
+      actions: [
+        { action_id: `eve_input:tool-approval:${randomUUID()}:button:0`, value: "approve" },
+      ],
+    };
+    const form = new URLSearchParams({ payload: JSON.stringify(click) });
+    await slack(`${form}`, "application/x-www-form-urlencoded");
+    // Slack is told that the click is there before eve has it.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await write("Thanks", "3.0");
+    await over(2);
+    assert.equal(paid.length, 2);
+    assert.match(paid[1] ?? "", /Thanks/);
+    assert.doesNotMatch(paid.join(), LATE);
   });
 
   // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.

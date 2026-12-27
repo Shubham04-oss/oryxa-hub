@@ -194,8 +194,9 @@ A line above the box says when the one they picked can't go on, with the button 
 - **Their last reply broke off on either:** the line says it for the reply, and goes on with it.
 
 A message goes to the one picked as Send was pressed, also when it waits for the agent to be turned on.
-One to another than is writing first stops that one, and goes once eve says it has stopped. The row over
-the stopped reply says "You switched to Codex" only where this page did that: after a reload it says "You
+One to another than is writing first stops that one, and goes once this page sees that it has stopped;
+after 20 seconds without that it is back in the box, with "Cannot reach your agent." The row over the
+stopped reply says "You switched to Codex" only where this page did that: after a reload it says "You
 stopped it". A plan that is back while our cloud still writes lets it finish. In a chat that more than one
 has written in, each reply is marked with who did, read from the model names eve saves (`writersIn` in
 `src/pages/chat.tsx`).

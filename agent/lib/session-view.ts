@@ -1,5 +1,6 @@
 import {
   activeTurn,
+  deliveries,
   emptySessionView,
   foldEvents,
   openInteractions,
@@ -41,6 +42,15 @@ export const awaited = (view: SessionView): ReadonlySet<string> =>
       : [],
   );
 
+/**
+ * Whether a turn began with nothing but answers that came too late. eve makes a message of such an
+ * answer, and only its delivery tells: it has no parts, which whatever somebody said has.
+ */
+export function isLateAnswer(view: SessionView, turnId: string): boolean {
+  const began = deliveries(view, { turnId });
+  return began.length > 0 && began.every(({ parts, reply }) => !reply && parts?.length === 0);
+}
+
 /** How the note on a stopped reply begins. Models get it as that reply (`withStopped`, mac-model.ts). */
 export const STOPPED =
   "The person stopped the reply before this message. What it had said by then, if anything:";
@@ -60,7 +70,10 @@ export async function stoppedNote(
     if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
   if (!stopped) return undefined;
   const view = await viewOf(session, signal);
-  const last = turns(view).at(-1);
+  // A late answer's turn is dropped as it begins, so it is no reply, and it was not the person's stop.
+  const last = turns(view)
+    .filter(({ turnId }) => !isLateAnswer(view, turnId))
+    .at(-1);
   // ponytail: a message sent before the stop began a turn of its own, without a note on the one before.
   if (last?.outcome !== "cancelled") return undefined;
   const cut = runs(view, last).filter(({ outcome }) => outcome === "interrupted");
