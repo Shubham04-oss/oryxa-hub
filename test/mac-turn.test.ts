@@ -14,10 +14,13 @@ import type { HubEvent } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
 const KEY = "a1".repeat(32);
+/** On these words our cloud's model, which is a stand-in, looks at the computer. */
+const LOOK = "Look at the computer";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 async function until<T>(what: string, find: () => T | undefined, ms = 20_000): Promise<T> {
@@ -48,6 +51,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
   let db: HubDatabase;
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
   let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
+  let vm: Awaited<ReturnType<typeof startVmStandIn>>;
   let bus: Server;
   let gateway: Server;
   let eve: ChildProcess | undefined;
@@ -72,7 +76,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     line = new AbortController();
     const signal = AbortSignal.any([line.signal, over.signal]);
     const open = await fetch(`${url}/eve/v1/hub/mac/link`, {
-      headers: { ...headers, "x-oryxa-mac": key },
+      headers: { ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" },
       signal,
     });
     assert.equal(open.status, 200);
@@ -85,6 +89,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     db = await freshHubDatabase();
     workos = await startWorkosStandIn({ quiet: true });
     composio = await startComposioStandIn();
+    vm = await startVmStandIn();
     bus = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -103,14 +108,23 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
       // The hub knows the gateway only by this path: whatever else finds the port is not the hub.
-      if (request.url?.startsWith("/compat/")) paid.push(Buffer.concat(chunks).toString("utf8"));
+      const asked = Buffer.concat(chunks).toString("utf8");
+      if (request.url?.startsWith("/compat/")) paid.push(asked);
       response.writeHead(200, { "content-type": "text/event-stream" });
       const say = (choice: object) =>
         response.write(
           `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
         );
-      say({ delta: { role: "assistant", content: "From our cloud." } });
-      say({ delta: {}, finish_reason: "stop" });
+      const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
+      if (last?.role === "user" && JSON.stringify(last.content).includes(LOOK)) {
+        const look = { name: "computer", arguments: '{"action":"look"}' };
+        const call = { index: 0, id: "call_0", type: "function", function: look };
+        say({ delta: { role: "assistant", tool_calls: [call] } });
+        say({ delta: {}, finish_reason: "tool_calls" });
+      } else {
+        say({ delta: { role: "assistant", content: "From our cloud." } });
+        say({ delta: {}, finish_reason: "stop" });
+      }
       response.end("data: [DONE]\n\n");
     });
     await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
@@ -137,6 +151,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SESSION_SECRET: sessionSecret,
         HUB_WEB_ORIGIN: WEB,
         HUB_SIGNUP_ALLOW: "example.com",
+        HUB_SANDBOX_URL: vm.url,
+        HUB_SANDBOX_SECRET: vm.secret,
         COMPOSIO_API_KEY: composio.settings.apiKey,
         COMPOSIO_API_URL: composio.settings.apiUrl,
         HUB_MODEL: "dynamic/any-route",
@@ -172,6 +188,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     if (eve?.pid && eve.exitCode === null) process.kill(-eve.pid, "SIGKILL");
     await workos?.close();
     await composio?.close();
+    await vm?.close();
     bus?.close();
     gateway?.close();
     await db?.drop();
@@ -256,7 +273,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
   test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
     const turn = await using(SEND, email, "do_anything");
     assert.deepEqual(turn.first.tools.map(({ name }) => name).sort(), [
-      ...["browser_act", "browser_look", "browser_open", "change_profile", "connect_app"],
+      ...[
+        "browser_act",
+        "browser_look",
+        "browser_open",
+        "change_profile",
+        "computer",
+        "connect_app",
+      ],
       ...["eve__search", "eve__tool", "morning_brief"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
@@ -288,6 +312,48 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { data } = await turn.event("turn.completed");
     assert.deepEqual("body" in data && [data.body, data.model], ["local", "mac/claude"]);
     await turn.event("approval.decided");
+  });
+
+  /** The stand-in machine's picture of a look, which is what it was asked. */
+  const PICTURE = Buffer.from('{"action":"look"}').toString("base64");
+
+  test("our cloud's model sees the computer's screen right after its step, and never again", async () => {
+    const began = await hub("POST", "session", { message: LOOK });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const over = (n: number) =>
+      until(
+        `the end of turn ${n}`,
+        () =>
+          events.filter(({ type, session }) => type === "turn.completed" && session === sessionId)[
+            n - 1
+          ],
+      );
+    await over(1);
+    assert.equal(paid.length, 2);
+    const { messages } = JSON.parse(paid[1] ?? "");
+    const [result, picture] = messages.slice(-2);
+    assert.deepEqual([result.role, result.tool_call_id], ["tool", "call_0"]);
+    assert.equal(picture.role, "user");
+    assert.deepEqual(picture.content[1], {
+      type: "image_url",
+      image_url: { url: `data:image/jpeg;base64,${PICTURE}` },
+    });
+    await hub("POST", `session/${sessionId}`, { message: "Thanks" });
+    await over(2);
+    assert.equal(paid.length, 3);
+    assert.ok(!paid[2]?.includes(PICTURE), "it is not in the conversation");
+  });
+
+  test("their own Claude on the Mac gets it with the tool's answer", async () => {
+    const { step } = await begin();
+    await step(1, [{ type: "call", call: "c1", tool: "computer", input: { action: "look" } }]);
+    const down = await step(2, [
+      { type: "text", text: "I see it." },
+      { type: "end", end: "done" },
+    ]);
+    assert.ok(down.type === "result");
+    assert.equal(down.picture, PICTURE);
+    assert.match(String(down.output), /shown to you once/);
   });
 
   type Item = { id: string; prompt: string; conversationId: string };

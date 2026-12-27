@@ -75,6 +75,8 @@ export type Down =
       call: string;
       output: unknown;
       isError: boolean;
+      /** What the cloud computer's screen shows after it, as base64 JPEG. */
+      picture?: string;
       late?: true;
     }
   /** Only to an app that says it can. Never sent again: a click could happen twice. */
@@ -161,7 +163,10 @@ export type PostRest = (rest: { session: string; turn: string; app: Seat; text: 
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
 type Line = {
   macKey: string;
-  /** This app has a Browser, and lets the agent use it. */
+  /**
+   * This app has a Browser, and lets the agent use it. It also shows its agent a picture that comes
+   * with a tool's answer: both came in one release.
+   */
   browses: boolean;
   send: (down: Down) => boolean;
   close: () => void;

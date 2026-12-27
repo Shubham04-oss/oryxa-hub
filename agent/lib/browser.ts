@@ -67,7 +67,7 @@ export function site(address: string): string {
   }
 }
 
-function backend() {
+export function backend() {
   const settings = vmFromEnv();
   if (!settings) throw new BrowserUnavailable("The browser is not set up on this hub.");
   return vmClient(settings);

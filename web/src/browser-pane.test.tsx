@@ -92,6 +92,10 @@ describe("the cloud computer", () => {
       ),
     ] as Messages;
     expect(lastBrowser(messages)).toEqual({ id: "vm_01b", step: "browser_look" });
+    // The computer as a whole is the same machine, shown in the same place.
+    expect(
+      lastBrowser([...messages, ...said(call("computer", { browser: "vm_01b" }))] as Messages),
+    ).toEqual({ id: "vm_01b", step: "computer" });
     // What came back is the web's and the hub's: anything odd is no browser, not a crash.
     for (const odd of [null, "x", {}, { browser: 1, url: "https://a.com" }])
       expect(lastBrowser(said(call("browser_open", odd)))).toBeUndefined();

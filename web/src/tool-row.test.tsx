@@ -365,6 +365,39 @@ describe("tool row", () => {
       text: "Clicking “Order”",
       meta: "waited for you",
     });
+    // The mouse and the keys, on a page and off it.
+    const hand = (callId: string, label: string, input: object, more: object = {}) =>
+      call({
+        ...{ callId, name: "computer", label, state: "completed", input },
+        ...{ output: { browser: "vm_1", on: "hetzner.com" }, ...more },
+      });
+    const look = hand("k1", "Looked at the screen", { action: "look" });
+    const click = hand("k2", "Clicked “Trash”", { action: "click", x: 1, y: 1, what: "Trash" });
+    const write = hand("k3", "Typed “the search box”", {
+      ...{ action: "type", text: "2 vCPU", what: "the search box", site: "hetzner.com" },
+    });
+    expect(toolRow([look], false)).toMatchObject({
+      says: "Looked at the screen",
+      stack: ["screen"],
+    });
+    expect(says([look, click])).toBe("Used the computer, 2 steps");
+    expect(says([opened, look, write])).toBe("Used hetzner.com, 3 steps");
+    expect(toolRow([look, click, write], false)?.steps.map((s) => [s.text, s.icon])).toEqual([
+      ["Looked at the screen", "screen"],
+      ["Clicked “Trash”", "tap"],
+      ["Typed “2 vCPU” in “the search box”", "keys"],
+    ]);
+    expect(
+      toolRow([{ ...write, output: undefined, state: "running" } as Part], true),
+    ).toMatchObject({
+      tail: "on hetzner.com",
+    });
+    expect(
+      says([
+        hand("k4", "Clicking", {}, { error: { name: "PageHeld", message: "" }, state: "failed" }),
+      ]),
+    ).toBe("Waited for you");
+
     const lost = call({ ...opened, state: "failed", output: undefined });
     expect(toolRow([lost], false)).toMatchObject({
       says: "Couldn’t open hetzner.com",

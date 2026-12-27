@@ -310,6 +310,7 @@ describe("the hub's tools, as Claude Code's own server", () => {
         given.push(input);
         return { output: "Sent.", isError: false };
       }),
+      tool("looks", async () => ({ output: "Done.", isError: false, picture: "anBn" })),
       tool("refused", async () => ({ output: "The person said no.", isError: true })),
       tool("waits", (_, signal) => {
         signal.addEventListener("abort", aborted);
@@ -325,6 +326,10 @@ describe("the hub's tools, as Claude Code's own server", () => {
     assert.deepEqual(given, [{ name: "gmail__SEND" }, {}]);
     assert.deepEqual(await call("refused"), ["The person said no.", true]);
     assert.deepEqual(await call("gone"), ["There is no such tool any more.", true]);
+    assert.deepEqual((await client.callTool({ name: "looks" })).content, [
+      { type: "text", text: "Done." },
+      { type: "image", data: "anBn", mimeType: "image/jpeg" },
+    ]);
     const stopped = new AbortController();
     const waiting = client.callTool({ name: "waits" }, undefined, { signal: stopped.signal });
     await tick();

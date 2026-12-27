@@ -72,6 +72,7 @@ export const WEB_TOOLS = [
   "browser_open",
   "browser_look",
   "browser_act",
+  "computer",
 ] as const;
 /** The tools that run inside the person's isolated cloud VM, as `tool.used` names them. */
 export const SANDBOX_TOOLS = ["bash", "read_file", "write_file", "edit_file"] as const;

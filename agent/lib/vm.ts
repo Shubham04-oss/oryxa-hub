@@ -245,6 +245,19 @@ export type VmBrowserPage = {
   readonly truncated: boolean;
 };
 
+/** What the mouse or the keys do; which of these an action needs, the machine says (vm/daemon/hands.ts). */
+export type VmStep = {
+  readonly action: string;
+  readonly site?: string;
+  readonly x?: number;
+  readonly y?: number;
+  readonly toX?: number;
+  readonly toY?: number;
+  readonly amount?: number;
+  readonly text?: string;
+  readonly keys?: string;
+};
+
 export type VmBrowserAct = {
   readonly site: string;
   readonly action: "click" | "type" | "select";
@@ -292,6 +305,12 @@ const browserPageSchema = z.object({
   title: z.string(),
   text: z.string(),
   truncated: z.boolean(),
+});
+
+const screenSchema = z.object({
+  picture: z.base64().optional(),
+  held: z.string().max(300).optional(),
+  url: z.string().optional(),
 });
 
 const handOverSchema = z.object({
@@ -374,6 +393,22 @@ const SAFE_PAGE_REFUSALS: readonly RegExp[] = [
   /^The page is on another site than the one you named\. Look at it, and name the site it is on\.$/,
   /^Never type a password, a code or a card\. Ask the person to take over for it\.$/,
   /^Site mismatch\.$/,
+  // The mouse's and the keys' (vm/daemon/hands.ts). A host is the only word in them not ours.
+  /^That needs a place on the picture, which is \d+ wide and \d+ high\.$/,
+  /^Say how far to scroll: 1 to \d+ down, or as many below zero for up\.$/,
+  /^Say what to type, up to \d+ characters at a time\.$/,
+  /^Only text and new lines\. Press Tab by itself\.$/,
+  /^Only a US keyboard's letters and signs reach this window\.$/,
+  /^There is no such key here\. Say it like Enter, ArrowDown or Control\+A\.$/,
+  /^That is on [\w.:[\]-]{1,260}\. To use the mouse or the keys there, name it as the site\.$/,
+  /^That is the browser's own bar\. To go to an address, use browser_open\.$/,
+  /^That is a menu or a window of the browser's own\. For a list to choose from, use browser_act\.$/,
+  /^The browser has two windows open\. Close one first\.$/,
+  /^The browser has the keys\. Name the site its page is on\.$/,
+  /^The page changed just then\. Look again\.$/,
+  /^A password, a code or a card is filled in there\. Ask the person to take over for it\.$/,
+  /^The Terminal window is the person's\. To run a command, use bash\.$/,
+  /^Nothing has the keys\. Click where they should go first\.$/,
 ];
 
 function errorMessageFromBody(text: string): string | undefined {
@@ -1143,6 +1178,24 @@ export function vmClient(settings: VmSettings) {
         parse: (data) => browserPageSchema.parse(data),
       });
       return result as VmBrowserPage;
+    },
+
+    /** One step with the mouse or the keys, or only a look, and the screen after it. */
+    async computer(
+      person: Pick<Person, "orgId" | "personId">,
+      step: VmStep,
+      options?: { signal?: AbortSignal },
+    ): Promise<z.infer<typeof screenSchema>> {
+      const result = await rpc({
+        person,
+        method: "POST",
+        path: "/v1/browser/computer",
+        body: step,
+        timeoutMs: 60_000,
+        signal: options?.signal,
+        parse: (data) => screenSchema.parse(data),
+      });
+      return result as z.infer<typeof screenSchema>;
     },
 
     async browserHandOver(

@@ -1495,7 +1495,8 @@ describe("beside the panel", () => {
       return answer(url, init);
     });
     const show = vi.fn(async () => {});
-    window.thisMac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
+    const mac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
+    window.thisMac = mac;
     onTestFinished(() => void delete window.thisMac);
     const [step] = clicking.parts;
     const seen = {
@@ -1515,6 +1516,15 @@ describe("beside the panel", () => {
     const other = await open({ ...now, messages: [{ ...clicking, parts }] }, <PanelProbe />);
     expect(named("button", "Watch", other.at)).toBeUndefined();
     expect(asked.filter((url) => url.includes("browser/"))).toEqual([]);
+    // It has gone on with the mouse, which is the cloud computer's.
+    window.thisMac = mac;
+    const hand = { ...step, callId: "d", name: "computer", label: "Clicking", input: {} };
+    const cloud = await open(
+      { ...now, messages: [{ ...clicking, parts: [seen, hand] }] },
+      <PanelProbe />,
+    );
+    await press("button", "Watch", cloud.at);
+    expect(panel).toMatchObject({ open: true, view: "computer" });
   });
 
   it("hears that the computer was given back only where its agent used it", async () => {

@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { wrapLanguageModel } from "ai";
+import { withPicture } from "#lib/computer.ts";
 import { requireEnv } from "#lib/env.ts";
 import { withoutMacSteps } from "#lib/mac-model.ts";
 
@@ -11,8 +12,11 @@ export function contextTokens(value: string): number {
   return Number(value);
 }
 
-/** The model behind Cloudflare AI Gateway. Its name, size and the gateway come from configuration. */
-export function gatewayModel() {
+/**
+ * The model behind Cloudflare AI Gateway, for one conversation. Its name, size and the gateway come
+ * from configuration.
+ */
+export function gatewayModel(session: string) {
   const gateway = createOpenAICompatible({
     name: "gateway",
     baseURL: requireEnv("HUB_AI_GATEWAY_URL"),
@@ -33,7 +37,7 @@ export function gatewayModel() {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({
         ...params,
-        prompt: withoutMacSteps(params.prompt),
+        prompt: withPicture(withoutMacSteps(params.prompt), session),
       }),
     },
   });

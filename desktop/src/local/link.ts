@@ -533,9 +533,9 @@ export function macLink({
       const last = held.at(-1);
       const died = run.over && last?.type === "end" && last.end !== "done";
       for (const news of died ? [last] : held) add(run, news);
-      const { output, isError } = down;
+      const { output, isError, picture } = down;
       const words = typeof output === "string" ? output : JSON.stringify(output);
-      return done({ output: words ?? "", isError });
+      return done({ output: words ?? "", isError, ...(picture && { picture }) });
     }
     // Done once already, whatever became of its log: never a second time.
     if (begun.has(nameOf(down))) {

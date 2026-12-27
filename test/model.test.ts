@@ -17,7 +17,7 @@ test("every model choice carries its context size: eve cannot look up a gateway 
   process.env.HUB_MODEL_CONTEXT_TOKENS = "128000";
   process.env.HUB_AI_GATEWAY_URL = "https://gateway.invalid/compat";
   process.env.HUB_AI_GATEWAY_KEY = "not-a-real-key";
-  const choice = gatewayModel();
+  const choice = gatewayModel("ses_abc");
   assert.equal(choice.modelContextWindowTokens, 128000);
   assert.equal(choice.model.modelId, "dynamic/any-route");
 });

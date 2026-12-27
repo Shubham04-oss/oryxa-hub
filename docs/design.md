@@ -364,6 +364,12 @@ every minute, for a day at most.
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
   on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+- **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
+  presses, and every step answers with a picture of the screen after it. It is for what the page's text
+  can't say, such as a drawing or a map, and for the windows round the browser. The picture can hold
+  anything the screen does, so it is in no saved conversation: the hub keeps each conversation's newest in
+  memory (`agent/lib/computer.ts`) and gives it to the model once, right after the step. In a chat that
+  runs on the Mac it goes down the Mac's line with the tool's answer, to an app new enough to take it.
 - **Which tool when.** `web_search` and `read_page` find and read. The browser is for a page the person
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
   VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the

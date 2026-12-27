@@ -265,6 +265,14 @@ tests use the same stand-in in-process; no test calls AWS.
   mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
   daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
   the last "Pay" or "Send" to the person is an instruction, not a lock.
+- The mouse and the keys (`computer`, ORY-412) follow the same rules, and share the yes: one per site per
+  conversation covers both tools (the owner's decision of 2026-12-27). On a web page they go through
+  the browser's own debugging pipe, never the screen, so they reach the page and not the address bar, the
+  menus or the saved passwords. The browser itself, not the page, says whose site is under the pointer or
+  has the keys, a frame inside the page included, and the machine refuses any other than the call names.
+  Looking never asks, nor does the Files window, where a command needs no yes either. No keys go to
+  the Terminal window: `bash` has rules of its own. The picture is held back while a field for a
+  password, a code or a card is filled in, and while the browser shows its own settings.
 - On the VM's desktop (ORY-412) nothing that runs as the browser's user can start a program: the dock
   leaves a note, and the daemon opens Browser, Terminal or Files. The last two run as the agent's
   user without a network, and cannot reach the browser's screen, keys or clipboard. The Terminal

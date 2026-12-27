@@ -229,6 +229,8 @@ export async function startVmStandIn(
   const state = {
     down: false,
     asleep: false,
+    /** What its screen shows besides a picture, or why a step on it is refused. */
+    screen: {} as { held?: string; url?: string; title?: string; error?: string },
   };
 
   async function vmFor(orgId: string, personId: string): Promise<UserVmRecord> {
@@ -639,6 +641,17 @@ export async function startVmStandIn(
         return;
       }
       sendJson(res, 200, { ok: true, ...vm.page });
+      return;
+    }
+    if (pathname === "/v1/browser/computer") {
+      const { error, ...screen } = state.screen;
+      if (error) {
+        sendJson(res, 400, { ok: false, code: "page_refused", error });
+        return;
+      }
+      // Its picture is what it was asked, so a test can read it.
+      const picture = Buffer.from(JSON.stringify(body)).toString("base64");
+      sendJson(res, 200, { ok: true, ...screen, ...(!screen.held && { picture }) });
       return;
     }
     if (pathname === "/v1/browser/act") {

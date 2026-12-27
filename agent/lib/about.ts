@@ -55,7 +55,9 @@ export function capabilitiesText(apps: {
     "- Always: search the web, read web pages, use the browser beside the chat, and change the person's profile.",
     apps.onMac
       ? "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there."
-      : "- On your cloud computer: read, write and edit files in `/workspace`, and run `bash` commands there.",
+      : "- On your cloud computer: read, write and edit files in `/workspace`, run `bash` commands there, and use `computer` for its screen, mouse and keys.",
+    apps.onMac &&
+      "- On their cloud computer, when you have the `computer` tool: see its screen, and use its mouse and keys.",
     apps.connected.length > 0
       ? `- Their connected apps: ${listed(apps.connected)}.`
       : "- They have connected no apps.",
