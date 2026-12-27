@@ -21,8 +21,11 @@ export type Shortcut = {
   choices: { value: string; name: string }[];
 };
 
-/** The page open in the app's own Browser (desktop/src/browser.ts). */
+/** The page that shows in the app's own Browser (desktop/src/browser.ts). */
 export type MacPage = {
+  whose: "person" | "agent";
+  /** The other of the two has a page open too. */
+  other: boolean;
   url: string;
   loading: boolean;
   back: boolean;
@@ -43,6 +46,8 @@ export type MacBrowserBridge = {
   act(what: "back" | "forward" | "reload" | "stop" | "outside" | "focus"): Promise<void>;
   /** Where on this page it is drawn; null for nowhere. */
   place(at: { x: number; y: number; width: number; height: number } | null): Promise<void>;
+  /** Shows the person's own page, or their agent's. */
+  show(whose: MacPage["whose"]): Promise<void>;
 };
 
 /** Those marked `?` are missing from the Mac app's first versions, which show this same page. */

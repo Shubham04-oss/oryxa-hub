@@ -1,7 +1,7 @@
 // The line between the hub and a person's Mac app: turns go down it as server-sent events, and what
 // their Claude or Codex does comes back as numbered events (docs/design.md, section 4). The app
 // (desktop/src/local/link.ts) takes its types from here, so this file imports nothing of the hub's.
-import { timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
 
 /** The person's own AI apps that can answer in the model's place. */
@@ -15,10 +15,40 @@ export const GRACE_MS = 60_000;
 /** How long the rest of a paused reply is waited for, and of how many: the ones paused last. */
 export const ASLEEP_MS = 24 * 60 * 60_000;
 export const MOST_ASLEEP = 5;
+/** How long one step in the app's Browser may take: more than the app itself gives a slow page. */
+export const BROWSE_MS = 45_000;
 
 /** One earlier message, and which user or tool message of the conversation it came at or after. */
 export type Said = { at: number; who: "person" | "agent"; text: string };
 export type HubTool = { name: string; description: string; inputSchema: unknown };
+
+export type BrowserRole =
+  | "button"
+  | "checkbox"
+  | "combobox"
+  | "link"
+  | "menuitem"
+  | "option"
+  | "radio"
+  | "searchbox"
+  | "slider"
+  | "spinbutton"
+  | "switch"
+  | "tab"
+  | "textbox";
+
+/** What the agent does to one thing on a page: by the role and the name the page's text gives it. */
+export type Act = {
+  site: string;
+  action: "click" | "type" | "select";
+  role: BrowserRole;
+  name: string;
+  nth?: number;
+  text?: string;
+  enter?: boolean;
+};
+/** One step of the agent's in the app's own Browser. */
+export type PageStep = { do: "open"; url: string } | { do: "look" } | { do: "act"; act: Act };
 
 /** What the hub asks of the Mac. `(turn, at)` names one step of a turn: sent again, it is a replay. */
 export type Down =
@@ -47,6 +77,9 @@ export type Down =
       isError: boolean;
       late?: true;
     }
+  /** Only to an app that says it can. Never sent again: a click could happen twice. */
+  | { type: "browse"; id: string; session: string; step: PageStep }
+  /** `turn` may also be the `id` of a page step. */
   | { type: "stop"; turn: string }
   /** Another Mac of the same person's took the line: stop, and don't take it back unasked. */
   | { type: "replaced" };
@@ -93,6 +126,27 @@ const up = z.discriminatedUnion("type", [
 export type Up = z.infer<typeof up>;
 export const upBody = z.strictObject({ events: z.array(up).min(1).max(200) });
 
+const page = z.strictObject({
+  url: z.string().max(20_000),
+  title: z.string().max(1_000),
+  // As much as agent/lib/read-page.ts gives the agent.
+  text: z.string().max(50_000),
+  truncated: z.boolean(),
+});
+const wrong = z.discriminatedUnion("why", [
+  /** The app's own words, for the agent. */
+  z.strictObject({ why: z.literal("refused"), words: z.string().min(1).max(300) }),
+  /** Chromium's, of which only its code is kept. */
+  z.strictObject({ why: z.literal("failed"), words: z.string().max(300) }),
+  z.strictObject({ why: z.literal("slow") }),
+]);
+/** What the Mac says a page step came to: `id` is the step's. */
+export const pageBody = z.union([
+  z.strictObject({ id: z.uuid(), page }),
+  z.strictObject({ id: z.uuid(), error: wrong }),
+]);
+export type BrowseAnswer = { page: z.infer<typeof page> } | { error: z.infer<typeof wrong> };
+
 /** `x-oryxa-mac`: the app's secret for this run of it, 32 random bytes in hex. */
 export const MAC_KEY = /^[0-9A-Za-z]{32,128}$/;
 
@@ -105,7 +159,13 @@ export type Heard = Up | { type: "asleep" } | { type: "lost" };
  */
 export type PostRest = (rest: { session: string; turn: string; app: Seat; text: string }) => void;
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
-type Line = { macKey: string; send: (down: Down) => boolean; close: () => void };
+type Line = {
+  macKey: string;
+  /** This app has a Browser, and lets the agent use it. */
+  browses: boolean;
+  send: (down: Down) => boolean;
+  close: () => void;
+};
 type Waiting = {
   step: Step;
   /** Its reply has paused, and its turn is over: what comes now is the rest. */
@@ -196,6 +256,7 @@ export function openLink(
   person: Owner,
   macKey: string,
   postRest?: PostRest,
+  browses = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -226,6 +287,7 @@ export function openLink(
       };
       const line: Line = {
         macKey,
+        browses,
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
           if (closed) return;
@@ -359,4 +421,73 @@ export function wentOn(person: Owner, session: string) {
   for (const [turn, waiting] of link.waiting)
     if (waiting.asleep && turn.startsWith(`${session}.`)) drop(link, turn, waiting);
   tidy(person, link);
+}
+
+/** The page steps a Mac is at. */
+const browsing = new Map<
+  string,
+  { owner: string; macKey: string; done: (answer: BrowseAnswer) => void }
+>();
+
+/** Names a Mac without its key, which only the app and its line may know. */
+export const macMark = (macKey: string) =>
+  createHash("sha256").update(macKey).digest("hex").slice(0, 16);
+
+/** The mark of the person's Mac on the line, when its app has a Browser. */
+export function browsesAt(person: Owner): string | undefined {
+  const line = links.get(keyOf(person))?.line;
+  return line?.browses ? macMark(line.macKey) : undefined;
+}
+
+/**
+ * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.
+ * ponytail: an app that quits in the middle of one is waited for until the time is up.
+ */
+export async function browseOnMac(
+  person: Owner,
+  mark: string,
+  session: string,
+  step: PageStep,
+  signal: AbortSignal,
+): Promise<BrowseAnswer | "away"> {
+  signal.throwIfAborted();
+  if (browsesAt(person) !== mark) return "away";
+  const { line } = links.get(keyOf(person)) ?? {};
+  const id = randomUUID();
+  if (!line?.send({ type: "browse", id, session, step })) return "away";
+  const stop = () => links.get(keyOf(person))?.line?.send({ type: "stop", turn: id });
+  let over = () => {};
+  try {
+    return await new Promise<BrowseAnswer>((resolve, reject) => {
+      const cut = () => {
+        stop();
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        stop();
+        resolve({ error: { why: "slow" } });
+      }, BROWSE_MS);
+      signal.addEventListener("abort", cut, { once: true });
+      browsing.set(id, { owner: keyOf(person), macKey: line.macKey, done: resolve });
+      over = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cut);
+        browsing.delete(id);
+      };
+    });
+  } finally {
+    over();
+  }
+}
+
+/** Hands a page step's answer on. False when this Mac is neither on the line nor the one asked. */
+export function deliverPage(
+  person: Owner,
+  macKey: string | null,
+  { id, ...answer }: z.infer<typeof pageBody>,
+): boolean {
+  const step = browsing.get(id);
+  const theirs = step?.owner === keyOf(person) && !!macKey && same(step.macKey, macKey);
+  if (theirs) step.done(answer as BrowseAnswer);
+  return theirs || isLive(person, macKey);
 }

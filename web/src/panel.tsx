@@ -61,7 +61,9 @@ export type Panel = {
   watching: boolean;
   /** Unset when the open conversation's agent is neither at work nor waiting for the person. */
   doing?: "working" | "waiting";
-  setDoing(doing: Panel["doing"]): void;
+  /** The page it was last in is in the Mac app's own Browser. */
+  onMac: boolean;
+  setDoing(doing: Panel["doing"], onMac?: boolean): void;
   widths: PanelWidths;
   setWidth(kind: keyof PanelWidths, width: number): void;
 };
@@ -75,12 +77,12 @@ export function usePanel(): Panel {
 }
 
 /** For the open conversation: what its agent is doing, which the panel says under its name. */
-export function useAgentDoing(doing: Panel["doing"]): void {
+export function useAgentDoing(doing: Panel["doing"], onMac: boolean): void {
   const { setDoing } = usePanel();
   useEffect(() => {
-    setDoing(doing);
+    setDoing(doing, onMac);
     return () => setDoing(undefined);
-  }, [doing, setDoing]);
+  }, [doing, onMac, setDoing]);
 }
 
 /**
@@ -169,7 +171,11 @@ export function PanelProvider({ person, children }: { person?: string; children:
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState<AgentPage>();
-  const [doing, setDoing] = useState<Panel["doing"]>();
+  const [{ doing, onMac }, setNow] = useState<Pick<Panel, "doing" | "onMac">>({ onMac: false });
+  const setDoing = useCallback<Panel["setDoing"]>(
+    (doing, onMac = false) => setNow({ doing, onMac }),
+    [],
+  );
   const setSlot = useCallback<Panel["setSlot"]>(
     (name, el) => (name === "browser" ? setBrowserSlot(el) : setComposerSlot(el)),
     [],
@@ -270,6 +276,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       setPage,
       watching,
       doing,
+      onMac,
       setDoing,
       widths,
       setWidth,
@@ -288,6 +295,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
       composerSlot,
       page,
       doing,
+      onMac,
+      setDoing,
       widths,
       turn,
       leave,

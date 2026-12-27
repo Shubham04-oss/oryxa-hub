@@ -16,9 +16,10 @@ import type {
 import { agentText, type Profile, profileText } from "#lib/about.ts";
 import { agentOf } from "#lib/agents.ts";
 import { type Person, personFor, personOf } from "#lib/auth-person.ts";
-import { type Act, browserState } from "#lib/browser.ts";
+import { browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
 import { profileOf } from "#lib/hub-routes.ts";
+import type { Act } from "#lib/mac-link.ts";
 import {
   askFirst,
   askForApps,

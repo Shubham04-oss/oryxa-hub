@@ -2,15 +2,7 @@
 // Run with the HUB_* model settings in the environment: `pnpm eval`. Without them, each is skipped.
 import { defineEval } from "eve/evals";
 import { satisfies } from "eve/evals/expect";
-
-const MODEL_SETTINGS = [
-  "HUB_MODEL",
-  "HUB_MODEL_CONTEXT_TOKENS",
-  "HUB_AI_GATEWAY_URL",
-  "HUB_AI_GATEWAY_KEY",
-] as const;
-const missing = MODEL_SETTINGS.filter((name) => !process.env[name]);
-const NO_MODEL = `no model: set ${missing.join(", ")}`;
+import { missing, NO_MODEL } from "./model.ts";
 
 const text = (reply: unknown) => (typeof reply === "string" ? reply : "");
 const lines = (reply: unknown) =>
