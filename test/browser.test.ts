@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, mock, test } from "node:test";
+import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import { emptySessionView, foldEvents } from "eve/events";
 import type { ToolContext } from "eve/tools";
 import {
@@ -18,6 +18,13 @@ import {
   site,
 } from "#lib/browser.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import {
+  type BrowseAnswer,
+  type Down,
+  deliverPage,
+  openLink,
+  type PageStep,
+} from "#lib/mac-link.ts";
 import { rememberYes } from "#lib/permission.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import { VmPageHeld, VmUnavailable, vmClient, vmIdFor } from "#lib/vm.ts";
@@ -46,6 +53,7 @@ const ctx = (
   said = "",
   signal = new AbortController().signal,
   person: typeof ada | typeof grace = ada,
+  more: Record<string, string> = {},
 ) =>
   ({
     session: {
@@ -56,7 +64,10 @@ const ctx = (
           principalType: "user",
           principalId: person.personId,
           authenticator: "workos",
-          attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+          attributes: {
+            ...{ org_id: person.orgId, person_id: person.personId, role: person.role },
+            ...more,
+          },
         },
       },
     },
@@ -446,5 +457,94 @@ describe("browser tools end-to-end against Cloudflare VM stand-in", () => {
     for (const leak of ["sam@example.com", "example.com", "Email", ADA_VM]) {
       assert.ok(!log.includes(leak), leak);
     }
+  });
+});
+
+describe("in the app on the person's Mac", () => {
+  const KEY = "a1".repeat(32);
+  const fromMac = (said = "") =>
+    ctx(said, new AbortController().signal, ada, { mac_browser: "yes" });
+  const PAGE = { url: "https://example.com/", title: "Example", text: "- text: Hi", truncated: false };
+  let answers: BrowseAnswer[];
+  let asked: (PageStep & { session: string })[];
+  let leave = async () => {};
+
+  /** Ada's Mac app, which answers each page step with the next of `answers`. */
+  function onTheLine(can = true) {
+    const reader = openLink(ada, KEY, undefined, can).getReader();
+    leave = async () => reader.cancel();
+    void (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        for (const frame of new TextDecoder().decode(value).split("\n\n")) {
+          if (!frame.startsWith("data: ")) continue;
+          const down = JSON.parse(frame.slice(6)) as Down;
+          if (down.type !== "browse") continue;
+          asked.push({ ...down.step, session: down.session });
+          const answer = answers.shift() ?? { page: PAGE };
+          deliverPage(ada, KEY, { id: down.id, ...answer });
+        }
+      }
+    })();
+  }
+  beforeEach(() => {
+    [answers, asked] = [[], []];
+  });
+  afterEach(() => leave());
+  const CLICK = { site: "example.com", action: "click", role: "link", name: "More" } as const;
+
+  test("a page opens there when the message came from there, and the chat stays with it", async () => {
+    onTheLine();
+    const seen = await open({ url: PAGE.url }, fromMac(PAGE.url));
+    assert.deepEqual(seen, { browser: "mac", ...PAGE });
+    await look({}, fromMac());
+    // Answered from elsewhere since: the page is still the one that is open.
+    await act({ ...CLICK, site: "www.example.com" }, ctx());
+    assert.deepEqual(asked, [
+      { session: "ses_abc", do: "open", url: PAGE.url },
+      { session: "ses_abc", do: "look" },
+      { session: "ses_abc", do: "act", act: CLICK },
+    ]);
+    assert.deepEqual(standIn.calls, []);
+  });
+
+  test("the cloud computer has every other page", async () => {
+    onTheLine();
+    assert.equal((await open({ url: PAGE.url }, ctx(PAGE.url))).browser, ADA_VM);
+    assert.equal((await look({}, fromMac())).browser, ADA_VM);
+    await leave();
+    assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, ADA_VM);
+    onTheLine(false);
+    assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, ADA_VM);
+    assert.deepEqual(asked, []);
+  });
+
+  test("a page that went away with the Mac is said to be, and opens again on the cloud computer", async () => {
+    onTheLine();
+    await open({ url: PAGE.url }, fromMac(PAGE.url));
+    await leave();
+    for (const step of [look({}, fromMac()), act(CLICK, fromMac())])
+      await assert.rejects(step, { name: "PageRefused", message: /Open it again/ });
+    assert.deepEqual(standIn.calls, []);
+    assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, ADA_VM);
+    assert.equal((await look({}, fromMac())).browser, ADA_VM);
+  });
+
+  test("what went wrong there is said in our words", async () => {
+    onTheLine();
+    const opening = () => open({ url: PAGE.url }, fromMac(PAGE.url));
+    answers = [
+      { error: { why: "refused", words: "There are 3 of them." } },
+      { error: { why: "failed", words: "net::ERR_NAME_NOT_RESOLVED at https://x.test/?q=1" } },
+      { error: { why: "failed", words: "" } },
+      { error: { why: "slow" } },
+    ];
+    await assert.rejects(opening, { name: "PageRefused", message: "There are 3 of them." });
+    await assert.rejects(opening, {
+      message: "The page did not open (net::ERR_NAME_NOT_RESOLVED).",
+    });
+    await assert.rejects(opening, { message: /^That did not work in the browser/ });
+    await assert.rejects(opening, { message: /took too long/ });
   });
 });

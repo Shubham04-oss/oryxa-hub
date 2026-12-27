@@ -1,8 +1,9 @@
 import { defineTool } from "eve/tools";
 import * as z from "zod";
 import { personOf } from "#lib/auth-person.ts";
-import { type Act, actOnPage, pageForModel, site } from "#lib/browser.ts";
+import { actOnPage, pageForModel, site } from "#lib/browser.ts";
 import { counted } from "#lib/events.ts";
+import type { Act } from "#lib/mac-link.ts";
 import { askOncePerSite, onlyTheRequester } from "#lib/permission.ts";
 
 const WORDS = {

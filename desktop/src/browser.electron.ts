@@ -5,6 +5,7 @@ import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { app, BrowserWindow, session, shell, type WebContentsView } from "electron";
+import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
 
 const names: Record<string, string[]> = {
@@ -27,6 +28,27 @@ const net = {
   },
 };
 
+/** A page with one of everything the agent may meet. */
+const SHOP = `<title>Shop</title><h1>Shop</h1>
+  <form action="/sent"><label>Email <input id=email name=email></label>
+  <label>Day <input id=day type=date></label>
+  <label>Size <select id=size><option>Small<option>Large<option disabled>Huge</select></label>
+  <textarea aria-label=Note>old words</textarea>
+  <div contenteditable role=textbox aria-label=Letter>Dear</div>
+  <button>Send</button></form>
+  <button onclick="document.title='first'">Pick</button><button onclick="document.title='second'">Pick</button>
+  <button disabled>Pay</button>
+  <div style="position:relative;width:200px;height:40px"><button style="position:absolute;inset:0">Under</button>
+    <div style="position:absolute;inset:0;background:#fff"></div></div>
+  <label>Photo <input type=file></label><button onclick="document.querySelector('[type=file]').click()">Upload</button>
+  <a href=/file>Bill</a><a href=/two>Next</a><a href="javascript:void open('/three')">New window</a>
+  <a id=near>Router</a>
+  <button onclick="fetch('/slow').then((got) => got.text()).then((text) => { late.textContent = text })">Load</button>
+  <p id=late></p><div style="height:3000px"></div>
+  <button onclick="document.title='far ' + document.hasFocus()">Far away</button>
+  <script>near.href = "http://127.0.0.1:" + location.port + "/x"</script>`;
+const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word></label>`;
+
 /** What reached this Mac, and what reached the web. */
 const near: string[] = [];
 const away: string[] = [];
@@ -39,15 +61,21 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   if (pathname === "/file")
     return out.writeHead(200, { "content-disposition": "attachment" }).end("x");
   out.writeHead(200, { "content-type": "text/html", "access-control-allow-origin": "*" });
+  if (pathname === "/shop") return out.end(SHOP);
+  if (pathname === "/sign-in") return out.end(SIGN_IN);
+  if (pathname === "/slow") return setTimeout(() => out.end("Here now"), 900);
   out.end(`<title>${pathname}</title><input id=field>`);
 }
 
+/** `PART=person` or `PART=agent` runs the checks of one of the two pages, so both can run at once. */
+let part: "person" | "agent" = "person";
 const failures: string[] = [];
 async function check(what: string, holds: () => Promise<void>) {
+  if ((process.env.PART ?? part) !== part) return;
   try {
     await Promise.race([
       holds(),
-      wait(15_000, undefined, { ref: false }).then(() => assert.fail("took too long")),
+      wait(30_000, undefined, { ref: false }).then(() => assert.fail("took too long")),
     ]);
     console.log(`ok    ${what}`);
   } catch (error) {
@@ -77,8 +105,12 @@ async function run() {
 
   const outside: string[] = [];
   shell.openExternal = async (url) => void outside.push(url);
-  const win = new BrowserWindow({ width: 1000, height: 700 });
-  await win.loadURL("data:text/html,<textarea autofocus></textarea>");
+  const newWindow = async () => {
+    const made = new BrowserWindow({ width: 1000, height: 700 });
+    await made.loadURL("data:text/html,<textarea autofocus></textarea>");
+    return made;
+  };
+  let win = await newWindow();
   let last: PageNow | null = null;
   const browser = macBrowser({
     hub: `http://hub.test:${port}`,
@@ -353,6 +385,183 @@ async function run() {
     win.destroy();
     browser.place(undefined);
     assert.equal(left.isAudioMuted(), true);
+    win = await newWindow();
+    browser.place(room);
+    assert.equal(left.isAudioMuted(), false);
+  });
+
+  // ---- The agent's page
+  part = "agent";
+  const now = () => last as PageNow | null;
+  const never = new AbortController().signal;
+  const step = (what: PageStep, chat = "ses_a", stopped = never) =>
+    browser.step(what, chat, stopped);
+  const open = (url: string) => step({ do: "open", url });
+  /** What the page says after a step, or what was wrong. */
+  const said = async (answer: ReturnType<typeof step>) => {
+    const got = await answer;
+    if ("page" in got) return `${got.page.title}\n${got.page.text}`;
+    return got.error.why === "slow" ? "slow" : `${got.error.why}: ${got.error.words}`;
+  };
+  const act = (what: Omit<Act, "site">, site = `stranger.test:${port}`) =>
+    said(step({ do: "act", act: { site, ...what } }));
+  const click = (role: Act["role"], name: string, nth?: number) =>
+    act({ action: "click", role, name, ...(nth && { nth }) });
+  const type = (name: string, text: string, enter = false) =>
+    act({ action: "type", role: "textbox", name, text, enter });
+
+  await check("the agent's page never takes the place of the person's, nor reads it", async () => {
+    await start("/mine");
+    win.webContents.focus();
+    assert.match(await said(open(`${stranger}/shop`)), /^Shop\n- heading "Shop"/);
+    assert.deepEqual(
+      [now()?.url, now()?.whose, now()?.other],
+      [`${stranger}/mine`, "person", true],
+    );
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    browser.show("agent");
+    assert.deepEqual([now()?.url, now()?.whose, now()?.other], [`${stranger}/shop`, "agent", true]);
+    assert.deepEqual(win.contentView.children.at(-1)?.getBounds(), room);
+    // What the person types is for a page of their own.
+    await start("/two");
+    assert.equal(now()?.whose, "person");
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    browser.setPerson("grace");
+    assert.equal(now(), null);
+    browser.setPerson("ada");
+    // With none of theirs open, it is the one that shows.
+    await said(open(`${stranger}/shop`));
+    assert.equal(now()?.whose, "agent");
+    // With the sign-ins that are theirs.
+    await js(`document.cookie = "who=ada;max-age=999"`);
+    await start();
+    assert.equal(await js("document.cookie"), "who=ada");
+  });
+
+  /** Everything it does on a page, wherever that page is. */
+  async function works(typing: () => Promise<void>) {
+    await said(open(`${stranger}/shop`));
+    assert.match(await type("Email", "ada@x.example"), /textbox "Email": ada@x\.example/);
+    await typing();
+    assert.match(await type("Note", "new"), /textbox "Note": new/);
+    assert.match(await type("Note", ""), /textbox "Note"(?!: )/);
+    assert.match(await type("Letter", "Hello"), /textbox "Letter": Hello/);
+    assert.match(
+      await act({ action: "select", role: "combobox", name: "Size", text: "Large" }),
+      /combobox "Size": Large/,
+    );
+    assert.match(await click("button", "Pick", 2), /^second\n/);
+    assert.match(await click("button", "Far away"), /^far true\n/);
+    assert.match(await click("button", "Load"), /Here now/);
+    assert.match(await click("link", "Next"), /^\/two\n/);
+    await said(open(`${stranger}/shop`));
+    assert.match(await click("link", "New window"), /^\/three\n/);
+    await said(open(`${stranger}/shop`));
+    assert.match(await type("Email", "ada@x.example", true), /^\/sent\n/);
+  }
+
+  /** The keys go to the chat, and what is typed with them. */
+  const kept = async () => {
+    assert.equal(win.webContents.isFocused(), true);
+    const box = "document.querySelector('textarea').value";
+    await win.webContents.executeJavaScript(`${box} = ''`);
+    win.webContents.insertText("hi");
+    await until(async () => (await win.webContents.executeJavaScript(box)) === "hi");
+  };
+  const inChat = async () => {
+    await win.webContents.executeJavaScript("document.querySelector('textarea').focus()");
+    win.webContents.focus();
+  };
+
+  await check("the agent works on a page in sight, and the keys stay in the chat", async () => {
+    await said(open(`${stranger}/shop`));
+    browser.show("agent");
+    await inChat();
+    await works(kept);
+    await kept();
+  });
+
+  await check("and on one out of sight", async () => {
+    browser.place(undefined);
+    await inChat();
+    const before = win.contentView.children.length;
+    await works(kept);
+    await kept();
+    assert.equal(win.contentView.children.length, before);
+    browser.place(room);
+  });
+
+  await check(
+    "it goes nowhere on this Mac or to the hub, and nowhere the person typed",
+    async () => {
+      await browser.go(`localhost:${port}/mine`);
+      await at(`http://localhost:${port}/mine`);
+      near.length = 0;
+      const no = /^refused: Only the person opens that/;
+      for (const host of ["127.0.0.1", "localhost", "router.test", "hub.test"])
+        assert.match(await said(open(`http://${host}:${port}/x`)), no, host);
+      assert.match(await said(open("file:///etc/passwd")), no);
+      await said(open(`${stranger}/shop`));
+      assert.match(await click("link", "Router"), /^failed: net::ERR_/);
+      const sent = `${stranger}/to?url=${encodeURIComponent(`http://localhost:${port}/x`)}`;
+      assert.match(await said(open(sent)), /^failed: net::ERR_/);
+      assert.deepEqual(near, []);
+    },
+  );
+
+  await check("it acts only on the site it named, for the chat whose page it is", async () => {
+    await said(open(`${stranger}/shop`));
+    const pick = { action: "click", role: "button", name: "Pick", nth: 1 } as const;
+    assert.match(await act(pick, "other.test"), /^refused: The page is on another site/);
+    assert.match(await act(pick, `other.test:${port}`), /^refused: The page is on another site/);
+    assert.match(await said(step({ do: "look" }, "ses_b")), /^refused: Your page .* has closed/);
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+  });
+
+  await check("it is told what it can't use, and what is the person's to do", async () => {
+    await said(open(`${stranger}/shop`));
+    for (const [answer, why] of [
+      [click("button", "Nothing"), /nothing with that role and name/],
+      [click("button", "Pick"), /There are 2 of them/],
+      [click("button", "Pick", 3), /only 2 of them/],
+      [click("button", "Pay"), /off on the page/],
+      [click("button", "Under"), /something lies over it/],
+      [click("combobox", "Size"), /choose in it with select/],
+      [act({ action: "select", role: "combobox", name: "Size", text: "Huge" }), /no such choice/],
+      [click("button", "Upload"), /asks for a file/],
+      [click("link", "Bill"), /a file to download/],
+    ] as const)
+      assert.match(await answer, why);
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    await said(open(`${stranger}/sign-in`));
+    browser.show("agent");
+    assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);
+    await js(`word.value = "hunter2"; 0`);
+    const seen = await said(step({ do: "look" }));
+    assert.match(seen, /not read: a password/);
+    assert.doesNotMatch(seen, /Welcome|hunter2/);
+  });
+
+  await check("a step that fails, or is stopped, leaves the next one free to work", async () => {
+    assert.match(await said(open("http://nowhere.test/")), /^failed: net::ERR_/);
+    const stop = new AbortController();
+    const hangs = step({ do: "open", url: `${stranger}/never` }, "ses_a", stop.signal);
+    const next = said(open(`${stranger}/shop`));
+    await wait(300);
+    stop.abort();
+    await hangs;
+    assert.match(await next, /^Shop\n/);
+  });
+
+  await check("it goes on while the window is closed, and shows in the next one", async () => {
+    browser.show("agent");
+    win.destroy();
+    browser.place(undefined);
+    await works(async () => {});
+    win = await newWindow();
+    browser.place(room);
+    assert.deepEqual(win.contentView.children.at(-1)?.getBounds(), room);
+    await works(async () => {});
   });
 }
 

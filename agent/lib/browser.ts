@@ -1,9 +1,11 @@
 // The agent's browser: headful Chromium inside the person's isolated Cloudflare Container VM,
 // driven over HMAC-authenticated control-plane RPCs and streamed live to the web app via noVNC
-// over a 60-second single-use WebSocket ticket (docs/design.md, section 9).
+// over a 60-second single-use WebSocket ticket (docs/design.md, section 9). A page the person asked for
+// from the Mac app opens in the app's own Browser instead, over its line (mac-link.ts).
 import { defineState } from "eve/context";
 import type { ToolContext } from "eve/tools";
 import type { Person } from "#lib/auth-person.ts";
+import { type Act, browseOnMac, type PageStep } from "#lib/mac-link.ts";
 import { MAX_CHARS, PageRefused } from "#lib/read-page.ts";
 import { VmPageHeld, VmUnavailable, vmClient, vmFromEnv, vmIdFor } from "#lib/vm.ts";
 
@@ -23,7 +25,7 @@ export class PageHeld extends PageRefused {
 }
 
 /**
- * This conversation's browser VM id and each yes to acting on a site (agent/lib/permission.ts).
+ * This conversation's browser, a VM's id or `mac`, and each yes to acting on a site (agent/lib/permission.ts).
  */
 export const browserState = defineState<{ id?: string; yes: string[] }>("hub.browser", () => ({
   yes: [],
@@ -46,30 +48,8 @@ export type LiveView = {
   control: Control;
 };
 
-export type BrowserRole =
-  | "button"
-  | "checkbox"
-  | "combobox"
-  | "link"
-  | "menuitem"
-  | "option"
-  | "radio"
-  | "searchbox"
-  | "slider"
-  | "spinbutton"
-  | "switch"
-  | "tab"
-  | "textbox";
-
-export type Act = {
-  site: string;
-  action: "click" | "type" | "select";
-  role: BrowserRole;
-  name: string;
-  nth?: number;
-  text?: string;
-  enter?: boolean;
-};
+/** The browser's id while the page is in the app on the person's Mac, not on their cloud computer. */
+const MAC = "mac";
 
 const VM_ID = /^vm_[0-9a-f]{32}$/;
 
@@ -181,9 +161,36 @@ export async function inTurn<T>(
   }
 }
 
-/** Opens an address in the person's VM browser. */
+/** One step in the app on the person's Mac, or nothing when it is not there to do it. */
+async function onMac(person: Person, call: Call, step: PageStep): Promise<Seen | undefined> {
+  const answer = await browseOnMac(person, call.session.id, step, call.abortSignal);
+  if (answer === "away") return undefined;
+  if ("error" in answer) {
+    const { error } = answer;
+    if (error.why === "refused") throw new PageRefused(error.words);
+    if (error.why === "slow") throw new DOMException("", "TimeoutError");
+    throw new Error(error.words);
+  }
+  browserState.update((state) => (state.id === MAC ? state : { ...state, id: MAC }));
+  return { browser: MAC, ...answer.page };
+}
+
+/** The page that is open there, looked at or acted on, for a conversation whose last one was. */
+async function stillOnMac(person: Person, call: Call, step: PageStep): Promise<Seen> {
+  const seen = await onMac(person, call, step);
+  if (seen) return seen;
+  throw new PageRefused(
+    "The page was open in the app on the person's Mac, which is not connected now. Open it again.",
+  );
+}
+
+/** Opens an address: at the Mac the person wrote from, if its app can, or in their VM browser. */
 export function openPage(address: string, person: Person, call: Call): Promise<Seen> {
   return inTurn(call, async () => {
+    if (call.session.auth.current?.attributes.mac_browser === "yes") {
+      const seen = await onMac(person, call, { do: "open", url: address });
+      if (seen) return seen;
+    }
     const vm = backend();
     const id = vm.vmIdFor(person);
     const page = await vm.browserOpen(person, address, { signal: call.abortSignal });
@@ -192,9 +199,10 @@ export function openPage(address: string, person: Person, call: Call): Promise<S
   });
 }
 
-/** Reads the current page open in the person's VM browser. */
+/** Reads the page this conversation has open. */
 export function lookAgain(person: Person, call: Call): Promise<Seen> {
   return inTurn(call, async () => {
+    if (browserState.get().id === MAC) return stillOnMac(person, call, { do: "look" });
     const vm = backend();
     const id = vm.vmIdFor(person);
     const page = await vm.browserLook(person, { signal: call.abortSignal });
@@ -210,6 +218,8 @@ export function actOnPage(act: Act, person: Person, call: Call): Promise<Seen> {
     if (!named) {
       throw new PageRefused("The browser is not on a web page. Open one first.");
     }
+    if (browserState.get().id === MAC)
+      return stillOnMac(person, call, { do: "act", act: { ...act, site: named } });
     const vm = backend();
     const id = vm.vmIdFor(person);
     const page = await vm.browserAct(person, { ...act, site: named }, { signal: call.abortSignal });

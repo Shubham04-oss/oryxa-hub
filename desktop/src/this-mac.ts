@@ -119,5 +119,6 @@ export function serveThisMac({
   handle("browser-go", browser.go);
   handle("browser-act", (what) => browser.act(what as BrowserAct));
   handle("browser-place", browser.place);
+  handle("browser-show", browser.show);
   handle("open-at-login", (on) => app.setLoginItemSettings({ openAtLogin: on === true }));
 }

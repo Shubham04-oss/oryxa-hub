@@ -20,7 +20,18 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf } from "#lib/inbox.ts";
-import { deliver, isLive, MAC_KEY, openLink, type PostRest, SEATS, upBody } from "#lib/mac-link.ts";
+import {
+  canBrowse,
+  deliver,
+  deliverPage,
+  isLive,
+  MAC_KEY,
+  openLink,
+  type PostRest,
+  pageBody,
+  SEATS,
+  upBody,
+} from "#lib/mac-link.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { VmUnavailable } from "#lib/vm.ts";
 
@@ -280,20 +291,26 @@ export async function saveSession(
 const SEAT_HEADER = "x-oryxa-seat";
 /** Set by the Mac app's own process, never by a page (desktop/src/rules.ts). */
 const MAC_HEADER = "x-oryxa-mac";
+/** What this version of the app can do besides answer: `browse`. An older one does not say. */
+const CAN_HEADER = "x-oryxa-can";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
 const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
 
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
- * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest.
+ * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
+ * marked when that Mac's app has a Browser, where a page they ask for then opens.
  */
 export function seated<Caller extends SessionAuthContext>(request: Request, caller: Caller) {
   const asked = request.headers.get(SEAT_HEADER);
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
-  if (!seat || !person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
-  return { ...caller, attributes: { ...caller.attributes, mac_seat: seat } };
+  if (!person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
+  const browses = canBrowse(person);
+  if (!seat && !browses) return caller;
+  const here = { ...(seat && { mac_seat: seat }), ...(browses && { mac_browser: "yes" }) };
+  return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 
 /** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
@@ -887,7 +904,8 @@ export function hubHandlers(
       if (!MAC_KEY.test(macKey)) throw refuse(400, "invalid_mac", "Only the Mac app opens this.");
       // Gone while the hub looked up who it is: it must not take the line from a Mac that is there.
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
-      return new Response(openLink(person, macKey, postRest(person, context)), {
+      const browses = request.headers.get(CAN_HEADER) === "browse";
+      return new Response(openLink(person, macKey, postRest(person, context), browses), {
         headers: {
           "content-type": "text/event-stream",
           "cache-control": "no-store, no-transform",
@@ -904,6 +922,14 @@ export function hubHandlers(
       const { success, data } = upBody.safeParse(await body(request));
       if (!success) throw refuse(400, "invalid_events", "The hub does not take those events.");
       if (!deliver(person, macKey, data.events)) throw noMac();
+      return answer(200, { ok: true });
+    }),
+
+    /** What a step of the agent's in that app's Browser came to. */
+    macPage: route(async (request, person) => {
+      const { success, data } = pageBody.safeParse(await body(request));
+      if (!success) throw refuse(400, "invalid_page", "The hub does not take that page.");
+      if (!deliverPage(person, request.headers.get(MAC_HEADER), data)) throw noMac();
       return answer(200, { ok: true });
     }),
   };

@@ -1,7 +1,7 @@
 // What the web app's window may ask of this Mac, for Settings → This Mac and the app's own Browser. It
 // is a page from the network, so this never carries a command, a file or a message to the agent: see this-mac.ts.
 import { contextBridge, ipcRenderer } from "electron";
-import type { BrowserAct, PageNow } from "./browser.ts";
+import type { BrowserAct, PageNow, Whose } from "./browser.ts";
 import type { App, Check } from "./local/driver.ts";
 import type { Rect } from "./rules.ts";
 import type { ShortcutNow } from "./tray.ts";
@@ -44,6 +44,8 @@ const thisMac = {
     act: (what: BrowserAct): Promise<void> => ipcRenderer.invoke("mac:browser-act", what),
     /** Where this page has room for it; null puts it out of sight. */
     place: (at: Rect | null): Promise<void> => ipcRenderer.invoke("mac:browser-place", at),
+    /** Shows the person's own page, or their agent's. */
+    show: (whose: Whose): Promise<void> => ipcRenderer.invoke("mac:browser-show", whose),
   },
 };
 export type ThisMac = typeof thisMac;

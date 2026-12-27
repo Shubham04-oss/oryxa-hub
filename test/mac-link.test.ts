@@ -17,8 +17,11 @@ import { hubHandlers } from "#lib/hub-routes.ts";
 import {
   ASLEEP_MS,
   askMac,
+  BROWSE_MS,
+  browseOnMac,
   type Down,
   deliver,
+  deliverPage,
   GRACE_MS,
   HEARTBEAT_MS,
   isLive,
@@ -126,6 +129,82 @@ const text = (n: number, said = `${n}`, turn = "ses_a.turn_1", at = 1): Up => ({
   ...{ turn, at, n },
   type: "text",
   text: said,
+});
+
+// ---- The app's own Browser
+
+const LOOK = { do: "look" } as const;
+const PAGE = { url: "https://example.com/", title: "Example", text: "- link \"More\"", truncated: false };
+const never = () => new AbortController().signal;
+/** The page steps a Mac was asked for. */
+const steps = (mac: ReturnType<typeof macOn>) =>
+  mac.asked().flatMap((down) => (down.type === "browse" ? [down] : []));
+
+test("a page step goes to an app that can browse, and what it saw comes back", async () => {
+  const ada = someone();
+  const mac = macOn(openLink(ada, KEY, undefined, true));
+  const seen = browseOnMac(ada, "ses_a", { do: "open", url: PAGE.url }, never());
+  await settle();
+  const [asked] = steps(mac);
+  assert.deepEqual(asked, {
+    ...{ type: "browse", id: asked?.id, session: "ses_a" },
+    step: { do: "open", url: PAGE.url },
+  });
+  const id = asked?.id ?? "";
+  // Not from another Mac, another person, or for another step.
+  assert.equal(deliverPage(ada, OTHER_KEY, { id, page: PAGE }), false);
+  assert.equal(deliverPage(ada, null, { id, page: PAGE }), false);
+  assert.equal(deliverPage(someone(), KEY, { id, page: PAGE }), false);
+  deliverPage(ada, KEY, { id: "0193c5a2-0000-7000-8000-000000000009", page: PAGE });
+  assert.equal(deliverPage(ada, KEY, { id, page: PAGE }), true);
+  assert.deepEqual(await seen, { page: PAGE });
+});
+
+test("an app that cannot browse, or is not there, is never asked to", async () => {
+  const ada = someone();
+  assert.equal(await browseOnMac(ada, "ses_a", LOOK, never()), "away");
+  const old = macOn(openLink(ada, KEY));
+  assert.equal(await browseOnMac(ada, "ses_a", LOOK, never()), "away");
+  await settle();
+  assert.deepEqual(old.asked(), []);
+});
+
+test("a page step is never asked for twice, and its answer may come on the next line", async () => {
+  const ada = someone();
+  const first = macOn(openLink(ada, KEY, undefined, true));
+  const seen = browseOnMac(ada, "ses_a", LOOK, never());
+  await settle();
+  const id = steps(first)[0]?.id ?? "";
+  await first.leave();
+  const back = macOn(openLink(ada, KEY, undefined, true));
+  await settle();
+  assert.deepEqual(back.asked(), []);
+  assert.equal(deliverPage(ada, KEY, { id, page: PAGE }), true);
+  assert.deepEqual(await seen, { page: PAGE });
+});
+
+test("a page step with no answer is given up, and one that is stopped is stopped there", async () => {
+  const ada = someone();
+  const mac = macOn(openLink(ada, KEY, undefined, true));
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = browseOnMac(ada, "ses_a", LOOK, never());
+  mock.timers.tick(BROWSE_MS);
+  assert.deepEqual(await slow, { error: { why: "slow" } });
+  mock.timers.reset();
+
+  const stopped = new AbortController();
+  const cut = browseOnMac(ada, "ses_a", LOOK, stopped.signal);
+  stopped.abort();
+  await assert.rejects(cut, { name: "AbortError" });
+  await settle();
+  const ids = steps(mac).map(({ id }) => id);
+  assert.equal(ids.length, 2);
+  assert.deepEqual(
+    mac.asked().filter(({ type }) => type === "stop"),
+    ids.map((turn) => ({ type: "stop", turn })),
+  );
+  // Too late to matter, and no fault of the Mac's.
+  assert.equal(deliverPage(ada, KEY, { id: ids[0] ?? "", page: PAGE }), true);
 });
 
 describe("the line to a person's Mac", () => {
@@ -709,6 +788,52 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(isLive(person, KEY), true);
     await line.body?.cancel();
     assert.equal(isLive(person, KEY), false);
+  });
+
+  test("the app says that it can browse, and answers a page step on its own route", async () => {
+    const { seated } = await import("#lib/hub-routes.ts");
+    const { cookie, person } = await newPerson();
+    const caller = {
+      principalType: "user",
+      principalId: person.personId,
+      authenticator: "workos",
+      attributes: { org_id: person.orgId, person_id: person.personId, role: person.role },
+    };
+    const asking = (headers: Headers) =>
+      seated(new Request("http://127.0.0.1:3000/eve/v1/session", { headers }), caller);
+    const headers = { cookie, "x-oryxa-mac": KEY };
+    const old = macOn((await dial(headers)).body as ReadableStream<Uint8Array>);
+    assert.equal(asking(headers), caller);
+    await old.leave();
+
+    const line = await dial({ ...headers, "x-oryxa-can": "browse" });
+    const mac = macOn(line.body as ReadableStream<Uint8Array>);
+    assert.deepEqual(asking(headers).attributes, { ...caller.attributes, mac_browser: "yes" });
+    // A message from elsewhere is for elsewhere: they are not at this Mac.
+    assert.equal(asking({ cookie }), caller);
+    assert.equal(asking({ cookie, "x-oryxa-mac": OTHER_KEY }), caller);
+
+    const seen = browseOnMac(person, "ses_a", LOOK, never());
+    await settle();
+    const id = steps(mac)[0]?.id ?? "";
+    const answer = async (from: Headers, body: unknown) => {
+      const headers = { origin: WEB, ...from };
+      const request = { method: "POST", headers, body: JSON.stringify(body) };
+      const url = "http://127.0.0.1:3000/eve/v1/hub/mac/page";
+      return (await hub.macPage(new Request(url, request), context)).status;
+    };
+    assert.equal(await answer({ "x-oryxa-mac": KEY }, { id, page: PAGE }), 401);
+    assert.equal(await answer({ ...headers, "x-oryxa-mac": OTHER_KEY }, { id, page: PAGE }), 409);
+    for (const wrong of [
+      { id },
+      { id, page: { ...PAGE, more: 1 } },
+      { id, page: { ...PAGE, text: "x".repeat(60_000) } },
+      { id, error: { why: "refused", words: "x".repeat(301) } },
+    ])
+      assert.equal(await answer(headers, wrong), 400);
+    assert.equal(await answer(headers, { id, error: { why: "refused", words: "No." } }), 200);
+    assert.deepEqual(await seen, { error: { why: "refused", words: "No." } });
+    await mac.leave();
   });
 
   test("a rest is posted to its own chat, as the person, and names the turn it is the rest of", async () => {

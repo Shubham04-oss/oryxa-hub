@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
-import type { Down, Up } from "../../../agent/lib/mac-link.ts";
+import type { BrowseAnswer, Down, PageStep, Up } from "../../../agent/lib/mac-link.ts";
 import type { App, Check, Driver, Opening, Question, TurnEvent } from "./driver.ts";
 import {
   backoff,
@@ -99,11 +99,18 @@ describe("this Mac's end of the line", () => {
     const opened: { app: App; opening: Opening }[] = [];
     const asked: { question: Question; closed: AbortSignal; answer: (yes: boolean) => void }[] = [];
     /** What the hub answers with next, before going back to 200. */
-    const answers: { link: number[]; events: (number | "hang")[] } = { link: [], events: [] };
+    const answers: Record<"link" | "events" | "page", (number | "hang")[]> = {
+      ...{ link: [], events: [], page: [] },
+    };
     const hub = { renews: false, renewals: 0, person: "person-1" };
     const states: LinkState[] = [];
     const notified: string[] = [];
     const people: (string | undefined)[] = [];
+    const pages: unknown[] = [];
+    type Looking = { step: PageStep; session: string; signal: AbortSignal } & {
+      done: (answer: BrowseAnswer) => void;
+    };
+    const looking: Looking[] = [];
     const folder = join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Workspace");
 
     const driver = (app: App): Driver => ({
@@ -137,6 +144,10 @@ describe("this Mac's end of the line", () => {
           posts.push((JSON.parse(init.body as string) as { events: Up[] }).events);
           return Response.json({ ok: true });
         }
+        if (path === "page") {
+          pages.push(JSON.parse(init.body as string));
+          return Response.json({ ok: true });
+        }
         const line: Line = { down: () => {}, drop: () => {}, ended: false };
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
@@ -164,6 +175,10 @@ describe("this Mac's end of the line", () => {
       onState: (state) => states.push(state),
       onNotify: (kind) => notified.push(kind),
       onPerson: (person) => people.push(person),
+      browse: (step, session, signal) =>
+        new Promise((done) => {
+          looking.push({ step, session, signal, done });
+        }),
       ask: (question, closed) =>
         new Promise((answer) => {
           asked.push({ question, closed, answer });
@@ -173,7 +188,7 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
-      ...{ states, notified, folder, people },
+      ...{ states, notified, folder, people, pages, looking },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -189,6 +204,61 @@ describe("this Mac's end of the line", () => {
     ...{ history: [], about: "", permission: "ask", tools: [], ...over },
   });
   const nth = { turn: "ses_a.turn_0", at: 1 };
+
+  const PAGE = { url: "https://example.com/", title: "Example", text: "Hi", truncated: false };
+  const browse = (id: string): Down => ({
+    ...{ type: "browse", id, session: "ses_a", step: { do: "look" } },
+  });
+
+  test("a page step is done here, and what it saw goes back once", async () => {
+    const { link, lines, looking, pages, hub, answers } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    lines[0]?.down(browse("one"));
+    await until(() => looking.length === 1);
+    assert.deepEqual([looking[0]?.step, looking[0]?.session], [{ do: "look" }, "ses_a"]);
+    // The sign-in ran out while the page loaded.
+    answers.page.push(401);
+    hub.renews = true;
+    looking[0]?.done({ page: PAGE });
+    await until(() => pages.length === 1);
+    assert.deepEqual([pages, hub.renewals], [[{ id: "one", page: PAGE }], 1]);
+    // Whatever the hub makes of it, the line and the next step go on.
+    answers.page.push(500);
+    lines[0]?.down(browse("two"));
+    await until(() => looking.length === 2);
+    looking[1]?.done({ error: { why: "slow" } });
+    await until(() => answers.page.length === 0);
+    await settle();
+    assert.deepEqual([pages.length, lines.length], [1, 1]);
+  });
+
+  test("a page step that is stopped, or whose person leaves, is cut short and says nothing", async () => {
+    const { link, lines, looking, pages, hub } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    lines[0]?.down(browse("one"));
+    lines[0]?.down(browse("two"));
+    await until(() => looking.length === 2);
+    lines[0]?.down({ type: "stop", turn: "one" });
+    await settle();
+    assert.deepEqual(
+      looking.map(({ signal }) => signal.aborted),
+      [true, false],
+    );
+    // A line that only broke is no reason to stop.
+    lines[0]?.drop();
+    await until(() => lines.length === 2);
+    assert.equal(looking[1]?.signal.aborted, false);
+    hub.person = "person-2";
+    link.signedIn();
+    await until(() => lines.length === 3);
+    await settle();
+    assert.equal(looking[1]?.signal.aborted, true);
+    for (const { done } of looking) done({ page: PAGE });
+    await settle();
+    assert.deepEqual(pages, []);
+  });
 
   test("a turn is done here, and goes back as numbered events, a line for each step", async () => {
     const { begin, emit, did, events, posts } = setUp();
