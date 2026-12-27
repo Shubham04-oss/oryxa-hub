@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
 import type { BrowseAnswer, Down, PageStep, Up } from "../../../agent/lib/mac-link.ts";
-import { type AgentEvent, type LocalAgent, localAgent } from "./agent.ts";
+import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
@@ -305,15 +305,7 @@ export function macLink({
         return tell({ type: "stepped", step: event.id, outcome: event.outcome });
       if (event.type === "choose") {
         // The chat is where they answer: their next message is what they said.
-        const asked = event.choices.map(({ question, options }) =>
-          [
-            question,
-            ...options.map(({ label, description }) =>
-              description ? `- ${label}: ${description}` : `- ${label}`,
-            ),
-          ].join("\n"),
-        );
-        const text = asked.join("\n\n");
+        const text = inWords(event.choices);
         const asCard = takesAsk && !!text && text.length <= MOST_TEXT;
         chat.asks = true;
         // Claude waits for its answer, so its question ends the reply. Codex waits for none, and goes

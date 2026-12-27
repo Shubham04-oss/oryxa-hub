@@ -43,8 +43,10 @@ import {
   macModel,
   saysAsleep,
   withoutMacSteps,
+  withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
+import { STOPPED } from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -546,6 +548,8 @@ const agentSaid = (said: string): Prompt[number] => ({
   content: [{ type: "text", text: said }],
 });
 
+const isNote = ({ content }: Prompt[number]) => JSON.stringify(content).includes(STOPPED);
+
 describe("what a prompt asks of the Mac", () => {
   test("the newest words, what was said before, and who the agent is", () => {
     const asked = askedIn([
@@ -632,6 +636,43 @@ describe("what a prompt asks of the Mac", () => {
       ...[" Before saying you have no tool for a task, look for one with ", ", which searches"],
     ])
       assert.ok(said.includes(words), words);
+  });
+
+  test("a reply that was stopped is told as far as it came, and what it was asked only once", () => {
+    const listing =
+      "Your connections have more tools than are loaded here. Before saying you have no tool for a task, look for one with eve__search, which searches your own catalog, not the web.";
+    const said = (words: string) => user(`${STOPPED}\n\n${words}`);
+    // eve's word on the apps may come between.
+    for (const more of [[], [user(listing)]])
+      assert.deepEqual(
+        withStopped([...[user("One"), ...more, user("One"), ...more, said("I fou"), user("Two")]]),
+        [user("One"), ...more, ...more, agentSaid("I fou"), user("Two")],
+      );
+    const asked = askedIn([user("One"), user("One"), said("I fou"), user("Two")]);
+    assert.deepEqual(asked, {
+      ...{ at: 2, about: "", text: "Two" },
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 1, who: "agent", text: "I fou" },
+      ],
+    });
+    // Stopped before it said a word.
+    assert.deepEqual(withStopped([user("One"), user("One"), said(""), user("Two")]), [
+      user("One"),
+      user("Two"),
+    ]);
+    // Stopped later on: eve kept the message once, or it is another one that they said twice.
+    for (const kept of [
+      [user("One"), agentSaid("Hm."), said("I fou"), user("One")],
+      [user("One"), agentSaid("Hm."), user("One"), said("I fou"), user("Two")],
+      [user("One"), user("Two"), said("I fou"), user("Two")],
+    ])
+      assert.deepEqual(
+        withStopped(kept),
+        kept.map((message) => (message === kept.find(isNote) ? agentSaid("I fou") : message)),
+      );
+    // And a person may say the same twice.
+    assert.deepEqual(withStopped([user("One"), user("One")]), [user("One"), user("One")]);
   });
 
   type Output = Extract<
@@ -1020,7 +1061,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
   });
 
-  test("an answer nobody waits for is no way around it: eve would make it a message", async () => {
+  test("an answer nobody waits for goes nowhere: eve would make it a message", async () => {
     const { guardEveRoutes } = await import("#channels/eve.ts");
     const { workosAuth } = await import("#lib/auth.ts");
     const { cookie } = await newPerson();
@@ -1054,7 +1095,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       return (await handler(request, args)).status;
     };
     assert.deepEqual([await answer({ "x-oryxa-seat": "claude" }), answered], [409, 0]);
-    assert.deepEqual([await answer({}), answered], [200, 1]);
+    assert.deepEqual([await answer({}), answered], [409, 0]);
   });
 
   test("the seat is the verified request's, and decides the model", async () => {

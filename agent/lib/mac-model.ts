@@ -1,6 +1,7 @@
 // The person's own Claude or Codex, on their Mac, in the model's place: eve asks it as it asks any
 // model, and the answer comes over the Mac's line (mac-link.ts, docs/design.md, section 4).
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import type { LanguageModel } from "ai";
 import type { SessionAuthContext } from "eve/context";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
@@ -20,6 +21,7 @@ import {
   type Up,
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
+import { STOPPED } from "#lib/session-view.ts";
 import { BY_NAME, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
@@ -130,6 +132,31 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
+/**
+ * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNote`). eve keeps the
+ * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.18.0), which
+ * goes only here: a person may well say the same twice.
+ */
+export function withStopped(prompt: Prompt): Prompt {
+  const told: Prompt = [];
+  for (const message of prompt) {
+    const text = message.role === "user" ? textIn(message.content) : "";
+    if (!text.startsWith(STOPPED)) {
+      told.push(message);
+      continue;
+    }
+    const [last, before] = told
+      .filter(({ role, content }) => role !== "user" || !isCatalog(textIn(content)))
+      .slice(-2)
+      .reverse();
+    if (last?.role === "user" && isDeepStrictEqual(last, before))
+      told.splice(told.lastIndexOf(last), 1);
+    const words = text.slice(STOPPED.length).trim();
+    if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
+  }
+  return told;
+}
+
 /** What a call of the Mac's came to. `ran` is false when the person, or a rule, said no. */
 type Answered = {
   call: string;
@@ -156,7 +183,7 @@ export function askedIn(
   let answered: Answered | undefined;
   let catalog = "";
   let at = 0;
-  for (const message of prompt) {
+  for (const message of withStopped(prompt)) {
     if (message.role === "system") about.push(message.content);
     if (message.role === "user") {
       const text = textIn(message.content);

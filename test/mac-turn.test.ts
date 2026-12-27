@@ -12,6 +12,7 @@ import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
+import { isCatalog } from "#lib/mac-model.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
@@ -640,17 +641,50 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await count(0);
   });
 
+  test("an answer to a card that a stop has closed starts nothing, least of all our cloud", async () => {
+    const turn = await using(SEND, email, "ask");
+    const { interactionId } = await turn.asked();
+    const answers = [{ interactionId, optionId: "approve" }];
+    const late = async () => {
+      const answer = await hub("POST", `session/${turn.sessionId}`, { answers });
+      return [answer.status, ((await answer.json()) as { code?: string }).code];
+    };
+    assert.equal((await turn.cancel()).status, 202);
+    // Right behind the stop, and once the chat has heard of it.
+    assert.deepEqual(await late(), [409, "not_asked"]);
+    await until("its end", () => turn.facts.find(({ type }) => type === "turn.settled"));
+    assert.deepEqual(await late(), [409, "not_asked"]);
+    // The chat goes on as if nobody had answered: nothing came in between.
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await until("our cloud's reply", () => paid.at(0));
+    await turn.event("turn.completed");
+    assert.deepEqual([paid.length, composio.used], [1, []]);
+    assert.equal(turn.facts.filter(({ type }) => type === "turn.started").length, 2);
+  });
+
   // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.
   test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
     const { sessionId, facts, step } = await begin();
     const began = await step(1, [{ type: "text", text: "I found thr" }]);
     await until("its words", () => facts.find(({ type }) => type === "content.delta"));
     assert.equal((await hub("POST", `session/${sessionId}/cancel`, {})).status, 202);
+    const over = (n: number) =>
+      until(`end ${n}`, () => {
+        const ends = facts.filter(({ type }) => type === "turn.settled");
+        return ends.length === n ? ends.map(({ data }) => data.outcome) : undefined;
+      });
+    await over(1);
     const codex = { "x-oryxa-seat": "codex", "x-oryxa-mac": KEY };
     await hub("POST", `session/${sessionId}`, { message: "And you?" }, codex);
     const next = await until("Codex's turn", () =>
       downs.find((down): down is Turn => down.type === "turn" && down.app === "codex"),
     );
+    // What it missed, once each: eve keeps the message again and none of the words.
+    const missed = [
+      { at: 1, who: "person", text: "Go on" },
+      { at: 1, who: "agent", text: "I found thr" },
+    ];
+    assert.deepEqual([next.at, next.history], [2, missed]);
     const { turn } = began as Turn;
     assert.deepEqual(
       downs.filter(({ type }) => type === "stop"),
@@ -662,19 +696,42 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "Three." },
       { type: "end", end: "done" },
     ]);
-    const settled = await until("both ends", () => {
-      const ends = facts.filter(({ type }) => type === "turn.settled");
-      return ends.length === 2 ? ends : undefined;
-    });
-    assert.deepEqual(
-      settled.map(({ data }) => data.outcome),
-      ["cancelled", "completed"],
-    );
+    assert.deepEqual(await over(2), ["cancelled", "completed"]);
     const wrote = facts
       .filter(({ type }) => type === "model.started")
       .map(({ data }) => data.modelId);
     assert.deepEqual(wrote, ["mac/claude", "mac/codex"]);
     assert.equal(paid.length, 0);
+
+    // Our cloud is told the same, and that Codex was stopped before it said a word.
+    await hub("POST", `session/${sessionId}`, { message: "Sure?" }, codex);
+    await until("Codex again", () => downs.find((down) => "at" in down && down.at === 3));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await over(3);
+    await hub("POST", `session/${sessionId}`, { message: "You, then" });
+    const asked = JSON.parse(await until("our cloud", () => paid.at(0))).messages as {
+      role: string;
+      content: string | { text: string }[];
+    }[];
+    assert.deepEqual(
+      asked.flatMap(({ role, content }) => {
+        const words =
+          typeof content === "string" ? content : content.map(({ text }) => text).join();
+        return role === "system" || isCatalog(words) ? [] : [`${role}: ${words}`];
+      }),
+      [
+        ...["user: Go on", "assistant: I found thr", "user: And you?", "assistant: Three."],
+        ...["user: Sure?", "user: You, then"],
+      ],
+    );
+    await over(4);
+    // Nothing of that shows as something the person said.
+    assert.deepEqual(
+      conversationOf(facts as never)
+        .messages.filter(({ role }) => role === "user")
+        .map(({ parts }) => parts.flatMap((part) => (part.type === "text" ? [part.text] : []))),
+      [["Go on"], ["And you?"], ["Sure?"], ["You, then"]],
+    );
   });
 
   test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {

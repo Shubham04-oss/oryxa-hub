@@ -177,9 +177,15 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   tells its agent what it has not seen. The cloud's model gets the same conversation without the Mac's
   steps.
 - **Switching, and who wrote what (ORY-392).** One of them writes at a time: a message to another one
-  first cancels the turn still running, which stops the Mac and closes what it was asking. eve saves the
-  model of every call (`mac/claude`, `mac/codex`, or the gateway's), and the chat marks each reply from
-  that alone.
+  first cancels the turn still running, which stops the Mac and closes what it was asking, and goes once
+  eve says that turn is over. eve saves the model of every call (`mac/claude`, `mac/codex`, or the
+  gateway's), and the chat marks each reply from that alone.
+- **What a stopped reply had said (ORY-392).** eve keeps none of the words of a model call that is cut
+  short, and saves the message it was to answer a second time. So the hub puts those words, with a fixed
+  first line, ahead of the next message (`stoppedNote`, eve's `context`). Both models then read them as the
+  reply they were, and the message once (`withStopped`). The chat does not show the note.
+- **An answer nobody waits for (ORY-392).** eve makes a new message of an answer to a closed card, and our
+  cloud would answer that one for money. The hub looks first, and refuses it with `409 not_asked`.
 - **A plan that is used up (ORY-392).** Our cloud stands in only from "Use our cloud" in the chat, and
   the person's own answers again once the plan is back, or from "Stop".
 - **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud

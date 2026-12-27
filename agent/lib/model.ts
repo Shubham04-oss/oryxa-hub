@@ -2,7 +2,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { wrapLanguageModel } from "ai";
 import { withPicture } from "#lib/computer.ts";
 import { requireEnv } from "#lib/env.ts";
-import { withoutMacSteps } from "#lib/mac-model.ts";
+import { withoutMacSteps, withStopped } from "#lib/mac-model.ts";
 
 /** A whole number of tokens. Anything else is refused: a wrong size would silently break compaction. */
 export function contextTokens(value: string): number {
@@ -37,7 +37,7 @@ export function gatewayModel(session: string) {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({
         ...params,
-        prompt: withPicture(withoutMacSteps(params.prompt), session),
+        prompt: withPicture(withoutMacSteps(withStopped(params.prompt)), session),
       }),
     },
   });

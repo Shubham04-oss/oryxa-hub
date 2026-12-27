@@ -3,8 +3,11 @@ import {
   emptySessionView,
   foldEvents,
   openInteractions,
+  parts,
   type ReceivedEvent,
+  runs,
   type SessionView,
+  turns,
 } from "eve/events";
 import type { Session } from "eve/sessions";
 
@@ -37,3 +40,32 @@ export const awaited = (view: SessionView): ReadonlySet<string> =>
           .map(({ interactionId }) => interactionId)
       : [],
   );
+
+/** How the note on a stopped reply begins. Models get it as that reply (`withStopped`, mac-model.ts). */
+export const STOPPED =
+  "The person stopped the reply before this message. What it had said by then, if anything:";
+
+/**
+ * A note for the message that comes after a stopped reply, with the words that eve does not keep:
+ * those of the model call that was cut short. Undefined when the last reply was not stopped.
+ */
+export async function stoppedNote(
+  session: Pick<Session, "stream">,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  // Most messages come after a whole reply: its end, in the last lines, spares reading all of it.
+  const tail = session.stream({ follow: false, startIndex: -20, ...(signal && { signal }) });
+  let stopped = false;
+  for await (const event of tail)
+    if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
+  if (!stopped) return undefined;
+  const view = await viewOf(session, signal);
+  const last = turns(view).at(-1);
+  // ponytail: a message sent before the stop began a turn of its own, without a note on the one before.
+  if (last?.outcome !== "cancelled") return undefined;
+  const cut = runs(view, last).filter(({ outcome }) => outcome === "interrupted");
+  const words = cut.flatMap(({ runId }) =>
+    parts(view, { runId, kind: "text" }).map(({ value }) => String(value ?? "")),
+  );
+  return [STOPPED, ...words].join("\n\n");
+}
