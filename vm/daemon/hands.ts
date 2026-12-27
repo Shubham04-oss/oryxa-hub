@@ -37,6 +37,8 @@ type Question =
   | "frame"
   /** Whether a field for a secret is filled in. */
   | "filled"
+  /** Whether the screen shows it by now, and no more the page before it. */
+  | "drawn"
   /** Whether it is a page of this site's. */
   | `of:${string}`
   /** To let no mouse in until it is told `free`, which says whether any came; and whether none has. */
@@ -132,6 +134,9 @@ const ENGINE = `({
       hidden: () => hidden(active()),
       frame: () => active().matches("iframe, frame, object, embed"),
       filled,
+      // One with nothing on it is never said to be drawn: it is by a second after it has loaded.
+      drawn: () => performance.getEntriesByType("paint").length > 0 ||
+        (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000),
       guard,
       guarded: () => ours.free && !ours.came,
       free: () => ours.free?.(),
@@ -139,22 +144,22 @@ const ENGINE = `({
     const yes = what.startsWith("of:")
       ? /^https?:\\/\\/(?:www\\.)?(.*)$/.exec(self.origin)?.[1] === what.slice(3)
       : answers[what]();
-    return yes ? [page] : [];
+    // Its answer is how many: one for no, since none is what Playwright makes of a page that left.
+    return yes ? [page, new Comment()] : [page];
   },
 })`;
 /** Before the browser's first page opens: Playwright takes no new way to ask after that. */
 export const learnToAsk = (selectors: { register(name: string, script: string, how: object): Promise<void> }) =>
   selectors.register("asks", ENGINE, { contentScript: true });
 
-/** Asked once more where the frame changed meanwhile. One that is gone has nothing. */
+/** Asked once more where the frame changed meanwhile, and refused if it did again. One that is gone has nothing. */
 export async function asks(frame: Frame, what: Question): Promise<boolean> {
-  const ask = () => frame.locator(`asks=${what}`).count();
-  try {
-    return (await ask().catch(() => (frame.isDetached() ? 0 : ask()))) > 0;
-  } catch {
-    if (frame.isDetached()) return false;
-    throw new PageRefused(CHANGED);
+  for (let i = 0; i < 2 && !frame.isDetached(); i++) {
+    const said = await frame.locator(`asks=${what}`).count().catch(() => 0);
+    if (said) return said > 1;
   }
+  if (frame.isDetached()) return false;
+  throw new PageRefused(CHANGED);
 }
 
 export function siteOf(address: string): string {
@@ -327,12 +332,15 @@ export function createHands(options: {
     });
   const xdo = async (...args: (string | number)[]) => (await run("xdotool", args.map(String))).toString("utf8");
 
-  /** The tab in front in each of the browser's windows. Behind another window counts as showing. */
+  /**
+   * The tab in front in each of the browser's windows. Behind another window counts as showing, and so does
+   * one that cannot say as it changes: left out, a password in it would go unasked and be in the picture.
+   */
   async function shown(): Promise<Page[]> {
     const pages = options.pages();
     const visible = await Promise.all(
       pages.map((page) =>
-        Promise.race([asks(page.mainFrame(), "shown"), delay(2_000, true)]).catch(() => false),
+        Promise.race([asks(page.mainFrame(), "shown"), delay(2_000, true)]).catch(() => !page.isClosed()),
       ),
     );
     return pages.filter((_, i) => visible[i]);
@@ -624,6 +632,9 @@ export function createHands(options: {
       if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url())) return `The browser shows its own settings. ${ASK_THEM}`;
       try {
         await noSecretIn(page);
+        // ponytail: not asked of the frames in it, which keep the old picture for a moment too. Some never load.
+        for (const from = Date.now(); !(await answered(asks(page.mainFrame(), "drawn"))); await delay(50))
+          if (Date.now() - from > 2_000) throw new PageRefused(CHANGED);
       } catch (error) {
         if (error instanceof PageRefused) return error.message;
         throw error;

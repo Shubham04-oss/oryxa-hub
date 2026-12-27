@@ -38,6 +38,13 @@ const PAGES: Record<string, string> = {
     <input style="top:60px" aria-label="Name" oninput="tell('name:'+value,event)">
     <input style="top:150px" type="password" oninput="tell('secret',event)">`,
   "/filled": `<input type="password" value="hunter2">`,
+  "/empty": "",
+  // Once it has been opened, always between one page and the next, as one is that is still loading.
+  "/calm": `<script>setTimeout(() => { location = '/restless' }, 1500)</script>`,
+  "/restless": `<input type="password" value="hunter2"><script>setTimeout(() => location.reload(), 15)</script>`,
+  // Stays on the screen for as long as the page it leads to has nothing drawn.
+  "/leaves": `<input type="password" value="hunter2"><script>setTimeout(() => { location = '/slow-to-draw' }, 1200)</script>`,
+  "/slow-to-draw": `<head><script src="/slow.js"></script></head><body>Hello`,
   "/shown": `<input type="password" name="user_password" value="hunter2"><script>document.querySelector("input").type = "text"</script>`,
   "/long": `<style>*{margin:0}</style><textarea style="width:600px;height:300px" oninput="count(event)"></textarea>
     <script>let n = 0; function count(event) { if (++n % 10 === 0) tell('typed:' + Date.now(), event) }</script>`,
@@ -154,10 +161,15 @@ createServer((req, res) => {
   if (pathname === "/did") did.push(decodeURIComponent(search.slice(1)));
   if (pathname === "/paper") return res.writeHead(200, { "content-type": "application/pdf" }).end(PAPER);
   if (pathname === "/never") return;
+  if (pathname === "/slow.js")
+    return void setTimeout(() => {
+      did.push("drawn");
+      res.writeHead(200, { "content-type": "text/javascript" }).end();
+    }, 1200);
   if (pathname === "/headers") return res.writeHead(200, { "content-type": "text/html" }).flushHeaders();
   const page = PAGES[pathname];
   if (pathname === "/xhtml") return res.writeHead(200, { "content-type": "application/xhtml+xml" }).end(page);
-  res.writeHead(page ? 200 : 204, { "content-type": "text/html" }).end(page && SCRIPT + page);
+  res.writeHead(page === undefined ? 204 : 200, { "content-type": "text/html" }).end(page && SCRIPT + page);
 }).listen(80);
 
 const daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
@@ -189,7 +201,7 @@ const open = async (path: string) => {
 /** A place on the page, as one on the screen. */
 const at = (x: number, y: number) => ({ x: Math.round(corner.x + x), y: Math.round(corner.y + y) });
 const told = async (what: string) => {
-  for (let i = 0; i < 40; i++, await delay(50)) if (did.includes(what)) return;
+  for (let i = 0; i < 15; i++, await delay(50)) if (did.includes(what)) return;
   throw new Error(`Never told: ${what}. Told: ${did.join(", ")}`);
 };
 const refused = (answer: Answer, why: RegExp) => {
@@ -704,12 +716,43 @@ await check("does nothing while the person has it", async () => {
   await post("/browser/control", { control: "agent" });
 });
 
+await check("nor is a page that was left, for as long as it is what the screen shows", async () => {
+  await open("/leaves");
+  for (let i = 0; i < 100; i++, await delay(20)) {
+    const { picture } = await use("look");
+    assert.ok(!picture || did.includes("drawn"), `look ${i} showed it`);
+    if (picture) return;
+  }
+  throw new Error("The next page never showed.");
+});
+
+await check("a page with nothing on it shows too, and so does a new tab", async () => {
+  await open("/empty");
+  assert.ok((await use("look")).picture);
+  person("key", "ctrl+t");
+  await delay(500);
+  assert.ok((await use("look")).picture);
+  person("key", "ctrl+w");
+  await delay(500);
+});
+
 await check("says what is wrong with a step", async () => {
   refused(await use("click", { x: 1280, y: 10 }), /1280 wide/);
   refused(await use("press", { keys: "super+r" }), /no such key/);
   refused(await use("scroll", { x: 1, y: 1, amount: 0 }), /how far/);
   refused(await use("type", { text: "a".repeat(301) }), /up to 300 characters/);
   refused(await use("fly"), /no such action/);
+});
+
+// The last one: it lets no other page open.
+await check("a page that keeps loading is never taken for one that is not there", async () => {
+  await open("/calm");
+  await delay(1_500);
+  for (let i = 0; i < 15; i++) {
+    const { picture, held } = await use("look");
+    assert.ok(!picture, `look ${i} showed it`);
+    assert.match(held ?? "", /password|changed just then/);
+  }
 });
 
 await daemon.close();
