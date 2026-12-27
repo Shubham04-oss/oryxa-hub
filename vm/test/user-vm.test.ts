@@ -909,8 +909,19 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal(taken.status, 200);
       await taken.json();
 
+      // Closed, the browser no longer has it saved: what they do in Terminal and Files must.
+      await (await vm.fetch(await signedPost("/v1/browser/close", {}))).json();
+      await minutesPass(vm, harness, 6);
+      const saves = harness.r2Objects;
+      saves.clear();
+
       // RFB PointerEvent (5): the person moves the mouse. The picture goes the other way.
-      await minutesPass(vm, harness, 20, () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer));
+      const move = () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer);
+      await minutesPass(vm, harness, 7, move);
+      assert.ok(saves.has(`vms/${ORG_ID}/${PERSON_ID}/workspace.tar.zst.enc`), "saved within 5 minutes");
+      saves.clear();
+      await minutesPass(vm, harness, 13, move);
+      assert.ok(saves.has(`vms/${ORG_ID}/${PERSON_ID}/workspace.tar.zst.enc`), "and again");
       assert.equal(harness.ctx.container.running, true, "the person is using it");
 
       const given = await vm.fetch(

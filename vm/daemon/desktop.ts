@@ -69,8 +69,9 @@ export function appCommand(name: AppName): string[] {
   ];
 }
 
-const alive = (child: ChildProcess | undefined) =>
-  child !== undefined && child.exitCode === null && child.signalCode === null;
+/** One that a signal ended has no exit code. */
+export const alive = (child: ChildProcess | null | undefined) =>
+  child != null && child.exitCode === null && child.signalCode === null;
 
 /** Runs one to its end. */
 async function done(command: string[], env: NodeJS.ProcessEnv): Promise<void> {
@@ -98,16 +99,19 @@ export function createDesktop(options: {
   let dock: FSWatcher | undefined;
   let timeZone: string | undefined;
 
-  function panel(name: "bar" | "dock"): void {
+  function panel(name: "bar" | "dock", wait = 500): void {
     if (alive(panels.get(name))) return;
     const child = spawn("tint2", ["-c", `${LOOK_DIR}/${name}.tint2rc`], {
       env: { ...options.env(), ...(timeZone ? { TZ: timeZone } : {}) },
       stdio: "ignore",
     });
     child.on("error", () => {});
-    // One that falls over is drawn again: without the dock there is no way to open anything.
+    const since = Date.now();
+    // One that falls over is drawn again: without the dock there is no way to open anything. One
+    // that cannot stay up is tried less and less often.
     child.once("exit", () => {
-      setTimeout(() => panels.get(name) === child && panel(name), 500).unref();
+      const next = Date.now() - since > 60_000 ? 500 : Math.min(wait * 2, 60_000);
+      setTimeout(() => panels.get(name) === child && panel(name, next), wait).unref();
     });
     panels.set(name, child);
   }
@@ -175,7 +179,7 @@ export function createDesktop(options: {
         });
       }
       await rm(`${KEYS_DIR}/main`, { force: true });
-      await Promise.all([
+      const drawn = await Promise.allSettled([
         done(["hsetroot", "-cover", `${LOOK_DIR}/wallpaper.png`], options.env()),
         done(
           ["xauth", "-q", "-f", `${KEYS_DIR}/main`, "generate", ":99", ".", "untrusted", "timeout", "0"],
@@ -184,6 +188,8 @@ export function createDesktop(options: {
       ]);
       panel("bar");
       panel("dock");
+      // Without its picture it is still a desktop.
+      for (const part of drawn) if (part.status === "rejected") console.error("[desktop]", part.reason);
     },
 
     /** The clock shows the time where the person is, not where the machine is. */
@@ -195,7 +201,12 @@ export function createDesktop(options: {
         return;
       }
       timeZone = zone;
-      panels.get("bar")?.kill(); // It comes back with the new one.
+      const old = panels.get("bar");
+      if (!old) return;
+      panels.delete("bar");
+      panel("bar");
+      // Not before the new one is drawn: with no bar, the browser's window would jump up and back.
+      setTimeout(() => old.kill(), 1_500).unref();
     },
 
     stop(): void {

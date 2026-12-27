@@ -38,8 +38,9 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   | `agent` | commands, Terminal, Files | `/workspace`, the two small screens |
   | `screen` | the small screens | the main screen with a limited key: no typed keys, no pictures |
 
-  Known limits: only a US keyboard's characters reach Terminal and Files, and Files has no viewer
-  for what it lists.
+  Known limits: only a US keyboard's characters reach Terminal and Files, nothing can be pasted into
+  them yet, and Files has no viewer for what it lists. A program left running in Terminal does not
+  keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
 - **R2 Persistence** (both snapshots encrypted with per-user, per-purpose HKDF-SHA256 + AES-256-GCM
   with AAD `${orgId}:${personId}:${purpose}`):
   - `vms/${orgId}/${personId}/workspace.tar.zst.enc`
