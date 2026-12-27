@@ -13,6 +13,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
 import type {
   Agent,
+  Answer,
   Call,
   Check,
   Choice,
@@ -100,10 +101,11 @@ export function hubServer(tools: () => readonly HubTool[], read = () => {}) {
   });
   server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const tool = tools().find(({ name }) => name === params.name);
-    const { output, isError } = tool
+    const { output, isError, picture }: Answer = tool
       ? await tool.run(params.arguments ?? {}, signal)
       : { output: "There is no such tool any more.", isError: true };
-    return { content: [{ type: "text", text: output }], isError };
+    const seen = picture ? [{ type: "image" as const, data: picture, mimeType: "image/jpeg" }] : [];
+    return { content: [{ type: "text" as const, text: output }, ...seen], isError };
   });
   return config;
 }

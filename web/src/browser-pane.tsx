@@ -9,7 +9,7 @@ import { type Control, handBrowser, loadBrowser, turnComputer } from "./data/bro
 import type { LiveViewProps } from "./live-view.tsx";
 import { type AgentPage, usePanel } from "./panel.tsx";
 import { SmallWindow } from "./small-window.tsx";
-import { field } from "./tool-row.tsx";
+import { field, isOnScreen } from "./tool-row.tsx";
 import { Button, Icon, Loading, Mascot, Notice } from "./ui.tsx";
 
 /** The player's module did not arrive: said as a picture that was lost, with its "Try again". */
@@ -21,13 +21,16 @@ const LiveView = lazy<typeof Unshown>(() =>
   import("./live-view.tsx").catch(() => ({ default: Unshown })),
 );
 
-/** The browser this conversation's agent was last in, by what its last finished step returned: that call. */
+/**
+ * The browser this conversation's agent was last in, or the computer round it, by what its last
+ * finished step returned: that call.
+ */
 export function lastBrowser(
   messages: readonly EveMessage[],
 ): { id: string; step: string } | undefined {
   for (const { parts } of messages.toReversed()) {
     for (const part of parts.toReversed()) {
-      if (part.type !== "tool" || !part.name.startsWith("browser_")) continue;
+      if (!isOnScreen(part)) continue;
       const id = field(part.output, "browser");
       if (typeof id === "string") return { id, step: part.callId };
     }

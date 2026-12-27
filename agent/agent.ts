@@ -11,10 +11,13 @@ export default defineAgent({
     const auth = session.auth.current;
     const app = seatOf(auth);
     // Between turns eve only summarizes, which is no message to the Mac.
-    if (!app || !turn) return gatewayModel();
+    if (!app || !turn) return gatewayModel(session.id);
     const person = personOf(auth);
     if (!person) throw new Error("a turn on a Mac belongs to a signed-in person");
-    return macModel({ person, agent: agentIn(auth), app, session: session.id, turn: turn.id });
+    return macModel({
+      ...{ person, agent: agentIn(auth), app, session: session.id, turn: turn.id },
+      browses: Boolean(auth?.attributes.mac_browser),
+    });
   }),
   // No shell or file tools by default: the agent gets only the tools this repository adds.
   defaultTools: false,

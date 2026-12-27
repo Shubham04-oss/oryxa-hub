@@ -48,6 +48,8 @@ import {
   ChangeWords,
   describeAppTool,
   field,
+  isActing,
+  isOnScreen,
   isPageHeld,
   profileChanges,
   type Row,
@@ -492,7 +494,7 @@ export function Conversation(props: {
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
   // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
-  const asking = prompts.some((p) => p.call?.name === "browser_act");
+  const asking = prompts.some((p) => isActing(p.call?.name));
   const watchMac =
     macBrowser &&
     (() => {
@@ -503,8 +505,10 @@ export function Conversation(props: {
     panel.pip || (panel.open && panel.view === "computer")
       ? undefined
       : () => panel.show("computer");
+  // The mouse is only ever the cloud computer's, wherever the last page was.
+  const atComputer = agent.messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
   // Before its first page is there, one that is asked for from this Mac is opened on it.
-  const watch = onMac || (!browser && macBrowser) ? watchMac : watchComputer;
+  const watch = !atComputer && (onMac || (!browser && macBrowser)) ? watchMac : watchComputer;
 
   // Refresh app connection states on mount and whenever this window regains focus while a
   // connect_app card is waiting in the thread, so returning from OAuth switches it to Carry on.
@@ -706,6 +710,7 @@ export function wordsOf({ request: { title, prompt }, call }: Asked): {
 const icons: Record<string, IconName> = {
   bash: "terminal",
   browser_act: "globe",
+  computer: "screen",
   change_profile: "person",
 };
 
@@ -933,16 +938,12 @@ function heldBrowserFor(
   if (!message || message.role === "user") return undefined;
   // If any later assistant message already completed a browser step, this PageHeld is stale.
   for (const later of messages.slice(index + 1)) {
-    if (
-      later.parts.some(
-        (p) => p.type === "tool" && p.name.startsWith("browser_") && p.state === "completed",
-      )
-    ) {
+    if (later.parts.some((p) => isOnScreen(p) && p.state === "completed")) {
       return undefined;
     }
   }
   for (const part of message.parts.toReversed()) {
-    if (part.type !== "tool" || !part.name.startsWith("browser_")) continue;
+    if (!isOnScreen(part)) continue;
     if (part.state === "completed") return undefined;
     if (isPageHeld(part)) {
       if (givenBack?.has(part.callId)) return undefined;
@@ -1200,7 +1201,7 @@ export function ChatView(props: {
     // Nothing to show yet, or only what its card said.
     if (!row && !cards.length && !connectCards.length && !heldBrowserCard && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
-    const onSite = message.parts.some((p) => p.type === "tool" && p.name.startsWith("browser_"));
+    const onSite = message.parts.some(isOnScreen);
     const goesOn = turnId !== undefined && turnId === props.liveTurn;
     return [
       {

@@ -422,12 +422,13 @@ describe("a conversation with Codex", () => {
     test("a call goes to the hub, and what it answers goes back as Codex expects it", async () => {
       const given: unknown[] = [];
       let isError = false;
+      let picture: string | undefined;
       const { send, asked } = await open(
         () => false,
         () => [
           tool(async (input) => {
             given.push(input);
-            return { output: "Sent.", isError };
+            return { output: "Sent.", isError, picture };
           }),
         ],
       );
@@ -440,6 +441,15 @@ describe("a conversation with Codex", () => {
       answer = await child.asks("item/tool/call", { ...call, arguments: null });
       assert.deepEqual(answer()?.result, { contentItems: text("Sent."), success: false });
       assert.deepEqual(given, [input, {}]);
+      picture = "anBn";
+      answer = await child.asks("item/tool/call", { ...call, arguments: {} });
+      assert.deepEqual(answer()?.result, {
+        contentItems: [
+          ...text("Sent."),
+          { type: "inputImage", imageUrl: "data:image/jpeg;base64,anBn" },
+        ],
+        success: false,
+      });
       assert.deepEqual(asked, [], "the hub asks for its own");
     });
 

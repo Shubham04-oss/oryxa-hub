@@ -6,6 +6,7 @@ import type { SessionAuthContext } from "eve/context";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
+import { pictureOf } from "#lib/computer.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
   type Asking,
@@ -39,7 +40,7 @@ const BY_NAME = "eve__tool";
  */
 const FOR_MAC = new Set([
   ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
-  ...["browser_open", "browser_look", "browser_act"],
+  ...["browser_open", "browser_look", "browser_act", "computer"],
   ...["person__remember", "person__forget", "person__list"],
 ]);
 const isOfferedToMac = (name: string) => FOR_MAC.has(name);
@@ -93,11 +94,23 @@ function macCalls(prompt: Prompt) {
 }
 
 /** What a call of the Mac's came to. `ran` is false when the person, or a rule, said no. */
-type Answered = { call: string; output: unknown; isError: boolean; ran: boolean };
+type Answered = {
+  call: string;
+  output: unknown;
+  isError: boolean;
+  ran: boolean;
+  picture?: string;
+};
 type Asked = { at: number; about: string } & ({ text: string; history: Said[] } | Answered);
 
-/** What a prompt asks of the Mac: the person's newest words, or the answer to its own tool call. */
-export function askedIn(prompt: Prompt): Asked {
+/**
+ * What a prompt asks of the Mac: the person's newest words, or the answer to its own tool call, with
+ * the picture `pictureAt` has for that call, by the hub's id for it.
+ */
+export function askedIn(
+  prompt: Prompt,
+  pictureAt: (toolCallId: string) => string | undefined = () => undefined,
+): Asked {
   const calls = macCalls(prompt);
   const about: string[] = [];
   const said: Said[] = [];
@@ -133,8 +146,10 @@ export function askedIn(prompt: Prompt): Asked {
         const call = part.type === "tool-result" && calls.get(part.toolCallId);
         if (!call) continue;
         const { output } = part;
+        const picture = pictureAt(part.toolCallId);
         answered = {
           call,
+          ...(picture && { picture }),
           output:
             output.type === "execution-denied"
               ? (output.reason ?? "The person said no.")
@@ -318,6 +333,8 @@ type Sitting = {
   app: Seat;
   session: string;
   turn: string;
+  /** Whether the app that asked has a Browser, and so can show its agent a picture. */
+  browses: boolean;
 };
 
 /**
@@ -353,9 +370,11 @@ export function macModel(seat: Sitting) {
   const turn = `${session}.${seat.turn}`;
 
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
-    const { at, about, ...asked } = askedIn(prompt);
+    const { at, about, ...asked } = askedIn(prompt, (id) => pictureOf(session, id));
     const offered = tools.flatMap((tool): HubTool[] => {
       if (tool.type !== "function" || !isOfferedToMac(tool.name)) return [];
+      // An older app would pass on the words about a picture without the picture.
+      if (tool.name === "computer" && !seat.browses) return [];
       const { name, description = "", inputSchema } = tool;
       return [{ name, description, inputSchema }];
     });

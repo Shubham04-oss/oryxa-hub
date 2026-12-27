@@ -53,8 +53,8 @@ export type TurnEvent =
   /** The reply is over. `until` is when a used-up plan comes back. */
   | { type: "end"; end: End; until?: string };
 
-/** What a hub tool answered, in words for the model. */
-export type Answer = { output: string; isError: boolean };
+/** What a hub tool answered, in words for the model. `picture` is of a screen, as base64 JPEG. */
+export type Answer = { output: string; isError: boolean; picture?: string };
 
 /**
  * One of the hub's own tools. It runs there, with the hub's approvals and the person's connections:

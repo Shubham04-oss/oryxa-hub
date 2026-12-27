@@ -74,6 +74,18 @@ export const askOncePerSite: ApprovalPolicy<{ site: string }> = async (ctx) => {
 };
 
 /**
+ * `askOncePerSite` for the mouse and the keys. Looking, and the machine's own windows, need no yes, as
+ * a command there needs none: without a site, the machine refuses anything on a web page.
+ */
+export const askForComputer: ApprovalPolicy<{ action: string; site?: string }> = async (ctx) => {
+  if (!personOf(ctx.session.auth.current))
+    return { type: "denied", reason: "Only a signed-in person's agent has a computer." };
+  const { action, site } = ctx.toolInput ?? {};
+  if (action === "look" || (action && !site)) return "not-applicable";
+  return askOncePerSite(ctx as Parameters<typeof askOncePerSite>[0]);
+};
+
+/**
  * Remembers a yes for `askOncePerSite`, where the answer lands (agent/hooks/browser-sites.ts), so a
  * call that ran without asking never counts as one.
  */
@@ -81,7 +93,7 @@ export function rememberYes(
   auth: Parameters<typeof personOf>[0],
   call: { readonly name: string; readonly input?: unknown } | undefined,
 ) {
-  if (call?.name !== "browser_act") return;
+  if (call?.name !== "browser_act" && call?.name !== "computer") return;
   const yes = yesTo(auth, (call.input as { site?: unknown } | undefined)?.site);
   if (!yes) return;
   browserState.update((state) =>

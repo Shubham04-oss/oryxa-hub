@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
-import type { Agent, Call, Check, Driver, End, Opening, TurnEvent } from "./driver.ts";
+import type { Agent, Answer, Call, Check, Driver, End, Opening, TurnEvent } from "./driver.ts";
 
 /** The oldest one these walls were tried on. */
 export const oldest = "0.170.0";
@@ -398,10 +398,16 @@ export function codex(
       /** Has the hub run one of its tools, with its own approvals, and puts the answer as Codex does. */
       async function hubs({ tool, arguments: input }: Note) {
         const known = closed ? undefined : tools?.().find(({ name }) => name === tool);
-        const { output, isError } = known
+        const { output, isError, picture }: Answer = known
           ? await known.run(input ?? {}, calls.signal)
           : { output: "There is no such tool any more.", isError: true };
-        return { contentItems: [{ type: "inputText", text: output }], success: !isError };
+        const seen = picture
+          ? [{ type: "inputImage", imageUrl: `data:image/jpeg;base64,${picture}` }]
+          : [];
+        return {
+          contentItems: [{ type: "inputText", text: output }, ...seen],
+          success: !isError,
+        };
       }
 
       function launch(app: { codex: string; path: string }): Live {

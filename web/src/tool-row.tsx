@@ -78,6 +78,7 @@ const ICONS: Record<string, IconName> = {
   read_page: "page",
   browser_open: "globe",
   browser_act: "globe",
+  computer: "screen",
   change_profile: "person",
   ask_question: "chat",
 };
@@ -686,9 +687,14 @@ function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
 
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
 const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
-/** A step in the browser refused because the person had the page (agent/lib/browser.ts). */
+/** A step in the browser, or with the mouse and the keys of the computer round it (agent/tools/). */
+export const isOnScreen = (part: Part): part is EveToolPart =>
+  part.type === "tool" && (part.name === "computer" || part.name.startsWith("browser_"));
+/** One refused because the person had the page (agent/lib/browser.ts). */
 export const isPageHeld = (part: Part): part is EveToolPart =>
-  part.type === "tool" && part.name.startsWith("browser_") && part.error?.name === "PageHeld";
+  isOnScreen(part) && part.error?.name === "PageHeld";
+/** The ones that change something, and so ask once for each site. */
+export const isActing = (name?: string) => name === "browser_act" || name === "computer";
 const held = (call: EveToolPart) => call.error?.name === "PageHeld";
 const appCallFailed = (call: EveToolPart) =>
   call.state === "completed" &&
@@ -769,7 +775,12 @@ function why({ name, error }: EveToolPart): string {
 function step(call: EveToolPart, live: boolean): Step {
   const { callId: id, input, output } = call;
   const action = words(input, "action");
-  const icon = call.name === "browser_act" ? (action === "type" ? "keys" : "tap") : iconOf(call);
+  const icon =
+    isActing(call.name) && action !== "look"
+      ? action === "type" || action === "press"
+        ? "keys"
+        : "tap"
+      : iconOf(call);
   const plain = { id, icon, text: labelOf(call) } as const;
   if (unfinished(call) || call.state === "cancelled")
     return live && call.state !== "cancelled"
@@ -817,11 +828,11 @@ function step(call: EveToolPart, live: boolean): Step {
   }
   // Every word it typed on a site, not only where.
   const typed = words(input, "text");
-  if (call.name === "browser_act" && typed)
-    return {
-      ...plain,
-      text: `${action === "type" ? "Typed" : "Chose"} “${typed}” in “${words(input, "name")}”`,
-    };
+  if (isActing(call.name) && typed) {
+    const where = words(input, "name") || words(input, "what");
+    const did = `${action === "type" ? "Typed" : "Chose"} “${typed}”`;
+    return { ...plain, text: where ? `${did} in “${where}”` : did };
+  }
   if (call.name === "ask_question")
     return {
       ...plain,
@@ -854,10 +865,12 @@ function sentence(calls: readonly EveToolPart[]): string {
   if (searches) out.push(`searched ${times(searches)}`);
   const pages = named("read_page").length;
   if (pages) out.push(`read ${plural(pages, "page")}`);
-  const steps = done.filter((c) => c.name.startsWith("browser_"));
+  const steps = done.filter(isOnScreen);
   const sites = [...new Set(steps.map(siteOf).filter(Boolean))].join(" and ");
-  if (steps.length > 1) out.push(`used ${sites || "the browser"}`, `${steps.length} steps`);
-  else for (const { label } of steps) out.push(lower(label));
+  if (steps.length > 1) {
+    const all = steps.every((c) => c.name === "computer") ? "the computer" : "the browser";
+    out.push(`used ${sites || all}`, `${steps.length} steps`);
+  } else for (const { label } of steps) out.push(lower(label));
   const answers = named("ask_question").map((c) => words(c.output, "answer"));
   const answered = answers.filter((answer) => answer && answer !== YOU_DECIDE).length;
   if (answered) out.push(`you answered ${plural(answered, "question")}`);
@@ -931,7 +944,7 @@ export function toolRow(
     ...rest,
   });
   if (now && live) {
-    const on = now.name === "browser_act" && siteOf(now);
+    const on = isActing(now.name) && siteOf(now);
     const tail = on ? `on ${on}` : steps[1] && `Step ${steps.length}`;
     return row(doing(now), { live: true, tail });
   }
@@ -947,7 +960,7 @@ export function toolRow(
     if (!declined(no))
       return row(upper([did, lower(doing(no)), "refused"].filter(Boolean).join(", ")));
     if (!onlyLooked) return row(`${did}, then you said no`);
-    const so = no.name === "browser_act" ? "it only looked" : "nothing changed";
+    const so = isActing(no.name) ? "it only looked" : "nothing changed";
     return row(`You said no, so ${so}`);
   }
   // Nothing worked: it names what failed.

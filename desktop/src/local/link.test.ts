@@ -543,8 +543,8 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(await first, { output: "one", isError: false });
       const two = await called(2);
       assert.deepEqual([calls()[1]?.at, calls()[1]?.n, calls()[1]?.input], [2, 1, {}]);
-      lines[0]?.down(result(3, two, "two"));
-      assert.deepEqual(await second, { output: "two", isError: false });
+      lines[0]?.down({ ...result(3, two, "two"), picture: "anBn" } as Down);
+      assert.deepEqual(await second, { output: "two", isError: false, picture: "anBn" });
     });
 
     test("one cut short may have run, and one that waited behind it did not", async () => {

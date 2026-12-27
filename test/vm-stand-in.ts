@@ -229,6 +229,13 @@ export async function startVmStandIn(
   const state = {
     down: false,
     asleep: false,
+    /** What its screen shows besides a picture, or why a step on it is refused. */
+    screen: {} as { held?: string; url?: string; title?: string; error?: string },
+    /** Called as a step on it comes in, which is then never answered. */
+    hangs: undefined as (() => void) | undefined,
+    /** Every step it was told to end, and each it was asked for, by the hub's ids. */
+    stopped: [] as unknown[],
+    steps: [] as unknown[],
   };
 
   async function vmFor(orgId: string, personId: string): Promise<UserVmRecord> {
@@ -639,6 +646,28 @@ export async function startVmStandIn(
         return;
       }
       sendJson(res, 200, { ok: true, ...vm.page });
+      return;
+    }
+    if (pathname === "/v1/browser/computer") {
+      const { id, ...step } = body;
+      if (step.action === "stop") {
+        state.stopped.push(id);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      state.steps.push(id);
+      if (state.hangs) {
+        state.hangs();
+        return;
+      }
+      const { error, ...screen } = state.screen;
+      if (error) {
+        sendJson(res, 400, { ok: false, code: "page_refused", error });
+        return;
+      }
+      // Its picture is what it was asked, so a test can read it.
+      const picture = Buffer.from(JSON.stringify(step)).toString("base64");
+      sendJson(res, 200, { ok: true, ...screen, ...(!screen.held && { picture }) });
       return;
     }
     if (pathname === "/v1/browser/act") {

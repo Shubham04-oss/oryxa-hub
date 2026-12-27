@@ -571,9 +571,9 @@ The row events name their rows by id, never by name: an organization's name is t
 - `connection.connected` and `connection.disconnected`: the app and our row, never Composio's ids or
   whose account it is. Replacing an app's older connection is part of the new one's
   `connection.connected`.
-- `tool.used`: one web search, page read, step in the browser, cloud sandbox call, or call of a
-  connected app's tool. `tool` is `web_search`, `read_page`, `browser_open`, `browser_look`,
-  `browser_act`, `bash`, `read_file`, `write_file`, `edit_file`, or one of the closed list in
+- `tool.used`: one web search, page read, step in the browser or with the cloud computer's mouse and
+  keys, cloud sandbox call, or call of a connected app's tool. `tool` is `web_search`, `read_page`,
+  `browser_open`, `browser_look`, `browser_act`, `computer`, `bash`, `read_file`, `write_file`, `edit_file`, or one of the closed list in
   `agent/lib/apps.ts` (`gmail__GMAIL_SEND_EMAIL`), whose calls are `ok` or `failed`, with a
   `duration_ms` that includes any wait for the person's yes; `outcome` is `ok`, `refused` (an
   address or path the tool may not reach, a page that is not text, or a step it may not take, as

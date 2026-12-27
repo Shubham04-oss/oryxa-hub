@@ -657,6 +657,9 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1_2", { type: "text", value: "Done" });
     const more = askedIn([...prompt, done, user("Wait")]);
     assert.equal("text" in more && more.text, "Wait");
+    // A step on the cloud computer brings its picture, by the hub's own id for the call.
+    const seen = askedIn([...prompt, done], (id) => `the picture of ${id}`);
+    assert.equal("call" in seen && seen.picture, "the picture of c1_2");
     const cloud = askedIn([user("One"), call("c1"), answer("c1", { type: "text", value: "x" })]);
     assert.equal("text" in cloud && cloud.text, "One");
   });
@@ -1063,10 +1066,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   /** The Mac and the model of one turn of a new person's. */
-  async function onTheirMac() {
+  async function onTheirMac(browses = true) {
     const { person } = await newPerson();
     const rests: Parameters<PostRest>[0][] = [];
-    const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest)));
+    const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest), browses));
     const mac = wake();
     const { model } = macModel({
       person,
@@ -1074,6 +1077,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       app: "claude",
       session: "ses_a",
       turn: "turn_1",
+      browses,
     });
     let n = 0;
     let at = 1;
@@ -1327,7 +1331,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
 
   const TOOLS = [
     ...["eve__search", "eve__tool", "connect_app", "change_profile", "morning_brief"],
-    ...["browser_open", "browser_look", "browser_act"],
+    ...["browser_open", "browser_look", "browser_act", "computer"],
     ...["person__remember", "person__forget", "person__list"],
   ];
   /** The hub's own tools kept off the Mac: the Mac's agent has its own shell, files and web. */
@@ -1362,6 +1366,30 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const [down] = mac.asked();
     assert.ok(down?.type === "turn");
     assert.deepEqual(down.tools.map(({ name }) => name).sort(), [...TOOLS].sort());
+  });
+
+  test("an app too old to show its agent a picture is not offered the computer", async () => {
+    const { mac, model } = await onTheirMac(false);
+    const tools = ["computer", "browser_look"].map((name) => ({ ...OFFERED[0], name }));
+    void partsOf(await model.doStream({ prompt: [user("Hi")], tools } as never));
+    await settle();
+    const [down] = mac.asked();
+    assert.deepEqual(down?.type === "turn" && down.tools.map(({ name }) => name), ["browser_look"]);
+  });
+
+  test("a Mac off the line for a moment may still call the computer once it is back", async () => {
+    const { mac, model, say, next, wake } = await onTheirMac();
+    const tools = [{ ...OFFERED[0], name: "computer" }];
+    await mac.leave();
+    next(2);
+    const reply = partsOf(await model.doStream({ prompt: answered("Hi"), tools } as never));
+    wake();
+    await settle();
+    say({ type: "call", call: "c2", tool: "computer", input: { action: "look" } });
+    const called = (await reply).flatMap((part) =>
+      part.type === "tool-call" ? [part.toolName] : [],
+    );
+    assert.deepEqual(called, ["computer"]);
   });
 
   /** What comes of one call the Mac sends up, on a turn's first step and on the one after an answer. */

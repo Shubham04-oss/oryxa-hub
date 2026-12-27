@@ -23,6 +23,7 @@ import type { Act } from "#lib/mac-link.ts";
 import {
   askFirst,
   askForApps,
+  askForComputer,
   onlyTheRequester,
   permissionOf,
   SCHEDULED_APPROVAL_DENIED,
@@ -344,6 +345,15 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       type: "denied",
       reason: "Only a signed-in person's agent can change this.",
     });
+    // The mouse and the keys share it, and ask for any other site. The Files window is no site.
+    const hands = (address?: string) =>
+      askForComputer({
+        ...{ toolName: "computer", toolInput: { action: "click", site: address } },
+        session: { auth: { current: caller(ada) } },
+      } as unknown as Parameters<typeof askForComputer>[0]);
+    assert.equal(await hands("hetzner.com"), "approved");
+    assert.equal(await hands("accounts.hetzner.com"), "user-approval");
+    assert.equal(await hands(), "not-applicable");
     yes = [];
     await permit(ada, "do_anything");
     assert.equal(await asked(caller(ada), "hetzner.com"), "approved");
