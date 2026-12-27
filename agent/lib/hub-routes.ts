@@ -39,6 +39,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
+import { toolsFor } from "#lib/tools.ts";
 import { VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
@@ -864,6 +865,20 @@ export function hubHandlers(
     saveBrief: route(async (request, person, { invokeTool }: ToolContext) => {
       await saveBrief(person, briefTimeIn(await body(request)), invokeTool);
       return answer(200, { ok: true });
+    }),
+
+    /** Only to show, so who answers is what the page says: `seated` alone decides for a message. */
+    tools: route(async (request) => {
+      const { searchParams: asked } = new URL(request.url);
+      const browses = asked.get("can") === "browse";
+      return answer(200, {
+        tools: toolsFor({
+          app: SEATS.find((seat) => seat === asked.get("seat")),
+          // As `seated` has it.
+          cloud: browses && asked.get("work") !== "mac",
+          browses,
+        }),
+      });
     }),
 
     connections: appsRoute(async (_request, person, _context, composio) =>

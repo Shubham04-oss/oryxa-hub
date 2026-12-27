@@ -3,19 +3,20 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   type App,
-  type Check,
+  check,
   comesBack,
+  type Look,
   type Shortcut,
   signIn,
-  signInUnderWay,
   type ThisMac,
+  useLooks,
 } from "../data/this-mac.ts";
 import { Menu } from "../menu.tsx";
 import { Button, Icon, NotSaved, Switch, useSave } from "../ui.tsx";
 
 // Where a Mac app that can't change it keeps what the agent makes, and any other to begin with:
 // desktop/src/settings.ts.
-const firstWorkspace = "~/Oryxa/Workspace";
+export const firstWorkspace = "~/Oryxa/Workspace";
 
 // The page items and the panel in the Mac app's menu: desktop/src/main.ts.
 const shortcuts = [
@@ -87,7 +88,7 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
 }
 
 /** Each app: its name, the program it needs on the Mac, where to get that, and its own logo. */
-const apps = {
+export const apps = {
   claude: {
     name: "Claude",
     program: "Claude Code",
@@ -191,9 +192,7 @@ function QuickAsk({ mac }: { mac: ThisMac }) {
   );
 }
 
-type Look = Check | { status: "checking" | "signing" | "no_answer" };
-
-function lineOf(look: Look, program: string): string {
+export function lineOf(look: Look, program: string): string {
   switch (look.status) {
     case "checking":
       return "Checking";
@@ -219,26 +218,11 @@ function lineOf(look: Look, program: string): string {
 /** The person's own Claude or Codex: what it can do now, and the one button that helps. */
 function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
   const { name, program, get, logo } = apps[app];
-  const [look, setLook] = useState<Look>({ status: "checking" });
-  const check = useCallback(() => {
-    setLook({ status: "checking" });
-    return mac.check(app).then(setLook, () => setLook({ status: "no_answer" }));
-  }, [mac, app]);
-  const waitForSignIn = useCallback(
-    (answer: Promise<Check>) => {
-      setLook({ status: "signing" });
-      // A sign-in that broke says nothing about the app, so look again.
-      return answer.then(setLook, check);
-    },
-    [check],
-  );
-  useEffect(() => {
-    const answer = signInUnderWay(app);
-    void (answer ? waitForSignIn(answer) : check());
-  }, [app, check, waitForSignIn]);
+  const look = useLooks(mac)[app];
+  useEffect(() => void check(mac, app, true), [mac, app]);
 
   const again = (
-    <Button small onClick={() => void check()}>
+    <Button small onClick={() => void check(mac, app, true)}>
       Check again
     </Button>
   );
@@ -252,7 +236,7 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
     ),
     signing: <Icon name="spinner" size={20} />,
     signed_out: (
-      <Button small kind="do" onClick={() => void waitForSignIn(signIn(mac, app))}>
+      <Button small kind="do" onClick={() => void signIn(mac, app)}>
         Sign in
       </Button>
     ),
@@ -283,9 +267,9 @@ function OwnPlan({ mac, app }: { mac: ThisMac; app: App }) {
       </span>
       <span className="settings-what" role="status">
         <strong>{name}</strong>
-        <span className="settings-line">{lineOf(look, program)}</span>
+        <span className="settings-line">{look.again ? "Checking" : lineOf(look, program)}</span>
       </span>
-      {buttons[look.status]}
+      {!look.again && buttons[look.status]}
     </div>
   );
 }

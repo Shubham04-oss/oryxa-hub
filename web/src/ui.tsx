@@ -196,6 +196,7 @@ const icons = {
   check: "M5 12.5l4.5 4.5L19 7.5",
   chevron: "M6 9l6 6 6-6",
   close: "M6 6l12 12M18 6L6 18",
+  cloud: "M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11.6 3.5 3.5 0 0 0 7 18.5z",
   cross: "M7 7l10 10M17 7L7 17",
   expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   forward: "M9 6l6 6-6 6",

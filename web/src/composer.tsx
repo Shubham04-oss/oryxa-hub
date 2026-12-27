@@ -1,8 +1,15 @@
 // The box you type in, as the design canvas draws it (Composer): files above the words, Stop while
 // your agent answers, and Send once there is something to send.
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
 import type { FilePart } from "./data/chats.ts";
-import { type App, canPickWork, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
+import {
+  canPickWork,
+  checkBoth,
+  type Seat,
+  type ThisMac,
+  useLooks,
+  type Work,
+} from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
 import { Button, Icon } from "./ui.tsx";
 
@@ -145,11 +152,6 @@ export function Composer(props: {
 
 const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 
-// Which of the person's own apps can answer, by the Mac that said so: every conversation draws its
-// own box, and none should wait a second for its picker.
-// ponytail: one that stops being ready stays listed until the window reloads; its reply says why.
-const found = new WeakMap<ThisMac, readonly App[]>();
-
 const works = { cloud: "Cloud computer", mac: "This Mac" };
 
 /**
@@ -163,34 +165,17 @@ export function SeatPicker(props: {
   onPick(seat: Seat, work: Work): void;
 }) {
   const { mac, seat, work } = props;
-  const [ready, setReady] = useState(() => found.get(mac) ?? []);
+  const looks = useLooks(mac);
   useEffect(() => {
-    let live = true;
-    const look = () => {
-      for (const app of ["claude", "codex"] as const) {
-        if (found.get(mac)?.includes(app)) continue;
-        mac.check(app).then(
-          ({ status }) => {
-            if (status !== "ready") return;
-            const now = [...(found.get(mac) ?? []).filter((was) => was !== app), app];
-            found.set(mac, now);
-            if (live) setReady(now);
-          },
-          () => undefined,
-        );
-      }
-    };
+    const look = () => checkBoth(mac);
     look();
     // Installing one, or signing in to it, happens outside this window.
     addEventListener("focus", look);
-    return () => {
-      live = false;
-      removeEventListener("focus", look);
-    };
+    return () => removeEventListener("focus", look);
   }, [mac]);
   // The one picked is always there, so the person can always see it and move off it.
   const offered = (["claude", "codex", "cloud"] as const).filter(
-    (one) => one === "cloud" || one === seat || ready.includes(one),
+    (one) => one === "cloud" || one === seat || looks[one].status === "ready",
   );
   if (offered.length < 2) return null;
   const onMac = seat !== "cloud" && work === "mac";

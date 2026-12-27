@@ -291,6 +291,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(turn.first), new RegExp(composio.settings.apiKey));
     assert.ok(!JSON.stringify(turn.first).includes(composio.url));
 
+    // By this name the web app tells the person's own plan from our cloud (web/src/pages/chat.tsx).
+    const started = await until("its model", () =>
+      turn.facts.find(({ type }) => type === "model.started"),
+    );
+    assert.equal(started.data.modelId, "mac/claude");
+
     const card = await turn.asked();
     assert.match(card.request.prompt, /^Send an email with Gmail\?\nRecipient email: bob@/);
     assert.deepEqual(composio.used, [], "nothing before the yes");

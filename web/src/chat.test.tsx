@@ -21,6 +21,7 @@ import {
   waitingFor,
   wholeReplies,
 } from "./pages/chat.tsx";
+import { ThisMacTab } from "./pages/this-mac.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
@@ -47,6 +48,7 @@ vi.mock("eve/react", () => ({
 vi.mock("eve/events", () => ({
   openInteractions: (view: { prompts?: unknown[] }) => view.prompts ?? [],
   activeTurn: (view: { active?: unknown }) => view.active,
+  runs: (view: { runs?: unknown[] }) => view.runs ?? [],
   turns: (view: { turns?: unknown[] }) => view.turns ?? [],
   turn: () => undefined,
   call: () => undefined,
@@ -1227,6 +1229,95 @@ describe("who answers", () => {
     // Nobody's pick is nobody's.
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "", seat: "claude" }));
     expect(keptSeat("")).toBe("cloud");
+  });
+
+  const now = async (as: object) => {
+    Object.assign(eve.now, as);
+    await act(async () => eve.redraw());
+    return panel.who;
+  };
+
+  it("tells the panel who answers: the pick, and in a turn under way the model it runs on", async () => {
+    onMac("claude");
+    const { at } = await open({}, <PanelProbe />);
+    // An app without a Browser works on its Mac.
+    expect(panel.who).toEqual({ seat: "cloud", work: "mac", answers: true });
+    await pick(at, "Our cloud", "Claude");
+    expect(panel.who).toEqual({ seat: "claude", work: "mac", answers: true });
+    const turnOn = (...models: (string | undefined)[]) => ({
+      status: "busy",
+      view: { active: { turnId: "t1" }, runs: models.map((modelId) => ({ modelId })) },
+    });
+    // Asked of our cloud, from here before the pick or from another window.
+    expect((await now(turnOn("dynamic/any-route")))?.seat).toBe("cloud");
+    // Its next step has no model yet.
+    expect((await now(turnOn("dynamic/any-route", undefined)))?.seat).toBe("cloud");
+    await pick(at, "Claude", "Our cloud");
+    // It is answering, whatever the Mac last said of it.
+    expect(await now(turnOn("mac/codex"))).toMatchObject({ seat: "codex", answers: true });
+    expect((await now(turnOn()))?.seat).toBe("cloud");
+    // Until it has caught up, nobody can say who is at work in it.
+    expect(await now({ status: "resuming", view: {} })).toBeUndefined();
+  });
+
+  it("says their plan cannot answer when it is not ready, or its last reply said it is used up", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    const mac = onMac();
+    await open({}, <PanelProbe />);
+    expect(panel.who).toMatchObject({ seat: "claude", answers: false });
+    mac.ready.push("claude");
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(panel.who?.answers).toBe(true);
+    const ended = (id: string, words: string) => ({
+      messages: [{ id, role: "assistant", parts: [{ type: "text", text: words, state: "done" }] }],
+    });
+    // The Mac forgets one with no time to it, and says it is ready.
+    const used = "Half of it.\n\nYour Claude plan is used up for now.";
+    expect((await now(ended("m1", used)))?.answers).toBe(false);
+    expect((await now(ended("m2", "All done.")))?.answers).toBe(true);
+    // Looked at again after a reply that says so, as it was ready before.
+    mac.ready.length = 0;
+    const out =
+      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+    expect((await now(ended("m3", out)))?.answers).toBe(false);
+  });
+
+  it("where it works is the turn's own, and a new pick is for the next one", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac("claude");
+    Object.assign(window.thisMac as object, { browser: { watch: () => noop, place: noop } });
+    const { at } = await open({}, <PanelProbe />);
+    expect(panel.who?.work).toBe("cloud");
+    const turn = (turnId: string) => ({ status: "busy", view: { active: { turnId } } });
+    await now(turn("t1"));
+    await press("button", "Who answers: Claude", at);
+    await press("menuitemradio", "This Mac");
+    expect(panel.who?.work).toBe("cloud");
+    expect((await now(turn("t2")))?.work).toBe("mac");
+    await press("button", "Who answers: Claude, working on this Mac", at);
+    await press("menuitemradio", "Cloud computer");
+    expect((await now({ status: "idle", view: {} }))?.work).toBe("cloud");
+  });
+
+  it("knows what Settings found out of their plan, and a sign-in there", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    const mac = onMac("claude");
+    const signIn = vi.fn(async () => ({ status: "ready" as const }));
+    Object.assign(window.thisMac as object, {
+      signIn,
+      version: async () => "0.3.0",
+      opensAtLogin: async () => false,
+    });
+    await open({}, <PanelProbe />);
+    expect(panel.who?.answers).toBe(true);
+    // Signed out since, outside the app.
+    mac.ready.length = 0;
+    const settings = await draw(<ThisMacTab mac={window.thisMac as ThisMac} />);
+    expect(settings.textContent).toContain("You’re signed out.");
+    expect(panel.who?.answers).toBe(false);
+    await press("button", "Sign in", named("group", "Claude", settings) as HTMLElement);
+    expect(signIn).toHaveBeenCalledExactlyOnceWith("claude");
+    expect(panel.who?.answers).toBe(true);
   });
 
   it("the one picked stays there to move off, when it can no longer answer", async () => {

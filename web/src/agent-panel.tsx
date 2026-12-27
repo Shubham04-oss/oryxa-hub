@@ -1,5 +1,5 @@
 // The panel on the right: the agent of the open conversation, and one thing about it at a time. Its
-// conversations, the Mac's Browser, its computer, what it may do and what its job is.
+// conversations, the Mac's Browser, its computer, what it may do, what its job is and what it can use.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tabs } from "@base-ui/react/tabs";
@@ -14,6 +14,7 @@ import { MacBrowser } from "./mac-browser.tsx";
 import { catchFocus, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { type Day, Sessions } from "./sessions.tsx";
+import { Tools } from "./tools.tsx";
 import {
   Button,
   Icon,
@@ -33,6 +34,7 @@ const views: Record<PanelView, { name: string; icon: IconName }> = {
   computer: { name: "Computer", icon: "screen" },
   permission: { name: "Permission", icon: "shield" },
   job: { name: "Job", icon: "job" },
+  tools: { name: "Tools", icon: "apps" },
 };
 
 /** What the agent is doing, in the words the panel says it with. */
@@ -130,6 +132,7 @@ export function AgentPanel(props: {
         {view === "job" && (
           <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
         )}
+        {view === "tools" && <Tools />}
       </Tabs.Panel>
     </Tabs.Root>
   );
@@ -138,6 +141,7 @@ export function AgentPanel(props: {
 function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name: Draft }) {
   const { agent, state, name } = props;
   const { justMade } = useAgents();
+  const { who } = usePanel();
   const pencil = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
@@ -199,6 +203,16 @@ function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name
       )}
       <p className="face-state" data-state={state}>
         {state}
+        {/* Only the Mac app has the person's own plan to tell our cloud from. */}
+        {window.thisMac && who?.answers && state !== "Cannot be reached" && (
+          <>
+            <span className="face-dot" aria-hidden="true">
+              ·
+            </span>
+            {who.seat === "cloud" && <Icon name="cloud" size={13} />}
+            {who.seat === "cloud" ? "Our cloud" : "Your plan"}
+          </>
+        )}
       </p>
     </>
   );
