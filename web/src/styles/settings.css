@@ -11,17 +11,13 @@
   position: fixed;
   inset: 0;
   z-index: 30;
-  width: min(720px, calc(100vw - 32px));
-  height: min(540px, calc(100dvh - 2 * var(--header-height)));
+  width: min(1000px, calc(100vw - 32px));
+  height: min(700px, calc(100dvh - 2 * var(--header-height)));
   margin: auto;
   overflow: hidden;
-  background: #171717;
-  border-radius: var(--radius-window);
-  box-shadow: var(--line-float);
-}
-
-.mac-app .settings {
   background: #1c1c1c;
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-float);
 }
 
 /* A question asked in the window dims the window alone: the rest is dim already. */
@@ -39,24 +35,25 @@
 
 .settings-close {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 18px;
+  right: 18px;
 }
 
 .settings-tabs {
   display: grid;
-  grid-template-columns: 164px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   height: 100%;
 }
 
 .settings-nav {
-  padding: 22px 8px 10px;
+  padding: 20px 12px 14px;
   overflow-y: auto;
   background: #00000038;
+  box-shadow: inset -1px 0 0 #ffffff12;
 }
 
 .settings-nav h1 {
-  padding: 0 12px;
+  padding: 0 10px;
   font: var(--type-label);
   font-weight: 600;
   letter-spacing: 0;
@@ -71,9 +68,8 @@
 }
 
 .settings-group {
-  padding: 10px 12px 4px;
+  padding: 14px 10px 4px;
   font: var(--type-caption);
-  font-weight: 600;
   color: var(--ink-faint);
 }
 
@@ -85,15 +81,15 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 12px;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
   font: var(--type-label);
   color: var(--ink-muted);
   white-space: nowrap;
   background: none;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-field);
 }
 
 .settings-tab[data-active] {
@@ -104,10 +100,8 @@
 .settings-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
   min-width: 0;
   min-height: 0;
-  padding: 20px 20px 0;
   font: var(--type-label);
 }
 
@@ -119,31 +113,52 @@
 /* Clear of the close button. */
 .settings-panel > header {
   flex-shrink: 0;
-  padding-right: 40px;
+  min-height: 76px;
+  padding: 18px 64px 12px 28px;
+}
+
+.settings-panel h2 {
+  font: 600 20px / 26px var(--font-sans);
+  letter-spacing: -0.02em;
 }
 
 .settings-panel h3 {
-  padding-left: 4px;
-  margin-bottom: -4px;
+  margin: 8px 0 -4px;
   font: var(--type-label);
   font-weight: 600;
   letter-spacing: 0;
+}
+
+:where(.settings-scroll) > h3:first-child {
+  margin-top: 0;
 }
 
 .settings-panel strong {
   font-weight: 600;
 }
 
-/* Out to the sides by what a focus ring needs, so it is never cut. */
 .settings-scroll {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   min-height: 0;
-  padding: 0 4px 20px;
-  margin: 0 -4px;
+  padding: 6px 28px 28px;
   overflow-y: auto;
+}
+
+/* Two cards, or two short lists, beside each other while there is room. */
+.settings-pair {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+}
+
+.settings-pair > section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .settings-line {
@@ -158,7 +173,6 @@ header > .settings-line {
 }
 
 .settings-note {
-  padding-left: 4px;
   margin-top: -4px;
   font: var(--type-caption);
   font-weight: 400;
@@ -169,24 +183,29 @@ header > .settings-line {
   flex-shrink: 0;
   margin: 0;
   background: var(--wash-soft);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-box);
+  box-shadow: var(--line-card);
 }
 
 .settings-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 40px;
-  padding: 6px 8px 6px 14px;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 14px 8px 16px;
 }
 
-.settings-row.two-lines {
-  min-height: 50px;
+.settings-row:is(.two-lines, .workspace) {
+  min-height: 56px;
 }
 
 .settings-row + .settings-row {
   box-shadow: var(--line-row);
+}
+
+.settings-pair > .settings-box {
+  box-shadow: var(--line-card);
 }
 
 .settings-row :is(dt, label) {
@@ -215,13 +234,23 @@ header > .settings-line {
   overflow-wrap: anywhere;
 }
 
-.settings-card {
-  gap: 12px;
-  min-height: 58px;
-  padding: 10px 13px;
+/* A long path, and two buttons under it. */
+.workspace {
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-start;
 }
 
-.settings-card strong {
+.workspace > .settings-what {
+  flex-basis: 100%;
+}
+
+.settings-card {
+  min-height: 64px;
+  padding: 11px 14px 11px 12px;
+}
+
+:is(.settings-card, .app-card) strong {
   font-size: 14px;
   line-height: 20px;
 }
@@ -230,16 +259,12 @@ header > .settings-line {
   gap: 0;
 }
 
-.settings-card a.btn {
-  padding: 0 14px;
-}
-
 .settings-face {
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   font: 600 16px / 20px var(--font-sans);
   background: var(--wash-strong);
   border-radius: 50%;
@@ -247,6 +272,7 @@ header > .settings-line {
 
 .settings-face:has(svg) {
   background: var(--wash);
+  border-radius: var(--radius-box);
 }
 
 .settings-ok {
@@ -263,6 +289,35 @@ header > .settings-line {
   gap: 8px;
 }
 
+/* An app: its logo, what it does, and its button at the foot. */
+.app-grid {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  gap: 14px;
+}
+
+.app-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 164px;
+  padding: 16px;
+}
+
+.app-card .settings-ok {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  font: var(--type-caption);
+}
+
+.app-card a.btn {
+  padding: 0 14px;
+}
+
 .logo-claude {
   fill: var(--claude);
 }
@@ -272,8 +327,7 @@ header > .settings-line {
 }
 
 .shortcuts .settings-row {
-  min-height: 34px;
-  padding-block: 4px;
+  min-height: 42px;
 }
 
 .shortcuts dd {
@@ -283,26 +337,37 @@ header > .settings-line {
 .shortcuts kbd {
   display: grid;
   place-items: center;
-  min-width: 26px;
-  height: 26px;
-  font: var(--type-label);
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  font: var(--type-caption);
   background: var(--wash);
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
 }
 
-/* You: the day as a dial, and the same in words. */
+/* You: the day as a dial, and the same in words beside it. */
 .day {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 14px;
+}
+
+.day > .settings-box {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.day > .day-face {
+  display: grid;
+  flex-basis: 388px;
+  place-items: center;
+  padding: 24px 0;
 }
 
 .day-dial {
   position: relative;
-  flex-shrink: 0;
-  width: 176px;
-  height: 176px;
-  margin: 2px auto 0;
+  width: 340px;
+  height: 340px;
 }
 
 .day-dial > svg {
@@ -312,7 +377,7 @@ header > .settings-line {
 
 .day-ring {
   stroke: var(--surface-300);
-  stroke-width: 18;
+  stroke-width: 26;
   stroke-linecap: round;
 }
 
@@ -326,7 +391,7 @@ header > .settings-line {
 
 .day-hour {
   position: absolute;
-  width: 20px;
+  width: 24px;
   font: var(--type-caption);
   color: var(--ink-faint);
   text-align: center;
@@ -334,8 +399,8 @@ header > .settings-line {
 
 .day-planet {
   position: absolute;
-  top: 55px;
-  left: 55px;
+  top: 108px;
+  left: 108px;
   display: block;
 }
 
@@ -349,12 +414,12 @@ header > .settings-line {
   position: absolute;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
-  box-shadow: 0 0 0 3px #171717;
+  box-shadow: 0 0 0 3px #1c1c1c;
   touch-action: none;
 }
 
@@ -375,20 +440,19 @@ header > .settings-line {
 }
 
 .day-handle.work::before {
-  background: #171717;
+  background: #1c1c1c;
 }
 
 /* Above the others, which it can lie under: work often starts as the quiet hours end. */
 .day-handle[data-picked] {
   z-index: 1;
   box-shadow:
-    0 0 0 3px #171717,
+    0 0 0 3px #1c1c1c,
     0 0 0 5px var(--ink);
 }
 
 .day .settings-row {
-  min-height: 38px;
-  padding-block: 5px;
+  min-height: 56px;
 }
 
 .day-word,
@@ -416,17 +480,17 @@ header > .settings-line {
 }
 
 :is(.day-name, .day-time, .day-zone) {
-  height: 28px;
+  height: 30px;
   font: var(--type-label);
   color: var(--ink);
   background: var(--wash);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-field);
 }
 
 .day-name {
-  width: 148px;
-  padding: 0 13px;
+  width: 160px;
+  padding: 0 11px;
   outline: none;
 }
 
@@ -449,8 +513,8 @@ header > .settings-line {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  width: 148px;
-  padding: 0 10px 0 13px;
+  width: 160px;
+  padding: 0 8px 0 11px;
   white-space: nowrap;
 }
 
@@ -463,27 +527,48 @@ header > .settings-line {
   color: var(--ink-muted);
 }
 
-/* Notifications: how one looks, on a desk of its own. */
+/* Notifications: how one looks, at the top right of a Mac's desk with a window open. */
 .notify-look {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   gap: 8px;
-  align-items: center;
-  justify-content: center;
-  height: 172px;
+  align-items: flex-end;
+  height: 340px;
+  padding: 38px 14px;
+  overflow: hidden;
   background:
-    radial-gradient(70% 90% at 96% 10%, #6e6e6e, #0000 70%),
-    radial-gradient(60% 80% at 2% 96%, #565656, #0000 70%), #2a2a2a;
-  border-radius: var(--radius-card);
+    linear-gradient(#0000004d, #0000004d) 0 0 / 100% 24px no-repeat,
+    radial-gradient(60% 90% at 88% 0%, #7a7a7a, #0000 70%),
+    radial-gradient(60% 90% at 4% 100%, #5c5c5c, #0000 70%),
+    #2a2a2a;
+  border-radius: var(--radius-box);
+  box-shadow: inset 0 0 0 1px #ffffff17;
+}
+
+.notify-look::before {
+  content: "";
+  position: absolute;
+  top: 72px;
+  left: 40px;
+  width: 420px;
+  height: 320px;
+  background:
+    radial-gradient(circle at 16px 16px, #ffffff33 4.5px, #0000 5px),
+    radial-gradient(circle at 31px 16px, #ffffff33 4.5px, #0000 5px),
+    radial-gradient(circle at 46px 16px, #ffffff33 4.5px, #0000 5px), #141414b3;
+  border-radius: var(--radius-box);
+  box-shadow: inset 0 0 0 1px #ffffff1f;
 }
 
 .notify-one {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: min(300px, 100% - 16px);
-  padding: 10px 12px;
+  gap: 11px;
+  width: min(316px, 100%);
+  padding: 12px 14px;
   font-weight: 400;
   background: #3a3a3af2;
   border-radius: var(--radius-card);
@@ -525,7 +610,13 @@ header > .settings-line {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 14px;
+}
+
+.settings .field {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-field);
 }
 
 .team-invite-row {
@@ -625,7 +716,7 @@ header > .settings-line {
   color: var(--ink-muted);
   background: none;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-field);
 }
 
 .team-collapse-trigger > .icon {
@@ -676,7 +767,7 @@ header > .settings-line {
 }
 
 .activity-head h3 {
-  margin-bottom: 0;
+  margin: 0;
 }
 
 .activity-audit-head {
@@ -720,9 +811,9 @@ header > .settings-line {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 12px;
+  padding: 14px 16px;
   background: var(--wash-soft);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-box);
   box-shadow: var(--line-card);
 }
 
@@ -733,7 +824,7 @@ header > .settings-line {
 
 .activity-stat dd {
   margin: 0;
-  font: 600 15px / 20px var(--font-sans);
+  font: 600 20px / 26px var(--font-sans);
 }
 
 .activity-table-wrap {
@@ -748,7 +839,7 @@ header > .settings-line {
 
 .activity-table th,
 .activity-table td {
-  padding: 8px 12px;
+  padding: 10px 16px;
   text-align: right;
   white-space: nowrap;
 }
@@ -771,7 +862,7 @@ header > .settings-line {
 
 .activity-table.activity-daily th,
 .activity-table.activity-daily td {
-  padding: 6px 10px;
+  padding: 8px 16px;
 }
 
 .activity-bar-cell {
@@ -827,20 +918,36 @@ header > .settings-line {
   padding-top: 2px;
 }
 
-/* Memory tab: saved items, inline editing, Undo banner, and Forget everything footer. */
+/* Memory tab: a card for each saved item, edited in place, the Undo line, and Forget everything. */
 .memory-list {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
   padding: 0;
+  margin: 0;
   list-style: none;
 }
 
+/* What it says, then when at the foot, with its buttons beside that. */
 .memory-row {
-  align-items: flex-start;
-  padding: 10px 8px 10px 14px;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 116px;
+  padding: 16px 12px 10px 16px;
+}
+
+.memory-row > .settings-what {
+  display: contents;
 }
 
 .memory-text {
-  font: var(--type-label);
-  font-weight: 400;
+  grid-column: 1 / -1;
+  align-self: start;
+  font: 500 14px / 20px var(--font-sans);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -850,10 +957,15 @@ header > .settings-line {
   color: var(--ink-faint);
 }
 
+.memory-row > .settings-actions {
+  grid-column: 2;
+  gap: 2px;
+}
+
 .memory-edit {
   display: flex;
-  flex: 1;
   flex-direction: column;
+  grid-area: 1 / 1 / -1 / -1;
   gap: 8px;
   min-width: 0;
 }
@@ -861,9 +973,8 @@ header > .settings-line {
 .memory-edit .memory-textarea {
   height: auto;
   min-height: 72px;
-  padding: 8px 12px;
+  padding: 8px 11px;
   resize: vertical;
-  border-radius: var(--radius-card);
 }
 
 .memory-edit .settings-actions {
@@ -876,11 +987,11 @@ header > .settings-line {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
-  padding: 6px 6px 6px 14px;
+  min-height: 44px;
+  padding: 6px 8px 6px 16px;
   font: var(--type-label);
   background: var(--card);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-box);
   box-shadow: var(--line-card);
 }
 
@@ -918,7 +1029,7 @@ header > .settings-line {
     width: 100%;
     height: auto;
     margin: 0;
-    border-radius: var(--radius-window) var(--radius-window) 0 0;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
   }
 
   .settings-tabs {

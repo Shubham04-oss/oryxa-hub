@@ -205,14 +205,14 @@ export function AppsView(props: {
             {load.data.length === 0 ? (
               <Empty>No apps available.</Empty>
             ) : (
-              <div className="settings-box">
+              <div className="app-grid">
                 {load.data.map((item) => {
                   const opening = props.connecting === item.app;
                   return (
                     // biome-ignore lint/a11y/useSemanticElements: a card, not a form's fields.
                     <div
                       key={item.app}
-                      className="settings-row settings-card"
+                      className="settings-box app-card"
                       role="group"
                       aria-label={item.name}
                     >

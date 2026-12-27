@@ -314,12 +314,17 @@
   font: var(--type-label);
   color: var(--ink);
   background: var(--menu);
-  border-radius: var(--radius-card);
+  border-radius: 12px;
   outline: 0;
   box-shadow: var(--line-float);
   transform-origin: var(--transform-origin);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
+}
+
+:is(.menu, .question) {
+  --ink-muted: var(--ink-on-frost);
+  --ink-faint: var(--ink-on-frost);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 .menu-row {
@@ -328,7 +333,7 @@
   gap: 8px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 9px;
+  border-radius: var(--radius-field);
   outline: 0;
   cursor: default;
 }
@@ -422,15 +427,15 @@
   z-index: 40;
   display: flex;
   flex-direction: column;
-  width: min(320px, calc(100vw - 32px));
+  width: min(380px, calc(100vw - 32px));
   height: fit-content;
   max-height: calc(100dvh - 32px);
   margin: auto;
-  padding: 18px;
+  padding: 20px;
   overflow-y: auto;
   font: 400 13px / 18px var(--font-sans);
   background: var(--question);
-  border-radius: var(--radius-window);
+  border-radius: var(--radius-card);
   outline: 0;
   box-shadow: var(--line-float);
 }
@@ -468,11 +473,16 @@
   color: var(--ink-muted);
 }
 
+.question .field {
+  height: 32px;
+  border-radius: var(--radius-field);
+}
+
 .question-buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  justify-content: flex-end;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 /* Until the word is typed the button keeps its own weight, so nothing moves when it lights up. */

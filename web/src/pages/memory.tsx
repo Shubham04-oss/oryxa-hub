@@ -370,7 +370,7 @@ export function MemoryTab(props: {
               <Empty>Nothing yet. It saves what matters as you talk.</Empty>
             ) : (
               <>
-                <ul className="settings-box memory-list" aria-label="Saved memories">
+                <ul className="memory-list" aria-label="Saved memories">
                   {load.data.map((item) => {
                     const editing = editingId === item.id;
                     const saving = savingIds.has(item.id);
@@ -380,7 +380,7 @@ export function MemoryTab(props: {
                     const saveDisabled = busy || !trimmed || trimmed.length > MAX_MEMORY_LENGTH;
                     const when = formatSavedAt(item.createdAt, props.timeZone);
                     return (
-                      <li key={item.id} className="settings-row memory-row">
+                      <li key={item.id} className="settings-box memory-row">
                         {editing ? (
                           <form
                             className="memory-edit"

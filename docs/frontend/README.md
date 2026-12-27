@@ -57,12 +57,12 @@ Every screen across all three specs inherits these rules from [web/README.md](..
   `Icon`, `Switch`, `Notice`, `AskCard`, `Loading`, `Empty`, `NotSaved`, `Unreachable` (`web/src/ui.tsx`),
   `Menu` / `SearchMenu` (`web/src/menu.tsx`), `Question` (`web/src/question.tsx`), and `ToolRow`
   (`web/src/tool-row.tsx`).
-- **Settings modal scaling (Owner Design Call):** Settings is currently `620px × 480px` with a `164px`
-  vertical nav. Adding `Apps`, `Team`, `Organization`, and `Usage & Audit` grows it to up to 8 tabs for
-  a Mac Owner. Recommended layout: group the nav under two quiet headings (**Personal**: `You`,
-  `Notifications`, `Apps`, `Account`, `This Mac`; **Team**: `Team`, `Organization`, `Usage & Audit`),
-  widen to ~`720px × 540px`, and confirm whether dense `Usage & Audit` tables fit inside the dialog or
-  deserve a full-page route inside `.app-main`.
+- **Settings window:** `1000px × 700px`, smaller when the app's window is, with a `224px` list of tabs in
+  two groups (**Personal** and **Team**). Cards sit side by side while there is room (`.settings-pair`,
+  `.app-grid`, `.memory-list`). Real corners inside it (`--radius-field`, `--radius-box`); a pill is for
+  a button, a switch or a short pick.
+- **Frost:** only the small pop-ups (`.menu`, `.question`) let what is behind show through (`--frost`),
+  and they turn solid for people who asked their Mac for less transparency. Settings stays solid.
 
 ## Shared Data & Auth Conventions (`web/src/data/*`)
 
