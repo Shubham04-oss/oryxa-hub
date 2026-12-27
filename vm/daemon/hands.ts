@@ -453,14 +453,14 @@ export function createHands(options: {
   return {
     /** `mayAct` throws once the person has taken over. */
     async use(step: Step, mayAct: () => void): Promise<Seen> {
+      // Neither the first step nor the first picture is of a desktop that is still being drawn.
+      await run("timeout", ["5", "xdotool", "search", "--sync", "--onlyvisible", "--name", "^dock$"]).catch(() => {});
       if (step.action !== "look") {
         await ("at" in step ? useMouse(step, mayAct) : useKeys(step, mayAct));
         // What a click does is rarely drawn at once.
         await delay(700);
         mayAct();
       }
-      // The first picture is not of a desktop that is still being drawn.
-      await run("timeout", ["5", "xdotool", "search", "--sync", "--onlyvisible", "--name", "^dock$"]).catch(() => {});
       const [page] = await shown();
       const here = page && { url: page.url(), title: await page.title().catch(() => "") };
       const before = await heldBack();

@@ -121,7 +121,7 @@ const check = async (name: string, body: () => Promise<unknown>) => {
 };
 /** Waits for a window, and for what is drawn in it. */
 const shows = async (name: string) => {
-  for (let i = 0; i < 200; i++, await delay(100)) {
+  for (let i = 0; i < 100; i++, await delay(100)) {
     try {
       person("search", "--onlyvisible", "--name", name);
       return await delay(2_000);
@@ -130,15 +130,7 @@ const shows = async (name: string) => {
   throw new Error(`Never opened: ${name}`);
 };
 
-await check("a look shows the desktop, and does not start the browser", async () => {
-  const { picture, url } = await use("look");
-  const bytes = Buffer.from(picture ?? "", "base64");
-  assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
-  assert.ok(bytes.length > 10_000 && bytes.length < 400_000, `${bytes.length} bytes`);
-  assert.equal(url, undefined);
-  assert.throws(() => execFileSync("pgrep", ["-f", "chrome"]), "no such program");
-});
-
+// First: a click may come before the desktop is drawn.
 await check("Files opens from the dock, and takes the mouse and the keys", async () => {
   rmSync("/workspace/By hand", { recursive: true, force: true });
   await use("click", { x: 696, y: 752 });
@@ -152,6 +144,15 @@ await check("Files opens from the dock, and takes the mouse and the keys", async
   await delay(500);
   assert.ok(existsSync("/workspace/By hand"));
   refused(await use("type", { text: "é" }), /US keyboard/);
+});
+
+await check("a look shows the desktop, and does not start the browser", async () => {
+  const { picture, url } = await use("look");
+  const bytes = Buffer.from(picture ?? "", "base64");
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  assert.ok(bytes.length > 10_000 && bytes.length < 400_000, `${bytes.length} bytes`);
+  assert.equal(url, undefined);
+  assert.throws(() => execFileSync("pgrep", ["-f", "chrome"]), "no such program");
 });
 
 await check("Terminal takes the mouse, never the keys", async () => {
