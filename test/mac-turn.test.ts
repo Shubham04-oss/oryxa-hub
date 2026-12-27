@@ -14,7 +14,7 @@ import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
-import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -685,21 +685,30 @@ describe("a turn on their own Mac", needsDatabase, () => {
         `end ${n}`,
         () => turn.facts.filter(({ type }) => type === "turn.settled").length === n,
       );
-    // Held right after its look at the card, the Inbox sends its answer once the chat has.
-    await db.migrator.query("begin; lock table inbox_item in share mode");
-    let inbox: Promise<Response>;
-    try {
-      inbox = hub("POST", `hub/inbox/${open[0]?.id}`, { optionId: "approve" });
-      const held = "select from pg_locks where relation = 'inbox_item'::regclass and not granted";
-      for (let n = 0; !(await db.migrator.query(held)).rowCount; n++) {
+    // Held right after its look at the card, the Inbox sends its answer once the chat has. By a lock on
+    // the item alone: whoever waits for a row first has it first, and the chat's own hook wants it too.
+    const [item] = await db.superuser<{ org_id: string; person_id: string }>(
+      `select org_id, person_id from inbox_item where id = '${open[0]?.id}'`,
+    );
+    const inbox = await as(db.url("hub_app"), async (holder) => {
+      await holder.query("begin");
+      await holder.query(
+        "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+        [item?.org_id, item?.person_id],
+      );
+      await holder.query("select from inbox_item where id = $1 for update", [open[0]?.id]);
+      const answered = hub("POST", `hub/inbox/${open[0]?.id}`, { optionId: "approve" });
+      const waits =
+        "select pid from pg_locks join pg_stat_activity using (pid) where datname = current_database() and not granted";
+      for (let n = 0; !(await db.superuser(waits)).length; n++) {
         assert.ok(n < 400, "the Inbox never got to its item");
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       await turn.answer(card, "approve");
-    } finally {
-      await db.migrator.query("commit");
-    }
-    assert.deepEqual(await (await inbox).json(), { ok: true, status: "ok" });
+      await holder.query("commit");
+      return answered;
+    });
+    assert.deepEqual(await inbox.json(), { ok: true, status: "ok" });
     await turn.finish();
     await over(2);
     await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
