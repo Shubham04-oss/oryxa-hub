@@ -137,14 +137,14 @@ describe("the cloud computer", () => {
     expect(button).toContain('aria-disabled="true"');
     expect(button).not.toContain('disabled=""');
     expect(pane({})).not.toContain("aria-disabled");
-    expect(pane({ busy: "turn" })).toContain("Saving your files, then it stops.");
+    expect(pane({ busy: "stop" })).toContain("Saving your files, then it stops.");
   });
 
   it("takes no click or key from the person until the page is theirs", () => {
     expect(pane({})).toMatch(/class="browser-page"[^>]*inert/);
     expect(pane({ control: "person" })).not.toContain("inert");
     // What they did on it while it is saved to stop would be lost.
-    expect(pane({ control: "person", busy: "turn" })).toMatch(/class="browser-page"[^>]*inert/);
+    expect(pane({ control: "person", busy: "stop" })).toMatch(/class="browser-page"[^>]*inert/);
   });
 
   it("says when it cannot be shown, and offers nothing that would not work", () => {
@@ -155,7 +155,8 @@ describe("the cloud computer", () => {
     expect(failed).not.toContain("picture");
     expect(pane({ failed: true })).toContain("That did not work. Try again.");
     // It can be stopped without a picture too.
-    expect(pane({ state: "failed", busy: "turn" })).toContain("Saving your files, then it stops.");
+    expect(pane({ state: "failed", busy: "stop" })).toContain("Saving your files, then it stops.");
+    expect(pane({ busy: "wake" })).not.toContain("Saving your files");
     expect(pane({ state: "failed", failed: true })).toContain("That did not work. Try again.");
     // The message box stays under the page, whatever became of the picture.
     expect(pane({ state: "failed", composer: <p>message box</p> })).toContain("message box");
@@ -528,12 +529,18 @@ describe("where the computer is shown", () => {
     await press("button", "Stop");
     expect(where()).toBe("panel");
     expect(says()).toContain("That did not work. Try again.");
-    // It sleeps by itself later: there is nothing left to try again.
     vi.useFakeTimers();
-    asleep = true;
+    // The picture that drops for a second changes nothing about that.
     await act(async () => picture.lose());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(says()).toContain("That did not work. Try again.");
+    // It sleeps by itself later: there is nothing left to try again.
+    asleep = true;
+    await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000);
     });
     expect(says()).toContain("Asleep");
     expect(says()).not.toContain("That did not work.");

@@ -1179,6 +1179,134 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal(await kept(), "new");
     });
 
+    test("and so is what a command made that ended while it was saved", async () => {
+      let end = () => {};
+      const { file, harness, kept } = withFile({
+        "/exec": () =>
+          cfResponse(
+            new ReadableStream({
+              start(output) {
+                end = () => {
+                  file.holds = "new";
+                  output.close();
+                  end = () => {};
+                };
+              },
+            }),
+          ),
+        "/backup/export": async (request) => {
+          const held = file.holds;
+          // The files are saved by now: only the browser's own are still to come.
+          if (((await request.json()) as { target: string }).target === "browser-profile") end();
+          return cfResponse(held);
+        },
+      });
+      const vm = await newVm(harness);
+      const command = await vm.fetch(await signedPost("/v1/exec", { command: "make all" }));
+      const ended = command.text();
+      assert.equal((await turn(vm, "stop")).changed, true);
+      await ended;
+      assert.equal(await kept(), "new");
+    });
+
+    test("and what only tidies up while the person stops it does not wake it again", async () => {
+      const late: Promise<Response>[] = [];
+      const { harness } = withFile({
+        "/browser/close": () => {
+          if (late.length) return cfResponse("{}");
+          for (const [path, body] of [
+            ["/v1/browser/close", {}],
+            ["/v1/fs/remove", { path: "/tmp/.eve/a", cleanupOnly: true }],
+          ] as const) {
+            late.push(signedPost(path, body).then((request) => vm.fetch(request)));
+          }
+          return cfResponse("{}");
+        },
+      });
+      // It takes a moment to go down once it is asked to.
+      harness.ctx.container.signal = () => {};
+      const vm = await newVm(harness);
+      await openPage(vm);
+      assert.equal((await turn(vm, "stop")).changed, true);
+      for (const { status } of await Promise.all(late)) assert.equal(status, 200);
+      assert.equal(harness.startTokens.length, 1);
+    });
+
+    test("and what waited while it was stopped does not bring back one that was wiped meanwhile", async () => {
+      let writing: Promise<number> | undefined;
+      let wiped: Promise<Response> | undefined;
+      const { harness } = withFile({
+        "/browser/close": async () => {
+          writing = write(vm);
+          await settled();
+          wiped = vm.fetch(await signedRequest("DELETE", "/v1/vm"));
+          await settled();
+          return cfResponse("{}");
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      await turn(vm, "stop");
+      assert.equal((await wiped)?.status, 200);
+      assert.equal(await writing, 410);
+      assert.equal(harness.ctx.container.running, false);
+      assert.equal(harness.startTokens.length, 1);
+      assert.equal(harness.r2Objects.size, 0);
+    });
+
+    test("and giving the browser back does not wait for the files to be saved", async () => {
+      let let_go = () => {};
+      const { harness } = withFile({
+        "/backup/export": async (request) => {
+          const { target } = (await request.json()) as { target: string };
+          if (target === "workspace") await new Promise<void>((resolve) => (let_go = resolve));
+          return cfResponse("files");
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      const to = async (control: string) =>
+        (await vm.fetch(await signedRequest("PUT", "/v1/browser/control", { control }))).status;
+      assert.equal(await to("person"), 200);
+      const saving = vm.periodicBackup();
+      const given = await Promise.race([to("agent"), delay(500, "waits")]);
+      let_go();
+      await saving;
+      assert.equal(given, 200);
+      assert.ok(saved(harness));
+    });
+
+    test("but not when it took so long to start that the hub gave up, and then its browser is left open", async (t) => {
+      let started = () => {};
+      let restores = 0;
+      const { harness } = withFile({
+        "/backup/restore": () => {
+          restores += 1;
+          return new Promise((resolve) => (started = () => resolve(cfResponse("{}"))));
+        },
+      });
+      const vm = await newVm(harness);
+      await slowProfile(harness).then(({ release }) => release());
+      const opening = openPage(vm);
+      while (restores < 1) await settled();
+      mock.timers.enable({ apis: ["setTimeout"] });
+      t.after(() => mock.timers.reset());
+      let stopped: Turned | undefined;
+      void turn(vm, "stop").then((answer) => (stopped = answer));
+      while (!stopped) {
+        mock.timers.tick(89_000);
+        await settled();
+      }
+      assert.equal(stopped.status, 503);
+      mock.timers.reset();
+      started();
+      while (restores < 2) await settled();
+      started();
+      await opening;
+      for (let i = 0; i < 5; i++) await settled();
+      assert.ok(!harness.daemonHits.some(({ path }) => path === "/browser/close"));
+    });
+
     test("and an older save that is slow does not land on the one made as the person stopped it", async () => {
       let first = true;
       const { file, harness, kept } = withFile({
@@ -1236,6 +1364,18 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       await minutesPass(vm, harness, 2);
       assert.equal(harness.ctx.container.running, false);
       assert.equal(harness.destroyCount, 1);
+    });
+
+    test("and so is one with a command that still runs on it", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const { harness } = withFile({ "/exec": () => cfResponse(new ReadableStream()) });
+      const vm = await newVm(harness);
+      await vm.fetch(await signedPost("/v1/exec", { command: "make all" }));
+      harness.ctx.container.signal = () => {};
+      assert.equal((await turn(vm, "stop")).changed, true);
+      await minutesPass(vm, harness, 2);
+      assert.equal(harness.ctx.container.running, false);
     });
 
     test("stopped after a new version of the Worker came, it is saved first all the same", async () => {

@@ -190,7 +190,7 @@ export function AgentBrowser(props: {
       if (to === "agent") props.onGivenBack?.();
     });
   const stop = useCallback(
-    () => ask("turn", turnComputer(false), () => setView({ state: "closed" })),
+    () => ask("stop", turnComputer(false), () => setView({ state: "closed" })),
     [ask],
   );
   const retry = useCallback(() => {
@@ -199,7 +199,7 @@ export function AgentBrowser(props: {
     setView({ state: "loading" });
     setAttempt((n) => n + 1);
   }, [clearReconnectTimers]);
-  const wake = () => ask("turn", turnComputer(true), retry);
+  const wake = () => ask("wake", turnComputer(true), retry);
 
   // The panel draws round it, and its bar has the button that stops it.
   const { state } = view;
@@ -214,7 +214,7 @@ export function AgentBrowser(props: {
 
   // What did not work is not for trying again once the computer is asleep, or awake.
   // biome-ignore lint/correctness/useExhaustiveDependencies: whenever that changes.
-  useEffect(() => setFailed(false), [state]);
+  useEffect(() => setFailed(false), [state === "closed"]);
 
   // One element holds the picture and is itself moved from place to place: drawn again in another
   // place, the player would connect again.
@@ -280,7 +280,7 @@ export function AgentBrowser(props: {
 }
 
 /** Who has it is changing, or whether it is on. */
-type Busy = "hand" | "turn" | undefined;
+type Busy = "hand" | "stop" | "wake" | undefined;
 
 const NO = "That did not work. Try again.";
 
@@ -332,7 +332,7 @@ export function BrowserView(props: {
   away: ReactNode;
 }) {
   const mine = props.control === "person";
-  const turned = props.busy === "turn" ? "Saving your files, then it stops." : props.failed && NO;
+  const turned = props.busy === "stop" ? "Saving your files, then it stops." : props.failed && NO;
   const now = mine ? "mine" : props.asking ? "asking" : props.using ? "using" : "idle";
   return (
     <>
@@ -342,7 +342,7 @@ export function BrowserView(props: {
         <div
           className="browser-page"
           data-control={props.control}
-          inert={!mine || props.busy === "turn"}
+          inert={!mine || props.busy === "stop"}
         >
           {props.children}
         </div>

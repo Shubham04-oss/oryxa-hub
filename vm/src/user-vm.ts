@@ -62,7 +62,7 @@ export class UserVm extends Container<Env> {
   override pingEndpoint = "container/health";
 
   readonly #activeLiveClients = new Set<WebSocket>();
-  readonly #inFlightBackups = new Set<Promise<void>>();
+  readonly #inFlightBackups = new Map<Promise<void>, SnapshotPurpose>();
   readonly #jtiStore: JtiStore;
   #backupScheduled = false;
   #restoredInMemory = false;
@@ -246,6 +246,11 @@ export class UserVm extends Container<Env> {
   }
 
   /** Up, with the person's files in place, and not on its way down. */
+  /** One without its token is on its way down: whatever needs it next gets a new one. */
+  #isOn(): boolean {
+    return this.#isContainerRunning() && !!(this.#daemonToken ?? this.#getMeta("daemon_token"));
+  }
+
   #isAwake(): boolean {
     return this.#isContainerRunning() && this.#restoredInMemory;
   }
@@ -472,7 +477,9 @@ export class UserVm extends Container<Env> {
     purpose: SnapshotPurpose,
   ): Promise<void> {
     // In turn: an older save that lands last would take the newer one's place.
-    const earlier = [...this.#inFlightBackups];
+    // ponytail: the write to R2 has no time limit of its own, so one that never ends holds up those
+    // after it until the machine is ended a day later.
+    const earlier = [...this.#inFlightBackups].filter(([, of]) => of === purpose).map(([save]) => save);
     const task = (async () => {
       await Promise.allSettled(earlier);
       // Never back up an un-restored or wiped container — prevents empty containers clobbering R2.
@@ -529,7 +536,7 @@ export class UserVm extends Container<Env> {
       }
     })();
 
-    this.#inFlightBackups.add(task);
+    this.#inFlightBackups.set(task, purpose);
     try {
       await task;
     } finally {
@@ -593,6 +600,14 @@ export class UserVm extends Container<Env> {
     return Number(this.#getMeta("last_used_at") ?? "0") || 0;
   }
 
+  /**
+   * How many commands run. The library counts what is still being answered. Each live view is one of
+   * those for as long as it is open; anything beyond them is a command.
+   */
+  #commands(): number {
+    return Number(Reflect.get(this, "inflightRequests")) - this.#activeLiveClients.size;
+  }
+
   /** The library calls it once the container is up: from then on its use is checked. */
   override async onStart(): Promise<void> {
     this.deleteSchedules("sleepIfUnused");
@@ -607,11 +622,10 @@ export class UserVm extends Container<Env> {
     if (!this.#isContainerRunning()) return;
     // The next check first: whatever fails below must not end them.
     await this.onStart();
-    // The library counts what is still being answered. Each live view is one of those for as long as
-    // it is open; anything beyond them is a command that runs.
-    const answering = Number(Reflect.get(this, "inflightRequests"));
+    // Told to stop, it is not held up by what still runs on it.
     if (
-      answering > this.#activeLiveClients.size &&
+      this.#restoredInMemory &&
+      this.#commands() > 0 &&
       this.nowMs() - this.#lastRequestMs < COMMAND_MAX_MS
     ) {
       this.#used();
@@ -642,12 +656,16 @@ export class UserVm extends Container<Env> {
   /** Saves it and stops it because the person says so. What else is asked of it waits (`fetch`). */
   #stop(orgId: string, personId: string): Promise<void> {
     this.#stopping ??= (async () => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new AbortController();
       const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Saving it took too long.")), STOP_MAX_MS);
+        limit.signal.addEventListener("abort", () => reject(limit.signal.reason));
       });
+      const timer = setTimeout(
+        () => limit.abort(new Error("Saving it took too long.")),
+        STOP_MAX_MS,
+      );
       try {
-        await Promise.race([this.#saveToStop(orgId, personId), late]);
+        await Promise.race([this.#saveToStop(orgId, personId, limit.signal), late]);
       } finally {
         clearTimeout(timer);
       }
@@ -658,18 +676,24 @@ export class UserVm extends Container<Env> {
     return this.#stopping;
   }
 
-  async #saveToStop(orgId: string, personId: string): Promise<void> {
+  async #saveToStop(orgId: string, personId: string, limit: AbortSignal): Promise<void> {
     // This object may be newer than the machine: until it knows whose files are on it, it saves none.
     await this.#ensureReady(orgId, personId);
+    // Given up by now, it stays on, and the browser on it is in use.
+    limit.throwIfAborted();
     // Chromium writes a fresh sign-in down after half a minute, or as it closes.
     const closed = await this.containerFetch(
       this.#daemonRequest("/browser/close", { method: "POST" }),
     );
     await this.#drainResponse(closed);
     if (!closed.ok) throw new Error(`Its browser did not close (status ${closed.status}).`);
-    await this.#backupAll();
-    // Something that was on its way wrote a file meanwhile.
-    if (this.#getMeta("dirty") === "1") await this.#backupAll();
+    // Again for as long as something wrote a file or a command ended meanwhile. No new ones come in.
+    let commands: number;
+    do {
+      limit.throwIfAborted();
+      commands = this.#commands();
+      await this.#backupAll();
+    } while (this.#getMeta("dirty") === "1" || this.#commands() < commands);
   }
 
   /** Stops it, saved as it is by now. */
@@ -725,7 +749,7 @@ export class UserVm extends Container<Env> {
 
     await this.destroy().catch(() => {});
     if (this.#inFlightBackups.size > 0) {
-      await Promise.allSettled([...this.#inFlightBackups]);
+      await Promise.allSettled([...this.#inFlightBackups.keys()]);
     }
 
     const prefix = this.#r2Prefix(orgId, personId);
@@ -902,14 +926,9 @@ export class UserVm extends Container<Env> {
       return this.#hardWipe(orgId, personId);
     }
 
-    // The person stops it now rather than in 10 minutes. Whatever runs on it ends. One without its
-    // token is already on its way down.
+    // The person stops it now rather than in 10 minutes. Whatever runs on it ends.
     if (request.method === "POST" && url.pathname === "/v1/vm/stop") {
-      if (
-        this.#getMeta("wiped") === "1" ||
-        !this.#isContainerRunning() ||
-        !(this.#daemonToken ?? this.#getMeta("daemon_token"))
-      ) {
+      if (this.#getMeta("wiped") === "1" || !this.#isOn()) {
         return json(200, { ok: true, changed: false });
       }
       try {
@@ -923,7 +942,13 @@ export class UserVm extends Container<Env> {
 
     // What came in while it is stopped would be lost with it: that waits, and gets the next one.
     const isStatus = request.method === "GET" && url.pathname === "/v1/browser/status";
-    if (!isStatus) await this.#stopping?.catch(() => {});
+    if (!isStatus && this.#stopping) {
+      const epoch = this.#currentWipeEpoch();
+      await this.#stopping.catch(() => {});
+      if (this.#currentWipeEpoch() !== epoch) {
+        return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
+      }
+    }
 
     const isWiped = this.#getMeta("wiped") === "1";
 
@@ -939,7 +964,7 @@ export class UserVm extends Container<Env> {
     }
 
     if (request.method === "POST" && url.pathname === "/v1/browser/close") {
-      if (isWiped || !this.#isContainerRunning()) {
+      if (isWiped || !this.#isOn()) {
         this.#setMeta("browser_active", "0");
         return json(200, { ok: true });
       }
@@ -951,7 +976,7 @@ export class UserVm extends Container<Env> {
         cleanupOnly?: unknown;
       };
       isCleanupRemove = parsedRemove.cleanupOnly === true;
-      if (isWiped || (isCleanupRemove && !this.#isContainerRunning())) {
+      if (isWiped || (isCleanupRemove && !this.#isOn())) {
         return json(200, { ok: true, skipped: true });
       }
     }

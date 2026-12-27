@@ -86,7 +86,15 @@ class PageRefused extends Error {
 
 class PageHeld extends PageRefused {
   override name = "PageHeld";
+  constructor() {
+    super(
+      "The person has the page now. Say what you are waiting for and stop: they will give it back.",
+    );
+  }
 }
+/** Why a step was cut off: the person took over, or the browser closed under it. */
+const cutOff = (signal?: AbortSignal): PageRefused =>
+  signal?.reason instanceof PageRefused ? signal.reason : new PageHeld();
 
 export class OfflineIsolationError extends Error {
   override name = "OfflineIsolationError";
@@ -1220,9 +1228,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   function assertAgentControl(signal?: AbortSignal): void {
     if (currentControl() === "person" || signal?.aborted) {
-      throw new PageHeld(
-        "The person has the page now. Say what you are waiting for and stop: they will give it back.",
-      );
+      throw cutOff(signal);
     }
   }
 
@@ -1230,19 +1236,11 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     // Prevent unhandled rejections if the underlying promise rejects after abort wins the race.
     promise.catch(() => {});
     if (signal.aborted) {
-      return Promise.reject(
-        new PageHeld(
-          "The person has the page now. Say what you are waiting for and stop: they will give it back.",
-        ),
-      );
+      return Promise.reject(cutOff(signal));
     }
     return new Promise<T>((resolvePromise, rejectPromise) => {
       const onAbort = () => {
-        rejectPromise(
-          new PageHeld(
-            "The person has the page now. Say what you are waiting for and stop: they will give it back.",
-          ),
-        );
+        rejectPromise(cutOff(signal));
       };
       signal.addEventListener("abort", onAbort, { once: true });
       promise.then(
@@ -1405,7 +1403,11 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   }
 
   async function closeBrowser(): Promise<void> {
-    activeBrowserAbort?.abort();
+    activeBrowserAbort?.abort(
+      new PageRefused(
+        "The browser was closed just now, most likely as the person stopped the computer. Say so, and go on only if they ask.",
+      ),
+    );
     // Wait up to 3s for Chromium to flush its profile cleanly before shutting down Xvnc.
     if (browserContext) {
       const ctx = browserContext;
@@ -1543,9 +1545,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       return await raceWithAbort(snapshotPage(current), signal);
     } catch (error) {
       if (signal.aborted || currentControl() === "person") {
-        throw new PageHeld(
-          "The person has the page now. Say what you are waiting for and stop: they will give it back.",
-        );
+        throw cutOff(signal);
       }
       throw error;
     }
@@ -1567,7 +1567,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
       control = body.control;
       if (control === "person") {
-        activeBrowserAbort?.abort();
+        activeBrowserAbort?.abort(new PageHeld());
         // Wait briefly for any aborted in-flight browser step to settle before handing control over.
         if (activeBrowserPromise) {
           await Promise.race([activeBrowserPromise.catch(() => {}), delay(2_000)]);

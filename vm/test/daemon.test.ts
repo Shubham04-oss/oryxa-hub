@@ -583,6 +583,44 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     }
   });
 
+  test("a browser step cut off as the browser closes does not say the person has the page", async () => {
+    let started = () => {};
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const browserDaemon = await createDaemonServer({
+      port: 0,
+      host: "127.0.0.1",
+      daemonToken: DAEMON_TOKEN,
+      workspaceRoot: workspaceDir,
+      tempRoot: tempDir,
+      browserProfileDir: profileDir,
+      execUser: "",
+      browserStepRunner: async ({ signal }) => {
+        started();
+        await delay(5_000, undefined, { signal });
+        return { url: "", title: "", text: "", truncated: false };
+      },
+    });
+    const post = (path: string) =>
+      fetch(browserDaemon.url + path, {
+        method: "POST",
+        headers: authHeaders({ "content-type": "application/json" }),
+        body: "{}",
+      });
+    try {
+      const looking = post("/browser/look");
+      await running;
+      assert.equal((await post("/browser/close")).status, 200);
+      const answer = await looking;
+      const { code, error } = (await answer.json()) as { code: string; error: string };
+      assert.deepEqual([answer.status, code], [400, "page_refused"]);
+      assert.match(error, /closed/);
+    } finally {
+      await browserDaemon.close();
+    }
+  });
+
   test("executes /fs/* through the persistent fs-helper worker on 0600/0700 files and dirs while enforcing confinement", async () => {
     const workerDaemon = await createDaemonServer({
       port: 0,
