@@ -187,7 +187,7 @@ they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Brows
 A line above the box says when the one they picked can't go on, with the button that helps:
 
 - **Signed out, not installed or too old:** Sign in, Get it or Check again. What they write waits in the
-  box until then.
+  box until then, and the card of a question it asked takes no answer.
 - **Its plan is used up:** "Use our cloud", the only thing that has our cloud stand in, since that costs
   us. It then does until the plan is back, or until Stop or another pick. An app that was started again
   has forgotten until when, so the page reads it from the reply that ran into the limit.

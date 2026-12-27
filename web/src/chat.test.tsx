@@ -176,6 +176,19 @@ function slowly() {
   return { send, sent, answers };
 }
 
+/** A reply in which their own Claude or Codex asks one thing, and what it said after, if anything. */
+const asksYear = (turnId: string, after = "") => {
+  const words = "Which year?";
+  const questions = [{ question: words, options: [], many: false }];
+  const ask = { type: "tool", callId: "q1", name: "mac_ask", state: "completed", output: "done" };
+  const parts = [
+    { ...ask, label: "mac_ask", input: { text: words, questions } },
+    { type: "text", text: words + after, state: "done" },
+  ];
+  return { id: `${turnId}a`, role: "assistant", metadata: { turnId }, parts };
+};
+const ownAnswer = (at: ParentNode) => at.querySelector(".pick-own") as HTMLInputElement;
+
 describe("agent replies", () => {
   const md = (text: string) => renderToStaticMarkup(<AgentText text={text} />);
 
@@ -1623,6 +1636,42 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Hi", claude);
   });
 
+  it("takes no answer to its question until it is put right, and keeps what was said", async () => {
+    const mac = onMac({ status: "signed_out" });
+    const { at } = await open({ messages: [asksYear("t1")] });
+    await type(ownAnswer(at), "2026");
+    await press("button", "Answer", at);
+    // Enter in the field is the same.
+    await act(async () => at.querySelector<HTMLFormElement>("form.pick")?.requestSubmit());
+    await press("button", "You decide", at);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(line(at)).toEqual(["You’re signed out of Claude.Sign in"]);
+    mac.now = { status: "ready" };
+    await press("button", "Sign in", at);
+    expect(ownAnswer(at).value).toBe("2026");
+    await press("button", "Answer", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Which year?\n2026", claude);
+  });
+
+  it("another one picked can be told the answer in its place", async () => {
+    onMac({ status: "signed_out" });
+    const { at } = await open({ messages: [asksYear("t1")] });
+    await press("button", "Who answers: Claude", at);
+    await press("menuitemradio", "Our cloud");
+    await press("button", "You decide", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Which year?\nYou decide.");
+  });
+
+  it("a reply that asked and then ran into the limit shows both, and neither twice", async () => {
+    onMac({ status: "limit" });
+    const limit = "\n\nYour Claude plan is used up for now.";
+    const { at } = await open({ messages: [asksYear("t1", limit)] });
+    expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
+    expect(ownAnswer(at)).not.toBeNull();
+    expect(at.textContent?.match(/used up/g)).toHaveLength(1);
+    expect(at.textContent?.match(/Which year\?/g)).toHaveLength(1);
+  });
+
   it("sees what was put right outside the window once the person is back", async () => {
     const mac = onMac({ status: "not_installed" });
     const { at } = await open();
@@ -2113,6 +2162,22 @@ describe("who wrote what", () => {
     const { at } = await open(chat.eve);
     await press("button", "Turn on", at);
     expect(chat.did).toEqual(["Compare them to claude"]);
+  });
+
+  it("an answer on a question's card goes to the one picked as it was pressed", async () => {
+    picked("codex");
+    const chat = going("mac/codex");
+    const go = chat.slow();
+    const { at } = await open({ ...chat.eve, messages: [asksYear("t0", "\n\nGoing on.")] });
+    await pick(at, "Codex", "Claude");
+    await type(ownAnswer(at), "2026");
+    await press("button", "Answer", at);
+    // Codex went on after it asked, so it stops first. The card is answered meanwhile.
+    expect(chat.did).toEqual(["stop codex"]);
+    expect(at.textContent).toContain("You answered 1 question");
+    await pick(at, "Claude", "Our cloud");
+    await go();
+    await chat.has("stop codex", "Which year?\n2026 to claude");
   });
 
   it("a message to the same one steers it, and stops nothing", async () => {

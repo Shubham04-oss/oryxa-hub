@@ -1519,6 +1519,7 @@ export function ChatView(props: {
   if (paused && asleep) messages[messages.length - 1] = { ...paused, parts: asleep.parts };
   const failure = props.failure ?? (asleep && "asleep");
   const own = !failure && props.own;
+  const waits = Boolean(own) && props.waits;
   const broke = own && props.ownSays ? brokeOff(paused) : undefined;
   if (paused && broke) messages[messages.length - 1] = { ...paused, parts: broke.parts };
   // Last, so that a card or a row is drawn of the reply without what a notice says for it.
@@ -1672,7 +1673,7 @@ export function ChatView(props: {
         onStop={props.onStop}
         seat={props.seat}
         blocked={blocked}
-        waits={Boolean(own) && props.waits}
+        waits={waits}
         waiting={
           awayCard && {
             says: awayCard.says,
@@ -1739,6 +1740,7 @@ export function ChatView(props: {
                           <div key={asked.id} data-interaction={asked.id}>
                             <Questions
                               asks={asked.asks}
+                              waits={waits}
                               state={props.answers[asked.id]}
                               onAnswer={(said) => props.onAnswerAsk?.(asked.id, asked.words(said))}
                             />

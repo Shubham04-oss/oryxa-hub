@@ -238,8 +238,11 @@ export function askedIn(
     about: [...about, catalog, ...more].filter(Boolean).join("\n\n"),
   });
   if (!latest && answered) return { ...asked(), ...answered };
-  // Nothing new was said, as when eve asks again: the person's last words, then.
-  latest ??= said.filter(({ who }) => who === "person").at(-1);
+  // Nothing new was said, as when eve asks again: the person's last words, then, and not twice.
+  if (!latest) {
+    latest = said.filter(({ who }) => who === "person").at(-1);
+    if (latest) said.splice(said.indexOf(latest), 1);
+  }
   return { ...asked(usedIn(prompt)), text: latest?.text ?? "", history: newest(said) };
 }
 

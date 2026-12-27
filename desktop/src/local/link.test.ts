@@ -470,6 +470,26 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(notified, ["question", "done"]);
   });
 
+  test("an answer that goes to the other app finds it told of the question, once", async () => {
+    const { begin, opened, emit, hub, did, lines } = setUp();
+    hub.can = "ask";
+    await begin({ app: "codex" });
+    void opened[0]?.opening.choose(which);
+    emit({ type: "text", text: "Going on." });
+    lines[0]?.down({ type: "stop", turn: nth.turn });
+    await until(() => did.includes("codex 1 stop"));
+    emit({ type: "end", end: "stopped" });
+    // The hub tells it all from the start, for a Mac that has heard none of it.
+    const history = [
+      { at: 1, who: "person" as const, text: "Hi" },
+      { at: 1, who: "agent" as const, text: "Which?\n- A\n\nGoing on." },
+    ];
+    lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Which?\nA", history }));
+    await until(() => did.includes("claude 2 send Which?\nA"));
+    const before = did.find((one) => one.startsWith("before ")) ?? "";
+    assert.ok(before.includes("Them: Hi\n\nThe other: Which?\n- A\n\nGoing on.\n\nNow"), before);
+  });
+
   test("asking nothing at all is no card, which the hub would refuse", async () => {
     const { begin, opened, emit, events, hub } = setUp();
     hub.can = "ask";

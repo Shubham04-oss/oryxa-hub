@@ -827,6 +827,53 @@ describe("a turn on their own Mac", needsDatabase, () => {
     );
   });
 
+  test("a question left open by a stop is told once, and so is what the answer to it has run", async () => {
+    const { sessionId, facts, step } = await begin({ "x-oryxa-seat": "codex" });
+    const questions = [{ question: "Who for?", options: [], many: false }];
+    // Codex goes on after it asked, so the answer to another one stops it.
+    await step(1, [
+      { type: "ask", ask: "q1", text: "Who for?", questions },
+      { type: "text", text: "Going on." },
+    ]);
+    await until("its words", () => JSON.stringify(facts).includes("Going on.") || undefined);
+    const ends = () =>
+      facts.flatMap(({ type, data }) => (type === "turn.settled" ? [data.outcome] : []));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await until("the stop", () => ends()[0]);
+    const answer = `Who for?\n${MAIL}`;
+    await hub("POST", `session/${sessionId}`, { message: answer });
+    await until("a card", () => facts.find(({ type }) => type === "interaction.opened"));
+    const once = (text: string, words: string) => assert.equal(text.split(words).length, 2, words);
+    once(paid[0] ?? "", "Going on.");
+    // The question itself, and the answer that names it.
+    assert.equal(paid[0]?.split("Who for?").length, 3);
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Approve" }, seat);
+    const down = await until("Claude's step", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.app === "claude"),
+    );
+    assert.deepEqual(
+      [down.text, down.history],
+      [
+        answer,
+        [
+          { at: 1, who: "person", text: "Go on" },
+          { at: 1, who: "agent", text: "Who for?\n\nGoing on." },
+        ],
+      ],
+    );
+    once(down.about, "their newest message was already being worked on");
+    once(down.about, `- ${SEND}: done`);
+    assert.doesNotMatch(down.about, /Who for|Going on|stopped the reply/);
+    await step(down.at, [
+      { type: "text", text: "It is sent." },
+      { type: "end", end: "done" },
+    ]);
+    // An answer to such a question is a message like any other, and no late answer.
+    await until("its end", () => ends()[1]);
+    assert.deepEqual([ends(), composio.used.length], [["cancelled", "completed"], 1]);
+  });
+
   test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {
     // Three chats, so that a minute's wait is enough for all: the rest comes in the first, the person
     // goes on in our cloud in the second, and the app is opened again before the third is told.
