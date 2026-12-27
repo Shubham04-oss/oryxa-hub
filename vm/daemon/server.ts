@@ -451,6 +451,9 @@ function rawDataToBuffer(data: RawData): Buffer {
   return data;
 }
 
+/** Playwright learns a way to ask once for all its browsers, and refuses a second time. */
+let keysLearnt: Promise<void> | undefined;
+
 /** Creates and starts the container daemon HTTP + WebSocket server. */
 export async function createDaemonServer(options: DaemonOptions = {}): Promise<DaemonInstance> {
   const port = options.port ?? DEFAULT_PORT;
@@ -480,7 +483,6 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   let browserStartPromise: Promise<BrowserContext> | null = null;
   let browserQueue: Promise<unknown> = Promise.resolve();
   let activeBrowserAbort: AbortController | null = null;
-  let keysLearnt: Promise<void> | undefined;
   let activeBrowserPromise: Promise<unknown> | null = null;
   let activeTabId: string | undefined;
   const activeExecChildren = new Set<ChildProcess>();

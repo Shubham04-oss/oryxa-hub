@@ -39,6 +39,8 @@ type Question =
   | "filled"
   /** Whether the screen shows it by now, and no more the page before it. */
   | "drawn"
+  /** Whether nothing fades out in it. */
+  | "still"
   /** Whether it is a page of this site's. */
   | `of:${string}`
   /** To let no mouse in until it is told `free`, which says whether any came; and whether none has. */
@@ -124,6 +126,8 @@ const ENGINE = `({
       // Or it fills the screen.
       return alone && !(near(outerWidth, screen.width) && near(outerHeight, screen.height));
     };
+    // What was there before may fade out over it.
+    const still = () => !all(page, ":active-view-transition").length;
     const answers = {
       shown: () => !behind(),
       watch,
@@ -134,11 +138,11 @@ const ENGINE = `({
       hidden: () => hidden(active()),
       frame: () => active().matches("iframe, frame, object, embed"),
       filled,
-      // The page before it may fade out over it. One with nothing on it is never said to be drawn: it is by a
-      // second after it has loaded.
-      drawn: () => !all(page, ":active-view-transition").length &&
-        (performance.getEntriesByType("paint").length > 0 ||
-          (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000)),
+      still,
+      // One with nothing on it is never said to be drawn: it is by a second after it has loaded. Nor is a frame without
+      // a size, of which nothing shows; a tab's own page may just not know its size yet.
+      drawn: () => still() && ((self !== top && !(innerWidth && innerHeight)) || performance.getEntriesByType("paint").length > 0 ||
+        (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000)),
       guard,
       guarded: () => ours.free && !ours.came,
       free: () => ours.free?.(),
@@ -167,12 +171,25 @@ export async function asks(frame: Frame, what: Question): Promise<boolean> {
 /** Whether a field is for a secret. It counts as one where it cannot say. */
 export const isSecret = async (field: ElementHandle) => (await field.$$("asks=this-secret")).length !== 1;
 
-/** Frames that had a page before the one they have now: the screen shows that until the new one is drawn. */
-const had = new WeakSet<Frame>();
+/** When each frame got the page it has now, and those that had one before: the screen shows that until the new one is drawn. */
+const came = new WeakMap<Frame, number>();
 const left = new WeakSet<Frame>();
-/** From the browser's start on. */
-export const noteLeaving = (browser: BrowserContext) =>
-  browser.on("framenavigated", (frame) => (had.has(frame) ? left : had).add(frame));
+/** From the browser's start on, which may itself have opened pages. */
+export function noteLeaving(browser: BrowserContext) {
+  const note = (frame: Frame) => came.set(frame, performance.now());
+  const opened = (page: Page) => framesOf(page).forEach(note);
+  browser.pages().forEach(opened);
+  browser.on("page", opened);
+  browser.on("framenavigated", (frame) => {
+    if (came.has(frame)) left.add(frame);
+    note(frame);
+  });
+}
+/**
+ * Chromium itself takes the page before away after 4 seconds, drawn or not.
+ * ponytail: one that nobody sees and that loads anew each second has never been there so long; the picture waits for it.
+ */
+const LEFT_SHOWS_MS = 6_000;
 
 export function siteOf(address: string): string {
   try {
@@ -638,10 +655,12 @@ export function createHands(options: {
     }
   }
 
-  /** Whether the screen shows nothing of a page that was left. A frame's first page has none before it, and may never load. */
+  /** Whether the screen shows nothing of what was there before. A frame's first page has none before it, and may never load. */
   async function isDrawn(page: Page): Promise<boolean> {
-    const frames = framesOf(page).filter((frame) => frame === page.mainFrame() || left.has(frame));
-    return !(await answered(Promise.all(frames.map((frame) => asks(frame, "drawn"))))).includes(false);
+    const mayShowLeft = (frame: Frame) =>
+      (frame === page.mainFrame() || left.has(frame)) && performance.now() - (came.get(frame) ?? 0) < LEFT_SHOWS_MS;
+    const drawn = framesOf(page).map((frame) => asks(frame, mayShowLeft(frame) ? "drawn" : "still"));
+    return !(await answered(Promise.all(drawn))).includes(false);
   }
 
   /** Why the screen is not shown now, if it is not. */

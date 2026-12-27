@@ -6,8 +6,8 @@
 // `-e "ONLY=typing|a drag"` runs the checks whose names say so.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDaemonServer } from "../daemon/server.ts";
 
@@ -49,6 +49,15 @@ const PAGES: Record<string, string> = {
   // The old page's picture lies over the new one for a second.
   "/fades": `${FADES}<input type="password" value="hunter2"><script>setTimeout(() => { location = '/faded' }, 1200)</script>`,
   "/faded": `${FADES}Hello<script>onpagereveal = ({ viewTransition }) => viewTransition.finished.then(() => fetch('/did?drawn'))</script>`,
+  "/frame-fades": `${PLACED}<iframe src="http://${FAR}/field-fades" style="top:60px"></iframe>`,
+  "/field-fades": `${FADES}<input type="password" value="hunter2"><script>setTimeout(() => document.startViewTransition(() =>
+      document.querySelector('input').remove()).finished.then(() => fetch('/did?drawn')), 1200)</script>`,
+  // Goes where nothing is ever drawn, and which never has loaded.
+  "/frame-hidden": `Body<iframe id="own" style="display:none"></iframe><script>own.src = 'http://${FAR}/hangs'</script>`,
+  "/frame-far-down": `Body<iframe id="own" style="position:absolute;top:5000px"></iframe><script>own.src = 'http://${FAR}/hangs'</script>`,
+  "/hangs": `<body><img src="/never">`,
+  "/frame-waits": `${PLACED}<iframe src="http://${FAR}/waits" style="top:60px"></iframe>`,
+  "/waits": `<input type="password" value="hunter2"><script>fetch('/when').then(() => { location = '/slow-to-draw' })</script>`,
   "/slow-to-draw": `<head><script src="/slow.js"></script></head><body>Hello`,
   "/shown": `<input type="password" name="user_password" value="hunter2"><script>document.querySelector("input").type = "text"</script>`,
   "/long": `<style>*{margin:0}</style><textarea style="width:600px;height:300px" oninput="count(event)"></textarea>
@@ -161,11 +170,13 @@ const SCRIPT = `<script>
   function tell(what, event) { fetch('/did?' + encodeURIComponent(what + (event.isTrusted ? '' : ' (made up)'))) }
   onload = onresize = () => { document.title = 'corner ' + (screenX + (outerWidth - innerWidth * devicePixelRatio) / 2) + ' ' + (screenY + outerHeight - innerHeight * devicePixelRatio) }
 </script>`;
+const waiting: ServerResponse[] = [];
 createServer((req, res) => {
   const { pathname, search } = new URL(req.url ?? "/", "http://any");
   if (pathname === "/did") did.push(decodeURIComponent(search.slice(1)));
   if (pathname === "/paper") return res.writeHead(200, { "content-type": "application/pdf" }).end(PAPER);
   if (pathname === "/never") return;
+  if (pathname === "/when") return void waiting.push(res);
   if (pathname === "/slow.js")
     return void setTimeout(() => {
       did.push("drawn");
@@ -177,7 +188,7 @@ createServer((req, res) => {
   res.writeHead(page === undefined ? 204 : 200, { "content-type": "text/html" }).end(page && SCRIPT + page);
 }).listen(80);
 
-const daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
+let daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
 type Answer = Record<string, unknown> & { error?: string; picture?: string; held?: string; url?: string; title?: string };
 const post = async (path: string, body: object) => {
   const answer = await fetch(daemon.url + path, {
@@ -728,18 +739,40 @@ await check("does nothing while the person has it", async () => {
   await post("/browser/control", { control: "agent" });
 });
 
-for (const [what, path] of [["a page", "/leaves"], ["a page in it", "/frame-leaves"], ["one that fades out", "/fades"]] as const)
-  await check(`nor is ${what} that was left, for as long as it is what the screen shows`, async () => {
-    await open(path);
+const neverShown = async (look: () => Promise<Answer>) => {
+  try {
     for (let i = 0; i < 100; i++, await delay(20)) {
-      const { picture } = await use("look");
+      const { picture } = await look();
       // What the page tells may come a little after the picture.
       if (picture && !did.includes("drawn")) await delay(200);
       assert.ok(!picture || did.includes("drawn"), `look ${i} showed it`);
       if (picture) return;
     }
     throw new Error("The next page never showed.");
+  } finally {
+    // So that the next check does not hear of it.
+    await told("drawn").catch(() => {});
+  }
+};
+for (const [what, path] of [
+  ["a page that was left", "/leaves"],
+  ["a page in it that was left", "/frame-leaves"],
+  ["one that fades out", "/fades"],
+  ["a field that fades out in a page in it", "/frame-fades"],
+] as const)
+  await check(`nor is ${what}, for as long as it is what the screen shows`, async () => {
+    await open(path);
+    await neverShown(() => use("look"));
   });
+
+await check("a page in it that nobody sees does not hold the picture back", async () => {
+  await open("/frame-hidden");
+  await delay(500);
+  assert.ok((await use("look")).picture, "hidden");
+  await open("/frame-far-down");
+  const from = Date.now();
+  while (!(await use("look")).picture) assert.ok(Date.now() - from < 9_000, "far down");
+});
 
 await check("a page with nothing on it shows too, and so does a new tab", async () => {
   await open("/empty");
@@ -771,5 +804,25 @@ await check("a page that keeps loading is never taken for one that is not there"
 });
 
 await daemon.close();
+await check("nor is a page in it that was left, where the browser opened with it", async () => {
+  const browserProfileDir = mkdtempSync("/home/vm/.oryxa/profile-");
+  mkdirSync(`${browserProfileDir}/Default`);
+  // "Continue where you left off."
+  writeFileSync(`${browserProfileDir}/Default/Preferences`, JSON.stringify({ session: { restore_on_startup: 1 } }));
+  const again = () => createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN, browserProfileDir });
+  daemon = await again();
+  await open("/frame-waits");
+  await delay(500);
+  await daemon.close();
+  waiting.length = 0;
+  daemon = await again();
+  await post("/browser/look", {});
+  if (!(await use("look")).url?.includes("/frame-waits")) person("key", "ctrl+Tab");
+  for (let i = 0; i < 100 && !waiting.length; i++) await delay(50);
+  assert.match((await use("look")).held ?? "", /password/);
+  for (const answer of waiting) answer.end();
+  await neverShown(() => use("look"));
+  await daemon.close();
+});
 console.log(failed ? `${failed} failed` : "all ok");
 process.exit(failed ? 1 : 0);
