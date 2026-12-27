@@ -412,6 +412,7 @@ const SAFE_PAGE_REFUSALS: readonly RegExp[] = [
   /^Another window took the keys halfway\. Look again\.$/,
   /^The page does not answer\. Look at it again\.$/,
   /^Whose that part of the page is cannot be told\. Ask the person to take over for it\.$/,
+  /^That went to another site's part of the page, which did not take it\. Look again\.$/,
   /^That field hides what it is for\. Ask the person to take over for it\.$/,
   /^The browser was closed just now, most likely as the person stopped the computer\. Say so, and go on only if they ask\.$/,
 ];
