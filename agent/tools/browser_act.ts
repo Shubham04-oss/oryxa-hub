@@ -23,7 +23,7 @@ export default defineTool({
   description:
     "Click, type or choose on the page open in the browser, then see what the page says. Name the " +
     "thing by the role and name it has in what you saw. Never a password or a code, and never the " +
-    "last step of paying, sending or posting: ask the person to take over for those.",
+    "last step of paying, sending or posting: ask the person to do those on the page themselves.",
   inputSchema: z.strictObject({
     site: z
       .string()

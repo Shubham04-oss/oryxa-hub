@@ -44,10 +44,12 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   about. A click opens the window, and those left go once it is in front.
 - **A Browser of its own** (ORY-411, `src/browser.ts`), in the panel beside the chat: an address box that
   also searches, Back, Forward, Reload, "Open in your browser" and Expand. Links in the chat open in it; with ⌘
-  held they open in the person's own browser. One page at a time, on this Mac, with nothing in the
-  cloud. The web app draws the bar and says where there is room; the app draws the page there, over the web
+  held they open in the person's own browser. One page for the person and one for their agent, on this Mac,
+  with nothing in the cloud. The web app draws the bar and says where there is room; the app draws the page there, over the web
   app, so the page steps aside while a menu, a question or Settings lies over it. Sign-ins made in it are
-  kept, apart for each person who signs in to the hub on this Mac. [Its rules](#rules-srcrulests-tested-in-srcrulestestts)
+  kept, apart for each person who signs in to the hub on this Mac. The agent's `browser_open`,
+  `browser_look` and `browser_act` work in it for a chat sent from this app (`src/agent-page.ts`): on a page
+  of its own, out of sight until the person looks, and never in the one they are using. [Its rules](#rules-srcrulests-tested-in-srcrulestestts)
   are below.
 
 The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
@@ -211,6 +213,11 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
     When someone else signs in, or nobody is, the page closes.
   - It goes straight out, so behind a company's own proxy it opens nothing, nor with a VPN that gives every
     name a made-up address; links then open in the person's own browser.
+  - The agent's page has the same rules, and stricter ones: it opens nothing on this Mac or its network,
+    typed or not, and downloads nothing. It clicks and types only while its page is on the site the
+    hub names, the one the person's yes was for. A field for a password, a code or a card is the person's
+    to fill in, and a page with one filled in is not read. Each step ends within 40 seconds.
+  - Both pages share the person's sign-ins, so the agent sees what they are signed in to in the Browser.
   - Any program on this Mac can use that small proxy, for no more than it could reach by itself. A call a
     stranger's page makes can knock on a typed address through it, but say nothing of its own there.
 - **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts
@@ -239,7 +246,7 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
   (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
   (never whose they are), their sign-ins, the workspace folder, the quick ask shortcut, and opening at
-  login; and for the Browser, its address, where to go, and where the page has room. It is a page from the
+  login; and for the Browser, each page's address, where to go, whose page shows, and where it has room. It is a page from the
   network, so that bridge never carries a command, a file, a message to the agent or a word of the Browser's
   page, and `src/this-mac.ts` answers only the web app's own top page. The page can open the dialog
   that picks a workspace, but never name a folder itself; it is told the folder with `~` for the
@@ -273,7 +280,8 @@ pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile p
 ```
 
 Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
-`test:electron`, never at `check`. CI runs both.
+`test:electron`, never at `check`. CI runs both. `PART=person` or `PART=agent` runs half of the Electron
+checks, so that the two can run at once.
 
 ## Build
 
@@ -312,8 +320,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - Attached files, in a chat answered on this Mac: it is only told their names.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
-- The agent in the Browser: its own page is still the cloud computer's (ORY-411).
-- More than one page in the Browser, bookmarks, history, and a password manager.
+- More than one page each in the Browser, bookmarks, history, and a password manager.
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. The web app tells only of the chat it has open, and only those who turned that on.

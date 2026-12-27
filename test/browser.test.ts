@@ -464,7 +464,12 @@ describe("in the app on the person's Mac", () => {
   const KEY = "a1".repeat(32);
   const fromMac = (said = "") =>
     ctx(said, new AbortController().signal, ada, { mac_browser: "yes" });
-  const PAGE = { url: "https://example.com/", title: "Example", text: "- text: Hi", truncated: false };
+  const PAGE = {
+    url: "https://example.com/",
+    title: "Example",
+    text: "- text: Hi",
+    truncated: false,
+  };
   let answers: BrowseAnswer[];
   let asked: (PageStep & { session: string })[];
   let leave = async () => {};

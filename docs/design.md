@@ -284,10 +284,11 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE memories` | Forgets every saved memory in caller's namespace: `{ ok, deleted }`. `502 memory_unavailable` | `memory.cleared` |
 | `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs or the VM is asleep, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
+| `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
-The two `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
+The three `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
 sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
 person picked one of them in the message box. `x-oryxa-chat: <conversation id>`, on every message,
@@ -355,9 +356,14 @@ every minute, for a day at most.
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
 - **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
-  `browser_act` clicks, types or chooses in headful Chromium inside the person's VM. Each answers
+  `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
+  Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
   on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+- **Which tool when.** `web_search` and `read_page` find and read. The browser is for a page the person
+  wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
+  VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the
+  hub's model and checks what it reaches for first.
 - **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
   wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the
@@ -377,8 +383,14 @@ every minute, for a day at most.
 
 **A Browser on the Mac (ORY-411, the owner's decision of 2026-12-27).** For links, quick searches and
 other pages the person opens, the Mac app has a Browser of its own, in the same panel, and nothing of it
-runs in the cloud. The panel's Computer is the agent's page in the VM, as above. The agent does not
-use the Mac's Browser yet. How it works and what it may open: [desktop/README.md](../desktop/README.md).
+runs in the cloud. The panel's Computer is the agent's page in the VM, as above.
+
+The agent's three browser tools use the Mac's Browser too, for a message sent from the app while its line
+is open. The hub sends each step down that line (`browse`) and the app answers it (`POST mac/page`), so
+the tools, their yes and their telemetry are the same ones, whoever answers the chat: the hub's own agent
+or the one on the Mac. The agent has a page of its own there, beside the person's, with the same sign-ins.
+A page opened on the Mac stays there: once the app is away, the agent is told to open it again, and only
+that opens one in the VM. How it works and what it may open: [desktop/README.md](../desktop/README.md).
 
 Known limits: what sits in a cross-origin iframe within a page is not read as text.
 

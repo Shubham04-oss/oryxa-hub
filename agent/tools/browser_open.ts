@@ -8,10 +8,10 @@ import { PageRefused, seenAddress, webAddress } from "#lib/read-page.ts";
 // Opening only looks, so it sets no approval and never asks (agent/lib/permission.ts).
 export default defineTool({
   description:
-    "Open a page in a real browser, which the person watches live beside the chat. For a page that " +
-    "needs clicking, typing or signing in, or that read_page finds empty; to just read a page, use " +
-    "read_page. Only an address the person gave you or a web_search result returned. Returns what " +
-    "is on the page.",
+    "Open a web page in a real browser, beside the chat, where the person sees it too. For a page they " +
+    "want opened or shown, one that needs clicking, typing or signing in, or one that can't be read " +
+    "otherwise. Not to find or read something yourself: searching and reading are quicker. Only an " +
+    "address the person gave you or a search returned. Returns what is on the page.",
   inputSchema: z.strictObject({
     url: z
       .string()

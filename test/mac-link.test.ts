@@ -134,7 +134,12 @@ const text = (n: number, said = `${n}`, turn = "ses_a.turn_1", at = 1): Up => ({
 // ---- The app's own Browser
 
 const LOOK = { do: "look" } as const;
-const PAGE = { url: "https://example.com/", title: "Example", text: "- link \"More\"", truncated: false };
+const PAGE = {
+  url: "https://example.com/",
+  title: "Example",
+  text: '- link "More"',
+  truncated: false,
+};
 const never = () => new AbortController().signal;
 /** The page steps a Mac was asked for. */
 const steps = (mac: ReturnType<typeof macOn>) =>
