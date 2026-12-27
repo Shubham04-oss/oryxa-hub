@@ -96,6 +96,7 @@ const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
     onchange="tell(event); document.title = 'added ' + ++added + ' ' + this.value"></label>
   <fieldset id=set><button onclick="set.disabled = true; document.title = 'paid ' + ++paid">Pay</button></fieldset>
   <button onpointerdown="queueMicrotask(() => { ready = true })" onmousedown="document.title = 'ready ' + ready">Ready</button>
+  <button onclick="window.open('/two'); for (const end = Date.now() + 300; Date.now() < end; );">Leave</button>
   <x-b>Buy</x-b><x-b><b>Order</b></x-b><div style="position:relative;width:200px;height:40px"><x-b>Under</x-b>
     <div style="position:absolute;inset:0;background:#fff"></div></div>
   <form action="/found"><label>Find <input name=elements></label><input><input type=image alt=Go></form>
@@ -624,6 +625,9 @@ async function run() {
     assert.match(await type("Look", "x", true), /^\/looked\n/);
     await said(open(`${stranger}/once`));
     assert.match(await type("Find", "x", true), /^\/found\n/);
+    // The next page is there before this one has said that it was clicked.
+    await said(open(`${stranger}/once`));
+    assert.match(await click("button", "Leave"), /^\/two\n/);
   });
 
   await check("the person can go back to where it was", async () => {
