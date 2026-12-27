@@ -601,6 +601,9 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     );
     assert.equal(heldRes.status, 409);
     assert.equal(((await heldRes.json()) as { code: string }).code, "page_held");
+    const hands = await vm.fetch(await signedPost("/v1/browser/computer", { action: "look" }));
+    assert.equal(hands.status, 409);
+    assert.equal(((await hands.json()) as { code: string }).code, "page_held");
 
     // Once 60s disconnect grace passes, control auto-expires back to agent lazily on next request!
     clockMs += 5_000;
@@ -613,6 +616,15 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     );
     assert.equal(openAfterExpiry.status, 200);
     await openAfterExpiry.json();
+
+    // What its mouse does in Files is in the workspace, so it is saved like a command's work.
+    assert.notEqual(harness.sql.meta.get("dirty"), "1");
+    const click = { action: "click", x: 640, y: 780 };
+    const clicked = await vm.fetch(await signedPost("/v1/browser/computer", click));
+    assert.equal(clicked.status, 200);
+    await clicked.json();
+    assert.equal(harness.daemonHits.at(-1)?.path, "/browser/computer");
+    assert.equal(harness.sql.meta.get("dirty"), "1");
 
     // Hard 30-minute cap also auto-expires even when no disconnect timestamp is set.
     const takeOver2 = await vm.fetch(
@@ -1280,6 +1292,7 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
           if (late.length) return cfResponse("{}");
           for (const [path, body] of [
             ["/v1/browser/close", {}],
+            ["/v1/browser/computer", { action: "stop", id: "step-1" }],
             ["/v1/fs/remove", { path: "/tmp/.eve/a", cleanupOnly: true }],
           ] as const) {
             late.push(signedPost(path, body).then((request) => vm.fetch(request)));
@@ -1294,6 +1307,42 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal((await turn(vm, "stop")).changed, true);
       for (const { status } of await Promise.all(late)) assert.equal(status, 200);
       assert.equal(harness.startTokens.length, 1);
+    });
+
+    test("and a mouse step stopped while the machine wakes for it is never done", async () => {
+      const did: string[] = [];
+      const harness = createFakeHarness({
+        bootDelayMs: 50,
+        answers: {
+          "/browser/computer": async (request) => {
+            const { action, id } = (await request.json()) as { action: string; id: string };
+            if (action !== "stop") did.push(id);
+            return cfResponse("{}");
+          },
+        },
+      });
+      const vm = await newVm(harness);
+      const step = async (body: Record<string, unknown>) => {
+        const res = await vm.fetch(await signedPost("/v1/browser/computer", body));
+        return [res.status, ((await res.json()) as { code?: string }).code];
+      };
+      const click = { action: "click", x: 640, y: 780 };
+      const done = step({ ...click, id: "step-1" });
+      await delay(20);
+      assert.deepEqual(await step({ action: "stop", id: "step-1" }), [200, undefined]);
+      assert.deepEqual(await done, [409, "page_refused"]);
+      assert.deepEqual(await step({ ...click, id: "step-2" }), [200, undefined]);
+      assert.deepEqual(did, ["step-2"]);
+      // The stop may overtake its step on the way.
+      await step({ action: "stop", id: "step-3" });
+      // However many were stopped since.
+      for (let i = 0; i < 99; i++) await step({ action: "stop", id: `old-${i}` });
+      assert.deepEqual(await step({ ...click, id: "step-3" }), [409, "page_refused"]);
+      // One that has no name cannot be stopped, and is not taken for another that has none.
+      did.length = 0;
+      await step({ action: "stop" });
+      assert.deepEqual(await Promise.all([step(click), step(click)]), [[200, undefined], [200, undefined]]);
+      assert.equal(did.length, 2);
     });
 
     test("and what waited while it was stopped does not bring back one that was wiped meanwhile", async () => {

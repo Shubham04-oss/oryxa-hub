@@ -48,6 +48,8 @@ export function screenCommand(name: AppName): string[] {
     ...["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "DISPLAY=:99", `XAUTHORITY=${KEYS_DIR}/main`],
     ...["/usr/bin/Xephyr", display, "-auth", `${KEYS_DIR}/${name}`, "-nolisten", "tcp"],
     ...["-screen", size, "-resizeable", "-title", title, "-name", name],
+    // Otherwise Ctrl+Shift, as in Ctrl+Shift+C, holds the mouse and the keys in this window.
+    "-no-host-grab",
     ...["-terminate", "-displayfd", "1"],
   ];
 }

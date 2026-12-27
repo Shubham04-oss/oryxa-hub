@@ -115,6 +115,14 @@ jobs:
           docker run --rm --security-opt seccomp=unconfined
           -v "$PWD/vm/test:/opt/oryxa-daemon/test:ro"
           oryxa-vm node /opt/oryxa-daemon/test/desktop.image.ts
+      # Its pages are three sites of its own, by names only it knows.
+      - if: steps.vm.outputs.changed
+        run: >-
+          docker run --rm --security-opt seccomp=unconfined
+          --add-host one.example.com:127.0.0.1 --add-host two.example.com:127.0.0.1
+          --add-host three.example.org:127.0.0.1
+          -v "$PWD/vm/test:/opt/oryxa-daemon/test:ro"
+          oryxa-vm node /opt/oryxa-daemon/test/hands.image.ts
 
   infra:
     runs-on: ubuntu-latest

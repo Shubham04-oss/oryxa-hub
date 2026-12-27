@@ -15,6 +15,7 @@ import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
+import { asks, createHands, learnToAsk, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -59,11 +60,6 @@ const FS_WORKER_TIMEOUT_MS = 60_000;
 const OPENBOX_CONFIG = fileURLToPath(new URL("../desktop/openbox.xml", import.meta.url).href);
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
-const SECRET_FIELD_SELECTOR = [
-  "input[type=password]",
-  ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
-].join(", ");
-
 const PROFILE_EXCLUDES = [
   "--exclude=Cache",
   "--exclude=Code Cache",
@@ -79,10 +75,6 @@ const PROFILE_EXCLUDES = [
 ];
 
 type Control = "agent" | "person";
-
-class PageRefused extends Error {
-  override name = "PageRefused";
-}
 
 class PageHeld extends PageRefused {
   override name = "PageHeld";
@@ -319,7 +311,7 @@ export function buildXvncArgs(
     "-auth",
     xauthPath,
     "-geometry",
-    "1280x800",
+    `${SCREEN.width}x${SCREEN.height}`,
     "-depth",
     "24",
     "-SecurityTypes",
@@ -394,15 +386,6 @@ async function readJson<T = Record<string, unknown>>(
   const raw = await readBodyBytes(req, maxBytes);
   if (raw.length === 0) return {} as T;
   return JSON.parse(raw.toString("utf8")) as T;
-}
-
-function siteOf(address: string): string {
-  try {
-    const url = new URL(address.includes("://") ? address : `https://${address}`);
-    return /^https?:$/.test(url.protocol) ? url.host.replace(/^www\./, "") : "";
-  } catch {
-    return "";
-  }
 }
 
 function scrubBrowserError(error: unknown): { status: number; code: string; error: string } {
@@ -497,6 +480,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   let browserStartPromise: Promise<BrowserContext> | null = null;
   let browserQueue: Promise<unknown> = Promise.resolve();
   let activeBrowserAbort: AbortController | null = null;
+  let keysLearnt: Promise<void> | undefined;
   let activeBrowserPromise: Promise<unknown> | null = null;
   let activeTabId: string | undefined;
   const activeExecChildren = new Set<ChildProcess>();
@@ -1256,6 +1240,23 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     });
   }
 
+  /**
+   * The step's own end: unlike `raceWithAbort`, one that is cut off counts as under way until it has
+   * stopped, so that nothing it types lands after the person has the screen. A step does its work in
+   * small pieces; one that hangs is given up 2 seconds later.
+   */
+  async function woundDown<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    const late = new Promise<never>((_, reject) => {
+      const giveUp = () => setTimeout(() => reject(cutOff(signal)), 2_000).unref();
+      signal.addEventListener("abort", giveUp, { once: true });
+    });
+    try {
+      return await Promise.race([work, late]);
+    } catch (error) {
+      throw signal.aborted ? cutOff(signal) : error;
+    }
+  }
+
   function buildBrowserEnv(): Record<string, string> {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
@@ -1268,6 +1269,13 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     return env;
   }
 
+  /** The mouse and key steps under way or waiting their turn, by the hub's id for each. */
+  const handSteps = new Map<string, AbortController>();
+  const STOPPED = new PageRefused("The person stopped it.");
+  const hands = createHands({
+    env: buildBrowserEnv,
+    pages: () => browserContext?.pages() ?? [],
+  });
   const desktop = createDesktop({
     env: buildBrowserEnv,
     openBrowser: ensureBrowserRunning,
@@ -1341,7 +1349,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       for (const lockName of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
         await rm(resolve(browserProfileDir, lockName), { force: true }).catch(() => {});
       }
-      const { chromium } = await import("playwright-core");
+      const { chromium, selectors } = await import("playwright-core");
+      keysLearnt ??= learnToAsk(selectors);
+      await keysLearnt;
       // Launch directly via Playwright's anonymous debugging pipe (ZERO --remote-debugging-port TCP).
       const ctx = await chromium.launchPersistentContext(browserProfileDir, {
         headless: false,
@@ -1428,20 +1438,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   async function frontPageOf(pages: Page[]): Promise<Page | undefined> {
     if (pages.length < 2) return pages[0];
-    const visible: Page[] = [];
-    for (const page of pages) {
-      if (
-        await page
-          .evaluate(
-            () =>
-              (globalThis as unknown as { document: { visibilityState: string } }).document
-                .visibilityState === "visible",
-          )
-          .catch(() => false)
-      ) {
-        visible.push(page);
-      }
-    }
+    const visible = (await hands.shown()).filter((page) => pages.includes(page));
     for (const page of visible) {
       if ((await tabIdOf(page)) === activeTabId) return page;
     }
@@ -1453,12 +1450,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => {});
     const url = page.url();
     const title = await page.title();
-    const filledSecret = await page
-      .locator(SECRET_FIELD_SELECTOR)
-      .evaluateAll((fields) =>
-        fields.some((field) => (field as unknown as { value?: string }).value !== ""),
-      );
-    if (filledSecret) {
+    if (await asks(page.mainFrame(), "filled")) {
       return {
         url,
         title,
@@ -1498,12 +1490,15 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       .elementHandle({ timeout: STEP_MS })) as ElementHandle<Element>;
   }
 
-  function enqueueBrowser<T>(step: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  /** `abortController` cuts the step off, before its turn too. */
+  function enqueueBrowser<T>(
+    step: (signal: AbortSignal) => Promise<T>,
+    abortController = new AbortController(),
+  ): Promise<T> {
     const run = browserQueue
       .catch(() => {})
       .then(async () => {
-        assertAgentControl();
-        const abortController = new AbortController();
+        assertAgentControl(abortController.signal);
         activeBrowserAbort = abortController;
         const stepPromise = step(abortController.signal);
         activeBrowserPromise = stepPromise;
@@ -1571,6 +1566,31 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       await closeBrowser();
       return sendJson(res, 200, { ok: true });
     }
+    // The desktop as a whole: in the same queue, since the browser is on it.
+    if (pathname === "/browser/computer") {
+      const id = typeof body.id === "string" ? body.id : undefined;
+      if (body.action === "stop") {
+        if (id) handSteps.get(id)?.abort(STOPPED);
+        return sendJson(res, 200, { ok: true });
+      }
+      const abortController = new AbortController();
+      if (id) handSteps.set(id, abortController);
+      // Nobody waits for it any more.
+      res.once("close", () => abortController.abort(STOPPED));
+      try {
+        const step = stepIn(body);
+        const seen = await enqueueBrowser(async (signal) => {
+          await raceWithAbort(ensureScreenRunning(), signal);
+          return woundDown(hands.use(step, () => assertAgentControl(signal)), signal);
+        }, abortController);
+        return sendJson(res, 200, { ok: true, ...seen });
+      } catch (error) {
+        const scrubbed = scrubBrowserError(error);
+        return sendJson(res, scrubbed.status, { ok: false, code: scrubbed.code, error: scrubbed.error });
+      } finally {
+        if (id) handSteps.delete(id);
+      }
+    }
 
     const action =
       pathname === "/browser/open"
@@ -1636,13 +1656,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             assertAgentControl(stepSignal);
             await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
           } else {
-            if (
-              await target.evaluate(
-                (el, selector) =>
-                  (el as unknown as { matches(sel: string): boolean }).matches(selector),
-                SECRET_FIELD_SELECTOR,
-              )
-            ) {
+            if (await target.$("asks=this-secret")) {
               throw new PageRefused(
                 "Never type a password, a code or a card. Ask the person to take over for it.",
               );
