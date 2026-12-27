@@ -76,8 +76,8 @@ export class UserVm extends Container<Env> {
   #wipeEpoch = 0;
   #schemaReady = false;
   #lastRequestMs = 0;
-  /** The mouse and key steps still waiting for the machine to wake, by the hub's id for each. */
-  #wakingFor = new Set<unknown>();
+  /** The mouse and key steps that were stopped, by the hub's id for each: one may still wait for the machine to wake. */
+  #stoppedSteps = new Set<unknown>();
 
   constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
     super(ctx, env);
@@ -992,9 +992,10 @@ export class UserVm extends Container<Env> {
     let step: { action?: unknown; id?: unknown } = {};
     if (request.method === "POST" && url.pathname === "/v1/browser/computer") {
       step = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as typeof step;
-      if (step.action !== "stop") this.#wakingFor.add(step.id);
-      else {
-        this.#wakingFor.delete(step.id);
+      if (step.action === "stop") {
+        // ponytail: only the latest hundred or so. An older one's step is long over.
+        if (this.#stoppedSteps.size >= 100) this.#stoppedSteps.clear();
+        if (typeof step.id === "string") this.#stoppedSteps.add(step.id);
         if (isWiped || !this.#isOn()) return json(200, { ok: true });
       }
     }
@@ -1140,8 +1141,7 @@ export class UserVm extends Container<Env> {
           });
         }
       }
-      const isStep = url.pathname === "/v1/browser/computer" && step.action !== "stop";
-      if (isStep && !this.#wakingFor.delete(step.id)) {
+      if (step.action !== "stop" && this.#stoppedSteps.has(step.id)) {
         return json(409, { ok: false, code: "page_refused", error: "The person stopped it." });
       }
       this.#setMeta("browser_active", "1");

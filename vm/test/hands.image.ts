@@ -19,6 +19,10 @@ const TOKEN = "t".repeat(32);
 
 // Two sites of our own. A page tells what reached it, and where its corner is on the screen.
 const did: string[] = [];
+/** A page with a field, for a frame that gives up its address: it tells of all that reaches it. */
+const STRAY = JSON.stringify(`<body style="margin:0"><input style="width:200px;height:60px" onmousedown="far('pressed')" oninput="far('taken')">
+  <script>function far(what) { fetch('http://${ONE}/did?' + what, { mode: 'no-cors' }) } onfocus = () => document.querySelector('input').focus()</script>`).replaceAll("</", "<\\/");
+const PLACED = `<style>*{margin:0}input,iframe,div{position:absolute;left:100px;width:200px;height:60px;border:0}</style>`;
 const PAGES: Record<string, string> = {
   "/": `<style>*{margin:0}body{height:3000px}button,input,select,iframe{position:absolute;width:200px;height:60px;border:0}</style>
     <button style="left:100px;top:60px" onclick="tell('near',event)" ondblclick="tell('twice',event)" oncontextmenu="tell('right',event)">Near</button>
@@ -53,7 +57,27 @@ const PAGES: Record<string, string> = {
     <script>for (const mode of ["open", "closed"]) document.getElementById(mode).attachShadow({ mode }).innerHTML = '<iframe src="http://${FAR}/inside" style="border:0;width:200px;height:60px"></iframe>'</script>`,
   "/blank": `<style>*{margin:0}iframe{border:0;width:200px;height:60px}</style>
     <iframe srcdoc="<style>*{margin:0}</style><input style='width:200px;height:60px' oninput=&quot;parent.tell('blank:'+value,event)&quot;>"></iframe>`,
+  "/lazy": `${PLACED}<input style="top:60px" oninput="tell('words:'+value,event)"><iframe loading="lazy" src="http://${FAR}/inside" style="top:30000px"></iframe>`,
+  "/turns-blob": `<script>setTimeout(() => { location = URL.createObjectURL(new Blob([${STRAY}], { type: 'text/html' })) }, 200)</script>`,
+  "/turns-data": `<script>setTimeout(() => { location = 'data:text/html,' + encodeURIComponent(${STRAY}) }, 200)</script>`,
+  "/turns-blank": `<script>setTimeout(() => { location = 'about:blank' }, 200)</script>`,
+  "/writes": `<script>setTimeout(() => parent.frames[0].document.write(${STRAY}), 700)</script>`,
+  "/written": `${PLACED}<iframe id="own" style="top:60px"></iframe>
+    <script>own.contentDocument.write('<body style="margin:0"><input style="width:200px;height:60px" oninput="parent.tell(\\'own:\\'+value,event)">')</script>`,
+  "/written-secret": `<iframe id="own"></iframe><script>own.contentDocument.write('<input type="password" value="hunter2">')</script>`,
+  "/closed": `${PLACED}<div id="box" style="top:60px"></div>
+    <script>box.attachShadow({ mode: "closed" }).innerHTML = '<input type="password" oninput="tell(\\'secret\\',event)" style="width:200px;height:60px">'</script>`,
+  // Stuck for a while from the second time the pointer moves on it: the first is the screen's own.
+  "/stuck": `${PLACED}<div id="it" style="top:60px;background:#ccc" onmousedown="tell('pressed',event)">Pay</div>
+    <script>let moves = 0; it.onmousemove = () => { if (++moves === 2) for (const from = Date.now(); Date.now() - from < 3000;); }</script>`,
+  "/busy": `${PLACED}<div style="top:60px" onclick="setTimeout(() => { for (const from = Date.now(); Date.now() - from < 14000;); }, 100)">Go</div>`,
+  "/own-menu": `${PLACED}<div style="top:60px;width:600px;height:400px" oncontextmenu="tell('right',event);event.stopPropagation()">Here</div>`,
 };
+const STRAYS = [["blob", FAR], ["data", FAR], ["blank", FAR], ["blank", TWO]] as const;
+for (const [kind, host] of STRAYS)
+  PAGES[`/strays/${kind}/${host}`] = `${PLACED}<iframe id="far" src="http://${host}/turns-${kind}" style="top:60px"></iframe>
+    <input style="top:150px" oninput="tell('note:'+value,event);if(value.length===3)far.contentWindow.focus()">
+    <iframe src="http://${host}/writes" style="top:240px"></iframe>`;
 const SCRIPT = `<script>
   function tell(what, event) { fetch('/did?' + encodeURIComponent(what + (event.isTrusted ? '' : ' (made up)'))) }
   onload = onresize = () => { document.title = 'corner ' + (screenX + (outerWidth - innerWidth * devicePixelRatio) / 2) + ' ' + (screenY + outerHeight - innerHeight * devicePixelRatio) }
@@ -155,10 +179,11 @@ await check("a look shows the desktop, and does not start the browser", async ()
   assert.throws(() => execFileSync("pgrep", ["-f", "chrome"]), "no such program");
 });
 
-await check("Terminal takes the mouse, never the keys", async () => {
+await check("Terminal opens from the dock, and takes neither the mouse nor the keys", async () => {
   await use("click", { x: 640, y: 752 });
   await shows("^Terminal$");
-  assert.equal((await use("click", { x: 800, y: 400 })).status, 200);
+  refused(await use("click", { x: 800, y: 400 }), /use bash/);
+  refused(await use("scroll", { x: 800, y: 400, amount: 1 }), /use bash/);
   refused(await use("type", { text: "id\n" }), /use bash/);
   refused(await use("press", { keys: "Enter" }), /use bash/);
 });
@@ -312,6 +337,74 @@ await check("typing goes by the frame that has the keys, whatever hides it", asy
   await told("blank:ok");
 });
 
+await check("another site's frame does not pass for the page's by giving up its address", async () => {
+  for (const [kind, host] of STRAYS) {
+    await open(`/strays/${kind}/${host}`);
+    await delay(1_200);
+    did.length = 0;
+    // Its own site where that can be told, and never the page's.
+    const why = /on t(?:wo\.example\.com|hree\.example\.org)|Whose that part/;
+    refused(await use("click", { ...at(200, 90), site: ONE }), why);
+    await use("click", { ...at(200, 180), site: ONE });
+    const typed = await use("type", { text: "secret", site: ONE });
+    refused(typed, /^Only the first 3 characters went in/);
+    assert.match(typed.error ?? "", why);
+    await delay(300);
+    assert.deepEqual(did, ["note:s", "note:se", "note:sec"], `${kind} of ${host}`);
+  }
+  await open(`/strays/blob/${FAR}`);
+  await delay(1_200);
+  await use("click", { ...at(200, 90), site: FAR });
+  await told("pressed");
+});
+
+await check("a frame the page itself wrote is the page's", async () => {
+  await open("/written");
+  await use("click", { ...at(200, 90), site: ONE });
+  await use("type", { text: "ok", site: ONE });
+  await told("own:ok");
+  await open("/written-secret");
+  assert.match((await use("look")).held ?? "", /password/);
+});
+
+await check("a frame that is yet to load holds nothing up", async () => {
+  await open("/lazy");
+  await use("click", { ...at(200, 90), site: ONE });
+  const { picture, held } = await use("type", { text: "ok", site: ONE });
+  await told("words:ok");
+  assert.ok(picture, held);
+});
+
+await check("never types into a field that hides what it is for", async () => {
+  await open("/closed");
+  await use("click", { ...at(200, 90), site: ONE });
+  refused(await use("type", { text: "hunter2", site: ONE }), /hides what it is for/);
+  assert.deepEqual(did, []);
+});
+
+await check("a page that is stuck gets no click once the person has taken over", async () => {
+  for (const [action, more] of [["click", {}], ["drag", { toX: at(250, 0).x, toY: at(0, 100).y }]] as const) {
+    await open("/stuck");
+    did.length = 0;
+    const going = use(action, { ...at(200, 90), ...more, site: ONE });
+    await delay(1_000);
+    await post("/browser/control", { control: "person" });
+    assert.equal((await going).status, 409);
+    await delay(3_000);
+    await post("/browser/control", { control: "agent" });
+    assert.deepEqual(did, [], action);
+  }
+});
+
+await check("a page that is busy is said to be, not to hold a password", async () => {
+  await open("/busy");
+  const { held, picture } = await use("click", { ...at(200, 90), site: ONE });
+  assert.match(held ?? "", /does not answer/);
+  assert.equal(picture, undefined);
+  refused(await use("click", { ...at(200, 90), site: ONE }), /does not answer/);
+  await delay(4_000);
+});
+
 /** When each tenth letter reached the page. */
 const letters = () => did.flatMap((what) => (what.startsWith("typed:") ? [Number(what.slice(6))] : []));
 await check("typing in a page ends as the person takes over, or stops it", async () => {
@@ -347,6 +440,12 @@ await check("a right click leaves no menu of the browser's own over the page", a
   // Near the top: a longer menu, as Chrome's is, opens upwards where it does not fit below.
   await use("right_click", { ...at(900, 60), site: ONE });
   await use("click", { ...at(930, 90), site: ONE }).then(({ error }) => assert.equal(error, undefined));
+  // Nor over a page that keeps the click to itself.
+  await open("/own-menu");
+  await use("right_click", { ...at(200, 90), site: ONE });
+  await told("right");
+  await use("click", { ...at(230, 120), site: ONE }).then(({ error }) => assert.equal(error, undefined));
+  await open("/");
   // The person's own right click has it again.
   await delay(1_000);
   const under = (place: { x: number; y: number }) =>

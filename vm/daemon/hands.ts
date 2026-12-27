@@ -16,10 +16,16 @@ export const SECRET_FIELD_SELECTOR = [
   ...["name", "id"].map((where) => `input[type=text][${where}*="passw" i]`),
 ].join(", ");
 
+/** What may hold a shadow root, besides the page itself: https://dom.spec.whatwg.org/#dom-element-attachshadow */
+const MAY_HIDE = "article, aside, blockquote, div, footer, h1, h2, h3, h4, h5, h6, header, main, nav, p, section, span";
+
 /**
- * A way to ask a frame what in it has the keys: `keys=any` finds it, `keys=secret` only where it is a
- * field for a secret, and `keys=frame` where they are in a frame of its own. Nothing is found in a frame
- * that does not have them. Playwright runs it apart from the page's own scripts, which could lie to it.
+ * A way to ask a frame what in it has the keys. `keys=any` finds it; `keys=secret` only where it is a
+ * field for a secret; `keys=hidden` where it cannot have them itself, so that a field in it does which it
+ * keeps closed; `keys=frame` where they are in a frame of its own; and `keys=of:a.com` where the frame is
+ * a.com's. Nothing is found in a frame that does not have them. Playwright runs it apart from the page's
+ * own scripts, which could lie to it.
+ * ponytail: a closed part of the page's whole body, or of something that takes the keys itself, is missed.
  */
 const KEYS_ENGINE = `({
   query(root, which) { return this.queryAll(root, which)[0]; },
@@ -28,8 +34,11 @@ const KEYS_ENGINE = `({
     if (!page.hasFocus()) return [];
     let it = page.activeElement ?? page.documentElement;
     while (it.shadowRoot?.activeElement) it = it.shadowRoot.activeElement;
+    if (which.startsWith("of:")) return /^https?:\\/\\/(?:www\\.)?(.*)$/.exec(self.origin)?.[1] === which.slice(3) ? [it] : [];
+    if (which === "hidden" && (it.tabIndex >= 0 || it.hasAttribute("tabindex") || it.isContentEditable)) return [];
     const secret = ${JSON.stringify(SECRET_FIELD_SELECTOR)};
-    const kinds = { any: "*", frame: "iframe, frame, object, embed", secret };
+    const hidden = it.localName.includes("-") ? "*" : ${JSON.stringify(MAY_HIDE)};
+    const kinds = { any: "*", frame: "iframe, frame, object, embed", secret, hidden };
     return it.matches(kinds[which]) ? [it] : [];
   },
 })`;
@@ -39,7 +48,8 @@ export const learnKeys = (selectors: { register(name: string, script: string, ho
 
 export function siteOf(address: string): string {
   try {
-    const url = new URL(address.includes("://") ? address : `https://${address}`);
+    // By its origin: `blob:https://a.com/1` is a page of a.com's.
+    const url = new URL(/:\/\/|^data:/.test(address) ? new URL(address).origin : `https://${address}`);
     return /^https?:$/.test(url.protocol) ? url.host.replace(/^www\./, "") : "";
   } catch {
     return "";
@@ -141,6 +151,29 @@ const BROWSERS_OWN = "That is a menu or a window of the browser's own. For a lis
 const TWO_WINDOWS = "The browser has two windows open. Close one first.";
 const ASK_THEM = "Ask the person to take over for it.";
 const SECRET_THERE = `A password, a code or a card is filled in there. ${ASK_THEM}`;
+const BUSY = "The page does not answer. Look at it again.";
+const CHANGED = "The page changed just then. Look again.";
+const WHOSE = `Whose that part of the page is cannot be told. ${ASK_THEM}`;
+const THEIR_TERMINAL = "The Terminal window is the person's. To run a command, use bash.";
+
+/** What a page answers, or a refusal: one that is stuck never does. */
+const answered = <T>(answer: Promise<T>) =>
+  Promise.race([
+    answer,
+    delay(2_000).then(() => {
+      throw new PageRefused(BUSY);
+    }),
+  ]);
+
+/** The address of a frame that the page round it wrote, by `srcdoc`. No other page can have it. */
+const WRITTEN = "about:srcdoc";
+const known = (site: string): string => {
+  if (site) return site;
+  throw new PageRefused(WHOSE);
+};
+
+/** The page's frames with something in them: one that is yet to load never answers. */
+const framesOf = (page: Page) => page.frames().filter((frame) => frame.url() !== "");
 
 export type Seen = { picture?: string; held?: string; url?: string; title?: string };
 
@@ -205,17 +238,19 @@ export function createHands(options: {
   async function pageIn(win: Win): Promise<{ page: Page; on(place: Point): Point }> {
     const found: { page: Page; on(place: Point): Point }[] = [];
     for (const page of await shown()) {
-      const { box, corner, zoom } = await page.evaluate(() => {
-        const w = globalThis as unknown as Record<string, number>;
-        const [x, y, width, height] = [w.screenX, w.screenY, w.outerWidth, w.outerHeight] as [number, number, number, number];
-        const zoom = w.devicePixelRatio as number;
-        return {
-          box: { x, y, w: width, h: height },
-          corner: { x: x + (width - (w.innerWidth as number) * zoom) / 2, y: y + height - (w.innerHeight as number) * zoom },
-          zoom,
-        };
-      });
-      if (isSameWindow(box, win.box)) 
+      const { box, corner, zoom } = await answered(
+        page.evaluate(() => {
+          const w = globalThis as unknown as Record<string, number>;
+          const [x, y, width, height] = [w.screenX, w.screenY, w.outerWidth, w.outerHeight] as [number, number, number, number];
+          const zoom = w.devicePixelRatio as number;
+          return {
+            box: { x, y, w: width, h: height },
+            corner: { x: x + (width - (w.innerWidth as number) * zoom) / 2, y: y + height - (w.innerHeight as number) * zoom },
+            zoom,
+          };
+        }),
+      );
+      if (isSameWindow(box, win.box))
         found.push({ page, on: ({ x, y }) => ({ x: (x - corner.x) / zoom, y: (y - corner.y) / zoom }) });
     }
     // Two in the same place: which of them is in front cannot be told.
@@ -225,21 +260,30 @@ export function createHands(options: {
 
   /**
    * Whose page a frame holds, by what the browser itself says: a page could lie about what is under the
-   * pointer, to have the agent use another site inside it.
+   * pointer, to have the agent use another site inside it. `round` is the frame that it is in.
    * ponytail: of a page within a page within a page, the middle one's.
    */
-  async function siteOfFrame(cdp: CDPSession, page: Page, frame: string): Promise<string> {
-    type Tree = { frame: { id: string; url: string }; childFrames?: Tree[] };
+  async function siteOfFrame(cdp: CDPSession, frame: string, round: string): Promise<string> {
+    type Tree = { frame: { id: string; parentId?: string; url: string }; childFrames?: Tree[] };
     const flat = ({ frame, childFrames = [] }: Tree): Tree["frame"][] => [frame, ...childFrames.flatMap(flat)];
-    const { frameTree } = (await cdp.send("Page.getFrameTree")) as { frameTree: Tree };
-    let url = flat(frameTree).find(({ id }) => id === frame)?.url;
-    if (url === undefined) {
+    const frames = flat(((await cdp.send("Page.getFrameTree")) as { frameTree: Tree }).frameTree);
+    const called = (name?: string) => frames.find(({ id }) => id === name);
+    let it = called(frame);
+    if (!it) {
+      // One in a process of its own, where only its address is known.
       const { targetInfos } = await cdp.send("Target.getTargets");
-      url = targetInfos.find(({ targetId }) => targetId === frame)?.url;
-      if (url === undefined) throw new PageRefused("The page changed just then. Look again.");
+      const url = targetInfos.find(({ targetId }) => targetId === frame)?.url;
+      if (url === undefined) throw new PageRefused(CHANGED);
+      if (url !== WRITTEN) return known(siteOf(url));
+      it = called(round);
     }
-    // One without an address, such as `about:blank`, is written by the page round it.
-    return siteOf(url) || siteOf(page.url());
+    while (it?.url === WRITTEN) it = called(it.parentId);
+    if (!it) throw new PageRefused(CHANGED);
+    if (siteOf(it.url)) return siteOf(it.url);
+    // `about:blank` may be anyone's: asked apart from the page's own scripts.
+    const { executionContextId: contextId } = await cdp.send("Page.createIsolatedWorld", { frameId: it.id });
+    const { result } = await cdp.send("Runtime.evaluate", { contextId, expression: "self.origin" });
+    return known(siteOf(String(result.value)));
   }
 
   /** The site that a click there would reach. */
@@ -253,30 +297,27 @@ export function createHands(options: {
         y: Math.floor(at.y + seen.pageY),
       });
       const { node } = await cdp.send("DOM.describeNode", { backendNodeId });
-      return await siteOfFrame(cdp, page, node.frameId ?? frameId);
+      return await siteOfFrame(cdp, node.frameId ?? frameId, frameId);
     } finally {
       await cdp.detach().catch(() => {});
     }
   }
 
-  /** Whether any field for a password, a code or a card is filled in. A part that does not answer may hold one. */
-  const anySecretFilled = (page: Page): Promise<boolean> =>
-    Promise.race([
-      Promise.all(
-        page.frames().map((frame) =>
-          frame
-            .locator(SECRET_FIELD_SELECTOR)
-            .evaluateAll((fields) => (fields as unknown as { value?: string }[]).some((el) => el.value !== ""))
-            .catch(() => false),
-        ),
-      ).then((found) => found.includes(true)),
-      delay(2_000, true),
-    ]);
+  /** Refuses a page where a field for a password, a code or a card is filled in, or may be. */
+  async function noSecretIn(page: Page): Promise<void> {
+    const filled = framesOf(page).map((frame) =>
+      frame
+        .locator(SECRET_FIELD_SELECTOR)
+        .evaluateAll((fields) => (fields as unknown as { value?: string }[]).some((el) => el.value !== ""))
+        .catch(() => false),
+    );
+    if ((await answered(Promise.all(filled))).includes(true)) throw new PageRefused(SECRET_THERE);
+  }
 
   /** Refuses a page that nothing may be done on now. */
   async function mayBeUsed(page: Page): Promise<void> {
     if (!siteOf(page.url())) throw new PageRefused("The browser is not on a web page. Open one first.");
-    if (await anySecretFilled(page)) throw new PageRefused(SECRET_THERE);
+    await noSecretIn(page);
   }
 
   /** Refuses another site than the one the call names, and has a yes for. */
@@ -287,23 +328,32 @@ export function createHands(options: {
 
   /** Refuses the next key unless it goes to the site that is named, and to no field for a secret. */
   async function mayPress(page: Page, named: string): Promise<void> {
-    const frames = page.frames();
-    const has = (frame: Frame, which: "any" | "secret" | "frame") =>
+    const frames = framesOf(page);
+    const has = (frame: Frame, which: "any" | "secret" | "hidden" | "frame" | `of:${string}`) =>
       frame
         .locator(`keys=${which}`)
         .count()
-        .then(Boolean, () => false);
-    const found = await Promise.race([Promise.all(frames.map((frame) => has(frame, "any"))), delay(2_000)]);
-    if (!found) throw new PageRefused("The page does not answer. Look at it again.");
+        .then(Boolean, () => {
+          // One that goes away as it is asked has the keys no more.
+          if (which === "any") return false;
+          throw new PageRefused(CHANGED);
+        });
+    const found = await answered(Promise.all(frames.map((frame) => has(frame, "any"))));
     // Those round it say so too.
     const [it] = frames.filter(
       (frame, i) => found[i] && !frame.childFrames().some((inner) => found[frames.indexOf(inner)]),
     );
-    if (!it || (await has(it, "frame"))) throw new PageRefused("The page changed just then. Look again.");
-    // One without an address, such as `about:blank`, is written by the page round it.
+    if (!it || (await has(it, "frame"))) throw new PageRefused(CHANGED);
     let owner: Frame | null = it;
-    while (owner && !siteOf(owner.url())) owner = owner.parentFrame();
-    mayReach(siteOf(owner?.url() ?? ""), named);
+    while (owner?.url() === WRITTEN) owner = owner.parentFrame();
+    if (!owner) throw new PageRefused(CHANGED);
+    let round: Frame | null = owner;
+    while (round && !siteOf(round.url())) round = round.parentFrame();
+    const here = siteOf(round?.url() ?? "");
+    // `about:blank` may be anyone's: it is asked.
+    if (round !== owner && !(await has(owner, `of:${here}`))) throw new PageRefused(WHOSE);
+    mayReach(here, named);
+    if (await has(it, "hidden")) throw new PageRefused(`That field hides what it is for. ${ASK_THEM}`);
     if (await has(it, "secret")) throw new PageRefused(`Never type a password, a code or a card. ${ASK_THEM}`);
   }
 
@@ -314,13 +364,26 @@ export function createHands(options: {
   const withoutBrowsersMenu = (page: Page) =>
     Promise.race([
       Promise.all(
-        page.frames().map((frame) =>
+        framesOf(page).map((frame) =>
           frame
             .evaluate(() => {
               const w = globalThis as unknown as EventTarget;
+              // Last of all, since a page may look whether it was done before it shows its own.
               const keep = (event: Event) => event.preventDefault();
+              // Or as the page keeps the click to itself.
+              const early = (event: Event) => {
+                for (const stop of ["stopPropagation", "stopImmediatePropagation"] as const)
+                  event[stop] = () => {
+                    event.preventDefault();
+                    Event.prototype[stop].call(event);
+                  };
+              };
+              w.addEventListener("contextmenu", early, true);
               w.addEventListener("contextmenu", keep);
-              setTimeout(() => w.removeEventListener("contextmenu", keep), 1_000);
+              setTimeout(() => {
+                w.removeEventListener("contextmenu", early, true);
+                w.removeEventListener("contextmenu", keep);
+              }, 1_000);
             })
             .catch(() => {}),
         ),
@@ -330,8 +393,8 @@ export function createHands(options: {
 
   async function useMouse(step: MouseStep, mayAct: () => void): Promise<void> {
     const win = await windowAt(step.at);
-    if (win.is === "unknown")
-      throw new PageRefused(BROWSERS_OWN);
+    if (win.is === "unknown") throw new PageRefused(BROWSERS_OWN);
+    if (win.is === "terminal") throw new PageRefused(THEIR_TERMINAL);
     if (win.is === "browser") {
       const { page, on } = await pageIn(win);
       const at = on(step.at);
@@ -345,12 +408,12 @@ export function createHands(options: {
       mayAct();
       // In front, as a click brings it there.
       await xdo("windowactivate", win.id);
-      if (step.action === "scroll") {
-        await page.mouse.move(at.x, at.y);
-        await page.mouse.wheel(0, step.by * 100);
-      } else if (step.action === "drag") {
+      await page.mouse.move(at.x, at.y);
+      // Again: the page may have held the pointer up for a while.
+      mayAct();
+      if (step.action === "scroll") await page.mouse.wheel(0, step.by * 100);
+      else if (step.action === "drag") {
         const to = on(step.to);
-        await page.mouse.move(at.x, at.y);
         await page.mouse.down();
         try {
           await page.mouse.move(to.x, to.y, { steps: 12 });
@@ -359,11 +422,12 @@ export function createHands(options: {
         }
         await xdo("mousemove", step.to.x, step.to.y);
       } else {
-        const [button, clickCount] = { click: ["left", 1], double_click: ["left", 2], right_click: ["right", 1] }[step.action] as [
-          "left" | "right",
-          number,
-        ];
-        await page.mouse.click(at.x, at.y, { button, clickCount });
+        const button = step.action === "right_click" ? "right" : "left";
+        for (let clickCount = 1; clickCount <= (step.action === "double_click" ? 2 : 1); clickCount++) {
+          mayAct();
+          await page.mouse.down({ button, clickCount });
+          await page.mouse.up({ button, clickCount });
+        }
       }
       await page.waitForLoadState("domcontentloaded", { timeout: 5_000 }).catch(() => {});
       return;
@@ -421,7 +485,7 @@ export function createHands(options: {
     const active = await xdo("getactivewindow").catch(() => "");
     const { is } = active.trim() ? await windowOf(active.trim()) : { is: undefined };
     if (is === "browser") throw new PageRefused("The browser has the keys. Name the site its page is on.");
-    if (is === "terminal") throw new PageRefused("The Terminal window is the person's. To run a command, use bash.");
+    if (is === "terminal") throw new PageRefused(THEIR_TERMINAL);
     if (is !== "files") throw new PageRefused("Nothing has the keys. Click where they should go first.");
     if (step.action === "type" && /[^\n -~]/.test(step.text))
       throw new PageRefused("Only a US keyboard's letters and signs reach this window.");
@@ -445,7 +509,12 @@ export function createHands(options: {
     for (const page of await shown()) {
       // Its settings list the passwords it keeps.
       if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url())) return `The browser shows its own settings. ${ASK_THEM}`;
-      if (await anySecretFilled(page)) return SECRET_THERE;
+      try {
+        await noSecretIn(page);
+      } catch (error) {
+        if (error instanceof PageRefused) return error.message;
+        throw error;
+      }
     }
     return undefined;
   }
@@ -462,7 +531,7 @@ export function createHands(options: {
         mayAct();
       }
       const [page] = await shown();
-      const here = page && { url: page.url(), title: await page.title().catch(() => "") };
+      const here = page && { url: page.url(), title: await Promise.race([page.title(), delay(1_000, "")]).catch(() => "") };
       const before = await heldBack();
       if (before) return { ...here, held: before };
       const picture = await run("maim", ["--format=jpg", "--quality=8"]);
