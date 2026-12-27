@@ -1925,9 +1925,10 @@ test("the rest of a reply is posted right after it alone, not once anything else
   let chats = 0;
   /**
    * The turns of a chat that are cancelled as they start. Each is what began it, what was said in it,
-   * and for a rest, the turn it is the rest of.
+   * and for a rest, the turn it is the rest of. A "late" one began with an answer that nothing waited
+   * for, and is dropped already (agent/hooks/late-answer.ts).
    */
-  const cancelled = (...turns: (readonly ["message" | "rest", string, string?])[]) => {
+  const cancelled = (...turns: (readonly ["message" | "rest" | "late", string, string?])[]) => {
     const id = `ses_rest_${++chats}`;
     let line = 0;
     let before: object[] = [];
@@ -1942,11 +1943,12 @@ test("the rest of a reply is posted right after it alone, not once anything else
         },
       });
       const follows = n ? `turn_${n - 1}` : null;
+      const parts = whose === "message" ? [{ kind: "text", text: "Hello" }] : [];
       const admitted = { deliveryId, ...(whose === "rest" && { reply: true }) };
       const begun = [
         fact("delivery.admitted", admitted),
         fact("turn.started", { turnId, follows, cause: { deliveryId } }, { turnId }),
-        fact("delivery.consumed", { deliveryId, turnId, parts: [] }, { turnId }),
+        fact("delivery.consumed", { deliveryId, turnId, parts }, { turnId }),
       ];
       // All that eve shows a hook: this turn, and the one before it.
       const events = [...before, ...begun] as Parameters<typeof foldEvents>[1];
@@ -1956,8 +1958,9 @@ test("the rest of a reply is posted right after it alone, not once anything else
       start(begun[1], { view, cancel, session: { id, auth } });
       const stopped = cancel.mock.callCount() > 0;
       const text = { kind: "text", partId, phase: "reply", value };
-      const said = stopped ? [] : [fact("content.completed", text, { turnId })];
-      const how = stopped ? { outcome: "cancelled" } : { outcome: "completed", reply: [partId] };
+      const dropped = stopped || whose === "late";
+      const said = dropped ? [] : [fact("content.completed", text, { turnId })];
+      const how = dropped ? { outcome: "cancelled" } : { outcome: "completed", reply: [partId] };
       before = [...begun, ...said, fact("turn.settled", { turnId, ...how }, { turnId })];
       return stopped ? [turnId] : [];
     });
@@ -1978,4 +1981,47 @@ test("the rest of a reply is posted right after it alone, not once anything else
     "turn_4",
   ]);
   assert.deepEqual(cancelled(paused, ["rest", "ee of them."]), ["turn_1"], "one of no known turn");
+  // An answer that came too late is not the person going on: nothing was said.
+  const late = ["late", ""] as const;
+  assert.deepEqual(cancelled(paused, late, late, restOf("turn_0")), []);
+  assert.deepEqual(cancelled(paused, late, other, restOf("turn_0")), ["turn_3"]);
+});
+
+test("a late answer leaves the rest of a paused reply to come, and a message does not", async () => {
+  const { default: hook } = await import("#hooks/mac-rest.ts");
+  const start = hook.events?.["turn.started"] as (event: unknown, ctx: unknown) => unknown;
+  for (const [parts, asked] of [
+    [[], "turn"],
+    [[{ kind: "text", text: "Hello" }], "stop"],
+  ] as const) {
+    mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+    const ada = someone();
+    const mac = macOn(openLink(ada, KEY));
+    askMac(ada, turnStep("ses_late.turn_0"), () => {});
+    await mac.leave();
+    mock.timers.tick(GRACE_MS);
+
+    const [turnId, deliveryId] = ["turn_1", "delivery_1"];
+    const events = [
+      { type: "delivery.admitted", data: { deliveryId } },
+      { type: "turn.started", data: { turnId, follows: "turn_0", cause: { deliveryId } } },
+      { type: "delivery.consumed", data: { deliveryId, turnId, parts } },
+    ].map((fact, line) => ({
+      ...fact,
+      ...(line && { scope: { turnId } }),
+      meta: { at: "2026-12-25T07:28:00.000Z", position: { line, index: 0 }, endOfLine: true },
+    })) as unknown as Parameters<typeof foldEvents>[1];
+    const attributes = { org_id: ada.orgId, person_id: ada.personId, role: "member" };
+    const auth = { current: { principalType: "user", principalId: ada.personId, attributes } };
+    const view = foldEvents(emptySessionView(), events);
+    start(events[1], { view, cancel: () => {}, session: { id: "ses_late", auth } });
+
+    const back = macOn(openLink(ada, KEY));
+    await settle();
+    assert.deepEqual(
+      back.asked().map(({ type }) => type),
+      [asked],
+    );
+    mock.timers.reset();
+  }
 });
