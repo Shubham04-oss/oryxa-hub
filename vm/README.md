@@ -25,10 +25,30 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   unprivileged user `agent` (failing closed when `network: "offline"` isolation is unavailable),
   aborts in-flight browser steps on Take Over, and enforces strict RFB 3.8 + noVNC framing on
   `/display`.
+- **Desktop (`daemon/desktop.ts`, `desktop/`)**: a top bar and a dock (tint2) under openbox, drawn
+  on the screen the live view shows. Those run as `vm`, so none of them can start a program: a click
+  in the dock touches a file, and the daemon opens what it names. The clock goes by where
+  Cloudflare says the viewer is. Terminal (`xfce4-terminal`) and Files (`thunar`) run as `agent`,
+  offline, each in a small screen of its own (Xephyr) that shows as a window. Three OS users keep
+  them from the browser's logins:
+
+  | User | Runs | Can reach |
+  | --- | --- | --- |
+  | `vm` | daemon, Xvnc, openbox, tint2, Chromium | the main screen, the browser's profile |
+  | `agent` | commands, Terminal, Files | `/workspace`, the two small screens |
+  | `screen` | the small screens | the main screen with a limited key: no typed keys, no pictures |
+
+  Known limits: only a US keyboard's characters reach Terminal and Files, and Files has no viewer
+  for what it lists.
 - **R2 Persistence** (both snapshots encrypted with per-user, per-purpose HKDF-SHA256 + AES-256-GCM
   with AAD `${orgId}:${personId}:${purpose}`):
   - `vms/${orgId}/${personId}/workspace.tar.zst.enc`
   - `vms/${orgId}/${personId}/browser-profile.tar.zst.enc`
+
+## Check the desktop
+
+`test/desktop.image.ts` uses the desktop in its own image as a person would, through the live view.
+CI runs it when `vm/` changes; its first lines say how to run it by hand.
 
 ## Owner Deployment Runbook
 

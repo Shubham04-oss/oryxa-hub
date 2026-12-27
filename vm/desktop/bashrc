@@ -1,0 +1,3 @@
+# The Terminal window's shell. The machine's own name is a string of numbers: nobody needs it.
+[ -r ~/.bashrc ] && . ~/.bashrc
+PS1='\[\e[38;2;143;232;203m\]agent@computer\[\e[0m\] \w $ '

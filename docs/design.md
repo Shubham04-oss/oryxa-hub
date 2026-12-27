@@ -351,6 +351,9 @@ are not use, looking at a sleeping one does not wake it, and one that does not s
 killed a minute later. It is saved before it sleeps: while that fails it stays up and tries again
 every minute, for a day at most.
 
+- **Its desktop.** The live view shows a desktop with Browser, Terminal and Files in a dock (ORY-412).
+  Terminal and Files run as the user the agent's commands run as, offline too, on small screens of
+  their own: on the browser's screen they could read its titles and its clipboard (`vm/README.md`).
 - **Cloud sandbox tools.** `bash`, `read_file`, `write_file` and `edit_file` run inside the
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
