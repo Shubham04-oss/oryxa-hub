@@ -265,6 +265,11 @@ tests use the same stand-in in-process; no test calls AWS.
   mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
   daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
   the last "Pay" or "Send" to the person is an instruction, not a lock.
+- On the VM's desktop (ORY-412) nothing that runs as the browser's user can start a program: the dock
+  leaves a note, and the daemon opens Browser, Terminal or Files. The last two run as the agent's
+  user without a network, and cannot reach the browser's screen, keys or clipboard. The Terminal
+  window has no network even when the person types in it: the agent runs as the same user, so a
+  program of its own could otherwise go out through that window without the person's yes.
 - Only the person whose VM it is can see its live view or take it over: the hub verifies the
   deterministic per-person `vmId` (`sha256("oryxa-vm-v1:" + orgId + ":" + personId)`) against
   verified session auth, mints a 60-second single-use HKDF-SHA256 JWS ticket delivered strictly via

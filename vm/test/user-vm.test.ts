@@ -388,11 +388,11 @@ async function minutesPass(
 async function openLiveView(vm: InstanceType<typeof UserVm>): Promise<Response> {
   const vmId = await vmIdFor(ORG_ID, PERSON_ID);
   const { protocol } = await mintLiveTicket({ orgId: ORG_ID, personId: PERSON_ID, vmId, secret: SECRET });
-  return vm.fetch(
-    new Request(`https://vm.internal/live/${vmId}`, {
-      headers: { upgrade: "websocket", "sec-websocket-protocol": protocol },
-    }),
-  );
+  const request = new Request(`https://vm.internal/live/${vmId}`, {
+    headers: { upgrade: "websocket", "sec-websocket-protocol": protocol },
+  });
+  // Cloudflare says where the person is.
+  return vm.fetch(Object.assign(request, { cf: { timezone: "Asia/Kolkata" } }));
 }
 
 async function signedPost(path: string, bodyObj: Record<string, unknown>): Promise<Request> {
@@ -886,16 +886,21 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
         Object.assign(globals, kept);
       });
       const [daemonEnd, display] = socketPair();
+      let clock: string | null = null;
       const harness = createFakeHarness({
         bootDelayMs: 0,
         answers: {
-          "/display": () => new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket }),
+          "/display": (request) => {
+            clock = request.headers.get("x-time-zone");
+            return new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket });
+          },
         },
       });
       const vm = await newVm(harness);
       await openPage(vm);
       const live = await openLiveView(vm);
       assert.equal(live.status, 101);
+      assert.equal(clock, "Asia/Kolkata", "the desktop's clock goes by where the person is");
       const viewer = (live as unknown as { webSocket: FakeSocket }).webSocket;
 
       const taken = await vm.fetch(

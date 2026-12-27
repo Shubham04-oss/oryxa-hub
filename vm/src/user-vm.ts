@@ -736,9 +736,11 @@ export class UserVm extends Container<Env> {
 
     await this.#expireControlIfNeeded();
     await this.#ensureReady(verified.orgId, verified.personId);
+    // For the clock on its desktop: the machine itself does not know where the person is.
+    const timeZone = String(request.cf?.timezone ?? "");
     const upstreamResponse = await super.fetch(
       this.#daemonRequest("/display", {
-        headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        headers: { Upgrade: "websocket", Connection: "Upgrade", "x-time-zone": timeZone },
       }),
     );
     const upstreamSocket = upstreamResponse.webSocket;

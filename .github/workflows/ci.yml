@@ -95,6 +95,26 @@ jobs:
       - working-directory: vm
         run: node --test "test/*.test.ts"
 
+  # The cloud computer's own image, used through its live view. It takes minutes to build, so only
+  # when vm/ changed.
+  vm-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # The first parent is what this is merged into.
+          persist-credentials: false
+      - id: vm
+        run: git diff --quiet HEAD^1 -- vm || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.vm.outputs.changed
+        run: docker build -t oryxa-vm vm
+      # Docker's own filter would keep the agent's user from starting an offline program.
+      - if: steps.vm.outputs.changed
+        run: >-
+          docker run --rm --security-opt seccomp=unconfined
+          -v "$PWD/vm/test:/opt/oryxa-daemon/test:ro"
+          oryxa-vm node /opt/oryxa-daemon/test/desktop.image.ts
+
   infra:
     runs-on: ubuntu-latest
     steps:

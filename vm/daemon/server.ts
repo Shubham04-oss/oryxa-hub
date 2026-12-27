@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
+import { createDesktop } from "./desktop.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -55,6 +56,7 @@ const BLOCKED_EXEC_ENV_KEYS = new Set([
   "ENV",
 ]);
 const FS_WORKER_TIMEOUT_MS = 60_000;
+const OPENBOX_CONFIG = fileURLToPath(new URL("../desktop/openbox.xml", import.meta.url).href);
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
 const SECRET_FIELD_SELECTOR = [
@@ -243,7 +245,9 @@ export function buildChromiumLaunchArgs(): string[] {
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
-    "--window-size=1280,800",
+    "--start-maximized",
+    // Its own frame is dark, as the rest of the desktop.
+    "--force-dark-mode",
   ];
 }
 
@@ -480,6 +484,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   const currentControl = (): Control => control;
   let xvncProc: ChildProcess | null = null;
   let openboxProc: ChildProcess | null = null;
+  let screenStartPromise: Promise<void> | null = null;
   let browserContext: BrowserContext | null = null;
   let browserStartPromise: Promise<BrowserContext> | null = null;
   let browserQueue: Promise<unknown> = Promise.resolve();
@@ -1211,7 +1216,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     sendJson(res, result.status, result.body);
   }
 
-  // --- /browser/*: lazy Xvnc (0600 Unix socket) + openbox + headful Chromium (private pipe) ---
+  // --- /browser/*: lazy Xvnc (0600 Unix socket) + the desktop + headful Chromium (private pipe) ---
 
   function assertAgentControl(signal?: AbortSignal): void {
     if (currentControl() === "person" || signal?.aborted) {
@@ -1265,7 +1270,13 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     return env;
   }
 
-  async function launchBrowserStack(): Promise<BrowserContext> {
+  const desktop = createDesktop({
+    env: buildBrowserEnv,
+    openBrowser: ensureBrowserRunning,
+    kill: killProcessGroup,
+  });
+
+  async function launchScreen(): Promise<void> {
     const vncStateDir = dirname(vncSocketPath);
     const xauthDir = dirname(xauthPath);
     await mkdir(vncStateDir, { recursive: true, mode: 0o700 });
@@ -1302,17 +1313,29 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
     }
 
-    const browserEnv = buildBrowserEnv();
-
     if (!openboxProc || openboxProc.exitCode !== null) {
-      openboxProc = spawn("openbox", [], {
-        env: browserEnv,
+      openboxProc = spawn("openbox", ["--config-file", OPENBOX_CONFIG], {
+        env: buildBrowserEnv(),
         stdio: "ignore",
       });
       openboxProc.on("error", () => {});
       await delay(200);
     }
+    // A desktop without its picture or its dock is still better than none.
+    await desktop.start().catch((error) => console.error("[desktop]", error));
+  }
 
+  /** The screen and what is drawn on it, without the browser. */
+  async function ensureScreenRunning(): Promise<void> {
+    if (xvncProc?.exitCode === null && openboxProc?.exitCode === null && !screenStartPromise) return;
+    screenStartPromise ??= launchScreen().finally(() => {
+      screenStartPromise = null;
+    });
+    return screenStartPromise;
+  }
+
+  async function launchBrowser(): Promise<BrowserContext> {
+    await ensureScreenRunning();
     if (!browserContext) {
       await mkdir(browserProfileDir, { recursive: true, mode: 0o700 });
       await chmod(browserProfileDir, 0o700).catch(() => {});
@@ -1326,7 +1349,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         headless: false,
         viewport: null,
         args: buildChromiumLaunchArgs(),
-        env: browserEnv,
+        env: buildBrowserEnv(),
       });
       ctx.on("close", () => {
         if (browserContext === ctx) {
@@ -1351,7 +1374,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     ) {
       return browserContext;
     }
-    const startTask = launchBrowserStack().finally(() => {
+    const startTask = launchBrowser().finally(() => {
       if (browserStartPromise === startTask) {
         browserStartPromise = null;
       }
@@ -1389,11 +1412,15 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       browserContext = null;
       await Promise.race([ctx.close().catch(() => {}), delay(3_000)]);
     }
+    activeTabId = undefined;
+  }
+
+  async function closeScreen(): Promise<void> {
+    desktop.stop();
     await stopProcessGracefully(openboxProc, 1_000);
     await stopProcessGracefully(xvncProc, 1_000);
     openboxProc = null;
     xvncProc = null;
-    activeTabId = undefined;
     await rm(vncSocketPath, { force: true }).catch(() => {});
     await rm(xauthPath, { force: true }).catch(() => {});
   }
@@ -1901,8 +1928,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     if (url.pathname !== "/display") {
       return reject(404, "Not Found");
     }
+    desktop.setTimeZone(String(req.headers["x-time-zone"] ?? ""));
     try {
-      await ensureBrowserRunning();
+      await ensureScreenRunning();
     } catch {
       return reject(502, "Bad Gateway");
     }
@@ -1969,6 +1997,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     wss.close();
     await closeFsWorker();
     await closeBrowser();
+    await closeScreen();
     await new Promise<void>((resolveClose) => {
       server.close(() => resolveClose());
       server.closeAllConnections();

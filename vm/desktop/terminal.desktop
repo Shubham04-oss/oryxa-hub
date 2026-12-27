@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=/usr/bin/touch /home/vm/.oryxa/dock/terminal
+Icon=/opt/oryxa-daemon/desktop/terminal.svg
