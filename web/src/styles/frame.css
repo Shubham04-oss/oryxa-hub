@@ -535,6 +535,10 @@
   border-radius: 50%;
 }
 
+.face-dot {
+  color: var(--ink-faint);
+}
+
 .face-state[data-state="Working"]::before {
   background: var(--ink);
 }
@@ -609,6 +613,11 @@
 .page-slot > .panel-bar {
   gap: 2px;
   margin-bottom: 0;
+}
+
+/* The open switcher takes a narrow panel's whole width: the computer's buttons go under it. */
+.panel-bar:has(> div > .switcher) {
+  flex-wrap: wrap;
 }
 
 .address-box {
@@ -697,7 +706,7 @@
 }
 
 /* Sessions: the days, each folds, and the conversations in them. */
-.sessions {
+:is(.sessions, .tools-view) {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -888,6 +897,69 @@
   background: none;
   border: 0;
   outline: none;
+}
+
+/* What it can use, in groups. */
+.tools-view {
+  gap: 16px;
+}
+
+.tools-view > section {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.tools-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px;
+}
+
+.tools-head > a {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.tools-view :is(.empty, .loading) {
+  padding: 0 4px;
+}
+
+.tools-view ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: #ffffff0d;
+  border-radius: var(--radius-card);
+}
+
+.tools-view li {
+  display: flex;
+  gap: 11px;
+  padding: 10px 13px;
+}
+
+.tools-view li ~ li {
+  box-shadow: var(--line-row);
+}
+
+.tools-view li > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ink-muted);
+}
+
+.tool-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-weight: 600;
+  /* A folder's path has nowhere else to break. */
+  overflow-wrap: anywhere;
 }
 
 /* The agent's page in the panel (web/src/browser-pane.tsx). */

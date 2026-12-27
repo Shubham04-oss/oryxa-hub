@@ -41,12 +41,15 @@ function agentCore(region: string): Search {
   };
 }
 
+/** Where this hub searches the web; unset, it does not. */
+export const searchRegion = () => process.env.HUB_WEB_SEARCH_REGION;
+
 /** Searches the web: at most eight results, each a title, an address and a short snippet. */
 export async function searchWeb(
   query: string,
   options: { signal?: AbortSignal; search?: Search } = {},
 ): Promise<SearchResult[]> {
-  const region = process.env.HUB_WEB_SEARCH_REGION;
+  const region = searchRegion();
   const search = options.search ?? (region ? agentCore(region) : undefined);
   if (!search) throw new SearchUnavailable("Web search is not set up on this hub.");
   const timeout = AbortSignal.timeout(TIMEOUT_MS);

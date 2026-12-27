@@ -155,17 +155,28 @@ the Mac.
 
 ## 5. Notion-Ready Frontend Requirements Spec
 
-### A. Agent Panel → Tools (5th View in Right Panel, Web & Mac)
-- **Switcher:** Adds a 5th icon pill (`Tools`) alongside `Sessions`, `Browser`, `Permission`, `Job`
-  (fits cleanly inside the `260px` minimum panel width).
+### A. Agent Panel → Tools (Web & Mac) — built
+- **Switcher:** The last of six icon pills, after `Sessions`, `Browser` (Mac app only), `Computer`,
+  `Permission` and `Job`. All six fit the panel's `260px` minimum; in the computer's own bar its buttons
+  move under the open switcher when there is no room beside it.
+- **It only shows.** Nothing is switched on or off here; `Settings` beside a group's title opens the tab
+  where that is done. Each row is an icon, a name and one line.
 - **Groups:**
-  1. **Built in:** Web search, Browser, Profile (icon, name, one-line description).
-  2. **Connected apps:** Hidden until Composio is configured (`404 not_configured`). Shows connected
-     apps with status (`Connected`, `Needs you to sign in again`, `Not responding`) and quick link to
-     `Settings → Apps`. Empty state: `"No apps connected yet."` Error: `"Couldn't load your apps."` +
-     `Try again`.
-  3. **This Mac:** Rendered **only** inside the Mac app (`window.thisMac` present). Shows workspace
-     folder, active local provider (`Claude` / `Codex`), and later user's local MCP servers.
+  1. **Built in:** `Web search`, `Web pages`, `Cloud computer`, `Your profile`, `Memory`, as
+     `GET /eve/v1/hub/tools` lists them: the hub names only what its settings turn on. In a Mac app that
+     has one, also its `Browser`. The computer is left out where an older Mac app's own Claude or Codex
+     answers, which cannot use it. Error: `"Couldn't load its tools."` + `Try again`.
+  2. **Connected apps:** Hidden until Composio is configured (`404 not_configured`). The apps that are
+     connected (`Connected`) or were (`Needs you to sign in again`), and a link to `Settings → Apps`.
+     Empty state: `"No apps connected yet."` Error: `"Couldn't load your apps."` + `Try again`. The hub
+     does not know of an app that is not responding, so no row says so.
+  3. **This Mac:** Rendered **only** inside the Mac app (`window.thisMac` present). The workspace folder,
+     and `Claude` and `Codex` each with its state, in the words of `Settings → This Mac`, and a link
+     there. Later the person's own local tools.
+- **Whose plan answers:** in the Mac app, `Your plan` or `Our cloud` stands beside the agent's status. For
+  a turn under way it is the model that turn runs on; between turns, who the person picked in the message
+  box. Nothing is said without an open conversation, while it catches up, or when the agent cannot be
+  reached.
 
 ### B. Settings → This Mac (Expanded — Mac App Only)
 - **Keep:** App version, `Claude` & `Codex` `OwnPlan` cards (install/version/auth/limit checks),

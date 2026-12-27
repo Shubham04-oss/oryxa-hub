@@ -14,7 +14,7 @@ import {
 import { narrow } from "./ui.tsx";
 
 /** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
-export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job";
+export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job" | "tools";
 
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
@@ -64,7 +64,9 @@ export type Panel = {
   doing?: "working" | "waiting";
   /** The page it was last in is in the Mac app's own Browser. */
   onMac: boolean;
-  setDoing(doing: Panel["doing"], onMac?: boolean): void;
+  /** Who answers in the open conversation; unset when no one can say. */
+  plan?: "own" | "cloud";
+  setDoing(doing: Panel["doing"], onMac?: boolean, plan?: Panel["plan"]): void;
   widths: PanelWidths;
   setWidth(kind: keyof PanelWidths, width: number): void;
 };
@@ -77,13 +79,13 @@ export function usePanel(): Panel {
   return panel;
 }
 
-/** For the open conversation: what its agent is doing, which the panel says under its name. */
-export function useAgentDoing(doing: Panel["doing"], onMac: boolean): void {
+/** For the open conversation: what its agent does, and on whose plan, which the panel says under its name. */
+export function useAgentDoing(doing: Panel["doing"], onMac: boolean, plan: Panel["plan"]): void {
   const { setDoing } = usePanel();
   useEffect(() => {
-    setDoing(doing, onMac);
+    setDoing(doing, onMac, plan);
     return () => setDoing(undefined);
-  }, [doing, onMac, setDoing]);
+  }, [doing, onMac, plan, setDoing]);
 }
 
 /**
@@ -172,9 +174,11 @@ export function PanelProvider({ person, children }: { person?: string; children:
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState<AgentPage>();
-  const [{ doing, onMac }, setNow] = useState<Pick<Panel, "doing" | "onMac">>({ onMac: false });
+  const [{ doing, onMac, plan }, setNow] = useState<Pick<Panel, "doing" | "onMac" | "plan">>({
+    onMac: false,
+  });
   const setDoing = useCallback<Panel["setDoing"]>(
-    (doing, onMac = false) => setNow({ doing, onMac }),
+    (doing, onMac = false, plan) => setNow({ doing, onMac, plan }),
     [],
   );
   const setSlot = useCallback<Panel["setSlot"]>(
@@ -277,6 +281,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       watching,
       doing,
       onMac,
+      plan,
       setDoing,
       widths,
       setWidth,
@@ -296,6 +301,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       page,
       doing,
       onMac,
+      plan,
       setDoing,
       widths,
       turn,

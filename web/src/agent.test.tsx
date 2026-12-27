@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 // The agent in the panel, against a fake hub: its name, its state, what it may do and its job. What
 // the person types is never lost, whatever the hub answers.
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stateOf } from "./agent-panel.tsx";
 import { AgentsProvider, type AgentView } from "./agents.tsx";
 import type { ThisMac } from "./data/this-mac.ts";
 import { FrameView } from "./frame.tsx";
-import { PanelProvider } from "./panel.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 
 afterEach(() => {
@@ -23,6 +23,7 @@ async function open(
   agent: Change = {},
   save: (change: Change) => Promise<void> | void = noop,
   read: () => Promise<void> | void = noop,
+  beside: ReactNode = <p>page</p>,
 ) {
   const sent: Change[] = [];
   const stored = {
@@ -57,7 +58,7 @@ async function open(
           onRetry={noop}
           onSignOut={noop}
         >
-          <p>page</p>
+          {beside}
         </FrameView>
       </PanelProvider>
     </AgentsProvider>,
@@ -92,7 +93,7 @@ describe("the switcher", () => {
       el.getAttribute("aria-label"),
     );
     // A Browser is there only in a Mac app that has one.
-    expect(tabs).toEqual(["Sessions", "Computer", "Permission", "Job"]);
+    expect(tabs).toEqual(["Sessions", "Computer", "Permission", "Job", "Tools"]);
     expect(document.activeElement).toBe(named("tab", "Sessions"));
     await press("tab", "Job");
     // What was pressed is gone, so the keyboard is on what took its place.
@@ -118,6 +119,36 @@ describe("the switcher", () => {
     await press("button", "Showing Sessions. Switch");
     await key(document.activeElement as Element, "Escape");
     expect(document.activeElement).toBe(named("button", "Showing Sessions. Switch"));
+  });
+});
+
+let panel: Panel;
+function Probe() {
+  panel = usePanel();
+  return null;
+}
+
+describe("whose plan answers", () => {
+  const line = () => document.querySelector(".face-state")?.textContent;
+  const tell = (plan: Panel["plan"]) => act(async () => panel.setDoing(undefined, false, plan));
+
+  it("stands beside its state in the Mac app, and is left out when no one can say", async () => {
+    window.thisMac = {} as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    await open({}, noop, noop, <Probe />);
+    expect(line()).toBe("Idle");
+    await tell("own");
+    expect(line()).toBe("Idle·Your plan");
+    await tell("cloud");
+    expect(line()).toBe("Idle·Our cloud");
+    await tell(undefined);
+    expect(line()).toBe("Idle");
+  });
+
+  it("is not said in a browser, which has no plan of theirs to tell it from", async () => {
+    await open({}, noop, noop, <Probe />);
+    await tell("cloud");
+    expect(line()).toBe("Idle");
   });
 });
 

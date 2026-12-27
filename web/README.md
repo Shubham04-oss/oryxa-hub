@@ -190,7 +190,8 @@ src/frame.tsx          the header, the page between the sidebar and the panel
 src/side.tsx           the sidebar: the agents, the teammates, and the person's own menu
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          what the panel shows and how wide it is, and whether the sidebar is there
-src/agent-panel.tsx    the panel itself: the open chat's agent, then one of its four views
+src/agent-panel.tsx    the panel itself: the open chat's agent, then one of its six views
+src/tools.tsx          its Tools: what the agent can use here, only shown
 src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
 src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
@@ -224,6 +225,7 @@ without the bridge, has no such tab.
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | Today, Inbox (`/today`, `/inbox`), from the menu under the person's name | Real. The brief part of Today needs the hub's scheduler; without it the page says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
+| The panel's Tools, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
 | Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |

@@ -47,6 +47,7 @@ vi.mock("eve/react", () => ({
 vi.mock("eve/events", () => ({
   openInteractions: (view: { prompts?: unknown[] }) => view.prompts ?? [],
   activeTurn: (view: { active?: unknown }) => view.active,
+  runs: (view: { runs?: unknown[] }) => view.runs ?? [],
   turns: (view: { turns?: unknown[] }) => view.turns ?? [],
   turn: () => undefined,
   call: () => undefined,
@@ -1227,6 +1228,30 @@ describe("who answers", () => {
     // Nobody's pick is nobody's.
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "", seat: "claude" }));
     expect(keptSeat("")).toBe("cloud");
+  });
+
+  it("tells the panel whose plan answers: the pick, and in a turn under way the model it runs on", async () => {
+    onMac("claude");
+    const { at } = await open({}, <PanelProbe />);
+    expect(panel.plan).toBe("cloud");
+    await pick(at, "Our cloud", "Claude");
+    expect(panel.plan).toBe("own");
+    const now = async (as: object) => {
+      Object.assign(eve.now, as);
+      await act(async () => eve.redraw());
+      return panel.plan;
+    };
+    const turnOn = (...models: string[]) => ({
+      status: "busy",
+      view: { active: { turnId: "t1" }, runs: models.map((modelId) => ({ modelId })) },
+    });
+    // Asked of our cloud, from here before the pick or from another window.
+    expect(await now(turnOn("dynamic/any-route"))).toBe("cloud");
+    await pick(at, "Claude", "Our cloud");
+    expect(await now(turnOn("mac/codex"))).toBe("own");
+    expect(await now(turnOn())).toBe("cloud");
+    // Until it has caught up, nobody can say who is at work in it.
+    expect(await now({ status: "resuming", view: {} })).toBeUndefined();
   });
 
   it("the one picked stays there to move off, when it can no longer answer", async () => {

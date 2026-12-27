@@ -40,8 +40,10 @@ const navigateExternal = (url: string) => {
   window.location.assign(url);
 };
 
-/** Loads connected apps on mount and refreshes whenever the window regains focus. */
-export function useConnections(): [
+/** Loads connected apps on mount and refreshes whenever the window regains focus, or `again` changes. */
+export function useConnections(
+  again?: unknown,
+): [
   Load<readonly ConnectedApp[]>,
   () => void,
   (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => void,
@@ -61,15 +63,17 @@ export function useConnections(): [
     );
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reads again when `again` changes too.
   useEffect(() => {
-    read(true);
+    // It starts as loading; what was read before stays until the next answer.
+    read(false);
     const onFocus = () => read(false);
     addEventListener("focus", onFocus);
     return () => {
       latest.current += 1;
       removeEventListener("focus", onFocus);
     };
-  }, [read]);
+  }, [read, again]);
 
   const retry = useCallback(() => read(true), [read]);
   const update = useCallback(

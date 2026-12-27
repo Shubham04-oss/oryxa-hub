@@ -15,7 +15,7 @@ import { Button, Icon, NotSaved, Switch, useSave } from "../ui.tsx";
 
 // Where a Mac app that can't change it keeps what the agent makes, and any other to begin with:
 // desktop/src/settings.ts.
-const firstWorkspace = "~/Oryxa/Workspace";
+export const firstWorkspace = "~/Oryxa/Workspace";
 
 // The page items and the panel in the Mac app's menu: desktop/src/main.ts.
 const shortcuts = [
@@ -87,7 +87,7 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
 }
 
 /** Each app: its name, the program it needs on the Mac, where to get that, and its own logo. */
-const apps = {
+export const apps = {
   claude: {
     name: "Claude",
     program: "Claude Code",
@@ -191,9 +191,9 @@ function QuickAsk({ mac }: { mac: ThisMac }) {
   );
 }
 
-type Look = Check | { status: "checking" | "signing" | "no_answer" };
+export type Look = Check | { status: "checking" | "signing" | "no_answer" };
 
-function lineOf(look: Look, program: string): string {
+export function lineOf(look: Look, program: string): string {
   switch (look.status) {
     case "checking":
       return "Checking";

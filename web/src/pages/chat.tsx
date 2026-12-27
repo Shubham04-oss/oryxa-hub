@@ -2,7 +2,7 @@
 // with the box under them. What waits for the person is a card in the conversation.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
-import { activeTurn, call, openInteractions, turn, turns } from "eve/events";
+import { activeTurn, call, openInteractions, runs, turn, turns } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -495,7 +495,16 @@ export function Conversation(props: {
   const browser = lastBrowser(agent.messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";
-  useAgentDoing(prompts.length ? "waiting" : working ? "working" : undefined, onMac);
+  // A turn under way says itself which model it runs on; between turns it is the person's pick.
+  // ponytail: before a turn's first step it is the pick too, a moment's guess for one sent elsewhere.
+  const model = running && runs(agent.view, { turnId: running.turnId }).at(-1)?.modelId;
+  // eve names a Mac's model by its provider first: `mac/claude` (agent/lib/mac-model.ts).
+  const own = model ? model.startsWith("mac/") : seat !== "cloud";
+  useAgentDoing(
+    prompts.length ? "waiting" : working ? "working" : undefined,
+    onMac,
+    agent.status === "resuming" ? undefined : own ? "own" : "cloud",
+  );
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over

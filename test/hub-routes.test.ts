@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
@@ -51,6 +51,7 @@ type Answer = {
   brief?: unknown;
   schedule?: unknown;
   finished?: Record<string, unknown>[];
+  tools?: string[];
 };
 type Conversation = { id: string; title: string; lastActive: string; agent: string };
 
@@ -79,6 +80,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "POST inbox/:id": "answerItem",
     "GET today": "today",
     "PUT brief": "saveBrief",
+    "GET tools": "tools",
   };
   const name = routes[`${method} ${id === undefined ? first : `${first}/:id`}`];
   assert.ok(name, `${method} ${path}`);
@@ -1361,6 +1363,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["POST", `inbox/${randomUUID()}`],
       ["GET", "today"],
       ["PUT", "brief"],
+      ["GET", "tools"],
     ];
     const answers = async (cookie: string) => {
       const codes = [];
@@ -1911,6 +1914,37 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         "agent_paused",
       );
     });
+  });
+
+  test("the built-in tools: only those this hub has set up, and each is one the agent has", async (t) => {
+    const names = [
+      "HUB_WEB_SEARCH_REGION",
+      "HUB_MEMORY_ID",
+      "HUB_SANDBOX_URL",
+      "HUB_SANDBOX_SECRET",
+    ];
+    const before = names.map((name) => [name, process.env[name]] as const);
+    t.after(() => {
+      for (const [name, value] of before) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+    for (const name of names) delete process.env[name];
+    const ada = await newPerson();
+    const tools = async () => (await ada.call("GET", "tools")).body.tools;
+    assert.deepEqual(await tools(), ["read_page", "change_profile"]);
+    process.env.HUB_WEB_SEARCH_REGION = "ap-northeast-1";
+    process.env.HUB_MEMORY_ID = "hub_memory-0123456789";
+    process.env.HUB_SANDBOX_URL = "https://vm.example";
+    process.env.HUB_SANDBOX_SECRET = "a sandbox secret that is long enough to use";
+    const all = await tools();
+    assert.deepEqual(all, ["web_search", "read_page", "computer", "change_profile", "memory"]);
+    // Taken out of the agent, a tool must leave this list too.
+    for (const tool of all ?? []) {
+      const file = tool === "memory" ? "memory/person.ts" : `tools/${tool}.ts`;
+      assert.ok(existsSync(new URL(`../agent/${file}`, import.meta.url)), tool);
+    }
   });
 
   test("a hub without a browser has none to show", async () => {
