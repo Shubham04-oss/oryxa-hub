@@ -294,7 +294,7 @@ function ComputerBar() {
       {asking && (
         <Question
           title="Stop the computer?"
-          line="Whatever runs on it ends. Your files and sign-ins are kept."
+          line="Whatever runs on it ends. Your files and sign-ins are kept. Your agent can wake it again."
           no="Keep it on"
           yes="Stop"
           onNo={() => setAsking(false)}
@@ -316,9 +316,11 @@ function PageSlot() {
 }
 
 function InSmallWindow() {
-  const { setPip } = usePanel();
+  const { page, setPip } = usePanel();
+  const line =
+    page?.state === "closed" ? "Your computer is asleep." : "Your computer is still live there.";
   return (
-    <PanelCard title="In the small window" line="Your computer is still live there.">
+    <PanelCard title="In the small window" line={line}>
       <Button small onClick={() => setPip(false)}>
         Bring it back
       </Button>

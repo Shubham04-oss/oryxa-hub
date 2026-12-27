@@ -232,11 +232,14 @@ export function FrameView(props: {
     const side = document.getElementById("side");
     if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
   }, [panel.side]);
-  const lastChat = useRef(chatId);
+  // Settings opens over the conversation, which stays the page.
+  const page = onChat ? chatId : pathname;
+  const last = useRef({ page, chatId });
   useEffect(() => {
-    if (lastChat.current && lastChat.current !== chatId) leave();
-    lastChat.current = chatId;
-  }, [chatId, leave]);
+    const was = last.current;
+    last.current = { page, chatId };
+    if (was.page !== page) leave(!!was.chatId && was.chatId !== chatId);
+  }, [page, chatId, leave]);
   // The Mac app's View → Show or Hide Panel sends this (desktop/src/main.ts).
   useEffect(() => {
     const listen = () => now.current.toggle();

@@ -143,6 +143,8 @@ describe("the cloud computer", () => {
   it("takes no click or key from the person until the page is theirs", () => {
     expect(pane({})).toMatch(/class="browser-page"[^>]*inert/);
     expect(pane({ control: "person" })).not.toContain("inert");
+    // What they did on it while it is saved to stop would be lost.
+    expect(pane({ control: "person", busy: "turn" })).toMatch(/class="browser-page"[^>]*inert/);
   });
 
   it("says when it cannot be shown, and offers nothing that would not work", () => {
@@ -152,6 +154,9 @@ describe("the cloud computer", () => {
     expect(failed).not.toContain("Take over");
     expect(failed).not.toContain("picture");
     expect(pane({ failed: true })).toContain("That did not work. Try again.");
+    // It can be stopped without a picture too.
+    expect(pane({ state: "failed", busy: "turn" })).toContain("Saving your files, then it stops.");
+    expect(pane({ state: "failed", failed: true })).toContain("That did not work. Try again.");
     // The message box stays under the page, whatever became of the picture.
     expect(pane({ state: "failed", composer: <p>message box</p> })).toContain("message box");
   });
@@ -378,6 +383,14 @@ describe("where the computer is shown", () => {
     expect(again.page.querySelector(".face-state")?.textContent).toBe("Waiting");
   });
 
+  it("the panel says nothing waits while the person has it where no agent uses it", async () => {
+    const { page } = await show(() => live("person"), vi.fn(), { used: false });
+    await watch();
+    expect(named("button", "Give back")).toBeDefined();
+    await act(async () => panel.pick("job"));
+    expect(page.querySelector(".face-state")?.textContent).toBe("Idle");
+  });
+
   it("is taken over and given back live without reconnecting, and the chat hears of the second", async () => {
     const { calls, given } = await show();
     await watch();
@@ -458,6 +471,9 @@ describe("where the computer is shown", () => {
     });
     const small = document.querySelector(".small-window") as HTMLElement;
     expect(small.textContent).toContain("Asleep");
+    await act(async () => panel.pick("computer"));
+    expect(says()).toContain("Your computer is asleep.");
+    expect(says()).not.toContain("still live");
     expect(small.querySelector("[inert]")).toBeNull();
     expect(named("button", "Expand")).toBeUndefined();
     asleep = false;
@@ -491,6 +507,7 @@ describe("where the computer is shown", () => {
     await press("button", "Stop the computer");
     const question = () => document.querySelector("[role=alertdialog]");
     expect(question()?.textContent).toContain("Your files and sign-ins are kept.");
+    expect(question()?.textContent).toContain("Your agent can wake it again.");
     await press("button", "Keep it on");
     expect(calls).toEqual(["GET", "GET"]);
     expect(where()).toBe("panel");
@@ -502,12 +519,24 @@ describe("where the computer is shown", () => {
   });
 
   it("stays on when it did not stop, and says so", async () => {
-    await show(live, vi.fn(), { turned: () => refused(503, "browser_unavailable") });
+    let asleep = false;
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()), vi.fn(), {
+      turned: () => refused(503, "browser_unavailable"),
+    });
     await watch();
     await press("button", "Stop the computer");
     await press("button", "Stop");
     expect(where()).toBe("panel");
     expect(says()).toContain("That did not work. Try again.");
+    // It sleeps by itself later: there is nothing left to try again.
+    vi.useFakeTimers();
+    asleep = true;
+    await act(async () => picture.lose());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(says()).toContain("Asleep");
+    expect(says()).not.toContain("That did not work.");
   });
 
   it("stays asleep when it did not wake, and says so until it does", async () => {

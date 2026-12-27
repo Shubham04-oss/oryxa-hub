@@ -19,7 +19,7 @@ export type PanelView = "sessions" | "browser" | "computer" | "permission" | "jo
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
   state: "loading" | "live" | "failed" | "closed";
-  /** The person has taken it over. */
+  /** The person has taken it over, and the open conversation's agent works on it. */
   mine: boolean;
   /** Unset while there is nothing to stop, or it is stopping. */
   stop?: () => void;
@@ -50,8 +50,8 @@ export type Panel = {
   /** Expands the computer, unless it is said which. */
   setWide(on: boolean, view?: "browser" | "computer"): void;
   setPip(on: boolean): void;
-  /** Another conversation opened: the last one's small window and expanded page stay behind. */
-  leave(): void;
+  /** Another page opened: an expanded one stays behind, and the small window with its conversation. */
+  leave(conversation: boolean): void;
   /** Where the live picture and the message box are drawn, when the panel holds them. */
   browserSlot: HTMLElement | null;
   composerSlot: HTMLElement | null;
@@ -189,7 +189,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
     [key],
   );
   const leave = useCallback(
-    () => setAt((was) => (was.wide || was.pip ? { ...was, wide: false, pip: false } : was)),
+    (conversation: boolean) =>
+      setAt((was) => ({ ...was, wide: false, pip: was.pip && !conversation })),
     [],
   );
   const turn = useCallback(

@@ -58,10 +58,12 @@ const page = { state: "live", mine: false } as const;
 it("another conversation leaves the last one's small window and expanded page behind", async () => {
   const { panel, tell } = await show();
   await tell((p) => p.setWide(true));
-  await tell((p) => p.leave());
+  await tell((p) => p.leave(true));
   expect(panel()).toMatchObject({ view: "computer", wide: false });
   await tell((p) => p.setPip(true));
-  await tell((p) => p.leave());
+  await tell((p) => p.leave(false));
+  expect(panel().pip).toBe(true);
+  await tell((p) => p.leave(true));
   expect(panel().pip).toBe(false);
 });
 

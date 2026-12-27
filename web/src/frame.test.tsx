@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 // The frame around every page, the Dock badge, and where the Mac app's menu may send people.
+import { useRouter } from "@tanstack/react-router";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
-import { PanelProvider } from "./panel.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { isAppPath, router } from "./router.tsx";
 import { draw, loading, named, noop, press, ready, render } from "./test-kit.tsx";
 
@@ -20,6 +21,15 @@ describe("the Mac app's Dock badge", () => {
       expect(dockBadge(v)).toBeUndefined();
   });
 });
+
+let panel!: Panel;
+let go!: (to: string) => void;
+function Seen() {
+  panel = usePanel();
+  const { history } = useRouter();
+  go = (to) => history.push(to);
+  return null;
+}
 
 describe("app frame", () => {
   // Nothing here is about what the hub says.
@@ -46,7 +56,7 @@ describe("app frame", () => {
           onSignOut={noop}
           {...props}
         >
-          <p>page</p>
+          {props.children ?? <p>page</p>}
         </FrameView>
       </PanelProvider>
     </AgentsProvider>
@@ -96,6 +106,26 @@ describe("app frame", () => {
     await press("tab", "Computer");
     expect(page.querySelector("aside")?.textContent).toContain("Asleep");
     expect(named("button", "Wake it")).toBeDefined();
+  });
+
+  it("following a link takes the expanded computer off the next page, and keeps the small window", async () => {
+    await draw(frame({ chats: [], children: <Seen /> }), "/today");
+    const follow = (to: string) => act(async () => go(to));
+    await act(async () => panel.setWide(true));
+    await follow("/inbox");
+    expect(panel).toMatchObject({ view: "computer", wide: false });
+    await act(async () => panel.setWide(true));
+    await follow("/chat/c1");
+    expect(panel.wide).toBe(false);
+    await act(async () => panel.setPip(true));
+    await follow("/today");
+    expect(panel.pip).toBe(true);
+    await follow("/chat/c1");
+    await follow("/settings");
+    expect(panel.pip).toBe(true);
+    // Another conversation is another agent's work.
+    await follow("/chat/c2");
+    expect(panel.pip).toBe(false);
   });
 
   it("renders while loading", async () => {

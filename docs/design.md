@@ -375,7 +375,9 @@ every minute, for a day at most.
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
   visible again. A VM that fell asleep shows as asleep until the agent uses its browser again or the
-  person presses Wake it. Stop saves it and puts it to sleep at once; one that can't be saved stays on.
+  person presses Wake it. Stop closes its browser, which is when Chromium writes down a fresh sign-in,
+  saves it and puts it to sleep at once. What the agent asks of it meanwhile waits, then wakes it with
+  what was saved. One that can't be saved within 85 seconds stays on.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
   paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves

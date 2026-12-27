@@ -29,6 +29,8 @@ const IDLE_CHECK_SECONDS = 60;
 /** How long one that cannot be saved is kept up, trying again, before its files are given up. */
 const UNSAVED_MAX_MS = 24 * 60 * 60 * 1000;
 const BACKUP_TIMEOUT_MS = 5 * 60 * 1000;
+/** The hub waits 90 s for a Stop (`turn` in agent/lib/vm.ts), then says that it did not work. */
+const STOP_MAX_MS = 85 * 1000;
 /** The longest a command may run (the daemon's own limit). */
 const COMMAND_MAX_MS = 30 * 60 * 1000;
 /** RFB messages a person's hand sends: KeyEvent, PointerEvent, ClientCutText, QEMU extended key. */
@@ -65,6 +67,7 @@ export class UserVm extends Container<Env> {
   #backupScheduled = false;
   #restoredInMemory = false;
   #restorePromise: Promise<void> | null = null;
+  #stopping: Promise<void> | null = null;
   #bootGeneration = 0;
   #inFlightBootGeneration: number | null = null;
   #daemonToken: string | null = null;
@@ -468,12 +471,21 @@ export class UserVm extends Container<Env> {
     personId: string,
     purpose: SnapshotPurpose,
   ): Promise<void> {
-    // Never back up an un-restored or wiped container — prevents empty containers clobbering R2.
-    if (!this.#restoredInMemory || this.#getMeta("wiped") === "1" || !this.#isContainerRunning()) {
-      return;
-    }
-    const epoch = this.#currentWipeEpoch();
+    // In turn: an older save that lands last would take the newer one's place.
+    const earlier = [...this.#inFlightBackups];
     const task = (async () => {
+      await Promise.allSettled(earlier);
+      // Never back up an un-restored or wiped container — prevents empty containers clobbering R2.
+      if (
+        !this.#restoredInMemory ||
+        this.#getMeta("wiped") === "1" ||
+        !this.#isContainerRunning()
+      ) {
+        return;
+      }
+      const epoch = this.#currentWipeEpoch();
+      // What is written from here on may not be in it, and marks it "1" again.
+      if (purpose === "workspace") this.#setMeta("dirty", "saving");
       const res = await this.containerFetch(
         this.#daemonRequest("/backup/export", {
           method: "POST",
@@ -509,6 +521,7 @@ export class UserVm extends Container<Env> {
       });
       if (
         purpose === "workspace" &&
+        this.#getMeta("dirty") === "saving" &&
         this.#getMeta("wiped") !== "1" &&
         this.#currentWipeEpoch() === epoch
       ) {
@@ -559,7 +572,7 @@ export class UserVm extends Container<Env> {
       Math.floor(Date.now() / 1000),
     );
     if (!this.#restoredInMemory || this.#getMeta("wiped") === "1") return;
-    const dirty = this.#getMeta("dirty") === "1";
+    const dirty = (this.#getMeta("dirty") ?? "0") !== "0";
     const browserActive = this.#getMeta("browser_active") === "1";
     if (!dirty && !browserActive) return;
     await this.#backupAll().catch(() => {});
@@ -626,8 +639,43 @@ export class UserVm extends Container<Env> {
     await this.#sleep();
   }
 
+  /** Saves it and stops it because the person says so. What else is asked of it waits (`fetch`). */
+  #stop(orgId: string, personId: string): Promise<void> {
+    this.#stopping ??= (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Saving it took too long.")), STOP_MAX_MS);
+      });
+      try {
+        await Promise.race([this.#saveToStop(orgId, personId), late]);
+      } finally {
+        clearTimeout(timer);
+      }
+      await this.#sleep();
+    })().finally(() => {
+      this.#stopping = null;
+    });
+    return this.#stopping;
+  }
+
+  async #saveToStop(orgId: string, personId: string): Promise<void> {
+    // This object may be newer than the machine: until it knows whose files are on it, it saves none.
+    await this.#ensureReady(orgId, personId);
+    // Chromium writes a fresh sign-in down after half a minute, or as it closes.
+    const closed = await this.containerFetch(
+      this.#daemonRequest("/browser/close", { method: "POST" }),
+    );
+    await this.#drainResponse(closed);
+    if (!closed.ok) throw new Error(`Its browser did not close (status ${closed.status}).`);
+    await this.#backupAll();
+    // Something that was on its way wrote a file meanwhile.
+    if (this.#getMeta("dirty") === "1") await this.#backupAll();
+  }
+
   /** Stops it, saved as it is by now. */
   async #sleep(): Promise<void> {
+    // One that is still up at the next check is killed.
+    this.#deleteMeta("last_used_at");
     if (this.#control() === "person") {
       this.#resetControlMeta();
     }
@@ -854,10 +902,33 @@ export class UserVm extends Container<Env> {
       return this.#hardWipe(orgId, personId);
     }
 
+    // The person stops it now rather than in 10 minutes. Whatever runs on it ends. One without its
+    // token is already on its way down.
+    if (request.method === "POST" && url.pathname === "/v1/vm/stop") {
+      if (
+        this.#getMeta("wiped") === "1" ||
+        !this.#isContainerRunning() ||
+        !(this.#daemonToken ?? this.#getMeta("daemon_token"))
+      ) {
+        return json(200, { ok: true, changed: false });
+      }
+      try {
+        await this.#stop(orgId, personId);
+      } catch (error) {
+        console.error(error);
+        return json(503, { ok: false, code: "not_saved", error: "Its files could not be saved." });
+      }
+      return json(200, { ok: true, changed: true });
+    }
+
+    // What came in while it is stopped would be lost with it: that waits, and gets the next one.
+    const isStatus = request.method === "GET" && url.pathname === "/v1/browser/status";
+    if (!isStatus) await this.#stopping?.catch(() => {});
+
     const isWiped = this.#getMeta("wiped") === "1";
 
     // Read-only status and cleanup/stop calls must NEVER clear `wiped` or wake a wiped/sleeping VM.
-    if (request.method === "GET" && url.pathname === "/v1/browser/status") {
+    if (isStatus) {
       if (!isWiped) await this.#expireControlIfNeeded();
       return json(200, {
         ok: true,
@@ -899,20 +970,6 @@ export class UserVm extends Container<Env> {
       if (isWiped && parsedControl.control === "agent") {
         return json(200, { ok: true, changed: false, control: "agent" });
       }
-    }
-
-    // The person stops it now rather than in 10 minutes. Whatever runs on it ends.
-    if (request.method === "POST" && url.pathname === "/v1/vm/stop") {
-      if (isWiped || !this.#isContainerRunning()) return json(200, { ok: true, changed: false });
-      // This object may be newer than the machine: until it knows whose files are on it, it saves none.
-      await this.#ensureReady(orgId, personId);
-      try {
-        await this.#backupAll();
-      } catch {
-        return json(503, { ok: false, code: "not_saved", error: "Its files could not be saved." });
-      }
-      await this.#sleep();
-      return json(200, { ok: true, changed: true });
     }
 
     // Only an authenticated active-work call after a wipe provisions a fresh container under a

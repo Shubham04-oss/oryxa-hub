@@ -204,12 +204,17 @@ export function AgentBrowser(props: {
   // The panel draws round it, and its bar has the button that stops it.
   const { state } = view;
   const mine = state !== "closed" && control === "person";
+  const waits = mine && used;
   const canStop = state !== "closed" && !busy;
   useEffect(
-    () => setPage({ state, mine, stop: canStop ? stop : undefined }),
-    [setPage, state, mine, canStop, stop],
+    () => setPage({ state, mine: waits, stop: canStop ? stop : undefined }),
+    [setPage, state, waits, canStop, stop],
   );
   useEffect(() => () => setPage(undefined), [setPage]);
+
+  // What did not work is not for trying again once the computer is asleep, or awake.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: whenever that changes.
+  useEffect(() => setFailed(false), [state]);
 
   // One element holds the picture and is itself moved from place to place: drawn again in another
   // place, the player would connect again.
@@ -327,18 +332,24 @@ export function BrowserView(props: {
   away: ReactNode;
 }) {
   const mine = props.control === "person";
+  const turned = props.busy === "turn" ? "Saving your files, then it stops." : props.failed && NO;
   const now = mine ? "mine" : props.asking ? "asking" : props.using ? "using" : "idle";
   return (
     <>
       {props.state === "live" ? (
         // Inert, so no click or key of the person's reaches the page while their agent has it.
-        <div className="browser-page" data-control={props.control} inert={!mine}>
+        // Nor while it is saved to stop, which would lose what they did.
+        <div
+          className="browser-page"
+          data-control={props.control}
+          inert={!mine || props.busy === "turn"}
+        >
           {props.children}
         </div>
       ) : (
         <div className="browser-page browser-away">{props.away}</div>
       )}
-      {(props.state === "live" || props.state === "closed" || props.composer) && (
+      {(props.state === "live" || props.state === "closed" || turned || props.composer) && (
         <div className="browser-foot" data-wide={props.composer ? true : undefined}>
           <p role="status" className="browser-now">
             <Mascot size={26} className={`mascot ${now === "using" ? "nod" : "bob"}`} />
@@ -347,17 +358,17 @@ export function BrowserView(props: {
             )}
             {props.state === "live" && (
               <span className="trunc">
-                {props.busy === "turn"
-                  ? "Saving your files, then it stops."
-                  : props.failed
-                    ? NO
-                    : {
-                        mine: "You have the computer.",
-                        asking: "Your agent is waiting for your yes.",
-                        using: "Your agent is using the computer.",
-                        idle: "Your agent has it.",
-                      }[now]}
+                {turned ||
+                  {
+                    mine: "You have the computer.",
+                    asking: "Your agent is waiting for your yes.",
+                    using: "Your agent is using the computer.",
+                    idle: "Your agent has it.",
+                  }[now]}
               </span>
+            )}
+            {(props.state === "loading" || props.state === "failed") && turned && (
+              <span className="trunc">{turned}</span>
             )}
           </p>
           {props.composer}
