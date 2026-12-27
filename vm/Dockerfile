@@ -47,6 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     matchbox-window-manager \
     thunar \
     tint2 \
+    tzdata \
     wmctrl \
     xauth \
     xfce4-terminal \

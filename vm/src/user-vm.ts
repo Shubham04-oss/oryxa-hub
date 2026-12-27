@@ -866,7 +866,10 @@ export class UserVm extends Container<Env> {
       const [type] = new Uint8Array(
         data instanceof Blob ? await data.slice(0, 1).arrayBuffer() : data,
       );
-      if (type !== undefined && RFB_INPUT.has(type) && this.#control() === "person") this.#used();
+      if (type === undefined || !RFB_INPUT.has(type) || this.#control() !== "person") return;
+      this.#used();
+      // What they do in Terminal and Files is saved every 5 minutes too, as the agent's work is.
+      if (!this.#backupScheduled) await this.#markDirtyAndScheduleBackup();
     });
     upstreamSocket.addEventListener("message", (event) => {
       server.send(event.data);

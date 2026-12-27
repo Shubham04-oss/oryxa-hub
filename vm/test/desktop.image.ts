@@ -20,9 +20,9 @@ const post = (path: string, body: object) =>
   }).then((answer) => answer.json() as Promise<Record<string, unknown>>);
 
 /** A live view: what the person sees, and their mouse and keys. */
-async function liveView() {
+async function liveView(timeZone = "Asia/Kolkata") {
   const ws = new WebSocket(`${daemon.url.replace("http", "ws")}/display`, {
-    headers: { "x-daemon-token": TOKEN, "x-time-zone": "Asia/Kolkata" },
+    headers: { "x-daemon-token": TOKEN, "x-time-zone": timeZone },
   });
   let got = Buffer.alloc(0);
   let wake = () => {};
@@ -108,6 +108,8 @@ async function liveView() {
         const shift = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(char);
         if (shift) press(0xffe1, 1);
         press(key, 1);
+        // Held for a moment, as a finger does: at half a CPU, Enter was lost in 9 of 130 lines without.
+        await delay(char === "\n" ? 80 : 20);
         press(key, 0);
         if (shift) press(0xffe1, 0);
         await delay(8);
@@ -120,9 +122,17 @@ async function liveView() {
 const vmEnv = { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" };
 const as = (user: string, ...command: string[]) =>
   execFileSync("sudo", ["-n", "-u", user, "-g", user, "--", "/usr/bin/env", ...command], { encoding: "utf8", stdio: "pipe" });
+const listed = (tries = 5): string => {
+  try {
+    return execFileSync("wmctrl", ["-lxG"], { env: vmEnv, encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    if (!tries) throw error;
+    return listed(tries - 1); // A window went just as it was read.
+  }
+};
 /** Each window, without its frame. */
 const windows = () =>
-  execFileSync("wmctrl", ["-lxG"], { env: vmEnv, encoding: "utf8" })
+  listed()
     .split("\n")
     .map((line) => line.split(/\s+/))
     .filter((parts) => parts.length > 6)
@@ -190,6 +200,8 @@ await check("the clock shows the person's time", async () => {
       return false; // It is starting again.
     }
   }, 3_000);
+  // Without its zones the machine would show UTC all the same.
+  assert.equal(execFileSync("date", ["+%z"], { env: { ...vmEnv, TZ: "Asia/Kolkata" }, encoding: "utf8" }), "+0530\n");
 });
 
 await check("the wallpaper has no menu", async () => {
@@ -270,6 +282,25 @@ await check("the dock opens the browser, between the bar and the dock, and the a
   await post("/browser/control", { control: "agent" });
   assert.equal((await post("/browser/look", {})).ok, true);
   return `${ms} ms`;
+});
+
+await check("the browser stays where it is when the clock changes to another time zone", async () => {
+  const top = () => windowOf("hromium")?.y;
+  const [before, seen] = [top(), new Set<number | undefined>()];
+  const other = await liveView("America/New_York");
+  for (const from = Date.now(); Date.now() - from < 2_500; await delay(20)) seen.add(top());
+  other.close();
+  assert.deepEqual([...seen], [before]);
+  assert.equal(runningAs("vm").filter((line) => line.includes("bar.tint2rc")).length, 1);
+});
+
+await check("a window manager that crashes comes back with the next live view", async () => {
+  const manager = () => runningAs("vm").filter((line) => line.includes("openbox --config")).length;
+  execFileSync("pkill", ["-KILL", "openbox"]);
+  await until("it is gone", () => manager() === 0, 2_000);
+  const other = await liveView();
+  await until("it is back", () => manager() === 1, 3_000);
+  other.close();
 });
 
 await check("closing the browser leaves the desktop, and a dock that falls over comes back", async () => {

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
-import { createDesktop } from "./desktop.ts";
+import { alive, createDesktop } from "./desktop.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -1284,7 +1284,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       await chmod(xauthDir, 0o700).catch(() => {});
     }
 
-    if (!xvncProc || xvncProc.exitCode !== null) {
+    if (!alive(xvncProc)) {
       await rm(vncSocketPath, { force: true }).catch(() => {});
       await rm(xauthPath, { force: true }).catch(() => {});
       // Mint a fresh per-boot 16-byte MIT-MAGIC-COOKIE-1 file strictly owned 0600 by `vm` so
@@ -1300,8 +1300,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       xvncProc = proc;
       proc.on("error", () => {});
       for (let i = 0; i < 60; i++) {
-        if (proc.exitCode !== null) {
-          throw new Error(`Xvnc exited prematurely with code ${proc.exitCode}.`);
+        if (!alive(proc)) {
+          throw new Error(`Xvnc exited prematurely with ${proc.exitCode ?? proc.signalCode}.`);
         }
         if (existsSync(vncSocketPath)) break;
         await delay(50);
@@ -1311,7 +1311,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
     }
 
-    if (!openboxProc || openboxProc.exitCode !== null) {
+    if (!alive(openboxProc)) {
       openboxProc = spawn("openbox", ["--config-file", OPENBOX_CONFIG], {
         env: buildBrowserEnv(),
         stdio: "ignore",
@@ -1325,7 +1325,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   /** The screen and what is drawn on it, without the browser. */
   async function ensureScreenRunning(): Promise<void> {
-    if (xvncProc?.exitCode === null && openboxProc?.exitCode === null && !screenStartPromise) return;
+    if (alive(xvncProc) && alive(openboxProc) && !screenStartPromise) return;
     screenStartPromise ??= launchScreen().finally(() => {
       screenStartPromise = null;
     });
@@ -1363,15 +1363,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   async function ensureBrowserRunning(): Promise<BrowserContext> {
     if (browserStartPromise) return browserStartPromise;
-    if (
-      xvncProc &&
-      xvncProc.exitCode === null &&
-      openboxProc &&
-      openboxProc.exitCode === null &&
-      browserContext
-    ) {
-      return browserContext;
-    }
+    if (alive(xvncProc) && alive(openboxProc) && browserContext) return browserContext;
     const startTask = launchBrowser().finally(() => {
       if (browserStartPromise === startTask) {
         browserStartPromise = null;
@@ -1382,7 +1374,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   }
 
   async function stopProcessGracefully(proc: ChildProcess | null, waitMs: number): Promise<void> {
-    if (!proc || proc.exitCode !== null) return;
+    if (!proc || !alive(proc)) return;
     const exited = new Promise<void>((resolveExit) => {
       proc.once("close", () => resolveExit());
       proc.once("exit", () => resolveExit());
@@ -1393,7 +1385,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       return;
     }
     await Promise.race([exited, delay(waitMs)]);
-    if (proc.exitCode === null) {
+    if (alive(proc)) {
       try {
         proc.kill("SIGKILL");
       } catch {
