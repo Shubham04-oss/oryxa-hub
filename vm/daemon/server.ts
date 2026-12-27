@@ -15,7 +15,7 @@ import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
-import { asks, createHands, learnToAsk, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
+import { asks, createHands, isSecret, learnToAsk, noteLeaving, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -1359,6 +1359,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         args: buildChromiumLaunchArgs(),
         env: buildBrowserEnv(),
       });
+      noteLeaving(ctx);
       ctx.on("close", () => {
         if (browserContext === ctx) {
           browserContext = null;
@@ -1660,7 +1661,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             assertAgentControl(stepSignal);
             await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
           } else {
-            if (await target.$("asks=this-secret")) {
+            if (await isSecret(target)) {
               throw new PageRefused(
                 "Never type a password, a code or a card. Ask the person to take over for it.",
               );

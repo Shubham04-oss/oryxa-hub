@@ -3,7 +3,7 @@
 // the page, not the browser's address bar, menus or saved passwords.
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Frame, Page } from "playwright-core";
+import type { BrowserContext, ElementHandle, Frame, Page } from "playwright-core";
 
 export class PageRefused extends Error {
   override name = "PageRefused";
@@ -134,9 +134,11 @@ const ENGINE = `({
       hidden: () => hidden(active()),
       frame: () => active().matches("iframe, frame, object, embed"),
       filled,
-      // One with nothing on it is never said to be drawn: it is by a second after it has loaded.
-      drawn: () => performance.getEntriesByType("paint").length > 0 ||
-        (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000),
+      // The page before it may fade out over it. One with nothing on it is never said to be drawn: it is by a
+      // second after it has loaded.
+      drawn: () => !all(page, ":active-view-transition").length &&
+        (performance.getEntriesByType("paint").length > 0 ||
+          (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000)),
       guard,
       guarded: () => ours.free && !ours.came,
       free: () => ours.free?.(),
@@ -161,6 +163,16 @@ export async function asks(frame: Frame, what: Question): Promise<boolean> {
   if (frame.isDetached()) return false;
   throw new PageRefused(CHANGED);
 }
+
+/** Whether a field is for a secret. It counts as one where it cannot say. */
+export const isSecret = async (field: ElementHandle) => (await field.$$("asks=this-secret")).length !== 1;
+
+/** Frames that had a page before the one they have now: the screen shows that until the new one is drawn. */
+const had = new WeakSet<Frame>();
+const left = new WeakSet<Frame>();
+/** From the browser's start on. */
+export const noteLeaving = (browser: BrowserContext) =>
+  browser.on("framenavigated", (frame) => (had.has(frame) ? left : had).add(frame));
 
 export function siteOf(address: string): string {
   try {
@@ -271,6 +283,7 @@ const ASK_THEM = "Ask the person to take over for it.";
 const SECRET_THERE = `A password, a code or a card is filled in there. ${ASK_THEM}`;
 const BUSY = "The page does not answer. Look at it again.";
 const CHANGED = "The page changed just then. Look again.";
+const LOADING = "The page is still loading. Look again in a moment.";
 const WHOSE = `Whose that part of the page is cannot be told. ${ASK_THEM}`;
 const THEIR_TERMINAL = "The Terminal window is the person's. To run a command, use bash.";
 
@@ -625,6 +638,12 @@ export function createHands(options: {
     }
   }
 
+  /** Whether the screen shows nothing of a page that was left. A frame's first page has none before it, and may never load. */
+  async function isDrawn(page: Page): Promise<boolean> {
+    const frames = framesOf(page).filter((frame) => frame === page.mainFrame() || left.has(frame));
+    return !(await answered(Promise.all(frames.map((frame) => asks(frame, "drawn"))))).includes(false);
+  }
+
   /** Why the screen is not shown now, if it is not. */
   async function heldBack(): Promise<string | undefined> {
     for (const page of await shown()) {
@@ -632,9 +651,8 @@ export function createHands(options: {
       if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url())) return `The browser shows its own settings. ${ASK_THEM}`;
       try {
         await noSecretIn(page);
-        // ponytail: not asked of the frames in it, which keep the old picture for a moment too. Some never load.
-        for (const from = Date.now(); !(await answered(asks(page.mainFrame(), "drawn"))); await delay(50))
-          if (Date.now() - from > 2_000) throw new PageRefused(CHANGED);
+        for (const from = Date.now(); !(await isDrawn(page)); await delay(50))
+          if (Date.now() - from > 2_000) throw new PageRefused(LOADING);
       } catch (error) {
         if (error instanceof PageRefused) return error.message;
         throw error;
