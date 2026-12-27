@@ -234,14 +234,41 @@ const USAGE = {
   outputTokens: { total: undefined, text: undefined, reasoning: undefined },
 };
 
-/** One reply as the AI SDK's stream parts, from what the Mac says. */
-function writer(emit: (part: Part) => void) {
+type Outcome = Extract<Up, { type: "stepped" }>["outcome"];
+/** The last word of a reply that has none after its last step. True, since the step itself is no words. */
+const LAST = {
+  done: "Done.",
+  failed: "The last step failed.",
+  refused: "The last step was not run.",
+  unfinished: "The last step did not finish.",
+};
+
+/** What came of the person's newest message so far: the reply's own calls and words. */
+function sinceAsked(prompt: Prompt) {
+  const isTheirs = prompt.map((message) => {
+    if (message.role !== "user") return false;
+    const text = textIn(message.content);
+    return !text.startsWith(INTERRUPTED) && !isCatalog(text);
+  });
+  return prompt.slice(isTheirs.lastIndexOf(true) + 1).flatMap((message) => {
+    return message.role === "assistant" ? message.content : [];
+  });
+}
+
+/**
+ * One reply as the AI SDK's stream parts, from what the Mac says. `asks` is whether an earlier step of
+ * it asked the person something, which still waits.
+ */
+function writer(emit: (part: Part) => void, asks: boolean) {
   let ids = 0;
   let open: { kind: "text" | "reasoning"; id: string } | undefined;
   /** Nothing said, or not since the last step: eve would ask for the rest of a reply that ends so. */
   let empty = true;
   /** eve joins all text with no tool call in between, thoughts or not, into one. */
   let joins = false;
+  /** What was just written is a question, and what comes next is no part of it. */
+  let apart = false;
+  let last: keyof typeof LAST = "done";
   /** The Mac's steps still running, and the names they were shown under. */
   const steps = new Map<string, string>();
 
@@ -249,7 +276,10 @@ function writer(emit: (part: Part) => void) {
     if (open) emit({ type: `${open.kind}-end`, id: open.id });
     open = undefined;
   }
-  function write(kind: "text" | "reasoning", said: string) {
+  function write(kind: "text" | "reasoning", words: string) {
+    if (!words) return;
+    const said = kind === "text" && apart ? `\n\n${words.replace(/^\n+/, "")}` : words;
+    if (kind === "text") apart = false;
     // The empty lines before a text or a thought of its own are not needed.
     const delta = kind === "text" && joins ? said : said.replace(/^\n+/, "");
     if (!delta) return;
@@ -263,18 +293,27 @@ function writer(emit: (part: Part) => void) {
     if (kind === "text") joins = true;
     emit({ type: `${kind}-delta`, id: open.id, delta });
   }
-  function stepped(toolCallId: string, outcome: "done" | "failed" | "refused") {
+  function stepped(toolCallId: string, outcome: Outcome) {
     const toolName = steps.get(toolCallId);
     if (!toolName) return;
     steps.delete(toolCallId);
     const isError = outcome !== "done";
+    last = outcome;
+    // eve asks for the rest of a reply whose last part is a step's end, so words have to follow this.
+    shut();
+    empty = true;
     emit({ type: "tool-result", toolCallId, toolName, result: outcome, isError, dynamic: true });
   }
-  function finish(unified: "stop" | "tool-calls", goesOn = unified === "tool-calls") {
+  // eve would wait for the answer to a step left open. One beside a call to the hub's tool, or on a
+  // Mac that is asleep, did not break off: it goes on there.
+  function endSteps(goesOn: boolean) {
+    for (const id of [...steps.keys()]) {
+      stepped(id, goesOn ? "done" : "failed");
+      if (!goesOn) last = "unfinished";
+    }
+  }
+  function finish(unified: "stop" | "tool-calls") {
     shut();
-    // eve would wait for the answer to a step left open. One beside a call to the hub's tool, or on a
-    // Mac that is asleep, did not break off: it goes on there.
-    for (const id of [...steps.keys()]) stepped(id, goesOn ? "done" : "failed");
     emit({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
   }
 
@@ -295,13 +334,17 @@ function writer(emit: (part: Part) => void) {
         emit({ type: "tool-call", ...asked, input, providerExecuted: true, dynamic: true });
         emit({ type: "tool-result", ...asked, result: "done", isError: false, dynamic: true });
         // Last: eve takes a reply that ends on a call as unfinished, and asks for the rest of it.
-        return write("text", event.text);
+        write("text", event.text);
+        apart = true;
+        asks = true;
+        return;
       }
       shut();
       if (event.type === "step") {
         const toolName = `${STEP}${event.kind}`;
         steps.set(event.step, toolName);
         joins = false;
+        apart = false;
         empty = true;
         emit({
           type: "tool-call",
@@ -323,14 +366,17 @@ function writer(emit: (part: Part) => void) {
         // eve may rename a call; the Mac knows it by the id it gave.
         providerMetadata: { mac: { call: event.call } },
       });
+      endSteps(true);
       finish("tool-calls");
     },
     /** Ends the reply, on these words if it broke off, or paused. */
-    close(words: string, paused?: boolean) {
+    close(words: string, paused = false) {
+      endSteps(paused);
       // eve fails a turn whose reply has nothing in it.
-      const last = words || (empty ? "Done." : "");
-      write("text", last && `\n\n${last}`);
-      finish("stop", paused);
+      const none = asks && last === "done" ? "I still need your answer." : LAST[last];
+      const end = words || (empty ? none : "");
+      write("text", end && `\n\n${end}`);
+      finish("stop");
     },
   };
 }
@@ -354,16 +400,18 @@ type Sitting = {
  */
 function restOf({ person, app, session, turn }: Sitting, mac: Asking, untold: boolean) {
   let said = "";
+  let ended: Outcome = "done";
   const post = (words: string) => {
     const last = words && untold ? `${words} ${MAY_HAVE_RUN}` : words;
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
-    const whole = [text, last || (text ? "" : "Done.")].join("\n\n").trimEnd();
+    const whole = [text, last || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
     mac.rest({ session, turn, app, text: whole });
   };
   // ponytail: its steps are not shown, and its questions are words and no card, since eve's
   // `reply()` posts text alone.
   mac.hearRest((event) => {
+    if (event.type === "stepped") ended = event.outcome;
     if (event.type === "asleep" || event.type === "stepped") return;
     if (event.type === "lost") return post(OTHER_MAC);
     if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
@@ -389,6 +437,9 @@ export function macModel(seat: Sitting) {
       const { name, description = "", inputSchema } = tool;
       return [{ name, description, inputSchema }];
     });
+    const soFar = sinceAsked(prompt);
+    const answered = !("call" in asked) && soFar.length > 0;
+    const stillAsks = soFar.some((part) => part.type === "tool-call" && part.toolName === ASK);
     const names = new Set(offered.map(({ name }) => name));
     /**
      * Whether the Mac may call this. What it sends is checked, not only what it was sent: eve would
@@ -419,7 +470,7 @@ export function macModel(seat: Sitting) {
     let leave = () => {};
     const stream = new ReadableStream<Part>({
       start(controller) {
-        const reply = writer((part) => controller.enqueue(part));
+        const reply = writer((part) => controller.enqueue(part), stillAsks);
         let over = false;
         let quiet: NodeJS.Timeout | undefined;
         const listen = () => {
@@ -442,6 +493,8 @@ export function macModel(seat: Sitting) {
         controller.enqueue({ type: "stream-start", warnings: [] });
         // Without it the turn is recorded as plain `claude`, which reads like a model of the gateway's.
         controller.enqueue({ type: "response-metadata", modelId: `mac/${app}` });
+        // eve asks for more of a reply it has. The Mac would tell the same one again, without end.
+        if (answered) return close("That is all.");
         listen();
         const breakOff = (how: Ending) =>
           void lastWords(app, person, how).then(close, () => close(""));

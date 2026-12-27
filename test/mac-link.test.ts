@@ -90,6 +90,14 @@ function macOn(stream: ReadableStream<Uint8Array>) {
   lines.push(mac);
   return mac;
 }
+/** Waits for what another part of the hub does, such as asking the database, but never for ever. */
+async function waitFor(ready: () => boolean) {
+  for (let n = 0; n < 2000; n++) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail("waited 10 seconds");
+}
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** A line, and its controller: closed or failed by it, a response goes without telling the hub. */
@@ -1191,8 +1199,11 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       { type: "text-start", id: "2" },
       { type: "text-delta", id: "2", delta: "Built." },
       { type: "text-end", id: "2" },
-      // eve would wait for a step left open.
+      // eve would wait for a step left open, and ask again after one that ends the reply.
       { type: "tool-result", ...wrote, result: "failed", isError: true, dynamic: true },
+      { type: "text-start", id: "3" },
+      { type: "text-delta", id: "3", delta: "\n\nThe last step did not finish." },
+      { type: "text-end", id: "3" },
       { type: "finish", usage, finishReason: { unified: "stop", raw: undefined } },
     ]);
   });
@@ -1210,7 +1221,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "text", text: "Started." });
     say(ask);
     // Codex waits for no answer.
-    say({ type: "text", text: "\n\nGoing on." });
+    // Nor puts a line between, when it had said nothing itself.
+    say({ type: "text", text: "Going on." });
     say({ type: "end", end: "done" });
     const parts = await reply;
     assert.deepEqual(
@@ -1228,6 +1240,27 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         { type: "tool-result", ...card, result: "done", isError: false },
       ],
     );
+  });
+
+  test("eve asking for more of a whole reply is not the Mac's to answer again", async () => {
+    const { mac, model } = await onTheirMac();
+    const prompt: Prompt = [
+      user("Hi"),
+      { role: "assistant", content: [{ type: "text", text: "Hello." }] },
+    ];
+    const { finishReason } = await model.doGenerate({ prompt });
+    assert.equal(finishReason.unified, "stop");
+    await settle();
+    assert.deepEqual(mac.asked(), []);
+  });
+
+  test("the rest of a paused reply says so too, when its last step was refused", async () => {
+    const { wake, say, rests } = await asleep();
+    wake();
+    say({ type: "stepped", step: "s1", outcome: "refused" });
+    say({ type: "end", end: "done" });
+    await waitFor(() => rests.length > 0);
+    assert.equal(rests[0]?.text, "\n\nThe last step was not run.");
   });
 
   test("a question in the rest of a paused reply is words", async () => {
@@ -1263,14 +1296,11 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const reading = (async () => {
       for await (const part of result.fullStream) parts.push(part.type);
     })();
-    const until = async (count: number) => {
-      while (mac.asked().length < count) await new Promise((resolve) => setTimeout(resolve, 5));
-    };
-    await until(1);
+    await waitFor(() => mac.asked().length === 1);
     say({ type: "step", step: "s1", kind: "read", text: "Read notes.md" });
     say({ type: "stepped", step: "s1", outcome: "done" });
     say({ type: "call", call: "c1", tool: "change_profile", input: { name: "Ada" } });
-    await until(2);
+    await waitFor(() => mac.asked().length === 2);
     assert.deepEqual(ran, [{ name: "Ada" }]);
     const down = mac.asked()[1] as Extract<Down, { type: "result" }>;
     assert.deepEqual(down, {
@@ -1314,9 +1344,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       [{ end: "stopped" }, /was stopped/],
       [{ end: "done" }, /^Done\.$/],
     ] as const) {
-      const { model, say } = await onTheirMac();
+      const { mac, model, say } = await onTheirMac();
       const reply = model.doGenerate({ prompt: [user("Hi")] });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await waitFor(() => mac.asked().length > 0);
       say({ type: "end", ...end });
       const { content, finishReason } = await reply;
       assert.equal(finishReason.unified, "stop");
@@ -1329,10 +1359,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const after = (output: object) => answered("Email Bob", output);
     const ran = { type: "json", value: { successful: true } };
     const words = async (output: object, ...said: Record<string, unknown>[]) => {
-      const { model, say, next } = await onTheirMac();
+      const { mac, model, say, next } = await onTheirMac();
       next(2);
       const reply = model.doGenerate({ prompt: after(output) });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await waitFor(() => mac.asked().length > 0);
       for (const event of said) say(event);
       return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
     };
@@ -1366,7 +1396,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   test("a step from before a tool's answer, told late, is no sign that the Mac's agent got it", async () => {
     // The email went out while `s1` still ran: `s1` ended, and then the agent died, both before the
     // answer came down.
-    const { model, say, next } = await onTheirMac();
+    const { mac, model, say, next } = await onTheirMac();
     const first = partsOf(await model.doStream({ prompt: [user("Email Bob")], tools: OFFERED }));
     say({ type: "step", step: "s1", kind: "command", text: "make" });
     say({
@@ -1378,8 +1408,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     await first;
     const words = async (...said: Record<string, unknown>[]) => {
       next(2);
+      const had = mac.asked().length;
       const reply = model.doGenerate({ prompt: answered("Email Bob"), tools: OFFERED });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await waitFor(() => mac.asked().length > had);
       for (const event of said) say(event);
       return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
     };
@@ -1538,12 +1569,12 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   test("a time zone that can't be read still ends the reply, in UTC", async () => {
-    const { person, model, say } = await onTheirMac();
+    const { mac, person, model, say } = await onTheirMac();
     await transaction(person, (query) =>
       query("update person set time_zone = 'Mars/Olympus' where id = $1", [person.personId]),
     );
     const reply = model.doGenerate({ prompt: [user("Hi")] });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => mac.asked().length > 0);
     say({ type: "end", end: "limit", until: "2026-12-24T12:30:00.000Z" });
     const [part] = (await reply).content;
     assert.equal(
@@ -1553,9 +1584,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   test("a reply of nothing but spaces is an empty one", async () => {
-    const { model, say } = await onTheirMac();
+    const { mac, model, say } = await onTheirMac();
     const reply = model.doGenerate({ prompt: [user("Hi")] });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => mac.asked().length > 0);
     say({ type: "text", text: " \n " });
     say({ type: "end", end: "done" });
     const said = (await reply).content.map((part) => (part.type === "text" ? part.text : ""));
@@ -1595,7 +1626,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       parts.map(({ type }) => type),
       [
         ...["stream-start", "response-metadata", "tool-call", "text-start", "text-delta"],
-        ...["text-delta", "text-end", "tool-result", "finish"],
+        // The step's end comes before the last words: after them, eve would ask again.
+        ...["text-end", "tool-result", "text-start", "text-delta", "text-end", "finish"],
       ],
     );
     const said = parts.flatMap((part) => (part.type === "text-delta" ? [part.delta] : []));
@@ -1654,7 +1686,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       wake();
       if (said) say({ type: "text", text: said });
       say({ type: "end", ...end });
-      while (rests.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      await waitFor(() => rests.length > 0);
       assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text }]);
     }
     // Opened again, the app knows nothing of it.

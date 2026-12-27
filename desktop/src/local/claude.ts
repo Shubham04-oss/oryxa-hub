@@ -211,11 +211,16 @@ export function questionOf(
   return { what: title ?? `Use ${tool}?`, detail, lasts: "once" };
 }
 
-type Asked = { question: string; multiSelect: boolean; options: Choice["options"] };
+/** As a model wrote it, which may leave some of it out. */
+type Asked = {
+  question: string;
+  multiSelect?: boolean;
+  options?: { label: string; description?: string }[];
+};
 export const choicesOf = (input: Record<string, unknown>): Choice[] =>
-  (input.questions as Asked[]).map(({ question, options, multiSelect }) => ({
+  (input.questions as Asked[]).map(({ question, options = [], multiSelect = false }) => ({
     question,
-    options: options.map(({ label, description }) => ({ label, description })),
+    options: options.map(({ label, description = "" }) => ({ label, description })),
     many: multiSelect,
   }));
 

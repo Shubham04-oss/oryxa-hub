@@ -364,16 +364,35 @@ describe("a turn on their own Mac", needsDatabase, () => {
     ]);
   });
 
-  test("a reply that ends on something it did is over, and not asked for again", async () => {
-    const { facts, step } = await begin();
-    await step(1, [
-      { type: "text", text: "I'll write it." },
-      { type: "step", step: "s1", kind: "write", text: "Write email.md" },
-      { type: "stepped", step: "s1", outcome: "done" },
-      { type: "end", end: "done" },
-    ]);
-    await until("the end", () => facts.find(({ type }) => type === "turn.settled"), 6000);
-    assert.equal(facts.filter(({ type }) => type === "model.requested").length, 1);
+  test("a reply that ends beside or on something it did is over, and not asked for again", async () => {
+    const write = { type: "step", step: "s1", kind: "write", text: "Write email.md" };
+    const wrote = (outcome = "done") => ({ type: "stepped", step: "s1", outcome });
+    const text = (said: string) => ({ type: "text", text: said });
+    const questions = [{ question: "Who for?", options: [], many: false }];
+    const ask = { type: "ask", ask: "q1", text: "Who for?", questions };
+    const ends: [object[], string][] = [
+      [[text("I'll write it."), write, wrote()], "Done."],
+      [[write, text("Written."), wrote()], "Written.\n\nDone."],
+      [[write, wrote("refused")], "The last step was not run."],
+      [[write, wrote("failed")], "The last step failed."],
+      [[write, ask], "Who for?\n\nThe last step did not finish."],
+      [[ask, write, wrote()], "I still need your answer."],
+    ];
+    const chats = ends.map(async ([said, last]) => {
+      const { facts, step } = await begin();
+      await step(1, [...said, { type: "end", end: "done" }]);
+      return { facts, last };
+    });
+    const failed = begin().then(async ({ facts, step }) => {
+      await step(1, [write, { type: "end", end: "failed" }]);
+      return { facts, last: "Claude could not finish this on your Mac." };
+    });
+    for (const { facts, last } of await Promise.all([...chats, failed])) {
+      await until(last, () => facts.find(({ type }) => type === "turn.settled"), 6000);
+      assert.equal(facts.filter(({ type }) => type === "model.requested").length, 1, last);
+      const said = facts.filter(({ type }) => type === "content.completed").at(-1);
+      assert.equal(String(said?.data.value).trim(), last);
+    }
   });
 
   test("our cloud's model sees the computer's screen right after its step, and never again", async () => {
@@ -593,7 +612,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
     // goes on in our cloud in the second, and the app is opened again before the third is told.
     const chats = [await begin(), await begin(), await begin()] as const;
     const [waits, leaves, restarts] = chats;
-    for (const { step } of chats) await step(1, [{ type: "text", text: "I found thr" }]);
+    const half = { type: "text", text: "I found thr" };
+    // One of them in the middle of a command.
+    const make = { type: "step", step: "s1", kind: "command", text: "make" };
+    for (const chat of chats) await chat.step(1, chat === restarts ? [make, half] : [half]);
     /** What the agent said in a chat, a list for each turn that is over. */
     const turns = ({ facts }: (typeof chats)[number]) =>
       facts

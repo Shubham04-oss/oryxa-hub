@@ -2004,6 +2004,48 @@ describe("what their own Claude or Codex asks", () => {
     expect(at.textContent).not.toContain("Again");
   });
 
+  it("keeps a later question open when the answer was to the one before", async () => {
+    const slow = slowly();
+    const both = reply(
+      ...[ask("q1", WORDS, [WHO]), said(WORDS)],
+      ...[ask("q2", "Later", [YEAR]), said("Later")],
+    );
+    const { at } = await open({ messages: [both, user(`${WHO.question}\nInvestors`)], ...slow });
+    expect(at.textContent).toContain("You answered 1 question");
+    expect([...at.querySelectorAll("h2")].map((h) => h.textContent)).toEqual([YEAR.question]);
+    await press("button", "You decide", at);
+    // It says of which, for one that is asked meanwhile.
+    await vi.waitFor(() => expect(slow.sent).toEqual(["Which year?\nYou decide."]));
+    const messages = [both, user(`${WHO.question}\nInvestors`), user("Which year?\nYou decide.")];
+    await act(async () => {
+      eve.now = { ...eve.now, messages };
+      eve.redraw();
+    });
+    expect(card(at)).toBeNull();
+    expect(at.textContent).toContain("You left it to your agent");
+    await act(async () => {
+      eve.now = { ...eve.now, messages: [...messages.slice(0, 2), user("Hm")] };
+      eve.redraw();
+    });
+    expect(at.textContent).toContain("Later");
+    expect(at.textContent).not.toContain(WORDS);
+  });
+
+  it("asks the same words again with other choices, and shows a choice with no name", async () => {
+    const other = { ...WHO, options: [{ label: " ", description: "" }] };
+    const words = `  ${WORDS}`;
+    const slow = slowly();
+    const messages = [reply(ask("q1", words, [WHO, other]), said(words))];
+    const { at } = await open({ messages, ...slow });
+    expect(at.querySelectorAll("fieldset")).toHaveLength(2);
+    expect(at.textContent).not.toContain(WORDS);
+    await act(async () => mark(at, "Customers").closest("label")?.click());
+    await act(async () => mark(at, "Choice 1").closest("label")?.click());
+    await press("button", "Answer", at);
+    const q = WHO.question;
+    await vi.waitFor(() => expect(slow.sent).toEqual([`${q}\nCustomers\n\n${q}\nChoice 1`]));
+  });
+
   it("waits here with the answer while the agent is off", async () => {
     hub.state = "paused";
     const { at } = await open({ messages: [asking(YEAR)] });

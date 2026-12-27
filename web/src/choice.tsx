@@ -17,6 +17,7 @@ type Ask = {
   /** More than one may be picked. */
   many?: boolean;
 };
+const keyOf = ({ question, options, many }: Ask) => JSON.stringify([question, options, many]);
 /** What the person says to one question: the options picked, by their place, and their own words. */
 type Said = { picked: readonly number[]; own: string };
 const NOTHING: Said = { picked: [], own: "" };
@@ -48,7 +49,8 @@ export function Questions(props: {
         if (whole) props.onAnswer(said);
       }}
     >
-      {asks.map(({ question, line, options, many }, n) => {
+      {asks.map((ask, n) => {
+        const { question, line, options, many } = ask;
         const { picked, own } = said[n];
         const titleId = `${formId}${n}`;
         const rows = options.map((option, at) => {
@@ -57,7 +59,7 @@ export function Questions(props: {
             // biome-ignore lint/suspicious/noArrayIndexKey: two options can have one label.
             <label key={at} className="pick-row">
               <span className="pick-words">
-                <span>{option.label}</span>
+                <span>{nameOf(option, at)}</span>
                 {option.description && <span>{option.description}</span>}
               </span>
               {many ? (
@@ -81,7 +83,7 @@ export function Questions(props: {
         });
         return (
           <fieldset
-            key={question}
+            key={keyOf(ask)}
             className="pick-question"
             aria-labelledby={many ? `${titleId} ${titleId}-any` : titleId}
           >
@@ -183,22 +185,27 @@ export function Choice(props: {
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The person's answers as their next message: each question on a line, its answer on the next. */
+/** What a choice is called: a model may leave it blank. */
+const nameOf = ({ label }: { label: string }, at: number) => oneLine(label) || `Choice ${at + 1}`;
+
+/**
+ * The person's answers as their next message: each question on a line, its answer on the next. Leaving
+ * it to the agent names the questions too, since it may ask another before it reads this.
+ */
 const inWords = (asks: readonly Ask[], said?: readonly Said[]) =>
-  said
-    ? asks
-        .map(({ question, options }, n) => {
-          const { picked, own } = said[n];
-          const labels = picked.map((at) => oneLine(options[at].label));
-          return `${oneLine(question)}\n${[...labels, oneLine(own)].filter(Boolean).join(", ")}`;
-        })
-        .join("\n\n")
-    : YOU_DECIDE;
+  asks
+    .map(({ question, options }, n) => {
+      const { picked, own } = said?.[n] ?? { picked: [], own: YOU_DECIDE };
+      const names = picked.map((at) => nameOf(options[at], at));
+      return `${oneLine(question)}\n${[...names, oneLine(own)].filter(Boolean).join(", ")}`;
+    })
+    .join("\n\n");
 
 /** The row a message shows as when it is `inWords`, or none when the person wrote something else. */
 function rowOf(text: string, asks: readonly Ask[]): Row | undefined {
   const row: Row = { says: "", live: false, stack: ["chat"], steps: [], openable: false };
-  if (text === YOU_DECIDE) return { ...row, says: "You left it to your agent" };
+  const left = { ...row, says: "You left it to your agent" };
+  if (text === YOU_DECIDE) return left;
   const answers = text.split("\n\n").map((answer) => answer.split("\n"));
   const whole =
     answers.length === asks.length &&
@@ -207,6 +214,7 @@ function rowOf(text: string, asks: readonly Ask[]): Row | undefined {
         question === oneLine(asks[n].question) && answer && !more.length,
     );
   if (!whole) return;
+  if (answers.every(([, answer]) => answer === YOU_DECIDE)) return left;
   const steps = answers.map(([text, meta], n) => ({
     id: `${n}`,
     icon: "chat" as const,
@@ -216,30 +224,41 @@ function rowOf(text: string, asks: readonly Ask[]): Row | undefined {
   return { ...row, says: `You answered ${plural(asks.length, "question")}`, steps, openable: true };
 }
 
-/** What a reply asked (`mac_ask`, agent/lib/mac-model.ts), and its parts without the same in words. */
-function askedIn(message: EveMessage) {
-  const asks: Ask[] = [];
-  let id: string | undefined;
-  /** The words that come next, which the card says instead. */
-  let words = "";
-  const parts = message.parts.map((part) => {
-    if (part.type === "text" && words && part.text.startsWith(words)) {
-      const text = part.text.slice(words.length).trimStart();
-      words = "";
-      return { ...part, text };
-    }
+/** One call of a reply's that asks (`mac_ask`, agent/lib/mac-model.ts), without what it asked before. */
+type Asking = { id: string; asks: Ask[] };
+
+function asksIn(message: EveMessage): Asking[] {
+  const known = new Set<string>();
+  return message.parts.flatMap((part) => {
     // Checked by the hub (agent/lib/mac-link.ts); while it streams in, there may be none yet.
     const questions =
       part.type === "tool" && part.name === "mac_ask" && field(part.input, "questions");
-    if (part.type !== "tool" || !Array.isArray(questions)) return part;
-    id ??= part.callId;
-    words = String(field(part.input, "text")).trimStart();
+    if (part.type !== "tool" || !Array.isArray(questions)) return [];
     // One asked twice wants one answer.
-    for (const ask of questions as Ask[])
-      if (!asks.some(({ question }) => question === ask.question)) asks.push(ask);
-    return part;
+    const asks = (questions as Ask[]).filter((ask) => {
+      const is = keyOf(ask);
+      return !known.has(is) && known.add(is);
+    });
+    return [{ id: part.callId, asks }];
   });
-  return id && asks.length ? { id, asks, parts } : undefined;
+}
+
+/** A reply's parts without the words of what it asked, for a card or a row says those; but `kept`'s. */
+function withoutWords(message: EveMessage, kept: readonly Asking[]) {
+  let words = "";
+  return message.parts.map((part) => {
+    if (
+      part.type === "tool" &&
+      part.name === "mac_ask" &&
+      !kept.some(({ id }) => id === part.callId)
+    )
+      // As the hub writes them.
+      words = String(field(part.input, "text")).replace(/^\n+/, "");
+    if (part.type !== "text" || !words || !part.text.startsWith(words)) return part;
+    const text = part.text.slice(words.length).trimStart();
+    words = "";
+    return { ...part, text };
+  });
 }
 
 type Mine = { text: string; files: readonly unknown[] };
@@ -252,20 +271,25 @@ type Mine = { text: string; files: readonly unknown[] };
 export function withAsks(messages: readonly EveMessage[], held: readonly Mine[] = []) {
   const shown = [...messages];
   const rows = new Map<EveMessage | Mine, Row>();
-  type Open = {
-    id: string;
-    at: number;
-    asks: readonly Ask[];
-    /** The answer as the message to send. */
-    words: (said?: readonly Said[]) => string;
-  };
-  let open: Open | undefined;
+  /** What still waits for an answer, and in which message. */
+  let waits = undefined as { at: number; asking: readonly Asking[] } | undefined;
   const follow = (message?: EveMessage | Mine, text = "") => {
-    if (!open) return;
-    const row = message && rowOf(text, open.asks);
-    if (message && row) rows.set(message, row);
-    else shown[open.at] = messages[open.at];
-    open = undefined;
+    if (!waits) return;
+    const { at, asking } = waits;
+    waits = undefined;
+    // Codex goes on while they answer, so it may have asked more since the card this answers.
+    for (let n = asking.length; message && n > 0; n--) {
+      const row = rowOf(
+        text,
+        asking.slice(0, n).flatMap(({ asks }) => asks),
+      );
+      if (!row) continue;
+      rows.set(message, row);
+      const rest = asking.slice(n);
+      if (rest.some(({ asks }) => asks.length)) waits = { at, asking: rest };
+      return;
+    }
+    shown[at] = { ...messages[at], parts: withoutWords(messages[at], asking) };
   };
   for (const [at, message] of messages.entries()) {
     if (message.role === "user") {
@@ -275,14 +299,22 @@ export function withAsks(messages: readonly EveMessage[], held: readonly Mine[] 
       follow(message, texts.length === 1 ? texts[0] : undefined);
       continue;
     }
-    const asked = askedIn(message);
-    if (!asked) continue;
+    const asking = asksIn(message);
+    if (!asking.some(({ asks }) => asks.length)) continue;
     follow();
-    const { id, asks, parts } = asked;
-    open = { id, at, asks, words: (said) => inWords(asks, said) };
-    shown[at] = { ...message, parts };
+    waits = { at, asking };
+    shown[at] = { ...message, parts: withoutWords(message, []) };
   }
   const [first] = held;
   if (first) follow(first, first.files.length ? undefined : first.text);
-  return { shown, rows, open: open as Open | undefined };
+  const asking = waits?.asking ?? [];
+  const asks = asking.flatMap(({ asks }) => asks);
+  const open = waits && {
+    id: asking[0].id,
+    at: waits.at,
+    asks,
+    /** The answer as the message to send. */
+    words: (said?: readonly Said[]) => inWords(asks, said),
+  };
+  return { shown, rows, open };
 }
