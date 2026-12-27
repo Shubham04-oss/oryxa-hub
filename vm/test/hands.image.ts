@@ -52,10 +52,19 @@ const PAGES: Record<string, string> = {
   "/frame-fades": `${PLACED}<iframe src="http://${FAR}/field-fades" style="top:60px"></iframe>`,
   "/field-fades": `${FADES}<input type="password" value="hunter2"><script>setTimeout(() => document.startViewTransition(() =>
       document.querySelector('input').remove()).finished.then(() => fetch('/did?drawn')), 1200)</script>`,
-  // Goes where nothing is ever drawn, and which never has loaded.
-  "/frame-hidden": `Body<iframe id="own" style="display:none"></iframe><script>own.src = 'http://${FAR}/hangs'</script>`,
-  "/frame-far-down": `Body<iframe id="own" style="position:absolute;top:5000px"></iframe><script>own.src = 'http://${FAR}/hangs'</script>`,
-  "/hangs": `<body><img src="/never">`,
+  // Never has loaded, draws nothing, and keeps changing its address.
+  "/hangs": `<body><img src="/never"><script>setInterval(() => history.replaceState(0, '', '#' + Date.now()), 1000)</script>`,
+  // Chromium never ends this where nobody sees it.
+  "/keeps-fading": `<p>One</p><script>setTimeout(() => document.startViewTransition(() => document.querySelector('p').remove()), 300)</script>`,
+  // Chromium itself takes away what was there before.
+  "/frame-blank": `Body<iframe id="own"></iframe><script>own.src = 'http://${FAR}/blank-for-ever'</script>`,
+  "/blank-for-ever": `<head><script src="/never"></script>`,
+  // Between a page with a filled field and one that is slow to draw, and too busy to answer at once. The stripes make for a large picture.
+  "/frame-flips": `${PLACED}<iframe src="http://${FAR}/flips" style="top:60px;width:1000px;height:500px"></iframe>
+    <script>setInterval(() => { for (const from = Date.now(); Date.now() - from < 300;); }, 350)</script>`,
+  "/flips": `<body style="background:repeating-linear-gradient(45deg,#000 0 2px,#fff 2px 5px)"><input type="password" value="hunter2">
+    <script>setTimeout(() => { location = '/flops' }, 500)</script>`,
+  "/flops": `<head><script src="/slow.js"></script></head><body>x<script>setTimeout(() => { location = '/flips' }, 200)</script>`,
   "/frame-waits": `${PLACED}<iframe src="http://${FAR}/waits" style="top:60px"></iframe>`,
   "/waits": `<input type="password" value="hunter2"><script>fetch('/when').then(() => { location = '/slow-to-draw' })</script>`,
   "/slow-to-draw": `<head><script src="/slow.js"></script></head><body>Hello`,
@@ -139,6 +148,10 @@ const PAGES: Record<string, string> = {
   "/paper-in-frame": `${PLACED}<iframe src="/paper" style="top:60px;width:700px;height:500px"></iframe>`,
   "/paper-in-embed": `${PLACED}<embed src="/paper" type="application/pdf" style="position:absolute;left:100px;top:60px;width:700px;height:500px">`,
 };
+const UNSEEN = { hidden: "display:none", small: "width:0;height:0", "far down": "position:absolute;top:5000px" };
+for (const [where, style] of Object.entries(UNSEEN))
+  for (const what of ["hangs", "keeps-fading"])
+    PAGES[`/unseen/${where.replace(" ", "-")}/${what}`] = `Body<iframe id="own" style="${style}"></iframe><script>own.src = 'http://${FAR}/${what}'</script>`;
 const PAPER = `%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
@@ -765,13 +778,31 @@ for (const [what, path] of [
     await neverShown(() => use("look"));
   });
 
+await check("nor is one that came and went as the picture was taken", async () => {
+  await open("/frame-flips");
+  const size = (picture = "") => Buffer.from(picture, "base64").length;
+  const env = { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" };
+  const screen = () => execFileSync("maim", ["--format=jpg", "--quality=8"], { env }).length;
+  const seen: number[] = [];
+  for (const from = Date.now(); Date.now() - from < 3_000; await delay(50)) seen.push(screen());
+  const [small, large] = [Math.min(...seen), Math.max(...seen)];
+  assert.ok(large > small * 2, `never seen on the screen: ${small} to ${large}`);
+  for (const from = Date.now(); Date.now() - from < 12_000; ) {
+    const { picture } = await use("look");
+    assert.ok(size(picture) < (small + large) / 2, "showed it");
+  }
+});
+
 await check("a page in it that nobody sees does not hold the picture back", async () => {
-  await open("/frame-hidden");
-  await delay(500);
-  assert.ok((await use("look")).picture, "hidden");
-  await open("/frame-far-down");
+  for (const path of Object.keys(PAGES).filter((path) => path.startsWith("/unseen/"))) {
+    await open(path);
+    await delay(700);
+    assert.ok((await use("look")).picture, path);
+  }
+  // One that is seen does, but not for ever.
+  await open("/frame-blank");
   const from = Date.now();
-  while (!(await use("look")).picture) assert.ok(Date.now() - from < 9_000, "far down");
+  while (!(await use("look")).picture) assert.ok(Date.now() - from < 9_000, "blank");
 });
 
 await check("a page with nothing on it shows too, and so does a new tab", async () => {
