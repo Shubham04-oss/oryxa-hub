@@ -86,6 +86,26 @@ const EDITOR = `<title>Editor</title><div id=doc contenteditable role=textbox ar
   first.addEventListener("keydown", () => digits.focus());
   mood.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.keyCode === 13) document.title = "mood " + mood.value });
   addEventListener("pointerdown", (event) => event.stopImmediatePropagation(), true)</script>`;
+/** Things a page does once, or only as a real key or mouse would have it. */
+const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
+  const told = [], tell = (event) => told.push(event.type);
+  customElements.define("x-b", class extends HTMLElement { connectedCallback() {
+    this.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
+    this.shadowRoot.firstChild.onclick = () => { document.title = "bought" } } })</script>
+  <label>Add <input onkeydown="tell(event)" onblur="tell(event)" onfocus="tell(event)" onkeyup="tell(event)"
+    onchange="tell(event); document.title = 'added ' + ++added + ' ' + this.value"></label>
+  <fieldset id=set><button onclick="set.disabled = true; document.title = 'paid ' + ++paid">Pay</button></fieldset>
+  <button onpointerdown="queueMicrotask(() => { ready = true })" onmousedown="document.title = 'ready ' + ready">Ready</button>
+  <x-b>Buy</x-b><x-b><b>Order</b></x-b><div style="position:relative;width:200px;height:40px"><x-b>Under</x-b>
+    <div style="position:absolute;inset:0;background:#fff"></div></div>
+  <form action="/found"><label>Find <input name=elements></label><input><input type=image alt=Go></form>
+  <form action="/looked"><label>Look <input name=requestSubmit></label><label><input type=checkbox>New</label>
+    <input type=button value=Clear><input type=reset></form>
+  <form action="/both"><label>From <input></label><label>Till <input></label></form>`;
+/** Another site's frame that says what Chromium says of a page that asks for a file. */
+const NOISY = `<title>Noisy</title><p>Some news</p><script>const ad = document.createElement("iframe");
+  ad.src = "http://other.test:" + location.port + "/ad"; document.body.append(ad)</script>`;
+const AD = `<script>setInterval(() => console.warn("File chooser dialog can only be shown with a user activation."), 20)</script>`;
 const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word></label>`;
 
 /** What reached this Mac, and what reached the web. */
@@ -115,6 +135,9 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   if (pathname === "/frames") return out.end(FRAMES);
   if (pathname === "/pay") return out.end(PAY);
   if (pathname === "/editor") return out.end(EDITOR);
+  if (pathname === "/once") return out.end(ONCE);
+  if (pathname === "/noisy") return out.end(NOISY);
+  if (pathname === "/ad") return out.end(AD);
   if (pathname === "/spin")
     return out.end(`<title>Spin</title><script>onload = () => { for (;;); }</script>`);
   if (pathname === "/print")
@@ -582,6 +605,39 @@ async function run() {
     assert.match(await type("Lines", "two", true), /textbox "Lines": two/);
   });
 
+  await check("what it does is done once, as a person's own key or click does it", async () => {
+    await said(open(`${stranger}/once`));
+    assert.match(await type("Add", "cat", true), /^added 1 cat\n/);
+    browser.show("agent");
+    assert.deepEqual((await js("told")).slice(0, 4), ["focus", "keydown", "change", "keyup"]);
+    // The keys leave it now, which says nothing more of what was there.
+    assert.match(await type("From", "x"), /^added 1 cat\n/);
+    assert.match(await click("button", "Pay"), /^paid 1\n/);
+    assert.match(await click("button", "Pay"), /off on the page/);
+    assert.match(await click("button", "Ready"), /^ready true\n/);
+    assert.match(await click("button", "Buy"), /^bought\n/);
+    assert.match(await click("button", "Ready"), /^ready true\n/);
+    assert.match(await click("button", "Order"), /^bought\n/);
+    assert.match(await click("button", "Under"), /something lies over it/);
+    // With two fields and no button, Enter sends nothing.
+    assert.match(await type("From", "x", true), /^bought\n/);
+    assert.match(await type("Look", "x", true), /^\/looked\n/);
+    await said(open(`${stranger}/once`));
+    assert.match(await type("Find", "x", true), /^\/found\n/);
+  });
+
+  await check("the person can go back to where it was", async () => {
+    await said(open(`${stranger}/shop`));
+    await click("link", "Next");
+    browser.show("agent");
+    assert.equal(now()?.back, true);
+    browser.act("back");
+    await until(() => now()?.url === `${stranger}/shop`, "back");
+    assert.equal(now()?.forward, true);
+    browser.act("forward");
+    await until(() => now()?.url === `${stranger}/two`, "forward");
+  });
+
   part = "guards";
   await check(
     "it goes nowhere on this Mac or to the hub, and nowhere the person typed",
@@ -630,6 +686,8 @@ async function run() {
     ] as const)
       assert.match(await answer, why);
     assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    // A frame of another site has no say in it.
+    assert.match(await said(open(`${stranger}/noisy`)), /Some news/);
     await said(open(`${stranger}/sign-in`));
     browser.show("agent");
     assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);

@@ -222,7 +222,8 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
     or open the Mac's file box, then or later: those are the person's to do. A site that takes only a hand's
     own clicks gets none of the agent's.
   - A page's own `print()` does nothing there, not for the person either: "Open in your browser" is the way
-    round. A frame's, or that of a page it moves on to later, can still bring up the Mac's print box.
+    round. A frame's, that of a page it moves on to later, or `document.execCommand("print")` can still bring
+    up the Mac's print box.
   - Each of its steps ends within 40 seconds. A page that stopped answering by then is closed, so that it
     holds up nothing after it.
   - Both pages share the person's sign-ins, so the agent sees what they are signed in to in the Browser.

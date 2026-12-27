@@ -117,7 +117,7 @@ const WHAT = `function () {
     secret: this.matches(${JSON.stringify(SECRET)}),
     writes: field && !this.disabled && !this.readOnly && !/^(button|submit|reset|checkbox|radio|file|image|range|hidden)$/.test(this.type),
     picks: this.tagName === "INPUT" && /^(date|month|week|time|datetime-local|color|range)$/.test(this.type),
-    off: !!this.disabled || this.ariaDisabled === "true",
+    off: this.matches(":disabled") || this.ariaDisabled === "true",
   };
 }`;
 /** Whether the keys go to it, or to what it is a part of. */
@@ -142,21 +142,34 @@ const WRITE = `async function (text) {
   document.execCommand(text ? "insertText" : "delete", false, text);
   return true;
 }`;
-/** Enter, and what it does where the page leaves it alone: sends the form, or begins a line. */
-const ENTER = `function () {
+/**
+ * Enter, and what it does where the page leaves it alone: sends the form, or begins a line. After each key
+ * the page gets to finish what it does about it, as with a person's.
+ */
+const ENTER = `async function () {
   ${HAS_KEYS} ${SENDS}
   const at = hasKeys() ? this.getRootNode().activeElement : this;
   const key = (type) => sends(KeyboardEvent, type, { key: "Enter", code: "Enter", keyCode: 13, which: 13 }, at);
-  if (key("keydown") && key("keypress") && hasKeys()) {
+  if (key("keydown") && (await 0, hasKeys()) && key("keypress") && (await 0, hasKeys())) {
     if (this.tagName !== "INPUT") {
       if (this.tagName === "TEXTAREA") document.execCommand("insertText", false, "\\n");
       else if (sends(InputEvent, "beforeinput", { inputType: "insertParagraph" }, at)) document.execCommand("insertParagraph");
     } else {
-      this.dispatchEvent(new Event("change", { bubbles: true }));
-      const fields = [...this.form?.elements ?? []];
-      const button = fields.find((one) => one.type === "submit");
+      // Chromium's own "change" comes as the keys leave: made here, it would come once more then. The page
+      // isn't told that they leave, as with Enter they don't.
+      const hush = (event) => event.stopImmediatePropagation();
+      const moves = ["blur", "focusout", "focus", "focusin"];
+      for (const type of moves) addEventListener(type, hush, true);
+      this.blur();
+      this.focus();
+      for (const type of moves) removeEventListener(type, hush, true);
+      // Not by the form's own lists and calls: a field can have their names.
+      const form = this.form;
+      const fields = [...this.getRootNode().querySelectorAll("input, button")].filter((one) => form && one.form === form);
+      const button = fields.find((one) => /^(submit|image)$/.test(one.type));
       if (button) button.click();
-      else if (fields.filter((one) => one.tagName === "INPUT" && one.type !== "hidden").length === 1) this.form.requestSubmit();
+      else if (fields.filter((one) => /^(text|search|tel|url|email|password|date|month|week|time|datetime-local|number)$/.test(one.type)).length === 1)
+        HTMLFormElement.prototype.requestSubmit.call(form);
     }
   }
   key("keyup");
@@ -180,19 +193,30 @@ const CHOOSE = `function (label) {
   ${CHANGED}
   return true;
 }`;
-/** Clicks it, if a click there would land on it or on the label that stands for it. */
-const CLICK = `function (x, y) {
+/**
+ * Clicks it, if a click there would land on it, on what stands in it or on the label that stands for it.
+ * Between two events the page gets to finish what it does about the first, as with a person's.
+ */
+const CLICK = `async function (x, y) {
   ${SENDS}
-  const at = this.getRootNode().elementFromPoint(x, y);
-  if (!at || !(this.contains(at) || at.contains(this) && at.childElementCount === 1 || at.closest("label")?.control === this))
+  const root = this.getRootNode();
+  const hit = root.elementFromPoint(x, y);
+  // The words in a web component's button are the page's, not the component's: found as the whole of it, or
+  // as an element of the page's that has a slot there.
+  const at = hit && hit === root.host ? this : hit;
+  const within = (one) => !!one && (one === this || within(one.assignedSlot ?? one.parentNode ?? one.host));
+  if (!at || !(within(at) || at.contains(this) && at.childElementCount === 1 || at.closest("label")?.control === this))
     return false;
   const mouse = (Kind, type, buttons) => sends(Kind, type,
     { clientX: x, clientY: y, detail: 1, buttons, pointerId: 1, pointerType: "mouse", isPrimary: true }, at);
   // A page that calls off the first gets none of the mouse's own but the click.
   const goes = mouse(PointerEvent, "pointerdown", 1);
+  await 0;
   if (goes && mouse(MouseEvent, "mousedown", 1)) this.focus({ preventScroll: true });
+  await 0;
   mouse(PointerEvent, "pointerup", 0);
   if (goes) mouse(MouseEvent, "mouseup", 0);
+  await 0;
   mouse(PointerEvent, "click", 0);
   return true;
 }`;
@@ -325,9 +349,11 @@ export async function onPage<Got>(
     } else return;
     lastFetch = Date.now();
   };
-  // Chromium's own words: a page asks for a file only as a person clicks.
-  const says = ({ message }: { message: string }) => {
-    if (message.startsWith("File chooser dialog can only be shown")) failed ??= new Refused(UPLOAD);
+  // Chromium's own words: a page asks for a file only as a person clicks. Any page can say them too, so
+  // another site's frame is not listened to.
+  const says = ({ message, frame }: { message: string; frame: unknown }) => {
+    if (frame === page.mainFrame && message.startsWith("File chooser dialog can only be shown"))
+      failed ??= new Refused(UPLOAD);
   };
   const leaves = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) left = true;
