@@ -2,7 +2,7 @@
 // your agent answers, and Send once there is something to send.
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import type { FilePart } from "./data/chats.ts";
-import type { App, Seat, ThisMac } from "./data/this-mac.ts";
+import { type App, canPickWork, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
 import { Button, Icon } from "./ui.tsx";
 
@@ -150,9 +150,19 @@ const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 // ponytail: one that stops being ready stays listed until the window reloads; its reply says why.
 const found = new WeakMap<ThisMac, readonly App[]>();
 
-/** Who answers the next message. Not there until one of the person's own apps can. */
-export function SeatPicker(props: { mac: ThisMac; seat: Seat; onPick(seat: Seat): void }) {
-  const { mac, seat } = props;
+const works = { cloud: "Cloud computer", mac: "This Mac" };
+
+/**
+ * Who answers the next message, and where one of the person's own apps then works. Not there until one
+ * of them can answer.
+ */
+export function SeatPicker(props: {
+  mac: ThisMac;
+  seat: Seat;
+  work: Work;
+  onPick(seat: Seat, work: Work): void;
+}) {
+  const { mac, seat, work } = props;
   const [ready, setReady] = useState(() => found.get(mac) ?? []);
   useEffect(() => {
     let live = true;
@@ -183,19 +193,20 @@ export function SeatPicker(props: { mac: ThisMac; seat: Seat; onPick(seat: Seat)
     (one) => one === "cloud" || one === seat || ready.includes(one),
   );
   if (offered.length < 2) return null;
+  const onMac = seat !== "cloud" && work === "mac";
   return (
     <Menu
       label="Who answers"
       side="top"
-      width={150}
+      width={170}
       trigger={
         <button
           type="button"
           className="composer-seat"
-          aria-label={`Who answers: ${seats[seat]}`}
+          aria-label={`Who answers: ${seats[seat]}${onMac ? ", working on this Mac" : ""}`}
           title="Who answers"
         >
-          {seats[seat]}
+          {onMac ? `${seats[seat]} · ${works.mac}` : seats[seat]}
           <Icon name="chevron" size={11} />
         </button>
       }
@@ -203,8 +214,20 @@ export function SeatPicker(props: { mac: ThisMac; seat: Seat; onPick(seat: Seat)
         id: one,
         name: seats[one],
         picked: one === seat,
-        onPick: () => props.onPick(one),
+        onPick: () => props.onPick(one, work),
       }))}
+      {...(seat !== "cloud" &&
+        canPickWork() && {
+          also: {
+            name: "Commands and files",
+            items: (["cloud", "mac"] as const).map((one) => ({
+              id: `work-${one}`,
+              name: works[one],
+              picked: one === work,
+              onPick: () => props.onPick(seat, one),
+            })),
+          },
+        })}
     />
   );
 }

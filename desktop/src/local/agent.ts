@@ -80,12 +80,12 @@ export function missed(said: readonly Said[]): string {
   const lines = said.map(({ who, text }) => `${who === "person" ? "Them" : "The other"}: ${text}`);
   const all = lines.join("\n\n");
   const told = all.length > most ? `…${all.slice(-most)}` : all;
-  return `(Since you last answered, this conversation went on with another assistant, in the same workspace. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
+  return `(Since you last answered, this conversation went on with another assistant, whose files may be on another computer. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
 }
 
 /**
  * `agentNow` is the agent as the person has it set up at this moment, and `tools` are the hub's at
- * this moment, where it has any.
+ * this moment, where it has any. With `cloud`, its commands and files are the cloud computer's.
  */
 export function localAgent(
   drivers: Record<App, Driver>,
@@ -93,6 +93,7 @@ export function localAgent(
   agentNow: () => Agent,
   show: (event: AgentEvent) => void,
   tools?: () => readonly HubTool[],
+  cloud = false,
 ) {
   /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
   const sides = new Map<App, { session: Session; seen: number; offered: string }>();
@@ -146,6 +147,7 @@ export function localAgent(
         return answers;
       },
       ...(tools && { tools }),
+      cloud,
     });
 
   return {

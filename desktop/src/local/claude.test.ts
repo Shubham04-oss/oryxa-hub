@@ -94,6 +94,15 @@ describe("what Claude Code is allowed", () => {
     assert.deepEqual(o.tools, [...local, "WebSearch", "WebFetch", "AskUserQuestion"]);
   });
 
+  test("has nothing of this Mac's where its work is in the cloud, and is told so", () => {
+    const cloud = options("claude", "/usr/bin", folder, "Be Atlas.", true);
+    assert.deepEqual(cloud.tools, ["WebSearch", "WebFetch", "AskUserQuestion"]);
+    assert.ok(typeof cloud.systemPrompt === "object" && "append" in cloud.systemPrompt);
+    const told = cloud.systemPrompt.append ?? "";
+    assert.match(told, /`bash`.*\/workspace.*can't reach.*Mac.*\n\nBe Atlas\.$/s);
+    assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+  });
+
   test("is the agent its person set up, last, so their word is the latest", () => {
     assert.ok(typeof o.systemPrompt === "object" && "append" in o.systemPrompt);
     assert.match(o.systemPrompt.append ?? "", /\n\nBe Atlas\.$/);

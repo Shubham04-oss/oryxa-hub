@@ -89,24 +89,39 @@ export function isMacApp(): boolean {
 /** Who answers a message: the person's own Claude or Codex on this Mac, or the hub's own model. */
 export type Seat = App | "cloud";
 
+/** Where their own Claude or Codex runs commands and keeps files: this Mac, or the cloud computer. */
+export type Work = "mac" | "cloud";
+
 const KEY = "oryxa.seat";
 
-/** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
-export function keptSeat(person: string): Seat {
-  if (!window.thisMac || !person) return "cloud";
+function kept(person: string): { seat?: unknown; work?: unknown } {
+  if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    const known = kept?.seat === "claude" || kept?.seat === "codex";
-    return known && kept.person === person ? kept.seat : "cloud";
+    return kept?.person === person ? kept : {};
   } catch {
-    return "cloud";
+    return {};
   }
 }
 
-/** A browser that keeps nothing forgets it with the page: the pick still counts until then. */
-export function keepSeat(person: string, seat: Seat): void {
+/** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
+export function keptSeat(person: string): Seat {
+  const { seat } = kept(person);
+  return seat === "claude" || seat === "codex" ? seat : "cloud";
+}
+
+/**
+ * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
+ * on its Mac, so it has no pick, and nothing is said of one.
+ */
+export const canPickWork = () => window.thisMac?.browser !== undefined;
+export const keptWork = (person: string): Work =>
+  canPickWork() && kept(person).work === "mac" ? "mac" : "cloud";
+
+/** A browser that keeps nothing forgets them with the page: the picks still count until then. */
+export function keepSeat(person: string, seat: Seat, work: Work): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work }));
   } catch {}
 }
 

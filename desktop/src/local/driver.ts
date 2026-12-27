@@ -79,6 +79,8 @@ export type Opening = {
   choose: (choices: Choice[]) => Promise<Answers | undefined>;
   /** The hub's tools, as they are at this message. None in the app's own window. */
   tools?: () => readonly HubTool[];
+  /** Its commands and files are the cloud computer's, by the hub's tools: it gets none of this Mac's. */
+  cloud?: boolean;
 };
 
 /**

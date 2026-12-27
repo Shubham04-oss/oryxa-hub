@@ -86,6 +86,8 @@ type Chat = {
   agent: LocalAgent;
   /** The workspace it began in. */
   folder: string;
+  /** Whether its commands and files are the cloud computer's. */
+  cloud: boolean;
   now: Agent;
   run?: Run;
   /** The step that starts once `run` has stopped. */
@@ -255,11 +257,12 @@ export function macLink({
 
   // ---- What the hub asks for, done here
 
-  function open(session: string): Chat {
+  function open({ session, work }: Turn): Chat {
     const known = chats.get(session);
-    // The person has picked another folder since, and nothing is under way in the old one: the chat goes
-    // on in the new one, with a new agent.
-    if (known?.run?.over && known.folder !== folder) close(session);
+    const cloud = work === "cloud";
+    // The person has picked another place to work since, and nothing is under way in the old one: the
+    // chat goes on in the new one, with a new agent.
+    if (known?.run?.over && (known.folder !== folder || known.cloud !== cloud)) close(session);
     else if (known) {
       // Last in the map is the one used last.
       chats.delete(session);
@@ -325,8 +328,10 @@ export function macLink({
         () => chat.now,
         show,
         () => chat.tools,
+        cloud,
       ),
       folder,
+      cloud,
       now,
       seen: -1,
       tools: [],
@@ -381,7 +386,7 @@ export function macLink({
       onNotify?.(run.question ? "question" : "done");
     const { next } = chat;
     chat.next = undefined;
-    if (next) return void start(open(session), next);
+    if (next) return void start(open(next), next);
     // The person has picked another folder since: the chat goes on there, with a new agent.
     if (chat.folder !== folder && !chat.call) return close(session);
     chat.idle = setTimeout(() => close(session), IDLE_MS);
@@ -543,7 +548,7 @@ export function macLink({
       run.over = true;
       return add(run, { type: "end", end: "failed" });
     }
-    const chat = open(down.session);
+    const chat = open(down);
     if (!chat.run || chat.run.over) return void start(chat, down);
     // One step at a time: what is under way stops first, and its end starts this one.
     chat.next = down;

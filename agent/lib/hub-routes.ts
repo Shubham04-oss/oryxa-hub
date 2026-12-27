@@ -299,6 +299,8 @@ const SEAT_HEADER = "x-oryxa-seat";
 const MAC_HEADER = "x-oryxa-mac";
 /** What this version of the app can do besides answer: `browse`. An older one does not say. */
 const CAN_HEADER = "x-oryxa-can";
+/** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
+const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
 const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
@@ -306,7 +308,9 @@ const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connec
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
  * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
- * marked when that Mac's app has a Browser, where a page they ask for then opens.
+ * marked when that Mac's app has a Browser, where a page they ask for then opens, and when that
+ * Claude or Codex is to work on the cloud computer. An app without a Browser is too old to be told so,
+ * and works on the Mac.
  */
 export function seated<Caller extends SessionAuthContext>(request: Request, caller: Caller) {
   const asked = request.headers.get(SEAT_HEADER);
@@ -315,7 +319,12 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   if (!person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
-  const here = { ...(seat && { mac_seat: seat }), ...(browses && { mac_browser: browses }) };
+  const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
+  const here = {
+    ...(seat && { mac_seat: seat }),
+    ...(cloud && { mac_work: "cloud" }),
+    ...(browses && { mac_browser: browses }),
+  };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 

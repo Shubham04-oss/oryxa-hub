@@ -40,7 +40,7 @@ import {
 } from "../data/connections.ts";
 import { frameChanged } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
-import { keepSeat, keptSeat, type Seat } from "../data/this-mac.ts";
+import { keepSeat, keptSeat, keptWork, type Seat } from "../data/this-mac.ts";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
@@ -280,13 +280,16 @@ export function Conversation(props: {
     setSendFailure((now) => (now === failure ? undefined : now));
     if (streamFailure === failure) setSettled(agent.error);
   };
-  const [seat, setSeat] = useState(() => keptSeat(person));
+  const [{ seat, work }, setSeat] = useState(() => ({
+    seat: keptSeat(person),
+    work: keptWork(person),
+  }));
   // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
-  const seatRef = useRef(seat);
-  const pickSeat = (next: Seat) => {
-    seatRef.current = next;
-    setSeat(next);
-    keepSeat(person, next);
+  const seatRef = useRef({ seat, work });
+  const pickSeat = (next: Seat, work = seatRef.current.work) => {
+    seatRef.current = { seat: next, work };
+    setSeat({ seat: next, work });
+    keepSeat(person, next, work);
     if (next === "cloud") settle("no-mac");
   };
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
@@ -330,11 +333,15 @@ export function Conversation(props: {
       const delivery = await authed(() => {
         leaving();
         // The one shown, a pick made just before included. For our cloud nothing is said.
-        const seat = seatRef.current;
+        const { seat, work } = seatRef.current;
+        const headers = {
+          "x-oryxa-seat": seat,
+          ...(work === "mac" && { "x-oryxa-work": work }),
+        };
         // eve refuses words that are empty, so files alone go alone.
         return agent.send(
           files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text,
-          ...(seat === "cloud" ? [] : [{ headers: { "x-oryxa-seat": seat } }]),
+          ...(seat === "cloud" ? [] : [{ headers }]),
         );
       });
       record(delivery.sessionId);
@@ -607,7 +614,11 @@ export function Conversation(props: {
             },
           );
         }}
-        seat={window.thisMac && <SeatPicker mac={window.thisMac} seat={seat} onPick={pickSeat} />}
+        seat={
+          window.thisMac && (
+            <SeatPicker mac={window.thisMac} seat={seat} work={work} onPick={pickSeat} />
+          )
+        }
         onOurCloud={() => {
           pickSeat("cloud");
           if (draft.trim() || files.length) sendBox();

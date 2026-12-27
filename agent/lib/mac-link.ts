@@ -63,6 +63,8 @@ export type Down =
       about: string;
       permission: "ask" | "do_anything";
       tools: HubTool[];
+      /** Commands and files are the cloud computer's, by those tools; without it, the Mac's own. */
+      work?: "cloud";
     }
   /**
    * What the hub's tool answered. The step it goes on with is `at`. `late` when the turn was over by

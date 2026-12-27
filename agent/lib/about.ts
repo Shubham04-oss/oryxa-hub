@@ -44,7 +44,7 @@ type AppLine = { name: string; description: string };
 export function capabilitiesText(apps: {
   connected: readonly AppLine[];
   connectable: readonly AppLine[];
-  /** The turn runs on their Mac, on their own Claude or Codex. */
+  /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
 }): string {
   const listed = (lines: readonly AppLine[]) =>
