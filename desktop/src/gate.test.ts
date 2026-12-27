@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { connect, createServer, isIP, type Server, type Socket } from "node:net";
 import { after, before, test } from "node:test";
 import { openGate } from "./gate.ts";
 
-// 127.0.0.2 stands in for the internet here, and 127.0.0.1 for this Mac.
-const isAway = (ip: string) => ip === "127.0.0.2";
+// ::1 stands in for the internet here, and 127.0.0.1 for this Mac: a Mac has no other address of its own
+// that every one of them has.
+const isAway = (ip: string) => ip === "::1";
 /** Answers "in" to whatever comes, and counts it. */
 let inside: Server;
 let port: number;
 let reached = 0;
 /** Where each name leads, one answer after the other: the last one stays. */
 const answers: Record<string, string[]> = {
-  "public.test": ["127.0.0.2"],
+  "public.test": ["::1"],
   "private.test": ["127.0.0.1"],
-  "rebinds.test": ["127.0.0.2", "127.0.0.1"],
+  "rebinds.test": ["::1", "127.0.0.1"],
 };
 let asked: string[] = [];
 const resolve = async (host: string) => {
@@ -21,7 +22,7 @@ const resolve = async (host: string) => {
   const found = answers[host];
   const address = found && found.length > 1 ? found.shift() : found?.[0];
   if (!address) throw Object.assign(new Error("not found"), { code: "ENOTFOUND" });
-  return [{ address, family: 4 }];
+  return [{ address, family: isIP(address) }];
 };
 let gate: { port: number; close: () => void };
 
@@ -32,7 +33,7 @@ before(async () => {
     socket.once("data", (bytes) => socket.end(`in on ${socket.localAddress}: ${bytes}`));
   });
   // Every address of this machine, as many a server does.
-  await new Promise<void>((done) => inside.listen(0, "0.0.0.0", done));
+  await new Promise<void>((done) => inside.listen(0, "::", done));
   port = (inside.address() as { port: number }).port;
   gate = await openGate({
     isTyped: (host, at) => host === "typed.test" && at === port,
@@ -74,19 +75,19 @@ async function through(host: string, at = port, words = "hello", first = Buffer.
 }
 
 test("a name out on the internet is reached, at the address that was checked", async () => {
-  assert.deepEqual(await through("public.test"), { answer: 0, text: "in on 127.0.0.2: hello" });
+  assert.deepEqual(await through("public.test"), { answer: 0, text: "in on ::1: hello" });
 });
 
 test("nothing on this Mac is, by name or by number", async () => {
   const before = reached;
-  for (const host of ["private.test", "localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"])
+  for (const host of ["private.test", "localhost", "127.0.0.1", "::", "::ffff:127.0.0.1"])
     assert.notEqual((await through(host)).answer, 0, host);
   assert.equal(reached, before);
 });
 
 test("a name that leads elsewhere the second time is asked for only once", async () => {
   asked = [];
-  assert.equal((await through("rebinds.test")).text, "in on 127.0.0.2: hello");
+  assert.equal((await through("rebinds.test")).text, "in on ::1: hello");
   assert.deepEqual(asked, ["rebinds.test"]);
   // The next connection hears the other answer, and goes nowhere.
   const before = reached;
@@ -95,7 +96,10 @@ test("a name that leads elsewhere the second time is asked for only once", async
 });
 
 test("what the person typed is reached on this Mac, on its own port only", async () => {
-  assert.deepEqual(await through("typed.test"), { answer: 0, text: "in on 127.0.0.1: hello" });
+  assert.deepEqual(await through("typed.test"), {
+    answer: 0,
+    text: "in on ::ffff:127.0.0.1: hello",
+  });
   assert.notEqual((await through("typed.test", port + 1)).answer, 0);
 });
 
