@@ -693,6 +693,31 @@ describe("what a prompt asks of the Mac", () => {
     content: [{ type: "tool-result", toolCallId: id, toolName: "change_profile", output }],
   });
 
+  test("who goes on after a stopped reply is told which of the hub's tools it had used", () => {
+    // What it did on the Mac itself is no tool of the hub's.
+    const result = {
+      toolCallId: "s1",
+      toolName: "mac_command",
+      output: { type: "json", value: {} },
+    };
+    const step = { role: "tool", content: [{ type: "tool-result", ...result }] } as Prompt[number];
+    const stopped = [
+      user("One"),
+      call("c1"),
+      answer("c1", { type: "json", value: {} }),
+      step,
+      user(STOPPED),
+      user("Two"),
+    ];
+    const told = askedIn(stopped);
+    assert.match(
+      told.about,
+      /^From the hub, not .+ the reply they stopped .+\n- change_profile: done$/,
+    );
+    // Only the first who answers after it, who may be asked to carry on.
+    assert.equal(askedIn([...stopped, agentSaid("Hm."), user("Three")]).about, "");
+  });
+
   test("an answer to the Mac's own call goes back under the Mac's id for it", () => {
     // eve renames a call whose id it has seen.
     const prompt = [user("One"), call("c1_2", "c1")];

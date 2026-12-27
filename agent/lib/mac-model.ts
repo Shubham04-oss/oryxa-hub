@@ -74,6 +74,10 @@ function newest(said: readonly Said[]): Said[] {
   return kept;
 }
 
+/** The hub's own note on a reply that was stopped (`stoppedNote`). */
+const isNote = ({ role, content }: Prompt[number]) =>
+  role === "user" && textIn(content).startsWith(STOPPED);
+
 /** What came of the person's newest message so far, without the notes eve puts among their messages. */
 function sinceAsked(prompt: Prompt) {
   const said = prompt.filter((message) => {
@@ -85,13 +89,16 @@ function sinceAsked(prompt: Prompt) {
 }
 
 /**
- * Which of the hub's tools this turn has used, and how each ended: an agent that takes the turn over
- * would do it all again. Names only: what a tool answered is not the hub's word.
+ * Which of the hub's tools this turn has used, or the reply they stopped just before it, and how each
+ * ended: an agent that goes on from there would do it all again. Names only: what a tool answered is
+ * not the hub's word.
  */
 function usedIn(prompt: Prompt) {
   const names = new Map<string, string>();
   const used: string[] = [];
-  for (const { role, content } of sinceAsked(prompt)) {
+  const note = prompt.map(isNote).lastIndexOf(true);
+  const stopped = note >= 0 && !prompt.slice(note).some(({ role }) => role === "assistant");
+  for (const { role, content } of sinceAsked(stopped ? prompt.slice(0, note) : prompt)) {
     if (role !== "assistant" && role !== "tool") continue;
     for (const part of content) {
       if (part.type === "tool-call") {
@@ -101,7 +108,8 @@ function usedIn(prompt: Prompt) {
           part.toolName === BY_NAME && typeof name === "string" && /^[\w-]+$/.test(name);
         names.set(part.toolCallId, byName ? name : part.toolName);
       }
-      if (role !== "tool" || part.type !== "tool-result") continue;
+      if (role !== "tool" || part.type !== "tool-result" || part.toolName.startsWith(STEP))
+        continue;
       const { type } = part.output;
       const how =
         type === "execution-denied"
@@ -113,9 +121,10 @@ function usedIn(prompt: Prompt) {
     }
   }
   if (!used.length) return [];
-  return [
-    `From the hub, not from the person: their newest message was already being worked on, with these tools of the hub's. Go on from there, and do not do again what is done.\n${used.join("\n")}`,
-  ];
+  const what = stopped
+    ? "the reply they stopped had used these tools of the hub's. Do not do again what is done, unless they ask for that."
+    : "their newest message was already being worked on, with these tools of the hub's. Go on from there, and do not do again what is done.";
+  return [`From the hub, not from the person: ${what}\n${used.join("\n")}`];
 }
 
 /** Which of the Mac's own calls a tool result answers, by the id the Mac gave it. */
@@ -140,8 +149,7 @@ function macCalls(prompt: Prompt) {
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
   for (const message of prompt) {
-    const text = message.role === "user" ? textIn(message.content) : "";
-    if (!text.startsWith(STOPPED)) {
+    if (message.role !== "user" || !isNote(message)) {
       told.push(message);
       continue;
     }
@@ -151,7 +159,7 @@ export function withStopped(prompt: Prompt): Prompt {
       .reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
       told.splice(told.lastIndexOf(last), 1);
-    const words = text.slice(STOPPED.length).trim();
+    const words = textIn(message.content).slice(STOPPED.length).trim();
     if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
   }
   return told;
