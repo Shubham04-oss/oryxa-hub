@@ -344,16 +344,17 @@ await check("a right click leaves no menu of the browser's own over the page", a
   await open("/");
   await use("right_click", { ...at(200, 90), site: ONE });
   await told("right");
-  await use("right_click", { ...at(900, 300), site: ONE });
-  await use("click", { ...at(930, 330), site: ONE }).then(({ error }) => assert.equal(error, undefined));
+  // Near the top: a longer menu, as Chrome's is, opens upwards where it does not fit below.
+  await use("right_click", { ...at(900, 60), site: ONE });
+  await use("click", { ...at(930, 90), site: ONE }).then(({ error }) => assert.equal(error, undefined));
   // The person's own right click has it again.
   await delay(1_000);
   const under = (place: { x: number; y: number }) =>
     /WINDOW=\d+/.exec(person("mousemove", place.x, place.y, "getmouselocation", "--shell").toString())?.[0];
-  const page = under(at(930, 330));
-  person("mousemove", at(900, 300).x, at(900, 300).y, "click", 3);
-  for (let i = 0; i < 50 && under(at(930, 330)) === page; i++) await delay(100);
-  refused(await use("click", { ...at(930, 330), site: ONE }), /browser's own/);
+  const page = under(at(930, 90));
+  person("mousemove", at(900, 60).x, at(900, 60).y, "click", 3);
+  for (let i = 0; i < 50 && under(at(930, 90)) === page; i++) await delay(100);
+  refused(await use("click", { ...at(930, 90), site: ONE }), /browser's own/);
   person("key", "Escape");
 });
 
