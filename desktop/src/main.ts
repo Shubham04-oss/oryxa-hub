@@ -207,6 +207,8 @@ function raise(url?: string): BrowserWindow {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  // Else the keys would go on going to the Browser's page, if the person was last in it.
+  win.webContents.focus();
   return win;
 }
 
@@ -385,11 +387,12 @@ function serveHubChats() {
     );
 }
 
-/** The web app's panel button, from the menu: the web app listens for this event (frame.tsx). */
-function togglePanel() {
+/** The panel's button, or the Browser's address box, from the menu: the web app listens for these. */
+function tell(what: "toggle-sidebar" | "address") {
+  hub?.webContents.focus();
   void hub?.webContents
-    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:toggle-sidebar"))`)
-    // no web app in the window to toggle
+    .executeJavaScript(`dispatchEvent(new Event("oryxa-hub:${what}"))`)
+    // no web app in the window to hear it
     .catch(() => undefined);
 }
 
@@ -411,6 +414,8 @@ function menu() {
       label: "File",
       submenu: [
         { label: "New Chat", accelerator: "CmdOrCtrl+N", click: () => go(pages.newChat) },
+        // Also the way out of the Browser's page for someone without a mouse.
+        { label: "Open Location…", accelerator: "CmdOrCtrl+L", click: () => tell("address") },
         { type: "separator" },
         { role: "close" },
       ],
@@ -428,7 +433,11 @@ function menu() {
         // the page's code is the web app's; inspecting it is for building the app
         ...(app.isPackaged ? [] : [{ role: "toggleDevTools" } as const]),
         { type: "separator" },
-        { label: "Show or Hide Panel", accelerator: "Ctrl+Cmd+S", click: togglePanel },
+        {
+          label: "Show or Hide Panel",
+          accelerator: "Ctrl+Cmd+S",
+          click: () => tell("toggle-sidebar"),
+        },
         { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },

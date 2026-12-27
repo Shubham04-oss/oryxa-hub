@@ -1,6 +1,7 @@
 // The Mac app's own Browser in the panel: its bar, and the room for its page. The page is the app's to
 // draw (desktop/src/browser.ts), over this one, so it steps aside for whatever opens on top of it.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { MacBrowserBridge, MacPage } from "./data/this-mac.ts";
 import { usePanel } from "./panel.tsx";
 import { pathOf, site } from "./tool-row.tsx";
@@ -127,7 +128,7 @@ const OVER = ".popup, .dim, .settings-backdrop, .small-window";
 /** The room for the page, which the app draws there. */
 function Page({ browser }: { browser: MacBrowserBridge }) {
   const { side, pip } = usePanel();
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLButtonElement>(null);
   const said = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: looks again when the sidebar or the small window comes or goes.
   useEffect(() => {
@@ -168,11 +169,23 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
     };
   }, [browser, side, pip]);
   useEffect(() => () => void browser.place(null), [browser]);
-  return <div className="mac-page" ref={box} />;
+  return (
+    // Without a mouse, Return goes into the page, and ⌘L comes back out of it.
+    <button
+      type="button"
+      className="mac-page"
+      ref={box}
+      aria-label="Go into the page"
+      onClick={() => void browser.act("focus")}
+    />
+  );
 }
 
-/** Links in the chat open in the app's own Browser. With ⌘ held they open outside, as every other does. */
-export function useLinksHere() {
+/**
+ * Links in the chat open in the app's own Browser. With ⌘ held they open outside, as every other does.
+ * File → Open Location brings the Browser up with the cursor in its address, from its page too.
+ */
+export function useMacBrowser() {
   const panel = usePanel();
   const show = useRef(panel.show);
   show.current = panel.show;
@@ -181,6 +194,8 @@ export function useLinksHere() {
       const browser = window.thisMac?.browser;
       const link = (event.target as Element).closest<HTMLAnchorElement>(".thread a[target=_blank]");
       if (!browser || !link || event.defaultPrevented || event.button !== 0) return;
+      // This app's own pages are not the Browser's.
+      if (link.origin === location.origin) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       void browser.open(link.href).then(
@@ -188,7 +203,16 @@ export function useLinksHere() {
         () => undefined,
       );
     };
+    const address = () => {
+      if (!window.thisMac?.browser) return;
+      flushSync(() => show.current("browser"));
+      document.querySelector<HTMLInputElement>(".address-box input")?.focus();
+    };
     document.addEventListener("click", click);
-    return () => document.removeEventListener("click", click);
+    addEventListener("oryxa-hub:address", address);
+    return () => {
+      document.removeEventListener("click", click);
+      removeEventListener("oryxa-hub:address", address);
+    };
   }, []);
 }

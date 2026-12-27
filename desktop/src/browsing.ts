@@ -1,9 +1,11 @@
 // What the app's own Browser may open and load. Free of Electron, so every rule is tested without it;
 // browser.ts wires them in. Its pages are strangers': they never reach the hub, this Mac or the
-// network it is on, unless the person types an address there.
+// network it is on, unless the person types an address there. These rules judge an address as it is
+// written; where a name in it leads is judged as it is connected to (gate.ts).
 import { createHash } from "node:crypto";
-import { isIP } from "node:net";
-import { refusedAddress } from "../../agent/lib/read-page.ts";
+import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
+import { type Resolve, refusedAddress, resolveHost } from "../../agent/lib/read-page.ts";
 
 function parse(url: unknown): URL | undefined {
   try {
@@ -20,21 +22,33 @@ const nameOf = (url: URL) => url.hostname.replace(/\.$/, "");
 /** An IPv4 address as a network with only IPv6, such as a phone's, writes it. */
 const NAT64 = /^64:ff9b::(?:([0-9a-f]{1,4}):([0-9a-f]{1,4})|(\d+(?:\.\d+){3}))$/i;
 
+type Network = { cidr: string | null };
+/** The networks this Mac is on now. With IPv6 each device has an address the whole internet can name. */
+const networks = (): Network[] => Object.values(networkInterfaces()).flatMap((all) => all ?? []);
+
 /** Whether an IP address is out on the internet: not this Mac, nor anything on a network it is on. */
-export function isAway(address: string): boolean {
+export function isAway(address: string, here: readonly Network[] = networks()): boolean {
   const ip = address.replace(/^\[(.*)\]$/, "$1");
   const [, high, low, whole] = NAT64.exec(ip) ?? [];
   if (whole) return !refusedAddress(whole);
-  if (!high || !low) return !refusedAddress(ip);
-  const [a, b] = [Number.parseInt(high, 16), Number.parseInt(low, 16)];
-  return !refusedAddress([a >> 8, a & 255, b >> 8, b & 255].join("."));
+  if (high && low) {
+    const [a, b] = [Number.parseInt(high, 16), Number.parseInt(low, 16)];
+    return !refusedAddress([a >> 8, a & 255, b >> 8, b & 255].join("."));
+  }
+  if (refusedAddress(ip)) return false;
+  const near = new BlockList();
+  for (const { cidr } of here) {
+    const [net, bits] = cidr?.split("/") ?? [];
+    if (net) near.addSubnet(net, Number(bits), isIP(net) === 6 ? "ipv6" : "ipv4");
+  }
+  return !near.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
 }
 
 /** A name that is always this Mac's or its own network's, whatever answers to it. */
-const isNear = (name: string) =>
+export const isNear = (name: string, away: (ip: string) => boolean) =>
   isIP(name.replace(/^\[(.*)\]$/, "$1"))
-    ? !isAway(name)
-    : !name.includes(".") || /\.(localhost|local)$/.test(name);
+    ? !away(name)
+    : !name.includes(".") || /\.(localhost|local)$/i.test(name);
 
 /**
  * The address to open for what the person typed: theirs, or a search for it. Nothing for no words, and
@@ -56,7 +70,7 @@ export function typedAddress(typed: string): string | undefined {
   const named = host === "localhost" || port || /\.[^\d.][^.]*$/.test(host);
   if (named || isIP(host.replace(/^\[(.*)\]$/, "$1"))) {
     const url = parse(`https://${text}`);
-    if (url && isNear(nameOf(url))) url.protocol = "http:";
+    if (url && isNear(nameOf(url), isAway)) url.protocol = "http:";
     if (url) return url.href;
   }
   return `https://www.google.com/search?${new URLSearchParams({ q: text })}`;
@@ -78,53 +92,71 @@ export function webPage(address: unknown, hub: string): string | undefined {
   return ok ? url.href : undefined;
 }
 
-export type Rules = {
-  hub: string;
-  /** The hosts on this Mac or its network, with their ports, that the person typed. */
-  typed: ReadonlySet<string>;
-  /** Every IP address of a host, as the pages' own network finds it. Rejects for one that has none. */
-  resolve: (host: string) => Promise<readonly string[]>;
-};
+/** Where names lead, and which addresses are away from here. Tests, all on one machine, bring their own. */
+export type Net = { resolve: Resolve; isAway: (ip: string) => boolean };
+export const theNet: Net = { resolve: resolveHost, isAway: (ip) => isAway(ip) };
 
 /**
- * Whether an address leads out to the internet, by its name and by where the name leads.
- * ponytail: a VPN that gives every name a made-up address of its own (198.18.0.0/15) blocks it all.
+ * Whether an address leads out to the internet, by its name and by where the name leads now. That may
+ * change by the time it is opened, so it only says where a link belongs, never what is safe.
  */
-export async function isPublic(url: URL, resolve: Rules["resolve"]): Promise<boolean> {
+export async function isPublic(url: URL, { resolve, isAway }: Net): Promise<boolean> {
   const name = nameOf(url);
-  if (isNear(name)) return false;
+  if (isNear(name, isAway)) return false;
   if (isIP(name.replace(/^\[(.*)\]$/, "$1"))) return true;
   // One that leads nowhere fails by itself.
   const found = await resolve(name).catch(() => []);
-  return found.every(isAway);
-}
-
-/** The page to open for what the person typed, if any. A host of theirs is kept in `typed`. */
-export async function typedPage(
-  text: string,
-  { hub, typed, resolve }: Rules & { typed: Set<string> },
-): Promise<string | undefined> {
-  const page = webPage(typedAddress(text), hub);
-  if (!page) return undefined;
-  const url = new URL(page);
-  // Only these: a site out there could lead its own name to the person's network once let in.
-  if (!(await isPublic(url, resolve))) typed.add(url.host);
-  return page;
+  return found.every(({ address }) => isAway(address));
 }
 
 /**
- * Whether a page may load this. `main` when it is the page itself, not a part of one, and `on` is the
- * page that asks.
+ * The page to open for what the person typed, if any, and its host when that is on this Mac or its
+ * network. Only those count as typed: a site out there could lead its own name to the person's network
+ * once let in.
+ */
+export async function typedPage(
+  text: string,
+  hub: string,
+  net: Net,
+): Promise<{ page: string; near?: string } | undefined> {
+  const page = webPage(typedAddress(text), hub);
+  if (!page) return undefined;
+  const url = new URL(page);
+  return (await isPublic(url, net)) ? { page } : { page, near: url.host };
+}
+
+export type Rules = {
+  hub: string;
+  /** The hosts on this Mac or its network, with their ports, that the person typed. */
+  typed: Set<string>;
+  net: Net;
+};
+
+/**
+ * Whether something may be loaded. `by` is the address of what asks for it: the page it is a part of,
+ * the one that leads there, or the address that sent it on; undefined for the person themselves. What a
+ * page they typed asks for on this Mac or its network counts as typed too.
  */
 export async function mayLoad(
-  { url, main, on }: { url: string; main: boolean; on: string },
-  { hub, typed, resolve }: Rules,
+  { url, by }: { url: string; by: string | undefined },
+  { hub, typed, net }: Rules,
 ): Promise<boolean> {
   const to = parse(url);
   if (!to || isHub(to, hub)) return false;
-  // What the person typed, and all that a page of theirs asks for there.
-  if (typed.has(parse(on)?.host ?? "") || (main && typed.has(to.host))) return true;
-  return isPublic(to, resolve);
+  const byTheirs = by !== undefined && typed.has(parse(by)?.host ?? "");
+  if (typed.has(to.host)) return byTheirs || by === undefined;
+  if (byTheirs && !(await isPublic(to, net))) {
+    typed.add(to.host);
+    return true;
+  }
+  return !isNear(nameOf(to), net.isAway);
+}
+
+/** Whether the person typed the host that a connection goes to. */
+export function isTheirs(host: string, port: number, typed: ReadonlySet<string>): boolean {
+  const name = isIP(host) === 6 ? `[${host}]` : host;
+  // An address leaves out the port that its kind always has.
+  return typed.has(`${name}:${port}`) || ((port === 80 || port === 443) && typed.has(name));
 }
 
 /** What a page is told of the app it is in: a plain Chrome, or many sites would send it away. */

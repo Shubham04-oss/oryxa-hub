@@ -39,7 +39,8 @@ export type MacBrowserBridge = {
   open(link: string): Promise<boolean>;
   /** Opens an address, or a search. False when it is nothing to open. */
   go(typed: string): Promise<boolean>;
-  act(what: "back" | "forward" | "reload" | "stop" | "outside"): Promise<void>;
+  /** `focus` gives the page the keys. */
+  act(what: "back" | "forward" | "reload" | "stop" | "outside" | "focus"): Promise<void>;
   /** Where on this page it is drawn; null for nowhere. */
   place(at: { x: number; y: number; width: number; height: number } | null): Promise<void>;
 };

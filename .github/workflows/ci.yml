@@ -58,8 +58,8 @@ jobs:
       - run: pnpm --filter @oryxa-hub/web check
       - run: pnpm --filter @oryxa-hub/web build
 
-  # The Mac app's lint, types and URL rules. Electron 45 has no install script and fetches its
-  # binary only when first run, which check never does, so no job here downloads it.
+  # The Mac app's lint, types and rules, and its Browser against hostile pages in a real Electron,
+  # which has no install script and fetches its binary when that first runs it.
   desktop:
     runs-on: ubuntu-latest
     steps:
@@ -73,6 +73,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @oryxa-hub/desktop check
       - run: pnpm --filter @oryxa-hub/desktop build
+      # A throwaway machine: Chromium's own sandbox needs rights that this one doesn't give.
+      - run: xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
 
   # The Cloudflare per-person VM Worker, Durable Object, and container daemon.
   vm:

@@ -566,6 +566,7 @@ export function macLink({
       const init = { headers: { accept: "text/event-stream" }, signal: abort.signal };
       const { ok, status, body, headers } = await renewing(() => request("link", init));
       if (line === mine && (ok || status === 401)) signedOut = !ok;
+      if (line === mine && status === 401) onPerson?.(undefined);
       // Dialled again meanwhile, perhaps as someone else: the newer line says who.
       if (ok && body && line === mine) {
         const who = headers.get("x-oryxa-person");

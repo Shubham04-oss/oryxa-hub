@@ -861,6 +861,16 @@ describe("this Mac's end of the line", () => {
     assert.ok(people.slice(3).every((person) => person === "person-2"));
   });
 
+  test("the app is told that nobody is signed in when the hub says so itself", async () => {
+    const { link, lines, answers, people } = setUp();
+    link.wake();
+    await until(() => people.length === 1);
+    answers.link.push(401, 401);
+    lines[0]?.drop();
+    await until(() => people.length === 2);
+    assert.deepEqual(people, ["person-1", undefined]);
+  });
+
   test("waking from sleep takes no line back from another Mac, nor one signed out of", async () => {
     for (const gone of ["replaced", "signed out"]) {
       const { begin, link, lines } = setUp();

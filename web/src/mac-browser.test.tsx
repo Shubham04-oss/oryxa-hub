@@ -3,7 +3,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MacPage, ThisMac } from "./data/this-mac.ts";
-import { MacBrowser, useLinksHere } from "./mac-browser.tsx";
+import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, press, type } from "./test-kit.tsx";
 
@@ -130,21 +130,40 @@ describe("the page", () => {
     expect(document.body.textContent).toContain("No page open");
   });
 
-  it("steps aside for what opens over it, and only for that", async () => {
+  it.each(["popup", "dim", "settings-backdrop", "small-window"])(
+    "steps aside for what opens over it, and only for that: %s",
+    async (what) => {
+      await open();
+      const over = document.createElement("div");
+      over.className = what;
+      over.setAttribute("at", JSON.stringify({ x: 0, y: 500, width: 260, height: 200 }));
+      await act(async () => document.body.append(over));
+      await frames();
+      expect(mac.place, "a menu beside it").toHaveBeenLastCalledWith(slot);
+      // It is drawn where it belongs only a moment after it is there.
+      over.setAttribute("at", JSON.stringify({ x: 600, y: 500, width: 260, height: 200 }));
+      await frames();
+      expect(mac.place).toHaveBeenLastCalledWith(null);
+      await act(async () => over.remove());
+      await frames();
+      expect(mac.place).toHaveBeenLastCalledWith(slot);
+    },
+  );
+
+  it("steps aside for the sidebar, which lies over it in a narrow window", async () => {
+    const side = document.createElement("nav");
+    side.id = "side";
+    side.setAttribute("at", JSON.stringify({ x: 500, y: 0, width: 260, height: 800 }));
+    document.body.append(side);
     await open();
-    const over = document.createElement("div");
-    over.className = "popup";
-    over.setAttribute("at", JSON.stringify({ x: 0, y: 500, width: 260, height: 200 }));
-    await act(async () => document.body.append(over));
-    await frames();
-    expect(mac.place, "a menu beside it").toHaveBeenLastCalledWith(slot);
-    // It is drawn where it belongs only a moment after it is there.
-    over.setAttribute("at", JSON.stringify({ x: 600, y: 500, width: 260, height: 200 }));
-    await frames();
     expect(mac.place).toHaveBeenLastCalledWith(null);
-    await act(async () => over.remove());
-    await frames();
-    expect(mac.place).toHaveBeenLastCalledWith(slot);
+    side.remove();
+  });
+
+  it("is gone into with the keyboard", async () => {
+    await open();
+    await press("button", "Go into the page");
+    expect(mac.act).toHaveBeenLastCalledWith("focus");
   });
 
   it("that did not open says so, and can be tried again", async () => {
@@ -169,13 +188,18 @@ describe("the page", () => {
   });
 });
 
+const Shown = () => (usePanel().view === "browser" ? <MacBrowser /> : null);
+
 function Links() {
-  useLinksHere();
+  useMacBrowser();
   return (
     <>
       <div className="thread">
         <a href="https://example.com/a" target="_blank" rel="noreferrer">
           <b>one</b>
+        </a>
+        <a id="own" href="/today" target="_blank" rel="noreferrer">
+          three
         </a>
       </div>
       <a href="https://example.com/connect" target="_blank" rel="noreferrer">
@@ -185,6 +209,18 @@ function Links() {
     </>
   );
 }
+
+it("⌘L brings the Browser up, with the cursor in its address", async () => {
+  await draw(
+    <PanelProvider>
+      <Links />
+      <Shown />
+    </PanelProvider>,
+  );
+  await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
+  expect(panel).toMatchObject({ open: true, view: "browser" });
+  expect(document.activeElement).toBe(field());
+});
 
 describe("a link in the chat", () => {
   /** Whether a click on it was taken, and not left to the browser. */
@@ -213,6 +249,12 @@ describe("a link in the chat", () => {
     expect(await click(".thread b")).toBe(true);
     expect(mac.open).toHaveBeenCalledWith("https://example.com/a");
     expect(panel).toMatchObject({ open: true, view: "browser" });
+  });
+
+  it("to a page of this app is the app's own, as before", async () => {
+    await links();
+    expect(await click("#own")).toBe(false);
+    expect(mac.open).not.toHaveBeenCalled();
   });
 
   it("leaves the panel as it was when it went to the person's own browser", async () => {

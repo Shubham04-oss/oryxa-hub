@@ -15,8 +15,8 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   the header leaves them 86px. The window opens where it was last, moved back onto a screen that
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
   800×600, which keeps the panel beside the page.
-- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Close
-  Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
+- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Open
+  Location… ⌘L, Close Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
   names the app menu after the app, so the design's "oryxa" reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
   `src/rules.ts`), the way a link inside it does, so nothing reloads. Show or Hide Panel sends the
   page an `oryxa-hub:toggle-sidebar` event, named for what stood there before, which the web app's
@@ -189,16 +189,26 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   Look-alike hosts, the same host over plain http, and the same host on another port are other
   sites. Server redirects are judged in the same way. Only the window's main frame is guarded:
   frames inside the page are the web app's business, as they are in a browser.
-- **The Browser's pages (`src/browsing.ts`, tested in `src/browsing.test.ts`).** They are strangers', so
-  each runs in a view with a session of its own, sandboxed, with no preload and no `window.thisMac`.
+- **The Browser's pages (`src/browsing.ts`, `src/gate.ts`).** They are strangers', so each runs in a view
+  with a session of its own, sandboxed, with no preload and no `window.thisMac`.
   - Never the hub: signed in to it there, a page could give the person's yes for them.
-  - Never this Mac or the network it is on, by name, by address or by where the name leads, for the page
-    or anything in it. Only an address there that the person typed opens, with what that page asks for.
+  - Never this Mac or the network it is on, for the page or anything in it, calls included. Every
+    connection goes through a small proxy in the app (`gate.ts`), which looks a name up once and connects to
+    the address it checked, so a name can't answer one way to the check and another to the page. This
+    Mac's own networks count too, since with IPv6 they have addresses the whole internet can name.
+  - But for an address there that the person typed: it opens for them, with what that page asks for there. No
+    other page can load it, lead to it or send a form to it.
   - Only http and https, and no address that carries a sign-in.
-  - No camera, microphone, location, notifications or screen; a copy button works. A page's own `alert()`
-    boxes don't show, and what would open a window opens in the same place.
+  - The bar names the page that shows, never one that was only asked for. A page never takes the keyboard:
+    it is the page's once the person clicks in it, opens something from the bar, or presses Return on
+    its room. ⌘L (File → Open Location…) brings it back to the bar.
+  - No camera, microphone, location, notifications, screen or client certificates; a copy button works. A
+    page's own `alert()` boxes don't show, what would open a window opens in the same place, and only a
+    download the person clicked for asks where to be kept.
   - Whose sign-ins it uses is what the hub said of the line (`x-oryxa-person`), never what a page says.
     When someone else signs in, or nobody is, the page closes.
+  - It goes straight out, so behind a company's own proxy it opens nothing. With a VPN that gives every name a
+    made-up address, it opens only what the person types; links open in their own browser.
 - **Links from outside (`oryxa://`).** The built app registers the scheme, and `deepLink` accepts
   three: `oryxa://open` (with no path, query, hash, userinfo or port — focuses the existing window
   without navigating, or creates it if closed), `oryxa://connected?session_uri=…` (an app sign-in
@@ -255,10 +265,11 @@ pnpm install
 pnpm --filter @oryxa-hub/web dev         # the web app on http://localhost:5173, with the agent
 pnpm --filter @oryxa-hub/desktop start   # the Mac app, onto it
 pnpm --filter @oryxa-hub/desktop check   # lint, types and the rules' tests
+pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile pages, in a real Electron
 ```
 
-The first `start` downloads Electron's binary: Electron 45 has no install script, and fetches its
-binary when it first runs. `check` never runs it, so CI downloads none.
+Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
+`test:electron`, never at `check`. CI runs both.
 
 ## Build
 
