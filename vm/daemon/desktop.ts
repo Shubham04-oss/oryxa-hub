@@ -110,8 +110,9 @@ export function createDesktop(options: {
     // One that falls over is drawn again: without the dock there is no way to open anything. One
     // that cannot stay up is tried less and less often.
     child.once("exit", () => {
-      const next = Date.now() - since > 60_000 ? 500 : Math.min(wait * 2, 60_000);
-      setTimeout(() => panels.get(name) === child && panel(name, next), wait).unref();
+      const pause = Date.now() - since > 60_000 ? 500 : wait;
+      const next = Math.min(pause * 2, 60_000);
+      setTimeout(() => panels.get(name) === child && panel(name, next), pause).unref();
     });
     panels.set(name, child);
   }
