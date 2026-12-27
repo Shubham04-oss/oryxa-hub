@@ -198,6 +198,9 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     // Preserve workspace mode 2775 across restore (--no-overwrite-dir).
     await chmod(workspaceDir, 0o2775);
 
+    // A file nobody can read costs that file, never the rest of the backup.
+    writeFileSync(join(workspaceDir, "locked.txt"), "locked", { mode: 0o000 });
+
     // Export backup.
     const exportRes = await fetch(`${daemon.url}/backup/export`, {
       method: "POST",
@@ -209,6 +212,7 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.ok(archiveBytes.byteLength > 0);
 
     // Wipe workspace contents completely.
+    await rm(join(workspaceDir, "locked.txt"));
     await rm(join(workspaceDir, "notes.txt"));
     await rm(join(workspaceDir, "nested"), { recursive: true });
     await rm(join(workspaceDir, ".venv"), { recursive: true });

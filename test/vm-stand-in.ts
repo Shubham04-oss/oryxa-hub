@@ -226,6 +226,7 @@ export async function startVmStandIn(
   const calls: { method: string; path: string; orgId?: string; personId?: string }[] = [];
   const state = {
     down: false,
+    asleep: false,
   };
 
   async function vmFor(orgId: string, personId: string): Promise<UserVmRecord> {
@@ -569,7 +570,12 @@ export async function startVmStandIn(
     res: ServerResponse,
   ): void {
     if (method === "GET" && pathname === "/v1/browser/status") {
-      sendJson(res, 200, { ok: true, vmId: vm.vmId, control: vm.control });
+      sendJson(res, 200, {
+        ok: true,
+        vmId: vm.vmId,
+        control: vm.control,
+        running: !state.asleep,
+      });
       return;
     }
     if (method === "PUT" && pathname === "/v1/browser/control") {

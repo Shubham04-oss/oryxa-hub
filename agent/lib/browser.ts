@@ -102,14 +102,14 @@ function resolveOwnVmId(person: Person, id: string): string | undefined {
 /**
  * The live picture of a person's own VM browser: a WebSocket address, a 60-second single-use
  * `Sec-WebSocket-Protocol` ticket (never in the URL query string), and who has the page.
- * Returns undefined when the id is not theirs.
+ * Returns undefined when the id is not theirs, or their VM is asleep: looking must not wake it.
  */
 export async function liveView(person: Person, id: string): Promise<LiveView | undefined> {
   const ownId = resolveOwnVmId(person, id);
   if (!ownId) return undefined;
   const vm = backend();
   const status = await vm.browserStatus(person);
-  if (status.vmId !== ownId) return undefined;
+  if (status.vmId !== ownId || status.running === false) return undefined;
   const live = vm.browserLiveUrl(person);
   return { url: live.url, protocol: live.protocol, control: status.control };
 }

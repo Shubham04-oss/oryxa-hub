@@ -7,10 +7,10 @@
 //   re-restores from R2 with a fresh DAEMON_TOKEN.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { StopParams } from "@cloudflare/containers";
-import { signControlRequest } from "../src/auth.ts";
+import { mintLiveTicket, signControlRequest, vmIdFor } from "../src/auth.ts";
 import { encryptSnapshot } from "../src/crypto.ts";
 
 // Provide a minimal `cloudflare:workers` shim so Node can load the real `@cloudflare/containers`
@@ -138,7 +138,7 @@ type DaemonHit = {
   token: string | null;
 };
 
-function createFakeHarness(options: { bootDelayMs?: number } = {}) {
+function createFakeHarness(options: { bootDelayMs?: number; answers?: Record<string, (request: Request) => Response | Promise<Response>> } = {}) {
   const bootDelayMs = options.bootDelayMs ?? 15;
   const sql = new FakeSqlStorage();
   const kvStore = new Map<string, unknown>();
@@ -207,6 +207,8 @@ function createFakeHarness(options: { bootDelayMs?: number } = {}) {
             return cfResponse(JSON.stringify({ ok: false, code: "unauthorized" }), { status: 401 });
           }
 
+          const answer = options.answers?.[url.pathname];
+          if (answer) return answer(req);
           if (url.pathname === "/backup/restore") {
             await delay(5);
             return cfResponse(JSON.stringify({ ok: true }), { status: 200 });
@@ -227,6 +229,8 @@ function createFakeHarness(options: { bootDelayMs?: number } = {}) {
   const ctx = {
     id: { toString: () => "do-test-id" },
     container,
+    // The library asks for it when it finds the container running; we intercept nothing.
+    exports: { ContainerProxy: () => ({}) },
     storage: {
       sql,
       kv: {
@@ -322,6 +326,73 @@ async function signedRequest(
     },
     body: body || undefined,
   });
+}
+
+/** One end of a Workers WebSocketPair: what it sends arrives at the other end. */
+class FakeSocket extends EventTarget {
+  peer!: FakeSocket;
+  open = true;
+  accept() {}
+  send(data: unknown) {
+    this.peer.dispatchEvent(Object.assign(new Event("message"), { data }));
+  }
+  close(code = 1000) {
+    if (!this.open) return;
+    this.open = false;
+    this.peer.open = false;
+    this.peer.dispatchEvent(Object.assign(new Event("close"), { code }));
+  }
+}
+function socketPair(): [FakeSocket, FakeSocket] {
+  const [one, other] = [new FakeSocket(), new FakeSocket()];
+  one.peer = other;
+  other.peer = one;
+  return [one, other];
+}
+/** Node's own Response refuses status 101. */
+class UpgradableResponse extends Response {
+  constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: unknown }) {
+    const upgrade = init?.status === 101;
+    super(body, upgrade ? {} : init);
+    if (upgrade) Object.defineProperty(this, "status", { value: 101 });
+    Object.defineProperty(this, "webSocket", { value: init?.webSocket ?? null });
+  }
+}
+
+/** Lets answers that are under way arrive. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Lets time pass as `Container.alarm()` sees it: what is due runs, then its own idle check. */
+async function minutesPass(
+  vm: InstanceType<typeof UserVm>,
+  harness: ReturnType<typeof createFakeHarness>,
+  minutes: number,
+  each: () => void = () => {},
+) {
+  const inside = vm as unknown as Record<string, (payload?: unknown) => unknown>;
+  for (let i = 0; i < minutes; i++) {
+    mock.timers.tick(60_000);
+    each();
+    await settled();
+    for (const [id, row] of [...harness.sql.schedules]) {
+      if (Number(row.time) > Date.now() / 1000) continue;
+      // The library logs what a callback throws, and drops the row either way.
+      await Promise.resolve(inside[String(row.callback)]?.({})).catch(() => {});
+      await settled();
+      harness.sql.schedules.delete(id);
+    }
+    if (harness.ctx.container.running && inside.isActivityExpired?.()) await vm.onActivityExpired();
+  }
+}
+
+async function openLiveView(vm: InstanceType<typeof UserVm>): Promise<Response> {
+  const vmId = await vmIdFor(ORG_ID, PERSON_ID);
+  const { protocol } = await mintLiveTicket({ orgId: ORG_ID, personId: PERSON_ID, vmId, secret: SECRET });
+  return vm.fetch(
+    new Request(`https://vm.internal/live/${vmId}`, {
+      headers: { upgrade: "websocket", "sec-websocket-protocol": protocol },
+    }),
+  );
 }
 
 async function signedPost(path: string, bodyObj: Record<string, unknown>): Promise<Request> {
@@ -570,6 +641,7 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     );
     assert.equal(takeOver4.status, 200);
     await takeOver4.json();
+    clockMs += 10 * 60_000;
     await vm.onActivityExpired();
     assert.equal(harness.sql.meta.get("control"), "agent");
   });
@@ -702,7 +774,10 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
 
     assert.equal(harness.sql.meta.get("wiped"), "1", "wiped flag must stay set after cleanup/status calls");
     assert.equal(harness.startTokens.length, 1, "wiped VM must not boot on cleanup/status/close");
-    assert.equal(harness.sql.schedules.size, 0, "wiped VM must not schedule backups");
+    assert.ok(
+      ![...harness.sql.schedules.values()].some((row) => row.callback === "periodicBackup"),
+      "wiped VM must not schedule backups",
+    );
 
     // Only a genuine active-work call provisions a fresh container cleanly.
     const reactivatedRes = await vm.fetch(await signedPost("/v1/fs/stat", { path: "/workspace" }));
@@ -725,5 +800,393 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     assert.equal(sleepCleanup.status, 200);
     assert.equal(((await sleepCleanup.json()) as { skipped?: boolean }).skipped, true);
     assert.equal(harness.startTokens.length, 2, "cleanupOnly must not wake a sleeping container");
+  });
+
+  describe("sleeps once nobody uses it", { timeout: 20_000 }, () => {
+    const newVm = async (harness: ReturnType<typeof createFakeHarness>) => {
+      const vm = new UserVm(
+        harness.ctx as unknown as ConstructorParameters<typeof UserVm>[0],
+        harness.env,
+      );
+      await harness.awaitInit();
+      return vm;
+    };
+    const openPage = async (vm: InstanceType<typeof UserVm>) => {
+      const opened = await vm.fetch(
+        await signedPost("/v1/browser/open", { url: "https://example.com" }),
+      );
+      assert.equal(opened.status, 200);
+      await opened.json();
+    };
+    const saved = (harness: ReturnType<typeof createFakeHarness>) =>
+      harness.r2Objects.has(`vms/${ORG_ID}/${PERSON_ID}/browser-profile.tar.zst.enc`);
+    const START = 1_766_600_000_000;
+    /** Both snapshots are there, and the first read of the browser's answers when let go. */
+    const slowProfile = async (harness: ReturnType<typeof createFakeHarness>) => {
+      for (const purpose of ["workspace", "browser-profile"] as const) {
+        harness.r2Objects.set(
+          `vms/${ORG_ID}/${PERSON_ID}/${purpose}.tar.zst.enc`,
+          await encryptSnapshot(new TextEncoder().encode(purpose), SECRET, ORG_ID, PERSON_ID, purpose),
+        );
+      }
+      let release = () => {};
+      let arrived = () => {};
+      const read = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      let held = false;
+      const storage = harness.env.VM_STORAGE as unknown as { get(key: string): Promise<unknown> };
+      const get = storage.get;
+      storage.get = async (key) => {
+        if (key.includes("browser-profile") && !held) {
+          held = true;
+          arrived();
+          await read;
+        }
+        return get(key);
+      };
+      return { reached, release };
+    };
+
+    test("after its browser was used, though it backs itself up every 5 minutes", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      // A command and then a page: from here on it saves itself every 5 minutes.
+      await (await vm.fetch(await signedPost("/v1/exec", { command: "ls" }))).json();
+      await openPage(vm);
+
+      await minutesPass(vm, harness, 8);
+      assert.ok(saved(harness), "it saves itself while it is up");
+      assert.equal(harness.ctx.container.running, true, "8 minutes is not idle yet");
+      await openPage(vm);
+      await minutesPass(vm, harness, 8);
+      assert.equal(harness.ctx.container.running, true, "used again, it starts over");
+
+      await minutesPass(vm, harness, 4);
+      assert.equal(harness.ctx.container.running, false, "asleep 12 minutes after its last use");
+      await minutesPass(vm, harness, 30);
+      assert.equal(harness.startTokens.length, 1, "and nothing wakes it");
+    });
+
+    test("though a live view was left open, unless the person is using it", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      const kept = { Response: globals.Response, WebSocketPair: globals.WebSocketPair };
+      globals.Response = UpgradableResponse;
+      globals.WebSocketPair = function () {
+        const [client, server] = socketPair();
+        return { 0: client, 1: server };
+      };
+      t.after(() => {
+        mock.timers.reset();
+        Object.assign(globals, kept);
+      });
+      const [daemonEnd, display] = socketPair();
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/display": () => new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket }),
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      const live = await openLiveView(vm);
+      assert.equal(live.status, 101);
+      const viewer = (live as unknown as { webSocket: FakeSocket }).webSocket;
+
+      const taken = await vm.fetch(
+        await signedRequest("PUT", "/v1/browser/control", { control: "person" }),
+      );
+      assert.equal(taken.status, 200);
+      await taken.json();
+
+      // RFB PointerEvent (5): the person moves the mouse. The picture goes the other way.
+      await minutesPass(vm, harness, 20, () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer));
+      assert.equal(harness.ctx.container.running, true, "the person is using it");
+
+      const given = await vm.fetch(
+        await signedRequest("PUT", "/v1/browser/control", { control: "agent" }),
+      );
+      await given.json();
+
+      // Frames, the viewer's own requests for them (3) and its clipboard greeting (6) go on.
+      await minutesPass(vm, harness, 12, () => {
+        viewer.send(new Uint8Array([3, 1, 0, 0]).buffer);
+        viewer.send(new Uint8Array([6, 0, 0, 0]).buffer);
+        daemonEnd.send(new Uint8Array([0, 0, 0, 1]).buffer);
+      });
+      assert.equal(harness.ctx.container.running, false, "nobody is");
+
+      const status = await vm.fetch(await signedRequest("GET", "/v1/browser/status"));
+      assert.equal(((await status.json()) as { running: boolean }).running, false);
+      assert.equal((await openLiveView(vm)).status, 409, "a live view does not wake it");
+      assert.equal(harness.startTokens.length, 1);
+    });
+
+    test("but not under a command that still runs, for as long as one may", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      let finish = () => {};
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/exec": () =>
+            cfResponse(
+              new ReadableStream({
+                start(output) {
+                  finish = () => output.close();
+                },
+              }),
+            ),
+        },
+      });
+      const vm = await newVm(harness);
+      const runCommand = async () =>
+        vm.fetch(await signedPost("/v1/exec", { command: "make all" }));
+
+      await runCommand();
+      await minutesPass(vm, harness, 25);
+      assert.equal(harness.ctx.container.running, true, "a command may take 30 minutes");
+      finish();
+      await minutesPass(vm, harness, 8);
+      assert.equal(harness.ctx.container.running, true, "its result is worth 10 more");
+      await minutesPass(vm, harness, 4);
+      assert.equal(harness.ctx.container.running, false);
+
+      await runCommand();
+      await minutesPass(vm, harness, 45);
+      assert.equal(harness.ctx.container.running, false, "a stuck one can't hold it up for ever");
+    });
+
+    test("and is killed when it does not stop as asked", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      harness.ctx.container.signal = () => {};
+
+      await minutesPass(vm, harness, 12);
+      assert.equal(harness.ctx.container.running, false);
+      assert.equal(harness.destroyCount, 1);
+    });
+
+    test("but goes on when it is used again while it is being saved", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      let again: Promise<void> | undefined;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": () => {
+            if (Date.now() >= START + 10 * 60_000) again ??= openPage(vm);
+            return cfResponse("files");
+          },
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+
+      await minutesPass(vm, harness, 12);
+      await again;
+      assert.ok(again, "it was used while it was being saved");
+      assert.equal(harness.ctx.container.running, true);
+      await minutesPass(vm, harness, 10);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("when a new version of the Worker finds it running", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      await openPage(await newVm(harness));
+      harness.sql.schedules.clear();
+      harness.sql.meta.delete("last_used_at");
+
+      const vm = await newVm(harness);
+      // Something keeps the library's own timer going, as an open live view does.
+      const watched = () => vm.renewActivityTimeout();
+      await minutesPass(vm, harness, 8, watched);
+      assert.equal(harness.ctx.container.running, true, "it may be in use");
+      await minutesPass(vm, harness, 4, watched);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("but not before its files are saved, for a day at most", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      let broken = true;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": () => (broken ? cfResponse("{}", { status: 500 }) : cfResponse("files")),
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      await minutesPass(vm, harness, 60);
+      assert.equal(harness.ctx.container.running, true, "stopping now would lose them");
+      broken = false;
+      await minutesPass(vm, harness, 2);
+      assert.equal(harness.ctx.container.running, false);
+      assert.ok(saved(harness));
+
+      broken = true;
+      await openPage(vm);
+      await minutesPass(vm, harness, 24 * 60 + 2);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("though a save that takes the object down with it left its row behind", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      let due = 0;
+      let saves = 0;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": () => {
+            saves += 1;
+            // Were the object reset now, the alarm's retry would run every row that is still due.
+            for (const row of harness.sql.schedules.values())
+              if (Number(row.time) <= Date.now() / 1000 && row.callback === "periodicBackup") due += 1;
+            return cfResponse("files");
+          },
+        },
+      });
+      const vm = await newVm(harness);
+      await (await vm.fetch(await signedPost("/v1/exec", { command: "ls" }))).json();
+      await minutesPass(vm, harness, 6);
+      assert.ok(saves > 0);
+      assert.equal(due, 0);
+    });
+
+    test("though a save never answers", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      const timeout = AbortSignal.timeout;
+      t.mock.method(AbortSignal, "timeout", (ms: number) => {
+        if (ms !== 5 * 60_000) return timeout.call(AbortSignal, ms);
+        const soon = new AbortController();
+        setImmediate(() => soon.abort());
+        return soon.signal;
+      });
+      t.after(() => mock.timers.reset());
+      let hangs = true;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": (request) =>
+            hangs
+              ? new Promise((_, reject) => {
+                  request.signal.addEventListener("abort", () => reject(new Error("Aborted")));
+                })
+              : cfResponse("files"),
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      await minutesPass(vm, harness, 12);
+      assert.equal(harness.ctx.container.running, true);
+      hangs = false;
+      await minutesPass(vm, harness, 2);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("though it never finished starting, and the next request gets a good one", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const { reached, release } = await slowProfile(harness);
+      const vm = await newVm(harness);
+      const first = openPage(vm).then(
+        () => "answered",
+        () => "failed",
+      );
+      await reached;
+      await minutesPass(vm, harness, 12);
+      assert.equal(harness.ctx.container.running, false);
+
+      // That read has still not answered.
+      await openPage(vm);
+      assert.equal(harness.startTokens.length, 2);
+      const restores = () => harness.daemonHits.filter((h) => h.path.startsWith("/backup/restore"));
+      const before = restores().length;
+      release();
+      assert.equal(await first, "failed");
+      assert.equal(restores().length, before, "the old start puts nothing in the new machine");
+    });
+
+    test("and never saves the empty files of a machine that stopped while it was filled", async () => {
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const { reached, release } = await slowProfile(harness);
+      const vm = await newVm(harness);
+      const first = openPage(vm).catch(() => {});
+      await reached;
+      harness.simulateSilentContainerStop();
+      release();
+      await first;
+      assert.equal(harness.startTokens.length, 1, "no empty machine is started for the rest");
+    });
+
+    test("though it had no check when it was asked to stop", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      harness.sql.schedules.clear();
+      harness.ctx.container.signal = () => {};
+      mock.timers.tick(10 * 60_000);
+      await vm.onActivityExpired();
+      assert.equal(harness.ctx.container.running, true);
+      await minutesPass(vm, harness, 2);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("though stopping it failed the first time", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      harness.ctx.container.signal = () => {
+        throw new Error("Network connection lost.");
+      };
+      const destroy = harness.ctx.container.destroy;
+      harness.ctx.container.destroy = async () => {
+        harness.ctx.container.destroy = destroy;
+        throw new Error("Network connection lost.");
+      };
+
+      await minutesPass(vm, harness, 14, () => vm.renewActivityTimeout());
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("and a request that comes while it stops gets a new one, not the one on its way out", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      const signal = harness.ctx.container.signal;
+      let stopping = false;
+      harness.ctx.container.signal = () => {
+        stopping = true;
+      };
+      for (let i = 0; i < 12 && !stopping; i++) await minutesPass(vm, harness, 1);
+      assert.ok(stopping);
+      harness.ctx.container.signal = signal;
+
+      const status = await vm.fetch(await signedRequest("GET", "/v1/browser/status"));
+      assert.equal(((await status.json()) as { running: boolean }).running, false);
+      await openPage(vm);
+      assert.equal(harness.startTokens.length, 2);
+      await minutesPass(vm, harness, 5);
+      assert.equal(harness.ctx.container.running, true);
+    });
   });
 });

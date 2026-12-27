@@ -1680,6 +1680,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       }
       const args = [
         "--zstd",
+        // One file its own owner cannot read must not cost all the others.
+        "--ignore-failed-read",
         "-cf",
         "-",
         "-C",

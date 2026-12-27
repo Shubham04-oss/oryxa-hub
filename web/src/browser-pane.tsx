@@ -21,7 +21,8 @@ const LiveView = lazy<typeof Unshown>(() =>
   import("./live-view.tsx").catch(() => ({ default: Unshown })),
 );
 
-export type BrowserAt = { id: string; url: string };
+/** `step`: the call that last used it. */
+export type BrowserAt = { id: string; url: string; step?: string };
 
 /** The browser this conversation's agent was last in, by what its last finished step returned. */
 export function lastBrowser(messages: readonly EveMessage[]): BrowserAt | undefined {
@@ -30,7 +31,7 @@ export function lastBrowser(messages: readonly EveMessage[]): BrowserAt | undefi
       if (part.type !== "tool" || !part.name.startsWith("browser_")) continue;
       const id = field(part.output, "browser");
       const url = field(part.output, "url");
-      if (typeof id === "string" && typeof url === "string") return { id, url };
+      if (typeof id === "string" && typeof url === "string") return { id, url, step: part.callId };
     }
   }
   return undefined;
@@ -52,7 +53,7 @@ export function AgentBrowser(props: {
   givenBackSeq?: number;
   onGivenBack: () => void;
 }) {
-  const { id, url } = props.at;
+  const { id, url, step } = props.at;
   const panel = usePanel();
   const { setPage, setSlot } = panel;
   const [hidden, setHidden] = useState(() => document.hidden);
@@ -210,6 +211,11 @@ export function AgentBrowser(props: {
     setView({ state: "loading" });
     setAttempt((n) => n + 1);
   };
+  // It closes when nobody uses it for a while. The agent's next step there opened it again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked once per step, not as it closes.
+  useEffect(() => {
+    if (state === "closed") retry();
+  }, [step]);
   const working = props.using && !mine;
   return (
     <>

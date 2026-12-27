@@ -24,6 +24,15 @@ export type Control = "agent" | "person";
 
 const BACKUP_INTERVAL_SECONDS = 5 * 60;
 const WIPE_CLOSE_CODE = 4003;
+const IDLE_MS = 10 * 60 * 1000;
+const IDLE_CHECK_SECONDS = 60;
+/** How long one that cannot be saved is kept up, trying again, before its files are given up. */
+const UNSAVED_MAX_MS = 24 * 60 * 60 * 1000;
+const BACKUP_TIMEOUT_MS = 5 * 60 * 1000;
+/** The longest a command may run (the daemon's own limit). */
+const COMMAND_MAX_MS = 30 * 60 * 1000;
+/** RFB messages a person's hand sends: KeyEvent, PointerEvent, ClientCutText, QEMU extended key. */
+const RFB_INPUT = new Set([4, 5, 6, 255]);
 export const CONTROL_MAX_MS = 30 * 60 * 1000;
 export const CONTROL_DISCONNECT_GRACE_MS = 60 * 1000;
 
@@ -61,6 +70,7 @@ export class UserVm extends Container<Env> {
   #daemonToken: string | null = null;
   #wipeEpoch = 0;
   #schemaReady = false;
+  #lastRequestMs = 0;
 
   constructor(ctx: ConstructorParameters<typeof Container<Env>>[0], env: Env) {
     super(ctx, env);
@@ -77,6 +87,11 @@ export class UserVm extends Container<Env> {
         if (this.#isContainerRunning() && this.#getMeta("restored_boot_token") === persistedToken) {
           this.#restoredInMemory = true;
         }
+      }
+      // A new version of this Worker finds the machines the old one started.
+      if (this.#isContainerRunning()) {
+        if (this.#lastUsedMs() === 0) this.#used();
+        await this.onStart();
       }
     });
   }
@@ -227,6 +242,11 @@ export class UserVm extends Container<Env> {
     return this.ctx.container?.running === true;
   }
 
+  /** Up, with the person's files in place, and not on its way down. */
+  #isAwake(): boolean {
+    return this.#isContainerRunning() && this.#restoredInMemory;
+  }
+
   #buildEnvVars(daemonToken: string): Record<string, string> {
     return {
       DAEMON_TOKEN: daemonToken,
@@ -371,7 +391,7 @@ export class UserVm extends Container<Env> {
         throw new Error("Container boot superseded.");
       }
 
-      await this.#restoreFromR2(orgId, personId);
+      await this.#restoreFromR2(orgId, personId, bootGen);
 
       if (this.#bootGeneration !== bootGen) {
         throw new Error("Container boot superseded.");
@@ -406,6 +426,7 @@ export class UserVm extends Container<Env> {
     orgId: string,
     personId: string,
     purpose: SnapshotPurpose,
+    bootGen: number,
   ): Promise<void> {
     const obj = await this.env.VM_STORAGE.get(this.#snapshotKey(orgId, personId, purpose));
     if (!obj) return;
@@ -417,6 +438,11 @@ export class UserVm extends Container<Env> {
       personId,
       purpose,
     );
+    // The library would start a new, empty machine for this one half, and the empty other half
+    // would be saved over the person's files.
+    if (this.#bootGeneration !== bootGen || !this.#isContainerRunning()) {
+      throw new Error("The machine stopped while it was filled.");
+    }
     const res = await this.containerFetch(
       this.#daemonRequest(`/backup/restore?target=${purpose}`, {
         method: "POST",
@@ -432,9 +458,9 @@ export class UserVm extends Container<Env> {
     }
   }
 
-  async #restoreFromR2(orgId: string, personId: string): Promise<void> {
-    await this.#restoreSnapshot(orgId, personId, "workspace");
-    await this.#restoreSnapshot(orgId, personId, "browser-profile");
+  async #restoreFromR2(orgId: string, personId: string, bootGen: number): Promise<void> {
+    await this.#restoreSnapshot(orgId, personId, "workspace", bootGen);
+    await this.#restoreSnapshot(orgId, personId, "browser-profile", bootGen);
   }
 
   async #backupSnapshot(
@@ -453,10 +479,12 @@ export class UserVm extends Container<Env> {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ target: purpose }),
+          signal: AbortSignal.timeout(BACKUP_TIMEOUT_MS),
         }),
       );
       if (!res.ok || res.status === 204) {
         await this.#drainResponse(res);
+        if (!res.ok) throw new Error(`Backup of ${purpose} failed (status ${res.status}).`);
         return;
       }
       const plaintext = new Uint8Array(await res.arrayBuffer());
@@ -501,8 +529,15 @@ export class UserVm extends Container<Env> {
     const orgId = this.#getMeta("org_id");
     const personId = this.#getMeta("person_id");
     if (!orgId || !personId) return;
-    await this.#backupSnapshot(orgId, personId, "workspace");
-    await this.#backupSnapshot(orgId, personId, "browser-profile");
+    // One that fails does not keep the other from being saved.
+    let failed: unknown;
+    for (const purpose of ["workspace", "browser-profile"] as const) {
+      await this.#backupSnapshot(orgId, personId, purpose).catch((error) => {
+        console.error(error);
+        failed = error;
+      });
+    }
+    if (failed) throw failed;
   }
 
   async #markDirtyAndScheduleBackup(): Promise<void> {
@@ -516,6 +551,9 @@ export class UserVm extends Container<Env> {
   /** Periodic 5-minute backup callback invoked by `@cloudflare/containers` scheduler. */
   async periodicBackup(): Promise<void> {
     this.#backupScheduled = false;
+    // The library drops the row only after this returns. A backup that resets the object would run
+    // again at once, for ever, and the idle check would never get its turn.
+    this.deleteSchedules("periodicBackup");
     this.ctx.storage.sql.exec(
       "DELETE FROM used_jti WHERE expires_at <= ?",
       Math.floor(Date.now() / 1000),
@@ -524,24 +562,80 @@ export class UserVm extends Container<Env> {
     const dirty = this.#getMeta("dirty") === "1";
     const browserActive = this.#getMeta("browser_active") === "1";
     if (!dirty && !browserActive) return;
-    await this.#backupAll();
+    await this.#backupAll().catch(() => {});
     if (browserActive && this.#getMeta("wiped") !== "1") {
       this.#backupScheduled = true;
       await this.schedule(BACKUP_INTERVAL_SECONDS, "periodicBackup", {});
     }
   }
 
-  /** Graceful backup before the container sleeps after `sleepAfter` (10m) inactivity. */
-  override async onActivityExpired(): Promise<void> {
-    if (this.#restoredInMemory && this.#getMeta("wiped") !== "1") {
-      await this.#backupAll().catch(() => {});
+  /** Marks use by the agent or the person. Backups, pictures and status checks are not use. */
+  #used(): void {
+    const now = this.nowMs();
+    // A moving mouse is many messages: one write covers 10 s of them.
+    if (now - this.#lastUsedMs() >= 10_000) this.#setMeta("last_used_at", String(now));
+  }
+
+  #lastUsedMs(): number {
+    return Number(this.#getMeta("last_used_at") ?? "0") || 0;
+  }
+
+  /** The library calls it once the container is up: from then on its use is checked. */
+  override async onStart(): Promise<void> {
+    this.deleteSchedules("sleepIfUnused");
+    await this.schedule(IDLE_CHECK_SECONDS, "sleepIfUnused", {});
+  }
+
+  /**
+   * Stops a machine nobody has used for 10 minutes. `sleepAfter` alone never does: the library
+   * renews it on every request to the container, so our own backups and an open live view held it up.
+   */
+  async sleepIfUnused(): Promise<void> {
+    if (!this.#isContainerRunning()) return;
+    // The next check first: whatever fails below must not end them.
+    await this.onStart();
+    // The library counts what is still being answered. Each live view is one of those for as long as
+    // it is open; anything beyond them is a command that runs.
+    const answering = Number(Reflect.get(this, "inflightRequests"));
+    if (
+      answering > this.#activeLiveClients.size &&
+      this.nowMs() - this.#lastRequestMs < COMMAND_MAX_MS
+    ) {
+      this.#used();
     }
+    const unusedMs = this.nowMs() - this.#lastUsedMs();
+    if (unusedMs < IDLE_MS) return;
+    if (this.#restoredInMemory && unusedMs < UNSAVED_MAX_MS) return this.onActivityExpired();
+    // It was asked to stop a minute ago and has not, it never came up right, or it cannot be saved.
+    // A start that hangs is given up with it, or every later request would wait for that one.
+    this.#bootGeneration += 1;
+    this.#inFlightBootGeneration = null;
+    this.#restorePromise = null;
+    await this.destroy();
+  }
+
+  /** Graceful backup before the container sleeps. */
+  override async onActivityExpired(): Promise<void> {
+    try {
+      await this.#backupAll();
+    } catch {
+      return; // Stopping now would lose what was not saved: the next check tries again.
+    }
+    // Used again while it was being saved: stopping now would cut that off.
+    if (this.nowMs() - this.#lastUsedMs() < IDLE_MS) return;
     if (this.#control() === "person") {
       this.#resetControlMeta();
     }
     if (this.#inFlightBootGeneration === null && this.#restorePromise === null) {
       this.#restoredInMemory = false;
+      // It answers for some seconds yet, and what it is given now is lost. Without its token the
+      // next request starts a new one.
+      this.#daemonToken = null;
+      this.#deleteMeta("daemon_token");
+      this.#deleteMeta("restored_boot_token");
     }
+    // One whose start failed half way has no check yet.
+    await this.onStart();
     await super.onActivityExpired();
   }
 
@@ -635,6 +729,11 @@ export class UserVm extends Container<Env> {
       return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
     }
 
+    // Watching is not use: an old chat's panel must not start a machine to show an empty screen.
+    if (!this.#isAwake() && !this.#restorePromise) {
+      return json(409, { ok: false, code: "vm_asleep", error: "VM is asleep." });
+    }
+
     await this.#expireControlIfNeeded();
     await this.#ensureReady(verified.orgId, verified.personId);
     const upstreamResponse = await super.fetch(
@@ -681,8 +780,14 @@ export class UserVm extends Container<Env> {
         // Ignore already-closed upstream.
       }
     };
-    server.addEventListener("message", (event) => {
-      upstreamSocket.send(event.data);
+    server.addEventListener("message", async (event) => {
+      const { data } = event;
+      upstreamSocket.send(data);
+      if (typeof data === "string") return;
+      const [type] = new Uint8Array(
+        data instanceof Blob ? await data.slice(0, 1).arrayBuffer() : data,
+      );
+      if (type !== undefined && RFB_INPUT.has(type) && this.#control() === "person") this.#used();
     });
     upstreamSocket.addEventListener("message", (event) => {
       server.send(event.data);
@@ -751,6 +856,7 @@ export class UserVm extends Container<Env> {
         ok: true,
         vmId: await vmIdFor(orgId, personId),
         control: isWiped ? "agent" : this.#control(),
+        running: this.#isAwake(),
       });
     }
 
@@ -796,6 +902,8 @@ export class UserVm extends Container<Env> {
     }
 
     const requestWipeEpoch = this.#currentWipeEpoch();
+    this.#lastRequestMs = this.nowMs();
+    this.#used();
     await this.#ensureReady(orgId, personId);
 
     if (isExecWsUpgrade) {
@@ -860,7 +968,7 @@ export class UserVm extends Container<Env> {
         this.#getMeta("wiped") !== "1" &&
         this.#currentWipeEpoch() === requestWipeEpoch
       ) {
-        await this.#backupSnapshot(orgId, personId, "browser-profile");
+        await this.#backupSnapshot(orgId, personId, "browser-profile").catch(console.error);
       }
       return json(200, { ok: true, changed, control: parsed.control });
     }
