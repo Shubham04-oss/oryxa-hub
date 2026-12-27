@@ -887,9 +887,20 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       });
       const [daemonEnd, display] = socketPair();
       let clock: string | null = null;
+      let duringSave = () => {};
+      let saves = 0;
       const harness = createFakeHarness({
         bootDelayMs: 0,
         answers: {
+          "/backup/export": async (request) => {
+            const { target } = (await request.json()) as { target: string };
+            if (target === "workspace") {
+              saves += 1;
+              duringSave();
+              await settled();
+            }
+            return cfResponse("files");
+          },
           "/display": (request) => {
             clock = request.headers.get("x-time-zone");
             return new UpgradableResponse(null, { status: 101, webSocket: display as unknown as WebSocket });
@@ -912,16 +923,15 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       // Closed, the browser no longer has it saved: what they do in Terminal and Files must.
       await (await vm.fetch(await signedPost("/v1/browser/close", {}))).json();
       await minutesPass(vm, harness, 6);
-      const saves = harness.r2Objects;
-      saves.clear();
+      saves = 0;
 
       // RFB PointerEvent (5): the person moves the mouse. The picture goes the other way.
       const move = () => viewer.send(new Uint8Array([5, 0, 0, 1, 0, 1]).buffer);
-      await minutesPass(vm, harness, 7, move);
-      assert.ok(saves.has(`vms/${ORG_ID}/${PERSON_ID}/workspace.tar.zst.enc`), "saved within 5 minutes");
-      saves.clear();
-      await minutesPass(vm, harness, 13, move);
-      assert.ok(saves.has(`vms/${ORG_ID}/${PERSON_ID}/workspace.tar.zst.enc`), "and again");
+      // Also while it is being saved, which must not cost them the next one.
+      duringSave = move;
+      await minutesPass(vm, harness, 26, move);
+      assert.equal(saves, 5, "saved every 5 minutes");
+      duringSave = () => {};
       assert.equal(harness.ctx.container.running, true, "the person is using it");
 
       const given = await vm.fetch(
