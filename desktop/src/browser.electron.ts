@@ -107,7 +107,7 @@ const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
 const NOISY = `<title>Noisy</title><p>Some news</p><script>const ad = document.createElement("iframe");
   ad.src = "http://other.test:" + location.port + "/ad"; document.body.append(ad)</script>`;
 const AD = `<script>setInterval(() => console.warn("File chooser dialog can only be shown with a user activation."), 20)</script>`;
-const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word></label>`;
+const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word name=user_password></label>`;
 
 /** What reached this Mac, and what reached the web. */
 const near: string[] = [];
@@ -696,9 +696,15 @@ async function run() {
     browser.show("agent");
     assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);
     await js(`word.value = "hunter2"; 0`);
-    const seen = await said(step({ do: "look" }));
-    assert.match(seen, /not read: a password/);
-    assert.doesNotMatch(seen, /Welcome|hunter2/);
+    // And as the page's own "show password" leaves it.
+    for (const type of ["password", "text", ""]) {
+      await js(`word.type = "${type}"; if (!"${type}") word.removeAttribute("type"); 0`);
+      const seen = await said(step({ do: "look" }));
+      assert.match(seen, /not read: a password/, type);
+      assert.doesNotMatch(seen, /Welcome|hunter2/, type);
+    }
+    await js(`word.value = ""; 0`);
+    assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);
   });
 
   await check("it waits for a page that is slow to come", async () => {
