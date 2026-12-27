@@ -514,6 +514,10 @@ export function Conversation(props: {
   // eve names a Mac's model by its provider first: `mac/claude` (agent/lib/mac-model.ts).
   const own = (["claude", "codex"] as const).find((app) => model === `mac/${app}`);
   const who = model ? (own ?? "cloud") : seat;
+  // Where it works was settled as the turn began; a new pick is for the next one.
+  const began = useRef({ turn: running?.turnId, work });
+  if (!running || began.current.turn !== running.turnId)
+    began.current = { turn: running?.turnId, work };
   const looks = useLooks(window.thisMac);
   const cut = CUT_SHORT.exec(textOf(agent.messages.at(-1)));
   const cutApp = cut && (cut[1] ?? cut[3]) === "Codex" ? "codex" : cut ? "claude" : undefined;
@@ -534,7 +538,7 @@ export function Conversation(props: {
     // An app without a Browser works on its Mac, whatever is picked.
     agent.status === "resuming"
       ? undefined
-      : { seat: who, work: canPickWork() ? work : "mac", answers: canAnswer },
+      : { seat: who, work: canPickWork() ? began.current.work : "mac", answers: canAnswer },
   );
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);

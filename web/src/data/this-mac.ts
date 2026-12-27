@@ -134,8 +134,8 @@ export function forgetSeat(): void {
   } catch {}
 }
 
-/** What this page knows of one. */
-export type Look = Check | { status: "checking" | "signing" | "no_answer" };
+/** What this page knows of one. `again`: the person has it looked at again, and this is from before. */
+export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & { again?: true };
 export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
@@ -149,16 +149,25 @@ function knownOf(mac: ThisMac): Known {
   return now;
 }
 
-/** Has the Mac look at one again. */
-export async function check(mac: ThisMac, app: App): Promise<void> {
+function learn(mac: ThisMac, app: App, look: Look): void {
+  const now = knownOf(mac);
+  now.looks = { ...now.looks, [app]: look };
+  for (const listener of now.tell) listener();
+}
+
+/** Has the Mac look at one again. `told`: the person sees that it does (`again`). */
+export async function check(mac: ThisMac, app: App, told = false): Promise<void> {
   const now = knownOf(mac);
   now.asked[app] += 1;
   const mine = now.asked[app];
+  const before = now.looks[app];
+  if (told && before.status !== "signing") learn(mac, app, { ...before, again: true });
   const look = await mac.check(app).catch(() => ({ status: "no_answer" as const }));
   // A slow answer never takes a newer one's place.
   if (mine !== now.asked[app]) return;
-  now.looks = { ...now.looks, [app]: look };
-  for (const listener of now.tell) listener();
+  // How a sign-in goes is its own to say, unless it went well some other way.
+  if (now.looks[app].status === "signing" && look.status !== "ready") return;
+  learn(mac, app, look);
 }
 
 /** Looks at both, but for one that is known to be ready. */
@@ -182,18 +191,16 @@ export function useLooks(mac: ThisMac | undefined): Looks {
   return useSyncExternalStore(listen, now, now);
 }
 
-/** The sign-ins under way, so leaving the tab or Settings doesn't lose one or start a second. */
-const underWay = new Map<App, Promise<Check>>();
-export const signInUnderWay = (app: App) => underWay.get(app);
-
-export function signIn(mac: ThisMac, app: App): Promise<Check> {
-  const answer =
-    underWay.get(app) ??
-    mac.signIn(app).finally(() => {
-      underWay.delete(app);
-    });
-  underWay.set(app, answer);
-  return answer;
+/** Goes on when Settings is left, and never starts a second. */
+export async function signIn(mac: ThisMac, app: App): Promise<void> {
+  const now = knownOf(mac);
+  if (now.looks[app].status === "signing") return;
+  learn(mac, app, { status: "signing" });
+  const look = await mac.signIn(app).catch(() => undefined);
+  now.asked[app] += 1;
+  // One that broke says nothing about the app, so look again.
+  learn(mac, app, look ?? { status: "checking" });
+  if (!look) await check(mac, app);
 }
 
 /** "Tue 18:00", or "29 Dec 18:00" once a day's name could mean today. Null when it isn't a time. */

@@ -21,6 +21,7 @@ import {
   waitingFor,
   wholeReplies,
 } from "./pages/chat.tsx";
+import { ThisMacTab } from "./pages/this-mac.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
@@ -1279,6 +1280,44 @@ describe("who answers", () => {
     const out =
       "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
     expect((await now(ended("m3", out)))?.answers).toBe(false);
+  });
+
+  it("where it works is the turn's own, and a new pick is for the next one", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onMac("claude");
+    Object.assign(window.thisMac as object, { browser: { watch: () => noop, place: noop } });
+    const { at } = await open({}, <PanelProbe />);
+    expect(panel.who?.work).toBe("cloud");
+    const turn = (turnId: string) => ({ status: "busy", view: { active: { turnId } } });
+    await now(turn("t1"));
+    await press("button", "Who answers: Claude", at);
+    await press("menuitemradio", "This Mac");
+    expect(panel.who?.work).toBe("cloud");
+    expect((await now(turn("t2")))?.work).toBe("mac");
+    await press("button", "Who answers: Claude, working on this Mac", at);
+    await press("menuitemradio", "Cloud computer");
+    expect((await now({ status: "idle", view: {} }))?.work).toBe("cloud");
+  });
+
+  it("knows what Settings found out of their plan, and a sign-in there", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    const mac = onMac("claude");
+    const signIn = vi.fn(async () => ({ status: "ready" as const }));
+    Object.assign(window.thisMac as object, {
+      signIn,
+      version: async () => "0.3.0",
+      opensAtLogin: async () => false,
+    });
+    await open({}, <PanelProbe />);
+    expect(panel.who?.answers).toBe(true);
+    // Signed out since, outside the app.
+    mac.ready.length = 0;
+    const settings = await draw(<ThisMacTab mac={window.thisMac as ThisMac} />);
+    expect(settings.textContent).toContain("You’re signed out.");
+    expect(panel.who?.answers).toBe(false);
+    await press("button", "Sign in", named("group", "Claude", settings) as HTMLElement);
+    expect(signIn).toHaveBeenCalledExactlyOnceWith("claude");
+    expect(panel.who?.answers).toBe(true);
   });
 
   it("the one picked stays there to move off, when it can no longer answer", async () => {
