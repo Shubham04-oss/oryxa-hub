@@ -95,6 +95,8 @@ type Chat = {
   /** The newest message of the chat that this agent was given. */
   seen: number;
   idle?: NodeJS.Timeout;
+  /** Its reply asked the person something, which they answer with their next message. */
+  asks?: boolean;
   /** The hub's tools, as its newest message brought them. */
   tools: readonly HubTool[];
   /** The one of them the hub is at. Its step is over, so what the agent says waits for the next. */
@@ -302,7 +304,7 @@ export function macLink({
       if (event.type === "called")
         return tell({ type: "stepped", step: event.id, outcome: event.outcome });
       if (event.type === "choose") {
-        // The chat is where they answer, so the question ends the reply and waits there.
+        // The chat is where they answer: their next message is what they said.
         const asked = event.choices.map(({ question, options }) =>
           [
             question,
@@ -311,9 +313,19 @@ export function macLink({
             ),
           ].join("\n"),
         );
-        run.question = true;
-        tell({ type: "text", text: `\n\n${asked.join("\n\n")}` });
-        return chat.agent.stop();
+        const text = asked.join("\n\n");
+        const asCard = takesAsk && text.length <= MOST_TEXT;
+        chat.asks = true;
+        // Claude waits for its answer, so its question ends the reply. Codex waits for none, and goes
+        // on with what it can; without a card nobody would see that it asked.
+        run.question = !asCard || event.by === "claude";
+        tell(
+          asCard
+            ? { type: "ask", ask: event.id, text, questions: event.choices }
+            : { type: "text", text: `\n\n${text}` },
+        );
+        if (run.question) chat.agent.stop();
+        return;
       }
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
@@ -383,7 +395,7 @@ export function macLink({
     settle(run);
     // One that was stopped, or overtaken by the next message, is no news to the person.
     if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
-      onNotify?.(run.question ? "question" : "done");
+      onNotify?.(chat.asks ? "question" : "done");
     const { next } = chat;
     chat.next = undefined;
     if (next) return void start(open(next), next);
@@ -458,6 +470,7 @@ export function macLink({
     const run = begin(turn.turn, turn.at);
     begun.add(nameOf(turn));
     chat.run = run;
+    chat.asks = false;
     tellState();
     if (!found.has(turn.app)) {
       const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));
@@ -563,6 +576,8 @@ export function macLink({
   let active = false;
   /** Whose work is under way here, as the hub said when it took the line: `x-oryxa-person`. */
   let person: string | null | undefined;
+  /** The hub takes questions as a card, as it said when this Mac last took the line. */
+  let takesAsk = false;
   /** Nobody is signed in, as far as the hub has said. */
   let signedOut = true;
   let tries = 0;
@@ -602,6 +617,7 @@ export function macLink({
       // Dialled again meanwhile, perhaps as someone else: the newer line says who.
       if (ok && body && line === mine) {
         const who = headers.get("x-oryxa-person");
+        takesAsk = headers.get("x-oryxa-can") === "ask";
         // Nothing of the last person's goes on, or comes in on their line. A hub that doesn't say who
         // it is may mean someone else.
         if (!who || who !== person) {

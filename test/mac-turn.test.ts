@@ -8,7 +8,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { Client } from "eve/client";
+import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
@@ -323,6 +323,58 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   /** The stand-in machine's picture of a look, which is what it was asked. */
   const PICTURE = Buffer.from('{"action":"look"}').toString("base64");
+
+  test("what it asks is saved with its choices, and the next message answers it", async () => {
+    const { sessionId, facts, step } = await begin();
+    const text =
+      "Who for?\n- Customers: Short.\n- Investors\n\nWhat in it?\n- The price\n- The date";
+    const option = (label: string, description = "") => ({ label, description });
+    const questions = [
+      {
+        ...{ question: "Who for?", many: false },
+        options: [option("Customers", "Short."), option("Investors")],
+      },
+      { question: "What in it?", many: true, options: [option("The price"), option("The date")] },
+    ];
+    await step(1, [
+      { type: "text", text: "I looked." },
+      { type: "ask", ask: "q1", text, questions },
+      { type: "end", end: "done" },
+    ]);
+    await until("the end of the turn", () => facts.find(({ type }) => type === "turn.settled"));
+    // As the web app reads it back, live or after a reload.
+    const parts = conversationOf(facts as never).messages.at(-1)?.parts ?? [];
+    const said = parts.flatMap((part) => (part.type === "text" ? [part.text] : []));
+    assert.deepEqual(said, ["I looked.", text]);
+    const asked = parts.find((part) => part.type === "tool");
+    assert.deepEqual([asked?.name, asked?.input], ["mac_ask", { text, questions }]);
+
+    const answer = "Who for?\nInvestors\n\nWhat in it?\nThe price, The date";
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: answer }, seat);
+    const next = await until("the answer", () =>
+      downs.find((down) => down.type === "turn" && down.text === answer),
+    );
+    assert.ok(next.type === "turn" && next.history.at(-1)?.text.endsWith(text));
+    await step(next.at, [
+      { type: "step", step: "s1", kind: "write", text: "Write email.md" },
+      { type: "stepped", step: "s1", outcome: "done" },
+      { type: "text", text: "The email is in email.md." },
+      { type: "end", end: "done" },
+    ]);
+  });
+
+  test("a reply that ends on something it did is over, and not asked for again", async () => {
+    const { facts, step } = await begin();
+    await step(1, [
+      { type: "text", text: "I'll write it." },
+      { type: "step", step: "s1", kind: "write", text: "Write email.md" },
+      { type: "stepped", step: "s1", outcome: "done" },
+      { type: "end", end: "done" },
+    ]);
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"), 6000);
+    assert.equal(facts.filter(({ type }) => type === "model.requested").length, 1);
+  });
 
   test("our cloud's model sees the computer's screen right after its step, and never again", async () => {
     const began = await hub("POST", "session", { message: LOOK });

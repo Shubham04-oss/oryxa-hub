@@ -32,6 +32,7 @@ import {
   type Step,
   turnOver,
   type Up,
+  upBody,
   wentOn,
 } from "#lib/mac-link.ts";
 import {
@@ -803,6 +804,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     );
     // Whose line it is, so the app ends the last person's work before it takes this one's.
     assert.equal(line.headers.get("x-oryxa-person"), person.personId);
+    // An app that asks with a card does so only where the hub says it takes one.
+    assert.equal(line.headers.get("x-oryxa-can"), "ask");
     assert.equal(isLive(person, KEY), true);
     await line.body?.cancel();
     assert.equal(isLive(person, KEY), false);
@@ -1192,6 +1195,50 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       { type: "tool-result", ...wrote, result: "failed", isError: true, dynamic: true },
       { type: "finish", usage, finishReason: { unified: "stop", raw: undefined } },
     ]);
+  });
+
+  test("what it asks the person is kept in words, and as the choices for a card", async () => {
+    const { model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Write it")] }));
+    const text = "Who for?\n- Customers: Short.";
+    const options = [{ label: "Customers", description: "Short." }];
+    const questions = [{ question: "Who for?", options, many: false }];
+    const ask = { type: "ask", ask: "q1", text, questions };
+    const event = { turn: "ses_a.turn_1", at: 1, n: 1, ...ask };
+    assert.ok(upBody.safeParse({ events: [event] }).success);
+    assert.ok(!upBody.safeParse({ events: [{ ...event, questions: [] }] }).success);
+    say({ type: "text", text: "Started." });
+    say(ask);
+    // Codex waits for no answer.
+    say({ type: "text", text: "\n\nGoing on." });
+    say({ type: "end", end: "done" });
+    const parts = await reply;
+    assert.deepEqual(
+      parts.flatMap((part) => (part.type === "text-delta" ? [part.delta] : [])),
+      ["Started.", text, "\n\nGoing on."],
+    );
+    const card = { toolCallId: "q1", toolName: "mac_ask", dynamic: true };
+    assert.deepEqual(
+      parts.filter(({ type }) => type.startsWith("tool-")),
+      [
+        {
+          ...{ type: "tool-call", ...card, providerExecuted: true },
+          input: JSON.stringify({ text, questions }),
+        },
+        { type: "tool-result", ...card, result: "done", isError: false },
+      ],
+    );
+  });
+
+  test("a question in the rest of a paused reply is words", async () => {
+    const { wake, say, rests } = await asleep();
+    wake();
+    say({ type: "text", text: "Hm." });
+    say({ type: "ask", ask: "q1", text: "Who for?", questions: [] });
+    say({ type: "text", text: "Going on." });
+    say({ type: "end", end: "done" });
+    await settle();
+    assert.equal(rests[0]?.text, "Hm.\n\nWho for?\n\nGoing on.");
   });
 
   test("a call to the hub's own tool is the AI SDK's to run, and its answer goes back down", async () => {

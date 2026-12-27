@@ -1884,6 +1884,153 @@ describe("a question with choices", () => {
   });
 });
 
+describe("what their own Claude or Codex asks", () => {
+  const WHO = {
+    question: "Who is it <b>for</b>?",
+    options: [
+      { label: "Customers", description: "Short." },
+      { label: "Investors", description: "" },
+    ],
+    many: false,
+  };
+  const WHAT = {
+    question: "What should it mention?",
+    options: [
+      { label: "The price", description: "" },
+      { label: "The date", description: "" },
+    ],
+    many: true,
+  };
+  const YEAR = { question: "Which year?", options: [], many: false };
+  const said = (text: string) => ({ type: "text", text });
+  const user = (text: string, status?: string) => ({
+    ...{ id: `u ${text}`, role: "user", parts: [said(text)] },
+    ...(status && { metadata: { status } }),
+  });
+  const ask = (callId: string, text: string, questions: object[]) => ({
+    ...{ type: "tool", callId, name: "mac_ask", label: "mac_ask", state: "completed" },
+    ...{ input: { text, questions }, output: "done" },
+  });
+  const WORDS = "In words";
+  const reply = (...parts: object[]) => ({ id: "a1", role: "assistant", parts });
+  const asking = (...questions: object[]) =>
+    reply(said("I looked."), ask("q1", WORDS, questions), said(WORDS));
+  const card = (at: ParentNode) => at.querySelector("form.pick") as HTMLElement | null;
+  const mark = (at: ParentNode, label: string) =>
+    [...at.querySelectorAll("label")]
+      .find((row) => row.textContent?.startsWith(label))
+      ?.querySelector<HTMLElement>("[role=radio], [role=checkbox]") as HTMLElement;
+  const ANSWER =
+    "Who is it <b>for</b>?\nInvestors\n\nWhat should it mention?\nThe price, The date, Me";
+
+  it("asks all of it on one card, and sends the answers once, in words", async () => {
+    const slow = slowly();
+    const { at } = await open({ messages: [user("Write it"), asking(WHO, WHAT)], ...slow });
+    expect(at.textContent).toContain("I looked.");
+    expect(at.textContent).not.toContain(WORDS);
+    // Text from the model is only ever text.
+    expect(at.querySelector("h2")?.textContent).toBe(WHO.question);
+    const groups = [...at.querySelectorAll("fieldset")].map((group) =>
+      group
+        .getAttribute("aria-labelledby")
+        ?.split(" ")
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(", "),
+    );
+    expect(groups).toEqual([WHO.question, "What should it mention?, Pick any"]);
+
+    await act(async () => mark(at, "Investors").closest("label")?.click());
+    await press("button", "Answer", at);
+    expect(slow.sent, "one has no answer yet").toEqual([]);
+    await act(async () => mark(at, "The date").closest("label")?.click());
+    await act(async () => mark(at, "The price").closest("label")?.click());
+    expect(mark(at, "The date").getAttribute("aria-checked")).toBe("true");
+    await type(at.querySelectorAll<HTMLInputElement>(".pick-own")[1], " Me ");
+    expect(mark(at, "The date").getAttribute("aria-checked"), "beside the picks").toBe("true");
+    await press("button", "Answer", at);
+    await press("button", "Answer", at);
+    await vi.waitFor(() => expect(slow.sent).toEqual([ANSWER]));
+  });
+
+  it("puts an answer that did not go through in the box, and asks again", async () => {
+    const { at } = await open({
+      messages: [asking(YEAR)],
+      send: vi.fn(async () => {
+        throw new TypeError("offline");
+      }),
+    });
+    await type(at.querySelector(".pick-own") as HTMLInputElement, "2026");
+    await press("button", "Answer", at);
+    await vi.waitFor(() => expect(at.querySelector("textarea")?.value).toBe("Which year?\n2026"));
+    expect(card(at)?.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("is a row once answered, here or in another window", async () => {
+    const before = [user("Write it"), asking(WHO, WHAT)];
+    const { at } = await open({ messages: before });
+    expect(card(at)).not.toBeNull();
+    const change = (messages: object[]) =>
+      act(async () => {
+        eve.now = { ...eve.now, messages };
+        eve.redraw();
+      });
+    await change([...before, user(ANSWER, "failed")]);
+    expect(card(at), "one that was not sent answers nothing").not.toBeNull();
+    await change([...before, user(ANSWER)]);
+    expect(card(at)).toBeNull();
+    expect(at.querySelectorAll(".message-mine")).toHaveLength(1);
+    expect(at.textContent).not.toContain(WORDS);
+    await act(async () => at.querySelector<HTMLElement>("button.tool-row")?.click());
+    expect(at.textContent).toContain("The price, The date, Me");
+
+    await change([...before, user("You decide.")]);
+    expect(at.textContent).toContain("You left it to your agent");
+    // Answered from the box: what was asked stays, in words.
+    await change([...before, user("Neither")]);
+    expect(card(at)).toBeNull();
+    expect(at.textContent).toContain(WORDS);
+    expect(at.querySelectorAll(".message-mine")[1]?.textContent).toBe("Neither");
+  });
+
+  it("asks once what was asked twice, and keeps the card while the reply goes on", async () => {
+    const first = [ask("q1", WORDS, [WHO]), said(`${WORDS}\n\nGoing on.`)];
+    const messages = [reply(...first, ask("q2", "Again", [YEAR, WHO]), said("Again"))];
+    const { at } = await open({ messages, status: "busy" });
+    expect([...at.querySelectorAll("h2")].map((h) => h.textContent)).toEqual([
+      WHO.question,
+      YEAR.question,
+    ]);
+    expect(at.textContent).toContain("Going on.");
+    expect(at.textContent).not.toContain("Again");
+  });
+
+  it("waits here with the answer while the agent is off", async () => {
+    hub.state = "paused";
+    const { at } = await open({ messages: [asking(YEAR)] });
+    await press("button", "You decide", at);
+    expect(card(at)).toBeNull();
+    expect(at.textContent).toContain("You left it to your agent");
+    expect(eve.now.send).not.toHaveBeenCalled();
+  });
+
+  it("counts as waiting, and says so instead of being done", async () => {
+    const messages = [user("Write it"), asking(YEAR)];
+    await open({ messages }, <PanelProbe />);
+    expect(panel.doing).toBe("waiting");
+    eve.options.onFinish?.({
+      view: { turns: [{ turnId: "t", outcome: "completed" }] },
+      messages,
+    });
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      kind: "needs-yes",
+      title: "Your agent has a question",
+      body: "Which year?",
+      chatId: "c1",
+      id: "q1",
+    });
+  });
+});
+
 describe("the hub's sign-in answers", () => {
   const hub = async (status: number, code: string) => {
     const { ClientError } = await import("eve/client");

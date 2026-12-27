@@ -171,6 +171,8 @@ export function askedIn(
 
 /** What the agent does on the Mac shows as calls to tools named `mac_command`, `mac_write` and so on. */
 const STEP = "mac_";
+/** And what it asks the person, as a call to this one. */
+const ASK = `${STEP}ask`;
 
 /**
  * A prompt without the Mac's steps, for the cloud's model when it takes the chat over: its API wants
@@ -236,6 +238,7 @@ const USAGE = {
 function writer(emit: (part: Part) => void) {
   let ids = 0;
   let open: { kind: "text" | "reasoning"; id: string } | undefined;
+  /** Nothing said, or not since the last step: eve would ask for the rest of a reply that ends so. */
   let empty = true;
   /** eve joins all text with no tool call in between, thoughts or not, into one. */
   let joins = false;
@@ -282,11 +285,24 @@ function writer(emit: (part: Part) => void) {
     hear(event: Exclude<Up, { type: "end" }>) {
       if (event.type === "text") return write("text", event.text);
       if (event.type === "stepped") return stepped(event.step, event.outcome);
+      if (event.type === "ask") {
+        // In words too: whichever agent goes on from here reads those, and the chat draws the card
+        // from the rest in their place (web/src/choice.tsx).
+        shut();
+        joins = false;
+        const asked = { toolCallId: event.ask, toolName: ASK };
+        const input = JSON.stringify({ text: event.text, questions: event.questions });
+        emit({ type: "tool-call", ...asked, input, providerExecuted: true, dynamic: true });
+        emit({ type: "tool-result", ...asked, result: "done", isError: false, dynamic: true });
+        // Last: eve takes a reply that ends on a call as unfinished, and asks for the rest of it.
+        return write("text", event.text);
+      }
       shut();
       if (event.type === "step") {
         const toolName = `${STEP}${event.kind}`;
         steps.set(event.step, toolName);
         joins = false;
+        empty = true;
         emit({
           type: "tool-call",
           toolCallId: event.step,
@@ -345,13 +361,15 @@ function restOf({ person, app, session, turn }: Sitting, mac: Asking, untold: bo
     const whole = [text, last || (text ? "" : "Done.")].join("\n\n").trimEnd();
     mac.rest({ session, turn, app, text: whole });
   };
-  // ponytail: its steps are not shown, since eve's `reply()` posts text alone.
+  // ponytail: its steps are not shown, and its questions are words and no card, since eve's
+  // `reply()` posts text alone.
   mac.hearRest((event) => {
     if (event.type === "asleep" || event.type === "stepped") return;
     if (event.type === "lost") return post(OTHER_MAC);
     if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
     untold = false;
     if (event.type === "text") said += event.text;
+    else if (event.type === "ask") said += `\n\n${event.text}\n\n`;
     // What it did parts what it said before from what it says after.
     else if (!said.endsWith("\n\n")) said += "\n\n";
     if (event.type === "call") mac.refuse(event.call, TOO_LATE);

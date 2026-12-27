@@ -67,7 +67,7 @@ export function pathOf(url: string): string {
 /** Sent as the person's own words when they leave a question to their agent. */
 export const YOU_DECIDE = "You decide.";
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Mid-sentence, but not for a name in capitals. */
@@ -705,7 +705,9 @@ const broke = (call: EveToolPart) =>
 const declined = (call: EveToolPart) => call.interaction?.outcome === "declined";
 /** It waits for the person: its card says what for, so the row does not say it again. */
 const waits = (call: EveToolPart) =>
-  call.state === "approval" || (call.name === "ask_question" && unfinished(call));
+  call.state === "approval" ||
+  call.name === "mac_ask" ||
+  (call.name === "ask_question" && unfinished(call));
 
 const siteOf = ({ input, output }: EveToolPart) =>
   site(field(output, "url")) ||
