@@ -547,7 +547,8 @@ describe("in the app on the person's Mac", () => {
     onTheLine();
     await open({ url: PAGE.url }, fromMac(PAGE.url));
     await leave();
-    for (const step of [look({}, fromMac()), act(CLICK, fromMac())])
+    // One after the other: a step refused while the other is waited for has nobody to catch it.
+    for (const step of [() => look({}, fromMac()), () => act(CLICK, fromMac())])
       await assert.rejects(step, { name: "PageRefused", message: /Open it again/ });
     assert.deepEqual(standIn.calls, []);
     assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, ADA_VM);
