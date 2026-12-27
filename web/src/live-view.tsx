@@ -23,12 +23,10 @@ const XK_V = 0x0076;
 const XK_SUPER_L = 0xffeb;
 const XK_SUPER_R = 0xffec;
 
-function sendPasteShortcut(client: RFB, releaseMeta = false) {
-  // Release Super/Meta when macOS Cmd+V triggered paste so Linux Chromium sees pure Ctrl+V.
-  if (releaseMeta) {
-    client.sendKey(XK_SUPER_L, "MetaLeft", false);
-    client.sendKey(XK_SUPER_R, "MetaRight", false);
-  }
+function sendPasteShortcut(client: RFB) {
+  // The ⌘ of ⌘V is down on the computer too: without this it is not Ctrl+V there.
+  client.sendKey(XK_SUPER_L, "MetaLeft", false);
+  client.sendKey(XK_SUPER_R, "MetaRight", false);
   client.sendKey(XK_CONTROL_L, "ControlLeft", true);
   client.sendKey(XK_V, "KeyV", true);
   client.sendKey(XK_V, "KeyV", false);
@@ -93,35 +91,11 @@ export function connectLiveView(params: {
     );
   };
 
-  // Intercept Ctrl+V / Cmd+V in capture phase before noVNC's canvas keydown handler prevents the
-  // browser paste event, sync the host clipboard over RFB, then trigger Ctrl+V in the Linux VM.
+  // ⌘V is left to the Mac, whose Paste then brings the text (`onPaste` below). noVNC would take the
+  // key and cancel it, and the app lets no page read the clipboard by itself.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (currentControl !== "person" || !connected || !rfb) return;
-    if (event.altKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "v") {
-      return;
-    }
-    const readText = navigator.clipboard?.readText;
-    if (typeof readText !== "function") return;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    event.stopPropagation();
-
-    const usedMeta = event.metaKey;
-    const finishPaste = (text?: string) => {
-      if (!active || currentControl !== "person" || !connected || !rfb) return;
-      if (text) rfb.clipboardPasteFrom(text);
-      sendPasteShortcut(rfb, usedMeta);
-    };
-
-    try {
-      void Promise.resolve(readText.call(navigator.clipboard)).then(
-        (text) => finishPaste(text),
-        () => finishPaste(),
-      );
-    } catch {
-      finishPaste();
-    }
+    if (currentControl === "person" && event.metaKey && event.key.toLowerCase() === "v")
+      event.stopPropagation();
   };
 
   const onVisibility = () => {

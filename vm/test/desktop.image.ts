@@ -52,6 +52,11 @@ async function liveView(timeZone = "Asia/Kolkata") {
     event.writeUInt16BE(y, 4);
     ws.send(event);
   };
+  const press = (key: number, down: number) => {
+    const event = Buffer.from([4, down, 0, 0, 0, 0, 0, 0]);
+    event.writeUInt32BE(key, 4);
+    ws.send(event);
+  };
   return {
     async picture() {
       const ask = Buffer.alloc(10);
@@ -97,12 +102,19 @@ async function liveView(timeZone = "Asia/Kolkata") {
       }
       pointer(...to, 0);
     },
+    /** Its text and its keys at once, as the app sends them for ⌘V. */
+    paste(text: string) {
+      const offer = Buffer.from([6, 0, 0, 0, 0, 0, 0, 0]);
+      offer.writeUInt32BE(text.length, 4);
+      ws.send(Buffer.concat([offer, Buffer.from(text, "latin1")]));
+      for (const [key, down] of [[0xffe3, 1], [0x76, 1], [0x76, 0], [0xffe3, 0]] as const) press(key, down);
+    },
+    async shortcut(...keys: number[]) {
+      for (const key of keys) press(key, 1);
+      await delay(80);
+      for (const key of keys.reverse()) press(key, 0);
+    },
     async type(text: string) {
-      const press = (key: number, down: number) => {
-        const event = Buffer.from([4, down, 0, 0, 0, 0, 0, 0]);
-        event.writeUInt32BE(key, 4);
-        ws.send(event);
-      };
       for (const char of text) {
         const key = char === "\n" ? 0xff0d : char.charCodeAt(0);
         const shift = /[A-Z~!@#$%^&*()_+{}|:"<>?]/.test(char);
@@ -228,6 +240,37 @@ await check("the dock opens Terminal, as the agent's user and offline", async ()
   return `${ms + prompt} ms to open`;
 });
 
+/** What a small screen's clipboard holds, for the agent's own programs. */
+const lent = (name: "terminal" | "files") => {
+  const display = { terminal: ":98", files: ":97" }[name];
+  try {
+    return as("agent", `DISPLAY=${display}`, `XAUTHORITY=/var/lib/oryxa-screens/${name}`, "timeout", "2", "xclip", "-o", "-selection", "clipboard");
+  } catch {
+    return ""; // Nobody holds any.
+  }
+};
+
+await check("what the person pastes reaches Terminal, every time", async () => {
+  const said = () => (existsSync("/workspace/pasted") ? readFileSync("/workspace/pasted", "utf8") : "");
+  rmSync("/workspace/pasted", { force: true });
+  for (let i = 1; i <= 15; i++) {
+    view.paste(`echo "né ${i}" >> /workspace/pasted`);
+    await delay(400);
+    await view.type("\n");
+    await until(`paste ${i} ran`, () => said().split("\n").length === i + 1, 3_000);
+  }
+  assert.equal(said(), Array.from({ length: 15 }, (_, i) => `né ${i + 1}\n`).join(""));
+  // Of more than a line, Terminal asks first: the first Enter is for that, the second for the shell.
+  view.paste("echo one >> /workspace/pasted\necho two >> /workspace/pasted\n");
+  await delay(1_000);
+  if (out) (await view.picture()).save(`${out}/pasted.ppm`);
+  assert.doesNotMatch(said(), /one/);
+  await view.type("\n");
+  await delay(500);
+  await view.type("\n");
+  await until("both lines ran", () => said().endsWith("one\ntwo\n"), 3_000);
+});
+
 await check("the program fills its window when that is made larger", async () => {
   const at = windowOf("terminal.") as { x: number; y: number; w: number; h: number };
   await view.drag([at.x + at.w - 1, at.y + at.h], [at.x + at.w + 60, at.y + at.h + 40]);
@@ -272,6 +315,23 @@ await check("Files opens, and Terminal once more", async () => {
   return `${ms} ms`;
 });
 
+await check("what the person pastes reaches Files, and only the window that has the keys", async () => {
+  rmSync("/workspace/Pasted by hand", { recursive: true, force: true });
+  const { x, y, w, h } = windowOf("files.") as { x: number; y: number; w: number; h: number };
+  await view.click(...DOCK.files);
+  await delay(500);
+  await view.click(x + w / 2, y + h - 40);
+  await view.shortcut(0xffe3, 0xffe1, 0x6e);
+  await delay(1_000);
+  await view.shortcut(0xffe3, 0x61);
+  view.paste("Pasted by hand");
+  await delay(500);
+  await view.type("\n");
+  await until("the folder is there", () => existsSync("/workspace/Pasted by hand"), 3_000);
+  assert.equal(lent("files"), "Pasted by hand");
+  assert.doesNotMatch(lent("terminal"), /by hand/);
+});
+
 await check("the dock opens the browser, between the bar and the dock, and the agent can use it", async () => {
   await view.click(...DOCK.browser);
   const ms = await until("its window", () => windowOf("hromium"));
@@ -279,7 +339,14 @@ await check("the dock opens the browser, between the bar and the dock, and the a
   if (out) (await view.picture()).save(`${out}/browser.ppm`);
   const { y, w, h } = windowOf("hromium") as { y: number; w: number; h: number };
   assert.ok(w === 1280 && y >= 26 && y + h <= 730, `it is ${w} wide, from ${y} to ${y + h}`);
+  view.paste("for the browser only");
+  await delay(800);
+  assert.doesNotMatch(lent("files") + lent("terminal"), /for the browser/);
+  const main = () => execFileSync("xclip", ["-o", "-selection", "clipboard"], { env: vmEnv, encoding: "utf8", timeout: 2_000 });
+  assert.equal(main(), "for the browser only");
+  // The agent could paste it anywhere.
   await post("/browser/control", { control: "agent" });
+  assert.equal(main() + lent("files") + lent("terminal"), "");
   assert.equal((await post("/browser/look", {})).ok, true);
   return `${ms} ms`;
 });

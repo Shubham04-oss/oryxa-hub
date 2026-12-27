@@ -2,7 +2,7 @@
 // and protocol-error (1002) fail-closed behavior.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { RfbClientFilter, RfbProtocolError } from "../daemon/rfb.ts";
+import { offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "../daemon/rfb.ts";
 
 function completeHandshake(filter: RfbClientFilter, isAgentControlled: boolean): void {
   const out = filter.push(
@@ -152,6 +152,25 @@ describe("vm/daemon/rfb.ts — Strict RFB 3.8 Client Filter", () => {
     assert.deepEqual(personForwarded[3], extCut);
     assert.deepEqual(personForwarded[4], desktopSize);
     assert.deepEqual(personForwarded[5], qemuKey);
+  });
+
+  test("the person's keys, mouse and next offer wait for their text, never the text itself", () => {
+    const cut = (length: number, flags: number) => {
+      const frame = Buffer.alloc(12);
+      frame[0] = 6;
+      frame.writeInt32BE(length, 4);
+      frame.writeUInt32BE(flags, 8);
+      return frame;
+    };
+    const [plain, notify, provide, caps] = [cut(4, 0), cut(-4, 0x08000001), cut(-4, 0x10000001), cut(-4, 0x01000001)];
+    assert.deepEqual([plain, notify, provide, caps].map(offersText), [true, true, false, false]);
+    // It is asked for only once somebody wants to paste it: holding it back would hold up all of them.
+    assert.deepEqual([plain, notify, provide, caps].map(waitsForText), [true, true, false, false]);
+    const input = [keyEventFrame(1, 0x76), pointerEventFrame(1, 5, 5), qemuExtendedKeyEventFrame(1, 0x76, 0x2f)];
+    assert.deepEqual(input.map(waitsForText), [true, true, true]);
+    assert.deepEqual([...input, clientFenceFrame(0, Buffer.alloc(0))].map(offersText), [false, false, false, false]);
+    assert.equal(waitsForText(clientFenceFrame(0, Buffer.alloc(0))), false);
+    assert.equal(waitsForText(enableContinuousUpdatesFrame(1, 9, 9)), false);
   });
 
   test("handles QEMU Audio (255 sub 1) and rejects unknown message types or QEMU submessages with 1002", () => {

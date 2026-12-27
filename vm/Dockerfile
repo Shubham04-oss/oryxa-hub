@@ -53,6 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wmctrl \
     x11-utils \
     xauth \
+    xclip \
     xdotool \
     xfce4-terminal \
     xserver-xephyr \
@@ -79,6 +80,8 @@ RUN userdel -r node 2>/dev/null || true \
     && usermod -aG agent,screen vm \
     && install -d -o vm -g screen -m 2755 /var/lib/oryxa-screens \
     && ln -s /opt/oryxa-daemon/desktop/theme /usr/share/themes/Oryxa \
+    && install -d /etc/xdg/xfce4/terminal \
+    && ln -s /opt/oryxa-daemon/desktop/terminal.accels.scm /etc/xdg/xfce4/terminal/accels.scm \
     && mkdir -p /workspace /tmp/.eve /home/vm/.oryxa/browser-profile \
     && chown -R agent:agent /workspace /tmp/.eve /home/agent \
     && chmod 2775 /workspace /tmp/.eve \
