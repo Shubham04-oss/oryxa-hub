@@ -1046,6 +1046,58 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal(harness.ctx.container.running, false);
     });
 
+    type Turned = { status: number; ok?: boolean; changed?: boolean; code?: string };
+    const turn = async (vm: InstanceType<typeof UserVm>, to: "stop" | "wake"): Promise<Turned> => {
+      const answer = await vm.fetch(await signedPost(`/v1/vm/${to}`, {}));
+      return { status: answer.status, ...((await answer.json()) as Omit<Turned, "status">) };
+    };
+
+    test("or at once when the person stops it, and wakes with its files", async () => {
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: { "/backup/export": () => cfResponse("files") },
+      });
+      const vm = await newVm(harness);
+      assert.deepEqual(await turn(vm, "stop"), { status: 200, ok: true, changed: false });
+      assert.equal(harness.startTokens.length, 0, "stopping one that sleeps does not wake it");
+
+      await openPage(vm);
+      assert.deepEqual(await turn(vm, "stop"), { status: 200, ok: true, changed: true });
+      assert.equal(harness.ctx.container.running, false);
+      assert.ok(saved(harness));
+
+      assert.deepEqual(await turn(vm, "wake"), { status: 200, ok: true, changed: true });
+      assert.equal(harness.startTokens.length, 2);
+      const restored = harness.daemonHits.filter(({ path }) => path.startsWith("/backup/restore"));
+      assert.equal(restored.length, 2, "both halves of what was saved");
+      assert.deepEqual(await turn(vm, "wake"), { status: 200, ok: true, changed: false });
+      assert.equal(harness.startTokens.length, 2);
+    });
+
+    test("but not when the person stops it and its files cannot be saved", async () => {
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: { "/backup/export": () => cfResponse("{}", { status: 500 }) },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      const { status, code } = await turn(vm, "stop");
+      assert.deepEqual([status, code], [503, "not_saved"]);
+      assert.equal(harness.ctx.container.running, true, "stopping now would lose them");
+    });
+
+    test("stopped after a new version of the Worker came, it is saved first all the same", async () => {
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: { "/backup/export": () => cfResponse("files") },
+      });
+      await openPage(await newVm(harness));
+      const newer = await newVm(harness);
+      assert.equal((await turn(newer, "stop")).changed, true);
+      assert.equal(harness.ctx.container.running, false);
+      assert.ok(saved(harness));
+    });
+
     test("though a save that takes the object down with it left its row behind", async (t) => {
       mock.timers.enable({ apis: ["Date"], now: START });
       t.after(() => mock.timers.reset());

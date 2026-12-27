@@ -14,7 +14,13 @@ import {
 } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { answer, body, refuse } from "#lib/auth-routes.ts";
-import { BrowserUnavailable, type Control, handOver, liveView } from "#lib/browser.ts";
+import {
+  BrowserUnavailable,
+  type Control,
+  handOver,
+  liveView,
+  turnComputer,
+} from "#lib/browser.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
@@ -493,6 +499,15 @@ function controlIn(input: Record<string, unknown>): Control {
   return control;
 }
 
+/** Whether the person's cloud computer is to be on. */
+function onIn(input: Record<string, unknown>): boolean {
+  const { on } = input;
+  if (!strictKeys(input, ["on"]) || typeof on !== "boolean") {
+    throw refuse(400, "invalid_computer", "A computer is woken or stopped.");
+  }
+  return on;
+}
+
 /** The answer to one item: one of its choices, or the person's own words. */
 function answerIn(input: Record<string, unknown>): Given {
   const { optionId } = input;
@@ -890,6 +905,30 @@ export function hubHandlers(
             person: person.personId,
             type: "browser.handed",
             data: { to },
+          }),
+        );
+      }
+      return answer(200, { ok: true });
+    }),
+
+    /** Stop and Wake it, for the person's own cloud computer: their VM holds which, as above. */
+    turnComputer: route(async (request, person, { waitUntil }) => {
+      const on = onIn(await body(request));
+      const changed = await turnComputer(person, on).catch(noBrowser);
+      if (changed === undefined) {
+        throw refuse(404, "computer_not_found", "This hub has no cloud computers.");
+      }
+      const time = now();
+      if (changed) {
+        waitUntil(
+          publish({
+            id: eventId("computer.turned", person.personId, time),
+            version: 1,
+            time,
+            org: person.orgId,
+            person: person.personId,
+            type: "computer.turned",
+            data: { on },
           }),
         );
       }

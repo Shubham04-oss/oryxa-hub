@@ -299,6 +299,8 @@ const handOverSchema = z.object({
   control: z.enum(["agent", "person"]),
 });
 
+const turnedSchema = z.object({ changed: z.boolean() });
+
 const browserStatusSchema = z.object({
   vmId: z.string(),
   control: z.enum(["agent", "person"]),
@@ -1157,6 +1159,20 @@ export function vmClient(settings: VmSettings) {
         parse: (data) => handOverSchema.parse(data),
       });
       return result as { readonly changed: boolean; readonly control: VmControl };
+    },
+
+    /** Wakes the person's computer, or saves it and stops it: whether that changed anything. */
+    async turn(person: Pick<Person, "orgId" | "personId">, on: boolean): Promise<boolean> {
+      const changed = await rpc({
+        person,
+        method: "POST",
+        path: on ? "/v1/vm/wake" : "/v1/vm/stop",
+        body: {},
+        // Its files are fetched, or saved, before it answers.
+        timeoutMs: 90_000,
+        parse: (data) => turnedSchema.parse(data).changed,
+      });
+      return changed as boolean;
     },
 
     async browserStatus(

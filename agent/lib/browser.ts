@@ -109,6 +109,11 @@ export async function handOver(
   return changed;
 }
 
+/** Wakes the person's cloud computer, or saves it and stops it: whether that changed anything. */
+export async function turnComputer(person: Person, on: boolean): Promise<boolean> {
+  return backend().turn(person, on);
+}
+
 /** What a tool hands on of its call: whose conversation it is, and when to stop. */
 type Call = Pick<ToolContext, "session" | "abortSignal">;
 

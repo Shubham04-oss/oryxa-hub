@@ -623,6 +623,11 @@ export class UserVm extends Container<Env> {
     }
     // Used again while it was being saved: stopping now would cut that off.
     if (this.nowMs() - this.#lastUsedMs() < IDLE_MS) return;
+    await this.#sleep();
+  }
+
+  /** Stops it, saved as it is by now. */
+  async #sleep(): Promise<void> {
     if (this.#control() === "person") {
       this.#resetControlMeta();
     }
@@ -896,6 +901,20 @@ export class UserVm extends Container<Env> {
       }
     }
 
+    // The person stops it now rather than in 10 minutes. Whatever runs on it ends.
+    if (request.method === "POST" && url.pathname === "/v1/vm/stop") {
+      if (isWiped || !this.#isContainerRunning()) return json(200, { ok: true, changed: false });
+      // This object may be newer than the machine: until it knows whose files are on it, it saves none.
+      await this.#ensureReady(orgId, personId);
+      try {
+        await this.#backupAll();
+      } catch {
+        return json(503, { ok: false, code: "not_saved", error: "Its files could not be saved." });
+      }
+      await this.#sleep();
+      return json(200, { ok: true, changed: true });
+    }
+
     // Only an authenticated active-work call after a wipe provisions a fresh container under a
     // new wipe_epoch (preserving used_jti and container_schedules).
     if (isWiped) {
@@ -906,7 +925,12 @@ export class UserVm extends Container<Env> {
     const requestWipeEpoch = this.#currentWipeEpoch();
     this.#lastRequestMs = this.nowMs();
     this.#used();
+    const wasAwake = this.#isAwake();
     await this.#ensureReady(orgId, personId);
+
+    if (request.method === "POST" && url.pathname === "/v1/vm/wake") {
+      return json(200, { ok: true, changed: !wasAwake });
+    }
 
     if (isExecWsUpgrade) {
       if (this.#getMeta("wiped") !== "1" && this.#currentWipeEpoch() === requestWipeEpoch) {
