@@ -21,6 +21,10 @@ const WEB = "https://app.test";
 const KEY = "a1".repeat(32);
 /** On these words our cloud's model, which is a stand-in, looks at the computer. */
 const LOOK = "Look at the computer";
+const SEND = "gmail__GMAIL_SEND_EMAIL";
+const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
+/** And on these it sends an email, which waits for a yes. */
+const MAIL = "Send the email";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 async function until<T>(what: string, find: () => T | undefined, ms = 20_000): Promise<T> {
@@ -116,9 +120,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
           `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
         );
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
-      if (last?.role === "user" && JSON.stringify(last.content).includes(LOOK)) {
+      const words = last?.role === "user" ? JSON.stringify(last.content) : "";
+      if (words.includes(LOOK) || words.includes(MAIL)) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
-        const call = { index: 0, id: "call_0", type: "function", function: look };
+        const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
+        const run = words.includes(MAIL) ? mail : look;
+        const call = { index: 0, id: "call_0", type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
         say({ delta: {}, finish_reason: "tool_calls" });
       } else {
@@ -209,6 +216,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...work, ...more };
     const began = await hub("POST", "session", { message: "Go on" }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
+    return { sessionId, ...follow(sessionId) };
+  }
+
+  /** What a chat says, and the Mac's end of it. */
+  function follow(sessionId: string) {
     const facts: Fact[] = [];
     // eve ends a stream after a minute, and its own client opens the next, as the web app does.
     const session = new Client({ baseUrl: url, headers }).sessions.attach(sessionId);
@@ -232,7 +244,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       assert.equal(heard.status, 200);
       return down;
     };
-    return { sessionId, facts, step };
+    return { facts, step };
   }
 
   /** The same, where the Mac then uses one tool by its name. */
@@ -267,9 +279,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     };
   }
 
-  const SEND = "gmail__GMAIL_SEND_EMAIL";
   const DRAFT = "gmail__GMAIL_CREATE_EMAIL_DRAFT";
-  const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 
   test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
     const turn = await using(SEND, email, "do_anything");
@@ -375,7 +385,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       [[write, text("Written."), wrote()], "Written.\n\nDone."],
       [[write, wrote("refused")], "The last step was not run."],
       [[write, wrote("failed")], "The last step failed."],
-      [[write, ask], "Who for?\n\nThe last step did not finish."],
+      [[write, ask], "Who for?\n\nThe last step is still running."],
       [[ask, write, wrote()], "I still need your answer."],
     ];
     const chats = ends.map(async ([said, last]) => {
@@ -393,6 +403,28 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const said = facts.filter(({ type }) => type === "content.completed").at(-1);
       assert.equal(String(said?.data.value).trim(), last);
     }
+  });
+
+  test("a yes typed with Claude picked runs our cloud's action once, and the Mac goes on from it", async () => {
+    const began = await hub("POST", "session", { message: MAIL });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts, step } = follow(sessionId);
+    await until("a question", () => facts.find(({ type }) => type === "interaction.opened"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Approve" }, seat);
+    const down = await until("the Mac's step", () =>
+      downs.find((one) => one.type === "turn" && one.session === sessionId),
+    );
+    assert.ok(down.type === "turn");
+    assert.match(down.about, /\n- gmail__GMAIL_SEND_EMAIL: done$/);
+    await step(down.at, [
+      { type: "text", text: "It is sent." },
+      { type: "end", end: "done" },
+    ]);
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    const said = facts.filter(({ type }) => type === "content.completed").at(-1);
+    assert.equal(said?.data.value, "It is sent.");
+    assert.equal(composio.used.length, 1);
   });
 
   test("our cloud's model sees the computer's screen right after its step, and never again", async () => {

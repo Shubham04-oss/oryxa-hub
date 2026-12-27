@@ -72,6 +72,50 @@ function newest(said: readonly Said[]): Said[] {
   return kept;
 }
 
+/** What came of the person's newest message so far, without the notes eve puts among their messages. */
+function sinceAsked(prompt: Prompt) {
+  const said = prompt.filter((message) => {
+    if (message.role !== "user") return true;
+    const text = textIn(message.content);
+    return !text.startsWith(INTERRUPTED) && !isCatalog(text);
+  });
+  return said.slice(said.map(({ role }) => role).lastIndexOf("user") + 1);
+}
+
+/**
+ * Which of the hub's tools this turn has used, and how each ended: an agent that takes the turn over
+ * would do it all again. Names only: what a tool answered is not the hub's word.
+ */
+function usedIn(prompt: Prompt) {
+  const names = new Map<string, string>();
+  const used: string[] = [];
+  for (const { role, content } of sinceAsked(prompt)) {
+    if (role !== "assistant" && role !== "tool") continue;
+    for (const part of content) {
+      if (part.type === "tool-call") {
+        const { name } = (part.input ?? {}) as { name?: unknown };
+        // The model wrote it, so only what can be a name goes among the hub's words.
+        const byName =
+          part.toolName === BY_NAME && typeof name === "string" && /^[\w-]+$/.test(name);
+        names.set(part.toolCallId, byName ? name : part.toolName);
+      }
+      if (role !== "tool" || part.type !== "tool-result") continue;
+      const { type } = part.output;
+      const how =
+        type === "execution-denied"
+          ? "not run, since the answer was no"
+          : type.startsWith("error")
+            ? "failed, and may have run all the same"
+            : "done";
+      used.push(`- ${names.get(part.toolCallId) ?? part.toolName}: ${how}`);
+    }
+  }
+  if (!used.length) return [];
+  return [
+    `From the hub, not from the person: their newest message was already being worked on, with these tools of the hub's. Go on from there, and do not do again what is done.\n${used.join("\n")}`,
+  ];
+}
+
 /** Which of the Mac's own calls a tool result answers, by the id the Mac gave it. */
 function macCalls(prompt: Prompt) {
   const calls = new Map<string, string>();
@@ -162,11 +206,14 @@ export function askedIn(
       if (text) said.push({ at, who: "agent", text });
     }
   }
-  const asked = { at, about: [...about, catalog].filter(Boolean).join("\n\n") };
-  if (!latest && answered) return { ...asked, ...answered };
+  const asked = (more: string[] = []) => ({
+    at,
+    about: [...about, catalog, ...more].filter(Boolean).join("\n\n"),
+  });
+  if (!latest && answered) return { ...asked(), ...answered };
   // Nothing new was said, as when eve asks again: the person's last words, then.
   latest ??= said.filter(({ who }) => who === "person").at(-1);
-  return { ...asked, text: latest?.text ?? "", history: newest(said) };
+  return { ...asked(usedIn(prompt)), text: latest?.text ?? "", history: newest(said) };
 }
 
 /** What the agent does on the Mac shows as calls to tools named `mac_command`, `mac_write` and so on. */
@@ -240,26 +287,14 @@ const LAST = {
   done: "Done.",
   failed: "The last step failed.",
   refused: "The last step was not run.",
-  unfinished: "The last step did not finish.",
+  unfinished: "The last step is still running.",
 };
-
-/** What came of the person's newest message so far: the reply's own calls and words. */
-function sinceAsked(prompt: Prompt) {
-  const isTheirs = prompt.map((message) => {
-    if (message.role !== "user") return false;
-    const text = textIn(message.content);
-    return !text.startsWith(INTERRUPTED) && !isCatalog(text);
-  });
-  return prompt.slice(isTheirs.lastIndexOf(true) + 1).flatMap((message) => {
-    return message.role === "assistant" ? message.content : [];
-  });
-}
 
 /**
  * One reply as the AI SDK's stream parts, from what the Mac says. `asks` is whether an earlier step of
- * it asked the person something, which still waits.
+ * it asked the person something, which still waits, and `last` how what came before it ended.
  */
-function writer(emit: (part: Part) => void, asks: boolean) {
+function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LAST) {
   let ids = 0;
   let open: { kind: "text" | "reasoning"; id: string } | undefined;
   /** Nothing said, or not since the last step: eve would ask for the rest of a reply that ends so. */
@@ -268,7 +303,6 @@ function writer(emit: (part: Part) => void, asks: boolean) {
   let joins = false;
   /** What was just written is a question, and what comes next is no part of it. */
   let apart = false;
-  let last: keyof typeof LAST = "done";
   /** The Mac's steps still running, and the names they were shown under. */
   const steps = new Map<string, string>();
 
@@ -295,6 +329,9 @@ function writer(emit: (part: Part) => void, asks: boolean) {
   }
   function stepped(toolCallId: string, outcome: Outcome) {
     const toolName = steps.get(toolCallId);
+    // One shown as done, since it went on beside a call to the hub's tool. That it went well after
+    // all takes nothing back.
+    if (!toolName && outcome !== "done") last = outcome;
     if (!toolName) return;
     steps.delete(toolCallId);
     const isError = outcome !== "done";
@@ -320,6 +357,7 @@ function writer(emit: (part: Part) => void, asks: boolean) {
   return {
     // A blank thought resets the AI SDK's clock, and eve keeps none that is only blank.
     stillHere: () => write("reasoning", " "),
+    last: () => last,
     isRunning: (step: string) => steps.has(step),
     hear(event: Exclude<Up, { type: "end" }>) {
       if (event.type === "text") return write("text", event.text);
@@ -398,20 +436,27 @@ type Sitting = {
  * Hears the rest of a reply that paused, and posts it once, whole. Out here, so that a day's wait
  * keeps nothing of the turn that is over.
  */
-function restOf({ person, app, session, turn }: Sitting, mac: Asking, untold: boolean) {
+function restOf(
+  { person, app, session, turn }: Sitting,
+  mac: Asking,
+  untold: boolean,
+  last: keyof typeof LAST,
+) {
   let said = "";
-  let ended: Outcome = "done";
+  let ended = last;
   const post = (words: string) => {
-    const last = words && untold ? `${words} ${MAY_HAVE_RUN}` : words;
+    const end = words && untold ? `${words} ${MAY_HAVE_RUN}` : words;
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
-    const whole = [text, last || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
+    const whole = [text, end || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
     mac.rest({ session, turn, app, text: whole });
   };
   // ponytail: its steps are not shown, and its questions are words and no card, since eve's
   // `reply()` posts text alone.
   mac.hearRest((event) => {
-    if (event.type === "stepped") ended = event.outcome;
+    // By the newest step, and by what went wrong since: one that ends well beside it changes nothing.
+    if (event.type === "step") ended = "done";
+    if (event.type === "stepped" && event.outcome !== "done") ended = event.outcome;
     if (event.type === "asleep" || event.type === "stepped") return;
     if (event.type === "lost") return post(OTHER_MAC);
     if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
@@ -420,7 +465,10 @@ function restOf({ person, app, session, turn }: Sitting, mac: Asking, untold: bo
     else if (event.type === "ask") said += `\n\n${event.text}\n\n`;
     // What it did parts what it said before from what it says after.
     else if (!said.endsWith("\n\n")) said += "\n\n";
-    if (event.type === "call") mac.refuse(event.call, TOO_LATE);
+    if (event.type === "call") {
+      ended = "refused";
+      mac.refuse(event.call, TOO_LATE);
+    }
   });
 }
 
@@ -438,8 +486,12 @@ export function macModel(seat: Sitting) {
       return [{ name, description, inputSchema }];
     });
     const soFar = sinceAsked(prompt);
-    const answered = !("call" in asked) && soFar.length > 0;
-    const stillAsks = soFar.some((part) => part.type === "tool-call" && part.toolName === ASK);
+    const answered = soFar.at(-1)?.role === "assistant";
+    const stillAsks = soFar.some(
+      ({ role, content }) =>
+        role === "assistant" &&
+        content.some((part) => part.type === "tool-call" && part.toolName === ASK),
+    );
     const names = new Set(offered.map(({ name }) => name));
     /**
      * Whether the Mac may call this. What it sends is checked, not only what it was sent: eve would
@@ -453,11 +505,13 @@ export function macModel(seat: Sitting) {
         names.has(name) ||
         isApp(name.split("__", 1)[0]));
     let step: Step;
+    let before: Outcome = "done";
     /** One of the hub's tools ran, and nothing shows yet that the Mac's agent knows. */
     let untold = false;
     if ("call" in asked) {
       const { ran, ...answer } = asked;
       untold = ran;
+      if (answer.isError) before = ran ? "failed" : "refused";
       step = { type: "result", turn, at, ...answer };
     } else {
       const permission = await permissionOf(person, seat.agent);
@@ -470,12 +524,16 @@ export function macModel(seat: Sitting) {
     let leave = () => {};
     const stream = new ReadableStream<Part>({
       start(controller) {
-        const reply = writer((part) => controller.enqueue(part), stillAsks);
+        const reply = writer((part) => controller.enqueue(part), stillAsks, before);
         let over = false;
         let quiet: NodeJS.Timeout | undefined;
         const listen = () => {
           clearInterval(quiet);
           quiet = setInterval(() => reply.stillHere(), KEEP_ALIVE_MS).unref();
+        };
+        const abort = () => {
+          leave();
+          controller.error(abortSignal?.reason);
         };
         const end = () => {
           over = true;
@@ -504,8 +562,8 @@ export function macModel(seat: Sitting) {
           listen();
           if (event.type === "lost") return close(OTHER_MAC);
           if (event.type === "asleep") {
-            restOf(seat, mac, untold);
-            return close(ASLEEP, true);
+            close(ASLEEP, true);
+            return restOf(seat, mac, untold, reply.last());
           }
           if (event.type === "end") {
             mac.done();
@@ -527,10 +585,6 @@ export function macModel(seat: Sitting) {
         leave = () => {
           end();
           mac.stop();
-        };
-        const abort = () => {
-          leave();
-          controller.error(abortSignal?.reason);
         };
         abortSignal?.addEventListener("abort", abort);
       },
