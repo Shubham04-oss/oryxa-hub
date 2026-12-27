@@ -38,8 +38,14 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   | `agent` | commands, Terminal, Files | `/workspace`, the two small screens |
   | `screen` | the small screens | the main screen with a limited key: no typed keys, no pictures |
 
-  Known limits: only a US keyboard's characters reach Terminal and Files, nothing can be pasted into
-  them yet, and Files has no viewer for what it lists. A program left running in Terminal does not
+  The small screens have clipboards of their own. What the person pastes (⌘V, up to 256 KB) is lent to
+  the one of the two that has the keys, just before the key gets there, and to neither when the browser
+  has them. Once the agent has the computer again, nothing that was pasted, or copied in the browser, is
+  left for it.
+
+  Known limits: only a US keyboard's characters can be typed in Terminal and Files (any can be pasted),
+  nothing copied there can be pasted elsewhere yet, and Files has no viewer for what it lists. Ctrl+V
+  pastes in Terminal too, so a program there never gets it. A program left running in Terminal does not
   keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
 - **Mouse and keys (`daemon/hands.ts`)**: `/browser/computer` takes one step of the agent's and answers
   with a picture of the screen (`maim`). On a web page it goes through Playwright, never the screen, only

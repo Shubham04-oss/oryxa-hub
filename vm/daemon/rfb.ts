@@ -14,6 +14,18 @@ export class RfbProtocolError extends Error {
   readonly closeCode = 1002;
 }
 
+/** The Extended Clipboard's way to say that there is text, which is asked for when somebody pastes. */
+const CLIPBOARD_NOTIFY = 0x08000000;
+
+/** Whether the person offers text to paste with this frame. */
+export const offersText = (frame: Buffer): boolean =>
+  frame[0] === 6 &&
+  (frame.readInt32BE(4) >= 0 || (frame.length >= 12 && (frame.readUInt32BE(8) & CLIPBOARD_NOTIFY) !== 0));
+
+/** Whether a frame must not overtake such an offer: a key, the mouse, or the next one. */
+export const waitsForText = (frame: Buffer): boolean =>
+  frame[0] === 4 || frame[0] === 5 || (frame[0] === 255 && frame[1] === 0) || offersText(frame);
+
 type RfbPhase = "version" | "security" | "clientInit" | "messages";
 
 /**

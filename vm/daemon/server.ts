@@ -23,7 +23,7 @@ import {
   type FsResult,
   PathRefused,
 } from "./fs-helper.ts";
-import { RfbClientFilter, RfbProtocolError } from "./rfb.ts";
+import { offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "./rfb.ts";
 
 export { confinePathForRoots, PathRefused };
 
@@ -1552,7 +1552,11 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
           error: "Invalid control value.",
         });
       }
+      const before = control;
       control = body.control;
+      if (control === "agent" && before === "person" && alive(xvncProc)) {
+        await Promise.race([desktop.forgetText(), delay(2_000)]);
+      }
       if (control === "person") {
         activeBrowserAbort?.abort(new PageHeld());
         // Wait briefly for any aborted in-flight browser step to settle before handing control over.
@@ -1943,12 +1947,28 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     wss.handleUpgrade(req, socket, head, (ws) => {
       const rfb: Socket = createConnection(vncSocketPath);
       const filter = new RfbClientFilter();
+      /** What came after an offer of text, while that is lent to the window that has the keys. */
+      let waiting: Buffer[] | undefined;
+      const pass = (frames: Buffer[]) => {
+        for (const frame of frames) {
+          if (waiting && waitsForText(frame)) {
+            waiting.push(frame);
+            continue;
+          }
+          rfb.write(frame);
+          if (!offersText(frame)) continue;
+          waiting = [];
+          void Promise.race([desktop.lendText().catch(() => {}), delay(2_000)]).then(() => {
+            const next = waiting ?? [];
+            waiting = undefined;
+            if (currentControl() === "person" && !rfb.destroyed) pass(next);
+          });
+        }
+      };
       ws.on("message", (data: RawData) => {
         const buf = rawDataToBuffer(data);
         try {
-          for (const frame of filter.push(buf, currentControl() === "agent")) {
-            rfb.write(frame);
-          }
+          pass(filter.push(buf, currentControl() === "agent"));
         } catch (error) {
           rfb.destroy();
           if (ws.readyState === ws.OPEN) {

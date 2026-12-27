@@ -1,6 +1,6 @@
 // The desktop on the machine's screen: the wallpaper, the bar at the top, the dock, and the two
 // programs a person or their agent can open beside the browser.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, watch } from "node:fs";
 import { chmod, mkdir, rm } from "node:fs/promises";
@@ -54,12 +54,13 @@ export function screenCommand(name: AppName): string[] {
   ];
 }
 
+const AS_AGENT = ["sudo", "-n", "-u", "agent", "-g", "agent", "--", "/usr/bin/env", "-i"];
+
 /** Offline, as the agent's own commands are until the person says yes: it is the same user. */
 export function appCommand(name: AppName): string[] {
   const { display, run } = APPS[name];
   return [
-    ...["sudo", "-n", "-u", "agent", "-g", "agent", "--"],
-    ...["/usr/bin/env", "-i", "-C", "/workspace", "PATH=/usr/local/bin:/usr/bin:/bin"],
+    ...[...AS_AGENT, "-C", "/workspace", "PATH=/usr/local/bin:/usr/bin:/bin"],
     ...["HOME=/home/agent", "LANG=C.UTF-8", "GTK_THEME=Adwaita:dark", "NO_AT_BRIDGE=1"],
     // Plain cursors: to show any other, the small screen would need more than its limited key gives.
     "XCURSOR_CORE=1",
@@ -87,6 +88,15 @@ async function done(command: string[], env: NodeJS.ProcessEnv): Promise<void> {
   });
 }
 
+/** What one says; nothing when it fails or takes long. */
+const said = (command: string[], env: NodeJS.ProcessEnv): Promise<string> =>
+  new Promise((resolve) => {
+    const [program, ...args] = command as [string, ...string[]];
+    execFile(program, args, { env, timeout: 1_000 }, (error, out) => resolve(error ? "" : out));
+  });
+
+const CLIPBOARD = ["xclip", "-selection", "clipboard"];
+
 export function createDesktop(options: {
   /** What a program needs to use the main screen as `vm`. */
   env(): NodeJS.ProcessEnv;
@@ -98,6 +108,9 @@ export function createDesktop(options: {
   const panels = new Map<string, ChildProcess>();
   const apps = new Map<AppName, Promise<void>>();
   const running = new Set<ChildProcess>();
+  /** What holds the text a small screen was lent: it can be pasted for as long as that runs. */
+  const lent = new Map<AppName, ChildProcess>();
+  let forgotten = 0;
   let dock: FSWatcher | undefined;
   let timeZone: string | undefined;
 
@@ -122,6 +135,12 @@ export function createDesktop(options: {
   /** Brings a window to the front, also one that was put away. */
   const raise = (windowClass: string) =>
     done(["wmctrl", "-x", "-a", windowClass], options.env()).catch(() => {});
+
+  function takeBack(name: AppName): void {
+    const holder = lent.get(name);
+    lent.delete(name);
+    if (holder) options.kill(holder);
+  }
 
   async function run(name: AppName): Promise<void> {
     const key = `${KEYS_DIR}/${name}`;
@@ -153,6 +172,8 @@ export function createDesktop(options: {
     await Promise.race([screenGone, appGone]);
     options.kill(app);
     running.delete(app);
+    // It uses the screen as well, which stays for as long as anything does.
+    takeBack(name);
     await screenGone;
   }
 
@@ -195,6 +216,53 @@ export function createDesktop(options: {
       for (const part of drawn) if (part.status === "rejected") console.error("[desktop]", part.reason);
     },
 
+    /**
+     * Terminal and Files have clipboards of their own, so what the person is about to paste is lent to
+     * the one that has the keys. Only to that one, and to neither when the browser has them: the
+     * agent's programs can read it there.
+     */
+    async lendText(): Promise<void> {
+      const before = forgotten;
+      const active = ["sh", "-c", 'xprop -id "$(xdotool getactivewindow)" WM_CLASS'];
+      const name = /= "(terminal|files)", "Xephyr"$/m.exec(await said(active, options.env()))?.[1] as AppName | undefined;
+      if (!name) return;
+      const text = await said([...CLIPBOARD, "-o", "-t", "UTF8_STRING"], options.env());
+      if (before !== forgotten || !apps.has(name)) return;
+      takeBack(name);
+      if (!text) return;
+      const { display } = APPS[name];
+      const [sudo, ...args] = [...AS_AGENT, "PATH=/usr/bin:/bin", `DISPLAY=${display}`, `XAUTHORITY=${KEYS_DIR}/${name}`];
+      // Spoken aloud, it stays with us instead of going on by itself, and says when it is ready.
+      const holder = spawn(sudo as string, [...args, ...CLIPBOARD, "-i", "-verbose"], {
+        detached: true,
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      lent.set(name, holder);
+      holder.stdin.on("error", () => {});
+      holder.stdin.end(text);
+      await new Promise<void>((ready) => {
+        holder.once("error", () => ready());
+        holder.once("exit", () => ready());
+        let heard = "";
+        holder.stderr.on("data", (part) => {
+          heard += part;
+          if (heard.includes("Waiting for")) ready();
+        });
+      });
+    },
+
+    /** What the person pasted, or copied in the browser, is not left for the agent, who could paste it anywhere. */
+    async forgetText(): Promise<void> {
+      forgotten += 1;
+      const holders = [...lent.values()];
+      for (const name of lent.keys()) takeBack(name);
+      await Promise.all([
+        // Its input is empty, and so is what it holds from here on.
+        done([...CLIPBOARD, "-i"], options.env()).catch(() => {}),
+        ...holders.map((holder) => alive(holder) && new Promise((gone) => holder.once("exit", gone))),
+      ]);
+    },
+
     /** The clock shows the time where the person is, not where the machine is. */
     setTimeZone(zone: string): void {
       if (zone === timeZone) return;
@@ -218,7 +286,8 @@ export function createDesktop(options: {
       const drawn = [...panels.values()];
       panels.clear();
       for (const child of drawn) child.kill();
-      for (const child of running) options.kill(child);
+      for (const child of [...running, ...lent.values()]) options.kill(child);
+      lent.clear();
     },
   };
 }
