@@ -260,6 +260,17 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(pages, []);
   });
 
+  test("another Mac taking the line ends the page steps on this one", async () => {
+    const { link, lines, looking } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    lines[0]?.down(browse("one"));
+    await until(() => looking.length === 1);
+    lines[0]?.down({ type: "replaced" });
+    await settle();
+    assert.equal(looking[0]?.signal.aborted, true);
+  });
+
   test("a turn is done here, and goes back as numbered events, a line for each step", async () => {
     const { begin, emit, did, events, posts } = setUp();
     await begin({ about: "You are Atlas.", permission: "do_anything" });

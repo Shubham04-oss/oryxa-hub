@@ -265,8 +265,9 @@ tests use the same stand-in in-process; no test calls AWS.
   mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
   daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
   the last "Pay" or "Send" to the person is an instruction, not a lock.
-- The same three tools on the Mac (ORY-411): the hub sends a step only down the line of the person whose
-  verified session sent the message, and only when that message came from that very Mac. The Mac's answer
+- The same three tools on the Mac (ORY-411): the hub sends a step, be it to open, look or act, only down the
+  line of the person whose verified session sent the message, and only when that message came from that very
+  Mac: a session used from elsewhere does nothing there. The Mac's answer
   counts only on that line, for a step the hub is waiting for, and once. The rules above hold there
   too, kept by the app: `browser_act` acts only while the page is on the site the person said yes to. The
   agent's page also opens nothing on this Mac or its network, not even an address the person typed

@@ -161,17 +161,19 @@ export async function inTurn<T>(
   }
 }
 
-/** One step in the app on the person's Mac, or nothing when it is not there to do it. */
+/** One step in the app on the Mac the person wrote from, or nothing when it is not there to do it. */
 async function onMac(person: Person, call: Call, step: PageStep): Promise<Seen | undefined> {
+  if (call.session.auth.current?.attributes.mac_browser !== "yes") return undefined;
   const answer = await browseOnMac(person, call.session.id, step, call.abortSignal);
   if (answer === "away") return undefined;
+  // Whatever came of it: a page that is slow to come is there the next time.
+  browserState.update((state) => (state.id === MAC ? state : { ...state, id: MAC }));
   if ("error" in answer) {
     const { error } = answer;
     if (error.why === "refused") throw new PageRefused(error.words);
     if (error.why === "slow") throw new DOMException("", "TimeoutError");
     throw new Error(error.words);
   }
-  browserState.update((state) => (state.id === MAC ? state : { ...state, id: MAC }));
   return { browser: MAC, ...answer.page };
 }
 
@@ -180,17 +182,15 @@ async function stillOnMac(person: Person, call: Call, step: PageStep): Promise<S
   const seen = await onMac(person, call, step);
   if (seen) return seen;
   throw new PageRefused(
-    "The page was open in the app on the person's Mac, which is not connected now. Open it again.",
+    "The page was open in the app on the person's Mac, which is away now or not where they wrote from. Open it again.",
   );
 }
 
 /** Opens an address: at the Mac the person wrote from, if its app can, or in their VM browser. */
 export function openPage(address: string, person: Person, call: Call): Promise<Seen> {
   return inTurn(call, async () => {
-    if (call.session.auth.current?.attributes.mac_browser === "yes") {
-      const seen = await onMac(person, call, { do: "open", url: address });
-      if (seen) return seen;
-    }
+    const seen = await onMac(person, call, { do: "open", url: address });
+    if (seen) return seen;
     const vm = backend();
     const id = vm.vmIdFor(person);
     const page = await vm.browserOpen(person, address, { signal: call.abortSignal });

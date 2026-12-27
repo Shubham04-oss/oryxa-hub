@@ -5,7 +5,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { WebContents } from "electron";
 import type { Act } from "../../agent/lib/mac-link.ts";
-import { type AxNode, holdsSecret, pageText, things } from "./page-text.ts";
+import { type AxNode, filledIn, isDots, pageText, things } from "./page-text.ts";
 
 /** One command of the protocol, as Electron's `debugger.sendCommand` takes it. */
 export type Send = <Answer = Record<string, unknown>>(
@@ -25,12 +25,15 @@ const COMES_MS = 20_000;
 const FILLS_MS = 3_000;
 /** It has nothing more to fetch once it asked for nothing this long. */
 const QUIET_MS = 500;
+/** How long a page that is not stuck may take for the smallest thing. */
+const ANSWERS_MS = 1_000;
 const WORDS = /^(Script|Stylesheet|XHR|Fetch)$/;
 
 /** As in vm/daemon/server.ts: the agent never types in these, nor reads a page with one filled in. */
+const HINTS = ["password", "one-time-code", "cc-"];
 const SECRET = [
   "input[type=password]",
-  ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
+  ...HINTS.map((hint) => `input[autocomplete*="${hint}" i]`),
 ].join(", ");
 
 /** A page's site as a person says it, as agent/lib/browser.ts has it. */
@@ -58,15 +61,26 @@ async function apart(send: Send): Promise<number> {
 
 type Result = { result: { value?: unknown }; exceptionDetails?: unknown };
 
+/** Whether a password, a code or a card is filled in there: asked of the browser, as a page can hide a field. */
+async function isSecret(send: Send, node: AxNode): Promise<boolean> {
+  if (isDots(node)) return true;
+  const { backendDOMNodeId: backendNodeId } = node;
+  if (!backendNodeId) return false;
+  const { node: field } = await send<{ node: { nodeName: string; attributes?: string[] } }>(
+    "DOM.describeNode",
+    { backendNodeId },
+  );
+  const { nodeName, attributes = [] } = field;
+  const at = attributes.findIndex((name, i) => i % 2 === 0 && name === "autocomplete");
+  const hint = at < 0 ? "" : (attributes[at + 1] ?? "").toLowerCase();
+  return nodeName === "INPUT" && HINTS.some((secret) => hint.includes(secret));
+}
+
 export async function read(send: Send): Promise<{ text: string; truncated: boolean }> {
-  const { result, exceptionDetails } = await send<Result>("Runtime.evaluate", {
-    contextId: await apart(send),
-    expression: `[...document.querySelectorAll(${JSON.stringify(SECRET)})].some((field) => field.value !== "")`,
-    returnByValue: true,
-  });
   const nodes = await tree(send);
-  // Not known to be free of one is not free of one.
-  if (exceptionDetails || result.value !== false || holdsSecret(nodes))
+  // One that is gone by now throws, and the page is read again.
+  const secrets = await Promise.all(filledIn(nodes).map((node) => isSecret(send, node)));
+  if (secrets.includes(true))
     return {
       text: "(not read: a password, code or card is filled in. Ask the person to finish that part themselves.)",
       truncated: false,
@@ -103,11 +117,24 @@ const WHAT = `function () {
     off: !!this.disabled || this.ariaDisabled === "true",
   };
 }`;
-const SELECT_ALL = `function () {
+/** Whether the keys go to it, or to what it is a part of. */
+const HAS_KEYS = `const hasKeys = () => { const at = this.getRootNode().activeElement;
+  return at === this || !!at?.isContentEditable && at.contains(this); };`;
+/**
+ * In one go, and by the page's own document: a page that moves the keys to a frame of another site then
+ * can't have the words typed there.
+ */
+const WRITE = `function (text) {
+  ${HAS_KEYS}
   this.focus();
   if (this.select) this.select();
   else this.ownerDocument.getSelection().selectAllChildren(this);
+  if (!hasKeys()) return false;
+  if (text) this.ownerDocument.execCommand("insertText", false, text);
+  else this.ownerDocument.execCommand("delete");
+  return true;
 }`;
+const KEEPS = `function () { ${HAS_KEYS} return hasKeys(); }`;
 const CHANGED = `this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   this.dispatchEvent(new Event("change", { bubbles: true }));`;
 const PICK = `function (value) {
@@ -127,8 +154,13 @@ const CHOOSE = `function (label) {
   ${CHANGED}
   return true;
 }`;
-/** Whether a click there lands on it, or on the label that stands for it. */
+/**
+ * Whether a click there lands on it, or on the label that stands for it. Then hears of the next press, by
+ * the first event there is of one: a page can call off those that follow.
+ */
 const LANDS = `function (x, y) {
+  globalThis.pressed = false;
+  addEventListener("pointerdown", () => { pressed = true }, { capture: true, once: true });
   const at = this.getRootNode().elementFromPoint(x, y);
   return !!at && (this.contains(at) || at.contains(this) && at.childElementCount === 1 || at.closest("label")?.control === this);
 }`;
@@ -186,29 +218,32 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
         throw new Refused("It does not take that. A date is 2026-01-31, and a time 14:30.");
     } else {
       if (!what.writes) throw new Refused("Nothing can be typed there.");
-      await on(SELECT_ALL);
-      if (text) await send("Input.insertText", { text });
-      else await press(send, "Backspace", 8);
+      if (!(await on(WRITE, text))) throw new Refused(TOOK);
     }
-    if (wanted.enter) await press(send, "Enter", 13, "\r");
+    if (wanted.enter) {
+      if (!(await on(KEEPS))) throw new Refused(TOOK);
+      await press(send, "Enter", 13, "\r");
+    }
   } else {
     if (what.list)
       throw new Refused("It is a list: choose in it with select, by the choice’s name.");
     if (what.file) throw new Refused("Files are the person’s to add. Ask them to do that part.");
-    await click(send, backendNodeId, (x, y) => on<boolean>(LANDS, x, y));
+    await click(send, backendNodeId, on);
   }
 }
 
-async function press(send: Send, key: string, code: number, text?: string) {
+const TOOK = "The page took the keys away from it. Look at the page again.";
+
+async function press(send: Send, key: string, code: number, text: string) {
   const down = { key, code: key, windowsVirtualKeyCode: code };
-  await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...down, text });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", ...down, text });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...down });
 }
 
 async function click(
   send: Send,
   backendNodeId: number | undefined,
-  lands: (x: number, y: number) => Promise<boolean>,
+  on: <Value>(run: string, ...given: unknown[]) => Promise<Value>,
 ) {
   await send("DOM.scrollIntoViewIfNeeded", { backendNodeId }).catch(() => {});
   const { quads } = await send<{ quads: number[][] }>("DOM.getContentQuads", {
@@ -216,15 +251,47 @@ async function click(
   }).catch(() => ({ quads: [] as number[][] }));
   for (const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] of quads) {
     const [x, y] = [(x1 + x3) / 2, (y1 + y3) / 2];
-    if (!(await lands(x, y))) continue;
+    if (!(await on(LANDS, x, y))) continue;
     const at = { x, y, button: "left", clickCount: 1 };
     await send("Input.dispatchMouseEvent", { ...at, type: "mouseMoved", button: "none" });
+    // The page may have put something there as the mouse came.
+    if (!(await on(LANDS, x, y))) break;
     await send("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
-    await send("Input.dispatchMouseEvent", { ...at, type: "mouseReleased" });
+    // Or a frame of another site as it was pressed: let go elsewhere, that is no click. A page that is gone
+    // by now has no frames left.
+    const ours = await on("function () { return pressed; }").catch(() => true);
+    const away = { x: -1, y: -1 };
+    await send("Input.dispatchMouseEvent", { ...at, ...(!ours && away), type: "mouseReleased" });
+    if (!ours) break;
     return;
   }
   throw new Refused("It is hidden, or something lies over it. Look at the page again.");
 }
+
+/**
+ * Uses up what a click allows a page to do for some seconds after it, such as ask for a file: that would
+ * look like the person's own doing by then. Asking for the full screen does, and is refused (browser.ts).
+ */
+async function spend(page: WebContents) {
+  const { debugger: wire } = page;
+  const used = apart((method, params) => wire.sendCommand(method, params)).then((contextId) =>
+    wire.sendCommand("Runtime.evaluate", {
+      contextId,
+      expression: `if (navigator.userActivation.isActive) document.documentElement.requestFullscreen().catch(() => {}); 0`,
+    }),
+  );
+  await Promise.race([used.catch(() => undefined), wait(ANSWERS_MS)]);
+}
+
+/** Whether the page still answers: one that is busy with itself holds up every step after. */
+export const answers = (page: WebContents): Promise<boolean> =>
+  Promise.race([
+    page.mainFrame.executeJavaScript("0").then(
+      () => true,
+      () => false,
+    ),
+    wait(ANSWERS_MS).then(() => false),
+  ]);
 
 /** What a page did that is the person's to finish, so the agent is told instead of the Mac asking them. */
 export const DOWNLOAD = "That is a file to download, which is the person’s to do. Ask them to.";
@@ -312,15 +379,18 @@ export async function onPage<Got>(
       send("Page.setInterceptFileChooserDialog", { enabled: true }),
       // The page thinks it has the keys, which stay with the person.
       send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+      // Printing would hold the page, and ask the person how.
+      send("Page.addScriptToEvaluateOnNewDocument", { source: "window.print = () => {}" }),
     ]);
     if (goes) {
-      // A view that never held a page answers once one comes, and does what it was told in turn.
-      ready.catch(() => undefined);
+      // The page that is there may be stuck, and is about to go.
+      await Promise.race([ready.catch(() => undefined), wait(ANSWERS_MS), over]);
       void goes();
     } else await ready;
     return await work(send, settled);
   } finally {
     stopped.removeEventListener("abort", stop);
+    if (!page.isDestroyed()) await spend(page);
     if (!page.isDestroyed()) {
       page.off("did-start-navigation", leaves);
       page.off("dom-ready", comes);

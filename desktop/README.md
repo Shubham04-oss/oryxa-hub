@@ -214,9 +214,14 @@ answers in the web app's message box; its `x-oryxa-seat` header is all the page 
   - It goes straight out, so behind a company's own proxy it opens nothing, nor with a VPN that gives every
     name a made-up address; links then open in the person's own browser.
   - The agent's page has the same rules, and stricter ones: it opens nothing on this Mac or its network,
-    typed or not, and downloads nothing. It clicks and types only while its page is on the site the
-    hub names, the one the person's yes was for. A field for a password, a code or a card is the person's
-    to fill in, and a page with one filled in is not read. Each step ends within 40 seconds.
+    typed or not. It clicks and types only while its page is on the site the hub names, the one the
+    person's yes was for, and a frame of another site in it gets neither the click nor the words. A field for
+    a password, a code or a card is the person's to fill in, and a page with one filled in is not read.
+  - A click of the agent's never downloads, asks for a file or prints: those are the person's to do, and what
+    a click allows a page for some seconds after it is used up when the step ends. A page can't print at
+    all there, not for the person either: "Open in your browser" is the way round.
+  - Each of its steps ends within 40 seconds. A page that stopped answering by then is closed, so that it
+    holds up nothing after it.
   - Both pages share the person's sign-ins, so the agent sees what they are signed in to in the Browser.
   - Any program on this Mac can use that small proxy, for no more than it could reach by itself. A call a
     stranger's page makes can knock on a typed address through it, but say nothing of its own there.
@@ -280,8 +285,8 @@ pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile p
 ```
 
 Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
-`test:electron`, never at `check`. CI runs both. `PART=person` or `PART=agent` runs half of the Electron
-checks, so that the two can run at once.
+`test:electron`, never at `check`. CI runs both. `PART=person`, `PART=agent` or `PART=guards` runs one
+part of the Electron checks, so that all three can run at once.
 
 ## Build
 

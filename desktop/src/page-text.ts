@@ -32,7 +32,12 @@ const plain = (words: unknown) =>
   String(words ?? "")
     .replace(/\s+/g, " ")
     .trim();
-const roleOf = ({ role }: AxNode) => String(role?.value ?? "");
+/** Chromium's own names for the fields a date, a time or a colour goes in. */
+const PICKS = new Set(["Date", "DateTime", "InputTime", "ColorWell"]);
+const roleOf = ({ role }: AxNode) => {
+  const is = String(role?.value ?? "");
+  return PICKS.has(is) ? "textbox" : is;
+};
 
 /** What is true of it now, as `[checked] [level=2]`. */
 function states({ properties = [] }: AxNode): string {
@@ -72,8 +77,9 @@ export function pageText(nodes: readonly AxNode[]): { text: string; truncated: b
     if (role === "StaticText") return [{ words: String(node.name?.value ?? "") }];
     const name = plain(node.name?.value);
     const value = plain(node.value?.value);
-    // Its name or its value says these already.
-    const more = inside(node).filter(
+    // Its name or its value says these already, or they are the parts of a date.
+    const parts = PICKS.has(String(node.role?.value)) ? [] : inside(node);
+    const more = parts.filter(
       (piece) =>
         "lines" in piece || ![name, value].some((said) => said.includes(plain(piece.words))),
     );
@@ -115,6 +121,9 @@ export function things(nodes: readonly AxNode[], role: string, name: string): Ax
   return found;
 }
 
-/** Whether a password is filled in: Chromium gives its dots, never its letters. */
-export const holdsSecret = (nodes: readonly AxNode[]): boolean =>
-  nodes.some(({ value }) => /^•+$/.test(String(value?.value ?? "")));
+/** Everything on the page that something is filled in to. */
+export const filledIn = (nodes: readonly AxNode[]): AxNode[] =>
+  nodes.filter(({ value }) => String(value?.value ?? "") !== "");
+
+/** Whether what is filled in is a password: Chromium gives its dots, never its letters. */
+export const isDots = ({ value }: AxNode): boolean => /^•+$/.test(String(value?.value ?? ""));

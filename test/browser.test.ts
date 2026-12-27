@@ -504,8 +504,7 @@ describe("in the app on the person's Mac", () => {
     const seen = await open({ url: PAGE.url }, fromMac(PAGE.url));
     assert.deepEqual(seen, { browser: "mac", ...PAGE });
     await look({}, fromMac());
-    // Answered from elsewhere since: the page is still the one that is open.
-    await act({ ...CLICK, site: "www.example.com" }, ctx());
+    await act({ ...CLICK, site: "www.example.com" }, fromMac());
     assert.deepEqual(asked, [
       { session: "ses_abc", do: "open", url: PAGE.url },
       { session: "ses_abc", do: "look" },
@@ -523,6 +522,24 @@ describe("in the app on the person's Mac", () => {
     onTheLine(false);
     assert.equal((await open({ url: PAGE.url }, fromMac(PAGE.url))).browser, ADA_VM);
     assert.deepEqual(asked, []);
+  });
+
+  test("a message from anywhere else does nothing on the Mac", async () => {
+    onTheLine();
+    await open({ url: PAGE.url }, fromMac(PAGE.url));
+    asked = [];
+    for (const step of [() => look({}, ctx()), () => act(CLICK, ctx())])
+      await assert.rejects(async () => step(), /app on the person's Mac.*Open it again/);
+    assert.deepEqual([asked, standIn.calls], [[], []]);
+    assert.equal((await open({ url: PAGE.url }, ctx(PAGE.url))).browser, ADA_VM);
+  });
+
+  test("a page the Mac took is the Mac's, however slowly it came", async () => {
+    onTheLine();
+    answers = [{ error: { why: "slow" } }];
+    await assert.rejects(async () => open({ url: PAGE.url }, fromMac(PAGE.url)), /took too long/);
+    assert.equal((await look({}, fromMac())).browser, "mac");
+    assert.deepEqual(standIn.calls, []);
   });
 
   test("a page that went away with the Mac is said to be, and opens again on the cloud computer", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AxNode, holdsSecret, pageText, things } from "./page-text.ts";
+import { type AxNode, filledIn, isDots, pageText, things } from "./page-text.ts";
 
 type Tree = [role: string, name?: string, more?: Partial<Ax> | Tree[], children?: Tree[]];
 type Ax = { value: unknown; ignored: boolean } & Record<string, unknown>;
@@ -108,7 +108,15 @@ test("a thing is found by its role and its whole name, in the page's order", () 
 });
 
 test("a filled-in password shows, wherever on the page it is", () => {
-  assert.equal(holdsSecret(nodes(["textbox", "Password", { value: "••••" }])), true);
-  assert.equal(holdsSecret(nodes(["textbox", "Password", { value: "" }])), false);
-  assert.equal(holdsSecret(nodes(["textbox", "Note", { value: "• milk" }])), false);
+  const filled = (value: string) => filledIn(nodes(["textbox", "Password", { value }]));
+  assert.deepEqual(filled("••••").map(isDots), [true]);
+  assert.deepEqual(filled("• milk").map(isDots), [false]);
+  assert.deepEqual(filled(""), []);
+});
+
+test("a date or a time is a box to type in, without its parts", () => {
+  const parts: Tree[] = [["spinbutton", "Month"], words("/"), ["spinbutton", "Day"]];
+  const page = nodes(["Date", "Day", { value: "2026-01-31" }, parts], ["DateTime", "Month", parts]);
+  assert.equal(pageText(page).text, '- textbox "Day": 2026-01-31\n- textbox "Month"');
+  assert.equal(things(page, "textbox", "Day").length, 1);
 });

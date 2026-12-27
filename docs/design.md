@@ -385,14 +385,15 @@ every minute, for a day at most.
 other pages the person opens, the Mac app has a Browser of its own, in the same panel, and nothing of it
 runs in the cloud. The panel's Computer is the agent's page in the VM, as above.
 
-The agent's three browser tools use the Mac's Browser too, for a message sent from the app while its line
-is open. The hub sends each step down that line (`browse`) and the app answers it (`POST mac/page`), so
+The agent's three browser tools use the Mac's Browser too, all of them only for a message sent from that
+app while its line is open. The hub sends each step down that line (`browse`) and the app answers it (`POST mac/page`), so
 the tools, their yes and their telemetry are the same ones, whoever answers the chat: the hub's own agent
 or the one on the Mac. The agent has a page of its own there, beside the person's, with the same sign-ins.
-A page opened on the Mac stays there: once the app is away, the agent is told to open it again, and only
-that opens one in the VM. How it works and what it may open: [desktop/README.md](../desktop/README.md).
+A page opened on the Mac stays there: once the app is away, or for a message from elsewhere, the agent is
+told to open it again, and only that opens one in the VM. How it works and what it may open: [desktop/README.md](../desktop/README.md).
 
-Known limits: what sits in a cross-origin iframe within a page is not read as text.
+Known limits: what sits in a cross-origin iframe within a page is not read as text, and on the Mac nothing
+in any frame is. There, a page of tens of thousands of lines holds the app up for some seconds as it is read.
 
 ## 10. Telemetry
 

@@ -13,7 +13,7 @@ import {
   webContents,
 } from "electron";
 import type { BrowseAnswer, PageStep } from "../../agent/lib/mac-link.ts";
-import { act as actOn, DOWNLOAD, onPage, Refused, read } from "./agent-page.ts";
+import { act as actOn, answers, DOWNLOAD, onPage, Refused, read } from "./agent-page.ts";
 import {
   isPublic,
   isTheirs,
@@ -67,6 +67,7 @@ export function macBrowser({
   window,
   onChange,
   net = theNet,
+  stepMs = STEP_MS,
 }: {
   /** The hub's own origin, which this never opens. */
   hub: string;
@@ -75,6 +76,7 @@ export function macBrowser({
   /** Told of every change; null once no page is open. */
   onChange: (now: PageNow | null) => void;
   net?: typeof theNet;
+  stepMs?: number;
 }) {
   /** Whose sign-ins these are: the hub says who is signed in, never a page. */
   let person: { id: string; session: Promise<Session> } | undefined;
@@ -201,6 +203,7 @@ export function macBrowser({
     });
     // The address is said once the page is there: one that a rule stopped never is.
     page.on("did-navigate", (_event, to) => {
+      if (to === "about:blank") return;
       Object.assign(tabs[whose], { url: to, failed: false });
       changed();
     });
@@ -325,8 +328,7 @@ export function macBrowser({
     const whose = person;
     const to = webPage(address, hub);
     const own = await whose?.session.catch(() => undefined);
-    // What the person typed on their own network is theirs to open, though its name leads out now.
-    const out = to && !typed.has(new URL(to).host) && (await isPublic(new URL(to), net));
+    const out = to && (await isPublic(new URL(to), net));
     if (!whose || !own || whose !== person)
       throw new Refused("Nobody is signed in to the app on the Mac now.");
     if (!out)
@@ -336,15 +338,23 @@ export function macBrowser({
     chat = session;
     // Nothing of theirs is taken away: their own page goes on showing.
     if (!tabs.person.view) shown = "agent";
-    tabs.agent.view ??= create(own, "agent");
-    return () => load(to, own, "agent");
+    if (tabs.agent.view) return () => load(to, own, "agent");
+    // One that never held a page can't be told how to treat its first: a blank one goes before.
+    tabs.agent.view = create(own, "agent");
+    const { webContents: page } = tabs.agent.view;
+    await page.loadURL("about:blank");
+    return async () => {
+      await load(to, own, "agent");
+      if (!page.isDestroyed()) page.navigationHistory.clear();
+      changed();
+    };
   }
 
   async function doStep(step: PageStep, session: string, stopped: AbortSignal) {
     stopped.throwIfAborted();
     const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
     const page = tabs.agent.view?.webContents;
-    if (!page || chat !== session)
+    if (!page || chat !== session || (!goes && page.isCrashed()))
       throw new Refused("Your page in the app’s Browser has closed since. Open it again.");
     clearTimeout(idle);
     const mine = { download: false };
@@ -357,7 +367,9 @@ export function macBrowser({
           if (mine.download) throw new Refused(DOWNLOAD);
           try {
             const { text, truncated } = await read(send);
-            const [url, title] = [page.getURL(), page.getTitle().slice(0, 1_000)];
+            // As much as the hub takes of each.
+            const url = page.getURL().slice(0, 20_000);
+            const title = page.getTitle().slice(0, 1_000);
             return { url, title, text, truncated };
           } catch (error) {
             // It went on to another page just then.
@@ -436,13 +448,17 @@ export function macBrowser({
     /** Does one step for the agent of one of the hub's chats, on its own page. Never throws. */
     step(step: PageStep, session: string, stopped: AbortSignal): Promise<BrowseAnswer> {
       const mine = lastStep.then(async (): Promise<BrowseAnswer> => {
-        const late = AbortSignal.timeout(STEP_MS);
+        const late = AbortSignal.timeout(stepMs);
         try {
           return { page: await doStep(step, session, AbortSignal.any([stopped, late])) };
         } catch (error) {
           const { name, message } = error instanceof Error ? error : new Error();
           if (error instanceof Refused) return { error: { why: "refused", words: message } };
-          if (late.aborted || name === "TimeoutError") return { error: { why: "slow" } };
+          if (late.aborted || name === "TimeoutError") {
+            const page = tabs.agent.view?.webContents;
+            if (page && !(await answers(page))) close("agent");
+            return { error: { why: "slow" } };
+          }
           // Only Chromium's code for it: the rest of what it says can hold words of the page.
           const [words = ""] = /net::ERR_[A-Z0-9_]+/.exec(message) ?? [];
           return { error: { why: "failed", words } };
