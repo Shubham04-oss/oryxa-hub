@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-// The agent's browser: which one it is, who has it, and one live picture wherever it is shown.
+// The person's cloud computer: who has it, asleep or awake, and one live picture wherever it is shown.
 import { act, useEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
-import { AgentBrowser, BrowserView, lastBrowser } from "./browser-pane.tsx";
+import { AgentBrowser, Away, BrowserView, lastBrowser } from "./browser-pane.tsx";
 import type { Control } from "./data/browser.ts";
 import { FrameView } from "./frame.tsx";
 import type { LiveViewProps } from "./live-view.tsx";
@@ -48,18 +48,15 @@ function Seen() {
   return null;
 }
 
-/** The agent's browser, and the agent's next step in it. */
+/** The computer, and the agent's next step on it; without a first one, it has not used it here. */
 let use!: (step: string) => void;
-function Browser({ onGivenBack }: { onGivenBack: () => void }) {
-  const [step, setStep] = useState("call_1");
+function Computer({ first, onGivenBack }: { first?: string; onGivenBack: () => void }) {
+  const [step, setStep] = useState(first);
   use = setStep;
   return (
     <AgentBrowser
-      at={{
-        id: "vm_0123456789abcdef0123456789abcdef",
-        url: "https://www.hetzner.com/cloud?x=1",
-        step,
-      }}
+      used={step !== undefined}
+      step={step}
       using={false}
       asking={false}
       onGivenBack={onGivenBack}
@@ -67,7 +64,7 @@ function Browser({ onGivenBack }: { onGivenBack: () => void }) {
   );
 }
 
-describe("the agent's browser", () => {
+describe("the cloud computer", () => {
   type Messages = Parameters<typeof lastBrowser>[0];
   const call = (name: string, output?: unknown, hidden = false) => ({
     type: "tool",
@@ -94,11 +91,7 @@ describe("the agent's browser", () => {
         call("browser_act"),
       ),
     ] as Messages;
-    expect(lastBrowser(messages)).toEqual({
-      id: "vm_01b",
-      url: "https://b.com/in",
-      step: "browser_look",
-    });
+    expect(lastBrowser(messages)).toEqual({ id: "vm_01b", step: "browser_look" });
     // What came back is the web's and the hub's: anything odd is no browser, not a crash.
     for (const odd of [null, "x", {}, { browser: 1, url: "https://a.com" }])
       expect(lastBrowser(said(call("browser_open", odd)))).toBeUndefined();
@@ -111,31 +104,40 @@ describe("the agent's browser", () => {
         control="agent"
         using={false}
         asking={false}
-        handing={false}
+        failed={false}
         onHand={noop}
-        onRetry={noop}
+        away={
+          <Away
+            state={props.state ?? "live"}
+            waking={false}
+            failed={false}
+            onRetry={noop}
+            onWake={noop}
+          />
+        }
         {...props}
       >
         <p>picture</p>
       </BrowserView>,
     );
 
-  it("says who has the page", () => {
+  it("says who has it", () => {
     const using = pane({ using: true });
-    expect(using).toContain("Your agent is using this page.");
+    expect(using).toContain("Your agent is using the computer.");
     expect(using).toContain("Take over");
     expect(pane({ using: true, asking: true })).toContain("Your agent is waiting for your yes.");
     const mine = pane({ control: "person", using: true });
-    expect(mine).toContain("You have the page.");
+    expect(mine).toContain("You have the computer.");
     expect(mine).toContain("Give back");
     expect(mine).not.toContain("Take over");
   });
 
-  it("keeps the keyboard on its button while the page changes hands", () => {
-    const button = pane({ handing: true }).match(/<button[^>]*>Take over/)?.[0];
+  it("keeps the keyboard on its button while it changes hands, or stops", () => {
+    const button = pane({ busy: "hand" }).match(/<button[^>]*>Take over/)?.[0];
     expect(button).toContain('aria-disabled="true"');
     expect(button).not.toContain('disabled=""');
     expect(pane({})).not.toContain("aria-disabled");
+    expect(pane({ busy: "turn" })).toContain("Saving your files, then it stops.");
   });
 
   it("takes no click or key from the person until the page is theirs", () => {
@@ -145,17 +147,17 @@ describe("the agent's browser", () => {
 
   it("says when it cannot be shown, and offers nothing that would not work", () => {
     const failed = pane({ state: "failed" });
-    expect(failed).toContain("Cannot show the browser.");
+    expect(failed).toContain("Cannot show the computer.");
     expect(failed).toContain("Try again");
     expect(failed).not.toContain("Take over");
     expect(failed).not.toContain("picture");
-    expect(pane({ handFailed: true })).toContain("That did not work. Try again.");
+    expect(pane({ failed: true })).toContain("That did not work. Try again.");
     // The message box stays under the page, whatever became of the picture.
     expect(pane({ state: "failed", composer: <p>message box</p> })).toContain("message box");
   });
 });
 
-describe("where the agent's browser is shown", () => {
+describe("where the computer is shown", () => {
   let ticketSeq = 0;
 
   afterEach(() => {
@@ -178,11 +180,19 @@ describe("where the agent's browser is shown", () => {
   const refused = (status: number, code: string) =>
     Response.json({ ok: false, code, error: "No." }, { status });
 
-  /** The frame round a conversation whose agent was last on hetzner.com. */
-  async function show(answer: Answer = live, given = vi.fn()) {
+  /** The frame round a conversation whose agent last used the computer in `first`. */
+  async function show(
+    answer: Answer = live,
+    given = vi.fn(),
+    { used = true, turned = (): Response => Response.json({ ok: true }) } = {},
+  ) {
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (!url.includes("/browser/")) return refused(404, "not_configured");
+      if (url.endsWith("/hub/computer")) {
+        calls.push(`${init.method} ${init.body}`);
+        return turned();
+      }
+      if (!url.endsWith("/browser/current")) return refused(404, "not_configured");
       calls.push(`${init.method} ${init.body ?? ""}`.trim());
       return init.method === "PUT" ? Response.json({ ok: true }) : answer();
     });
@@ -199,7 +209,7 @@ describe("where the agent's browser is shown", () => {
             onSignOut={noop}
           >
             <Seen />
-            <Browser onGivenBack={given} />
+            <Computer first={used ? "call_1" : undefined} onGivenBack={given} />
           </FrameView>
         </PanelProvider>
       </AgentsProvider>,
@@ -329,7 +339,7 @@ describe("where the agent's browser is shown", () => {
     // 4th rapid drop exceeds max 3 retries -> surfaces permanent failure instead of looping forever.
     await act(async () => picture.connect());
     await act(async () => picture.lose());
-    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
+    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the computer.");
 
     // Manual Try again resets retries; staying connected >= 5s resets the retry counter cleanly.
     await press("button", "Try again");
@@ -345,20 +355,6 @@ describe("where the agent's browser is shown", () => {
     });
     expect(where()).toBe("panel");
     expect(picture.connects).toBe(6);
-  });
-
-  it("names the site and path, but claims no address the person may have moved on from", async () => {
-    let control: Control = "agent";
-    const { page } = await show(() => live(control));
-    await watch();
-    expect(page.querySelector(".address")?.textContent).toBe("hetzner.com/cloud");
-    control = "person";
-    await act(async () => panel.pick("job"));
-    await watch();
-    expect(page.querySelector(".address")?.textContent).toBe("Last on hetzner.com");
-    // The agent waits while the person has the page, and the panel says so.
-    await press("button", "Small window");
-    expect(page.querySelector(".face-state")?.textContent).toBe("Waiting");
   });
 
   it("the panel says the agent waits while the person has the page, whatever it shows", async () => {
@@ -422,50 +418,124 @@ describe("where the agent's browser is shown", () => {
     expect(document.activeElement).toBe(named("button", "Small window"));
   });
 
-  it("says there is no page, that it is in the small window, or that it closed", async () => {
+  const says = () => document.querySelector("aside")?.textContent;
+
+  it("says that it is in the small window, or asleep", async () => {
     vi.useFakeTimers();
-    let closed = false;
-    const { page } = await show(() => (closed ? refused(404, "browser_not_found") : live()));
-    const says = () => page.querySelector("aside")?.textContent;
+    let asleep = false;
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
+    expect(says()).toContain("Your cloud computer");
     await press("button", "Small window");
     await act(async () => panel.pick("computer"));
-    expect(says()).toContain("hetzner.com is still live there.");
+    expect(says()).toContain("Your computer is still live there.");
     await press("button", "Bring it back");
     expect(where()).toBe("panel");
-    closed = true;
+    asleep = true;
     await act(async () => picture.lose());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(says()).toContain("Asleep");
-    expect(says()).toContain("It wakes when your agent needs it.");
-    expect(named("button", "Take over")).toBeUndefined();
+    expect(says()).toContain("Your files and sign-ins are kept.");
+    expect(says()).toContain("It sleeps after 10 minutes without use.");
+    // Nothing that would not work.
+    for (const name of ["Take over", "Stop the computer", "Expand", "Small window"])
+      expect(named("button", name)).toBeUndefined();
     expect(where()).toBe("nowhere");
   });
 
-  it("closed while in the small window, it says so there", async () => {
+  it("asleep while in the small window, it says so there, and wakes there", async () => {
     vi.useFakeTimers();
-    let closed = false;
-    await show(() => (closed ? refused(404, "browser_not_found") : live()));
+    let asleep = false;
+    const { calls } = await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
     await press("button", "Small window");
-    closed = true;
+    asleep = true;
     await act(async () => picture.lose());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(document.querySelector(".small-window")?.textContent).toContain(
-      "This browser has closed.",
-    );
+    const small = document.querySelector(".small-window") as HTMLElement;
+    expect(small.textContent).toContain("Asleep");
+    expect(small.querySelector("[inert]")).toBeNull();
     expect(named("button", "Expand")).toBeUndefined();
+    asleep = false;
+    await press("button", "Wake it", small);
+    expect(calls).toContain('PUT {"on":true}');
+    expect(where()).toBe("small window");
   });
 
-  it("an old conversation's browser is known to be gone before anyone looks", async () => {
+  it("an old conversation's computer is known to be asleep before anyone looks", async () => {
     const { page } = await show(() => refused(404, "browser_not_found"));
     await watch();
     expect(page.textContent).toContain("Asleep");
     expect(picture.connects).toBe(0);
+  });
+
+  it("is there for a chat that never used it, which asks nothing about it until it is shown", async () => {
+    const { calls } = await show(live, vi.fn(), { used: false });
+    expect(calls).toEqual([]);
+    await watch();
+    expect(where()).toBe("panel");
+    expect(calls).toEqual(["GET"]);
+    expect(named("button", "Take over")).toBeDefined();
+    // Its agent's first step on it leaves the picture alone.
+    await act(async () => use("call_1"));
+    expect(picture.connects).toBe(1);
+  });
+
+  it("stops once the person has said yes, and is asleep at once", async () => {
+    const { calls } = await show();
+    await watch();
+    await press("button", "Stop the computer");
+    const question = () => document.querySelector("[role=alertdialog]");
+    expect(question()?.textContent).toContain("Your files and sign-ins are kept.");
+    await press("button", "Keep it on");
+    expect(calls).toEqual(["GET", "GET"]);
+    expect(where()).toBe("panel");
+    await press("button", "Stop the computer");
+    await press("button", "Stop");
+    expect(calls.at(-1)).toBe('PUT {"on":false}');
+    expect(says()).toContain("Asleep");
+    expect(picture.open).toBe(0);
+  });
+
+  it("stays on when it did not stop, and says so", async () => {
+    await show(live, vi.fn(), { turned: () => refused(503, "browser_unavailable") });
+    await watch();
+    await press("button", "Stop the computer");
+    await press("button", "Stop");
+    expect(where()).toBe("panel");
+    expect(says()).toContain("That did not work. Try again.");
+  });
+
+  it("stays asleep when it did not wake, and says so until it does", async () => {
+    let up = false;
+    await show(() => (up ? live() : refused(404, "browser_not_found")), vi.fn(), {
+      turned: () => (up ? Response.json({ ok: true }) : refused(503, "browser_unavailable")),
+    });
+    await watch();
+    await press("button", "Wake it");
+    expect(says()).toContain("Asleep");
+    expect(says()).toContain("That did not work. Try again.");
+    up = true;
+    await press("button", "Wake it");
+    expect(where()).toBe("panel");
+    expect(says()).not.toContain("That did not work.");
+  });
+
+  it("notices by itself that it is awake again", async () => {
+    vi.useFakeTimers();
+    let asleep = true;
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()));
+    await watch();
+    expect(says()).toContain("Asleep");
+    asleep = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(where()).toBe("panel");
   });
 
   it("shows it again once the agent has used it again", async () => {
@@ -500,7 +570,7 @@ describe("where the agent's browser is shown", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the browser.");
+    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the computer.");
     down = false;
     await press("button", "Try again");
     expect(where()).toBe("panel");

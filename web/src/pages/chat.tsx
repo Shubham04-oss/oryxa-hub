@@ -491,8 +491,7 @@ export function Conversation(props: {
   const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
   // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
-  const activeBrowser =
-    browser ?? (heldBrowser ? { id: "current", url: heldBrowser.url } : undefined);
+  const usedComputer = !!heldBrowser || (!!browser && !onMac);
   const asking = prompts.some((p) => p.call?.name === "browser_act");
   const watchMac =
     macBrowser &&
@@ -577,10 +576,9 @@ export function Conversation(props: {
         givingBack={givingBack}
         giveBackFailed={giveBackFailed}
         onGiveBack={(callId) => {
-          const targetId = activeBrowser?.id ?? "current";
           setGivingBack(true);
           setGiveBackFailed(false);
-          void handBrowser(targetId, "agent")
+          void handBrowser("agent")
             .then(
               () => {
                 setGivenBackCalls((prev) => new Set([...prev, callId]));
@@ -649,20 +647,19 @@ export function Conversation(props: {
           );
         }}
       />
-      {activeBrowser && !onMac && (
-        <AgentBrowser
-          key={activeBrowser.id}
-          at={activeBrowser}
-          using={working}
-          asking={asking}
-          givenBackSeq={givenBackSeq}
-          // The agent stopped to wait for the page, so it needs a word to carry on. One that is
-          // waiting for any yes carries on with that, and a message would take its question away.
-          onGivenBack={() => {
-            if (!prompts.length) say({ text: "The page is yours again.", files: [] });
-          }}
-        />
-      )}
+      <AgentBrowser
+        used={usedComputer}
+        step={onMac ? undefined : browser?.step}
+        using={working}
+        asking={asking && !onMac}
+        givenBackSeq={givenBackSeq}
+        // The agent stopped to wait for it, so it needs a word to carry on. One that is waiting for any
+        // yes carries on with that, and a message would take its question away. One that never used it
+        // waits for nothing.
+        onGivenBack={() => {
+          if (usedComputer && !prompts.length) say({ text: "The page is yours again.", files: [] });
+        }}
+      />
     </>
   );
 }
@@ -922,30 +919,15 @@ function ConnectCard(props: {
   );
 }
 
-type HeldBrowserPrompt = {
-  callId: string;
-  url: string;
-};
-
-function heldUrlOf(input: unknown): string {
-  const url = field(input, "url");
-  if (typeof url === "string" && url.trim()) return url.trim();
-  const rawSite = field(input, "site");
-  if (typeof rawSite === "string" && rawSite.trim()) {
-    return rawSite.includes("://") ? rawSite.trim() : `https://${rawSite.trim()}`;
-  }
-  return "";
-}
-
 /**
- * Returns the latest unresolved PageHeld browser step in `messages[index]`, or undefined once the
+ * The call of the latest unresolved PageHeld browser step in `messages[index]`, or undefined once the
  * person has sent a later message or a later browser step succeeded.
  */
 function heldBrowserFor(
   messages: readonly EveMessage[],
   index: number,
   givenBack?: ReadonlySet<string>,
-): HeldBrowserPrompt | undefined {
+): string | undefined {
   if (messages.slice(index + 1).some((m) => m.role === "user")) return undefined;
   const message = messages[index];
   if (!message || message.role === "user") return undefined;
@@ -964,7 +946,7 @@ function heldBrowserFor(
     if (part.state === "completed") return undefined;
     if (isPageHeld(part)) {
       if (givenBack?.has(part.callId)) return undefined;
-      return { callId: part.callId, url: heldUrlOf(part.input) };
+      return part.callId;
     }
   }
   return undefined;
@@ -973,7 +955,7 @@ function heldBrowserFor(
 function latestHeldBrowser(
   messages: readonly EveMessage[],
   givenBack?: ReadonlySet<string>,
-): HeldBrowserPrompt | undefined {
+): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const held = heldBrowserFor(messages, i, givenBack);
     if (held) return held;
@@ -1356,10 +1338,10 @@ export function ChatView(props: {
                     ...(heldBrowserCard && props.onGiveBack
                       ? [
                           <PageHeldCard
-                            key={`held-${heldBrowserCard.callId}`}
+                            key={`held-${heldBrowserCard}`}
                             giving={Boolean(props.givingBack)}
                             failed={Boolean(props.giveBackFailed)}
-                            onGiveBack={() => props.onGiveBack?.(heldBrowserCard.callId)}
+                            onGiveBack={() => props.onGiveBack?.(heldBrowserCard)}
                             onOpenBrowser={props.onWatch}
                           />,
                         ]

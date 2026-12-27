@@ -25,6 +25,7 @@ locals {
       "tool.used",
       "sandbox.wiped",
       "browser.handed",
+      "computer.turned",
       "invitation.created",
       "invitation.resent",
       "invitation.revoked",

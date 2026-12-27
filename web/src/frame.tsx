@@ -5,6 +5,7 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
+import { AgentBrowser } from "./browser-pane.tsx";
 import {
   type ChatSummary,
   importOldChats,
@@ -337,6 +338,8 @@ export function FrameView(props: {
               </div>
             )}
             {props.children}
+            {/* A conversation has it itself, and says what its agent does there. */}
+            {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
           </main>
         </Panel>
         {open && !wide && (

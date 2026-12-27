@@ -1,4 +1,4 @@
-// The agent's own browser, as the hub shows it to the person whose agent opened it.
+// The person's own computer in the cloud: its live picture, who has it, and whether it is on.
 import { hub } from "./hub.ts";
 
 export type Control = "agent" | "person";
@@ -11,10 +11,13 @@ export type LiveViewInfo = {
   control: Control;
 };
 
-/** A short-lived single-use live-view ticket for the person's VM browser, and who has the page. */
-export const loadBrowser = (id: string) =>
-  hub<LiveViewInfo>("GET", `browser/${encodeURIComponent(id)}`);
+// `current` is the person's own, whichever of their agents or conversations used it last.
+/** A short-lived single-use ticket for its picture, and who has it; refused while it is asleep. */
+export const loadBrowser = () => hub<LiveViewInfo>("GET", "browser/current");
 
-/** Takes the page over, or gives it back to the agent. */
-export const handBrowser = (id: string, control: Control) =>
-  hub<{ ok: true }>("PUT", `browser/${encodeURIComponent(id)}`, { control });
+/** Takes it over, or gives it back to the agent. */
+export const handBrowser = (control: Control) =>
+  hub<{ ok: true }>("PUT", "browser/current", { control });
+
+/** Wakes it, or saves what is on it and stops it. */
+export const turnComputer = (on: boolean) => hub<{ ok: true }>("PUT", "computer", { on });

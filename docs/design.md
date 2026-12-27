@@ -368,13 +368,14 @@ every minute, for a day at most.
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
   VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the
   hub's model and checks what it reaches for first.
-- **The person watches.** The page shows live in the agent's panel at the right of the chat, 560 px
-  wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
+- **The person watches.** The desktop shows live in the panel's Computer, whatever page of the app is open
+  and whether or not that chat's agent used it, 560 px wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the
   panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
-  visible again. A VM that fell asleep shows as asleep until the agent uses its browser again.
+  visible again. A VM that fell asleep shows as asleep until the agent uses its browser again or the
+  person presses Wake it. Stop saves it and puts it to sleep at once; one that can't be saved stays on.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
   paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves

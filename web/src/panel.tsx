@@ -16,12 +16,13 @@ import { narrow } from "./ui.tsx";
 /** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
 export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job";
 
-/** The page the agent of the open conversation was last in on its computer (browser-pane.tsx). */
+/** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
-  url: string;
   state: "loading" | "live" | "failed" | "closed";
   /** The person has taken it over. */
   mine: boolean;
+  /** Unset while there is nothing to stop, or it is stopping. */
+  stop?: () => void;
 };
 
 /** A page is wider than the rest, so each kind of view keeps a width of its own. */
@@ -57,7 +58,7 @@ export type Panel = {
   setSlot(name: "browser" | "composer", el: HTMLElement | null): void;
   page?: AgentPage;
   setPage(page: AgentPage | undefined): void;
-  /** The browser view has a page in it, which takes the agent's own room and more width. */
+  /** It shows a page or the computer, which takes the agent's own room and more width. */
   watching: boolean;
   /** Unset when the open conversation's agent is neither at work nor waiting for the person. */
   doing?: "working" | "waiting";
@@ -215,10 +216,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
     return () => query.removeEventListener("change", fit);
   }, []);
 
-  // There is a page in it, or the Mac's own Browser, whose bar is there without one too.
-  const watching =
-    at.view === "browser" ||
-    (at.view === "computer" && !at.pip && page !== undefined && page.state !== "closed");
+  // The Browser without a page, and the computer asleep, keep their place too.
+  const watching = at.view === "browser" || (at.view === "computer" && !at.pip);
   // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
   const tight = small || (open && watching);
   const side = tight ? squeezed : wantsSide;
@@ -228,7 +227,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
     setSqueezed(false);
   }
 
-  // A page that closed gives the room back, and the next one the agent opens does not take it.
+  // A computer that fell asleep gives the window back, and does not take it as it wakes.
   useEffect(() => {
     if (page?.state === "closed")
       setAt((was) => (was.wide && was.view === "computer" ? { ...was, wide: false } : was));

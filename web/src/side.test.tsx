@@ -357,7 +357,7 @@ describe("the person", () => {
 
 describe("the sidebar itself", () => {
   const shown = () => named("button", "Sidebar")?.getAttribute("aria-expanded") === "true";
-  const page = { url: "https://a.com/x", state: "live", mine: false } as const;
+  const page = { state: "live", mine: false } as const;
 
   it("is hidden and shown with its button, and stays as it was left", async () => {
     await open();

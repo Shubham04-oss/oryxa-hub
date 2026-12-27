@@ -53,7 +53,7 @@ it("the switcher leaves the small window where it is, and closing the panel star
   expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
 });
 
-const page = { url: "https://a.com/x", state: "live", mine: false } as const;
+const page = { state: "live", mine: false } as const;
 
 it("another conversation leaves the last one's small window and expanded page behind", async () => {
   const { panel, tell } = await show();
@@ -65,13 +65,13 @@ it("another conversation leaves the last one's small window and expanded page be
   expect(panel().pip).toBe(false);
 });
 
-it("a page that closed gives the room back, and the next one does not take it", async () => {
+it("a computer that fell asleep leaves the whole window, and does not take it as it wakes", async () => {
   const { panel, tell } = await show();
   await tell((p) => p.setPage(page));
   await tell((p) => p.setWide(true));
   expect(panel()).toMatchObject({ wide: true, watching: true });
   await tell((p) => p.setPage({ ...page, state: "closed" }));
-  expect(panel()).toMatchObject({ wide: false, watching: false });
+  expect(panel()).toMatchObject({ view: "computer", wide: false, watching: true });
   await tell((p) => p.setPage(page));
   expect(panel()).toMatchObject({ wide: false, watching: true });
 });

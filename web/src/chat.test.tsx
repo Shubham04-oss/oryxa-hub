@@ -25,6 +25,8 @@ import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
+// noVNC can only draw against a live server (browser-pane.test.tsx has what is round it).
+vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
 // eve's side of a conversation, as the tests set it.
 const eve = vi.hoisted(() => ({
@@ -1486,6 +1488,12 @@ describe("beside the panel", () => {
   });
 
   it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {
+    const asked: string[] = [];
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      asked.push(url);
+      return answer(url, init);
+    });
     const show = vi.fn(async () => {});
     window.thisMac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
     onTestFinished(() => void delete window.thisMac);
@@ -1500,13 +1508,46 @@ describe("beside the panel", () => {
     const { at } = await open({ ...now, messages: [{ ...clicking, parts }] }, <PanelProbe />);
     expect(panel.onMac).toBe(true);
     await press("button", "Watch", at);
-    expect(panel).toMatchObject({ open: true, view: "browser", page: undefined });
+    expect(panel).toMatchObject({ open: true, view: "browser" });
     expect(show).toHaveBeenCalledWith("agent");
     // The same chat, on another computer.
     delete window.thisMac;
     const other = await open({ ...now, messages: [{ ...clicking, parts }] }, <PanelProbe />);
     expect(named("button", "Watch", other.at)).toBeUndefined();
-    expect(panel.page).toBeUndefined();
+    expect(asked.filter((url) => url.includes("browser/"))).toEqual([]);
+  });
+
+  it("hears that the computer was given back only where its agent used it", async () => {
+    const [step] = clicking.parts;
+    const used = {
+      ...step,
+      state: "completed",
+      output: { browser: "vm_1", url: "https://a.test/" },
+    };
+    for (const [parts, said] of [
+      [[used], 1],
+      [[{ ...used, output: { browser: "mac", url: "https://a.test/" } }], 0],
+      [[], 0],
+    ] as const) {
+      const holds = {
+        url: "wss://h.example/live/vm_1",
+        protocol: "oryxa-live.t",
+        control: "person",
+      };
+      vi.stubGlobal("fetch", async (url: string) =>
+        Response.json(url.includes("browser/") ? holds : { ok: true }),
+      );
+      const send = vi.fn(async () => ({ sessionId: "s1" }));
+      const slot = document.body.appendChild(document.createElement("div"));
+      const { at } = await open({ messages: [{ ...clicking, parts }], send }, <PanelProbe />);
+      await act(async () => panel.setSlot("browser", slot));
+      await act(async () => panel.show("computer"));
+      await press("button", "Give back", slot);
+      expect(send).toHaveBeenCalledTimes(said);
+      if (said) expect(send).toHaveBeenCalledWith("The page is yours again.");
+      at.remove();
+      slot.remove();
+    }
   });
 
   it("Watch opens the browser there, and goes while it shows or once the turn is over", async () => {

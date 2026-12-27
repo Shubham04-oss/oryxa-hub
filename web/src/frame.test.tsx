@@ -87,6 +87,17 @@ describe("app frame", () => {
     expect(page).toContain("page");
   });
 
+  it("shows the person's computer on the pages without a conversation too", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ ok: false, code: "browser_not_found", error: "No." }, { status: 404 }),
+    );
+    const page = await draw(frame({ chats: [] }), "/today");
+    await press("button", "Showing Sessions. Switch");
+    await press("tab", "Computer");
+    expect(page.querySelector("aside")?.textContent).toContain("Asleep");
+    expect(named("button", "Wake it")).toBeDefined();
+  });
+
   it("renders while loading", async () => {
     expect(await html({ frame: loading })).toContain("page");
   });

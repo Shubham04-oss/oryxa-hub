@@ -11,10 +11,9 @@ import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import { type Draft, useDraft } from "./draft.ts";
 import { MacBrowser } from "./mac-browser.tsx";
-import { catchFocus, type PanelView, usePanel } from "./panel.tsx";
+import { catchFocus, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { type Day, Sessions } from "./sessions.tsx";
-import { pathOf, site } from "./tool-row.tsx";
 import {
   Button,
   Icon,
@@ -79,6 +78,9 @@ export function AgentPanel(props: {
   const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
   const { page, view, watching } = panel;
   const onComputer = watching && view === "computer";
+  // The computer's own buttons go as it falls asleep.
+  const bar = useRef<HTMLDivElement>(null);
+  const kept = useFocusKept(() => bar.current?.querySelector("button")?.focus());
   const { name, job, instructions } = props.drafts;
   const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
   const unsaved = all?.find(({ id = "" }) =>
@@ -96,9 +98,9 @@ export function AgentPanel(props: {
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
       {!watching && <Face agent={agent} state={state} name={name} />}
-      <div className={onComputer ? "panel-bar" : "panel-pick"}>
+      <div className={onComputer ? "panel-bar" : "panel-pick"} ref={bar} {...kept}>
         <Switcher />
-        {onComputer && <Address />}
+        {onComputer && <ComputerBar />}
       </div>
       {unsaved && (
         <p className="error panel-unsaved" role="alert">
@@ -122,7 +124,7 @@ export function AgentPanel(props: {
           />
         )}
         {view === "browser" && <MacBrowser />}
-        {view === "computer" && (watching ? <PageSlot /> : <NoPage />)}
+        {view === "computer" && (watching ? <PageSlot /> : <InSmallWindow />)}
         {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
         {view === "permission" && <Permissions key={agent.id} agent={agent} />}
         {view === "job" && (
@@ -259,64 +261,68 @@ function Switcher() {
   );
 }
 
-/** Where the computer's page is, and the two other places it can be shown in. */
-function Address() {
+/** The computer's name, how to stop it, and the two other places it can be shown in. */
+function ComputerBar() {
   const { page, wide, setWide, setPip } = usePanel();
-  if (!page) return null;
-  const host = site(page.url);
+  const [asking, setAsking] = useState(false);
+  const stop = page?.stop;
   return (
     <>
-      <p className="address trunc">
-        {/* The address is the agent's last step's: the person may have moved on from it since. */}
-        <strong>
-          {page.mine ? (host ? `Last on ${host}` : "Your browser") : host || "Browser"}
-        </strong>
-        {!page.mine && host && pathOf(page.url)}
-      </p>
-      <IconButton label="Small window" icon="pip" ref={catchFocus} onClick={() => setPip(true)} />
-      <IconButton
-        label={wide ? "Back beside the chat" : "Expand"}
-        icon={wide ? "shrink" : "expand"}
-        onClick={() => setWide(!wide)}
-      />
+      <p className="address trunc">Your cloud computer</p>
+      {page && page.state !== "closed" && (
+        <>
+          <IconButton
+            label="Stop the computer"
+            icon="power"
+            // Not `disabled`, which would drop the keyboard while it stops.
+            aria-disabled={!stop || undefined}
+            onClick={() => stop && setAsking(true)}
+          />
+          <IconButton
+            label="Small window"
+            icon="pip"
+            ref={catchFocus}
+            onClick={() => setPip(true)}
+          />
+          <IconButton
+            label={wide ? "Back beside the chat" : "Expand"}
+            icon={wide ? "shrink" : "expand"}
+            onClick={() => setWide(!wide)}
+          />
+        </>
+      )}
+      {asking && (
+        <Question
+          title="Stop the computer?"
+          line="Whatever runs on it ends. Your files and sign-ins are kept."
+          no="Keep it on"
+          yes="Stop"
+          onNo={() => setAsking(false)}
+          onYes={() => {
+            setAsking(false);
+            stop?.();
+          }}
+        />
+      )}
     </>
   );
 }
 
-/** The chat draws the page here (browser-pane.tsx): it knows which one, and who has it. */
+/** The computer is drawn here (browser-pane.tsx), which knows who has it. */
 function PageSlot() {
   const { setSlot } = usePanel();
   const slot = useCallback((el: HTMLElement | null) => setSlot("browser", el), [setSlot]);
   return <div className="page-slot" ref={slot} />;
 }
 
-function NoPage() {
-  const { page, pip, setPip } = usePanel();
-  if (page?.state === "closed")
-    return (
-      <PanelCard
-        title="Asleep"
-        line="Your files and sign-ins are kept. It wakes when your agent needs it."
-      />
-    );
-  if (page && pip) {
-    const host = site(page.url);
-    return (
-      <PanelCard
-        title="In the small window"
-        line={host ? `${host} is still live there.` : "Your browser is still live there."}
-      >
-        <Button small onClick={() => setPip(false)}>
-          Bring it back
-        </Button>
-      </PanelCard>
-    );
-  }
+function InSmallWindow() {
+  const { setPip } = usePanel();
   return (
-    <PanelCard
-      title="Not in use"
-      line="When your agent opens a page on its computer in the cloud, you can watch it here."
-    />
+    <PanelCard title="In the small window" line="Your computer is still live there.">
+      <Button small onClick={() => setPip(false)}>
+        Bring it back
+      </Button>
+    </PanelCard>
   );
 }
 
