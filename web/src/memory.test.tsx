@@ -461,7 +461,7 @@ describe("MemoryTab interactions and focus retention", () => {
 
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Forget everything?");
-    expect(dialog.textContent).toContain("This can't be undone.");
+    expect(dialog.textContent).toContain("This can’t be undone.");
     expect(named("button", "Forget everything", dialog)?.className).toContain("danger");
 
     // Cancelling keeps everything intact.

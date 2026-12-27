@@ -173,5 +173,5 @@ textarea {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--surface-300) transparent;
+  scrollbar-color: #6e6e6e transparent;
 }
