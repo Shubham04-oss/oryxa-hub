@@ -7,6 +7,7 @@ import {
   type Check,
   check,
   looksOf,
+  momentOf,
   type Shortcut,
   signIn,
   type ThisMac,
@@ -205,5 +206,37 @@ describe("what the Mac said of an app, kept for the whole page", () => {
     answers[0]({ status: "ready" });
     await over;
     expect(says()).toBe("ready");
+  });
+});
+
+describe("the time a saved reply names", () => {
+  it("is the moment the hub wrote there, in any time zone and month, by summer time and not", () => {
+    for (const timeZone of ["UTC", "Asia/Kolkata", "America/New_York", "Pacific/Auckland"])
+      for (let month = 0; month < 12; month++) {
+        const at = new Date(Date.UTC(2026, month, 28, 13, 5));
+        // As `clock` does it (agent/lib/mac-model.ts).
+        const how = { dateStyle: "medium", timeStyle: "short", timeZone } as const;
+        const said = new Intl.DateTimeFormat("en-GB", how).format(at);
+        expect(momentOf(said, timeZone), `${said} ${timeZone}`).toBe(at.toISOString());
+      }
+    // The hub names UTC where it knows no zone of theirs, whatever they have picked since.
+    expect(momentOf("24 Dec 2026, 18:00 UTC", "Asia/Tokyo")).toBe("2026-12-24T18:00:00.000Z");
+  });
+
+  it("is right on both sides of a night the clocks change", () => {
+    const zone = "America/New_York";
+    expect(momentOf("1 Nov 2026, 00:30", zone)).toBe("2026-11-01T04:30:00.000Z");
+    expect(momentOf("1 Nov 2026, 03:00", zone)).toBe("2026-11-01T08:00:00.000Z");
+    expect(momentOf("8 Mar 2026, 01:00", zone)).toBe("2026-03-08T06:00:00.000Z");
+    expect(momentOf("8 Mar 2026, 04:00", zone)).toBe("2026-03-08T08:00:00.000Z");
+  });
+
+  it("is none where there is nothing to read, or no such zone", () => {
+    for (const [said, zone] of [
+      ["", "UTC"],
+      ["soon", "UTC"],
+      ["24 Dec 2026, 18:00", "Mars/Olympus"],
+    ])
+      expect(momentOf(said ?? "", zone), said).toBeUndefined();
   });
 });

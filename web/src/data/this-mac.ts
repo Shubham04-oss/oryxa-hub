@@ -117,9 +117,12 @@ export const keptLent = (person: string): Lent | undefined => kept(person).lent;
 /** Whether this time has come. Never for one that is missing, or that we can't read. */
 export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= Date.now();
 
-/** Who the next message goes to: the one picked, or our cloud while it stands in. */
-export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }): Seat =>
-  lent && !hasCome(lent.until) ? "cloud" : seat;
+/**
+ * Who the next message goes to: the one picked, or our cloud while it stands in. It finishes what it
+ * writes when the time comes, for they switched nothing.
+ */
+export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat =>
+  lent && (writer === "cloud" || !hasCome(lent.until)) ? "cloud" : seat;
 
 /**
  * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
@@ -208,6 +211,27 @@ export async function signIn(mac: ThisMac, app: App): Promise<void> {
   // One that broke says nothing about the app, so look again.
   learn(mac, app, look ?? { status: "checking" });
   if (!look) await check(mac, app);
+}
+
+/**
+ * The moment that a saved reply names, "24 Dec 2026, 18:00" by the clock of their time zone, or with
+ * " UTC" (`clock` in agent/lib/mac-model.ts). This browser's zone stands in for one we don't know.
+ */
+export function momentOf(said: string, timeZone?: string): string | undefined {
+  const [, clock, utc] = /^(\d.*?)( UTC)?$/.exec(said.replace(",", "")) ?? [];
+  const shown = Date.parse(`${clock} UTC`);
+  if (Number.isNaN(shown)) return undefined;
+  try {
+    /** How far their clock is ahead at that moment. */
+    const ahead = (at: number) =>
+      Date.parse(
+        `${new Date(at).toLocaleString("en-US", { timeZone: utc ? "UTC" : timeZone, hourCycle: "h23" })} UTC`,
+      ) - at;
+    // Twice, as the clocks may change between the two.
+    return new Date(shown - ahead(shown - ahead(shown))).toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** "Tue 18:00", or "29 Dec 18:00" once a day's name could mean today. Null when it isn't a time. */

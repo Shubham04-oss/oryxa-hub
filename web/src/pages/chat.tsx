@@ -5,6 +5,7 @@ import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import {
   activeTurn,
   call,
+  delivery,
   openInteractions,
   part as partOf,
   runs,
@@ -35,6 +36,7 @@ import {
   newChatId,
   type SavedChat,
   saveChat,
+  type To,
   titleOf,
   touchChat,
 } from "../data/chats.ts";
@@ -47,7 +49,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { frameChanged } from "../data/frame.ts";
+import { frameChanged, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import {
   type App,
@@ -62,6 +64,7 @@ import {
   keptWork,
   type Lent,
   type Look,
+  momentOf,
   type Seat,
   type ThisMac,
   type Work,
@@ -204,8 +207,8 @@ export function brokeOff(message?: EveMessage) {
   return {
     app: (used ?? out ?? failed)?.toLowerCase() as App,
     why: used ? ("limit" as const) : out ? ("signed_out" as const) : ("failed" as const),
-    /** It said until when, so the Mac knows it too. */
-    timed: when !== undefined && when !== "for now",
+    /** Until when, in the reply's own words, if it said so. */
+    until: when?.startsWith("until ") ? when.slice(6) : undefined,
     parts: broke.partsWith(warning),
   };
 }
@@ -219,6 +222,18 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
       : modelId
         ? "cloud"
         : undefined;
+
+/** The last message this page sent: to whom, and as eve took it, once it has. */
+type Sent = { seat: Seat; as?: { deliveryId: string } };
+/** Who is writing, or is about to: eve shows a message's turn only some time after it took it. */
+function writerOf(view: SessionView, sent: Sent | undefined): Seat | undefined {
+  const seen = sent?.as && delivery(view, sent.as.deliveryId);
+  if (sent && !seen?.turnId && seen?.status !== "settled") return sent.seat;
+  const now = activeTurn(view);
+  // Its next step has no model yet.
+  const run = now && runs(view, now).findLast(({ modelId }) => modelId);
+  return now && (seatOf(run?.modelId) ?? sent?.seat);
+}
 
 /** Tells who wrote each reply, from what eve saved with it, so that it holds after a reload. */
 export function writersIn(view: SessionView): (message: EveMessage) => Seat | undefined {
@@ -363,7 +378,10 @@ export function Conversation(props: {
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
-  const streamFailure = agent.error && agent.error !== settled ? classify(agent.error) : undefined;
+  // An answer that nothing waited for any more: its card is gone, and there is nothing to try again.
+  const stale = ClientError.is(agent.error) && agent.error.code === "not_asked";
+  const streamFailure =
+    agent.error && agent.error !== settled && !stale ? classify(agent.error) : undefined;
   /** Takes away the notice about this, and no other. */
   const settle = (failure: Failure) => {
     setSendFailure((now) => (now === failure ? undefined : now));
@@ -374,7 +392,12 @@ export function Conversation(props: {
     work: keptWork(person),
     lent: keptLent(person),
   }));
-  const seat = answering(pick);
+  const viewRef = useRef(agent.view);
+  viewRef.current = agent.view;
+  const sent = useRef<Sent>(undefined);
+  const writing = () => writerOf(viewRef.current, sent.current);
+  const writer = writing();
+  const seat = answering(pick, writer);
   // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
   const pickRef = useRef(pick);
   const keep = (next: Picked) => {
@@ -391,7 +414,8 @@ export function Conversation(props: {
   // Gone once it is over, so that a clock set back brings nothing to our cloud.
   const isBack = useHasCome(pick.lent?.until);
   useEffect(() => {
-    if (isBack) keep({ seat: pickRef.current.seat, work: pickRef.current.work });
+    if (isBack && writer !== "cloud")
+      keep({ seat: pickRef.current.seat, work: pickRef.current.work });
   });
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
@@ -404,7 +428,7 @@ export function Conversation(props: {
   const [givenBackSeq, setGivenBackSeq] = useState(0);
   // Until the hub has said how the agent is, a message goes, and the hub refuses it if it is off.
   const { off } = other;
-  // What was sent while the agent is off. It stays here, and nothing of it goes to the hub.
+  // What was sent while the agent is off, or another one was writing. Nothing of it is at the hub yet.
   const [held, setHeld] = useState<readonly Held[]>(kept.held);
   // The one on its way, which the agent shows from then on.
   const [going, setGoing] = useState<string>();
@@ -425,40 +449,84 @@ export function Conversation(props: {
     );
   };
 
-  const viewRef = useRef(agent.view);
-  viewRef.current = agent.view;
+  const stopping = useRef<Promise<void>>(undefined);
+  /** Stops whoever writes. Over once eve has: only then can the hub tell the next one what it missed. */
+  const stop = () => {
+    stopping.current ??= (async () => {
+      const stopped = await agent.cancel();
+      await stopped.result();
+      // This page hears of it on a line of its own, a moment sooner or later.
+      const heard = () => delivery(viewRef.current, stopped.deliveryId)?.status === "settled";
+      for (let n = 0; n < 40 && !heard(); n++) await new Promise((next) => setTimeout(next, 50));
+    })().finally(() => {
+      stopping.current = undefined;
+    });
+    return stopping.current;
+  };
+  // The turns cut short for another one to answer, by who that was. A stop alone is not one of them.
+  const [switched, setSwitched] = useState<Readonly<Record<string, Seat>>>({});
+  /** One answers at a time. eve alone would have a message join the reply that is being written. */
+  async function makeWay(to: Seat) {
+    const mark = (turnId: string | undefined) =>
+      turnId && setSwitched((now) => ({ ...now, [turnId]: to }));
+    await stopping.current?.catch(() => {});
+    // Again for a message that waited behind the stopped one: eve begins it then.
+    for (let tries = 0; ; tries++) {
+      const who = writing();
+      if (!who || who === to) return;
+      if (tries === 5) throw new Error("the one writing does not stop");
+      mark(activeTurn(viewRef.current)?.turnId);
+      await stop();
+      mark(sent.current?.as && delivery(viewRef.current, sent.current.as.deliveryId)?.turnId);
+    }
+  }
+
+  const lastInLine = useRef<Promise<unknown>>(undefined);
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
-  async function send(message: Message, leaving = () => {}) {
+  async function send(message: Message, to: To, leaving = () => {}) {
     const { text, files } = message;
+    // Each goes after the one before, however long the hub takes over either.
+    const before = lastInLine.current;
+    let next = () => {};
+    lastInLine.current = new Promise<void>((resolve) => {
+      next = resolve;
+    });
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
       await touchChat(id, firstLineOf(message), other.id);
-      const delivery = await authed(async () => {
-        // The one shown, a pick made just before included. For our cloud nothing is said.
-        const { work } = pickRef.current;
-        const seat = answering(pickRef.current);
-        // One answers at a time. eve alone would have the other first finish what it is saying. Looked
-        // at only now: cancel() stops whichever writes by then.
-        const now = activeTurn(viewRef.current);
-        const writing = now && seatOf(runs(viewRef.current, now).at(-1)?.modelId);
-        if (writing && writing !== seat) await agent.cancel();
+      await before;
+      const taken = await authed(async () => {
+        await makeWay(to.seat);
         leaving();
         const headers = {
-          "x-oryxa-seat": seat,
-          ...(work === "mac" && { "x-oryxa-work": work }),
+          "x-oryxa-seat": to.seat,
+          ...(to.work === "mac" && { "x-oryxa-work": to.work }),
         };
-        // eve refuses words that are empty, so files alone go alone.
-        return agent.send(
+        const mine: Sent = { seat: to.seat };
+        sent.current = mine;
+        // eve refuses words that are empty, so files alone go alone. For our cloud nothing is said.
+        const going = agent.send(
           files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text,
-          ...(seat === "cloud" ? [] : [{ headers }]),
+          ...(to.seat === "cloud" ? [] : [{ headers }]),
         );
+        next();
+        try {
+          const taken = await going;
+          mine.as = taken;
+          return taken;
+        } catch (error) {
+          if (sent.current === mine) sent.current = undefined;
+          throw error;
+        }
       });
-      record(delivery.sessionId);
+      record(taken.sessionId);
     } catch (error) {
       // Removed on another Mac: read again, so what is tried next is for the one shown.
       if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
       throw error;
+    } finally {
+      next();
     }
   }
 
@@ -468,15 +536,23 @@ export function Conversation(props: {
     setFiles((now) => [...unsent.flatMap((m) => m.files), ...now]);
   };
 
-  /** Sends a message, or keeps it here while the agent is off, or while others still wait to go. */
+  /** Whoever is shown as this is asked, a pick made just before included. */
+  const picked = (): To => ({
+    seat: answering(pickRef.current, writing()),
+    work: pickRef.current.work,
+  });
+  /** Sends a message, or keeps it here while the agent is off, or something else has to be over first. */
   const say = async (message: Message) => {
+    const to = picked();
+    const who = writing();
+    const later = off || held.length || stopping.current || (who && who !== to.seat);
     setSendFailure(undefined);
     setLost([]);
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!off && !held.length) return send(message).catch(() => giveBack([message]));
+    if (!later) return send(message, to).catch(() => giveBack([message]));
     const at = new Date().toISOString();
-    const next = { ...message, id: crypto.randomUUID(), at, agent: other.id };
+    const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
     keepHeld(person, id, [...heldIn(person, id), next]);
   };
@@ -509,7 +585,8 @@ export function Conversation(props: {
           return props.reopen();
         }
         markGone(first);
-        await send(first, () => setGoing(first.id));
+        const { seat, work } = { ...picked(), ...first };
+        await send(first, { seat, work }, () => setGoing(first.id));
         sending.current = false;
         const rest = heldIn(person, id).filter((m) => m.id !== first.id);
         keepHeld(person, id, rest);
@@ -607,9 +684,20 @@ export function Conversation(props: {
     if (mac && ended && app !== "cloud" && (broke || looks[app].status !== "ready"))
       void check(mac, app);
   }, [mac, ended, broke?.app]);
+  // A reply gives the time by their own clock.
+  const [zone, setZone] = useState<{ name?: string }>();
+  const named = mac && broke?.until;
+  useEffect(() => {
+    if (!named) return;
+    void loadTimeZone()
+      .catch(() => undefined)
+      .then((name) => setZone({ name }));
+  }, [named]);
+  const until = named && zone ? momentOf(named, zone.name) : undefined;
+  useHasCome(until);
   const own =
     mac && pick.seat !== "cloud"
-      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke : undefined, pick.lent)
+      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke : undefined, pick.lent, until)
       : undefined;
 
   const unsent = props.unsent;
@@ -632,22 +720,17 @@ export function Conversation(props: {
   const browser = lastBrowser(agent.messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";
-  // A turn under way says itself which model it runs on; between turns it is the person's pick.
-  // ponytail: before a turn's first step it is the pick too, a moment's guess for one sent elsewhere.
-  const writing =
-    running &&
-    seatOf(runs(agent.view, { turnId: running.turnId }).findLast((run) => run.modelId)?.modelId);
-  const who = writing ?? seat;
+  // ponytail: before its first step, a turn begun elsewhere counts as the pick's, a moment's guess.
+  const who = writer ?? seat;
   // Where it works was settled as the turn began; a new pick is for the next one.
   const began = useRef({ turn: running?.turnId, work: pick.work });
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer =
     who === "cloud" ||
-    writing !== undefined ||
-    // Used up without a time, only the reply knows.
-    (looks[who].status === "ready" &&
-      !(broke?.app === who && broke.why === "limit" && !broke.timed));
+    writer !== undefined ||
+    // The Mac may have forgotten that it is used up.
+    (looks[who].status === "ready" && own?.is !== "limit");
   useAgentDoing(
     waits ? "waiting" : working ? "working" : undefined,
     onMac,
@@ -716,6 +799,7 @@ export function Conversation(props: {
         canStop={running !== undefined && (working || !prompts.length)}
         liveTurn={running?.turnId}
         byYou={(turnId) => turn(agent.view, turnId)?.outcome === "cancelled"}
+        switchedTo={(turnId) => switched[turnId]}
         endedAt={(callId) => call(agent.view, callId)?.endedAt}
         resuming={agent.status === "resuming"}
         prompts={prompts}
@@ -820,7 +904,7 @@ export function Conversation(props: {
           const last = textOf(agent.messages.findLast((m) => m.role === "user"));
           if (last) say({ text: last, files: [] });
         }}
-        onStop={() => void agent.cancel().catch(() => {})}
+        onStop={() => void stop().catch(() => {})}
         onSignOut={session.signOut}
         onNew={() =>
           void navigate({
@@ -877,6 +961,8 @@ function ownLine(
   look: Look,
   broke: ReturnType<typeof brokeOff>,
   lent: Lent | undefined,
+  /** The time that `broke` gave. */
+  until: string | undefined,
 ): OwnLine | undefined {
   if (lent && !hasCome(lent.until)) return { is: "lent", look, until: lent.until };
   const usedUp = broke?.why === "limit";
@@ -890,8 +976,9 @@ function ownLine(
       return { is: "needs", look, said };
     case "ready":
       if (said) return { is: "back", look, said };
-      // Without a time the Mac forgets it, and the reply alone knows.
-      if (usedUp && !broke.timed) return { is: "limit", look: { status: "limit" }, said: true };
+      // The Mac forgets it, at once or when it is started again, and the reply alone knows.
+      if (usedUp && (broke.until ? until && !hasCome(until) : true))
+        return { is: "limit", look: { status: "limit", until }, until, said: true };
   }
 }
 
@@ -1352,6 +1439,8 @@ export function ChatView(props: {
   liveTurn?: string;
   /** Whether the person stopped a turn. */
   byYou?: (turnId: string) => boolean;
+  /** Whom they had answer in place of the one who wrote it, which stopped it. */
+  switchedTo?: (turnId: string) => Seat | undefined;
   /** When a call finished. */
   endedAt?: (callId: string) => string | undefined;
   resuming: boolean;
@@ -1482,11 +1571,10 @@ export function ChatView(props: {
     const turnId = message.metadata?.turnId;
     const by = message.role === "user" ? undefined : props.writer?.(message);
     const byYou = turnId !== undefined && props.byYou?.(turnId);
-    const next = byYou ? messages.slice(msgIndex + 1).find((m) => m.role !== "user") : undefined;
-    const then = next && props.writer?.(next);
+    const then = turnId === undefined ? undefined : props.switchedTo?.(turnId);
     const row = toolRow(message.parts, isLive(message), {
       byYou,
-      switchedTo: by && then && then !== by ? seats[then].name : undefined,
+      switchedTo: then && seats[then].name,
       endedAt: props.endedAt,
     });
     const calls = callsIn(message);

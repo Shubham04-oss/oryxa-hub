@@ -9,7 +9,14 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
 import { frameChanges } from "./data/frame.ts";
-import { type Check, forgetSeat, keptLent, keptSeat, type ThisMac } from "./data/this-mac.ts";
+import {
+  type Check,
+  comesBack,
+  forgetSeat,
+  keptLent,
+  keptSeat,
+  type ThisMac,
+} from "./data/this-mac.ts";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
@@ -50,7 +57,10 @@ vi.mock("eve/events", () => ({
   openInteractions: (view: { prompts?: unknown[] }) => view.prompts ?? [],
   activeTurn: (view: { active?: unknown }) => view.active,
   turns: (view: { turns?: unknown[] }) => view.turns ?? [],
-  turn: () => undefined,
+  turn: (view: { turns?: { turnId: string }[] }, id: string) =>
+    view.turns?.find(({ turnId }) => turnId === id),
+  delivery: (view: { deliveries?: Record<string, object> }, id: string) =>
+    view.deliveries ? view.deliveries[id] : { status: "settled" },
   // What eve saves of who wrote what, by the turn alone: who-wrote.test.tsx has eve's own.
   runs: (view: { runs?: { turnId: string }[] }, of?: { turnId: string }) =>
     (view.runs ?? []).filter(({ turnId }) => !of || turnId === of.turnId),
@@ -111,7 +121,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
     status: "idle",
     view: {},
     send: vi.fn(async () => ({ sessionId: "s1" })),
-    cancel: vi.fn(async () => {}),
+    cancel: vi.fn(async () => ({ result: async () => {} })),
     ...as,
   };
   const session = {
@@ -1751,6 +1761,31 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
   });
 
+  it("a restarted app has forgotten the limit: the reply still knows, until its time has come", async () => {
+    at9();
+    onMac({ status: "ready" });
+    const answered = fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
+      url.endsWith("hub/profile")
+        ? Response.json({ profile: { timeZone: "Asia/Tokyo" } })
+        : answered(url, init),
+    );
+    // Six in the evening of the 22nd in Tokyo, wherever this browser is.
+    const time = new Date("2026-12-22T09:00:00Z");
+    const broke = said("assistant", "Two\n\nYour Claude plan is used up until 22 Dec 2026, 18:00.");
+    const { at } = await open({ messages: [asked, broke] });
+    const back = comesBack(time.toISOString());
+    expect(line(at)).toEqual([`Your Claude plan is used up. It resets ${back}.Use our cloud`]);
+    expect(words(at)).toBe("Two");
+    await press("button", "Use our cloud", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
+    expect(line(at)).toEqual([`Used up. On our cloud until ${back}.Stop`]);
+    await press("button", "Stop", at);
+    await act(async () => void vi.advanceTimersByTime(time.getTime() - Date.now()));
+    expect(line(at)).toEqual([]);
+    expect(words(at)).toContain("used up until 22 Dec 2026, 18:00.");
+  });
+
   it("a limit without a time is known from the reply alone, until something else is said", async () => {
     onMac({ status: "ready" });
     const broke = said("assistant", "Your Claude plan is used up for now.");
@@ -1808,7 +1843,6 @@ describe("when their own Claude or Codex can't go on", () => {
 
 describe("who wrote what", () => {
   type Said = Parameters<typeof wholeReplies>[0][number];
-  const headers = { "x-oryxa-seat": "codex" };
   const text = (turnId: string, role: "user" | "assistant", id = `${turnId}${role}`) =>
     ({
       ...{ id, role, metadata: { turnId } },
@@ -1851,59 +1885,233 @@ describe("who wrote what", () => {
     expect(marks(at)).toEqual(["Claude wrote this", "", "Codex wrote this"]);
   });
 
-  it("a message to another one first stops the one still writing", async () => {
-    picked("codex");
+  /**
+   * eve's part of a chat where turn 0 still runs, or is over by `outcome`. This page sees what happens
+   * once `tell` says so, or as it stops a turn, which `slow` holds back. `did` has who really answers
+   * each message: one that finds a turn running joins it.
+   */
+  function going(model: string, outcome?: string) {
+    const nameOf = (modelId: string) => modelId.replace("mac/", "");
+    const all: { turnId: string; modelId: string; outcome?: string }[] = [
+      { turnId: "t0", modelId: model, outcome },
+    ];
+    let shown = 1;
     const did: string[] = [];
-    const view = { ...turns("mac/claude"), active: { turnId: "t0" } };
-    const { at } = await open({
-      messages: [text("t0", "user"), text("t0", "assistant")],
-      view,
-      cancel: vi.fn(async () => void did.push("cancel")),
-      send: vi.fn(async () => {
-        did.push("send");
-        return { sessionId: "s1" };
-      }),
+    let stops = 0;
+    let holds: Promise<void> | undefined;
+    /** The next stop takes hold once this is called. */
+    const slow = () => {
+      let go = noop;
+      holds = new Promise((done) => (go = done));
+      return () => act(async () => go());
+    };
+    const now = () => {
+      const seen = all.slice(0, shown);
+      const stopped = Array.from({ length: stops }, (_, n) => [`c${n}`, { status: "settled" }]);
+      const deliveries = seen.map(({ turnId, outcome }, n) => [
+        `d${n}`,
+        { turnId, status: outcome ? "settled" : "consumed" },
+      ]);
+      return {
+        messages: seen.flatMap(({ turnId, outcome }) => [
+          text(turnId, "user"),
+          used(turnId, outcome),
+        ]),
+        view: {
+          runs: seen.map(({ turnId, modelId }) => ({ turnId, modelId })),
+          turns: seen.map((one) => ({ ...one })),
+          active: seen.findLast(({ outcome }) => !outcome),
+          deliveries: Object.fromEntries([...deliveries, ...stopped]),
+        },
+      };
+    };
+    const tell = async () => {
+      shown = all.length;
+      Object.assign(eve.now, now());
+      eve.redraw();
+    };
+    const end = (outcome: string) => {
+      const last = all.at(-1);
+      if (last && !last.outcome) last.outcome = outcome;
+      return tell();
+    };
+    const send = vi.fn(async (words: unknown, more?: { headers: Record<string, string> }) => {
+      const running = all.at(-1)?.outcome ? undefined : all.at(-1);
+      const modelId = more ? `mac/${more.headers["x-oryxa-seat"]}` : "any-route";
+      if (!running) all.push({ turnId: `t${all.length}`, modelId });
+      did.push(`${words} to ${nameOf(running?.modelId ?? modelId)}`);
+      return { sessionId: "s1", deliveryId: `d${all.length - 1}` };
     });
-    await type(at.querySelector("textarea") as HTMLTextAreaElement, "And you?");
-    // A pick alone stops nothing: it is for the next message.
-    expect(did).toEqual([]);
+    const cancel = vi.fn(async () => {
+      did.push(`stop ${nameOf(all.at(-1)?.modelId ?? "")}`);
+      const result = async () => {
+        await holds;
+        await end("cancelled");
+      };
+      return { deliveryId: `c${stops++}`, result };
+    });
+    /** What was done by now. Outside act(), which would draw nothing until it is over. */
+    const has = async (...what: string[]) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+      await vi.waitFor(() => expect(did).toEqual(what));
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    };
+    return { did, tell, end, slow, has, eve: { ...now(), send, cancel } };
+  }
+  /** A reply with a step in it, which the row over it is about. */
+  const used = (turnId: string, outcome = "running") =>
+    ({
+      ...{ id: `${turnId}a`, role: "assistant", metadata: { turnId } },
+      parts: [
+        {
+          ...{
+            type: "tool",
+            callId: `${turnId}c`,
+            name: "mac_command",
+            kind: "tool",
+            label: "ls",
+            input: { text: "ls" },
+          },
+          state: outcome,
+        },
+      ],
+    }) as unknown as Said;
+  const say = async (at: ParentNode, words: string) => {
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, words);
     await press("button", "Send", at);
-    expect(did).toEqual(["cancel", "send"]);
-    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("And you?", { headers });
+  };
+  const pick = async (at: ParentNode, from: string, to: string) => {
+    await press("button", `Who answers: ${from}`, at);
+    await press("menuitemradio", to);
+  };
+  const rows = (at: ParentNode) =>
+    [...at.querySelectorAll(".tool-row .trunc")].map((row) => row.textContent);
+
+  it("a message to another one first stops the one still writing", async () => {
+    picked("claude");
+    const chat = going("mac/claude");
+    const { at } = await open(chat.eve);
+    await pick(at, "Claude", "Codex");
+    // A pick alone stops nothing: it is for the next message.
+    expect(chat.did).toEqual([]);
+    await say(at, "And you?");
+    await chat.has("stop claude", "And you? to codex");
+    expect(rows(at)).toEqual(["Stopped. You switched to Codex"]);
   });
 
-  it("never stops the one just switched to, though the page was behind as they pressed Send", async () => {
+  it("goes only once the stop has taken hold, so the next one hears what was cut short", async () => {
     picked("codex");
-    const view = turns("mac/claude", "mac/codex");
-    const { at } = await open({
-      messages: [text("t0", "user")],
-      view: { runs: view.runs.slice(0, 1), active: { turnId: "t0" } },
-    });
+    const chat = going("mac/claude");
+    const go = chat.slow();
+    const { at } = await open(chat.eve);
+    await say(at, "And you?");
+    expect(chat.did).toEqual(["stop claude"]);
+    // It is there meanwhile, and stays if the page goes before the stop has come through.
+    expect(at.textContent).toContain("And you?");
+    expect(sessionStorage.getItem("oryxa.held:p1:c1")).toContain("And you?");
+    await go();
+    await chat.has("stop claude", "And you? to codex");
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0));
+  });
+
+  it("a message right after Stop waits for it too, and that is no switch", async () => {
+    picked("claude");
+    const chat = going("mac/claude");
+    const go = chat.slow();
+    const { at } = await open({ ...chat.eve, status: "busy" });
+    await press("button", "Stop", at);
+    await pick(at, "Claude", "Codex");
+    await say(at, "You, then");
+    expect(chat.did).toEqual(["stop claude"]);
+    await go();
+    await chat.has("stop claude", "You, then to codex");
+    expect(rows(at)).toEqual(["You stopped it"]);
+  });
+
+  it("a third message stops the second, whose turn this page has not seen yet", async () => {
+    picked("codex");
+    const chat = going("mac/claude");
+    const { at } = await open(chat.eve);
+    await say(at, "Two");
+    await chat.has("stop claude", "Two to codex");
+    await pick(at, "Codex", "Claude");
+    await say(at, "Three");
+    await chat.has("stop claude", "Two to codex", "stop codex", "Three to claude");
+    await act(chat.tell);
+    expect(rows(at).slice(0, 2)).toEqual([
+      "Stopped. You switched to Codex",
+      "Stopped. You switched to Claude",
+    ]);
+  });
+
+  it("each goes to the one picked as Send was pressed, in their order, however slow the hub", async () => {
+    picked("codex");
+    const chat = going("mac/codex");
+    const { at } = await open(chat.eve);
     const answered = fetch;
-    let go = noop;
+    const waits: (() => void)[] = [];
     vi.stubGlobal("fetch", async (...asked: Parameters<typeof fetch>) => {
-      if (asked[1]?.method === "PUT") await new Promise<void>((done) => (go = done));
+      if (asked[1]?.method === "PUT") await new Promise<void>((done) => waits.push(done));
       return answered(...asked);
     });
-    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Shorter");
-    await press("button", "Send", at);
-    await act(async () => {
-      eve.now.view = { ...view, active: { turnId: "t1" } };
-      eve.redraw();
-    });
-    await act(async () => go());
-    expect(eve.now.send).toHaveBeenCalledOnce();
-    expect(eve.now.cancel).not.toHaveBeenCalled();
+    await say(at, "Shorter");
+    await pick(at, "Codex", "Our cloud");
+    await say(at, "Longer");
+    await pick(at, "Our cloud", "Claude");
+    // The second is let through first.
+    await act(async () => waits[1]?.());
+    expect(chat.did).toEqual([]);
+    await act(async () => waits[0]?.());
+    await chat.has("Shorter to codex", "stop codex", "Longer to any-route");
+  });
+
+  it("one that waited for the agent goes to the one picked then, also after a reload", async () => {
+    picked("claude");
+    hub.state = "paused";
+    const chat = going("mac/claude", "completed");
+    const first = await open(chat.eve);
+    await say(first.at, "Compare them");
+    await pick(first.at, "Claude", "Our cloud");
+    await first.leave();
+    const { at } = await open(chat.eve);
+    await press("button", "Turn on", at);
+    expect(chat.did).toEqual(["Compare them to claude"]);
   });
 
   it("a message to the same one steers it, and stops nothing", async () => {
     picked("codex");
-    const view = { ...turns("mac/claude", "mac/codex"), active: { turnId: "t1" } };
-    const { at } = await open({ messages: [text("t1", "user")], view });
-    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Shorter");
-    await press("button", "Send", at);
-    expect(eve.now.cancel).not.toHaveBeenCalled();
-    expect(eve.now.send).toHaveBeenCalledOnce();
+    const chat = going("mac/codex");
+    const { at } = await open(chat.eve);
+    await say(at, "Shorter");
+    expect(chat.did).toEqual(["Shorter to codex"]);
+  });
+
+  it("a plan that is back by now lets our cloud finish, and answers from the next message on", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 20, 9, 0), toFake: ["Date", "setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const until = new Date(2026, 11, 20, 18, 0).toISOString();
+    picked("claude");
+    localStorage.setItem(
+      "oryxa.seat",
+      JSON.stringify({ person: "p1", seat: "claude", work: "cloud", lent: { until } }),
+    );
+    const chat = going("any-route");
+    const { at } = await open(chat.eve);
+    await act(async () => void vi.advanceTimersByTime(10 * 3_600_000));
+    await say(at, "Shorter");
+    expect(chat.did).toEqual(["Shorter to any-route"]);
+    await act(() => chat.end("completed"));
+    expect(at.querySelector(".composer-seat")?.textContent).toBe("Claude");
+    await say(at, "And now?");
+    expect(chat.did.slice(1)).toEqual(["And now? to claude"]);
+    expect(keptLent("p1")).toBeUndefined();
+  });
+
+  it("an answer that nobody waits for any more is no failure to talk about", async () => {
+    const { ClientError } = await import("eve/client");
+    const stale = new ClientError(409, JSON.stringify({ code: "not_asked" }));
+    const { at } = await open({ messages: [text("t0", "user")], error: stale });
+    expect(at.querySelectorAll(".notice-line")).toHaveLength(0);
   });
 
   it("keeps the message when the one writing could not be stopped", async () => {
@@ -1911,8 +2119,7 @@ describe("who wrote what", () => {
     const view = { ...turns("mac/claude"), active: { turnId: "t0" } };
     const cancel = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
     const { at } = await open({ messages: [text("t0", "user")], view, cancel });
-    await type(at.querySelector("textarea") as HTMLTextAreaElement, "And you?");
-    await press("button", "Send", at);
+    await say(at, "And you?");
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(at.querySelector("textarea")?.value).toBe("And you?");
     expect(at.textContent).toContain("Cannot reach your agent.");
