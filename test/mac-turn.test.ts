@@ -209,6 +209,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
   type Asked = { interactionId: string; request: { prompt: string } };
+  type Turn = Extract<Down, { type: "turn" }>;
 
   /** A chat whose first message goes to the person's Mac. */
   async function begin(more = {}) {
@@ -255,7 +256,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     return {
       sessionId,
-      first: first as Extract<Down, { type: "turn" }>,
+      first: first as Turn,
       /** The card in the chat, once eve has put it there. */
       asked: () =>
         until("a question", () => facts.find(({ type }) => type === "interaction.opened")).then(
@@ -637,6 +638,43 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.deepEqual(stop, { type: "stop", turn: turn.first.turn });
     assert.deepEqual(composio.used, []);
     await count(0);
+  });
+
+  // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.
+  test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
+    const { sessionId, facts, step } = await begin();
+    const began = await step(1, [{ type: "text", text: "I found thr" }]);
+    await until("its words", () => facts.find(({ type }) => type === "content.delta"));
+    assert.equal((await hub("POST", `session/${sessionId}/cancel`, {})).status, 202);
+    const codex = { "x-oryxa-seat": "codex", "x-oryxa-mac": KEY };
+    await hub("POST", `session/${sessionId}`, { message: "And you?" }, codex);
+    const next = await until("Codex's turn", () =>
+      downs.find((down): down is Turn => down.type === "turn" && down.app === "codex"),
+    );
+    const { turn } = began as Turn;
+    assert.deepEqual(
+      downs.filter(({ type }) => type === "stop"),
+      [{ type: "stop", turn }],
+    );
+    downs.splice(0);
+    downs.push(next);
+    await step(next.at, [
+      { type: "text", text: "Three." },
+      { type: "end", end: "done" },
+    ]);
+    const settled = await until("both ends", () => {
+      const ends = facts.filter(({ type }) => type === "turn.settled");
+      return ends.length === 2 ? ends : undefined;
+    });
+    assert.deepEqual(
+      settled.map(({ data }) => data.outcome),
+      ["cancelled", "completed"],
+    );
+    const wrote = facts
+      .filter(({ type }) => type === "model.started")
+      .map(({ data }) => data.modelId);
+    assert.deepEqual(wrote, ["mac/claude", "mac/codex"]);
+    assert.equal(paid.length, 0);
   });
 
   test("a Mac that sleeps pauses its replies, and only it can finish them, for free", async () => {

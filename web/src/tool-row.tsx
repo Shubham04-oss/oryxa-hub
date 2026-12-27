@@ -923,12 +923,17 @@ const clock = (at: string) =>
 /**
  * The row for one message's parts, or none when it made no call worth showing. `live` is whether
  * its turn is still streaming: a call left unfinished after that was stopped, by the person when
- * `byYou`. `endedAt` is when a call finished, by its id.
+ * `byYou`, who may have picked another to answer: `switchedTo`. `endedAt` is when a call finished, by
+ * its id.
  */
 export function toolRow(
   parts: readonly Part[],
   live: boolean,
-  more: { byYou?: boolean; endedAt?: (callId: string) => string | undefined } = {},
+  more: {
+    byYou?: boolean;
+    switchedTo?: string;
+    endedAt?: (callId: string) => string | undefined;
+  } = {},
 ): Row | undefined {
   const calls = parts.filter(shown).filter((call) => !waits(call));
   const [only] = calls;
@@ -952,7 +957,9 @@ export function toolRow(
   }
   const did = sentence(calls);
   const [first] = steps;
-  if (now || calls.some((c) => c.state === "cancelled"))
+  const stopped = now || calls.some((c) => c.state === "cancelled");
+  if (stopped && more.switchedTo) return row(`Stopped. You switched to ${more.switchedTo}`);
+  if (stopped)
     return row(more.byYou ? "You stopped it" : "Stopped", {
       tail: did || first?.text.replace("Stopped ", ""),
     });

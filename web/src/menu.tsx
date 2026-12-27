@@ -10,7 +10,8 @@ export type MenuItem = {
   name: string;
   /** Said quietly at the row's end: a shortcut, a time. */
   more?: string;
-  icon?: IconName;
+  /** One of ours, or an app's own logo. */
+  icon?: IconName | ReactElement;
   ruleAbove?: boolean;
   /** Set on every row of a menu that picks one: whether it is this one now. */
   picked?: boolean;
@@ -40,7 +41,7 @@ export function Menu(props: {
           "aria-checked": item.picked,
         })}
       >
-        {item.icon && <Icon name={item.icon} />}
+        {typeof item.icon === "string" ? <Icon name={item.icon} /> : item.icon}
         <span className="menu-name">{item.name}</span>
         {item.more && <span className="menu-more">{item.more}</span>}
         {item.picked && <Icon name="check" size={13} />}

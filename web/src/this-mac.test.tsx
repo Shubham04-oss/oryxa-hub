@@ -3,7 +3,14 @@
 // change only there. The rest of the tab is tested in settings.test.tsx.
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { Shortcut, ThisMac } from "./data/this-mac.ts";
+import {
+  type Check,
+  check,
+  looksOf,
+  type Shortcut,
+  signIn,
+  type ThisMac,
+} from "./data/this-mac.ts";
 import { ThisMacTab } from "./pages/this-mac.tsx";
 import { draw, named, press } from "./test-kit.tsx";
 
@@ -162,4 +169,41 @@ it("works in an older Mac app, which has one folder and no shortcut", async () =
   expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
   expect(named("button", "Change folder…", page)).toBeUndefined();
   expect(page.textContent).not.toContain("Quick ask");
+});
+
+describe("what the Mac said of an app, kept for the whole page", () => {
+  /** A Mac that answers when the test says so, each look in its own time. */
+  function slow() {
+    const answers: ((now: Check) => void)[] = [];
+    const later = () => new Promise<Check>((done) => void answers.push(done));
+    const mac: ThisMac = { ...older(), check: later, signIn: later };
+    return { mac, answers, says: () => looksOf(mac).claude.status };
+  }
+
+  it("is the newest look's, whichever answers first", async () => {
+    const { mac, answers, says } = slow();
+    const looks = [check(mac, "claude"), check(mac, "claude")];
+    answers[1]({ status: "ready" });
+    answers[0]({ status: "signed_out" });
+    await Promise.all(looks);
+    expect(says()).toBe("ready");
+  });
+
+  it("a look while they sign in counts only if they are in by then", async () => {
+    const { mac, answers, says } = slow();
+    const over = signIn(mac, "claude");
+    void signIn(mac, "claude");
+    expect(answers).toHaveLength(1);
+    const looks = [check(mac, "claude")];
+    answers[1]({ status: "signed_out" });
+    await looks[0];
+    expect(says()).toBe("signing");
+    looks.push(check(mac, "claude"));
+    answers[2]({ status: "ready" });
+    await looks[1];
+    expect(says()).toBe("ready");
+    answers[0]({ status: "ready" });
+    await over;
+    expect(says()).toBe("ready");
+  });
 });

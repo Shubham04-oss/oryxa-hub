@@ -3,17 +3,19 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "./auth.tsx";
 import {
+  answering,
   check,
+  keptLent,
   keptSeat,
   keptWork,
   type Seat,
   type ThisMac,
-  useLooks,
   type Work,
 } from "./data/this-mac.ts";
 import { listTools } from "./data/tools.ts";
+import { lineOf, ownApps, useLooks } from "./own-app.tsx";
 import { appIcon, useConnections } from "./pages/apps.tsx";
-import { firstWorkspace, lineOf, apps as plans } from "./pages/this-mac.tsx";
+import { firstWorkspace } from "./pages/this-mac.tsx";
 import { useFocusKept, usePanel } from "./panel.tsx";
 import { Empty, Icon, type IconName, Loading, Notice, useLoad } from "./ui.tsx";
 
@@ -120,7 +122,7 @@ function BuiltIn() {
   const { who } = usePanel();
   const person = useSession().person?.id ?? "";
   // Without a conversation open, the one the next message goes to.
-  const seat = who?.seat ?? keptSeat(person);
+  const seat = who?.seat ?? answering({ seat: keptSeat(person), lent: keptLent(person) });
   const work = who?.work ?? keptWork(person);
   return <ToolsOf key={`${seat} ${work}`} seat={seat} work={work} />;
 }
@@ -220,10 +222,9 @@ function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
       <ul>
         <Row name="Workspace" icon="mac" line={folder} />
         {(["claude", "codex"] as const).map((app) => {
-          const { name, program } = plans[app];
           const look = looks[app];
-          const line = look.status === "ready" ? "Connected" : lineOf(look, program);
-          return <Row key={app} name={name} icon="terminal" line={line} />;
+          const line = look.status === "ready" ? "Connected" : lineOf(app, look);
+          return <Row key={app} name={ownApps[app].name} icon="terminal" line={line} />;
         })}
       </ul>
     </Group>

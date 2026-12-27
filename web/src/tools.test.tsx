@@ -126,6 +126,20 @@ describe("built in", () => {
     expect(asked().at(-1)).toBe("tools?seat=claude&work=mac&can=browse");
   });
 
+  it("is our cloud's while that stands in for their used-up plan, and no longer", async () => {
+    onMac(withBrowser);
+    onTestFinished(() => localStorage.clear());
+    const lent = (until: string) =>
+      localStorage.setItem(
+        "oryxa.seat",
+        JSON.stringify({ person: "p1", seat: "codex", lent: { until } }),
+      );
+    lent("2999-01-01T00:00:00Z");
+    expect((await show()).asked()).toEqual(["tools?seat=cloud&work=cloud&can=browse"]);
+    lent("2020-01-01T00:00:00Z");
+    expect((await show()).asked()).toEqual(["tools?seat=codex&work=cloud&can=browse"]);
+  });
+
   it("is left out on a hub too old to say, but for what the Mac itself knows", async () => {
     const old = () => new Response("Not found", { status: 404 });
     expect((await show({ tools: old })).names("Built in")).toBeUndefined();

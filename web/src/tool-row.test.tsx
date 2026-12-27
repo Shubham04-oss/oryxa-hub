@@ -118,6 +118,9 @@ describe("tool row", () => {
     const calls = [search("a", "x"), running];
     expect(toolRow(calls, false)).toMatchObject({ says: "Stopped", tail: "Searched once" });
     expect(toolRow(calls, false, { byYou: true })?.says).toBe("You stopped it");
+    expect(toolRow(calls, false, { byYou: true, switchedTo: "Codex" })?.says).toBe(
+      "Stopped. You switched to Codex",
+    );
     expect(toolRow(calls, false)?.steps[1]).toMatchObject({
       text: "Stopped while reading ovhcloud.com",
       icon: "stop",

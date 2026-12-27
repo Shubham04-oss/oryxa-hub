@@ -1,8 +1,6 @@
 // What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
 // picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
 
-import { useCallback, useSyncExternalStore } from "react";
-
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
 
@@ -94,9 +92,12 @@ export type Seat = App | "cloud";
 /** Where their own Claude or Codex runs commands and keeps files: this Mac, or the cloud computer. */
 export type Work = "mac" | "cloud";
 
+/** Our cloud in the place of the one they picked, whose plan is used up: until then, if it is known. */
+export type Lent = { until?: string };
+
 const KEY = "oryxa.seat";
 
-function kept(person: string): { seat?: unknown; work?: unknown } {
+function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
   if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -111,6 +112,14 @@ export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
   return seat === "claude" || seat === "codex" ? seat : "cloud";
 }
+export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+
+/** Whether this time has come. Never for one that is missing, or that we can't read. */
+export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= Date.now();
+
+/** Who the next message goes to: the one picked, or our cloud while it stands in. */
+export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }): Seat =>
+  lent && !hasCome(lent.until) ? "cloud" : seat;
 
 /**
  * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
@@ -121,9 +130,9 @@ export const keptWork = (person: string): Work =>
   canPickWork() && kept(person).work === "mac" ? "mac" : "cloud";
 
 /** A browser that keeps nothing forgets them with the page: the picks still count until then. */
-export function keepSeat(person: string, seat: Seat, work: Work): void {
+export function keepSeat(person: string, seat: Seat, work: Work, lent?: Lent): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat, work }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent }));
   } catch {}
 }
 
@@ -140,7 +149,7 @@ export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
 type Known = { looks: Looks; asked: Record<App, number>; tell: Set<() => void> };
-/** Once for the whole page, by the Mac that said so: a look starts the app, and takes a second. */
+/** Once for the whole page, by the Mac that said so: Settings and every conversation draw from it. */
 const known = new WeakMap<ThisMac, Known>();
 
 function knownOf(mac: ThisMac): Known {
@@ -149,13 +158,23 @@ function knownOf(mac: ThisMac): Known {
   return now;
 }
 
+export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).looks : unknown);
+
+/** Calls back at every change; returns the way to stop listening. */
+export function onLooks(mac: ThisMac | undefined, listener: () => void): () => void {
+  if (!mac) return () => {};
+  const { tell } = knownOf(mac);
+  tell.add(listener);
+  return () => tell.delete(listener);
+}
+
 function learn(mac: ThisMac, app: App, look: Look): void {
   const now = knownOf(mac);
   now.looks = { ...now.looks, [app]: look };
   for (const listener of now.tell) listener();
 }
 
-/** Has the Mac look at one again. `told`: the person sees that it does (`again`). */
+/** Has the Mac look at one again. `told`: the person asked for it, and is shown that it is under way. */
 export async function check(mac: ThisMac, app: App, told = false): Promise<void> {
   const now = knownOf(mac);
   now.asked[app] += 1;
@@ -170,28 +189,16 @@ export async function check(mac: ThisMac, app: App, told = false): Promise<void>
   learn(mac, app, look);
 }
 
-/** Looks at both, but for one that is known to be ready. */
+/**
+ * Looks at both, but for one that is known to be ready.
+ * ponytail: one that stops being ready says so with its next reply, which has it looked at again.
+ */
 export function checkBoth(mac: ThisMac): void {
   for (const app of ["claude", "codex"] as const)
-    if (knownOf(mac).looks[app].status !== "ready") void check(mac, app);
+    if (looksOf(mac)[app].status !== "ready") void check(mac, app);
 }
 
-/** What the Mac said last of both; it asks nothing itself. */
-export function useLooks(mac: ThisMac | undefined): Looks {
-  const listen = useCallback(
-    (tell: () => void) => {
-      if (!mac) return () => {};
-      const all = knownOf(mac).tell;
-      all.add(tell);
-      return () => void all.delete(tell);
-    },
-    [mac],
-  );
-  const now = () => (mac ? knownOf(mac).looks : unknown);
-  return useSyncExternalStore(listen, now, now);
-}
-
-/** Goes on when Settings is left, and never starts a second. */
+/** Goes on when Settings or the chat is left, and never starts a second. */
 export async function signIn(mac: ThisMac, app: App): Promise<void> {
   const now = knownOf(mac);
   if (now.looks[app].status === "signing") return;

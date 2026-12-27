@@ -103,7 +103,7 @@ describe("the switcher", () => {
 
   it("has the Mac app's own Browser, whose bar is there before any page is", async () => {
     const browser = { watch: () => noop, place: noop };
-    window.thisMac = { browser } as unknown as ThisMac;
+    window.thisMac = { browser, check: async () => ({ status: "ready" }) } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
     const { page } = await open();
     await pick("Browser");
@@ -134,7 +134,7 @@ describe("whose plan answers", () => {
     act(async () => panel.setDoing(undefined, false, seat && { seat, work: "cloud", answers }));
 
   it("stands beside its state in the Mac app, and is left out when no one can say", async () => {
-    window.thisMac = {} as ThisMac;
+    window.thisMac = { check: async () => ({ status: "ready" }) } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
     await open({}, noop, noop, <Probe />);
     expect(line()).toBe("Idle");

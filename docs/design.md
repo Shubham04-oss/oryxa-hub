@@ -176,6 +176,12 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
   tells its agent what it has not seen. The cloud's model gets the same conversation without the Mac's
   steps.
+- **Switching, and who wrote what (ORY-392).** One of them writes at a time: a message to another one
+  first cancels the turn still running, which stops the Mac and closes what it was asking. eve saves the
+  model of every call (`mac/claude`, `mac/codex`, or the gateway's), and the chat marks each reply from
+  that alone.
+- **A plan that is used up (ORY-392).** Our cloud stands in only from "Use our cloud" in the chat, and
+  the person's own answers again once the plan is back, or from "Stop".
 - **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud
   computer, until they switch it to this Mac in the menu under the message box. In the cloud, their Claude
   or Codex gets the hub's `bash` and file tools and the same `/workspace` as our own model, and its app
