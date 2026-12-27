@@ -277,7 +277,7 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
       if (!what.writes) throw new Refused("Nothing can be typed there.");
       if (!(await on(WRITE, text))) throw new Refused(TOOK);
     }
-    if (wanted.enter) await on(ENTER);
+    if (wanted.enter) await on(ENTER).catch(left);
   } else {
     if (what.list)
       throw new Refused("It is a list: choose in it with select, by the choice’s name.");
@@ -285,6 +285,12 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
     await click(send, backendNodeId, on);
   }
 }
+
+/** A page that made way for the next one before it could say so was clicked all the same. */
+const left = (error: Error) => {
+  if (!error.message.startsWith("Inspected target navigated")) throw error;
+  return true;
+};
 
 const TOOK = "The page took the keys away from it. Look at the page again.";
 
@@ -301,7 +307,7 @@ async function click(
     const [x, y] = [(x1 + x3) / 2, (y1 + y3) / 2];
     // What opens under a mouse does so.
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    if (await on(CLICK, x, y)) return;
+    if (await on(CLICK, x, y).catch(left)) return;
   }
   throw new Refused("It is hidden, or something lies over it. Look at the page again.");
 }
