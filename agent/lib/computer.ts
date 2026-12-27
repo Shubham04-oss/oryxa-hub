@@ -77,6 +77,8 @@ type Prompt = Parameters<
  * Only then: older ones are not sent again.
  */
 export function withPicture(prompt: Prompt, session: string): Prompt {
+  // Since a step that was stopped, the person may have asked something else.
+  if (prompt.at(-1)?.role !== "tool") return prompt;
   const since = prompt.slice(prompt.map(({ role }) => role).lastIndexOf("assistant") + 1);
   const picture = since
     .flatMap((message) => (message.role === "tool" ? message.content : []))

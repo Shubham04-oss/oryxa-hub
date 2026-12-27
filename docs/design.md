@@ -367,9 +367,10 @@ every minute, for a day at most.
 - **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
   presses, and every step answers with a picture of the screen after it. It is for what the page's text
   can't say, such as a drawing or a map, and for the windows round the browser. The picture can hold
-  anything the screen does, so it is in no saved conversation: the hub keeps each conversation's newest in
-  memory (`agent/lib/computer.ts`) and gives it to the model once, right after the step. In a chat that
-  runs on the Mac it goes down the Mac's line with the tool's answer, to an app new enough to take it.
+  anything the screen does, so the hub saves it nowhere: it keeps each conversation's newest in memory
+  (`agent/lib/computer.ts`) and gives it to the model once, right after the step. In a chat that runs on
+  the Mac it goes down the Mac's line with the tool's answer, to an app new enough to take it. There,
+  Claude and Codex keep their own record of the chat on that Mac's disk, and the pictures may be in it.
 - **Which tool when.** `web_search` and `read_page` find and read. The browser is for a page the person
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are the
   VM's. The tools' descriptions and `agent/instructions.md` say so, and `evals/tools.eval.ts` asks the

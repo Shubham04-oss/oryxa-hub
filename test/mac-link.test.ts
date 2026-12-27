@@ -1077,6 +1077,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       app: "claude",
       session: "ses_a",
       turn: "turn_1",
+      browses,
     });
     let n = 0;
     let at = 1;
@@ -1374,6 +1375,21 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     await settle();
     const [down] = mac.asked();
     assert.deepEqual(down?.type === "turn" && down.tools.map(({ name }) => name), ["browser_look"]);
+  });
+
+  test("a Mac off the line for a moment may still call the computer once it is back", async () => {
+    const { mac, model, say, next, wake } = await onTheirMac();
+    const tools = [{ ...OFFERED[0], name: "computer" }];
+    await mac.leave();
+    next(2);
+    const reply = partsOf(await model.doStream({ prompt: answered("Hi"), tools } as never));
+    wake();
+    await settle();
+    say({ type: "call", call: "c2", tool: "computer", input: { action: "look" } });
+    const called = (await reply).flatMap((part) =>
+      part.type === "tool-call" ? [part.toolName] : [],
+    );
+    assert.deepEqual(called, ["computer"]);
   });
 
   /** What comes of one call the Mac sends up, on a turn's first step and on the one after an answer. */

@@ -11,7 +11,6 @@ import { profileOf } from "#lib/hub-routes.ts";
 import {
   type Asking,
   askMac,
-  browsesAt,
   type Heard,
   type HubTool,
   type Said,
@@ -334,6 +333,8 @@ type Sitting = {
   app: Seat;
   session: string;
   turn: string;
+  /** Whether the app that asked has a Browser, and so can show its agent a picture. */
+  browses: boolean;
 };
 
 /**
@@ -373,7 +374,7 @@ export function macModel(seat: Sitting) {
     const offered = tools.flatMap((tool): HubTool[] => {
       if (tool.type !== "function" || !isOfferedToMac(tool.name)) return [];
       // An older app would pass on the words about a picture without the picture.
-      if (tool.name === "computer" && !browsesAt(person)) return [];
+      if (tool.name === "computer" && !seat.browses) return [];
       const { name, description = "", inputSchema } = tool;
       return [{ name, description, inputSchema }];
     });

@@ -1,6 +1,6 @@
 // Hub client for per-person Cloudflare Sandbox VMs: HMAC-SHA256 control-plane RPCs and
 // 60-second single-use HKDF-SHA256 live-view tickets. Zero new npm dependencies.
-import { createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { urlSetting } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -409,7 +409,11 @@ const SAFE_PAGE_REFUSALS: readonly RegExp[] = [
   /^A password, a code or a card is filled in there\. Ask the person to take over for it\.$/,
   /^The Terminal window is the person's\. To run a command, use bash\.$/,
   /^Nothing has the keys\. Click where they should go first\.$/,
+  /^Another window took the keys halfway\. Look again\.$/,
+  /^The page does not answer\. Look at it again\.$/,
 ];
+/** What goes before the reason when typing was cut short. */
+const CUT_SHORT = /^Only the first \d{1,3} characters went in\. /;
 
 function errorMessageFromBody(text: string): string | undefined {
   try {
@@ -423,7 +427,8 @@ function errorMessageFromBody(text: string): string | undefined {
 function safeRefusalMessage(code: string | undefined, bodyText = ""): string {
   if (code === "page_refused") {
     const raw = errorMessageFromBody(bodyText);
-    if (raw && SAFE_PAGE_REFUSALS.some((pattern) => pattern.test(raw))) return raw;
+    if (raw && SAFE_PAGE_REFUSALS.some((pattern) => pattern.test(raw.replace(CUT_SHORT, ""))))
+      return raw;
   }
   switch (code) {
     case "egress_refused":
@@ -1186,16 +1191,25 @@ export function vmClient(settings: VmSettings) {
       step: VmStep,
       options?: { signal?: AbortSignal },
     ): Promise<z.infer<typeof screenSchema>> {
-      const result = await rpc({
-        person,
-        method: "POST",
-        path: "/v1/browser/computer",
-        body: step,
-        timeoutMs: 60_000,
-        signal: options?.signal,
-        parse: (data) => screenSchema.parse(data),
-      });
-      return result as z.infer<typeof screenSchema>;
+      const id = randomUUID();
+      const at = { person, method: "POST", path: "/v1/browser/computer" } as const;
+      try {
+        const result = await rpc({
+          ...at,
+          body: { ...step, id },
+          timeoutMs: 60_000,
+          signal: options?.signal,
+          parse: (data) => screenSchema.parse(data),
+        });
+        return result as z.infer<typeof screenSchema>;
+      } catch (error) {
+        // The machine does not hear that nobody waits any more: it would type on.
+        if (options?.signal?.aborted || error instanceof VmUnavailable) {
+          const body = { action: "stop", id };
+          void rpc({ ...at, body, timeoutMs: 5_000, parse: () => null }).catch(() => {});
+        }
+        throw error;
+      }
     },
 
     async browserHandOver(
