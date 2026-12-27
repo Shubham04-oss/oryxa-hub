@@ -1230,28 +1230,55 @@ describe("who answers", () => {
     expect(keptSeat("")).toBe("cloud");
   });
 
-  it("tells the panel whose plan answers: the pick, and in a turn under way the model it runs on", async () => {
+  const now = async (as: object) => {
+    Object.assign(eve.now, as);
+    await act(async () => eve.redraw());
+    return panel.who;
+  };
+
+  it("tells the panel who answers: the pick, and in a turn under way the model it runs on", async () => {
     onMac("claude");
     const { at } = await open({}, <PanelProbe />);
-    expect(panel.plan).toBe("cloud");
+    // An app without a Browser works on its Mac.
+    expect(panel.who).toEqual({ seat: "cloud", work: "mac", answers: true });
     await pick(at, "Our cloud", "Claude");
-    expect(panel.plan).toBe("own");
-    const now = async (as: object) => {
-      Object.assign(eve.now, as);
-      await act(async () => eve.redraw());
-      return panel.plan;
-    };
-    const turnOn = (...models: string[]) => ({
+    expect(panel.who).toEqual({ seat: "claude", work: "mac", answers: true });
+    const turnOn = (...models: (string | undefined)[]) => ({
       status: "busy",
       view: { active: { turnId: "t1" }, runs: models.map((modelId) => ({ modelId })) },
     });
     // Asked of our cloud, from here before the pick or from another window.
-    expect(await now(turnOn("dynamic/any-route"))).toBe("cloud");
+    expect((await now(turnOn("dynamic/any-route")))?.seat).toBe("cloud");
+    // Its next step has no model yet.
+    expect((await now(turnOn("dynamic/any-route", undefined)))?.seat).toBe("cloud");
     await pick(at, "Claude", "Our cloud");
-    expect(await now(turnOn("mac/codex"))).toBe("own");
-    expect(await now(turnOn())).toBe("cloud");
+    // It is answering, whatever the Mac last said of it.
+    expect(await now(turnOn("mac/codex"))).toMatchObject({ seat: "codex", answers: true });
+    expect((await now(turnOn()))?.seat).toBe("cloud");
     // Until it has caught up, nobody can say who is at work in it.
     expect(await now({ status: "resuming", view: {} })).toBeUndefined();
+  });
+
+  it("says their plan cannot answer when it is not ready, or its last reply said it is used up", async () => {
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    const mac = onMac();
+    await open({}, <PanelProbe />);
+    expect(panel.who).toMatchObject({ seat: "claude", answers: false });
+    mac.ready.push("claude");
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(panel.who?.answers).toBe(true);
+    const ended = (id: string, words: string) => ({
+      messages: [{ id, role: "assistant", parts: [{ type: "text", text: words, state: "done" }] }],
+    });
+    // The Mac forgets one with no time to it, and says it is ready.
+    const used = "Half of it.\n\nYour Claude plan is used up for now.";
+    expect((await now(ended("m1", used)))?.answers).toBe(false);
+    expect((await now(ended("m2", "All done.")))?.answers).toBe(true);
+    // Looked at again after a reply that says so, as it was ready before.
+    mac.ready.length = 0;
+    const out =
+      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+    expect((await now(ended("m3", out)))?.answers).toBe(false);
   });
 
   it("the one picked stays there to move off, when it can no longer answer", async () => {

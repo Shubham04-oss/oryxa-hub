@@ -40,7 +40,15 @@ import {
 } from "../data/connections.ts";
 import { frameChanged } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
-import { keepSeat, keptSeat, keptWork, type Seat } from "../data/this-mac.ts";
+import {
+  canPickWork,
+  check,
+  keepSeat,
+  keptSeat,
+  keptWork,
+  type Seat,
+  useLooks,
+} from "../data/this-mac.ts";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
@@ -143,6 +151,10 @@ export type Asked = Pick<Prompt, "request" | "call">;
  * on to warn of an action that may have run, if one was under way.
  */
 const ASLEEP_END = /(?:^|\n\n)(Your Mac is asleep\.[^\n]*)$/;
+
+/** The last words of a reply that their own plan or sign-in cut short (agent/lib/mac-model.ts). */
+const CUT_SHORT =
+  /(?:^|\n)(?:Your (Claude|Codex) plan is used up (for now|until)|(Claude|Codex) is signed out on your Mac\.)[^\n]*$/;
 
 /** A reply that paused for their Mac: its parts without those words, and them; undefined of any other. */
 function beforeSleep(message?: EveMessage) {
@@ -497,13 +509,32 @@ export function Conversation(props: {
   const onMac = browser?.id === "mac";
   // A turn under way says itself which model it runs on; between turns it is the person's pick.
   // ponytail: before a turn's first step it is the pick too, a moment's guess for one sent elsewhere.
-  const model = running && runs(agent.view, { turnId: running.turnId }).at(-1)?.modelId;
+  const model =
+    running && runs(agent.view, { turnId: running.turnId }).findLast((run) => run.modelId)?.modelId;
   // eve names a Mac's model by its provider first: `mac/claude` (agent/lib/mac-model.ts).
-  const own = model ? model.startsWith("mac/") : seat !== "cloud";
+  const own = (["claude", "codex"] as const).find((app) => model === `mac/${app}`);
+  const who = model ? (own ?? "cloud") : seat;
+  const looks = useLooks(window.thisMac);
+  const cut = CUT_SHORT.exec(textOf(agent.messages.at(-1)));
+  const cutApp = cut && (cut[1] ?? cut[3]) === "Codex" ? "codex" : cut ? "claude" : undefined;
+  const lastId = agent.messages.at(-1)?.id;
+  // It was ready when it was last looked at, and is not any more.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each such reply.
+  useEffect(() => {
+    if (window.thisMac && cutApp) void check(window.thisMac, cutApp);
+  }, [cutApp, lastId]);
+  const canAnswer =
+    who === "cloud" ||
+    model !== undefined ||
+    // Used up without a time, only the reply knows.
+    (looks[who].status === "ready" && !(cutApp === who && cut?.[2] === "for now"));
   useAgentDoing(
     prompts.length ? "waiting" : working ? "working" : undefined,
     onMac,
-    agent.status === "resuming" ? undefined : own ? "own" : "cloud",
+    // An app without a Browser works on its Mac, whatever is picked.
+    agent.status === "resuming"
+      ? undefined
+      : { seat: who, work: canPickWork() ? work : "mac", answers: canAnswer },
   );
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);

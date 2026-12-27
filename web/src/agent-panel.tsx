@@ -141,7 +141,7 @@ export function AgentPanel(props: {
 function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name: Draft }) {
   const { agent, state, name } = props;
   const { justMade } = useAgents();
-  const { plan } = usePanel();
+  const { who } = usePanel();
   const pencil = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
@@ -204,13 +204,13 @@ function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name
       <p className="face-state" data-state={state}>
         {state}
         {/* Only the Mac app has the person's own plan to tell our cloud from. */}
-        {window.thisMac && plan && state !== "Cannot be reached" && (
+        {window.thisMac && who?.answers && state !== "Cannot be reached" && (
           <>
             <span className="face-dot" aria-hidden="true">
               ·
             </span>
-            {plan === "cloud" && <Icon name="cloud" size={13} />}
-            {plan === "cloud" ? "Our cloud" : "Your plan"}
+            {who.seat === "cloud" && <Icon name="cloud" size={13} />}
+            {who.seat === "cloud" ? "Our cloud" : "Your plan"}
           </>
         )}
       </p>

@@ -38,10 +38,9 @@ import {
   SEATS,
   upBody,
 } from "#lib/mac-link.ts";
-import { memoryFromEnv } from "#lib/memory.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
-import { VmUnavailable, vmFromEnv } from "#lib/vm.ts";
-import { searchRegion } from "#lib/web-search.ts";
+import { toolsFor } from "#lib/tools.ts";
+import { VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -565,15 +564,6 @@ const nameTaken = (error: unknown): never => {
 
 const now = () => new Date().toISOString();
 
-/** The agent's own tools that work on this hub, by the settings each of them reads when it runs. */
-const builtIn = () => [
-  ...(searchRegion() ? ["web_search"] : []),
-  "read_page",
-  ...(vmFromEnv() ? ["computer"] : []),
-  "change_profile",
-  ...(memoryFromEnv() ? ["memory"] : []),
-];
-
 /**
  * The data behind the web app's pages (docs/design.md, section 8), under /eve/v1/hub/. Who is
  * asking comes only from the session cookie; every query runs scoped to that person, and every
@@ -877,7 +867,19 @@ export function hubHandlers(
       return answer(200, { ok: true });
     }),
 
-    tools: route(async () => answer(200, { tools: builtIn() })),
+    /** Only to show, so who answers is what the page says: `seated` alone decides for a message. */
+    tools: route(async (request) => {
+      const { searchParams: asked } = new URL(request.url);
+      const browses = asked.get("can") === "browse";
+      return answer(200, {
+        tools: toolsFor({
+          app: SEATS.find((seat) => seat === asked.get("seat")),
+          // As `seated` has it.
+          cloud: browses && asked.get("work") !== "mac",
+          browses,
+        }),
+      });
+    }),
 
     connections: appsRoute(async (_request, person, _context, composio) =>
       answer(200, { apps: await listApps(person, composio) }),

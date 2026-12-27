@@ -5,7 +5,7 @@ import { act, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stateOf } from "./agent-panel.tsx";
 import { AgentsProvider, type AgentView } from "./agents.tsx";
-import type { ThisMac } from "./data/this-mac.ts";
+import type { Seat, ThisMac } from "./data/this-mac.ts";
 import { FrameView } from "./frame.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
@@ -130,18 +130,22 @@ function Probe() {
 
 describe("whose plan answers", () => {
   const line = () => document.querySelector(".face-state")?.textContent;
-  const tell = (plan: Panel["plan"]) => act(async () => panel.setDoing(undefined, false, plan));
+  const tell = (seat?: Seat, answers = true) =>
+    act(async () => panel.setDoing(undefined, false, seat && { seat, work: "cloud", answers }));
 
   it("stands beside its state in the Mac app, and is left out when no one can say", async () => {
     window.thisMac = {} as ThisMac;
     onTestFinished(() => void delete window.thisMac);
     await open({}, noop, noop, <Probe />);
     expect(line()).toBe("Idle");
-    await tell("own");
+    await tell("claude");
     expect(line()).toBe("Idle·Your plan");
+    // Used up, signed out or not installed.
+    await tell("claude", false);
+    expect(line()).toBe("Idle");
     await tell("cloud");
     expect(line()).toBe("Idle·Our cloud");
-    await tell(undefined);
+    await tell();
     expect(line()).toBe("Idle");
   });
 

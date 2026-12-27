@@ -5,6 +5,7 @@ import {
   type App,
   type Check,
   comesBack,
+  type Look,
   type Shortcut,
   signIn,
   signInUnderWay,
@@ -190,8 +191,6 @@ function QuickAsk({ mac }: { mac: ThisMac }) {
     </div>
   );
 }
-
-export type Look = Check | { status: "checking" | "signing" | "no_answer" };
 
 export function lineOf(look: Look, program: string): string {
   switch (look.status) {

@@ -3,9 +3,10 @@
 import { useNavigate } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { type Session, SessionProvider } from "./auth.tsx";
 import type { Check, ThisMac } from "./data/this-mac.ts";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, noop, press } from "./test-kit.tsx";
+import { draw, named, noop, press } from "./test-kit.tsx";
 import { Tools } from "./tools.tsx";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -33,14 +34,20 @@ async function show(hub: { tools?: () => Response; connections?: () => Response 
     connections: none,
     ...hub,
   };
-  vi.stubGlobal("fetch", async (url: string) =>
-    answers[url.split("/").at(-1) as keyof typeof answers](),
-  );
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const call = url.split("/").at(-1) ?? "";
+    calls.push(call);
+    return answers[call.split("?")[0] as keyof typeof answers]();
+  });
+  const asked = () => calls.filter((call) => call.startsWith("tools"));
   const page = await draw(
-    <PanelProvider>
-      <Tools />
-      <Probe />
-    </PanelProvider>,
+    <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
+      <PanelProvider>
+        <Tools />
+        <Probe />
+      </PanelProvider>
+    </SessionProvider>,
   );
   /** Each group by its title, with its rows as the person reads them. */
   const groups = (): Record<string, string[]> =>
@@ -55,7 +62,7 @@ async function show(hub: { tools?: () => Response; connections?: () => Response 
       ]),
     );
   const names = (title: string) => groups()[title]?.map((row) => row.split(": ")[0]);
-  return { page, groups, names, answers };
+  return { page, groups, names, answers, asked };
 }
 
 function onMac(more: Partial<ThisMac> = {}, check: Partial<Record<string, Check>> = {}) {
@@ -67,35 +74,75 @@ function onMac(more: Partial<ThisMac> = {}, check: Partial<Record<string, Check>
   onTestFinished(() => void delete window.thisMac);
 }
 
+const withBrowser = { browser: { watch: () => noop } } as unknown as Partial<ThisMac>;
+const says = (...tools: string[]) => ({ tools: () => Response.json({ tools }) });
+
 describe("built in", () => {
   it("is what the hub says is on, without what this page does not know", async () => {
-    const tools = () => Response.json({ tools: ["read_page", "memory", "toString", "teleport"] });
-    const { names, page } = await show({ tools });
-    expect(names("Built in")).toEqual(["Web pages", "Memory"]);
+    const { names, page } = await show(
+      says("read_page", "morning_brief", "person__remember", "toString", "teleport"),
+    );
+    expect(names("Built in")).toEqual(["Web pages", "Morning brief", "Memory"]);
     expect(page.querySelector("[role=switch]")).toBeNull();
   });
 
-  it("has the Browser only in a Mac app that has one", async () => {
-    onMac();
-    expect((await show()).names("Built in")).not.toContain("Browser");
-    onMac({ browser: { watch: () => noop } } as unknown as Partial<ThisMac>);
-    expect((await show()).names("Built in")).toContain("Browser");
+  it("has a row for every tool of the agent's, but the one that Connected apps is", async () => {
+    const files = Object.keys(import.meta.glob("../../agent/tools/*.ts")).map(
+      (file) => file.split("/").at(-1)?.slice(0, -3) ?? "",
+    );
+    expect(files).toContain("bash");
+    // These four come together, and bash is what the row says of them.
+    const left = ["connect_app", "read_file", "write_file", "edit_file"];
+    // They go on with a page that browser_open opened.
+    left.push("browser_look", "browser_act");
+    for (const file of files.filter((name) => !left.includes(name)))
+      expect((await show(says(file))).names("Built in"), file).toHaveLength(1);
   });
 
-  it("leaves out the computer where an older Mac app's own Claude answers", async () => {
-    onMac();
-    const { names } = await show({ tools: () => Response.json({ tools: ["computer"] }) });
-    expect(names("Built in")).toEqual(["Cloud computer"]);
-    await act(async () => panel.setDoing(undefined, false, "own"));
-    expect(names("Built in")).toEqual([]);
+  it("says of the cloud computer only what the one who answers can do there", async () => {
+    const line = async (...tools: string[]) => (await show(says(...tools))).groups()["Built in"];
+    expect(await line("browser_open", "computer", "bash")).toEqual([
+      "Cloud computer: Opens sites, runs commands and keeps files.",
+    ]);
+    expect(await line("browser_open", "computer")).toEqual([
+      "Cloud computer: Opens sites, and uses its screen, mouse and keys.",
+    ]);
+    expect(await line("browser_open")).toEqual(["Cloud computer: Opens sites there."]);
+    onMac(withBrowser);
+    expect(await line("browser_open")).toEqual([
+      "Browser: Opens sites in this app, beside the chat.",
+    ]);
   });
 
-  it("says when it could not load, and tries again", async () => {
+  it("follows who answers now, and without a conversation the person's pick", async () => {
+    onMac(withBrowser);
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "codex" }));
+    onTestFinished(() => localStorage.clear());
+    const { asked } = await show();
+    expect(asked()).toEqual(["tools?seat=codex&work=cloud&can=browse"]);
+    await act(async () =>
+      panel.setDoing(undefined, false, { seat: "claude", work: "mac", answers: true }),
+    );
+    expect(asked().at(-1)).toBe("tools?seat=claude&work=mac&can=browse");
+  });
+
+  it("is left out on a hub too old to say, but for what the Mac itself knows", async () => {
+    const old = () => new Response("Not found", { status: 404 });
+    expect((await show({ tools: old })).names("Built in")).toBeUndefined();
+    onMac(withBrowser);
+    const { names, page } = await show({ tools: old });
+    expect(names("Built in")).toEqual(["Browser"]);
+    expect(page.textContent).not.toContain("Try again");
+  });
+
+  it("says when it could not load, tries again, and keeps the keyboard's place", async () => {
     const { page, answers, names } = await show({ tools: down });
     expect(page.textContent).toContain("Couldn't load its tools.");
     answers.tools = () => Response.json({ tools: ["web_search"] });
+    await act(async () => named("button", "Try again", page)?.focus());
     await press("button", "Try again", page);
     expect(names("Built in")).toEqual(["Web search"]);
+    expect(document.activeElement?.textContent).toBe("Built in");
   });
 });
 
@@ -156,5 +203,22 @@ describe("this Mac", () => {
       "Claude: Couldn’t check.",
       "Codex: Couldn’t check.",
     ]);
+  });
+
+  it("is asked once as it opens, and a slow older answer never takes a newer one's place", async () => {
+    const waiting: ((check: Check) => void)[] = [];
+    const check = vi.fn(() => new Promise<Check>((answer) => waiting.push(answer)));
+    onMac({ check });
+    const { groups } = await show();
+    expect(check).toHaveBeenCalledTimes(2);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(check).toHaveBeenCalledTimes(2);
+    // Settings, where one can be signed in to, has closed.
+    await act(async () => void (await go({ href: "/settings" })));
+    await act(async () => void (await go({ href: "/" })));
+    expect(check).toHaveBeenCalledTimes(4);
+    await act(async () => waiting[2]?.({ status: "ready" }));
+    await act(async () => waiting[0]?.({ status: "signed_out" }));
+    expect(groups()["This Mac"]).toContain("Claude: Connected");
   });
 });

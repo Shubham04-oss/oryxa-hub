@@ -1,6 +1,8 @@
 // What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
 // picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
 
+import { useCallback, useSyncExternalStore } from "react";
+
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
 
@@ -130,6 +132,54 @@ export function forgetSeat(): void {
   try {
     localStorage.removeItem(KEY);
   } catch {}
+}
+
+/** What this page knows of one. */
+export type Look = Check | { status: "checking" | "signing" | "no_answer" };
+export type Looks = Readonly<Record<App, Look>>;
+
+const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
+type Known = { looks: Looks; asked: Record<App, number>; tell: Set<() => void> };
+/** Once for the whole page, by the Mac that said so: a look starts the app, and takes a second. */
+const known = new WeakMap<ThisMac, Known>();
+
+function knownOf(mac: ThisMac): Known {
+  const now = known.get(mac) ?? { looks: unknown, asked: { claude: 0, codex: 0 }, tell: new Set() };
+  known.set(mac, now);
+  return now;
+}
+
+/** Has the Mac look at one again. */
+export async function check(mac: ThisMac, app: App): Promise<void> {
+  const now = knownOf(mac);
+  now.asked[app] += 1;
+  const mine = now.asked[app];
+  const look = await mac.check(app).catch(() => ({ status: "no_answer" as const }));
+  // A slow answer never takes a newer one's place.
+  if (mine !== now.asked[app]) return;
+  now.looks = { ...now.looks, [app]: look };
+  for (const listener of now.tell) listener();
+}
+
+/** Looks at both, but for one that is known to be ready. */
+export function checkBoth(mac: ThisMac): void {
+  for (const app of ["claude", "codex"] as const)
+    if (knownOf(mac).looks[app].status !== "ready") void check(mac, app);
+}
+
+/** What the Mac said last of both; it asks nothing itself. */
+export function useLooks(mac: ThisMac | undefined): Looks {
+  const listen = useCallback(
+    (tell: () => void) => {
+      if (!mac) return () => {};
+      const all = knownOf(mac).tell;
+      all.add(tell);
+      return () => void all.delete(tell);
+    },
+    [mac],
+  );
+  const now = () => (mac ? knownOf(mac).looks : unknown);
+  return useSyncExternalStore(listen, now, now);
 }
 
 /** The sign-ins under way, so leaving the tab or Settings doesn't lose one or start a second. */

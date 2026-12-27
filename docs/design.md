@@ -177,7 +177,7 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   one always works on its Mac.
 - **What reaches the hub** is the reply, and each step as one line of at most 300 characters. When the work
   is on the Mac, files and what a command prints or writes stay there.
-- **The hub's tools (ORY-404).** Each step carries the tools on a closed list in `agent/lib/mac-model.ts`
+- **The hub's tools (ORY-404).** Each step carries the tools on a closed list in `agent/lib/tools.ts`
   that this person has here: finding and running their connected apps' actions, connecting an app, their
   profile, their memory (`person__remember`, `person__forget`, `person__list`), and the browser. A tool
   added to the hub stays off the Mac until someone puts it on that list.
@@ -278,7 +278,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, schedule, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time }` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed` |
-| `GET tools` | `{ tools }`: the built-in tools that work on this hub, by name: `read_page` and `change_profile` always, `web_search`, `computer` and `memory` only where the hub has their settings | |
+| `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own Claude or Codex what the Mac's agent gets. Only to show; what a message may use never comes from here | |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |

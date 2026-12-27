@@ -66,7 +66,7 @@ the Mac.
 
 ### How Mac Agents (Claude SDK & Codex) Call Hub / Composio Tools
 1. Hub sends the turn to the Mac over ORY-394's `/eve/v1/hub/` link with the assembled prompt, persona,
-   memory, and the hub tools on the Mac's closed list (`agent/lib/mac-model.ts`), with app actions
+   memory, and the hub tools on the Mac's closed list (`agent/lib/tools.ts`), with app actions
    behind `eve__search` and `eve__tool`.
 2. When Claude or Codex invokes a hub tool, Electron main relays `{ type: "call", name, input }` up to
    the hub.
@@ -162,10 +162,12 @@ the Mac.
 - **It only shows.** Nothing is switched on or off here; `Settings` beside a group's title opens the tab
   where that is done. Each row is an icon, a name and one line.
 - **Groups:**
-  1. **Built in:** `Web search`, `Web pages`, `Cloud computer`, `Your profile`, `Memory`, as
-     `GET /eve/v1/hub/tools` lists them: the hub names only what its settings turn on. In a Mac app that
-     has one, also its `Browser`. The computer is left out where an older Mac app's own Claude or Codex
-     answers, which cannot use it. Error: `"Couldn't load its tools."` + `Try again`.
+  1. **Built in:** `Web search`, `Web pages`, `Cloud computer`, `Your profile`, `Morning brief`, `Memory`,
+     as `GET /eve/v1/hub/tools` lists them for who answers now (without a conversation open, the person's
+     pick): only what the hub's settings turn on, and for the person's own Claude or Codex its own web
+     tools and the hub's on the Mac's closed list. The computer's line says what that one can do there. In
+     a Mac app that has one, also its `Browser`. Error: `"Couldn't load its tools."` + `Try again`. A hub
+     without the route: only the `Browser`, or no group.
   2. **Connected apps:** Hidden until Composio is configured (`404 not_configured`). The apps that are
      connected (`Connected`) or were (`Needs you to sign in again`), and a link to `Settings → Apps`.
      Empty state: `"No apps connected yet."` Error: `"Couldn't load your apps."` + `Try again`. The hub
@@ -175,8 +177,9 @@ the Mac.
      there. Later the person's own local tools.
 - **Whose plan answers:** in the Mac app, `Your plan` or `Our cloud` stands beside the agent's status. For
   a turn under way it is the model that turn runs on; between turns, who the person picked in the message
-  box. Nothing is said without an open conversation, while it catches up, or when the agent cannot be
-  reached.
+  box. `Your plan` is left out while that app is not ready (not installed, signed out, used up, or not
+  yet looked at). Nothing is said without an open conversation, while it catches up, or when the agent
+  cannot be reached.
 
 ### B. Settings → This Mac (Expanded — Mac App Only)
 - **Keep:** App version, `Claude` & `Codex` `OwnPlan` cards (install/version/auth/limit checks),

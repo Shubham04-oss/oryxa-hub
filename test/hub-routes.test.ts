@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
@@ -158,7 +158,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   ) {
     const headers: Record<string, string> = { cookie };
     if (origin) headers.origin = origin;
-    const { handler, params } = handlerFor(hub, method, path);
+    const { handler, params } = handlerFor(hub, method, path.replace(/\?.*/, ""));
     const background: Promise<unknown>[] = [];
     const response = await handler(
       new Request(`http://127.0.0.1:3000/eve/v1/hub/${path}`, {
@@ -1916,35 +1916,72 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     });
   });
 
-  test("the built-in tools: only those this hub has set up, and each is one the agent has", async (t) => {
-    const names = [
-      "HUB_WEB_SEARCH_REGION",
-      "HUB_MEMORY_ID",
-      "HUB_SANDBOX_URL",
-      "HUB_SANDBOX_SECRET",
-    ];
-    const before = names.map((name) => [name, process.env[name]] as const);
-    t.after(() => {
-      for (const [name, value] of before) {
+  describe("the tools the agent has", () => {
+    const SETTINGS = {
+      HUB_WEB_SEARCH_REGION: "ap-northeast-1",
+      HUB_MEMORY_ID: "hub_memory-0123456789",
+      HUB_SANDBOX_URL: "https://vm.example",
+      HUB_SANDBOX_SECRET: "a sandbox secret that is long enough to use",
+      HUB_SCHEDULER_GROUP: "hub",
+      HUB_SCHEDULER_QUEUE_ARN: "arn:aws:sqs:ap-south-1:123456789012:hub.fifo",
+      HUB_SCHEDULER_ROLE_ARN: "arn:aws:iam::123456789012:role/hub",
+      COMPOSIO_API_KEY: "a key",
+    };
+    const was = Object.keys(SETTINGS).map((name) => [name, process.env[name]] as const);
+    beforeEach(() => void Object.assign(process.env, SETTINGS));
+    afterEach(() => {
+      for (const [name, value] of was) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
     });
-    for (const name of names) delete process.env[name];
-    const ada = await newPerson();
-    const tools = async () => (await ada.call("GET", "tools")).body.tools;
-    assert.deepEqual(await tools(), ["read_page", "change_profile"]);
-    process.env.HUB_WEB_SEARCH_REGION = "ap-northeast-1";
-    process.env.HUB_MEMORY_ID = "hub_memory-0123456789";
-    process.env.HUB_SANDBOX_URL = "https://vm.example";
-    process.env.HUB_SANDBOX_SECRET = "a sandbox secret that is long enough to use";
-    const all = await tools();
-    assert.deepEqual(all, ["web_search", "read_page", "computer", "change_profile", "memory"]);
-    // Taken out of the agent, a tool must leave this list too.
-    for (const tool of all ?? []) {
-      const file = tool === "memory" ? "memory/person.ts" : `tools/${tool}.ts`;
-      assert.ok(existsSync(new URL(`../agent/${file}`, import.meta.url)), tool);
-    }
+    const tools = async (asked = "") => {
+      const { status, body } = await (await newPerson()).call("GET", `tools${asked}`);
+      assert.equal(status, 200);
+      return new Set<string>(body.tools);
+    };
+    const sandbox = ["bash", "read_file", "write_file", "edit_file"];
+    const has = (all: Set<string>, names: string[]) => names.filter((name) => all.has(name));
+
+    test("every file in agent/tools is one it knows of, and works with all settings there", async () => {
+      const files = readdirSync(new URL("../agent/tools", import.meta.url))
+        .filter((file) => file.endsWith(".ts"))
+        .map((file) => file.slice(0, -3));
+      assert.deepEqual([...(await tools())].sort(), [...files, "person__remember"].sort());
+    });
+
+    test("only those whose settings are there", async () => {
+      for (const name of Object.keys(SETTINGS)) delete process.env[name];
+      assert.deepEqual([...(await tools())], ["read_page", "change_profile"]);
+      // The Mac app's own Browser needs nothing of the hub's.
+      assert.ok((await tools("?can=browse")).has("browser_open"));
+    });
+
+    test("the person's own app has its own web tools, and the hub's that the Mac's agent gets", async () => {
+      const cloud = await tools("?seat=claude&work=cloud&can=browse");
+      assert.deepEqual(has(cloud, [...sandbox, "computer"]), [...sandbox, "computer"]);
+      const mac = await tools("?seat=claude&work=mac&can=browse");
+      assert.deepEqual(has(mac, [...sandbox, "computer"]), ["computer"]);
+      assert.ok(mac.has("morning_brief") && mac.has("person__remember"));
+      // Its own search, whatever the hub has.
+      delete process.env.HUB_WEB_SEARCH_REGION;
+      const web = ["web_search", "read_page"];
+      assert.deepEqual(has(await tools("?seat=claude&can=browse"), web), web);
+      assert.deepEqual(has(await tools("?seat=codex&can=browse"), web), ["web_search"]);
+    });
+
+    test("an app without a Browser works on its Mac, and has only the cloud computer's browser", async () => {
+      const old = await tools("?seat=claude&work=cloud");
+      assert.deepEqual(has(old, [...sandbox, "computer", "browser_open"]), ["browser_open"]);
+    });
+
+    test("the web tools it gives each app are those the Mac app lets it use", () => {
+      const driver = (app: string) =>
+        readFileSync(new URL(`../desktop/src/local/${app}.ts`, import.meta.url), "utf8");
+      assert.match(driver("claude"), /"WebSearch"/);
+      assert.match(driver("claude"), /"WebFetch"/);
+      assert.match(driver("codex"), /web_search\W+cached/);
+    });
   });
 
   test("a hub without a browser has none to show", async () => {

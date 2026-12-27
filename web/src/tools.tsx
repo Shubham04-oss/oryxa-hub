@@ -1,31 +1,65 @@
 // The panel's Tools: what the agent can use now. It only shows; each thing is set up in Settings.
 import { Link, useLocation } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useId, useState } from "react";
-import type { App, ThisMac } from "./data/this-mac.ts";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useSession } from "./auth.tsx";
+import {
+  check,
+  keptSeat,
+  keptWork,
+  type Seat,
+  type ThisMac,
+  useLooks,
+  type Work,
+} from "./data/this-mac.ts";
 import { listTools } from "./data/tools.ts";
 import { appIcon, useConnections } from "./pages/apps.tsx";
-import { firstWorkspace, type Look, lineOf, apps as plans } from "./pages/this-mac.tsx";
-import { usePanel } from "./panel.tsx";
+import { firstWorkspace, lineOf, apps as plans } from "./pages/this-mac.tsx";
+import { useFocusKept, usePanel } from "./panel.tsx";
 import { Empty, Icon, type IconName, Loading, Notice, useLoad } from "./ui.tsx";
 
 type Tool = { name: string; icon: IconName; line: string };
+/** Whether the agent has this tool of the hub's, by its name. */
+type Has = (tool: string) => boolean;
 
-/** The hub's tools in the person's words. One this page does not know yet is left out. */
-const builtIn: Record<string, Tool> = {
-  web_search: { name: "Web search", icon: "search", line: "Looks things up on the web." },
-  read_page: { name: "Web pages", icon: "page", line: "Reads a page you name or it found." },
-  computer: {
-    name: "Cloud computer",
-    icon: "screen",
-    line: "Opens sites, runs commands and keeps files.",
+/** What it does on the cloud computer, or nothing where it can do nothing there. */
+const onComputer = (has: Has) =>
+  has("bash")
+    ? "Opens sites, runs commands and keeps files."
+    : has("computer")
+      ? "Opens sites, and uses its screen, mouse and keys."
+      : // With a Browser here, and no computer, that is where sites open.
+        has("browser_open") && !window.thisMac?.browser && "Opens sites there.";
+
+/** The hub's tools in the person's words; `line` is false where the agent has none of them. */
+const rows: { name: string; icon: IconName; line: (has: Has) => string | false }[] = [
+  {
+    name: "Web search",
+    icon: "search",
+    line: (has) => has("web_search") && "Looks things up on the web.",
   },
-  change_profile: {
+  {
+    name: "Web pages",
+    icon: "page",
+    line: (has) => has("read_page") && "Reads a page you name or it found.",
+  },
+  { name: "Cloud computer", icon: "screen", line: onComputer },
+  {
     name: "Your profile",
     icon: "person",
-    line: "Knows your name, time zone and hours, and can change them.",
+    line: (has) =>
+      has("change_profile") && "Knows your name, time zone and hours, and can change them.",
   },
-  memory: { name: "Memory", icon: "memory", line: "Keeps what matters about you." },
-};
+  {
+    name: "Morning brief",
+    icon: "bell",
+    line: (has) => has("morning_brief") && "Sends you what needs you, at a time you choose.",
+  },
+  {
+    name: "Memory",
+    icon: "memory",
+    line: (has) => has("person__remember") && "Keeps what matters about you.",
+  },
+];
 const macBrowser: Tool = {
   name: "Browser",
   icon: "globe",
@@ -40,17 +74,22 @@ export function Tools() {
     <div className="tools-view">
       <BuiltIn />
       <ConnectedApps again={inSettings} />
-      {mac && <OnThisMac mac={mac} again={inSettings} />}
+      {mac && <OnThisMac mac={mac} inSettings={inSettings} />}
     </div>
   );
 }
 
 function Group(props: { title: string; tab?: "apps" | "mac"; children: ReactNode }) {
   const id = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  // "Try again" goes when it is pressed.
+  const kept = useFocusKept(() => title.current?.focus());
   return (
-    <section aria-labelledby={id}>
+    <section aria-labelledby={id} {...kept}>
       <div className="tools-head">
-        <h3 id={id}>{props.title}</h3>
+        <h3 id={id} ref={title} tabIndex={-1}>
+          {props.title}
+        </h3>
         {props.tab && (
           <Link
             to="/settings"
@@ -76,14 +115,27 @@ const Row = ({ name, icon, line }: Tool) => (
   </li>
 );
 
+/** What the one who answers has: the hub gives the person's own Claude or Codex other tools. */
 function BuiltIn() {
-  const { plan } = usePanel();
-  const [load, retry] = useLoad(listTools);
-  // Under `eve dev` without sign-in the hub serves no person, and so says nothing of their tools.
-  if (load.state === "not-available") return null;
-  const browser = window.thisMac?.browser;
-  // An app without a Browser cannot show its Claude or Codex the computer (agent/lib/mac-model.ts).
-  const noComputer = plan === "own" && !browser;
+  const { who } = usePanel();
+  const person = useSession().person?.id ?? "";
+  // Without a conversation open, the one the next message goes to.
+  const seat = who?.seat ?? keptSeat(person);
+  const work = who?.work ?? keptWork(person);
+  return <ToolsOf key={`${seat} ${work}`} seat={seat} work={work} />;
+}
+
+function ToolsOf({ seat, work }: { seat: Seat; work: Work }) {
+  const [load, retry] = useLoad(() => listTools(seat, work));
+  const has: Has = (tool) => load.state === "ready" && load.data.includes(tool);
+  const list = rows.flatMap(({ line, ...row }) => {
+    const says = line(has);
+    return says ? [{ ...row, line: says }] : [];
+  });
+  // The Mac knows this one itself, whatever the hub says.
+  if (window.thisMac?.browser) list.push(macBrowser);
+  // An older hub does not say, and nor does one under `eve dev` without sign-in.
+  if (load.state === "not-available" && !list.length) return null;
   return (
     <Group title="Built in">
       {load.state === "loading" && <Loading />}
@@ -92,13 +144,11 @@ function BuiltIn() {
           Couldn't load its tools.
         </Notice>
       )}
-      {load.state === "ready" && (
+      {list.length > 0 && (
         <ul>
-          {load.data.map((id) => {
-            const tool = Object.hasOwn(builtIn, id) ? builtIn[id] : undefined;
-            return tool && !(id === "computer" && noComputer) && <Row key={id} {...tool} />;
-          })}
-          {browser && <Row {...macBrowser} />}
+          {list.map((tool) => (
+            <Row key={tool.name} {...tool} />
+          ))}
         </ul>
       )}
     </Group>
@@ -147,38 +197,31 @@ function ConnectedApps({ again }: { again: boolean }) {
   );
 }
 
-function OnThisMac({ mac, again }: { mac: ThisMac; again: boolean }) {
+function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
   // An older app cannot say, and always uses the first one.
   const [folder, setFolder] = useState(mac.workspace ? "" : firstWorkspace);
-  const [looks, setLooks] = useState<Partial<Record<App, Look>>>({});
-  // biome-ignore lint/correctness/useExhaustiveDependencies: looks again when `again` changes too.
+  const looks = useLooks(mac);
+  // As the view opens, and as Settings, where any of it can change, closes.
   useEffect(() => {
+    if (inSettings) return;
     let live = true;
-    const look = () => {
-      mac.workspace?.().then(
-        (path) => live && setFolder(path),
-        () => live && setFolder("Couldn’t check."),
-      );
-      for (const app of ["claude", "codex"] as const) {
-        const say = (now: Look) => live && setLooks((was) => ({ ...was, [app]: now }));
-        mac.check(app).then(say, () => say({ status: "no_answer" }));
-      }
-    };
-    look();
-    // Installing one, or signing in to it, happens outside this window.
-    addEventListener("focus", look);
+    mac.workspace?.().then(
+      (path) => live && setFolder(path),
+      () => live && setFolder("Couldn’t check."),
+    );
+    // Also one that was ready: its plan may be used up since.
+    for (const app of ["claude", "codex"] as const) void check(mac, app);
     return () => {
       live = false;
-      removeEventListener("focus", look);
     };
-  }, [mac, again]);
+  }, [mac, inSettings]);
   return (
     <Group title="This Mac" tab="mac">
       <ul>
         <Row name="Workspace" icon="mac" line={folder} />
         {(["claude", "codex"] as const).map((app) => {
           const { name, program } = plans[app];
-          const look = looks[app] ?? { status: "checking" };
+          const look = looks[app];
           const line = look.status === "ready" ? "Connected" : lineOf(look, program);
           return <Row key={app} name={name} icon="terminal" line={line} />;
         })}

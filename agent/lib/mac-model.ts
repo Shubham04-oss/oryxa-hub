@@ -7,7 +7,6 @@ import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { pictureOf } from "#lib/computer.ts";
-import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
   type Asking,
@@ -21,6 +20,7 @@ import {
   type Up,
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
+import { BY_NAME, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
 type Options = Parameters<Model["doStream"]>[0];
@@ -33,19 +33,6 @@ type Part =
 export const KEEP_ALIVE_MS = 5 * 60_000;
 /** How much earlier conversation goes along: as much as the Mac tells its agent. */
 const MOST_HISTORY = 30_000;
-/** How eve runs a tool that is not in the model's list, such as every one of a connected app's. */
-const BY_NAME = "eve__tool";
-/**
- * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has the web, so a tool
- * the hub gains later stays out until it is added here.
- */
-const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
-  ...["browser_open", "browser_look", "browser_act", "computer"],
-  ...["person__remember", "person__forget", "person__list"],
-]);
-/** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
-const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
 export const INTERRUPTED =
   "An infrastructure failure interrupted your previous attempt at this step before its results were saved.";
@@ -380,10 +367,7 @@ export function macModel(seat: Sitting) {
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
     const { at, about, ...asked } = askedIn(prompt, (id) => pictureOf(session, id));
     const offered = tools.flatMap((tool): HubTool[] => {
-      if (tool.type !== "function") return [];
-      if (!FOR_MAC.has(tool.name) && !(seat.cloud && FOR_CLOUD_WORK.has(tool.name))) return [];
-      // An older app would pass on the words about a picture without the picture.
-      if (tool.name === "computer" && !seat.browses) return [];
+      if (tool.type !== "function" || !macGets(tool.name, seat)) return [];
       const { name, description = "", inputSchema } = tool;
       return [{ name, description, inputSchema }];
     });

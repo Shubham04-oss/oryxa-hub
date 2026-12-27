@@ -211,7 +211,10 @@ describe("ConnectedPage outside the Mac app (regular browser)", () => {
 describe("ConnectedPage inside the Mac app", () => {
   it.each([
     ["the mac-app class", () => asMacApp()],
-    ["the bridge", () => Object.assign(window, { thisMac: {} })],
+    [
+      "the bridge",
+      () => Object.assign(window, { thisMac: { check: async () => ({ status: "ready" }) } }),
+    ],
   ])(
     "strips session_uri, finishes at once via %s, and goes back to the chat",
     async (_by, mark) => {
