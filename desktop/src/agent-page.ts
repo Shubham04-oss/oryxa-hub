@@ -32,11 +32,13 @@ const QUIET_MS = 500;
 const ANSWERS_MS = 1_000;
 const WORDS = /^(Script|Stylesheet|XHR|Fetch)$/;
 
-/** As in vm/daemon/server.ts: the agent never types in these, nor reads a page with one filled in. */
+/** As in vm/daemon/hands.ts: the agent never types in these, nor reads a page with one filled in. */
 const HINTS = ["password", "one-time-code", "cc-"];
 const SECRET = [
   "input[type=password]",
   ...HINTS.map((hint) => `input[autocomplete*="${hint}" i]`),
+  // One that the page's "show password" button turned into plain text.
+  ...["name", "id"].map((where) => `input[type=text][${where}*="passw" i]`),
 ].join(", ");
 
 /** A page's site as a person says it, as agent/lib/browser.ts has it. */
@@ -74,9 +76,15 @@ async function isSecret(send: Send, node: AxNode): Promise<boolean> {
     { backendNodeId },
   );
   const { nodeName, attributes = [] } = field;
-  const at = attributes.findIndex((name, i) => i % 2 === 0 && name === "autocomplete");
-  const hint = at < 0 ? "" : (attributes[at + 1] ?? "").toLowerCase();
-  return nodeName === "INPUT" && HINTS.some((secret) => hint.includes(secret));
+  const says = (what: string, word: string) =>
+    attributes.some(
+      (value, i) => attributes[i - 1] === what && i % 2 === 1 && value.toLowerCase().includes(word),
+    );
+  return (
+    nodeName === "INPUT" &&
+    (HINTS.some((hint) => says("autocomplete", hint)) ||
+      (says("type", "text") && (says("name", "passw") || says("id", "passw"))))
+  );
 }
 
 export async function read(send: Send): Promise<{ text: string; truncated: boolean }> {
