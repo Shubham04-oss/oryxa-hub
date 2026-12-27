@@ -106,6 +106,9 @@ plugins = false
 `;
 }
 
+/** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
+const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
+
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];
 
@@ -296,7 +299,7 @@ export function codex(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, tools }: Opening) {
+    open({ folder, emit, ask, choose, tools, cloud }: Opening) {
       // One process for the conversation, started by its first message, as with Claude.
       type Live = ReturnType<typeof connect> & { child: ChildProcess; ready: Promise<unknown> };
       let live: Live | undefined;
@@ -376,6 +379,7 @@ export function codex(
 
       /** What Codex won't do alone. It shows exactly what a yes allows, and everything else is a no. */
       async function may(method: string, { command, itemId }: Note): Promise<boolean> {
+        if (cloud) return false;
         if (method === "item/commandExecution/requestApproval" && command)
           // Codex also asks about a few commands the sandbox would hold, and doesn't say which.
           return ask({
@@ -414,7 +418,7 @@ export function codex(
         settle(home, own);
         const readable = programs(app.path, realpathSync(homedir()));
         writeFileSync(join(home, "config.toml"), config(folder, readable));
-        const child = start(app.codex, ["app-server", ...inFile], {
+        const child = start(app.codex, ["app-server", ...inFile, ...(cloud ? inCloud : [])], {
           cwd: folder,
           env: envOf(app.path),
           stdio: ["pipe", "pipe", "ignore"],
@@ -460,7 +464,7 @@ export function codex(
             cwd: folder,
             approvalPolicy: "on-request",
             approvalsReviewer: "user",
-            developerInstructions: instructions(folder, agent.about),
+            developerInstructions: instructions(folder, agent.about, cloud),
             // On resuming, Codex goes by those the conversation began with (`keepsTools`).
             ...(tools && {
               dynamicTools: tools().map(({ name, description, inputSchema }) => ({
@@ -497,6 +501,8 @@ export function codex(
             to.call("turn/start", {
               threadId: conversation,
               input: [{ type: "text", text, text_elements: [] }],
+              // With none, Codex has no computer to run or change anything on, whatever tool it tries.
+              ...(cloud && { environments: [] }),
             }),
           )
           .catch(() => {

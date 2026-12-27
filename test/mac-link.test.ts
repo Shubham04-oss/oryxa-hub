@@ -42,6 +42,7 @@ import {
   macModel,
   saysAsleep,
   withoutMacSteps,
+  worksInCloud,
 } from "#lib/mac-model.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -1041,6 +1042,22 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(asking({ "x-oryxa-mac": KEY }), caller);
     const onMac = asking(headers);
     assert.deepEqual(onMac.attributes, { ...caller.attributes, mac_seat: "codex" });
+    // An app too old to say where commands and files go has its own shell: they are always the Mac's.
+    const workOf = (more: Headers) => (asking(more).attributes as Record<string, unknown>).mac_work;
+    assert.equal(workOf({ ...headers, "x-oryxa-work": "cloud" }), undefined);
+    await line.leave();
+    const newer = macOn(openLink(person, KEY, undefined, true));
+    // A newer one's are our cloud computer's, unless the person switched them to the Mac.
+    for (const [said, work] of [
+      [{}, "cloud"],
+      [{ "x-oryxa-work": "cloud" }, "cloud"],
+      [{ "x-oryxa-work": "anything" }, "cloud"],
+      [{ "x-oryxa-work": "mac" }, undefined],
+    ] as const)
+      assert.equal(workOf({ ...headers, ...said }), work, JSON.stringify(said));
+    assert.equal(workOf({ "x-oryxa-mac": KEY }), undefined, "no seat, no work");
+    assert.equal(worksInCloud(asking(headers)), true);
+    assert.equal(worksInCloud(asking({ ...headers, "x-oryxa-work": "mac" })), false);
 
     Object.assign(process.env, {
       HUB_MODEL: "dynamic/any-route",
@@ -1062,11 +1079,11 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
-    await line.leave();
+    await newer.leave();
   });
 
   /** The Mac and the model of one turn of a new person's. */
-  async function onTheirMac(browses = true) {
+  async function onTheirMac(browses = true, cloud = false) {
     const { person } = await newPerson();
     const rests: Parameters<PostRest>[0][] = [];
     const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest), browses));
@@ -1077,6 +1094,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       app: "claude",
       session: "ses_a",
       turn: "turn_1",
+      cloud,
       browses,
     });
     let n = 0;
@@ -1334,21 +1352,21 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...["browser_open", "browser_look", "browser_act", "computer"],
     ...["person__remember", "person__forget", "person__list"],
   ];
-  /** The hub's own tools kept off the Mac: the Mac's agent has its own shell, files and web. */
+  /** Kept off the Mac, whose agent has its own web, and its own shell and files unless it works in the cloud. */
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
     ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
   ];
 
   test("the Mac is offered only the hub's tools on the list for it", async () => {
-    // Every real tool file in agent/tools/ is explicitly accounted for, and no cloud VM tool is offered.
+    // Every real tool file in agent/tools/ is explicitly accounted for, and no tool of the cloud's workspace is offered.
     const realTools = readdirSync(new URL("../agent/tools", import.meta.url))
       .filter((file) => file.endsWith(".ts"))
       .map((file) => file.slice(0, -3))
       .sort();
     for (const tool of SANDBOX_TOOLS) {
       assert.ok(realTools.includes(tool), `${tool} exists in agent/tools/`);
-      assert.ok(!TOOLS.includes(tool), `${tool} is never offered to the Mac`);
+      assert.ok(!TOOLS.includes(tool), `${tool} is not offered where the Mac has its own`);
     }
     for (const tool of realTools) {
       assert.ok(
@@ -1366,6 +1384,26 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const [down] = mac.asked();
     assert.ok(down?.type === "turn");
     assert.deepEqual(down.tools.map(({ name }) => name).sort(), [...TOOLS].sort());
+    assert.equal(down.work, undefined);
+  });
+
+  test("where the work is in the cloud, the Mac's agent gets that workspace's tools, and is told", async () => {
+    const tools = [...KEPT, ...TOOLS].map((name) => ({ ...OFFERED[0], name }));
+    const { mac, model, say } = await onTheirMac(true, true);
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")], tools }));
+    await settle();
+    const [down] = mac.asked();
+    assert.ok(down?.type === "turn");
+    assert.deepEqual(
+      down.tools.map(({ name }) => name).sort(),
+      [...TOOLS, ...SANDBOX_TOOLS].sort(),
+    );
+    assert.equal(down.work, "cloud");
+    say({ type: "call", call: "c1", tool: "bash", input: { command: "ls" } });
+    const called = (await reply).flatMap((part) =>
+      part.type === "tool-call" ? [part.toolName] : [],
+    );
+    assert.deepEqual(called, ["bash"]);
   });
 
   test("an app too old to show its agent a picture is not offered the computer", async () => {

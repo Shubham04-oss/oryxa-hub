@@ -367,6 +367,12 @@
   font: var(--type-caption);
 }
 
+.menu-heading {
+  padding: 4px 9px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
 .menu-tick {
   width: 13px;
   height: 13px;

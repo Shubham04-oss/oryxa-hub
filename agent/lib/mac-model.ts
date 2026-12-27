@@ -7,6 +7,7 @@ import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { pictureOf } from "#lib/computer.ts";
+import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
   type Asking,
@@ -35,15 +36,16 @@ const MOST_HISTORY = 30_000;
 /** How eve runs a tool that is not in the model's list, such as every one of a connected app's. */
 const BY_NAME = "eve__tool";
 /**
- * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has a shell, files and
- * the web, so a tool the hub gains later stays out until it is added here.
+ * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has the web, so a tool
+ * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
   ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
   ...["browser_open", "browser_look", "browser_act", "computer"],
   ...["person__remember", "person__forget", "person__list"],
 ]);
-const isOfferedToMac = (name: string) => FOR_MAC.has(name);
+/** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
+const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
 export const INTERRUPTED =
   "An infrastructure failure interrupted your previous attempt at this step before its results were saved.";
@@ -63,6 +65,10 @@ const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 /** The seat this turn's verified caller sat at (agent/channels/eve.ts), or none: the cloud's. */
 export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | undefined =>
   SEATS.find((seat) => seat === auth?.attributes.mac_seat);
+
+/** Whether that seat's commands and files are the cloud computer's, not the Mac's own. */
+export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
+  auth?.attributes.mac_work === "cloud";
 
 const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
@@ -333,6 +339,8 @@ type Sitting = {
   app: Seat;
   session: string;
   turn: string;
+  /** It works on the cloud computer (`worksInCloud`). */
+  cloud: boolean;
   /** Whether the app that asked has a Browser, and so can show its agent a picture. */
   browses: boolean;
 };
@@ -372,7 +380,8 @@ export function macModel(seat: Sitting) {
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
     const { at, about, ...asked } = askedIn(prompt, (id) => pictureOf(session, id));
     const offered = tools.flatMap((tool): HubTool[] => {
-      if (tool.type !== "function" || !isOfferedToMac(tool.name)) return [];
+      if (tool.type !== "function") return [];
+      if (!FOR_MAC.has(tool.name) && !(seat.cloud && FOR_CLOUD_WORK.has(tool.name))) return [];
       // An older app would pass on the words about a picture without the picture.
       if (tool.name === "computer" && !seat.browses) return [];
       const { name, description = "", inputSchema } = tool;
@@ -399,7 +408,8 @@ export function macModel(seat: Sitting) {
       step = { type: "result", turn, at, ...answer };
     } else {
       const permission = await permissionOf(person, seat.agent);
-      const set = { about, permission, tools: offered };
+      const work = seat.cloud && { work: "cloud" as const };
+      const set = { about, permission, tools: offered, ...work };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();

@@ -10,7 +10,7 @@ import { after, afterEach, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
-import type { HubEvent } from "#lib/events.ts";
+import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -205,7 +205,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   /** A chat whose first message goes to the person's Mac. */
   async function begin(more = {}) {
-    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...more };
+    const work = { "x-oryxa-work": "mac" };
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...work, ...more };
     const began = await hub("POST", "session", { message: "Go on" }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
     const facts: Fact[] = [];
@@ -354,6 +355,24 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.ok(down.type === "result");
     assert.equal(down.picture, PICTURE);
     assert.match(String(down.output), /shown to you once/);
+  });
+
+  test("their own Claude on the Mac works on the cloud computer, as itself, where the switch says so", async () => {
+    const { step } = await begin({ "x-oryxa-work": "cloud" });
+    const input = { filePath: "notes.md", content: "Made from the Mac" };
+    const first = await step(1, [{ type: "call", call: "c1", tool: "write_file", input }]);
+    assert.ok(first.type === "turn");
+    assert.equal(first.work, "cloud");
+    const names = first.tools.map(({ name }) => name);
+    for (const name of SANDBOX_TOOLS) assert.ok(names.includes(name), name);
+    assert.match(first.about, /Using your cloud computer/);
+    assert.doesNotMatch(first.about, /On their Mac/);
+    const read = { type: "call", call: "c2", tool: "read_file", input: { filePath: "notes.md" } };
+    const wrote = await step(2, [read]);
+    assert.ok(wrote.type === "result" && !wrote.isError, JSON.stringify(wrote));
+    const down = await step(3, [{ type: "end", end: "done" }]);
+    assert.ok(down.type === "result");
+    assert.match(JSON.stringify(down.output), /Made from the Mac/);
   });
 
   type Item = { id: string; prompt: string; conversationId: string };

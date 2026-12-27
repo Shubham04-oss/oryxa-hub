@@ -81,7 +81,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | A message sent while the agent is off, until it is turned on | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
-| Who answers in the Mac app: Claude, Codex or our cloud (`oryxa.seat`) | `localStorage`, for that person | They sign out |
+| Who answers in the Mac app, Claude, Codex or our cloud, and where their commands and files go (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | The panel's width, whether it is open, and whether the sidebar is | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
@@ -177,6 +177,9 @@ The message box has a pick of who answers, once the person's own Claude or Codex
 for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
+
+The same menu then says where that agent's commands and files go: the cloud computer, which it is until
+they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Browser has no such choice.
 
 ## Layout
 

@@ -22,10 +22,31 @@ export function Menu(props: {
   label: string;
   trigger: ReactElement;
   items: readonly MenuItem[];
+  /** A second pick under the first, with its own name above it. */
+  also?: { name: string; items: readonly MenuItem[] };
   width: number;
   side?: "top" | "bottom" | "right";
   align?: "start" | "end";
 }) {
+  const row = (item: MenuItem) => (
+    <Fragment key={item.id}>
+      {item.ruleAbove && <BaseMenu.Separator className="menu-rule" />}
+      <BaseMenu.Item
+        className="menu-row"
+        label={item.name}
+        onClick={item.onPick}
+        {...(item.picked !== undefined && {
+          role: "menuitemradio",
+          "aria-checked": item.picked,
+        })}
+      >
+        {item.icon && <Icon name={item.icon} />}
+        <span className="menu-name">{item.name}</span>
+        {item.more && <span className="menu-more">{item.more}</span>}
+        {item.picked && <Icon name="check" size={13} />}
+      </BaseMenu.Item>
+    </Fragment>
+  );
   return (
     <BaseMenu.Root modal={false}>
       <BaseMenu.Trigger render={props.trigger} />
@@ -37,25 +58,18 @@ export function Menu(props: {
           sideOffset={4}
         >
           <BaseMenu.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
-            {props.items.map((item) => (
-              <Fragment key={item.id}>
-                {item.ruleAbove && <BaseMenu.Separator className="menu-rule" />}
-                <BaseMenu.Item
-                  className="menu-row"
-                  label={item.name}
-                  onClick={item.onPick}
-                  {...(item.picked !== undefined && {
-                    role: "menuitemradio",
-                    "aria-checked": item.picked,
-                  })}
-                >
-                  {item.icon && <Icon name={item.icon} />}
-                  <span className="menu-name">{item.name}</span>
-                  {item.more && <span className="menu-more">{item.more}</span>}
-                  {item.picked && <Icon name="check" size={13} />}
-                </BaseMenu.Item>
-              </Fragment>
-            ))}
+            {props.items.map(row)}
+            {props.also && (
+              <>
+                <BaseMenu.Separator className="menu-rule" />
+                <BaseMenu.Group>
+                  <BaseMenu.GroupLabel className="menu-heading">
+                    {props.also.name}
+                  </BaseMenu.GroupLabel>
+                  {props.also.items.map(row)}
+                </BaseMenu.Group>
+              </>
+            )}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>
       </BaseMenu.Portal>

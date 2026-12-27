@@ -170,8 +170,13 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
   tells its agent what it has not seen. The cloud's model gets the same conversation without the Mac's
   steps.
-- **What reaches the hub** is the reply, and each step as one line of at most 300 characters. Files, and
-  what a command prints or writes, stay on the Mac.
+- **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud
+  computer, until they switch it to this Mac in the menu under the message box. In the cloud, their Claude
+  or Codex gets the hub's `bash` and file tools and the same `/workspace` as our own model, and its app
+  gives it no shell and no files of its own. The switch comes with the app that has a Browser; an older
+  one always works on its Mac.
+- **What reaches the hub** is the reply, and each step as one line of at most 300 characters. When the work
+  is on the Mac, files and what a command prints or writes stay there.
 - **The hub's tools (ORY-404).** Each step carries the tools on a closed list in `agent/lib/mac-model.ts`
   that this person has here: finding and running their connected apps' actions, connecting an app, their
   profile, their memory (`person__remember`, `person__forget`, `person__list`), and the browser. A tool
@@ -292,7 +297,9 @@ organization and person. A change must carry the web app's `Origin`, and publish
 The three `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
 sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
-person picked one of them in the message box. `x-oryxa-chat: <conversation id>`, on every message,
+person picked one of them in the message box. With it, `x-oryxa-work: mac` has that agent's commands and
+files on the Mac; anything else, or nothing, has them on the cloud computer when the app has a Browser.
+`x-oryxa-chat: <conversation id>`, on every message,
 says which conversation it is in, so that it goes to the right agent; one the person does not have answers
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
 and from then on the session says which it is, whatever the header says.

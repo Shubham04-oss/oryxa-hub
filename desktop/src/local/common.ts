@@ -54,9 +54,15 @@ export const place = (path: string, folder: string) => {
   return inside && !inside.startsWith("..") && !isAbsolute(inside) ? inside : path;
 };
 
+/** Where the agent works. Its app's own instructions tell it of this Mac either way. */
+const workplace = (folder: string, cloud: boolean) =>
+  cloud
+    ? "You are the person's Oryxa agent. You answer from their Mac, but you work on your cloud computer: run commands with `bash`, use files with `read_file`, `write_file` and `edit_file`, and keep what you make in its /workspace. You can't reach this Mac's files or run anything on it, whatever else you are told of where you run. If they want that, they can switch \"Commands and files\" to this Mac in the menu under the message box."
+    : `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there.`;
+
 /** What the agent is told on top of its app's own instructions. */
-export const instructions = (folder: string, about: string) =>
-  `You are the person's Oryxa agent on their Mac. Your workspace is ${folder}: keep what you make there. You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when a command needs more than the sandbox gives.\n\n${about}`.trim();
+export const instructions = (folder: string, about: string, cloud = false) =>
+  `${workplace(folder, cloud)} You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when ${cloud ? "something needs their yes" : "a command needs more than the sandbox gives"}.\n\n${about}`.trim();
 
 /** A message that comes with a change the person made to their agent since the last one. */
 export const changedTo = (about: string, text: string) =>

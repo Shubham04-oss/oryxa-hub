@@ -1239,6 +1239,81 @@ describe("who answers", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
   });
 
+  describe("where its commands and files go", () => {
+    const seat = { "x-oryxa-seat": "claude" };
+    /** An app new enough to work on the cloud computer: it has a Browser too. */
+    function onNewMac() {
+      onMac("claude");
+      Object.assign(window.thisMac as ThisMac, { browser: { watch: () => () => {} } });
+    }
+    const rows = () =>
+      [...document.querySelectorAll("[role=menuitemradio]")].map((row) => [
+        row.textContent,
+        row.getAttribute("aria-checked"),
+      ]);
+
+    it("is the cloud computer until the person picks this Mac, which the button then says", async () => {
+      onNewMac();
+      const { at } = await open();
+      await press("button", "Who answers: Our cloud", at);
+      expect(document.querySelector("[role=menu]")?.textContent).not.toContain("Commands");
+      await press("menuitemradio", "Claude");
+      await say(at);
+      expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
+      await press("button", "Who answers: Claude", at);
+      const group = document.querySelector("[role=menu] [role=group]");
+      const label = document.getElementById(group?.getAttribute("aria-labelledby") ?? "");
+      expect(label?.textContent).toBe("Commands and files");
+      expect(rows()).toEqual([
+        ["Claude", "true"],
+        ["Our cloud", "false"],
+        ["Cloud computer", "true"],
+        ["This Mac", "false"],
+      ]);
+      await press("menuitemradio", "This Mac");
+      expect(pill(at)).toBe("Claude · This Mac");
+      await say(at);
+      const headers = { ...seat, "x-oryxa-work": "mac" };
+      expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers });
+      await press("button", "Who answers: Claude, working on this Mac", at);
+      await press("menuitemradio", "Cloud computer");
+      expect(pill(at)).toBe("Claude");
+      await say(at);
+      expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
+    });
+
+    it("is remembered for that person, and says nothing while our cloud answers", async () => {
+      onNewMac();
+      const kept = { person: "p1", seat: "claude", work: "mac" };
+      localStorage.setItem("oryxa.seat", JSON.stringify(kept));
+      const { at, leave } = await open();
+      expect(pill(at)).toBe("Claude · This Mac");
+      await press("button", "Who answers: Claude, working on this Mac", at);
+      await press("menuitemradio", "Our cloud");
+      expect(pill(at)).toBe("Our cloud");
+      await say(at);
+      expect(eve.now.send).toHaveBeenLastCalledWith(text);
+      await leave();
+      hub.person = "p2";
+      const other = (await open()).at;
+      await pick(other, "Our cloud", "Claude");
+      expect(pill(other)).toBe("Claude");
+    });
+
+    it("an older app always works on its Mac, so there is nothing to pick or say", async () => {
+      onMac("claude");
+      const kept = { person: "p1", seat: "claude", work: "mac" };
+      localStorage.setItem("oryxa.seat", JSON.stringify(kept));
+      const { at } = await open();
+      expect(pill(at)).toBe("Claude");
+      await press("button", "Who answers: Claude", at);
+      expect(rows()).toHaveLength(2);
+      await press("menuitemradio", "Claude");
+      await say(at);
+      expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
+    });
+  });
+
   it("409 mac_not_connected: says so, and our cloud answers only once the person says so", async () => {
     onMac("claude");
     const { at } = await open({ send: await refusing("mac_not_connected") });

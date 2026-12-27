@@ -1198,6 +1198,42 @@ describe("this Mac's end of the line", () => {
     });
   });
 
+  describe("where commands and files go", () => {
+    test("moves with the switch, to a new agent that is told what was said", async () => {
+      const { begin, emit, did, opened, lines } = setUp();
+      await begin({ work: "cloud" });
+      emit({ type: "text", text: "Hello" });
+      emit({ type: "end", end: "done" });
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "More", work: "cloud" }));
+      await until(() => did.includes("claude 1 send More"));
+      emit({ type: "end", end: "done" });
+      const history = [{ at: 1, who: "person" as const, text: "Hi" }];
+      lines[0]?.down(turn({ turn: "ses_a.turn_2", at: 3, text: "Here now", history }));
+      await until(() => did.includes("claude 2 send Here now"));
+      assert.deepEqual(did.slice(0, 3), [
+        "claude 1 send Hi",
+        "claude 1 send More",
+        "claude 1 close",
+      ]);
+      assert.match(did.at(-1) ?? "", /Them: Hi/);
+      assert.deepEqual(
+        opened.map(({ opening }) => opening.cloud),
+        [true, false],
+      );
+    });
+
+    test("switched over a reply, that one stops first and the message goes where it says", async () => {
+      const { begin, emit, did, opened, lines } = setUp();
+      await begin();
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Not here", work: "cloud" }));
+      await until(() => did.includes("claude 1 stop"));
+      assert.equal(opened.length, 1);
+      emit({ type: "end", end: "stopped" });
+      await until(() => did.includes("claude 2 send Not here"));
+      assert.equal(opened[1]?.opening.cloud, true);
+    });
+  });
+
   describe("another workspace", () => {
     const next = () => join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Next");
 

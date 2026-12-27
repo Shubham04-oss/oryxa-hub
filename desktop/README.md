@@ -151,10 +151,14 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
 A message of the hub's own chat can be answered here, by the person's Claude or Codex (ORY-394; the hub's
 side is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while
 someone is signed in. Turns come down it, and the reply and its steps go back up. The person picks who
-answers in the web app's message box; its `x-oryxa-seat` header is all the page says of it.
+answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of it.
 
 - **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
   each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
+- **On this Mac or on the cloud computer** (ORY-412). A turn with `work: "cloud"` gets an agent without a
+  shell or files here: Claude Code starts without those tools, and Codex without its shell and with no
+  place to run one. It uses the hub's `bash` and file tools instead. When the person moves the switch,
+  the chat goes on with a new agent, told what was said.
 - **One step at a time in a chat.** A newer message stops the one under way.
 - **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
   restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not

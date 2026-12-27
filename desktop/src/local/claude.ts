@@ -28,8 +28,17 @@ import type {
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
 
-/** What Claude Code is allowed. The workspace is open to it; everything else needs a yes. */
-export function options(claude: string, path: string, folder: string, about: string): Options {
+/**
+ * What Claude Code is allowed. The workspace is open to it; everything else needs a yes. Where its
+ * work is in the cloud it has no shell or files here at all, so nothing to ask for.
+ */
+export function options(
+  claude: string,
+  path: string,
+  folder: string,
+  about: string,
+  cloud = false,
+): Options {
   // Theirs would cut short a call of the hub's that waits for the person's yes.
   const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
   return {
@@ -38,7 +47,7 @@ export function options(claude: string, path: string, folder: string, about: str
     // Fewer silent retries than its own 10, which leave the person waiting for minutes.
     env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
     tools: [
-      ...["Bash", "Read", "Write", "Edit", "Glob", "Grep"],
+      ...(cloud ? [] : ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]),
       ...["WebSearch", "WebFetch", "AskUserQuestion"],
     ],
     // When the person's own default is too busy to answer.
@@ -65,7 +74,7 @@ export function options(claude: string, path: string, folder: string, about: str
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      append: instructions(folder, about),
+      append: instructions(folder, about, cloud),
     },
     // "/compact" or "/clear" in a message is the person's words, not a command to Claude Code.
     extraArgs: { "disable-slash-commands": null },
@@ -341,7 +350,7 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, tools }: Opening) {
+    open({ folder, emit, ask, choose, tools, cloud }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
       // at once, and what the agent leaves running lives on between them.
       type Live = {
@@ -428,7 +437,7 @@ export function claude(sdk: typeof query = query): Driver {
           query: sdk({
             prompt: inbox,
             options: {
-              ...options(app.claude, app.path, folder, agent.about),
+              ...options(app.claude, app.path, folder, agent.about, cloud),
               ...(conversation && { resume: conversation }),
               ...(hub && { mcpServers: { [HUB]: hub } }),
               canUseTool: async (tool, input, { title, toolUseID }) => {

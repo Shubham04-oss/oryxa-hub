@@ -205,10 +205,13 @@ describe("a conversation with Codex", () => {
   async function open(
     answer: (asked: Question | Choice[]) => boolean | Answers | undefined,
     tools?: () => readonly HubTool[],
+    cloud?: boolean,
   ) {
     const { home, own, at } = install();
     const started: Process[] = [];
-    const start = (() => {
+    const flags: string[] = [];
+    const start = ((_: string, args: string[]) => {
+      flags.push(args.join(" "));
       const child = new Process();
       started.push(child);
       return child as unknown as ChildProcess;
@@ -227,6 +230,7 @@ describe("a conversation with Codex", () => {
       ask: async (question) => (await reply(question)) === true,
       choose: async (choices) => (await reply(choices)) as Answers | undefined,
       ...(tools && { tools }),
+      ...(cloud !== undefined && { cloud }),
     });
     const send = async (text: string, agent = asks, before?: string) => {
       session.send(text, agent, before);
@@ -236,7 +240,7 @@ describe("a conversation with Codex", () => {
     const said = (child: Process) =>
       child.of("turn/start").map((p) => (p as { input: { text: string }[] }).input[0]?.text);
     const ends = () => events.flatMap((e) => (e.type === "end" ? [e.end] : []));
-    return { driver, session, started, events, asked, send, said, ends, home, own };
+    return { driver, session, started, flags, events, asked, send, said, ends, home, own };
   }
   const begin = (child: Process) => child.says("turn/started", { turn: { id: "u1" } });
   const finish = (child: Process, status = "completed", codexErrorInfo?: unknown) =>
@@ -321,6 +325,30 @@ describe("a conversation with Codex", () => {
         ].join("\n\n"),
       );
     }
+  });
+
+  test("where its work is in the cloud, it reaches nothing of this Mac's, with a yes or without", async () => {
+    const off = /features\.shell_tool=false.*features\.view_image=false/;
+    const { send, asked, flags } = await open(() => true, undefined, true);
+    const child = await send("go");
+    await send("and on");
+    assert.match(flags[0] ?? "", off);
+    // With no environment Codex has no computer to work on at all: tried on the real one.
+    assert.deepEqual(
+      child.of("turn/start").map((turn) => turn?.environments),
+      [[], []],
+    );
+    const [thread] = child.of("thread/start");
+    assert.match(String(thread?.developerInstructions), /can't reach.*Mac/);
+    const run = { command: "/bin/zsh -lc 'ls'", itemId: "i1" };
+    const answer = await child.asks("item/commandExecution/requestApproval", run);
+    assert.deepEqual(answer()?.result, { decision: "decline" });
+    assert.deepEqual(asked, [], "nobody is asked for it");
+
+    const here = await open(() => true, undefined, false);
+    const local = await here.send("go");
+    assert.doesNotMatch(here.flags[0] ?? "", off);
+    assert.ok(!("environments" in (local.of("turn/start")[0] ?? {})));
   });
 
   test("on do anything, leaving the workspace still asks", async () => {

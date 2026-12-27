@@ -409,6 +409,9 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
   Anything less is `409 mac_not_connected`, never the cloud's model.
+- **Where it works.** `x-oryxa-work: mac` only ever adds the Mac's own sandboxed shell and files, which a
+  page may start anyway (below). Without it the hub writes `mac_work: cloud` beside the seat: the turn is
+  offered the cloud workspace's tools, and the app starts its agent without a shell or files.
 - **What the web app's page can start.** Work inside the workspace's sandbox, as the person typing there
   could. Leaving it (the network, the rest of the Mac) needs a yes on a dialog that the app itself draws,
   which no page and nothing from the hub can answer. Its default is no, and a command too long to show
