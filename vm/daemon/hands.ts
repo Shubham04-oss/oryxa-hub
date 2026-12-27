@@ -127,14 +127,16 @@ const ENGINE = `({
       // Or it fills the screen.
       return alone && !(near(outerWidth, screen.width) && near(outerHeight, screen.height));
     };
-    // Asked of the frame's element, on the page round it. The answer comes a little later: the frame is seen until then.
+    // Asked of the frame's element, on the page round it. One out of view counts as seen for half a second more:
+    // it may come back with the page it has left.
     const unseen = () => {
       ours.eyes ??= new WeakMap();
       if (!ours.eyes.has(root)) {
-        ours.eyes.set(root, false);
-        new IntersectionObserver((seen) => ours.eyes.set(root, !seen.at(-1).isIntersecting)).observe(root);
+        ours.eyes.set(root, Infinity);
+        new IntersectionObserver((seen) => ours.eyes.set(root, seen.at(-1).isIntersecting ? Infinity : seen.at(-1).time)).observe(root);
       }
-      return ours.eyes.get(root) || !root.clientWidth || !root.clientHeight;
+      return performance.now() - ours.eyes.get(root) > 500 || !root.clientWidth || !root.clientHeight ||
+        !root.checkVisibility({ visibilityProperty: true });
     };
     // What was there before may fade out over it.
     const still = () => !all(page, ":active-view-transition").length;
@@ -188,7 +190,10 @@ export const isSecret = async (field: ElementHandle) => (await field.$$("asks=th
 /** Whether nothing of a frame is on the screen: hidden, without a size, or scrolled away. It counts as seen where that cannot be told. */
 const isUnseen = async (frame: Frame) => {
   const element = await frame.frameElement().catch(() => undefined);
-  return (await element?.$$("asks=unseen").catch(() => []))?.length === 2;
+  const said = (await element?.$$("asks=unseen").catch(() => [])) ?? [];
+  // Asked over and over, they would keep the page's memory.
+  for (const it of [element, ...said]) void it?.dispose().catch(() => {});
+  return said.length === 2;
 };
 
 /** When each frame got the page it has now, and those that had one before: the screen shows that until the new one is drawn. */
@@ -700,10 +705,17 @@ export function createHands(options: {
     }
   }
 
-  /** Whether every page there is now was there when it was last asked: before one that was not, there may have been another. */
+  /**
+   * Whether the screen still is as `mayBeShown` let it pass. Before a page that was not asked then, there may
+   * have been another; and one that is not drawn now may have come into view with the page before it.
+   */
   async function isAsAsked(): Promise<boolean> {
-    const asked = (await shown()).flatMap(framesOf).map((frame) => asks(frame, "asked"));
-    return !(await answered(Promise.all(asked))).includes(false);
+    const pages = await shown();
+    const asked = pages.flatMap(framesOf).map((frame) => asks(frame, "asked"));
+    if ((await answered(Promise.all(asked))).includes(false)) return false;
+    if ((await Promise.all(pages.map(isDrawn))).includes(false)) return false;
+    await Promise.all(pages.map(noSecretIn));
+    return true;
   }
 
   /** Taken again where a page changed as it was. */
@@ -712,10 +724,7 @@ export function createHands(options: {
       await mayBeShown();
       const picture = await run("maim", ["--format=jpg", "--quality=8"]);
       mayAct();
-      if (!(await isAsAsked())) continue;
-      // Filled in just as the picture was taken.
-      await mayBeShown();
-      return picture;
+      if (await isAsAsked()) return picture;
     }
     throw new PageRefused(CHANGED);
   }

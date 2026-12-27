@@ -24,6 +24,8 @@ const STRAY = JSON.stringify(`<body style="margin:0"><input style="width:200px;h
   <script>function far(what) { fetch('http://${ONE}/did?' + what, { mode: 'no-cors' }) } onfocus = () => document.querySelector('input').focus()</script>`).replaceAll("</", "<\\/");
 const PLACED = `<style>*{margin:0}input,iframe,div{position:absolute;left:100px;width:200px;height:60px;border:0}</style>`;
 const FADES = `<style>@view-transition{navigation:auto}::view-transition-old(root){animation:1s linear both stay}@keyframes stay{to{opacity:1}}</style>`;
+/** Makes for a large picture, which tells that it is on it. */
+const STRIPES = `<body style="background:repeating-linear-gradient(45deg,#000 0 2px,#fff 2px 5px)">`;
 const PAGES: Record<string, string> = {
   "/": `<style>*{margin:0}body{height:3000px}button,input,select,iframe{position:absolute;width:200px;height:60px;border:0}</style>
     <button style="left:100px;top:60px" onclick="tell('near',event)" ondblclick="tell('twice',event)" oncontextmenu="tell('right',event)">Near</button>
@@ -59,10 +61,14 @@ const PAGES: Record<string, string> = {
   // Chromium itself takes away what was there before.
   "/frame-blank": `Body<iframe id="own"></iframe><script>own.src = 'http://${FAR}/blank-for-ever'</script>`,
   "/blank-for-ever": `<head><script src="/never"></script>`,
-  // Between a page with a filled field and one that is slow to draw, and too busy to answer at once. The stripes make for a large picture.
+  // Between a page with a filled field and one that is slow to draw, and too busy to answer at once.
   "/frame-flips": `${PLACED}<iframe src="http://${FAR}/flips" style="top:60px;width:1000px;height:500px"></iframe>
     <script>setInterval(() => { for (const from = Date.now(); Date.now() - from < 300;); }, 350)</script>`,
-  "/flips": `<body style="background:repeating-linear-gradient(45deg,#000 0 2px,#fff 2px 5px)"><input type="password" value="hunter2">
+  // Leaves its filled field for a page that never draws, and is then now just out of view, now back in it.
+  "/frame-in-and-out": `${PLACED}<iframe id="own" src="http://${FAR}/goes" style="top:60px;width:1000px;height:500px"></iframe>
+    <script>let out = false; setTimeout(() => setInterval(() => { own.style.top = (out = !out) ? '810px' : '60px' }, 70), 1650)</script>`,
+  "/goes": `${STRIPES}<input type="password" value="hunter2"><script>setTimeout(() => { location = '/blank-for-ever' }, 1500)</script>`,
+  "/flips": `${STRIPES}<input type="password" value="hunter2">
     <script>setTimeout(() => { location = '/flops' }, 500)</script>`,
   "/flops": `<head><script src="/slow.js"></script></head><body>x<script>setTimeout(() => { location = '/flips' }, 200)</script>`,
   "/frame-waits": `${PLACED}<iframe src="http://${FAR}/waits" style="top:60px"></iframe>`,
@@ -148,7 +154,7 @@ const PAGES: Record<string, string> = {
   "/paper-in-frame": `${PLACED}<iframe src="/paper" style="top:60px;width:700px;height:500px"></iframe>`,
   "/paper-in-embed": `${PLACED}<embed src="/paper" type="application/pdf" style="position:absolute;left:100px;top:60px;width:700px;height:500px">`,
 };
-const UNSEEN = { hidden: "display:none", small: "width:0;height:0", "far down": "position:absolute;top:5000px" };
+const UNSEEN = { hidden: "display:none", invisible: "visibility:hidden", small: "width:0;height:0", "far down": "position:absolute;top:5000px" };
 for (const [where, style] of Object.entries(UNSEEN))
   for (const what of ["hangs", "keeps-fading"])
     PAGES[`/unseen/${where.replace(" ", "-")}/${what}`] = `Body<iframe id="own" style="${style}"></iframe><script>own.src = 'http://${FAR}/${what}'</script>`;
@@ -778,18 +784,28 @@ for (const [what, path] of [
     await neverShown(() => use("look"));
   });
 
+const sizeOfScreen = () =>
+  execFileSync("maim", ["--format=jpg", "--quality=8"], {
+    env: { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" },
+  }).length;
+/** Fails should a picture have the stripes on it that the screen has at some time in its first second. */
+const neverStriped = async (forMs: number) => {
+  let large = 0;
+  for (const from = Date.now(); Date.now() - from < 1_000; await delay(50)) large = Math.max(large, sizeOfScreen());
+  assert.ok(large > 100_000, `never on the screen: ${large}`);
+  for (const from = Date.now(); Date.now() - from < forMs; ) {
+    const size = Buffer.from((await use("look")).picture ?? "", "base64").length;
+    assert.ok(size < large / 2, `showed it: ${size} of ${large}`);
+  }
+};
 await check("nor is one that came and went as the picture was taken", async () => {
   await open("/frame-flips");
-  const size = (picture = "") => Buffer.from(picture, "base64").length;
-  const env = { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" };
-  const screen = () => execFileSync("maim", ["--format=jpg", "--quality=8"], { env }).length;
-  const seen: number[] = [];
-  for (const from = Date.now(); Date.now() - from < 3_000; await delay(50)) seen.push(screen());
-  const [small, large] = [Math.min(...seen), Math.max(...seen)];
-  assert.ok(large > small * 2, `never seen on the screen: ${small} to ${large}`);
-  for (const from = Date.now(); Date.now() - from < 12_000; ) {
-    const { picture } = await use("look");
-    assert.ok(size(picture) < (small + large) / 2, "showed it");
+  await neverStriped(12_000);
+});
+await check("nor is one that was left, where it goes out of view and back as the picture is taken", async () => {
+  for (let i = 0; i < 5; i++) {
+    await open("/frame-in-and-out");
+    await neverStriped(4_000);
   }
 });
 
