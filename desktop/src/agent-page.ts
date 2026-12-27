@@ -245,10 +245,8 @@ export async function onPage<Got>(
   const { debugger: wire } = page;
   const fetching = new Set<unknown>();
   let lastFetch = 0;
-  /** It was asked to go somewhere, and has not begun to. */
-  let asked = !!goes;
-  /** It was left for another page, which has not come yet. */
-  let left = false;
+  /** Another page was asked for, and has not come yet. */
+  let left = !!goes;
   let failed: Error | undefined;
   type Heard = { requestId?: string; type?: string };
   const hear = (_event: unknown, method: string, { requestId, type = "" }: Heard) => {
@@ -261,7 +259,7 @@ export async function onPage<Got>(
     lastFetch = Date.now();
   };
   const leaves = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
-    if (details.isMainFrame && !details.isSameDocument) [left, asked] = [true, false];
+    if (details.isMainFrame && !details.isSameDocument) left = true;
   };
   const comes = () => {
     left = false;
@@ -289,7 +287,9 @@ export async function onPage<Got>(
     await pause();
     for (; ; await pause()) {
       if (failed) throw failed;
-      if (asked || (left && page.isLoadingMainFrame())) {
+      // Nothing came: it is another place on the same page, or a download, which takes a moment to say so.
+      if (left && !page.isLoadingMainFrame()) [left, lastFetch] = [false, Date.now()];
+      if (left) {
         if (Date.now() > late) throw new DOMException("", "TimeoutError");
         full = Date.now() + FILLS_MS;
       } else if (Date.now() > full || (fetching.size === 0 && Date.now() - lastFetch >= QUIET_MS))
@@ -316,10 +316,7 @@ export async function onPage<Got>(
     if (goes) {
       // A view that never held a page answers once one comes, and does what it was told in turn.
       ready.catch(() => undefined);
-      // Over without having left: it was only sent to another place on the same page.
-      void goes().finally(() => {
-        asked = false;
-      });
+      void goes();
     } else await ready;
     return await work(send, settled);
   } finally {

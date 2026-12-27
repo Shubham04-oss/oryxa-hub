@@ -560,6 +560,12 @@ async function run() {
     for (const ms of [1_200, 1_201])
       assert.match(await said(open(`${stranger}/later?ms=${ms}`)), /^Came\n.*Here at last/);
     assert.match(await said(open(`${stranger}/later?ms=1201#there`)), /^Came\n/);
+    // From one that holds on for a while before it lets go.
+    await said(open(`${stranger}/two`));
+    await js(
+      `onbeforeunload = () => { for (const end = Date.now() + 900; Date.now() < end; ); }; 0`,
+    );
+    assert.match(await said(open(`${stranger}/later?ms=1200`)), /^Came\n/);
     browser.setPerson("ada");
     for (const [role, name] of [
       ["link", "Slowly"],
