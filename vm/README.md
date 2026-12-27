@@ -15,7 +15,8 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   `Container` (`instance_type: "standard-1"`, `sleepAfter: "10m"`, `locationHint: "apac"`).
   Passes a fresh per-boot 32-byte hex `DAEMON_TOKEN` to the container, tracks `control`
   (`"agent" | "person"`), burned `jti`s, dirty workspace state, active live-view WebSockets,
-  periodic 5-minute backups, immediate encrypted browser-profile backups on Give Back
+  its last use (`sleepIfUnused` stops it 10 minutes after, whatever the library's own `sleepAfter`
+  timer says), periodic 5-minute backups, immediate encrypted browser-profile backups on Give Back
   (`control: "agent"`), graceful backup on `onActivityExpired`, and epoch-fenced hard wipe on
   `DELETE /v1/vm` (preserving `used_jti` and `container_schedules`).
 - **Container Daemon (`daemon/server.ts`, `daemon/rfb.ts`)**: Runs as non-root user `vm` on `:8080`

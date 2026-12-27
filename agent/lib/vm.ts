@@ -302,6 +302,8 @@ const handOverSchema = z.object({
 const browserStatusSchema = z.object({
   vmId: z.string(),
   control: z.enum(["agent", "person"]),
+  // A Worker from before it said so leaves it out.
+  running: z.boolean().optional(),
 });
 
 function combineSignals(timeoutMs: number, signal?: AbortSignal): AbortSignal {
@@ -1160,7 +1162,7 @@ export function vmClient(settings: VmSettings) {
     async browserStatus(
       person: Pick<Person, "orgId" | "personId">,
       options?: { signal?: AbortSignal },
-    ): Promise<{ readonly vmId: string; readonly control: VmControl }> {
+    ): Promise<z.infer<typeof browserStatusSchema>> {
       const result = await rpc({
         person,
         method: "GET",
@@ -1168,7 +1170,7 @@ export function vmClient(settings: VmSettings) {
         signal: options?.signal,
         parse: (data) => browserStatusSchema.parse(data),
       });
-      return result as { readonly vmId: string; readonly control: VmControl };
+      return result as z.infer<typeof browserStatusSchema>;
     },
 
     async browserClose(

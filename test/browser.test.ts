@@ -99,6 +99,7 @@ beforeEach(async () => {
   process.env.HUB_SANDBOX_SECRET = standIn.secret;
   delete process.env.HUB_WEB_ORIGIN;
   standIn.state.down = false;
+  standIn.state.asleep = false;
   standIn.calls.length = 0;
   await vmClient(standIn.settings).wipeVm(ada);
   await vmClient(standIn.settings).wipeVm(grace);
@@ -178,6 +179,16 @@ test("liveView returns a ws URL and single-use Sec-WebSocket-Protocol ticket for
   assert.equal(await liveView(ada, "01BROWSER"), undefined);
   assert.equal(await liveView(ada, "../other"), undefined);
   assert.equal(standIn.calls.length, callsBefore);
+});
+
+test("liveView of a machine that is asleep is no browser, so looking does not wake it", async () => {
+  standIn.state.asleep = true;
+  assert.equal(await liveView(ada, ADA_VM), undefined);
+  assert.equal(await liveView(ada, "current"), undefined);
+  assert.deepEqual(
+    standIn.calls.map(({ method, path }) => `${method} ${path}`),
+    ["GET /v1/browser/status", "GET /v1/browser/status"],
+  );
 });
 
 test("taking over pauses the agent and giving back resumes it; nobody else can hand over", async () => {

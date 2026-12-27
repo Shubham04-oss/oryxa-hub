@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The agent's browser: which one it is, who has it, and one live picture wherever it is shown.
-import { act, useEffect } from "react";
+import { act, useEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
@@ -48,6 +48,25 @@ function Seen() {
   return null;
 }
 
+/** The agent's browser, and the agent's next step in it. */
+let use!: (step: string) => void;
+function Browser({ onGivenBack }: { onGivenBack: () => void }) {
+  const [step, setStep] = useState("call_1");
+  use = setStep;
+  return (
+    <AgentBrowser
+      at={{
+        id: "vm_0123456789abcdef0123456789abcdef",
+        url: "https://www.hetzner.com/cloud?x=1",
+        step,
+      }}
+      using={false}
+      asking={false}
+      onGivenBack={onGivenBack}
+    />
+  );
+}
+
 describe("the agent's browser", () => {
   type Messages = Parameters<typeof lastBrowser>[0];
   const call = (name: string, output?: unknown, hidden = false) => ({
@@ -75,7 +94,11 @@ describe("the agent's browser", () => {
         call("browser_act"),
       ),
     ] as Messages;
-    expect(lastBrowser(messages)).toEqual({ id: "vm_01b", url: "https://b.com/in" });
+    expect(lastBrowser(messages)).toEqual({
+      id: "vm_01b",
+      url: "https://b.com/in",
+      step: "browser_look",
+    });
     // What came back is the web's and the hub's: anything odd is no browser, not a crash.
     for (const odd of [null, "x", {}, { browser: 1, url: "https://a.com" }])
       expect(lastBrowser(said(call("browser_open", odd)))).toBeUndefined();
@@ -176,15 +199,7 @@ describe("where the agent's browser is shown", () => {
             onSignOut={noop}
           >
             <Seen />
-            <AgentBrowser
-              at={{
-                id: "vm_0123456789abcdef0123456789abcdef",
-                url: "https://www.hetzner.com/cloud?x=1",
-              }}
-              using={false}
-              asking={false}
-              onGivenBack={given}
-            />
+            <Browser onGivenBack={given} />
           </FrameView>
         </PanelProvider>
       </AgentsProvider>,
@@ -451,6 +466,19 @@ describe("where the agent's browser is shown", () => {
     await watch();
     expect(page.textContent).toContain("This browser has closed");
     expect(picture.connects).toBe(0);
+  });
+
+  it("shows it again once the agent has used it again", async () => {
+    let asleep = true;
+    const { page } = await show(() => (asleep ? refused(404, "browser_not_found") : live()));
+    await watch();
+    expect(page.textContent).toContain("This browser has closed");
+    asleep = false;
+    await act(async () => use("call_2"));
+    expect(where()).toBe("panel");
+    // Its next steps leave the picture alone.
+    await act(async () => use("call_3"));
+    expect(picture.connects).toBe(1);
   });
 
   it("a hub that did not answer before anyone looked is asked again, not blamed first", async () => {

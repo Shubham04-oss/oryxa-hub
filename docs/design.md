@@ -281,7 +281,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PATCH memories/:id` | `{ content }`, verified in caller's namespace first: `{ ok, memory }`. `400 invalid_memory`, `404 memory_not_found`, `502 memory_unavailable` | `memory.changed` |
 | `DELETE memories/:id` | Verified in caller's namespace first: `{ ok }`. `404 memory_not_found`, `502 memory_unavailable` | `memory.deleted` |
 | `DELETE memories` | Forgets every saved memory in caller's namespace: `{ ok, deleted }`. `502 memory_unavailable` | `memory.cleared` |
-| `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs, `503 browser_unavailable` when the VM is unreachable | |
+| `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs or the VM is asleep, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-person` on the answer is the id of whose line it is. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
@@ -342,8 +342,12 @@ of `agent/lib/scheduler.ts`; what they share is kept on the process (`Symbol.for
 
 Each person gets one isolated Cloudflare Container VM (`vm/`, `agent/lib/vm.ts`,
 `agent/lib/cf-sandbox.ts`, ORY-408) behind a Cloudflare Worker + Durable Object keyed strictly by
-`orgId:personId`. It sleeps automatically after 10 minutes of inactivity and persists `/workspace`
-and the Chromium profile in per-user HKDF + AES-256-GCM encrypted R2 snapshots.
+`orgId:personId`. It persists `/workspace` and the Chromium profile in per-user HKDF + AES-256-GCM
+encrypted R2 snapshots, and sleeps 10 minutes after its last use. Use is a tool call, a command that
+still runs (30 minutes at most) or the person's own mouse and keys. Its backups and an open live view
+are not use, looking at a sleeping one does not wake it, and one that does not stop when asked is
+killed a minute later. It is saved before it sleeps: while that fails it stays up and tries again
+every minute, for a day at most.
 
 - **Cloud sandbox tools.** `bash`, `read_file`, `write_file` and `edit_file` run inside the
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
@@ -358,8 +362,8 @@ and the Chromium profile in per-user HKDF + AES-256-GCM encrypted R2 snapshots.
   it, or sit in a small window over the chat. The button at the header's far right hides and shows the
   panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
-  (never in the URL query string). Hidden tabs disconnect cleanly so idle containers can sleep, and
-  reconnect with a fresh ticket when visible again.
+  (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
+  visible again. A VM that fell asleep shows as closed until the agent uses its browser again.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
   paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves
