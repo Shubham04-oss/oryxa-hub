@@ -719,8 +719,11 @@ async function run() {
     assert.match(await said(step({ do: "look" })), /^refused: Your page .* has closed/);
     assert.match(await said(open(`${stranger}/shop`)), /^Shop\n/);
     const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+    // While a step is at it, and before anyone knows that it is gone.
+    const [looking, since] = [said(step({ do: "look" })), Date.now()];
     its?.forcefullyCrashRenderer();
-    await wait(300);
+    assert.match(await looking, /^refused: Your page .* has closed/);
+    assert.ok(Date.now() - since < 5_000, "told at once");
     assert.match(await said(step({ do: "look" })), /^refused: Your page .* has closed/);
     assert.match(await said(open(`${stranger}/shop`)), /^Shop\n/);
   });

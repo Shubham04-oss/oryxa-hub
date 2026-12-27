@@ -296,6 +296,7 @@ export const answers = (page: WebContents): Promise<boolean> =>
 /** What a page did that is the person's to finish, so the agent is told instead of the Mac asking them. */
 export const DOWNLOAD = "That is a file to download, which is the person’s to do. Ask them to.";
 const UPLOAD = "It asks for a file, which is the person’s to add. Ask them to do that part.";
+export const GONE = "Your page in the app’s Browser has closed since. Open it again.";
 
 /**
  * Holds a page for one step of the agent's: `work` gets the way to speak to it, and `settled`, which
@@ -341,6 +342,10 @@ export async function onPage<Got>(
   });
   over.catch(() => undefined);
   const stop = () => cut(stopped.reason);
+  // What it was asked is never answered then. One that is leaving gets a new process for the next page.
+  const gone = () => {
+    if (!left) cut(new Refused(GONE));
+  };
   const send = ((method, params) => {
     stopped.throwIfAborted();
     return Promise.race([wire.sendCommand(method, params), over]);
@@ -356,6 +361,7 @@ export async function onPage<Got>(
       if (failed) throw failed;
       // Nothing came: it is another place on the same page, or a download, which takes a moment to say so.
       if (left && !page.isLoadingMainFrame()) [left, lastFetch] = [false, Date.now()];
+      if (!left && page.isCrashed()) throw new Refused(GONE);
       if (left) {
         if (Date.now() > late) throw new DOMException("", "TimeoutError");
         full = Date.now() + FILLS_MS;
@@ -370,6 +376,7 @@ export async function onPage<Got>(
   page.on("did-start-navigation", leaves);
   page.on("dom-ready", comes);
   page.on("did-fail-load", fails);
+  page.on("render-process-gone", gone);
   stopped.addEventListener("abort", stop, { once: true });
   try {
     const ready = Promise.all([
@@ -390,11 +397,12 @@ export async function onPage<Got>(
     return await work(send, settled);
   } finally {
     stopped.removeEventListener("abort", stop);
-    if (!page.isDestroyed()) await spend(page);
+    if (!page.isDestroyed() && !page.isCrashed()) await spend(page);
     if (!page.isDestroyed()) {
       page.off("did-start-navigation", leaves);
       page.off("dom-ready", comes);
       page.off("did-fail-load", fails);
+      page.off("render-process-gone", gone);
       wire.off("message", hear);
       if (wire.isAttached()) wire.detach();
     }

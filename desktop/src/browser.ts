@@ -13,7 +13,7 @@ import {
   webContents,
 } from "electron";
 import type { BrowseAnswer, PageStep } from "../../agent/lib/mac-link.ts";
-import { act as actOn, answers, DOWNLOAD, onPage, Refused, read } from "./agent-page.ts";
+import { act as actOn, answers, DOWNLOAD, GONE, onPage, Refused, read } from "./agent-page.ts";
 import {
   isPublic,
   isTheirs,
@@ -354,8 +354,7 @@ export function macBrowser({
     stopped.throwIfAborted();
     const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
     const page = tabs.agent.view?.webContents;
-    if (!page || chat !== session || (!goes && page.isCrashed()))
-      throw new Refused("Your page in the app’s Browser has closed since. Open it again.");
+    if (!page || chat !== session || (!goes && page.isCrashed())) throw new Refused(GONE);
     clearTimeout(idle);
     const mine = { download: false };
     atWork = mine;
