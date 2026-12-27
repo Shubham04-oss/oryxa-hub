@@ -61,7 +61,7 @@ before(() => {
   process.chdir(dir);
 });
 beforeEach(() => {
-  rmSync(join(dir, ".eve"), { recursive: true, force: true });
+  rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   delete process.env.HUB_EVENT_BUS_ARN;
   mock.restoreAll();
 });

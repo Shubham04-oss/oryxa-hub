@@ -105,7 +105,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  rmSync(join(dir, ".eve"), { recursive: true, force: true });
+  rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   mock.restoreAll();
   process.env.HUB_SANDBOX_URL = standIn.url;
   process.env.HUB_SANDBOX_SECRET = standIn.secret;

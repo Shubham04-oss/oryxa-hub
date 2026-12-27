@@ -24,7 +24,7 @@ describe("the rows a first sign-in creates publish their events", needsDatabase,
     await db?.drop();
     rmSync(dir, { recursive: true, force: true });
   });
-  beforeEach(() => rmSync(join(dir, ".eve"), { recursive: true, force: true }));
+  beforeEach(() => rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 }));
 
   const read = (): HubEvent[] => {
     try {

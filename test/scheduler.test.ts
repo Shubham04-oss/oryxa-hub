@@ -275,7 +275,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     await db.superuser("update agent set paused_at = null, permission = 'ask'");
     await db.superuser("update person set removed_at = null, time_zone = null");
     await db.superuser("update profile set quiet_start = null, quiet_end = null");
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   });
 
   const published = (): Array<{ type: string; person?: string; data: Record<string, unknown> }> => {

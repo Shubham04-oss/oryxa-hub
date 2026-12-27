@@ -340,7 +340,7 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
   });
 
   beforeEach(async () => {
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
     await db.superuser("update agent set permission = 'ask'");
     process.env.HUB_SANDBOX_URL = standIn.url;
     process.env.HUB_SANDBOX_SECRET = standIn.secret;

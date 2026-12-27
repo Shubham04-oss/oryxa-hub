@@ -337,7 +337,7 @@ describe("a person's connected apps", needsDatabase, () => {
     standIn.accounts.clear();
     standIn.calls.length = 0;
     standIn.used.length = 0;
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   });
   afterEach(() => {
     Object.assign(standIn.state, { down: false, mcpOrigin: "" });

@@ -60,7 +60,7 @@ describe("invitation lookup, acceptance, and auth interop", needsDatabase, () =>
     rmSync(dir, { recursive: true, force: true });
   });
   beforeEach(() => {
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
     background = [];
   });
 

@@ -115,7 +115,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     standIn.failPaths.clear();
     standIn.hooks.beforeRoute = undefined;
     standIn.hooks.afterRoute = undefined;
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   });
 
   const SIGN_IN_EVENTS = new Set(["org.created", "person.created", "agent.created"]);
