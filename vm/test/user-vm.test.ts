@@ -138,7 +138,7 @@ type DaemonHit = {
   token: string | null;
 };
 
-function createFakeHarness(options: { bootDelayMs?: number; answers?: Record<string, () => Response> } = {}) {
+function createFakeHarness(options: { bootDelayMs?: number; answers?: Record<string, (request: Request) => Response | Promise<Response>> } = {}) {
   const bootDelayMs = options.bootDelayMs ?? 15;
   const sql = new FakeSqlStorage();
   const kvStore = new Map<string, unknown>();
@@ -208,7 +208,7 @@ function createFakeHarness(options: { bootDelayMs?: number; answers?: Record<str
           }
 
           const answer = options.answers?.[url.pathname];
-          if (answer) return answer();
+          if (answer) return answer(req);
           if (url.pathname === "/backup/restore") {
             await delay(5);
             return cfResponse(JSON.stringify({ ok: true }), { status: 200 });
@@ -802,7 +802,7 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     assert.equal(harness.startTokens.length, 2, "cleanupOnly must not wake a sleeping container");
   });
 
-  describe("sleeps once nobody uses it", () => {
+  describe("sleeps once nobody uses it", { timeout: 20_000 }, () => {
     const newVm = async (harness: ReturnType<typeof createFakeHarness>) => {
       const vm = new UserVm(
         harness.ctx as unknown as ConstructorParameters<typeof UserVm>[0],
@@ -821,6 +821,35 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
     const saved = (harness: ReturnType<typeof createFakeHarness>) =>
       harness.r2Objects.has(`vms/${ORG_ID}/${PERSON_ID}/browser-profile.tar.zst.enc`);
     const START = 1_766_600_000_000;
+    /** Both snapshots are there, and the first read of the browser's answers when let go. */
+    const slowProfile = async (harness: ReturnType<typeof createFakeHarness>) => {
+      for (const purpose of ["workspace", "browser-profile"] as const) {
+        harness.r2Objects.set(
+          `vms/${ORG_ID}/${PERSON_ID}/${purpose}.tar.zst.enc`,
+          await encryptSnapshot(new TextEncoder().encode(purpose), SECRET, ORG_ID, PERSON_ID, purpose),
+        );
+      }
+      let release = () => {};
+      let arrived = () => {};
+      const read = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const reached = new Promise<void>((resolve) => {
+        arrived = resolve;
+      });
+      let held = false;
+      const storage = harness.env.VM_STORAGE as unknown as { get(key: string): Promise<unknown> };
+      const get = storage.get;
+      storage.get = async (key) => {
+        if (key.includes("browser-profile") && !held) {
+          held = true;
+          arrived();
+          await read;
+        }
+        return get(key);
+      };
+      return { reached, release };
+    };
 
     test("after its browser was used, though it backs itself up every 5 minutes", async (t) => {
       mock.timers.enable({ apis: ["Date"], now: START });
@@ -1009,6 +1038,112 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       broken = true;
       await openPage(vm);
       await minutesPass(vm, harness, 24 * 60 + 2);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("though a save that takes the object down with it left its row behind", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      let due = 0;
+      let saves = 0;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": () => {
+            saves += 1;
+            // Were the object reset now, the alarm's retry would run every row that is still due.
+            for (const row of harness.sql.schedules.values())
+              if (Number(row.time) <= Date.now() / 1000 && row.callback === "periodicBackup") due += 1;
+            return cfResponse("files");
+          },
+        },
+      });
+      const vm = await newVm(harness);
+      await (await vm.fetch(await signedPost("/v1/exec", { command: "ls" }))).json();
+      await minutesPass(vm, harness, 6);
+      assert.ok(saves > 0);
+      assert.equal(due, 0);
+    });
+
+    test("though a save never answers", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      const timeout = AbortSignal.timeout;
+      t.mock.method(AbortSignal, "timeout", (ms: number) => {
+        if (ms !== 5 * 60_000) return timeout.call(AbortSignal, ms);
+        const soon = new AbortController();
+        setImmediate(() => soon.abort());
+        return soon.signal;
+      });
+      t.after(() => mock.timers.reset());
+      let hangs = true;
+      const harness = createFakeHarness({
+        bootDelayMs: 0,
+        answers: {
+          "/backup/export": (request) =>
+            hangs
+              ? new Promise((_, reject) => {
+                  request.signal.addEventListener("abort", () => reject(new Error("Aborted")));
+                })
+              : cfResponse("files"),
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      await minutesPass(vm, harness, 12);
+      assert.equal(harness.ctx.container.running, true);
+      hangs = false;
+      await minutesPass(vm, harness, 2);
+      assert.equal(harness.ctx.container.running, false);
+    });
+
+    test("though it never finished starting, and the next request gets a good one", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const { reached, release } = await slowProfile(harness);
+      const vm = await newVm(harness);
+      const first = openPage(vm).then(
+        () => "answered",
+        () => "failed",
+      );
+      await reached;
+      await minutesPass(vm, harness, 12);
+      assert.equal(harness.ctx.container.running, false);
+
+      // That read has still not answered.
+      await openPage(vm);
+      assert.equal(harness.startTokens.length, 2);
+      const restores = () => harness.daemonHits.filter((h) => h.path.startsWith("/backup/restore"));
+      const before = restores().length;
+      release();
+      assert.equal(await first, "failed");
+      assert.equal(restores().length, before, "the old start puts nothing in the new machine");
+    });
+
+    test("and never saves the empty files of a machine that stopped while it was filled", async () => {
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const { reached, release } = await slowProfile(harness);
+      const vm = await newVm(harness);
+      const first = openPage(vm).catch(() => {});
+      await reached;
+      harness.simulateSilentContainerStop();
+      release();
+      await first;
+      assert.equal(harness.startTokens.length, 1, "no empty machine is started for the rest");
+    });
+
+    test("though it had no check when it was asked to stop", async (t) => {
+      mock.timers.enable({ apis: ["Date"], now: START });
+      t.after(() => mock.timers.reset());
+      const harness = createFakeHarness({ bootDelayMs: 0 });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      harness.sql.schedules.clear();
+      harness.ctx.container.signal = () => {};
+      mock.timers.tick(10 * 60_000);
+      await vm.onActivityExpired();
+      assert.equal(harness.ctx.container.running, true);
+      await minutesPass(vm, harness, 2);
       assert.equal(harness.ctx.container.running, false);
     });
 

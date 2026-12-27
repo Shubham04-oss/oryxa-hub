@@ -391,7 +391,7 @@ export class UserVm extends Container<Env> {
         throw new Error("Container boot superseded.");
       }
 
-      await this.#restoreFromR2(orgId, personId);
+      await this.#restoreFromR2(orgId, personId, bootGen);
 
       if (this.#bootGeneration !== bootGen) {
         throw new Error("Container boot superseded.");
@@ -426,6 +426,7 @@ export class UserVm extends Container<Env> {
     orgId: string,
     personId: string,
     purpose: SnapshotPurpose,
+    bootGen: number,
   ): Promise<void> {
     const obj = await this.env.VM_STORAGE.get(this.#snapshotKey(orgId, personId, purpose));
     if (!obj) return;
@@ -437,6 +438,11 @@ export class UserVm extends Container<Env> {
       personId,
       purpose,
     );
+    // The library would start a new, empty machine for this one half, and the empty other half
+    // would be saved over the person's files.
+    if (this.#bootGeneration !== bootGen || !this.#isContainerRunning()) {
+      throw new Error("The machine stopped while it was filled.");
+    }
     const res = await this.containerFetch(
       this.#daemonRequest(`/backup/restore?target=${purpose}`, {
         method: "POST",
@@ -452,9 +458,9 @@ export class UserVm extends Container<Env> {
     }
   }
 
-  async #restoreFromR2(orgId: string, personId: string): Promise<void> {
-    await this.#restoreSnapshot(orgId, personId, "workspace");
-    await this.#restoreSnapshot(orgId, personId, "browser-profile");
+  async #restoreFromR2(orgId: string, personId: string, bootGen: number): Promise<void> {
+    await this.#restoreSnapshot(orgId, personId, "workspace", bootGen);
+    await this.#restoreSnapshot(orgId, personId, "browser-profile", bootGen);
   }
 
   async #backupSnapshot(
@@ -545,6 +551,9 @@ export class UserVm extends Container<Env> {
   /** Periodic 5-minute backup callback invoked by `@cloudflare/containers` scheduler. */
   async periodicBackup(): Promise<void> {
     this.#backupScheduled = false;
+    // The library drops the row only after this returns. A backup that resets the object would run
+    // again at once, for ever, and the idle check would never get its turn.
+    this.deleteSchedules("periodicBackup");
     this.ctx.storage.sql.exec(
       "DELETE FROM used_jti WHERE expires_at <= ?",
       Math.floor(Date.now() / 1000),
@@ -596,9 +605,13 @@ export class UserVm extends Container<Env> {
     }
     const unusedMs = this.nowMs() - this.#lastUsedMs();
     if (unusedMs < IDLE_MS) return;
-    // Not restored: it was asked to stop a minute ago and has not, or it never came up right.
-    if (!this.#restoredInMemory || unusedMs >= UNSAVED_MAX_MS) await this.destroy();
-    else await this.onActivityExpired();
+    if (this.#restoredInMemory && unusedMs < UNSAVED_MAX_MS) return this.onActivityExpired();
+    // It was asked to stop a minute ago and has not, it never came up right, or it cannot be saved.
+    // A start that hangs is given up with it, or every later request would wait for that one.
+    this.#bootGeneration += 1;
+    this.#inFlightBootGeneration = null;
+    this.#restorePromise = null;
+    await this.destroy();
   }
 
   /** Graceful backup before the container sleeps. */
