@@ -6,8 +6,8 @@
 // `-e "ONLY=typing|a drag"` runs the checks whose names say so.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDaemonServer } from "../daemon/server.ts";
 
@@ -23,6 +23,9 @@ const did: string[] = [];
 const STRAY = JSON.stringify(`<body style="margin:0"><input style="width:200px;height:60px" onmousedown="far('pressed')" oninput="far('taken')">
   <script>function far(what) { fetch('http://${ONE}/did?' + what, { mode: 'no-cors' }) } onfocus = () => document.querySelector('input').focus()</script>`).replaceAll("</", "<\\/");
 const PLACED = `<style>*{margin:0}input,iframe,div{position:absolute;left:100px;width:200px;height:60px;border:0}</style>`;
+const FADES = `<style>@view-transition{navigation:auto}::view-transition-old(root){animation:1s linear both stay}@keyframes stay{to{opacity:1}}</style>`;
+/** Makes for a large picture, which tells that it is on it. */
+const STRIPES = `<body style="background:repeating-linear-gradient(45deg,#000 0 2px,#fff 2px 5px)">`;
 const PAGES: Record<string, string> = {
   "/": `<style>*{margin:0}body{height:3000px}button,input,select,iframe{position:absolute;width:200px;height:60px;border:0}</style>
     <button style="left:100px;top:60px" onclick="tell('near',event)" ondblclick="tell('twice',event)" oncontextmenu="tell('right',event)">Near</button>
@@ -38,6 +41,39 @@ const PAGES: Record<string, string> = {
     <input style="top:60px" aria-label="Name" oninput="tell('name:'+value,event)">
     <input style="top:150px" type="password" oninput="tell('secret',event)">`,
   "/filled": `<input type="password" value="hunter2">`,
+  "/empty": "",
+  // Once it has been opened, always between one page and the next, as one is that is still loading.
+  "/calm": `<script>setTimeout(() => { location = '/restless' }, 2500)</script>`,
+  "/restless": `<input type="password" value="hunter2"><script>setTimeout(() => location.reload(), 15)</script>`,
+  // Stays on the screen for as long as the page it leads to has nothing drawn.
+  "/leaves": `<input type="password" value="hunter2"><script>setTimeout(() => { location = '/slow-to-draw' }, 1200)</script>`,
+  "/frame-leaves": `${PLACED}<iframe src="http://${FAR}/leaves" style="top:60px"></iframe>`,
+  // The old page's picture lies over the new one for a second.
+  "/fades": `${FADES}<input type="password" value="hunter2"><script>setTimeout(() => { location = '/faded' }, 1200)</script>`,
+  "/faded": `${FADES}Hello<script>onpagereveal = ({ viewTransition }) => viewTransition.finished.then(() => fetch('/did?drawn'))</script>`,
+  "/frame-fades": `${PLACED}<iframe src="http://${FAR}/field-fades" style="top:60px"></iframe>`,
+  "/field-fades": `${FADES}<input type="password" value="hunter2"><script>setTimeout(() => document.startViewTransition(() =>
+      document.querySelector('input').remove()).finished.then(() => fetch('/did?drawn')), 1200)</script>`,
+  // Never has loaded, draws nothing, and keeps changing its address.
+  "/hangs": `<body><img src="/never"><script>setInterval(() => history.replaceState(0, '', '#' + Date.now()), 1000)</script>`,
+  // Chromium never ends this where nobody sees it.
+  "/keeps-fading": `<p>One</p><script>setTimeout(() => document.startViewTransition(() => document.querySelector('p').remove()), 300)</script>`,
+  // Chromium itself takes away what was there before.
+  "/frame-blank": `Body<iframe id="own"></iframe><script>own.src = 'http://${FAR}/blank-for-ever'</script>`,
+  "/blank-for-ever": `<head><script src="/never"></script>`,
+  // Between a page with a filled field and one that is slow to draw, and too busy to answer at once.
+  "/frame-flips": `${PLACED}<iframe src="http://${FAR}/flips" style="top:60px;width:1000px;height:500px"></iframe>
+    <script>setInterval(() => { for (const from = Date.now(); Date.now() - from < 300;); }, 350)</script>`,
+  // Leaves its filled field for a page that never draws, and is then now just out of view, now back in it.
+  "/frame-in-and-out": `${PLACED}<iframe id="own" src="http://${FAR}/goes" style="top:60px;width:1000px;height:500px"></iframe>
+    <script>let out = false; setTimeout(() => setInterval(() => { own.style.top = (out = !out) ? '810px' : '60px' }, 70), 1650)</script>`,
+  "/goes": `${STRIPES}<input type="password" value="hunter2"><script>setTimeout(() => { location = '/blank-for-ever' }, 1500)</script>`,
+  "/flips": `${STRIPES}<input type="password" value="hunter2">
+    <script>setTimeout(() => { location = '/flops' }, 500)</script>`,
+  "/flops": `<head><script src="/slow.js"></script></head><body>x<script>setTimeout(() => { location = '/flips' }, 200)</script>`,
+  "/frame-waits": `${PLACED}<iframe src="http://${FAR}/waits" style="top:60px"></iframe>`,
+  "/waits": `<input type="password" value="hunter2"><script>fetch('/when').then(() => { location = '/slow-to-draw' })</script>`,
+  "/slow-to-draw": `<head><script src="/slow.js"></script></head><body>Hello`,
   "/shown": `<input type="password" name="user_password" value="hunter2"><script>document.querySelector("input").type = "text"</script>`,
   "/long": `<style>*{margin:0}</style><textarea style="width:600px;height:300px" oninput="count(event)"></textarea>
     <script>let n = 0; function count(event) { if (++n % 10 === 0) tell('typed:' + Date.now(), event) }</script>`,
@@ -118,6 +154,10 @@ const PAGES: Record<string, string> = {
   "/paper-in-frame": `${PLACED}<iframe src="/paper" style="top:60px;width:700px;height:500px"></iframe>`,
   "/paper-in-embed": `${PLACED}<embed src="/paper" type="application/pdf" style="position:absolute;left:100px;top:60px;width:700px;height:500px">`,
 };
+const UNSEEN = { hidden: "display:none", invisible: "visibility:hidden", small: "width:0;height:0", "far down": "position:absolute;top:5000px" };
+for (const [where, style] of Object.entries(UNSEEN))
+  for (const what of ["hangs", "keeps-fading"])
+    PAGES[`/unseen/${where.replace(" ", "-")}/${what}`] = `Body<iframe id="own" style="${style}"></iframe><script>own.src = 'http://${FAR}/${what}'</script>`;
 const PAPER = `%PDF-1.4
 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
@@ -149,18 +189,25 @@ const SCRIPT = `<script>
   function tell(what, event) { fetch('/did?' + encodeURIComponent(what + (event.isTrusted ? '' : ' (made up)'))) }
   onload = onresize = () => { document.title = 'corner ' + (screenX + (outerWidth - innerWidth * devicePixelRatio) / 2) + ' ' + (screenY + outerHeight - innerHeight * devicePixelRatio) }
 </script>`;
+const waiting: ServerResponse[] = [];
 createServer((req, res) => {
   const { pathname, search } = new URL(req.url ?? "/", "http://any");
   if (pathname === "/did") did.push(decodeURIComponent(search.slice(1)));
   if (pathname === "/paper") return res.writeHead(200, { "content-type": "application/pdf" }).end(PAPER);
   if (pathname === "/never") return;
+  if (pathname === "/when") return void waiting.push(res);
+  if (pathname === "/slow.js")
+    return void setTimeout(() => {
+      did.push("drawn");
+      res.writeHead(200, { "content-type": "text/javascript" }).end();
+    }, 1200);
   if (pathname === "/headers") return res.writeHead(200, { "content-type": "text/html" }).flushHeaders();
   const page = PAGES[pathname];
   if (pathname === "/xhtml") return res.writeHead(200, { "content-type": "application/xhtml+xml" }).end(page);
-  res.writeHead(page ? 200 : 204, { "content-type": "text/html" }).end(page && SCRIPT + page);
+  res.writeHead(page === undefined ? 204 : 200, { "content-type": "text/html" }).end(page && SCRIPT + page);
 }).listen(80);
 
-const daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
+let daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
 type Answer = Record<string, unknown> & { error?: string; picture?: string; held?: string; url?: string; title?: string };
 const post = async (path: string, body: object) => {
   const answer = await fetch(daemon.url + path, {
@@ -522,6 +569,13 @@ await check("a page cannot hide that a password is filled in", async () => {
   assert.deepEqual(did, []);
 });
 
+await check("the tool that acts on a page by its names types into a field, unless it is for a secret", async () => {
+  await open("/sign-in");
+  const typed = { site: ONE, action: "type", role: "textbox", name: "Name", text: "Ann" };
+  assert.equal((await post("/browser/act", typed)).error, undefined);
+  await told("name:Ann");
+});
+
 await check("a list takes the keys that only move in it", async () => {
   await open("/lists");
   await use("press", { keys: "Tab", site: ONE });
@@ -704,6 +758,79 @@ await check("does nothing while the person has it", async () => {
   await post("/browser/control", { control: "agent" });
 });
 
+const neverShown = async (look: () => Promise<Answer>) => {
+  try {
+    for (let i = 0; i < 100; i++, await delay(20)) {
+      const { picture } = await look();
+      // What the page tells may come a little after the picture.
+      if (picture && !did.includes("drawn")) await delay(200);
+      assert.ok(!picture || did.includes("drawn"), `look ${i} showed it`);
+      if (picture) return;
+    }
+    throw new Error("The next page never showed.");
+  } finally {
+    // So that the next check does not hear of it.
+    await told("drawn").catch(() => {});
+  }
+};
+for (const [what, path] of [
+  ["a page that was left", "/leaves"],
+  ["a page in it that was left", "/frame-leaves"],
+  ["one that fades out", "/fades"],
+  ["a field that fades out in a page in it", "/frame-fades"],
+] as const)
+  await check(`nor is ${what}, for as long as it is what the screen shows`, async () => {
+    await open(path);
+    await neverShown(() => use("look"));
+  });
+
+const sizeOfScreen = () =>
+  execFileSync("maim", ["--format=jpg", "--quality=8"], {
+    env: { ...process.env, DISPLAY: ":99", XAUTHORITY: "/home/vm/.oryxa/Xauthority" },
+  }).length;
+/** Fails should a picture have the stripes on it that the screen has at some time in its first second. */
+const neverStriped = async (forMs: number) => {
+  let large = 0;
+  for (const from = Date.now(); Date.now() - from < 1_000; await delay(50)) large = Math.max(large, sizeOfScreen());
+  assert.ok(large > 100_000, `never on the screen: ${large}`);
+  for (const from = Date.now(); Date.now() - from < forMs; ) {
+    const size = Buffer.from((await use("look")).picture ?? "", "base64").length;
+    assert.ok(size < large / 2, `showed it: ${size} of ${large}`);
+  }
+};
+await check("nor is one that came and went as the picture was taken", async () => {
+  await open("/frame-flips");
+  await neverStriped(12_000);
+});
+await check("nor is one that was left, where it goes out of view and back as the picture is taken", async () => {
+  for (let i = 0; i < 5; i++) {
+    await open("/frame-in-and-out");
+    await neverStriped(4_000);
+  }
+});
+
+await check("a page in it that nobody sees does not hold the picture back", async () => {
+  for (const path of Object.keys(PAGES).filter((path) => path.startsWith("/unseen/"))) {
+    await open(path);
+    await delay(700);
+    assert.ok((await use("look")).picture, path);
+  }
+  // One that is seen does, but not for ever.
+  await open("/frame-blank");
+  const from = Date.now();
+  while (!(await use("look")).picture) assert.ok(Date.now() - from < 9_000, "blank");
+});
+
+await check("a page with nothing on it shows too, and so does a new tab", async () => {
+  await open("/empty");
+  assert.ok((await use("look")).picture);
+  person("key", "ctrl+t");
+  await delay(500);
+  assert.ok((await use("look")).picture);
+  person("key", "ctrl+w");
+  await delay(500);
+});
+
 await check("says what is wrong with a step", async () => {
   refused(await use("click", { x: 1280, y: 10 }), /1280 wide/);
   refused(await use("press", { keys: "super+r" }), /no such key/);
@@ -712,6 +839,37 @@ await check("says what is wrong with a step", async () => {
   refused(await use("fly"), /no such action/);
 });
 
+// The last one: it lets no other page open.
+await check("a page that keeps loading is never taken for one that is not there", async () => {
+  await open("/calm");
+  await delay(2_500);
+  for (let i = 0; i < 15; i++) {
+    const { picture, held } = await use("look");
+    assert.ok(!picture, `look ${i} showed it`);
+    assert.match(held ?? "", /password|changed just then/);
+  }
+});
+
 await daemon.close();
+await check("nor is a page in it that was left, where the browser opened with it", async () => {
+  const browserProfileDir = mkdtempSync("/home/vm/.oryxa/profile-");
+  mkdirSync(`${browserProfileDir}/Default`);
+  // "Continue where you left off."
+  writeFileSync(`${browserProfileDir}/Default/Preferences`, JSON.stringify({ session: { restore_on_startup: 1 } }));
+  const again = () => createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN, browserProfileDir });
+  daemon = await again();
+  await open("/frame-waits");
+  await delay(500);
+  await daemon.close();
+  waiting.length = 0;
+  daemon = await again();
+  await post("/browser/look", {});
+  if (!(await use("look")).url?.includes("/frame-waits")) person("key", "ctrl+Tab");
+  for (let i = 0; i < 100 && !waiting.length; i++) await delay(50);
+  assert.match((await use("look")).held ?? "", /password/);
+  for (const answer of waiting) answer.end();
+  await neverShown(() => use("look"));
+  await daemon.close();
+});
 console.log(failed ? `${failed} failed` : "all ok");
 process.exit(failed ? 1 : 0);

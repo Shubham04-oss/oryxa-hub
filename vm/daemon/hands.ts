@@ -3,7 +3,7 @@
 // the page, not the browser's address bar, menus or saved passwords.
 import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Frame, Page } from "playwright-core";
+import type { BrowserContext, ElementHandle, Frame, Page } from "playwright-core";
 
 export class PageRefused extends Error {
   override name = "PageRefused";
@@ -35,8 +35,13 @@ type Question =
   | "hidden"
   /** Whether that is another site's frame. */
   | "frame"
-  /** Whether a field for a secret is filled in. */
+  /** Whether a field for a secret is filled in; and whether this very page has been asked that before. */
   | "filled"
+  | "asked"
+  /** Whether the screen shows it by now, and no more the page before it. */
+  | "drawn"
+  /** Whether nothing fades out in it. */
+  | "still"
   /** Whether it is a page of this site's. */
   | `of:${string}`
   /** To let no mouse in until it is told `free`, which says whether any came; and whether none has. */
@@ -122,6 +127,19 @@ const ENGINE = `({
       // Or it fills the screen.
       return alone && !(near(outerWidth, screen.width) && near(outerHeight, screen.height));
     };
+    // Asked of the frame's element, on the page round it. One out of view counts as seen for half a second more:
+    // it may come back with the page it has left.
+    const unseen = () => {
+      ours.eyes ??= new WeakMap();
+      if (!ours.eyes.has(root)) {
+        ours.eyes.set(root, Infinity);
+        new IntersectionObserver((seen) => ours.eyes.set(root, seen.at(-1).isIntersecting ? Infinity : seen.at(-1).time)).observe(root);
+      }
+      return performance.now() - ours.eyes.get(root) > 500 || !root.clientWidth || !root.clientHeight ||
+        !root.checkVisibility({ visibilityProperty: true });
+    };
+    // What was there before may fade out over it.
+    const still = () => !all(page, ":active-view-transition").length;
     const answers = {
       shown: () => !behind(),
       watch,
@@ -131,7 +149,16 @@ const ENGINE = `({
       "this-secret": () => root.matches(secret),
       hidden: () => hidden(active()),
       frame: () => active().matches("iframe, frame, object, embed"),
-      filled,
+      filled: () => {
+        ours.asked = page;
+        return filled();
+      },
+      asked: () => ours.asked === page,
+      unseen,
+      still,
+      // One with nothing on it is never said to be drawn: it is by a second after it has loaded.
+      drawn: () => still() && (performance.getEntriesByType("paint").length > 0 ||
+        (get(page, "readyState") === "complete" && performance.now() > (performance.getEntriesByType("navigation")[0]?.loadEventEnd ?? 0) + 1000)),
       guard,
       guarded: () => ours.free && !ours.came,
       free: () => ours.free?.(),
@@ -139,23 +166,55 @@ const ENGINE = `({
     const yes = what.startsWith("of:")
       ? /^https?:\\/\\/(?:www\\.)?(.*)$/.exec(self.origin)?.[1] === what.slice(3)
       : answers[what]();
-    return yes ? [page] : [];
+    // Its answer is how many: one for no, since none is what Playwright makes of a page that left.
+    return yes ? [page, new Comment()] : [page];
   },
 })`;
 /** Before the browser's first page opens: Playwright takes no new way to ask after that. */
 export const learnToAsk = (selectors: { register(name: string, script: string, how: object): Promise<void> }) =>
   selectors.register("asks", ENGINE, { contentScript: true });
 
-/** Asked once more where the frame changed meanwhile. One that is gone has nothing. */
+/** Asked once more where the frame changed meanwhile, and refused if it did again. One that is gone has nothing. */
 export async function asks(frame: Frame, what: Question): Promise<boolean> {
-  const ask = () => frame.locator(`asks=${what}`).count();
-  try {
-    return (await ask().catch(() => (frame.isDetached() ? 0 : ask()))) > 0;
-  } catch {
-    if (frame.isDetached()) return false;
-    throw new PageRefused(CHANGED);
+  for (let i = 0; i < 2 && !frame.isDetached(); i++) {
+    const said = await frame.locator(`asks=${what}`).count().catch(() => 0);
+    if (said) return said > 1;
   }
+  if (frame.isDetached()) return false;
+  throw new PageRefused(CHANGED);
 }
+
+/** Whether a field is for a secret. It counts as one where it cannot say. */
+export const isSecret = async (field: ElementHandle) => (await field.$$("asks=this-secret")).length !== 1;
+
+/** Whether nothing of a frame is on the screen: hidden, without a size, or scrolled away. It counts as seen where that cannot be told. */
+const isUnseen = async (frame: Frame) => {
+  const element = await frame.frameElement().catch(() => undefined);
+  const said = (await element?.$$("asks=unseen").catch(() => [])) ?? [];
+  // Asked over and over, they would keep the page's memory.
+  for (const it of [element, ...said]) void it?.dispose().catch(() => {});
+  return said.length === 2;
+};
+
+/** When each frame got the page it has now, and those that had one before: the screen shows that until the new one is drawn. */
+const came = new WeakMap<Frame, number>();
+const left = new WeakSet<Frame>();
+/** From the browser's start on, which may itself have opened pages. */
+export function noteLeaving(browser: BrowserContext) {
+  const note = (frame: Frame) => came.set(frame, performance.now());
+  const opened = (page: Page) => framesOf(page).forEach(note);
+  browser.pages().forEach(opened);
+  browser.on("page", opened);
+  browser.on("framenavigated", (frame) => {
+    if (came.has(frame)) left.add(frame);
+    note(frame);
+  });
+}
+/**
+ * Chromium itself takes the page before away after 4 seconds, drawn or not.
+ * ponytail: a frame that is seen, draws nothing and gets a new address before it has loaded has the picture wait anew.
+ */
+const LEFT_SHOWS_MS = 6_000;
 
 export function siteOf(address: string): string {
   try {
@@ -266,6 +325,7 @@ const ASK_THEM = "Ask the person to take over for it.";
 const SECRET_THERE = `A password, a code or a card is filled in there. ${ASK_THEM}`;
 const BUSY = "The page does not answer. Look at it again.";
 const CHANGED = "The page changed just then. Look again.";
+const LOADING = "The page is still loading. Look again in a moment.";
 const WHOSE = `Whose that part of the page is cannot be told. ${ASK_THEM}`;
 const THEIR_TERMINAL = "The Terminal window is the person's. To run a command, use bash.";
 
@@ -327,12 +387,15 @@ export function createHands(options: {
     });
   const xdo = async (...args: (string | number)[]) => (await run("xdotool", args.map(String))).toString("utf8");
 
-  /** The tab in front in each of the browser's windows. Behind another window counts as showing. */
+  /**
+   * The tab in front in each of the browser's windows. Behind another window counts as showing, and so does
+   * one that cannot say as it changes: left out, a password in it would go unasked and be in the picture.
+   */
   async function shown(): Promise<Page[]> {
     const pages = options.pages();
     const visible = await Promise.all(
       pages.map((page) =>
-        Promise.race([asks(page.mainFrame(), "shown"), delay(2_000, true)]).catch(() => false),
+        Promise.race([asks(page.mainFrame(), "shown"), delay(2_000, true)]).catch(() => !page.isClosed()),
       ),
     );
     return pages.filter((_, i) => visible[i]);
@@ -617,19 +680,53 @@ export function createHands(options: {
     }
   }
 
-  /** Why the screen is not shown now, if it is not. */
-  async function heldBack(): Promise<string | undefined> {
+  /** Whether the screen shows nothing of what was there before. A frame's first page has none before it, and may never load. */
+  async function isDrawn(page: Page): Promise<boolean> {
+    const drawn = framesOf(page).map(async (frame) => {
+      const own = frame === page.mainFrame();
+      const mayShowLeft = (own || left.has(frame)) && performance.now() - (came.get(frame) ?? 0) < LEFT_SHOWS_MS;
+      // Chromium draws no frame that nobody sees, nor does it end a fade there.
+      return (await asks(frame, mayShowLeft ? "drawn" : "still")) || (!own && (await isUnseen(frame)));
+    });
+    return !(await answered(Promise.all(drawn))).includes(false);
+  }
+
+  /** Refuses the screen as it is now, unless nothing on it is a secret. */
+  async function mayBeShown(): Promise<void> {
     for (const page of await shown()) {
       // Its settings list the passwords it keeps.
-      if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url())) return `The browser shows its own settings. ${ASK_THEM}`;
-      try {
+      if (!/^(?:https?:|about:blank|chrome-error:|chrome:\/\/new)/.test(page.url()))
+        throw new PageRefused(`The browser shows its own settings. ${ASK_THEM}`);
+      for (const from = Date.now(); ; await delay(50)) {
         await noSecretIn(page);
-      } catch (error) {
-        if (error instanceof PageRefused) return error.message;
-        throw error;
+        if (await isDrawn(page)) break;
+        if (Date.now() - from > 2_000) throw new PageRefused(LOADING);
       }
     }
-    return undefined;
+  }
+
+  /**
+   * Whether the screen still is as `mayBeShown` let it pass. Before a page that was not asked then, there may
+   * have been another; and one that is not drawn now may have come into view with the page before it.
+   */
+  async function isAsAsked(): Promise<boolean> {
+    const pages = await shown();
+    const asked = pages.flatMap(framesOf).map((frame) => asks(frame, "asked"));
+    if ((await answered(Promise.all(asked))).includes(false)) return false;
+    if ((await Promise.all(pages.map(isDrawn))).includes(false)) return false;
+    await Promise.all(pages.map(noSecretIn));
+    return true;
+  }
+
+  /** Taken again where a page changed as it was. */
+  async function takePicture(mayAct: () => void): Promise<Buffer> {
+    for (const from = Date.now(); Date.now() - from < 2_000; ) {
+      await mayBeShown();
+      const picture = await run("maim", ["--format=jpg", "--quality=8"]);
+      mayAct();
+      if (await isAsAsked()) return picture;
+    }
+    throw new PageRefused(CHANGED);
   }
 
   return {
@@ -646,13 +743,12 @@ export function createHands(options: {
       }
       const [page] = await shown();
       const here = page && { url: page.url(), title: await Promise.race([page.title(), delay(1_000, "")]).catch(() => "") };
-      const before = await heldBack();
-      if (before) return { ...here, held: before };
-      const picture = await run("maim", ["--format=jpg", "--quality=8"]);
-      mayAct();
-      // Filled in just as the picture was taken.
-      const after = await heldBack();
-      return after ? { ...here, held: after } : { ...here, picture: picture.toString("base64") };
+      try {
+        return { ...here, picture: (await takePicture(mayAct)).toString("base64") };
+      } catch (error) {
+        if (error instanceof PageRefused) return { ...here, held: error.message };
+        throw error;
+      }
     },
   };
 }

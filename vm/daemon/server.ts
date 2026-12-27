@@ -15,7 +15,7 @@ import type { BrowserContext, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
-import { asks, createHands, learnToAsk, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
+import { asks, createHands, isSecret, learnToAsk, noteLeaving, PageRefused, SCREEN, siteOf, stepIn } from "./hands.ts";
 import {
   confinePathForRoots,
   executeFsOperation,
@@ -451,6 +451,9 @@ function rawDataToBuffer(data: RawData): Buffer {
   return data;
 }
 
+/** Playwright learns a way to ask once for all its browsers, and refuses a second time. */
+let keysLearnt: Promise<void> | undefined;
+
 /** Creates and starts the container daemon HTTP + WebSocket server. */
 export async function createDaemonServer(options: DaemonOptions = {}): Promise<DaemonInstance> {
   const port = options.port ?? DEFAULT_PORT;
@@ -480,7 +483,6 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   let browserStartPromise: Promise<BrowserContext> | null = null;
   let browserQueue: Promise<unknown> = Promise.resolve();
   let activeBrowserAbort: AbortController | null = null;
-  let keysLearnt: Promise<void> | undefined;
   let activeBrowserPromise: Promise<unknown> | null = null;
   let activeTabId: string | undefined;
   const activeExecChildren = new Set<ChildProcess>();
@@ -1359,6 +1361,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         args: buildChromiumLaunchArgs(),
         env: buildBrowserEnv(),
       });
+      noteLeaving(ctx);
       ctx.on("close", () => {
         if (browserContext === ctx) {
           browserContext = null;
@@ -1660,7 +1663,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
             assertAgentControl(stepSignal);
             await target.selectOption({ label: act.text ?? "" }, { timeout: STEP_MS });
           } else {
-            if (await target.$("asks=this-secret")) {
+            if (await isSecret(target)) {
               throw new PageRefused(
                 "Never type a password, a code or a card. Ask the person to take over for it.",
               );
