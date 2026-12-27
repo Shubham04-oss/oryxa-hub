@@ -697,8 +697,8 @@ async function run() {
     assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);
     await js(`word.value = "hunter2"; 0`);
     // And as the page's own "show password" leaves it.
-    for (const type of ["password", "text"]) {
-      await js(`word.type = "${type}"; 0`);
+    for (const type of ["password", "text", ""]) {
+      await js(`word.type = "${type}"; if (!"${type}") word.removeAttribute("type"); 0`);
       const seen = await said(step({ do: "look" }));
       assert.match(seen, /not read: a password/, type);
       assert.doesNotMatch(seen, /Welcome|hunter2/, type);

@@ -38,7 +38,7 @@ const SECRET = [
   "input[type=password]",
   ...HINTS.map((hint) => `input[autocomplete*="${hint}" i]`),
   // One that the page's "show password" button turned into plain text.
-  ...["name", "id"].map((where) => `input[type=text][${where}*="passw" i]`),
+  ...["name", "id"].map((where) => `input:is([type=text], :not([type]))[${where}*="passw" i]`),
 ].join(", ");
 
 /** A page's site as a person says it, as agent/lib/browser.ts has it. */
@@ -83,7 +83,9 @@ async function isSecret(send: Send, node: AxNode): Promise<boolean> {
   return (
     nodeName === "INPUT" &&
     (HINTS.some((hint) => says("autocomplete", hint)) ||
-      (says("type", "text") && (says("name", "passw") || says("id", "passw"))))
+      // One without a type is plain text too.
+      ((says("type", "text") || !says("type", "")) &&
+        (says("name", "passw") || says("id", "passw"))))
   );
 }
 
