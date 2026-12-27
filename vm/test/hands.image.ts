@@ -348,8 +348,11 @@ await check("a right click leaves no menu of the browser's own over the page", a
   await use("click", { ...at(930, 330), site: ONE }).then(({ error }) => assert.equal(error, undefined));
   // The person's own right click has it again.
   await delay(1_000);
+  const under = (place: { x: number; y: number }) =>
+    /WINDOW=\d+/.exec(person("mousemove", place.x, place.y, "getmouselocation", "--shell").toString())?.[0];
+  const page = under(at(930, 330));
   person("mousemove", at(900, 300).x, at(900, 300).y, "click", 3);
-  await delay(500);
+  for (let i = 0; i < 50 && under(at(930, 330)) === page; i++) await delay(100);
   refused(await use("click", { ...at(930, 330), site: ONE }), /browser's own/);
   person("key", "Escape");
 });
@@ -375,7 +378,8 @@ await check("typing in Files ends as the person takes over", async () => {
   assert.throws(() => execFileSync("pgrep", ["-x", "xdotool"]), "it still types");
   await delay(300);
   assert.throws(() => execFileSync("pgrep", ["-x", "xdotool"]), "it types again");
-  assert.equal((await typing).status, 409);
+  const { status, error } = await typing;
+  assert.equal(status, 409, error);
   await post("/browser/control", { control: "agent" });
   person("key", "Escape");
 });
