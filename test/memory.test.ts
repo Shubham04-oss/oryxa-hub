@@ -154,7 +154,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
 
   beforeEach(() => {
     standIn.reset();
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
     mock.restoreAll();
   });
 
@@ -1089,7 +1089,7 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
 
   beforeEach(() => {
     memStandIn.reset();
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
     mock.restoreAll();
   });
 

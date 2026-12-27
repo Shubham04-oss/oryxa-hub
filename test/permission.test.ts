@@ -195,7 +195,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     await db.superuser("update agent set permission = 'ask'");
     await db.superuser("update profile set name = ''");
     await db.superuser("update person set display_name = '', title = '', time_zone = null");
-    rmSync(join(dir, ".eve"), { recursive: true, force: true });
+    rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
   });
 
   const permit = (person: Person, permission: "ask" | "do_anything") =>

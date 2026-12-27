@@ -121,7 +121,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     await db?.drop();
     rmSync(dir, { recursive: true, force: true });
   });
-  beforeEach(() => rmSync(join(dir, ".eve"), { recursive: true, force: true }));
+  beforeEach(() => rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 }));
 
   // Sign-in publishes these itself, without waiting (agent/lib/auth-person.ts); they are not the routes'.
   const atSignIn = (event: HubEvent) =>
