@@ -1,7 +1,10 @@
 // The app's own Browser: one page from the web, in the panel beside the chat. The page is a view of its
 // own over the window, with its own session and no bridge, so the web app says only where it goes and
-// hears only its address. browsing.ts has the rules, and gate.ts what its pages connect through.
+// hears only its address. The agent has a page of its own, with the person's sign-ins, which can show in
+// its place: it never touches the person's. browsing.ts has the rules, gate.ts what its pages connect
+// through, and agent-page.ts what the agent does on one.
 import {
+  BaseWindow,
   type BrowserWindow,
   type Session,
   session,
@@ -9,6 +12,8 @@ import {
   WebContentsView,
   webContents,
 } from "electron";
+import type { BrowseAnswer, PageStep } from "../../agent/lib/mac-link.ts";
+import { act as actOn, answers, DOWNLOAD, GONE, onPage, Refused, read } from "./agent-page.ts";
 import {
   isPublic,
   isTheirs,
@@ -22,8 +27,15 @@ import {
 import { openGate } from "./gate.ts";
 import { isRect, type Rect } from "./rules.ts";
 
+/** Whose page it is: the person's own, or their agent's. */
+export type Whose = "person" | "agent";
+const notThe = (whose: Whose): Whose => (whose === "agent" ? "person" : "agent");
+
 /** The page as the panel's bar shows it. */
 export type PageNow = {
+  whose: Whose;
+  /** The other of the two has a page open too. */
+  other: boolean;
   url: string;
   loading: boolean;
   back: boolean;
@@ -33,6 +45,18 @@ export type PageNow = {
 };
 
 export type BrowserAct = "back" | "forward" | "reload" | "stop" | "outside" | "focus";
+
+/** The agent's page while it does not show: as large as a small laptop's window. */
+const ASIDE = { width: 1100, height: 800 };
+/** After its last step the agent's page closes by itself. */
+const IDLE_MS = 30 * 60_000;
+/** One step of the agent's, whatever the page does. Under what the hub waits (agent/lib/mac-link.ts). */
+const STEP_MS = 40_000;
+const NOBODY = "Nobody is signed in to the app on the Mac now.";
+
+/** One of the two pages. */
+type Tab = { view?: WebContentsView; url: string; failed: boolean };
+const noTab = (): Tab => ({ url: "", failed: false });
 
 /** As --radius-card in web/src/styles/tokens.css: the page's corners are the panel's. */
 const RADIUS = 14;
@@ -44,6 +68,7 @@ export function macBrowser({
   window,
   onChange,
   net = theNet,
+  stepMs = STEP_MS,
 }: {
   /** The hub's own origin, which this never opens. */
   hub: string;
@@ -52,16 +77,16 @@ export function macBrowser({
   /** Told of every change; null once no page is open. */
   onChange: (now: PageNow | null) => void;
   net?: typeof theNet;
+  stepMs?: number;
 }) {
   /** Whose sign-ins these are: the hub says who is signed in, never a page. */
   let person: { id: string; session: Promise<Session> } | undefined;
   /** What they typed on this Mac or its network, each host with its port. */
   let typed = new Set<string>();
-  let view: WebContentsView | undefined;
-  /** Where the web app shows it, or nowhere. */
+  const tabs: Record<Whose, Tab> = { person: noTab(), agent: noTab() };
+  /** The one the web app shows, where it has room for it: nowhere, without `at`. */
+  let shown: Whose = "person";
   let at: Rect | undefined;
-  let url = "";
-  let failed = false;
   /** The page gets the keys once it shows: the person opened it from the bar. */
   let keys = false;
   /** Counts what was asked for: a slow answer never opens over a newer one. */
@@ -99,27 +124,34 @@ export function macBrowser({
     own.webRequest.onErrorOccurred({ urls }, ({ id }) => under.delete(id));
     // Only one the person asked for, in the page they see: then it asks them where to keep it.
     own.removeAllListeners("will-download");
-    own.on("will-download", (event, item) => {
-      if (!at || !item.hasUserGesture()) event.preventDefault();
+    own.on("will-download", (event, item, page) => {
+      if (atWork && page === tabs.agent.view?.webContents) atWork.download = true;
+      else if (at && item.hasUserGesture() && page === tabs[shown].view?.webContents) return;
+      event.preventDefault();
     });
     return own;
   }
 
   const now = (): PageNow | null => {
+    const { view, url, failed } = tabs[shown];
     const page = view?.webContents;
     if (!page || !url) return null;
-    const { navigationHistory: past } = page;
     return {
+      whose: shown,
+      other: !!tabs[notThe(shown)].view,
       url,
       loading: page.isLoadingMainFrame(),
-      back: past.canGoBack(),
-      forward: past.canGoForward(),
+      back: canGo(page, -1),
+      forward: canGo(page, 1),
       failed,
     };
   };
+  /** Chromium leaves out the pages nobody clicked on, which are all of the agent's. */
+  const canGo = ({ navigationHistory: past }: Electron.WebContents, by: 1 | -1) =>
+    shown === "agent" ? past.canGoToOffset(by) : by < 0 ? past.canGoBack() : past.canGoForward();
   const changed = () => onChange(now());
 
-  function create(own: Session): WebContentsView {
+  function create(own: Session, whose: Whose): WebContentsView {
     const made = new WebContentsView({
       webPreferences: {
         session: own,
@@ -133,6 +165,8 @@ export function macBrowser({
         // ponytail: a page's alert() would hold the whole app, so none shows, and a page that asks
         // "are you sure?" that way hears no. "Open in your browser" is the way round.
         disableDialogs: true,
+        // The agent's works on out of sight, where Chromium would slow it down.
+        backgroundThrottling: whose === "person",
       },
     });
     made.setBackgroundColor("#ffffff");
@@ -143,8 +177,8 @@ export function macBrowser({
     page.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     // A page may close itself, as many do once a sign-in is over.
     page.on("destroyed", () => {
-      if (view !== made) return;
-      forget();
+      if (tabs[whose].view !== made) return;
+      forget(whose);
       changed();
     });
     // No site is told which certificates this Mac holds.
@@ -157,7 +191,7 @@ export function macBrowser({
     page.setWindowOpenHandler(({ url }) => {
       const to = webPage(url, hub);
       const may = to && mayLoad({ url: to, by: page.getURL() }, { hub, typed, net });
-      if (may) load(to, own);
+      if (may) load(to, own, whose);
       return { action: "deny" };
     });
     page.on("will-navigate", (event) => {
@@ -167,24 +201,23 @@ export function macBrowser({
     page.on("will-prevent-unload", (event) => event.preventDefault());
     page.on("did-navigate-in-page", (_event, to, isMainFrame) => {
       if (!isMainFrame) return;
-      url = to;
+      tabs[whose].url = to;
       changed();
     });
     // The address is said once the page is there: one that a rule stopped never is.
     page.on("did-navigate", (_event, to) => {
-      url = to;
-      failed = false;
+      if (to === "about:blank") return;
+      Object.assign(tabs[whose], { url: to, failed: false });
       changed();
     });
     page.on("did-fail-load", (_event, code, _words, to, isMainFrame) => {
       // -3: another page took its place, or it became a download.
       if (!isMainFrame || code === -3) return changed();
-      url = to;
-      failed = true;
+      Object.assign(tabs[whose], { url: to, failed: true });
       changed();
     });
     page.on("render-process-gone", () => {
-      failed = true;
+      tabs[whose].failed = true;
       changed();
     });
     page.on("did-start-loading", changed);
@@ -192,33 +225,50 @@ export function macBrowser({
     return made;
   }
 
-  function load(to: string, own: Session) {
-    view ??= create(own);
+  function load(to: string, own: Session, whose: Whose) {
+    const tab = tabs[whose];
+    tab.view ??= create(own, whose);
     // The bar goes on naming the page that shows until this one does: a page could ask for another's
     // address that never comes, and look like it.
-    url ||= to;
+    tab.url ||= to;
     draw();
     // A page that asks for more than ever comes would keep the next one waiting.
-    view.webContents.stop();
+    tab.view.webContents.stop();
     // What went wrong comes as did-fail-load.
-    view.webContents.loadURL(to).catch(() => undefined);
+    return tab.view.webContents.loadURL(to).catch(() => undefined);
   }
 
-  /** Puts the page where the web app has room for it, or out of sight. */
+  /** Where the agent's page is while it does not show: with no window at all, no click reaches it. */
+  let aside: BaseWindow | undefined;
+
+  /** Puts the page that shows where the web app has room for it, and the rest out of sight. */
   function draw() {
-    const win = window();
-    // With its window closed there is nobody to hear it, nor a way to stop it.
-    view?.webContents.setAudioMuted(!win);
-    if (!view || !win || win.isDestroyed()) return;
-    if (!at) {
+    const open = window();
+    const win = open?.isDestroyed() ? undefined : open;
+    for (const whose of ["person", "agent"] as const) {
+      const { view } = tabs[whose];
+      if (!view) continue;
+      const page = view.webContents;
+      const room = win && whose === shown ? at : undefined;
+      // With its window closed there is nobody to hear it, nor a way to stop it.
+      page.setAudioMuted(whose === "agent" ? !room : !win);
+      if (win && room) {
+        show(view, win, room);
+        continue;
+      }
       // Else the keys would go on going to a page nobody sees.
-      if (view.webContents.isFocused()) win.webContents.focus();
-      return view.setVisible(false);
+      if (win && page.isFocused()) win.webContents.focus();
+      if (whose === "person") view.setVisible(false);
+      else setAside(view);
     }
+  }
+
+  function show(view: WebContentsView, win: BrowserWindow, room: Rect) {
+    aside?.contentView.removeChildView(view);
     if (!win.contentView.children.includes(view)) win.contentView.addChildView(view);
     // The web app counts in its own pixels, which View → Zoom In makes larger.
     const zoom = win.webContents.getZoomFactor();
-    const [x, y, width, height] = [at.x, at.y, at.width, at.height].map((n) =>
+    const [x, y, width, height] = [room.x, room.y, room.width, room.height].map((n) =>
       Math.round(n * zoom),
     ) as [number, number, number, number];
     view.setBounds({ x, y, width, height });
@@ -227,24 +277,119 @@ export function macBrowser({
     keys = false;
   }
 
-  function forget() {
+  function setAside(view: WebContentsView) {
+    aside ??= new BaseWindow({ ...ASIDE, show: false });
+    if (aside.contentView.children.includes(view)) return;
+    window()?.contentView.removeChildView(view);
+    aside.contentView.addChildView(view);
+    view.setBounds({ x: 0, y: 0, ...ASIDE });
+    view.setVisible(true);
+  }
+
+  function forget(whose: Whose) {
+    const { view } = tabs[whose];
+    tabs[whose] = noTab();
     const win = window();
     if (view && win && !win.isDestroyed()) {
       win.contentView.removeChildView(view);
       const focused = webContents.getFocusedWebContents();
       if (!focused || focused === view.webContents) win.webContents.focus();
     }
-    view = undefined;
-    url = "";
-    failed = false;
+    if (whose === "agent") {
+      clearTimeout(idle);
+      chat = undefined;
+      aside?.destroy();
+      aside = undefined;
+    }
+    if (shown === whose && tabs[notThe(whose)].view) {
+      shown = notThe(whose);
+      draw();
+    }
   }
 
-  function close() {
+  function close(whose: Whose) {
+    const { view } = tabs[whose];
     if (!view) return;
     const { webContents: page } = view;
-    forget();
+    forget(whose);
     page.close();
     changed();
+  }
+
+  // ---- The agent's page
+
+  /** The hub's chat whose page it is: no other one reads it, or acts on it. */
+  let chat: string | undefined;
+  let idle: NodeJS.Timeout | undefined;
+  /** A step under way there, and whether it began a download, which none of its steps may. */
+  let atWork: { download: boolean } | undefined;
+  /** One step at a time: there is one page. */
+  let lastStep: Promise<unknown> = Promise.resolve();
+
+  /** Makes ready to open an address there, if it leads out to the internet and is not the hub's own. */
+  async function openForAgent(address: string, session: string) {
+    const whose = person;
+    const to = webPage(address, hub);
+    const own = await whose?.session.catch(() => undefined);
+    const out = to && (await isPublic(new URL(to), net));
+    if (!whose || !own || whose !== person) throw new Refused(NOBODY);
+    if (!out)
+      throw new Refused(
+        "Only the person opens that address: it is the hub’s own, or on their Mac or its network.",
+      );
+    chat = session;
+    // Nothing of theirs is taken away: their own page goes on showing.
+    if (!tabs.person.view) shown = "agent";
+    // Someone else may be signed in by then, or nobody.
+    const go = async () => whose === person && load(to, own, "agent");
+    if (tabs.agent.view) return go;
+    // One that never held a page can't be told how to treat its first: a blank one goes before.
+    tabs.agent.view = create(own, "agent");
+    const { webContents: page } = tabs.agent.view;
+    await page.loadURL("about:blank").catch(() => undefined);
+    if (whose !== person) throw new Refused(NOBODY);
+    return async () => {
+      await go();
+      if (!page.isDestroyed()) page.navigationHistory.clear();
+      changed();
+    };
+  }
+
+  async function doStep(step: PageStep, session: string, stopped: AbortSignal) {
+    stopped.throwIfAborted();
+    const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
+    const page = tabs.agent.view?.webContents;
+    if (!page || chat !== session || (!goes && page.isCrashed())) throw new Refused(GONE);
+    clearTimeout(idle);
+    const mine = { download: false };
+    atWork = mine;
+    try {
+      return await onPage(page, stopped, goes, async (send, settled) => {
+        if (step.do === "act") await actOn(send, step.act, () => page.getURL());
+        for (let tries = 1; ; tries++) {
+          await settled();
+          if (mine.download) throw new Refused(DOWNLOAD);
+          try {
+            const { text, truncated } = await read(send);
+            // As much as the hub takes of each.
+            const url = page.getURL().slice(0, 20_000);
+            const title = page.getTitle().slice(0, 1_000);
+            return { url, title, text, truncated };
+          } catch (error) {
+            // It went on to another page just then.
+            if (stopped.aborted || tries === 3) throw error;
+          }
+        }
+      });
+    } finally {
+      atWork = undefined;
+      const rest = () => {
+        // Not while the person looks at it.
+        if (at && shown === "agent") idle = setTimeout(rest, IDLE_MS);
+        else close("agent");
+      };
+      if (tabs.agent.view) idle = setTimeout(rest, IDLE_MS);
+    }
   }
 
   return {
@@ -253,7 +398,9 @@ export function macBrowser({
     /** The person the hub says is signed in, or nobody: the page of whoever was before closes. */
     setPerson(next: string | undefined) {
       if (next === person?.id) return;
-      close();
+      close("agent");
+      close("person");
+      shown = "person";
       typed = new Set();
       person = next === undefined ? undefined : { id: next, session: sessionOf(next, typed) };
       // Said when something is opened, which then doesn't.
@@ -274,7 +421,8 @@ export function macBrowser({
       if (!own) void shell.openExternal(link);
       else if (mine === asked) {
         keys = false;
-        load(page, own);
+        shown = "person";
+        load(page, own, "person");
       }
       return !!own;
     },
@@ -288,15 +436,49 @@ export function macBrowser({
       if (!to || !own || whose !== person || mine !== asked) return false;
       if (to.near) typed.add(to.near);
       keys = true;
-      load(to.page, own);
+      shown = "person";
+      load(to.page, own, "person");
       return true;
     },
 
+    /** Shows the person's own page or their agent's, if it has one. */
+    show(whose: unknown) {
+      if ((whose !== "person" && whose !== "agent") || !tabs[whose].view) return;
+      shown = whose;
+      draw();
+      changed();
+    },
+
+    /** Does one step for the agent of one of the hub's chats, on its own page. Never throws. */
+    step(step: PageStep, session: string, stopped: AbortSignal): Promise<BrowseAnswer> {
+      const mine = lastStep.then(async (): Promise<BrowseAnswer> => {
+        const late = AbortSignal.timeout(stepMs);
+        try {
+          return { page: await doStep(step, session, AbortSignal.any([stopped, late])) };
+        } catch (error) {
+          const { name, message } = error instanceof Error ? error : new Error();
+          if (error instanceof Refused) return { error: { why: "refused", words: message } };
+          if (late.aborted || name === "TimeoutError") {
+            const page = tabs.agent.view?.webContents;
+            if (page && !(await answers(page))) close("agent");
+            return { error: { why: "slow" } };
+          }
+          // Only Chromium's code for it: the rest of what it says can hold words of the page.
+          const [words = ""] = /net::ERR_[A-Z0-9_]+/.exec(message) ?? [];
+          return { error: { why: "failed", words } };
+        }
+      });
+      lastStep = mine;
+      return mine;
+    },
+
     act(what: BrowserAct) {
+      const { view, url } = tabs[shown];
       const page = view?.webContents;
       if (!page) return;
-      if (what === "back") page.navigationHistory.goBack();
-      if (what === "forward") page.navigationHistory.goForward();
+      const { navigationHistory: past } = page;
+      if (what === "back") shown === "agent" ? past.goToOffset(-1) : past.goBack();
+      if (what === "forward") shown === "agent" ? past.goToOffset(1) : past.goForward();
       if (what === "reload") page.reload();
       if (what === "stop") page.stop();
       if (what === "outside" && webPage(url, hub)) void shell.openExternal(url);
@@ -311,7 +493,7 @@ export function macBrowser({
 
     /** Reloads the page if the person is in it. */
     reloaded(): boolean {
-      const page = view?.webContents;
+      const page = tabs[shown].view?.webContents;
       if (!page?.isFocused()) return false;
       page.reload();
       return true;

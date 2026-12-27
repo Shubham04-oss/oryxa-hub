@@ -3,7 +3,7 @@
 // Runs in main only. The web app's page gets none of this, nor the key that proves this Mac.
 import { randomUUID } from "node:crypto";
 import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
-import type { Down, Up } from "../../../agent/lib/mac-link.ts";
+import type { BrowseAnswer, Down, PageStep, Up } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, type LocalAgent, localAgent } from "./agent.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
 
@@ -138,9 +138,10 @@ export function macLink({
   onState,
   onNotify,
   onPerson,
+  browse,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
-  request: (path: "link" | "events", init: RequestInit) => Promise<Response>;
+  request: (path: "link" | "events" | "page", init: RequestInit) => Promise<Response>;
   /** Has the web app renew its sign-in; false when it could not. */
   renew: () => Promise<boolean>;
   drivers: Record<App, Driver>;
@@ -156,6 +157,8 @@ export function macLink({
   onNotify?: (kind: "done" | "question" | "attention") => void;
   /** Who is signed in, by the hub's own word, each time it says so; undefined once nobody is. */
   onPerson?: (person: string | undefined) => void;
+  /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
+  browse: (step: PageStep, session: string, stopped: AbortSignal) => Promise<BrowseAnswer>;
 }) {
   const chats = new Map<string, Chat>();
   /** The app's own cards that wait for a yes, in every chat. */
@@ -401,7 +404,26 @@ export function macLink({
     tellState();
   }
 
+  /** The page steps under way, by their id. */
+  const browsing = new Map<string, AbortController>();
+
+  /** Tells what a page step came to, or nothing once it was stopped. */
+  async function look({ id, session, step }: Extract<Down, { type: "browse" }>) {
+    const stopped = new AbortController();
+    browsing.set(id, stopped);
+    const answer = await browse(step, session, stopped.signal);
+    browsing.delete(id);
+    if (stopped.signal.aborted) return;
+    const body = JSON.stringify({ id, ...answer });
+    const headers = { "content-type": "application/json" };
+    const send = () =>
+      request("page", { method: "POST", headers, body, signal: AbortSignal.timeout(POST_MS) });
+    // ponytail: one that is lost on the way is no answer, and the agent looks at the page again.
+    await renewing(send).catch(() => undefined);
+  }
+
   function closeAll() {
+    for (const stopped of browsing.values()) stopped.abort();
     for (const session of [...chats.keys()]) close(session);
     runs.clear();
   }
@@ -476,8 +498,13 @@ export function macLink({
   }
 
   function handle(down: Down) {
-    if (down.type === "stop") return drop(down.turn);
+    if (down.type === "browse") return void look(down);
+    if (down.type === "stop") {
+      browsing.get(down.turn)?.abort();
+      return drop(down.turn);
+    }
     if (down.type === "replaced") {
+      for (const stopped of browsing.values()) stopped.abort();
       for (const turn of runs.keys()) drop(turn);
       active = false;
       return hangUp();

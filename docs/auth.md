@@ -270,6 +270,13 @@ tests use the same stand-in in-process; no test calls AWS.
   user without a network, and cannot reach the browser's screen, keys or clipboard. The Terminal
   window has no network even when the person types in it: the agent runs as the same user, so a
   program of its own could otherwise go out through that window without the person's yes.
+- The same three tools on the Mac (ORY-411): the hub sends a step, be it to open, look or act, only down the
+  line of the person whose verified session sent the message, and only when that message came from that very
+  Mac: a session used from elsewhere does nothing there. The Mac's answer
+  counts only on that line, for a step the hub is waiting for, and once. The rules above hold there
+  too, kept by the app: `browser_act` acts only while the page is on the site the person said yes to. The
+  agent's page also opens nothing on this Mac or its network, not even an address the person typed
+  ([desktop/README.md](../desktop/README.md)).
 - Only the person whose VM it is can see its live view or take it over: the hub verifies the
   deterministic per-person `vmId` (`sha256("oryxa-vm-v1:" + orgId + ":" + personId)`) against
   verified session auth, mints a 60-second single-use HKDF-SHA256 JWS ticket delivered strictly via

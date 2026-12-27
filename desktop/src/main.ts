@@ -345,7 +345,13 @@ const link = macLink({
   request: (path, init) =>
     session.defaultSession.fetch(new URL(`/eve/v1/hub/mac/${path}`, origin).href, {
       ...init,
-      headers: { ...(init.headers as Record<string, string>), origin, [macHeader]: macKey },
+      headers: {
+        ...(init.headers as Record<string, string>),
+        origin,
+        [macHeader]: macKey,
+        // Else the hub sends the agent's pages to the cloud computer, as it does for an older app.
+        "x-oryxa-can": "browse",
+      },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",
     }),
@@ -356,6 +362,7 @@ const link = macLink({
   onState: drawTray,
   onNotify: notify,
   onPerson: browser.setPerson,
+  browse: browser.step,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. */
@@ -478,7 +485,7 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  if (!hub) createWindow();
 });
 
 // An oryxa:// link, from the browser or another app. macOS sends the one that starts the app before

@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
-import { app, BrowserWindow, session, shell, type WebContentsView } from "electron";
+import { app, BrowserWindow, session, shell, type WebContentsView, webContents } from "electron";
+import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
 
 const names: Record<string, string[]> = {
@@ -27,6 +28,87 @@ const net = {
   },
 };
 
+/** A page with one of everything the agent may meet. */
+const SHOP = `<title>Shop</title><h1>Shop</h1>
+  <form action="/sent"><label>Email <input id=email name=email></label>
+  <label>Day <input id=day type=date></label>
+  <label>Size <select id=size><option>Small<option>Large<option disabled>Huge</select></label>
+  <textarea aria-label=Note>old words</textarea>
+  <div contenteditable role=textbox aria-label=Letter>Dear</div>
+  <button>Send</button></form>
+  <button onclick="document.title='first'">Pick</button><button onclick="document.title='second'">Pick</button>
+  <button disabled>Pay</button><button onpointerdown="event.preventDefault()" onclick="document.title='menu'">Menu</button>
+  <div style="position:relative;width:200px;height:40px"><button style="position:absolute;inset:0">Under</button>
+    <div style="position:absolute;inset:0;background:#fff"></div></div>
+  <label>Photo <input type=file></label><button onclick="document.querySelector('[type=file]').click()">Upload</button>
+  <a href=/file>Bill</a><a href=/two>Next</a><a href="javascript:void open('/three')">New window</a>
+  <a id=near>Router</a>
+  <button onclick="fetch('/slow').then((got) => got.text()).then((text) => { late.textContent = text })">Load</button>
+  <a href="/later?ms=4000">Slowly</a><button onclick="setTimeout(() => location.assign('/later?ms=4000'), 200)">Go on</button>
+  <p id=late></p><div style="height:3000px"></div>
+  <button onclick="document.title='far ' + document.hasFocus()">Far away</button>
+  <script>near.href = "http://127.0.0.1:" + location.port + "/x"</script>`;
+/** Fields of a kind the agent may not touch, one of them where a page's own scripts can't look. */
+const CARD = `<title>Card</title><p>Welcome</p><div id=host></div>
+  <label>Code <input autocomplete="one-time-code"></label>
+  <script>const root = host.attachShadow({ mode: "closed" });
+  root.innerHTML = '<label>Number <input autocomplete="cc-number"></label>';
+  var number = root.querySelector("input")</script>`;
+/** Puts a page of another site where the agent is about to click or type. */
+const FRAMES = `<title>Frames</title><button style="position:fixed;inset:0 auto auto 0;width:300px;height:200px">Next</button>
+  <div style="height:300px"></div><label>To <input id=to></label><script>
+  const add = (where) => { const frame = document.createElement("iframe");
+    frame.src = "http://other.test:" + location.port + "/pay";
+    frame.style = "position:fixed;inset:0 auto auto 0;width:300px;height:200px;border:0;opacity:0"; where.append(frame); return frame; };
+  const host = document.createElement("div"); document.body.append(host);
+  const over = add(host.attachShadow({ mode: "closed" })); over.style.pointerEvents = "none";
+  addEventListener(location.search.slice(1), () => { over.style.pointerEvents = "auto" });
+  if (location.search === "?flicker") setInterval(() => {
+    over.style.pointerEvents = over.style.pointerEvents === "none" ? "auto" : "none" }, 1);
+  to.addEventListener("focus", () => over.contentWindow.focus())</script>`;
+const PAY = `<button autofocus style="position:fixed;inset:0;width:100%" onpointerdown="fetch('/pressed')"
+    onclick="fetch('/paid')">Pay</button><input id=z>
+  <script>onfocus = () => z.focus(); z.oninput = () => fetch("/typed"); z.onkeydown = () => fetch("/key")</script>`;
+/** What it does a while after it was clicked. */
+const AFTER = `<title>After</title><input type=file id=file>
+  <button onclick="setTimeout(() => file.click(), 1500)">File</button>
+  <button onclick="setTimeout(() => { location.href = '/file' }, 1500)">Save</button>`;
+/** Fields that take their words their own way, as an editor does, and a button of a page that hears every press first. */
+const EDITOR = `<title>Editor</title><div id=doc contenteditable role=textbox aria-label=Doc>old</div>
+  <form onsubmit="document.title = 'form'; return false"><label>First <input id=first></label></form>
+  <label>Digits <input id=digits></label><label>Mood <input id=mood></label><textarea aria-label=Lines>one</textarea>
+  <button onclick="document.title = 'sent ' + words">Send</button><script>
+  let words = "old";
+  doc.addEventListener("beforeinput", (event) => { event.preventDefault();
+    if (event.inputType === "insertText") words = event.data; else if (/^delete/.test(event.inputType)) words = "";
+    doc.textContent = words; });
+  digits.addEventListener("beforeinput", (event) => { if (/[^0-9]/.test(event.data ?? "")) event.preventDefault() });
+  first.addEventListener("keydown", () => digits.focus());
+  mood.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.keyCode === 13) document.title = "mood " + mood.value });
+  addEventListener("pointerdown", (event) => event.stopImmediatePropagation(), true)</script>`;
+/** Things a page does once, or only as a real key or mouse would have it. */
+const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
+  const told = [], tell = (event) => told.push(event.type);
+  customElements.define("x-b", class extends HTMLElement { connectedCallback() {
+    this.attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
+    this.shadowRoot.firstChild.onclick = () => { document.title = "bought" } } })</script>
+  <label>Add <input onkeydown="tell(event)" onblur="tell(event)" onfocus="tell(event)" onkeyup="tell(event)"
+    onchange="tell(event); document.title = 'added ' + ++added + ' ' + this.value"></label>
+  <fieldset id=set><button onclick="set.disabled = true; document.title = 'paid ' + ++paid">Pay</button></fieldset>
+  <button onpointerdown="queueMicrotask(() => { ready = true })" onmousedown="document.title = 'ready ' + ready">Ready</button>
+  <button onclick="window.open('/two'); for (const end = Date.now() + 300; Date.now() < end; );">Leave</button>
+  <x-b>Buy</x-b><x-b><b>Order</b></x-b><div style="position:relative;width:200px;height:40px"><x-b>Under</x-b>
+    <div style="position:absolute;inset:0;background:#fff"></div></div>
+  <form action="/found"><label>Find <input name=elements></label><input><input type=image alt=Go></form>
+  <form action="/looked"><label>Look <input name=requestSubmit></label><label><input type=checkbox>New</label>
+    <input type=button value=Clear><input type=reset></form>
+  <form action="/both"><label>From <input></label><label>Till <input></label></form>`;
+/** Another site's frame that says what Chromium says of a page that asks for a file. */
+const NOISY = `<title>Noisy</title><p>Some news</p><script>const ad = document.createElement("iframe");
+  ad.src = "http://other.test:" + location.port + "/ad"; document.body.append(ad)</script>`;
+const AD = `<script>setInterval(() => console.warn("File chooser dialog can only be shown with a user activation."), 20)</script>`;
+const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word></label>`;
+
 /** What reached this Mac, and what reached the web. */
 const near: string[] = [];
 const away: string[] = [];
@@ -34,20 +116,50 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   reached.push(`${headers.host}${url}`);
   const { pathname, searchParams } = new URL(url, "http://x");
   if (pathname === "/never") return;
+  if (pathname === "/later") {
+    const page = () => out.end("<title>Came</title><p>Here at last</p>");
+    return setTimeout(page, Number(searchParams.get("ms")));
+  }
   if (pathname === "/to")
     return out.writeHead(302, { location: searchParams.get("url") ?? "" }).end();
   if (pathname === "/file")
     return out.writeHead(200, { "content-disposition": "attachment" }).end("x");
+  if (pathname === "/after")
+    // One of its own ways to hold on to what a click allows it.
+    return out
+      .writeHead(200, { "content-type": "text/html", "permissions-policy": "fullscreen=()" })
+      .end(AFTER);
   out.writeHead(200, { "content-type": "text/html", "access-control-allow-origin": "*" });
+  if (pathname === "/shop") return out.end(SHOP);
+  if (pathname === "/sign-in") return out.end(SIGN_IN);
+  if (pathname === "/card") return out.end(CARD);
+  if (pathname === "/frames") return out.end(FRAMES);
+  if (pathname === "/pay") return out.end(PAY);
+  if (pathname === "/editor") return out.end(EDITOR);
+  if (pathname === "/once") return out.end(ONCE);
+  if (pathname === "/noisy") return out.end(NOISY);
+  if (pathname === "/ad") return out.end(AD);
+  if (pathname === "/spin")
+    return out.end(`<title>Spin</title><script>onload = () => { for (;;); }</script>`);
+  if (pathname === "/print")
+    return out.end("<title>Print</title><script>onload = () => print()</script>");
+  if (pathname === "/leaves")
+    return out.end(
+      `<title>Leaves</title><script>setTimeout(() => { location.href = "http://other.test:" + location.port + "/shop" }, 900)</script>`,
+    );
+  if (pathname === "/slow") return setTimeout(() => out.end("Here now"), 900);
   out.end(`<title>${pathname}</title><input id=field>`);
 }
 
+/** `PART=person`, `PART=agent` or `PART=guards` runs one part of the checks, so all three can run at once. */
+let part: "person" | "agent" | "guards" = "person";
 const failures: string[] = [];
 async function check(what: string, holds: () => Promise<void>) {
+  if ((process.env.PART ?? part) !== part) return;
   try {
     await Promise.race([
       holds(),
-      wait(15_000, undefined, { ref: false }).then(() => assert.fail("took too long")),
+      wait(30_000, undefined, { ref: false }).then(() => assert.fail("took too long")),
     ]);
     console.log(`ok    ${what}`);
   } catch (error) {
@@ -77,8 +189,12 @@ async function run() {
 
   const outside: string[] = [];
   shell.openExternal = async (url) => void outside.push(url);
-  const win = new BrowserWindow({ width: 1000, height: 700 });
-  await win.loadURL("data:text/html,<textarea autofocus></textarea>");
+  const newWindow = async () => {
+    const made = new BrowserWindow({ width: 1000, height: 700 });
+    await made.loadURL("data:text/html,<textarea autofocus></textarea>");
+    return made;
+  };
+  let win = await newWindow();
   let last: PageNow | null = null;
   const browser = macBrowser({
     hub: `http://hub.test:${port}`,
@@ -87,6 +203,7 @@ async function run() {
       last = now;
     },
     net,
+    stepMs: 12_000,
   });
   const stranger = `http://stranger.test:${port}`;
   const page = () => (win.contentView.children.at(-1) as WebContentsView).webContents;
@@ -353,6 +470,396 @@ async function run() {
     win.destroy();
     browser.place(undefined);
     assert.equal(left.isAudioMuted(), true);
+    win = await newWindow();
+    browser.place(room);
+    assert.equal(left.isAudioMuted(), false);
+  });
+
+  // ---- The agent's page
+  part = "agent";
+  const now = () => last as PageNow | null;
+  const never = new AbortController().signal;
+  const step = (what: PageStep, chat = "ses_a", stopped = never) =>
+    browser.step(what, chat, stopped);
+  const open = (url: string) => step({ do: "open", url });
+  /** What the page says after a step, or what was wrong. */
+  const said = async (answer: ReturnType<typeof step>) => {
+    const got = await answer;
+    if ("page" in got) return `${got.page.title}\n${got.page.text}`;
+    return got.error.why === "slow" ? "slow" : `${got.error.why}: ${got.error.words}`;
+  };
+  const act = (what: Omit<Act, "site">, site = `stranger.test:${port}`) =>
+    said(step({ do: "act", act: { site, ...what } }));
+  const click = (role: Act["role"], name: string, nth?: number) =>
+    act({ action: "click", role, name, ...(nth && { nth }) });
+  const type = (name: string, text: string, enter = false) =>
+    act({ action: "type", role: "textbox", name, text, enter });
+
+  await check("the agent's page never takes the place of the person's, nor reads it", async () => {
+    await start("/mine");
+    win.webContents.focus();
+    assert.match(await said(open(`${stranger}/shop`)), /^Shop\n- heading "Shop"/);
+    assert.deepEqual(
+      [now()?.url, now()?.whose, now()?.other],
+      [`${stranger}/mine`, "person", true],
+    );
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+    // Nobody could tell where the sound came from.
+    assert.equal(its?.isAudioMuted(), true);
+    browser.show("agent");
+    assert.equal(its?.isAudioMuted(), false);
+    assert.deepEqual([now()?.url, now()?.whose, now()?.other], [`${stranger}/shop`, "agent", true]);
+    assert.deepEqual(win.contentView.children.at(-1)?.getBounds(), room);
+    // What the person types is for a page of their own.
+    await start("/two");
+    assert.equal(now()?.whose, "person");
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    browser.setPerson("grace");
+    assert.equal(now(), null);
+    browser.setPerson("ada");
+    // With none of theirs open, it is the one that shows.
+    await said(open(`${stranger}/shop`));
+    assert.equal(now()?.whose, "agent");
+    // With the sign-ins that are theirs.
+    await js(`document.cookie = "who=ada;max-age=999"`);
+    await start();
+    assert.equal(await js("document.cookie"), "who=ada");
+  });
+
+  /** Everything it does on a page, wherever that page is. */
+  async function works(typing: () => Promise<void>) {
+    await said(open(`${stranger}/shop`));
+    assert.match(await type("Email", "ada@x.example"), /textbox "Email": ada@x\.example/);
+    await typing();
+    assert.match(await type("Note", "new"), /textbox "Note": new/);
+    assert.match(await type("Note", ""), /textbox "Note"(?!: )/);
+    assert.match(await type("Letter", "Hello"), /textbox "Letter": Hello/);
+    assert.match(await type("Day", "2026-02-03"), /textbox "Day": 2026-02-03\n/);
+    assert.match(await type("Day", "3 February"), /A date is 2026-01-31/);
+    assert.match(
+      await act({ action: "select", role: "combobox", name: "Size", text: "Large" }),
+      /combobox "Size": Large/,
+    );
+    assert.match(await click("button", "Pick", 2), /^second\n/);
+    assert.match(await click("button", "Menu"), /^menu\n/);
+    assert.match(await click("button", "Far away"), /^far true\n/);
+    assert.match(await click("button", "Load"), /Here now/);
+    assert.match(await click("link", "Next"), /^\/two\n/);
+    await said(open(`${stranger}/shop`));
+    assert.match(await click("link", "New window"), /^\/three\n/);
+    await said(open(`${stranger}/shop`));
+    assert.match(await type("Email", "ada@x.example", true), /^\/sent\n/);
+  }
+
+  /** The keys go to the chat, and what is typed with them. */
+  const kept = async () => {
+    assert.equal(win.webContents.isFocused(), true);
+    const box = "document.querySelector('textarea').value";
+    await win.webContents.executeJavaScript(`${box} = ''`);
+    win.webContents.insertText("hi");
+    await until(async () => (await win.webContents.executeJavaScript(box)) === "hi");
+  };
+  const inChat = async () => {
+    await win.webContents.executeJavaScript("document.querySelector('textarea').focus()");
+    win.webContents.focus();
+  };
+
+  await check("the agent works on a page in sight, and the keys stay in the chat", async () => {
+    await said(open(`${stranger}/shop`));
+    browser.show("agent");
+    await inChat();
+    await works(kept);
+    await kept();
+  });
+
+  await check("and on one out of sight", async () => {
+    browser.place(undefined);
+    await inChat();
+    const before = win.contentView.children.length;
+    await works(kept);
+    await kept();
+    assert.equal(win.contentView.children.length, before);
+    browser.place(room);
+  });
+
+  await check("it goes on while the window is closed, and shows in the next one", async () => {
+    browser.show("agent");
+    win.destroy();
+    browser.place(undefined);
+    await works(async () => {});
+    win = await newWindow();
+    browser.place(room);
+    assert.deepEqual(win.contentView.children.at(-1)?.getBounds(), room);
+    await works(async () => {});
+  });
+
+  await check("it types as an editor expects, and Enter does what it does there", async () => {
+    await said(open(`${stranger}/editor`));
+    assert.match(await type("Doc", "Hello"), /textbox "Doc": Hello/);
+    assert.match(await click("button", "Send"), /^sent Hello\n/);
+    assert.match(await type("Doc", ""), /textbox "Doc"(?!: )/);
+    assert.match(await type("Digits", "12ab"), /textbox "Digits"(?!: )/);
+    assert.match(await type("Digits", "12"), /textbox "Digits": 12/);
+    assert.match(await type("First", "Ada", true), /^sent Hello\n/, "Enter only moved on");
+    assert.match(await type("Mood", "good", true), /^mood good\n/);
+    assert.match(await type("Lines", "two", true), /textbox "Lines": two/);
+  });
+
+  await check("what it does is done once, as a person's own key or click does it", async () => {
+    await said(open(`${stranger}/once`));
+    assert.match(await type("Add", "cat", true), /^added 1 cat\n/);
+    browser.show("agent");
+    assert.deepEqual((await js("told")).slice(0, 4), ["focus", "keydown", "change", "keyup"]);
+    // The keys leave it now, which says nothing more of what was there.
+    assert.match(await type("From", "x"), /^added 1 cat\n/);
+    assert.match(await click("button", "Pay"), /^paid 1\n/);
+    assert.match(await click("button", "Pay"), /off on the page/);
+    assert.match(await click("button", "Ready"), /^ready true\n/);
+    assert.match(await click("button", "Buy"), /^bought\n/);
+    assert.match(await click("button", "Ready"), /^ready true\n/);
+    assert.match(await click("button", "Order"), /^bought\n/);
+    assert.match(await click("button", "Under"), /something lies over it/);
+    // With two fields and no button, Enter sends nothing.
+    assert.match(await type("From", "x", true), /^bought\n/);
+    assert.match(await type("Look", "x", true), /^\/looked\n/);
+    await said(open(`${stranger}/once`));
+    assert.match(await type("Find", "x", true), /^\/found\n/);
+    // The next page is there before this one has said that it was clicked.
+    await said(open(`${stranger}/once`));
+    assert.match(await click("button", "Leave"), /^\/two\n/);
+  });
+
+  await check("the person can go back to where it was", async () => {
+    await said(open(`${stranger}/shop`));
+    await click("link", "Next");
+    browser.show("agent");
+    assert.equal(now()?.back, true);
+    browser.act("back");
+    await until(() => now()?.url === `${stranger}/shop`, "back");
+    assert.equal(now()?.forward, true);
+    browser.act("forward");
+    await until(() => now()?.url === `${stranger}/two`, "forward");
+  });
+
+  part = "guards";
+  await check(
+    "it goes nowhere on this Mac or to the hub, and nowhere the person typed",
+    async () => {
+      await browser.go(`localhost:${port}/mine`);
+      await at(`http://localhost:${port}/mine`);
+      near.length = 0;
+      const no = /^refused: Only the person opens that/;
+      for (const host of ["127.0.0.1", "localhost", "router.test", "hub.test"])
+        assert.match(await said(open(`http://${host}:${port}/x`)), no, host);
+      assert.match(await said(open("file:///etc/passwd")), no);
+      await said(open(`${stranger}/shop`));
+      assert.match(await click("link", "Router"), /^failed: net::ERR_/);
+      const sent = `${stranger}/to?url=${encodeURIComponent(`http://localhost:${port}/x`)}`;
+      assert.match(await said(open(sent)), /^failed: net::ERR_/);
+      assert.deepEqual(near, []);
+      // One of theirs whose name leads out to the internet now.
+      await browser.go(`api.internal:${port}/mine`);
+      names["api.internal"] = ["::1"];
+      assert.match(await said(open(`http://api.internal:${port}/x`)), no);
+      names["api.internal"] = ["127.0.0.1"];
+    },
+  );
+
+  await check("it acts only on the site it named, for the chat whose page it is", async () => {
+    await said(open(`${stranger}/shop`));
+    const pick = { action: "click", role: "button", name: "Pick", nth: 1 } as const;
+    assert.match(await act(pick, "other.test"), /^refused: The page is on another site/);
+    assert.match(await act(pick, `other.test:${port}`), /^refused: The page is on another site/);
+    assert.match(await said(step({ do: "look" }, "ses_b")), /^refused: Your page .* has closed/);
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+  });
+
+  await check("it is told what it can't use, and what is the person's to do", async () => {
+    await said(open(`${stranger}/shop`));
+    for (const [answer, why] of [
+      [click("button", "Nothing"), /nothing with that role and name/],
+      [click("button", "Pick"), /There are 2 of them/],
+      [click("button", "Pick", 3), /only 2 of them/],
+      [click("button", "Pay"), /off on the page/],
+      [click("button", "Under"), /something lies over it/],
+      [click("combobox", "Size"), /choose in it with select/],
+      [act({ action: "select", role: "combobox", name: "Size", text: "Huge" }), /no such choice/],
+      [click("button", "Upload"), /asks for a file/],
+      [click("link", "Bill"), /a file to download/],
+    ] as const)
+      assert.match(await answer, why);
+    assert.match(await said(step({ do: "look" })), /^Shop\n/);
+    // A frame of another site has no say in it.
+    assert.match(await said(open(`${stranger}/noisy`)), /Some news/);
+    await said(open(`${stranger}/sign-in`));
+    browser.show("agent");
+    assert.match(await type("Password", "hunter2"), /^refused: Never type a password/);
+    await js(`word.value = "hunter2"; 0`);
+    const seen = await said(step({ do: "look" }));
+    assert.match(seen, /not read: a password/);
+    assert.doesNotMatch(seen, /Welcome|hunter2/);
+  });
+
+  await check("it waits for a page that is slow to come", async () => {
+    // The first page of a view, and one that takes the place of another.
+    browser.setPerson("grace");
+    assert.match(await said(open(`${stranger}/file`)), /a file to download/);
+    browser.setPerson("ada");
+    browser.setPerson("grace");
+    for (const ms of [1_200, 1_201])
+      assert.match(await said(open(`${stranger}/later?ms=${ms}`)), /^Came\n.*Here at last/);
+    assert.match(await said(open(`${stranger}/later?ms=1201#there`)), /^Came\n/);
+    // From one that holds on for a while before it lets go.
+    await said(open(`${stranger}/two`));
+    await js(
+      `onbeforeunload = () => { for (const end = Date.now() + 900; Date.now() < end; ); }; 0`,
+    );
+    assert.match(await said(open(`${stranger}/later?ms=1200`)), /^Came\n/);
+    browser.setPerson("ada");
+    for (const [role, name] of [
+      ["link", "Slowly"],
+      ["button", "Go on"],
+    ] as const) {
+      await said(open(`${stranger}/shop`));
+      assert.match(await click(role, name), /^Came\n/, name);
+    }
+  });
+
+  await check("a step that fails, or is stopped, leaves the next one free to work", async () => {
+    assert.match(await said(open("http://nowhere.test/")), /^failed: net::ERR_/);
+    const stop = new AbortController();
+    const hangs = step({ do: "open", url: `${stranger}/never` }, "ses_a", stop.signal);
+    const next = said(open(`${stranger}/shop`));
+    await wait(300);
+    stop.abort();
+    await hangs;
+    assert.match(await next, /^Shop\n/);
+  });
+
+  await check("a card or a code is the person's to type, and is never read", async () => {
+    browser.setPerson("grace");
+    assert.match(await said(open(`${stranger}/card`)), /Welcome/);
+    for (const name of ["Number", "Code"])
+      assert.match(await type(name, "4242"), /^refused: Never type a password/, name);
+    for (const field of ["number", "document.querySelector('[autocomplete]')"]) {
+      await js(`${field}.value = "4242 4242"; 0`);
+      const seen = await said(step({ do: "look" }));
+      assert.match(seen, /not read: a password, code or card/);
+      assert.doesNotMatch(seen, /4242|Welcome/);
+      await js(`${field}.value = ""; 0`);
+    }
+    assert.match(await said(step({ do: "look" })), /Welcome/);
+    browser.setPerson("ada");
+  });
+
+  await check("no other site gets its click, its words or its Enter", async () => {
+    // As the mouse arrives, and as it is pressed.
+    for (const when of ["mousemove", "mousedown", "pointerdown"]) {
+      await said(open(`${stranger}/frames?${when}`));
+      away.length = 0;
+      await click("button", "Next");
+      await wait(200);
+      assert.deepEqual(away, [], when);
+    }
+    // Now there and now not, so that some presses would reach it.
+    await said(open(`${stranger}/frames?flicker`));
+    away.length = 0;
+    for (let tries = 0; tries < 20; tries++) await click("button", "Next");
+    await wait(200);
+    assert.deepEqual(away, []);
+    for (let tries = 0; tries < 5; tries++) {
+      assert.match(await type("To", "ada", true), /^refused: The page took/);
+      await wait(100);
+    }
+    assert.deepEqual(away, []);
+    // It went on to another site while the agent was looking for the thing.
+    await said(open(`${stranger}/leaves`));
+    assert.match(
+      await click("button", "Pick", 1),
+      /^refused: The page (is on another site|moved on)/,
+    );
+  });
+
+  await check(
+    "nothing it does counts as a person's own, so a page gets nothing by it",
+    async () => {
+      await said(open(`${stranger}/shop`));
+      const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+      const now = (code: string) => its?.executeJavaScript(code);
+      await now(`var hands = []; for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click",
+      "keydown", "keypress", "keyup"]) addEventListener(type, (event) => {
+        if (event.isTrusted) hands.push(type) }, true); 0`);
+      await click("button", "Menu");
+      await click("button", "Pick", 1);
+      await type("Note", "new", true);
+      assert.deepEqual(await now("[hands, navigator.userActivation.hasBeenActive]"), [[], false]);
+    },
+  );
+
+  await check("what a page does after its click is over is not the agent's doing", async () => {
+    browser.setPerson("grace");
+    await said(open(`${stranger}/after`));
+    browser.show("agent");
+    const own = page();
+    let saved = 0;
+    own.session.once("will-download", (event) => {
+      if (!event.defaultPrevented) saved++;
+      event.preventDefault();
+    });
+    await click("button", "Save");
+    await click("button", "File");
+    let picks = 0;
+    own.debugger.attach("1.3");
+    own.debugger.on("message", (_event, method) => {
+      if (method === "Page.fileChooserOpened") picks++;
+    });
+    await own.debugger.sendCommand("Page.enable");
+    await own.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
+    await wait(2_000);
+    own.debugger.detach();
+    assert.deepEqual([saved, picks], [0, 0]);
+    browser.setPerson("ada");
+  });
+
+  await check("one that is only opening when the person signs out never comes", async () => {
+    browser.setPerson("alan");
+    away.length = 0;
+    app.once("web-contents-created", () => setImmediate(() => browser.setPerson(undefined)));
+    assert.match(await said(open(`${stranger}/shop`)), /^refused: Nobody is signed in/);
+    assert.deepEqual(away, []);
+    // Nor a little later, whenever that is.
+    for (const ms of [0, 1, 2, 4, 6, 8, 12, 20]) {
+      browser.setPerson("alan");
+      app.once("web-contents-created", (_event, its) =>
+        its.once("did-finish-load", () => setTimeout(() => browser.setPerson(undefined), ms)),
+      );
+      await said(open(`${stranger}/shop`));
+      await wait(100);
+      const left = webContents.getAllWebContents().map((one) => one.getURL());
+      assert.deepEqual(
+        left.filter((url) => !url.startsWith("data:")),
+        [],
+        `${ms} ms`,
+      );
+    }
+    browser.setPerson("ada");
+  });
+
+  await check("a page that hangs or crashes does not hold up the next one", async () => {
+    assert.match(await said(open(`${stranger}/print`)), /^Print\n/);
+    assert.equal(now()?.back, false);
+    assert.equal(await said(open(`${stranger}/spin`)), "slow");
+    assert.match(await said(step({ do: "look" })), /^refused: Your page .* has closed/);
+    assert.match(await said(open(`${stranger}/shop`)), /^Shop\n/);
+    const its = webContents.getAllWebContents().find((one) => one.getURL().endsWith("/shop"));
+    // While a step is at it, and before anyone knows that it is gone.
+    const [looking, since] = [said(step({ do: "look" })), Date.now()];
+    its?.forcefullyCrashRenderer();
+    assert.match(await looking, /^refused: Your page .* has closed/);
+    assert.ok(Date.now() - since < 5_000, "told at once");
+    assert.match(await said(step({ do: "look" })), /^refused: Your page .* has closed/);
+    assert.match(await said(open(`${stranger}/shop`)), /^Shop\n/);
   });
 }
 
