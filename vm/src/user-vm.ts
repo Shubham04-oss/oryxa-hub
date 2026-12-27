@@ -993,9 +993,12 @@ export class UserVm extends Container<Env> {
     if (request.method === "POST" && url.pathname === "/v1/browser/computer") {
       step = JSON.parse(new TextDecoder().decode(rawBody) || "{}") as typeof step;
       if (step.action === "stop") {
-        // ponytail: only the latest hundred or so. An older one's step is long over.
-        if (this.#stoppedSteps.size >= 100) this.#stoppedSteps.clear();
         if (typeof step.id === "string") this.#stoppedSteps.add(step.id);
+        // ponytail: only the latest hundred. An older one's step is long over.
+        for (const oldest of this.#stoppedSteps) {
+          if (this.#stoppedSteps.size <= 100) break;
+          this.#stoppedSteps.delete(oldest);
+        }
         if (isWiped || !this.#isOn()) return json(200, { ok: true });
       }
     }

@@ -1335,6 +1335,8 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.deepEqual(did, ["step-2"]);
       // The stop may overtake its step on the way.
       await step({ action: "stop", id: "step-3" });
+      // However many were stopped since.
+      for (let i = 0; i < 99; i++) await step({ action: "stop", id: `old-${i}` });
       assert.deepEqual(await step({ ...click, id: "step-3" }), [409, "page_refused"]);
       // One that has no name cannot be stopped, and is not taken for another that has none.
       did.length = 0;
