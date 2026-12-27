@@ -136,17 +136,19 @@ export function macBrowser({
     const { view, url, failed } = tabs[shown];
     const page = view?.webContents;
     if (!page || !url) return null;
-    const { navigationHistory: past } = page;
     return {
       whose: shown,
       other: !!tabs[notThe(shown)].view,
       url,
       loading: page.isLoadingMainFrame(),
-      back: past.canGoBack(),
-      forward: past.canGoForward(),
+      back: canGo(page, -1),
+      forward: canGo(page, 1),
       failed,
     };
   };
+  /** Chromium leaves out the pages nobody clicked on, which are all of the agent's. */
+  const canGo = ({ navigationHistory: past }: Electron.WebContents, by: 1 | -1) =>
+    shown === "agent" ? past.canGoToOffset(by) : by < 0 ? past.canGoBack() : past.canGoForward();
   const changed = () => onChange(now());
 
   function create(own: Session, whose: Whose): WebContentsView {
@@ -474,8 +476,9 @@ export function macBrowser({
       const { view, url } = tabs[shown];
       const page = view?.webContents;
       if (!page) return;
-      if (what === "back") page.navigationHistory.goBack();
-      if (what === "forward") page.navigationHistory.goForward();
+      const { navigationHistory: past } = page;
+      if (what === "back") shown === "agent" ? past.goToOffset(-1) : past.goBack();
+      if (what === "forward") shown === "agent" ? past.goToOffset(1) : past.goForward();
       if (what === "reload") page.reload();
       if (what === "stop") page.stop();
       if (what === "outside" && webPage(url, hub)) void shell.openExternal(url);
