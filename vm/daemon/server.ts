@@ -1438,20 +1438,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   async function frontPageOf(pages: Page[]): Promise<Page | undefined> {
     if (pages.length < 2) return pages[0];
-    const visible: Page[] = [];
-    for (const page of pages) {
-      if (
-        await page
-          .evaluate(
-            () =>
-              (globalThis as unknown as { document: { visibilityState: string } }).document
-                .visibilityState === "visible",
-          )
-          .catch(() => false)
-      ) {
-        visible.push(page);
-      }
-    }
+    const visible = (await hands.shown()).filter((page) => pages.includes(page));
     for (const page of visible) {
       if ((await tabIdOf(page)) === activeTabId) return page;
     }

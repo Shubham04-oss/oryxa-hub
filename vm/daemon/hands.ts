@@ -10,10 +10,11 @@ export class PageRefused extends Error {
 }
 
 const SECRET_FIELD_SELECTOR = [
-  "input[type=password]",
+  // `i`: a page that is XML keeps the letters as they were written.
+  "input[type=password i]",
   ...["password", "one-time-code", "cc-"].map((hint) => `input[autocomplete*="${hint}" i]`),
   // One that the page's "show password" button turned into plain text.
-  ...["name", "id"].map((where) => `input:is([type=text], :not([type]))[${where}*="passw" i]`),
+  ...["name", "id"].map((where) => `input:is([type=text i], :not([type]))[${where}*="passw" i]`),
 ].join(", ");
 
 /** What may hold a shadow root, besides the page itself: https://dom.spec.whatwg.org/#dom-element-attachshadow */
@@ -21,7 +22,7 @@ const MAY_HIDE = "article, aside, blockquote, div, footer, h1, h2, h3, h4, h5, h
 
 /** What the machine asks a frame, which answers for itself alone. */
 type Question =
-  /** Whether its tab shows. */
+  /** Whether its tab is the one in front in its window. */
   | "shown"
   /** To note from here on whether the pointer comes to it, and whether it did. */
   | "watch"
@@ -38,7 +39,7 @@ type Question =
   | "filled"
   /** Whether it is a page of this site's. */
   | `of:${string}`
-  /** To let no mouse in until it is told `free`, which says whether any came. */
+  /** To let no mouse in until it is told `free`, which says whether any came; and whether none has. */
   | "guard"
   | "guarded"
   | "free";
@@ -60,13 +61,13 @@ const ENGINE = `({
     const all = (of, css) =>
       [...(of.nodeType === 9 ? Document : DocumentFragment).prototype.querySelectorAll.call(of, css)];
     const secret = ${JSON.stringify(SECRET_FIELD_SELECTOR)};
-    const filled = (part) =>
-      all(part, secret).some((field) => field.value !== "") ||
-      all(part, "iframe, frame, object").some((it) => it.contentDocument && filled(it.contentDocument)) ||
-      all(part, "*").some((it) => {
-        const inner = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get.call(it);
-        return inner && filled(inner);
-      });
+    // The page and what it alone may reach into: its open shadow roots, and its own frames.
+    const parts = (part) => {
+      const roots = all(part, "*").map((it) => Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot").get.call(it));
+      const frames = all(part, "iframe, frame, object").map((it) => it.contentDocument);
+      return [part, ...[...roots, ...frames].filter(Boolean).flatMap(parts)];
+    };
+    const filled = () => parts(page).some((part) => all(part, secret).some((field) => field.value !== ""));
     const active = () => {
       for (let it = get(page, "activeElement") ?? get(page, "documentElement"); ; ) {
         const inner = it.shadowRoot ?? it.contentDocument;
@@ -78,53 +79,67 @@ const ENGINE = `({
     const hidden = (it) =>
       it.matches(it.localName.includes("-") ? "*" : ${JSON.stringify(MAY_HIDE)}) &&
       it.tabIndex < 0 && !it.hasAttribute("tabindex") && !it.isContentEditable;
+    // Not by a name: an element's id would do for one that is not there.
+    const ours = (self[Symbol.for("oryxa")] ??= {});
+    /** Hears what comes to the page, and to its frames that are yet to load, which cannot answer for themselves. */
+    const listen = (kinds, hear) => {
+      const how = { capture: true, passive: false };
+      const windows = parts(page).filter((part) => part.nodeType === 9).map((part) => get(part, "defaultView"));
+      for (const it of windows) for (const kind of kinds) it.addEventListener(kind, hear, how);
+      return () => { for (const it of windows) for (const kind of kinds) it.removeEventListener(kind, hear, how); };
+    };
     const watch = () => {
-      self.unwatch?.();
-      self.under = false;
-      const note = () => { self.under = true; };
-      const kinds = ["pointermove", "mousemove"];
-      for (const kind of kinds) self.addEventListener(kind, note, true);
-      self.unwatch = () => { for (const kind of kinds) self.removeEventListener(kind, note, true); };
+      ours.unwatch?.();
+      ours.under = false;
+      ours.unwatch = listen(["pointermove", "mousemove"], () => { ours.under = true; });
     };
     const guard = () => {
-      self.free?.();
-      let came = false;
-      const stop = (event) => {
+      ours.free?.();
+      ours.came = false;
+      const mouse = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "dblclick"];
+      const deafen = listen([...mouse, "contextmenu", "wheel", "dragstart", "dragenter", "dragover", "drop"], (event) => {
+        // What its own scripts do there is not ours.
+        if (!event.isTrusted) return;
         event.stopImmediatePropagation();
         // What is dragged over it is taken only where that is prevented.
         if (/^drag/.test(event.type)) return;
         event.preventDefault();
-        came = true;
-      };
-      const mouse = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "dblclick"];
-      const kinds = [...mouse, "contextmenu", "wheel", "dragstart", "dragenter", "dragover", "drop"];
-      for (const kind of kinds) self.addEventListener(kind, stop, { capture: true, passive: false });
-      self.free = () => {
-        for (const kind of kinds) self.removeEventListener(kind, stop, { capture: true });
-        self.free = undefined;
-        return came;
+        ours.came = true;
+      });
+      ours.free = () => {
+        clearTimeout(late);
+        deafen();
+        ours.free = undefined;
+        return ours.came;
       };
       // Should nobody come to say so.
-      setTimeout(self.free, 60_000);
+      const late = setTimeout(ours.free, 60_000);
+    };
+    // One behind another is out of its window, and takes itself for all there is: it says it is visible.
+    const behind = () => {
+      const near = (a, b) => Math.abs(a - b) < 20;
+      const alone = near(outerWidth, innerWidth * devicePixelRatio) && near(outerHeight, innerHeight * devicePixelRatio);
+      // Or it fills the screen.
+      return alone && !(near(outerWidth, screen.width) && near(outerHeight, screen.height));
     };
     const answers = {
-      shown: () => !get(page, "hidden"),
+      shown: () => !behind(),
       watch,
-      under: () => self.under,
+      under: () => ours.under,
       keys: () => Document.prototype.hasFocus.call(page),
       secret: () => active().matches(secret),
       "this-secret": () => root.matches(secret),
       hidden: () => hidden(active()),
       frame: () => active().matches("iframe, frame, object, embed"),
-      filled: () => filled(page),
+      filled,
       guard,
-      guarded: () => !!self.free,
-      free: () => self.free?.(),
+      guarded: () => ours.free && !ours.came,
+      free: () => ours.free?.(),
     };
     const yes = what.startsWith("of:")
       ? /^https?:\\/\\/(?:www\\.)?(.*)$/.exec(self.origin)?.[1] === what.slice(3)
       : answers[what]();
-    return yes ? [get(page, "documentElement")] : [];
+    return yes ? [page] : [];
   },
 })`;
 /** Before the browser's first page opens: Playwright takes no new way to ask after that. */
@@ -154,7 +169,7 @@ export function siteOf(address: string): string {
 
 export const SCREEN = { width: 1280, height: 800 } as const;
 /** Each letter asks every frame of the page first: this many take up to half a minute, and the hub waits one. */
-const MOST_TYPED = 500;
+const MOST_TYPED = 300;
 const MOST_SCROLLED = 30;
 
 export type Point = { x: number; y: number };
@@ -290,8 +305,8 @@ async function innermost(page: Page, what: "under" | "keys"): Promise<Frame | un
 }
 
 /** Refuses another site than the one the call names, and has a yes for. */
-async function mayReach(frame: Frame, named: string): Promise<void> {
-  const here = await answered(siteOfFrame(frame));
+async function mayReach(frame: Frame | undefined, named: string): Promise<void> {
+  const here = frame && (await answered(siteOfFrame(frame)));
   if (!here) throw new PageRefused(WHOSE);
   if (here !== named)
     throw new PageRefused(`That is on ${here}. To use the mouse or the keys there, name it as the site.`);
@@ -312,7 +327,7 @@ export function createHands(options: {
     });
   const xdo = async (...args: (string | number)[]) => (await run("xdotool", args.map(String))).toString("utf8");
 
-  /** The tabs that show. Behind another window counts as showing. */
+  /** The tab in front in each of the browser's windows. Behind another window counts as showing. */
   async function shown(): Promise<Page[]> {
     const pages = options.pages();
     const visible = await Promise.all(
@@ -479,16 +494,15 @@ export function createHands(options: {
         await answered(Promise.all(framesOf(page).map((frame) => asks(frame, "watch"))));
         await page.mouse.move(place.x, place.y);
       };
-      /** Whether that came to the site that is named. A page may keep it to itself: then it is the whole one's. */
-      const mayUse = async () => {
-        await mayReach((await innermost(page, "under")) ?? page.mainFrame(), step.site);
+      /** Whether that came to the site that is named. */
+      const mayUse = async (still = async () => {}) => {
+        await mayReach(await innermost(page, "under"), step.site);
+        await still();
         mayAct();
       };
       type Press = { still: () => Promise<void>; button?: "right"; clickCount?: number; held?: () => Promise<void> };
       const press = async ({ still, button, clickCount, held }: Press) => {
-        await mayUse();
-        await still();
-        mayAct();
+        await mayUse(still);
         await page.mouse.down({ button, clickCount });
         try {
           mayAct();
@@ -513,11 +527,17 @@ export function createHands(options: {
       await pointAt(at);
       await keepingOthersOut(page, step.site, async (still) => {
         if (step.action === "scroll") {
-          await mayUse();
+          await mayUse(still);
           await page.mouse.wheel(0, step.by * 100);
         } else if (step.action === "drag") {
           const to = on(step.to);
-          await press({ still, held: () => page.mouse.move(to.x, to.y, { steps: 12 }) });
+          const held = async () => {
+            for (let i = 1; i <= 12; i++) {
+              await page.mouse.move(at.x + ((to.x - at.x) * i) / 12, at.y + ((to.y - at.y) * i) / 12);
+              mayAct();
+            }
+          };
+          await press({ still, held });
           await xdo("mousemove", step.to.x, step.to.y);
         } else if (step.action === "right_click") await press({ still, button: "right" });
         else for (let click = 1; click <= (step.action === "double_click" ? 2 : 1); click++) await press({ still, clickCount: click });
@@ -613,6 +633,7 @@ export function createHands(options: {
   }
 
   return {
+    shown,
     /** `mayAct` throws once the person has taken over. */
     async use(step: Step, mayAct: () => void): Promise<Seen> {
       // Neither the first step nor the first picture is of a desktop that is still being drawn.
