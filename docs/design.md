@@ -90,6 +90,7 @@ Two simple controls per agent:
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
 | Secrets | AWS Secrets Manager |
 | A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal |
+| What a person opens and signs in to in the Mac app's own Browser | That Mac, apart for each person. Never copied up |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
@@ -363,7 +364,7 @@ every minute, for a day at most.
   panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
-  visible again. A VM that fell asleep shows as closed until the agent uses its browser again.
+  visible again. A VM that fell asleep shows as asleep until the agent uses its browser again.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
   paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves
@@ -373,6 +374,11 @@ every minute, for a day at most.
   Removing a team member invokes `DELETE /v1/vm`, closing live sockets with code `4003`, destroying
   the container, purging R2 objects, and publishing `sandbox.wiped`. The conversation holds only the
   deterministic VM id and the sites the person said yes to.
+
+**A Browser on the Mac (ORY-411, the owner's decision of 2026-12-27).** For links, quick searches and
+other pages the person opens, the Mac app has a Browser of its own, in the same panel, and nothing of it
+runs in the cloud. The panel's Computer is the agent's page in the VM, as above. The agent does not
+use the Mac's Browser yet. How it works and what it may open: [desktop/README.md](../desktop/README.md).
 
 Known limits: what sits in a cross-origin iframe within a page is not read as text.
 
