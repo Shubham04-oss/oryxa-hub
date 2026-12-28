@@ -1011,7 +1011,14 @@ export function Conversation(props: {
   });
 
   // Asked first, as catching up closes the box meanwhile. What the person sent is theirs to try again.
-  const cutOff = streamFailure === "unreachable" && !sendFailure;
+  const isAway = streamFailure === "unreachable";
+  // The rows and the panel must not go on as before until their own next look, on the way back too.
+  useEffect(() => {
+    if (!isAway) return;
+    frameChanged();
+    return () => void frameChanged();
+  }, [isAway]);
+  const cutOff = isAway && !sendFailure;
   const goesBack = useRef(cutOff);
   // Not once the page is left: that would open the stream of a chat nobody looks at.
   useEffect(() => {
@@ -1088,6 +1095,10 @@ export function Conversation(props: {
   // page hears; what their own Claude or Codex asked it notes once that reply is over.
   const waiting = [...prompts.map((p) => p.interactionId), working ? "" : open?.id].join();
   const counted = useRef(waiting);
+  const mayWait = useRef(false);
+  mayWait.current = !!waiting || counted.current !== waiting;
+  // Left with an answer on its way, or just before the next look: the rows would say it still waits.
+  useEffect(() => () => void (mayWait.current && setTimeout(frameChanged, 1000)), []);
   useEffect(() => {
     if (counted.current === waiting) return;
     const soon = setTimeout(() => {
@@ -1111,8 +1122,13 @@ export function Conversation(props: {
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
+  const failure = whyOver ?? sendFailure ?? streamFailure;
+  // Catching up, or cut off, it may not have heard of an answer or a question yet.
+  const isDeaf = agent.status === "resuming" || isAway;
+  const now = waits ? "waiting" : working ? "working" : failure === "failed" ? "failed" : "idle";
   useAgentDoing(
-    waits ? "waiting" : working ? "working" : undefined,
+    id,
+    isDeaf ? undefined : now,
     onMac,
     // An app without a Browser works on its Mac, whatever is picked.
     agent.status === "resuming"
@@ -1267,7 +1283,7 @@ export function Conversation(props: {
             />
           )
         }
-        failure={whyOver ?? sendFailure ?? streamFailure}
+        failure={failure}
         planet={!panel.open}
         onWatch={watch}
         slot={panel.composerSlot}

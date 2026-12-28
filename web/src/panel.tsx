@@ -64,13 +64,15 @@ export type Panel = {
   setPage(page: AgentPage | undefined): void;
   /** It shows a page or the computer, which takes the agent's own room and more width. */
   watching: boolean;
-  /** Unset when the open conversation's agent is neither at work nor waiting for the person. */
-  doing?: "working" | "waiting";
+  /** What goes on in the open conversation, by what it hears itself; unset while it can't know. */
+  doing?: "idle" | "working" | "waiting" | "failed";
+  /** The conversation that says so: the address changes a moment before the page does. */
+  chat?: string;
   /** The page it was last in is in the Mac app's own Browser. */
   onMac: boolean;
   /** Who answers in the open conversation; unset when no one can say. */
   who?: Who;
-  setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who): void;
+  setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who, chat?: string): void;
   widths: PanelWidths;
   setWidth(kind: keyof PanelWidths, width: number): void;
 };
@@ -84,13 +86,18 @@ export function usePanel(): Panel {
 }
 
 /** For the open conversation: what its agent does and who answers, which the panel says under its name. */
-export function useAgentDoing(doing: Panel["doing"], onMac: boolean, who: Who | undefined): void {
+export function useAgentDoing(
+  chat: string,
+  doing: Panel["doing"],
+  onMac: boolean,
+  who: Who | undefined,
+): void {
   const { setDoing } = usePanel();
   const { seat, work, answers = false } = who ?? {};
   useEffect(() => {
-    setDoing(doing, onMac, seat && work && { seat, work, answers });
+    setDoing(doing, onMac, seat && work && { seat, work, answers }, chat);
     return () => setDoing(undefined);
-  }, [doing, onMac, seat, work, answers, setDoing]);
+  }, [chat, doing, onMac, seat, work, answers, setDoing]);
 }
 
 /**
@@ -179,11 +186,11 @@ export function PanelProvider({ person, children }: { person?: string; children:
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState<AgentPage>();
-  const [{ doing, onMac, who }, setNow] = useState<Pick<Panel, "doing" | "onMac" | "who">>({
-    onMac: false,
-  });
+  const [{ doing, onMac, who, chat }, setNow] = useState<
+    Pick<Panel, "doing" | "onMac" | "who" | "chat">
+  >({ onMac: false });
   const setDoing = useCallback<Panel["setDoing"]>(
-    (doing, onMac = false, who) => setNow({ doing, onMac, who }),
+    (doing, onMac = false, who, chat) => setNow({ doing, onMac, who, chat }),
     [],
   );
   const setSlot = useCallback<Panel["setSlot"]>(
@@ -285,6 +292,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       setPage,
       watching,
       doing,
+      chat,
       onMac,
       who,
       setDoing,
@@ -305,6 +313,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       composerSlot,
       page,
       doing,
+      chat,
       onMac,
       who,
       setDoing,
