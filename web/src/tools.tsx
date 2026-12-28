@@ -152,7 +152,7 @@ function ToolsOf({ seat, work }: { seat: Seat; work: Work }) {
       {load.state === "loading" && <Loading />}
       {load.state === "unreachable" && (
         <Notice role="alert" loud={{ label: "Try again", onPick: retry }}>
-          Couldn't load its tools.
+          Could not load its tools.
         </Notice>
       )}
       {list.length > 0 && (
@@ -188,7 +188,7 @@ function ConnectedApps({ again }: { again: boolean }) {
             },
           }}
         >
-          Couldn't load your apps.
+          Could not load your apps.
         </Notice>
       ) : connected.length === 0 ? (
         <Empty>No apps connected yet.</Empty>
@@ -233,7 +233,7 @@ function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
         <Row
           name="Workspace"
           icon="mac"
-          line={folder && !inFolder ? `${folder} · Not in use` : (folder ?? "Couldn’t check.")}
+          line={folder && !inFolder ? `${folder} · Not in use` : (folder ?? "Could not check.")}
         />
         {(["claude", "codex"] as const).map((app) => {
           const look = looks[app];

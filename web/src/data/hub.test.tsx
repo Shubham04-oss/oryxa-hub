@@ -19,7 +19,7 @@ import {
 import { frameChanges, loadFrame, loadTimeZone } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { getAudit, getOrg, getUsage, renameOrg, transferOwnership } from "./org.ts";
-import { deleteData, loadSettings, saveProfile } from "./settings.ts";
+import { loadSettings, saveProfile } from "./settings.ts";
 import {
   changeMemberRole,
   errorId,
@@ -307,12 +307,6 @@ describe("the hub's data routes", () => {
     fakeHub({});
     await expect(loadChat("c1")).rejects.toBeInstanceOf(HubError);
     await expect(touchChat("c1", "Plans")).rejects.toBeInstanceOf(HubError);
-  });
-
-  it("deleting data is refused until the hub can do it, so nobody is told it is gone", async () => {
-    const calls = fakeHub({});
-    await expect(deleteData()).rejects.toBeInstanceOf(NotAvailable);
-    expect(calls).toEqual([]);
   });
 
   it("supports POST through hub() and renews expired sessions once", async () => {

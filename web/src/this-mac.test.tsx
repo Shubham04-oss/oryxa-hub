@@ -118,7 +118,7 @@ describe("the workspace", () => {
     expect(alerts(page)).toEqual([]);
     expect(page.textContent).toContain("~/Projects/site");
     await press("button", "Change folder…", page);
-    expect(alerts(page)).toEqual(["Did not save. Try again."]);
+    expect(alerts(page)).toEqual(["Could not save. Try again."]);
     expect(page.textContent).toContain("~/Projects/site");
   });
 });
@@ -164,7 +164,7 @@ describe("the quick ask shortcut", () => {
     const page = await show(mac);
     await press("button", "Quick ask shortcut: ⌥⇧Space", page);
     await press("menuitemradio", "Off");
-    expect(alerts(page)).toEqual(["Did not save. Try again."]);
+    expect(alerts(page)).toEqual(["Could not save. Try again."]);
     expect(named("button", "Quick ask shortcut: ⌥⇧Space", page)).toBeDefined();
   });
 });
