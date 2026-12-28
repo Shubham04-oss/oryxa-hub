@@ -823,6 +823,79 @@ describe("the box", () => {
     expect(at.textContent).toContain("Cannot reach your agent.");
   });
 
+  /** eve, which keeps what did not go through as a message of its own, one for every try. */
+  function refusing(...codes: string[]) {
+    const messages: object[] = [];
+    const send = vi.fn(async (message: string | { text?: string; filename?: string }[]) => {
+      const { ClientError } = await import("eve/client");
+      const text =
+        typeof message === "string"
+          ? message
+          : message.map((p) => p.text ?? `[file: ${p.filename}]`).join("\n");
+      const code = codes.shift();
+      messages.push({
+        id: `optimistic:${messages.length}:user`,
+        role: "user",
+        metadata: { optimistic: true, status: code ? "failed" : "submitted" },
+        parts: [{ type: "text", text }],
+      });
+      eve.now.messages = [...messages];
+      eve.redraw();
+      // eve holds on to what went wrong until the next one.
+      eve.now.error =
+        code && new ClientError(code === "invalid_token" ? 401 : 500, `{"code":"${code}"}`);
+      if (code) throw eve.now.error;
+      return { sessionId: "s1" };
+    });
+    return { send, messages };
+  }
+  const mine = (at: ParentNode) =>
+    [...at.querySelectorAll(".message-mine")].map((p) => p.textContent);
+
+  it("is the one place of what did not go through, however often it was tried", async () => {
+    const { at } = await open(refusing("no", "no"));
+    await attach(at, "a.pdf");
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
+    await press("button", "Try again", at);
+    expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    await press("button", "Try again", at);
+    expect([mine(at), box(at).value]).toEqual([["Hello\n[file: a.pdf]"], ""]);
+  });
+
+  it("nor is there a second one of what went after the sign-in was renewed", async () => {
+    const { at } = await open(refusing("invalid_token"));
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect([mine(at), box(at).value]).toEqual([["Hello"], ""]);
+  });
+
+  it("a message that the hub took and then refused is not in the box, so it stays", async () => {
+    const eves = refusing();
+    const { at } = await open(eves);
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await act(async () => {
+      eve.now.messages = eves.messages.map((m) => ({ ...m, metadata: { status: "failed" } }));
+      eve.redraw();
+    });
+    expect([mine(at), box(at).value]).toEqual([["Hello"], ""]);
+    expect(at.textContent).toContain("Not sent");
+  });
+
+  it("emptied by the person after that, Try again sends nothing older in its place", async () => {
+    const { send } = refusing("no");
+    const { at } = await open({ send });
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "");
+    await press("button", "Try again", at);
+    expect(send).toHaveBeenCalledOnce();
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
   it("sending empties it for good, and the next new conversation starts with an empty one", async () => {
     const { at, leave } = await open();
     await type(box(at), "Hello");

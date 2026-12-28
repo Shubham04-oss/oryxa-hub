@@ -386,6 +386,9 @@ export function Conversation(props: {
     work: keptWork(person),
     lent: keptLent(person),
   }));
+  // What eve was given and could not send, by its words: all of it is in the box again.
+  const [returned, setReturned] = useState<readonly string[]>([]);
+  const messages = withoutReturned(agent.messages, returned);
   const viewRef = useRef(agent.view);
   viewRef.current = agent.view;
   const sent = useRef<Sent>(undefined);
@@ -522,6 +525,7 @@ export function Conversation(props: {
           return taken;
         } catch (error) {
           if (sent.current === mine) sent.current = undefined;
+          setReturned((now) => [...now, asUnsent(message)]);
           throw error;
         }
       });
@@ -605,7 +609,7 @@ export function Conversation(props: {
 
   /** The person's last message, to send once more. eve keeps of a file its name alone. */
   const lastSaid = (): Message | undefined => {
-    const last = agent.messages.findLast((m) => m.role === "user");
+    const last = messages.findLast((m) => m.role === "user");
     if (!last) return;
     const text = textOf(last);
     const files = last.parts.flatMap((p) => (p.type === "file" ? [p] : []));
@@ -695,7 +699,7 @@ export function Conversation(props: {
 
   const mac = window.thisMac;
   const looks = useLooks(mac);
-  const last = agent.messages.at(-1);
+  const last = messages.at(-1);
   const broke = brokeOff(last);
   // Whether that one can go on may be another matter after a reply, and the Mac knows more than the
   // reply says: until when, or that the app is not there at all.
@@ -723,12 +727,12 @@ export function Conversation(props: {
       : undefined;
 
   // What their own Claude or Codex asked, which their next message answers.
-  const { open } = withAsks(agent.messages, held);
+  const { open } = withAsks(messages, held);
   const waits = prompts.length > 0 || !!open;
 
   const working = agent.status === "busy";
   const running = activeTurn(agent.view);
-  const browser = lastBrowser(agent.messages);
+  const browser = lastBrowser(messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";
   // ponytail: before its first step, a turn begun elsewhere counts as the pick's, a moment's guess.
@@ -751,7 +755,7 @@ export function Conversation(props: {
       : { seat: who, work: canPickWork() ? began.current.work : "mac", answers: canAnswer },
   );
   const macBrowser = window.thisMac?.browser;
-  const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
+  const heldBrowser = latestHeldBrowser(messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
   // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
@@ -767,13 +771,13 @@ export function Conversation(props: {
       ? undefined
       : () => panel.show("computer");
   // The mouse is only ever the cloud computer's, wherever the last page was.
-  const atComputer = agent.messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
+  const atComputer = messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
   // Before its first page is there, one that is asked for from this Mac is opened on it.
   const watch = !atComputer && (onMac || (!browser && macBrowser)) ? watchMac : watchComputer;
 
   // Refresh app connection states on mount and whenever this window regains focus while a
   // connect_app card is waiting in the thread, so returning from OAuth switches it to Carry on.
-  const pendingConnectApps = pendingConnectAppIds(agent.messages, dismissedConnects);
+  const pendingConnectApps = pendingConnectAppIds(messages, dismissedConnects);
   const pendingConnectKey = pendingConnectApps.join(",");
   useEffect(() => {
     if (!pendingConnectKey) return;
@@ -804,7 +808,7 @@ export function Conversation(props: {
       <ChatView
         name={other.name}
         to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
-        messages={agent.messages}
+        messages={messages}
         working={working}
         // Waiting only on a card, its buttons are the way to stop.
         canStop={running !== undefined && (working || !prompts.length)}
@@ -910,7 +914,7 @@ export function Conversation(props: {
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
-            if (!draft.trim() && !files.length) return setSendFailure(undefined);
+            if (!draft.trim() && !files.length) return settle(sendFailure);
             return sendBox();
           }
           if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
@@ -1045,6 +1049,20 @@ function OwnNotice(props: {
 
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+
+/** The words eve shows of a message that it has not sent, with its files among them. */
+const asUnsent = ({ text, files }: Message) =>
+  [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
+
+/** Without those that are in the box again: eve goes on showing them, one for every try. */
+function withoutReturned(messages: readonly EveMessage[], returned: readonly string[]) {
+  const left = [...returned];
+  return messages.filter((message) => {
+    const at = message.metadata?.status === "failed" ? left.indexOf(textOf(message)) : -1;
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
 export function wordsOf({ request: { title, prompt }, call }: Asked): {
