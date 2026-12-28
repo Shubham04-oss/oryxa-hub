@@ -477,6 +477,9 @@ Where events come from:
   person it was about in `target_person`. A wipe that failed publishes nothing until it is tried again.
   `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
   row's.
+- **The team pages:** `agent/lib/team-routes.ts` publishes one event per act of an admin, and it names the
+  admin. Removing or reactivating someone also changes their agents, schedules and apps; those rows
+  publish nothing of their own, as `member.removed` and `member.reactivated` say it.
 - **Memory:** `person__remember`, `person__forget`, the `/eve/v1/hub/memories` routes
   (`agent/lib/memory-routes.ts`) and removing a member publish `memory.saved`,
   `memory.changed`, `memory.deleted` and `memory.cleared` with record ids and deleted counts only,
