@@ -379,9 +379,9 @@ The web app notifies from the frame, which it reads once a minute, on coming bac
 moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). It tells of
 what came since its window opened: each thing once in a browser, by a list in `localStorage` and the
 notification's tag, and what a window has heard of outlives a reload in `sessionStorage`. A window not in
-front waits 5 seconds, so that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
-notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
-told by the web app; the badge and Today show it when one opens.
+front waits 5 seconds, so that one with that chat in front can note it as seen. What comes in quiet hours
+is not told later. A notification has the agent's name and the kind of thing, and nothing else. With no
+window open nothing is told by the web app; the badge and Today show it when one opens.
 
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
