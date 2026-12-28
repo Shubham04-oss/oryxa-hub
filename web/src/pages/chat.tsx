@@ -1890,7 +1890,7 @@ function FailureNotice(props: {
     case "no-mac":
       return (
         <Notice role="alert" loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
-          Your Mac app isn't connected right now.
+          This Mac is not connected to the hub right now.
         </Notice>
       );
     // Never by itself: our cloud costs money, and the rest comes when the Mac wakes.

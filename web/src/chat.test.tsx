@@ -1661,14 +1661,14 @@ describe("who answers", () => {
     const { at } = await open({ send: await refusing("mac_not_connected") });
     await pick(at, "Our cloud", "Claude");
     await say(at);
-    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
     expect(at.querySelector("textarea")?.value).toBe(text);
     expect(eve.now.send).toHaveBeenCalledOnce();
     await press("button", "Carry on in our cloud", at);
     expect(eve.now.send).toHaveBeenCalledTimes(2);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
     expect(pill(at)).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe("");
   });
 
@@ -1702,7 +1702,7 @@ describe("who answers", () => {
     expect(eve.now.send).toHaveBeenCalledTimes(2);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
     expect(pill(at)).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
   });
 
   it("picking our cloud by hand answers the notice about the Mac, and keeps the message", async () => {
@@ -1712,9 +1712,9 @@ describe("who answers", () => {
     await say(at);
     // Codex is on the same Mac.
     await pick(at, "Claude", "Codex");
-    expect(at.textContent).toContain("isn't connected");
+    expect(at.textContent).toContain("is not connected");
     await pick(at, "Codex", "Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe(text);
     expect(eve.now.send).toHaveBeenCalledOnce();
   });
@@ -3335,7 +3335,7 @@ describe("in-chat PageHeld browser recovery", () => {
       headers: { "x-oryxa-seat": "claude" },
     });
     expect(at.textContent).not.toContain("You have the browser right now");
-    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
     expect(at.querySelector("textarea")?.value).toBe("The page is yours again.");
     // Focus safely returns to the composer when PageHeldCard unmounts.
     expect(document.activeElement).toBe(at.querySelector("textarea"));
@@ -3345,6 +3345,6 @@ describe("in-chat PageHeld browser recovery", () => {
     await press("button", "Carry on in our cloud", at);
     expect(send).toHaveBeenLastCalledWith("The page is yours again.");
     expect(at.querySelector(".composer-seat")?.textContent).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
   });
 });
