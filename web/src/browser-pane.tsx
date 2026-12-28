@@ -5,6 +5,7 @@ import type { EveMessage } from "eve/react";
 import {
   lazy,
   type ReactNode,
+  type Ref,
   Suspense,
   useCallback,
   useEffect,
@@ -218,9 +219,11 @@ export function AgentBrowser(props: {
   // "Wake it" goes as it wakes. The bar's buttons come only after this, and would take the keyboard.
   const asleep = state === "closed" && busy !== "wake";
   const slept = useRef(asleep);
+  const smallAsleep = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
   useLayoutEffect(() => {
-    if (slept.current && !asleep) catchFocus(panel.browserSlot);
+    // The small window has no panel around it, only what says that it wakes.
+    if (slept.current && !asleep) catchFocus(panel.browserSlot ?? smallAsleep.current);
     slept.current = asleep;
   }, [asleep]);
   const mine = state !== "closed" && control === "person";
@@ -252,8 +255,15 @@ export function AgentBrowser(props: {
     if (state === "closed") retry();
   }, [step]);
   const using = props.using && used;
-  const away = (
-    <Away state={state} waking={busy === "wake"} failed={failed} onRetry={retry} onWake={wake} />
+  const away = (ref?: Ref<HTMLDivElement>) => (
+    <Away
+      state={state}
+      waking={busy === "wake"}
+      failed={failed}
+      onRetry={retry}
+      onWake={wake}
+      ref={ref}
+    />
   );
   return (
     <>
@@ -278,7 +288,7 @@ export function AgentBrowser(props: {
           onBack={() => panel.setPip(false)}
           onExpand={state === "closed" ? undefined : () => panel.setWide(true)}
         >
-          {state === "live" ? <div className="browser-place" ref={place} /> : away}
+          {state === "live" ? <div className="browser-place" ref={place} /> : away(smallAsleep)}
         </SmallWindow>
       )}
       {panel.browserSlot &&
@@ -291,7 +301,7 @@ export function AgentBrowser(props: {
             busy={busy}
             failed={failed}
             onHand={hand}
-            away={away}
+            away={away()}
             composer={panel.wide ? <div className="browser-composer" ref={composer} /> : undefined}
           >
             <div className="browser-place" ref={place} />
@@ -314,13 +324,17 @@ export function Away(props: {
   failed: boolean;
   onRetry: () => void;
   onWake: () => void;
+  /** Its box while the computer is asleep, which can take the keyboard. */
+  ref?: Ref<HTMLDivElement>;
 }) {
   if (props.state === "loading") return <Loading />;
   if (props.state === "closed")
     return (
-      <div className="asleep">
+      <div className="asleep" ref={props.ref} tabIndex={-1}>
         <Icon name="moon" size={22} />
-        <h3>{props.waking ? "Waking up" : "Asleep"}</h3>
+        <h3>
+          <span role="status">{props.waking ? "Waking up" : "Asleep"}</span>
+        </h3>
         <p>Your files and sign-ins are kept. It wakes when your agent needs it.</p>
         {!props.waking && (
           <Button small onClick={props.onWake}>

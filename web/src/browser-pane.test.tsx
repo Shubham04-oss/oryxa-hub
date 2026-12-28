@@ -543,6 +543,43 @@ describe("where the computer is shown", () => {
     expect(where()).toBe("small window");
   });
 
+  it("waking in the small window, it says so and keeps the keyboard, also when it did not", async () => {
+    let asleep = true;
+    let answer: (hub: Response) => void = noop;
+    const turned = () => new Promise<Response>((done) => (answer = done));
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()), vi.fn(), { turned });
+    await watch();
+    await act(async () => panel.setPip(true));
+    const small = document.querySelector(".small-window") as HTMLElement;
+    const said = () => small.querySelector("[role=status]")?.textContent;
+    expect(said()).toBe("Asleep");
+    await act(async () => named("button", "Wake it")?.focus());
+    await press("button", "Wake it", small);
+    const box = small.querySelector(".asleep");
+    expect(said()).toBe("Waking up");
+    expect(document.activeElement).toBe(box);
+    await act(async () => answer(refused(503, "browser_unavailable")));
+    expect(said()).toBe("Asleep");
+    expect(document.activeElement).toBe(box);
+    await press("button", "Wake it", small);
+    asleep = false;
+    await act(async () => answer(Response.json({ ok: true })));
+    expect(where()).toBe("small window");
+    expect(document.activeElement).toBe(named("button", "Move the small window"));
+  });
+
+  it("waking in the small window takes the keyboard from nowhere else", async () => {
+    const turned = () => new Promise<Response>(noop);
+    await show(() => refused(404, "browser_not_found"), vi.fn(), { turned });
+    await watch();
+    await act(async () => panel.setPip(true));
+    const back = named("button", "Back to the panel");
+    await act(async () => back?.focus());
+    await press("button", "Wake it");
+    expect(document.querySelector(".small-window")?.textContent).toContain("Waking up");
+    expect(document.activeElement).toBe(back);
+  });
+
   it("an old conversation's computer is known to be asleep before anyone looks", async () => {
     const { page } = await show(() => refused(404, "browser_not_found"));
     await watch();
