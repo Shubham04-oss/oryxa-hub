@@ -82,6 +82,14 @@ test("the audit subscriber's rule in infra lists every event type the hub publis
   assert.deepEqual(listed, types);
 });
 
+test("the Activity page has words and a filter for every event type", () => {
+  const page = readFileSync(new URL("../web/src/pages/activity.tsx", import.meta.url), "utf8");
+  for (const type of HubEvent.options.map((option) => option.shape.type.value)) {
+    assert.ok(page.includes(`{ id: "${type}", name: `), `no filter for ${type}`);
+    assert.ok(page.includes(`case "${type}":`), `no words for ${type}`);
+  }
+});
+
 describe("the event subscribers", needsDatabase, () => {
   let db: HubDatabase;
   let events: pg.Pool;

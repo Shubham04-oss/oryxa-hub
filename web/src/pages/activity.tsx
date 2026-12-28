@@ -40,6 +40,7 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "approval.decided", name: "Approval decided", more: "Approvals" },
   { id: "turn.completed", name: "Reply finished", more: "Chat" },
   { id: "turn.failed", name: "Reply failed", more: "Chat" },
+  { id: "turn.stopped", name: "Reply stopped", more: "Chat" },
   { id: "tool.used", name: "Tool used", more: "Chat" },
   { id: "conversation.started", name: "Chat started", more: "Chat" },
   { id: "conversation.changed", name: "Chat updated", more: "Chat" },
@@ -47,8 +48,13 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "memory.changed", name: "Memory updated", more: "Memory" },
   { id: "memory.deleted", name: "Memory deleted", more: "Memory" },
   { id: "memory.cleared", name: "Memories cleared", more: "Memory" },
+  { id: "schedule.created", name: "Schedule created", more: "Schedules" },
+  { id: "schedule.changed", name: "Schedule updated", more: "Schedules" },
+  { id: "schedule.removed", name: "Schedule removed", more: "Schedules" },
+  { id: "brief.sent", name: "Morning brief sent", more: "Schedules" },
   { id: "browser.handed", name: "Computer handed over", more: "Computer" },
   { id: "computer.turned", name: "Computer stopped or woken", more: "Computer" },
+  { id: "sandbox.wiped", name: "Computer erased", more: "Computer" },
 ];
 
 const formatCount = (n: number) => COUNT.format(n);
@@ -106,13 +112,12 @@ export function formatAuditEvent(
   event: AuditEvent,
   members: ReadonlyMap<string, TeamMember>,
 ): string {
-  const nameOf = (id: unknown): string => {
-    if (typeof id !== "string" || !id) return "a teammate";
-    const found = members.get(id);
-    if (!found) return "a teammate";
-    const base = memberDisplayName(found);
-    return found.status === "removed" ? `${base} (Removed)` : base;
+  const plainName = (id: unknown): string => {
+    const found = members.get(str(id));
+    return found ? memberDisplayName(found) : "a teammate";
   };
+  const nameOf = (id: unknown): string =>
+    members.get(str(id))?.status === "removed" ? `${plainName(id)} (Removed)` : plainName(id);
   const d = event.data;
   switch (event.type) {
     case "invitation.created":
@@ -179,6 +184,8 @@ export function formatAuditEvent(
       return str(d.model) ? `Got a reply (${modelName(str(d.model))})` : "Got a reply";
     case "turn.failed":
       return "A reply failed";
+    case "turn.stopped":
+      return "A reply was stopped";
     case "tool.used": {
       const [did, to] = toolWords(str(d.tool));
       return d.outcome === "ok" ? did : `Couldn’t ${to}`;
@@ -193,7 +200,19 @@ export function formatAuditEvent(
       return "Updated a memory";
     case "memory.deleted":
       return "Deleted a memory";
+    case "schedule.created":
+      return "Created a schedule";
+    case "schedule.changed":
+      return "Updated a schedule";
+    case "schedule.removed":
+      return "Removed a schedule";
+    case "brief.sent":
+      return "Got a morning brief";
+    case "sandbox.wiped":
+      return `Erased ${plainName(d.target_person)}’s cloud computer`;
     case "memory.cleared": {
+      // An admin's removal of someone cleared it.
+      if (d.target_person) return `Erased ${plainName(d.target_person)}’s memory`;
       const n = typeof d.deleted === "number" ? d.deleted : undefined;
       return n === 1
         ? "Cleared 1 memory"

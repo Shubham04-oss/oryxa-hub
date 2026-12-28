@@ -446,6 +446,41 @@ describe("InvitePage inside the Mac app", () => {
     ]);
   });
 
+  it("tells someone removed from the team that they are, and offers another email", async () => {
+    asMacApp();
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/eve/v1/auth/invite/lookup") {
+        return Response.json({
+          ok: true,
+          state: "pending",
+          organizationName: "Acme",
+          email: "new@example.com",
+          expiresAt: "2026-12-31T00:00:00.000Z",
+        });
+      }
+      if (url === "/eve/v1/auth/code/verify") {
+        return Response.json(
+          { ok: false, code: "person_removed", error: "Removed." },
+          { status: 403 },
+        );
+      }
+      return Response.json({ ok: true });
+    });
+
+    const { page } = await openInvite("/invite?token=tok_removed");
+    await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
+    await press("button", "Send sign-in code", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("We sent a 6-digit code"));
+    const boxes = [...page.querySelectorAll<HTMLInputElement>("input:not([aria-hidden])")];
+    for (const [index, digit] of [..."418207"].entries()) await type(boxes[index], digit);
+    await press("button", "Join team", page);
+
+    await vi.waitFor(() =>
+      expect(page.querySelector("h1")?.textContent).toBe("You are no longer in this team."),
+    );
+    expect(page.querySelector('a[href="/sign-in"]')?.textContent).toBe("Use a different email");
+  });
+
   it("signed-in matching email: accepts invite directly, reloads session and navigates to /", async () => {
     asMacApp();
     const calls: { url: string; body: unknown }[] = [];

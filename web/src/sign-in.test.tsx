@@ -314,11 +314,12 @@ describe.each(["web", "Mac app"])("sign-in and sign-up screens: %s", (place) => 
     expect(names).toEqual(onMac ? ["Acme", "Globex"] : ["AAcme", "GGlobex"]);
   });
 
-  it("removed: Not available, and nothing else", async () => {
+  it("removed: says so, and the one way on is another email", async () => {
     const html = await screen("sign-in", { step: "removed" });
-    expect(html).toContain("Not available.");
+    expect(html).toContain("You are no longer in this team.");
     expect(html).not.toContain("<input");
-    expect(html).not.toContain("<button");
+    expect(html.match(/<button.*?<\/button>/g)).toHaveLength(1);
+    expect(html).toContain("Use a different email");
     expect(html).not.toContain("<a ");
     // The web keeps its header, as drawn.
     expect(html.includes("Oryxa")).toBe(!onMac);
@@ -345,7 +346,7 @@ describe.each(["web", "Mac app"])("sign-in and sign-up screens: %s", (place) => 
     expect(wrong).toContain('value="999999"');
     expect(wrong).toContain("Send a new code");
     expect(await screen("sign-in", { error: "slow_down" })).toContain(
-      "Too many tries. Wait a minute, then try again.",
+      "Too many tries. Wait 10 minutes, then try again.",
     );
     const down = await screen("sign-up", { error: "unreachable" }, { typed: kept });
     expect(down).toContain("Cannot reach the hub.");

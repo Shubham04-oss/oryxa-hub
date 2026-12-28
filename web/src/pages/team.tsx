@@ -8,6 +8,8 @@ import { useTimeZone } from "../data/frame.ts";
 import { datesIn } from "../data/settings.ts";
 import {
   changeMemberRole,
+  type Erased,
+  eraseMember,
   errorId,
   type InviteRole,
   listInvitations,
@@ -79,10 +81,27 @@ export type InviteFeedback =
   | { kind: "status"; message: string }
   | { kind: "error"; message: string; reactivatePersonId?: string; resendInvitationId?: string };
 
+const NOT_EMAILED = "The invitation was saved, but the email did not go.";
+const notEmailed = (id: string): InviteFeedback => ({
+  kind: "error",
+  message: NOT_EMAILED,
+  resendInvitationId: id,
+});
+
 export type TeamActionError = {
   scope: "member" | "invitation" | "removed";
   message: string;
 };
+
+/** Someone who was removed, and what of theirs could not be erased. */
+export type NotErased = { id: string; name: string; what: Erased[] };
+
+const ERASED: Record<Erased, string> = {
+  apps: "their app sign-ins",
+  files: "the files on their cloud computer",
+  memory: "their memory",
+};
+const LIST = new Intl.ListFormat("en");
 
 export type TeamActionStatus = {
   scope: "member" | "invitation" | "removed";
@@ -115,6 +134,10 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
 
   const [roleBusyId, setRoleBusyId] = useState<string>();
   const [removingId, setRemovingId] = useState<string>();
+  // ponytail: known to this page until it is closed. After that, reactivating and removing them
+  // erases again; keep it in the hub if this happens more than rarely.
+  const [notErased, setNotErased] = useState<readonly NotErased[]>([]);
+  const [erasingId, setErasingId] = useState<string>();
   const [resendingId, setResendingId] = useState<string>();
   const [revokingId, setRevokingId] = useState<string>();
   const [reactivatingId, setReactivatingId] = useState<string>();
@@ -205,12 +228,14 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
     setActionStatus(undefined);
     setRemovingId(id);
     try {
-      await removeMember(id);
+      const what = await removeMember(id);
       updateMembers((dir) => ({
         ...dir,
         members: dir.members.filter((m) => m.id !== id),
       }));
-      announce("member", `Removed ${target ? memberDisplayName(target) : "member"}.`);
+      const name = target ? memberDisplayName(target) : "This member";
+      if (what.length > 0) setNotErased((cur) => [...cur, { id, name, what }]);
+      else announce("member", `Removed ${target ? name : "member"}.`);
       if (removedLoad?.state === "ready") loadRemoved();
     } catch (error) {
       const message = isCode(error, "last_owner")
@@ -226,6 +251,33 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
     }
   };
 
+  const handleErase = async ({ id, name }: NotErased) => {
+    setActionError(undefined);
+    setActionStatus(undefined);
+    setErasingId(id);
+    try {
+      const what = await eraseMember(id);
+      setNotErased((cur) =>
+        what.length > 0
+          ? cur.map((one) => (one.id === id ? { ...one, what } : one))
+          : cur.filter((one) => one.id !== id),
+      );
+      if (what.length === 0) announce("member", `Erased. ${name} is removed.`);
+    } catch (error) {
+      // Back in the team, so what is theirs stays.
+      const isBack = isCode(error, "member_already_active");
+      if (isBack) setNotErased((cur) => cur.filter((one) => one.id !== id));
+      const message = isBack
+        ? "This member is active again."
+        : isCode(error, "forbidden")
+          ? "You do not have permission to remove this member."
+          : "Could not erase it. Try again.";
+      setActionError({ scope: "member", message });
+    } finally {
+      setErasingId(undefined);
+    }
+  };
+
   const handleSendInvite = async () => {
     const email = inviteEmail.trim();
     setInviteFeedback(undefined);
@@ -236,10 +288,10 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
     setInviting(true);
     try {
       const roleToSend: InviteRole = viewerRole === "owner" ? inviteRole : "member";
-      const created = await sendInvitation(email, roleToSend);
+      const { invitation: created, emailed } = await sendInvitation(email, roleToSend);
       setInviteEmail("");
       setInviteRole("member");
-      setInviteFeedback({ kind: "sent", email: created.email });
+      setInviteFeedback(emailed ? { kind: "sent", email: created.email } : notEmailed(created.id));
       setInvitesLoad((cur) =>
         cur.state === "ready"
           ? {
@@ -289,7 +341,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
     setResendingId(id);
     setResentId(undefined);
     try {
-      const updated = await resendInvitation(id);
+      const { invitation: updated, emailed } = await resendInvitation(id);
       setInvitesLoad((cur) => {
         if (cur.state !== "ready") return cur;
         const exists = cur.data.some((inv) => inv.id === updated.id);
@@ -300,11 +352,13 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
             : [updated, ...cur.data],
         };
       });
-      setResentId(updated.id);
+      if (emailed) setResentId(updated.id);
       if (fromConflict) {
         setInviteEmail("");
-        setInviteFeedback({ kind: "sent", email: updated.email });
-      }
+        setInviteFeedback(
+          emailed ? { kind: "sent", email: updated.email } : notEmailed(updated.id),
+        );
+      } else if (!emailed) setActionError({ scope: "invitation", message: NOT_EMAILED });
     } catch (error) {
       const message = isCode(error, "slow_down")
         ? "Too many invitations sent. Try again later."
@@ -375,6 +429,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
           ? { state: "ready", data: cur.data.filter((m) => m.id !== id) }
           : cur,
       );
+      setNotErased((cur) => cur.filter((one) => one.id !== id));
       refreshActive();
       const name = target ? memberDisplayName(target) : "member";
       if (fromConflict) {
@@ -414,6 +469,8 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       inviteFeedback={inviteFeedback}
       roleBusyId={roleBusyId}
       removingId={removingId}
+      notErased={notErased}
+      erasingId={erasingId}
       resendingId={resendingId}
       revokingId={revokingId}
       reactivatingId={reactivatingId}
@@ -428,6 +485,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       onSendInvite={() => void handleSendInvite()}
       onChangeRole={(id, role) => void handleChangeRole(id, role)}
       onRemove={(id) => void handleRemove(id)}
+      onErase={(one) => void handleErase(one)}
       onResend={(id, fromConflict) => void handleResend(id, fromConflict)}
       onRevoke={(id) => void handleRevoke(id)}
       onReactivate={(id, fromConflict) => void handleReactivate(id, fromConflict)}
@@ -452,6 +510,8 @@ export function TeamView(props: {
   inviteFeedback?: InviteFeedback;
   roleBusyId?: string;
   removingId?: string;
+  notErased?: readonly NotErased[];
+  erasingId?: string;
   resendingId?: string;
   revokingId?: string;
   reactivatingId?: string;
@@ -463,6 +523,7 @@ export function TeamView(props: {
   onSendInvite?: () => void;
   onChangeRole?: (id: string, role: Role) => void;
   onRemove?: (id: string) => void;
+  onErase?: (one: NotErased) => void;
   onResend?: (id: string, fromConflict?: boolean) => void;
   onRevoke?: (id: string) => void;
   onReactivate?: (id: string, fromConflict?: boolean) => void;
@@ -784,6 +845,24 @@ export function TeamView(props: {
                   )}
                 </div>
 
+                {props.notErased?.map((one) => (
+                  <Notice
+                    key={one.id}
+                    role="alert"
+                    buttons={
+                      <Button
+                        small
+                        waiting={props.erasingId === one.id}
+                        onClick={() => props.onErase?.(one)}
+                      >
+                        Try again
+                      </Button>
+                    }
+                  >
+                    {one.name} is removed, but {LIST.format(one.what.map((what) => ERASED[what]))}{" "}
+                    could not be erased.
+                  </Notice>
+                ))}
                 {props.actionStatus?.scope === "member" && (
                   <p
                     className="settings-note"
@@ -989,7 +1068,7 @@ export function TeamView(props: {
         {confirmRemove && (
           <Question
             title={`Remove ${memberDisplayName(confirmRemove)}?`}
-            line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays."
+            line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays."
             no="Keep them"
             yes="Remove"
             danger
@@ -1020,7 +1099,7 @@ export function TeamView(props: {
         {confirmReactivate && (
           <Question
             title={`Reactivate ${memberDisplayName(confirmReactivate)}?`}
-            line="Restores their access as a Member and unpauses their main agent. Their schedules stay disabled until they turn them back on."
+            line="Restores their access as a Member and unpauses the agents that were on. Their schedules stay disabled until they turn them back on. They must connect their apps again."
             no="Keep removed"
             yes="Reactivate"
             onNo={() => setConfirmReactivate(undefined)}
