@@ -1116,7 +1116,7 @@ describe("the box", () => {
       expect([box(back).value, back.textContent?.includes(may)]).toEqual(["Order it", false]);
     });
 
-    it("nor one of a chat that the hub shows, as it is sure by then", async () => {
+    it("one of a chat that the hub shows says so too, as a late one is not on it yet", async () => {
       await dropped();
       const { at } = await open(
         { messages: [user("Order it")], resume: vi.fn(async () => {}) },
@@ -1124,7 +1124,7 @@ describe("the box", () => {
         saved,
       );
       await pass(60_000);
-      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", false]);
+      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", true]);
     });
   });
 

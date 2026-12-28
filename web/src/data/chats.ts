@@ -172,7 +172,7 @@ export type InBox = {
   files: readonly FilePart[];
   lost: readonly string[];
   unsure: readonly Unsure[];
-  /** What is in it was put back though the hub may have it, and no chat can show whether it does. */
+  /** What is in it was put back though the hub may have it, and nothing here can tell. */
   maybeSent: boolean;
 };
 /** The box of one conversation, which outlives the page it is drawn on. */

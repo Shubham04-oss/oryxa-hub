@@ -651,7 +651,7 @@ export function Conversation(props: {
     })();
   });
 
-  // What was on its way as the person left: in the chat until the hub shows it or is sure not to have it.
+  // What was on its way as the person left: in the chat until the hub shows it or has had the time to.
   const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
   const [looked, setLooked] = useState(false);
   useEffect(() => {
@@ -672,7 +672,7 @@ export function Conversation(props: {
         id,
         kept.filter((m) => !came.includes(m.id)),
       );
-    box.put(() => ({ unsure: [], maybeSent: pending.length > 0 && !saved.session }));
+    box.put(() => ({ unsure: [], maybeSent: pending.length > 0 }));
     putBack(
       box,
       pending.map(({ message: { text, files } }) => ({ text, files })),
