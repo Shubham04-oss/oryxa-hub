@@ -99,10 +99,11 @@ const hub = { person: "p1", state: "idle", down: false, calls: [] as string[] };
 
 beforeEach(() => {
   Object.assign(hub, { person: "p1", state: "idle", down: false, calls: [] });
+  forgetChats();
   sessionStorage.clear();
   localStorage.clear();
   vi.mocked(notify).mockClear();
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const asked = `${init.method} ${url.replace("/eve/v1/", "")}`;
     hub.calls.push(asked);
     if (hub.down) return Response.json({ code: "auth_unavailable" }, { status: 503 });
@@ -115,7 +116,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The open conversation c1 of the person signed in, with eve as `as` says. */
-async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string) {
+async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string, id = "c1") {
   eve.now = {
     messages: [],
     status: "idle",
@@ -138,7 +139,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
         <PanelProvider>
           <Looks />
           <Switches
-            first={<Conversation id="c1" saved={saved} reopen={reopen} />}
+            first={<Conversation id={id} saved={saved} reopen={reopen} />}
             then={undefined}
           />
           {beside}
@@ -735,9 +736,9 @@ describe("chat", () => {
     expect(html).toMatch(/<textarea[^>]*disabled/);
   });
 
-  it("403 person_removed: Not available, and only Sign out", async () => {
+  it("403 person_removed: says so, and only Sign out", async () => {
     const html = await chat({ failure: "removed", messages: [sent] });
-    expect(html).toContain("Not available.");
+    expect(html).toContain("You are no longer in this team.");
     expect(html).toContain("Sign out");
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain("Try again");
@@ -752,8 +753,18 @@ describe("chat", () => {
     expect(html).not.toContain("Sign out");
   });
 
-  it("disables sending while it catches up after a reload", async () => {
-    expect(await chat({ resuming: true })).toMatch(/<textarea[^>]*disabled/);
+  it("takes words but sends nothing while it catches up, and keeps the keyboard", async () => {
+    const onSend = vi.fn();
+    const props = { onSend, draft: "Hello" };
+    const at = await draw(
+      <Switches first={view(props)} then={view({ ...props, resuming: true })} />,
+    );
+    const box = at.querySelector("textarea") as HTMLTextAreaElement;
+    box.focus();
+    await act(async () => switchOver());
+    expect([box.disabled, document.activeElement === box]).toEqual([false, true]);
+    await key(box, "Enter");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("classifies failures", async () => {
@@ -822,6 +833,309 @@ describe("the box", () => {
     expect(at.textContent).toContain("Cannot reach your agent.");
   });
 
+  /** eve, which keeps what did not go through as a message of its own, one for every try. */
+  function refusing(...codes: string[]) {
+    const messages: object[] = [];
+    const send = vi.fn(async (message: string | { text?: string; filename?: string }[]) => {
+      const { ClientError } = await import("eve/client");
+      const text =
+        typeof message === "string"
+          ? message
+          : message.map((p) => p.text ?? `[file: ${p.filename}]`).join("\n");
+      const code = codes.shift();
+      messages.push({
+        id: `optimistic:${messages.length}:user`,
+        role: "user",
+        metadata: { optimistic: true, status: code ? "failed" : "submitted" },
+        parts: [{ type: "text", text }],
+      });
+      eve.now.messages = [...messages];
+      eve.redraw();
+      // eve holds on to what went wrong until the next one.
+      eve.now.error =
+        code && new ClientError(code === "invalid_token" ? 401 : 500, `{"code":"${code}"}`);
+      if (code) throw eve.now.error;
+      return { sessionId: "s1" };
+    });
+    return { send, messages };
+  }
+  const mine = (at: ParentNode) =>
+    [...at.querySelectorAll(".message-mine")].map((p) => p.textContent);
+
+  it("is the one place of what did not go through, however often it was tried", async () => {
+    const { at } = await open(refusing("no", "no"));
+    await attach(at, "a.pdf");
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
+    await press("button", "Try again", at);
+    expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    await press("button", "Try again", at);
+    expect([mine(at), box(at).value]).toEqual([["Hello\n[file: a.pdf]"], ""]);
+  });
+
+  it("nor is there a second one of what went after the sign-in was renewed", async () => {
+    const { at } = await open(refusing("invalid_token"));
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect([mine(at), box(at).value]).toEqual([["Hello"], ""]);
+  });
+
+  it("a message that the hub took and then refused is not in the box, so it stays", async () => {
+    const eves = refusing();
+    const { at } = await open(eves);
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await act(async () => {
+      eve.now.messages = eves.messages.map((m) => ({ ...m, metadata: { status: "failed" } }));
+      eve.redraw();
+    });
+    expect([mine(at), box(at).value]).toEqual([["Hello"], ""]);
+    expect(at.textContent).toContain("Not sent");
+  });
+
+  it("emptied by the person after that, Try again sends nothing older in its place", async () => {
+    const { send } = refusing("no");
+    const { at } = await open({ send });
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "");
+    await press("button", "Try again", at);
+    expect(send).toHaveBeenCalledOnce();
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
+  it("sending empties it for good, and the next new conversation starts with an empty one", async () => {
+    const { at, leave } = await open();
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "And one more thing");
+    await leave();
+    expect(box((await open({}, undefined, {}, "/", "c2")).at).value).toBe("");
+    expect(box((await open()).at).value).toBe("And one more thing");
+  });
+
+  it("has what did not go through, also when the person had left by then", async () => {
+    const { send, answers } = slowly();
+    const { at, leave } = await open({ send });
+    await attach(at, "a.pdf");
+    await type(box(at), "First");
+    await key(box(at), "Enter");
+    await leave();
+    const again = await open();
+    expect(box(again.at).value).toBe("");
+    await type(box(again.at), "Second");
+    await answers[0]?.refuse();
+    expect(box(again.at).value).toBe("First\n\nSecond");
+    expect(again.at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+  });
+
+  it("a first message the hub never heard of is in the next new conversation", async () => {
+    const { at, leave } = await open();
+    hub.down = true;
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect(box(at).value).toBe("Hello");
+    await leave();
+    expect(box((await open({}, undefined, {}, "/", "c2")).at).value).toBe("Hello");
+  });
+
+  it("the same after New chat was pressed: it is in that one, with what was typed there", async () => {
+    const usual = globalThis.fetch;
+    let refuse = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise((_, reject) => {
+            refuse = () => reject(new TypeError("away"));
+          })
+        : usual(url, init),
+    );
+    const { at, leave } = await open();
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "And this");
+    await leave();
+    const next = await open({}, undefined, {}, "/", "c2");
+    await type(box(next.at), "Something else");
+    await act(async () => refuse());
+    expect(box(next.at).value).toBe("Hello\n\nAnd this\n\nSomething else");
+    // Back at the first one's address it is the same box, not a second copy.
+    await next.leave();
+    expect(box((await open()).at).value).toBe("Hello\n\nAnd this\n\nSomething else");
+  });
+
+  it("two first messages that fail once New chat was pressed are both in the next new one", async () => {
+    const usual = globalThis.fetch;
+    const refuse: (() => void)[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise((_, reject) => refuse.push(() => reject(new TypeError("away"))))
+        : usual(url, init),
+    );
+    const { at, leave } = await open();
+    for (const words of ["First", "Second"]) {
+      await type(box(at), words);
+      await key(box(at), "Enter");
+    }
+    await leave();
+    const next = await open({}, undefined, {}, "/", "c2");
+    await act(async () => {
+      for (const no of refuse) no();
+    });
+    expect(box(next.at).value.split("\n\n").sort()).toEqual(["First", "Second"]);
+  });
+
+  describe("left before the hub has answered, which has eve drop the request", () => {
+    const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    /** Sends "Order it" where the hub has said the same before, and leaves. */
+    async function dropped(now: object = saved, as: object = { messages: [user("Order it")] }) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => void vi.useRealTimers());
+      let drop = () => {};
+      const send = () =>
+        new Promise((_, reject) => {
+          drop = () => reject(new DOMException("aborted", "AbortError"));
+        });
+      const { at, leave } = await open({ send, ...as }, undefined, now);
+      await type(box(at), "Order it");
+      await key(box(at), "Enter");
+      await leave();
+      await act(async () => drop());
+    }
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+    it("a message that the hub has is in the chat alone", async () => {
+      await dropped();
+      const messages = [user("Order it"), user("Order it")];
+      const { at } = await open({ messages, resume: vi.fn(async () => {}) }, undefined, saved);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await pass(60_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      expect(eve.now.resume).not.toHaveBeenCalled();
+    });
+
+    it("one that it does not have is shown until that is sure, and then in the box", async () => {
+      await dropped();
+      const resume = vi.fn(async () => {});
+      const { at } = await open({ messages: [user("Order it")], resume }, undefined, saved);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await pass(60_000);
+      expect(resume).toHaveBeenCalledOnce();
+      expect([mine(at), box(at).value]).toEqual([["Order it"], "Order it"]);
+    });
+
+    it("one like an earlier one is not lost where the chat had not caught up with that", async () => {
+      await dropped(saved, { error: new TypeError("away") });
+      const resume = vi.fn(async () => {});
+      const { at } = await open({ messages: [user("Order it")], resume }, undefined, saved);
+      await pass(60_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it"], "Order it"]);
+    });
+
+    it("one that comes late is not in the box, nor while the hub is away or a turn goes on", async () => {
+      await dropped();
+      const resume = vi.fn(async () => {});
+      const old = [user("Order it")];
+      const { at } = await open({ messages: old, status: "busy", resume }, undefined, saved);
+      const change = (now: object) =>
+        act(async () => {
+          Object.assign(eve.now, now);
+          eve.redraw();
+        });
+      await pass(60_000);
+      await change({ status: "idle", error: new TypeError("away") });
+      await pass(20_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await change({ error: undefined, messages: [...old, user("Order it")] });
+      await pass(60_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+    });
+
+    it("one that waited for the agent is in the chat too, and what waited behind it in the box", async () => {
+      hub.state = "paused";
+      let drop = () => {};
+      const send = vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            drop = () => reject(new DOMException("aborted", "AbortError"));
+          }),
+      );
+      const { at, leave } = await open({ send }, undefined, saved);
+      for (const words of ["And in euros?", "And in yen?"]) {
+        await type(box(at), words);
+        await key(box(at), "Enter");
+      }
+      hub.state = "idle";
+      await act(async () => void frameChanges.dispatchEvent(new Event("change")));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await leave();
+      await act(async () => drop());
+      const { at: back } = await open({ resume: vi.fn(async () => {}) }, undefined, saved);
+      expect([mine(back), box(back).value]).toEqual([["And in euros?"], "And in yen?"]);
+    });
+
+    it("the first of a chat is in the box, as the hub has no conversation to show it in", async () => {
+      await dropped({});
+      const { at } = await open({}, undefined, { agent: "a1" });
+      expect([mine(at), box(at).value]).toEqual([[], "Order it"]);
+    });
+
+    const may = "This may have been sent. If you send it again, it may run twice.";
+    it.each([
+      ["typed in", (at: ParentNode) => type(box(at), "Order it now")],
+      ["emptied", (at: ParentNode) => type(box(at), "")],
+      ["sent", (at: ParentNode) => key(box(at), "Enter")],
+    ])(
+      "the first of a chat says that it may be out already, until the box is %s",
+      async (_, act) => {
+        await dropped({});
+        const { at } = await open({}, undefined, { agent: "a1" });
+        expect([...at.querySelectorAll("[role=alert]")].map((e) => e.textContent)).toEqual([may]);
+        await act(at);
+        expect(at.textContent).not.toContain(may);
+      },
+    );
+
+    it("a file alone says so too, until it is taken out", async () => {
+      const send = async () => Promise.reject(new DOMException("aborted", "AbortError"));
+      const { at, leave } = await open({ send });
+      await attach(at, "notes.txt");
+      await press("button", "Send", at);
+      await leave();
+      const { at: back } = await open({}, undefined, { agent: "a1" });
+      expect(back.textContent).toContain(may);
+      await press("button", "Remove notes.txt", back);
+      expect(back.textContent).not.toContain(may);
+    });
+
+    it.each([
+      ["a dead connection", new TypeError("Failed to fetch")],
+      ["a refusal", Object.assign(new Error("no"), { status: 500, code: "no" })],
+      ["Cloudflare", Object.assign(new Error("no"), { status: 502, code: "http_error" })],
+    ])("the first of a chat that failed for sure does not: %s", async (_, error) => {
+      const { at, leave } = await open({ send: async () => Promise.reject(error) });
+      await type(box(at), "Order it");
+      await key(box(at), "Enter");
+      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", false]);
+      await leave();
+      const { at: back } = await open({}, undefined, { agent: "a1" });
+      expect([box(back).value, back.textContent?.includes(may)]).toEqual(["Order it", false]);
+    });
+
+    it("one of a chat that the hub shows says so too, as a late one is not on it yet", async () => {
+      await dropped();
+      const { at } = await open(
+        { messages: [user("Order it")], resume: vi.fn(async () => {}) },
+        undefined,
+        saved,
+      );
+      await pass(60_000);
+      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", true]);
+    });
+  });
+
   it("is drawn in the panel's foot while the browser fills the page", async () => {
     const foot = document.createElement("div");
     const { at } = await open({}, <PanelProbe />);
@@ -866,6 +1180,157 @@ describe("the box", () => {
     await act(async () => named("button", "Stop", again.at)?.focus());
     await over();
     expect(document.activeElement).toBe(box(again.at));
+  });
+});
+
+describe("a reply that lost the hub", () => {
+  const comeBack = () => act(async () => window.dispatchEvent(new Event("focus")));
+  const lost = () => ({ error: new TypeError("away"), resume: vi.fn(async () => {}) });
+
+  it("is caught up with once the hub is there again, and not before", async () => {
+    const { at } = await open(lost());
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    hub.down = true;
+    await comeBack();
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    hub.down = false;
+    await comeBack();
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+  });
+
+  it.each([502, 530])("is known by what stands before a hub that is down, a %i", async (status) => {
+    const { ClientError } = await import("eve/client");
+    const page = new ClientError(status, "<html>error code: 1033</html>");
+    const { at } = await open({ ...lost(), error: page });
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    await comeBack();
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+    // The hub's own word for a failure of its own is not that.
+    expect(classify(new ClientError(502, JSON.stringify({ code: "model_failed" })))).toBe("failed");
+  });
+
+  it("is left alone when the hub answers only after the person has gone, or it came back", async () => {
+    const usual = globalThis.fetch;
+    let answer = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.endsWith("/health")
+        ? new Promise((resolve) => {
+            answer = () => resolve(Response.json({ ok: true }));
+          })
+        : usual(url, init),
+    );
+    const { leave } = await open(lost());
+    await comeBack();
+    await leave();
+    await act(async () => answer());
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    await open(lost());
+    await comeBack();
+    await act(async () => {
+      eve.now.error = undefined;
+      eve.redraw();
+    });
+    await act(async () => answer());
+    expect(eve.now.resume).not.toHaveBeenCalled();
+  });
+
+  it("goes on once the person has emptied the box of what did not go", async () => {
+    const send = vi.fn(async () => {
+      eve.now.error = new TypeError("away");
+      throw eve.now.error;
+    });
+    const session = { sessionId: "s1", streamIndex: 4 };
+    const { at } = await open({ ...lost(), error: undefined, session, send });
+    const field = at.querySelector("textarea") as HTMLTextAreaElement;
+    await type(field, "Hello");
+    await press("button", "Send", at);
+    await type(field, "");
+    await press("button", "Try again", at);
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("a message that did not go waits for the person", async () => {
+    const send = vi.fn(async () => {
+      eve.now.error = new TypeError("away");
+      throw eve.now.error;
+    });
+    const { at } = await open({ ...lost(), error: undefined, send });
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Hello");
+    await press("button", "Send", at);
+    await comeBack();
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Try again after a reply that failed", () => {
+  const notes = { type: "file", mediaType: "text/plain", filename: "notes.txt" };
+  /** eve as it is once the turn that answered these parts has failed: of a file only its name is left. */
+  async function failed(parts: object[]) {
+    const { ClientError } = await import("eve/client");
+    return {
+      error: new ClientError(500, "{}"),
+      messages: [{ id: "u", role: "user", metadata: { turnId: "t1", status: "complete" }, parts }],
+      view: { deliveries: { d1: { turnId: "t1", status: "settled" } } },
+    };
+  }
+  const words = (text: string) => ({ type: "text", text });
+  const taken = () => vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" }));
+  const lastSent = () => vi.mocked(eve.now.send as () => void).mock.calls.at(-1);
+
+  it.each([["Read this"], [""]])("sends its files again too, with the words %j", async (text) => {
+    const { at } = await open({ send: taken() });
+    await attach(at, "notes.txt");
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, text);
+    await press("button", "Send", at);
+    const first = lastSent();
+    expect(JSON.stringify(first)).toContain("base64");
+    const now = await failed([...(text ? [words(text)] : []), notes]);
+    await act(async () => {
+      Object.assign(eve.now, now);
+      eve.redraw();
+    });
+    await press("button", "Try again", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+    expect(lastSent()).toEqual(first);
+    // It is on its way, so there is nothing to press a second time.
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
+  it("asks for a file that this page does not have, and sends nothing without it", async () => {
+    const { at } = await open({ send: taken(), ...(await failed([words("Read this"), notes])) });
+    await press("button", "Try again", at);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(at.querySelector("textarea")?.value).toBe("Read this");
+    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
+  it("asked for twice, the words and the name of the file are there once", async () => {
+    const now = await failed([words("Read this"), notes]);
+    const first = await open({ send: taken(), ...now });
+    await press("button", "Try again", first.at);
+    await first.leave();
+    // eve says again what went wrong, as the chat is opened again.
+    const { at } = await open({ send: taken(), ...now });
+    await press("button", "Try again", at);
+    expect(at.querySelector("textarea")?.value).toBe("Read this");
+    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+  });
+
+  it("does not take the files of another message for its own", async () => {
+    const { at } = await open({ send: taken() });
+    await attach(at, "other.txt");
+    await press("button", "Send", at);
+    const now = await failed([words("From another window"), notes]);
+    await act(async () => {
+      Object.assign(eve.now, now);
+      eve.redraw();
+    });
+    await press("button", "Try again", at);
+    expect(eve.now.send).toHaveBeenCalledOnce();
+    expect(at.textContent).toContain("Did not keep notes.txt.");
   });
 });
 
@@ -1475,14 +1940,14 @@ describe("who answers", () => {
     const { at } = await open({ send: await refusing("mac_not_connected") });
     await pick(at, "Our cloud", "Claude");
     await say(at);
-    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
     expect(at.querySelector("textarea")?.value).toBe(text);
     expect(eve.now.send).toHaveBeenCalledOnce();
     await press("button", "Carry on in our cloud", at);
     expect(eve.now.send).toHaveBeenCalledTimes(2);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
     expect(pill(at)).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe("");
   });
 
@@ -1516,7 +1981,7 @@ describe("who answers", () => {
     expect(eve.now.send).toHaveBeenCalledTimes(2);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
     expect(pill(at)).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
   });
 
   it("picking our cloud by hand answers the notice about the Mac, and keeps the message", async () => {
@@ -1526,9 +1991,9 @@ describe("who answers", () => {
     await say(at);
     // Codex is on the same Mac.
     await pick(at, "Claude", "Codex");
-    expect(at.textContent).toContain("isn't connected");
+    expect(at.textContent).toContain("is not connected");
     await pick(at, "Codex", "Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe(text);
     expect(eve.now.send).toHaveBeenCalledOnce();
   });
@@ -2088,6 +2553,38 @@ describe("who wrote what", () => {
     await say(at, "And you?");
     await chat.has("stop claude", "And you? to codex");
     expect(rows(at)).toEqual(["Stopped. You switched to Codex"]);
+  });
+
+  it("left and back while the stop is under way, it is in the box once and not in the chat", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    picked("codex");
+    const chat = going("mac/claude");
+    let drop = noop;
+    // eve fails the stop only once the hub has answered it, though the page was left long before.
+    const cancel = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          drop = () => reject(new DOMException("aborted", "AbortError"));
+        }),
+    );
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    const { at, leave } = await open({ ...chat.eve, cancel }, undefined, saved);
+    await say(at, "And you?");
+    expect(cancel).toHaveBeenCalledOnce();
+    await leave();
+    const resume = vi.fn(async () => {});
+    const { at: back } = await open({ ...chat.eve, status: "idle", resume }, undefined, saved);
+    const has = () => [
+      back.querySelector("textarea")?.value,
+      back.querySelector(".thread")?.textContent?.includes("And you?"),
+    ];
+    expect(has()).toEqual(["And you?", false]);
+    await act(async () => drop());
+    expect(has()).toEqual(["And you?", false]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(has()).toEqual(["And you?", false]);
+    expect(chat.did).toEqual([]);
   });
 
   it("goes only once the stop has taken hold, so the next one hears what was cut short", async () => {
@@ -3179,7 +3676,7 @@ describe("in-chat PageHeld browser recovery", () => {
       headers: { "x-oryxa-seat": "claude" },
     });
     expect(at.textContent).not.toContain("You have the browser right now");
-    expect(at.textContent).toContain("Your Mac app isn't connected right now.");
+    expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
     expect(at.querySelector("textarea")?.value).toBe("The page is yours again.");
     // Focus safely returns to the composer when PageHeldCard unmounts.
     expect(document.activeElement).toBe(at.querySelector("textarea"));
@@ -3189,6 +3686,6 @@ describe("in-chat PageHeld browser recovery", () => {
     await press("button", "Carry on in our cloud", at);
     expect(send).toHaveBeenLastCalledWith("The page is yours again.");
     expect(at.querySelector(".composer-seat")?.textContent).toBe("Our cloud");
-    expect(at.textContent).not.toContain("isn't connected");
+    expect(at.textContent).not.toContain("is not connected");
   });
 });

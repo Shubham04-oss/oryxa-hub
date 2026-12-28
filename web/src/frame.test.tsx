@@ -81,7 +81,7 @@ describe("app frame", () => {
       "Stand-in person",
     );
     const removed = renderToStaticMarkup(<Removed onSignOut={noop} />);
-    expect(removed).toContain("Not available.");
+    expect(removed).toContain("You are no longer in this team.");
     expect(removed).toContain("Sign out");
     expect(removed).not.toContain("<aside");
   });

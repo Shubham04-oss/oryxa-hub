@@ -382,8 +382,8 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
         </div>
         {refused && (
           <p className="settings-note" role="alert" ref={inView}>
-            Your browser doesn’t allow notifications here. Allow them in its settings, then turn
-            this on.
+            Your Mac does not allow notifications from Oryxa Hub. Allow them in System Settings,
+            then turn this on.
           </p>
         )}
       </div>

@@ -6,6 +6,7 @@ import {
   Navigate,
   Outlet,
   useLocation,
+  useNavigate,
 } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAgent } from "./agents.tsx";
@@ -20,6 +21,7 @@ import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { TodayPage } from "./pages/today.tsx";
+import { Notice } from "./ui.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -35,7 +37,15 @@ function Root() {
 }
 
 function NotFound() {
-  return isMacApp() ? <p>Not available.</p> : <MacOnlyPage />;
+  const navigate = useNavigate();
+  if (!isMacApp()) return <MacOnlyPage />;
+  return (
+    <main className="bare">
+      <Notice loud={{ label: "New chat", onPick: () => void navigate({ to: "/" }) }}>
+        This page does not exist.
+      </Notice>
+    </main>
+  );
 }
 
 const root = createRootRoute({

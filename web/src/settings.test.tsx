@@ -269,7 +269,7 @@ describe("notifications", () => {
     const inView = vi.spyOn(Element.prototype, "scrollIntoView");
     await press("switch", "Finished a task");
     expect(on("Finished a task")).toBe("false");
-    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("does not allow");
     // It stands under the switches, which a short window has no room for.
     expect(inView.mock.contexts).toEqual([page.querySelector("[role=alert]")]);
     answer = "granted";
@@ -282,7 +282,7 @@ describe("notifications", () => {
     await open();
     await press("switch", "Needs your yes");
     expect(on("Needs your yes")).toBe("false");
-    expect(page.querySelector("[role=alert]")?.textContent).toContain("doesn’t allow");
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("does not allow");
   });
 
   it("says when it is silent: the person's own quiet hours, or that they have none", async () => {
