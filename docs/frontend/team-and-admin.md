@@ -57,6 +57,9 @@
   - When `own_email = true` (`HUB_EMAIL_FROM` + `HUB_EMAIL_SET_ARN`), sends plain-text invite email via
     SES pointing at `https://hub.<domain>/invite?token=<token>` (never WorkOS's hosted AuthKit UI).
     Locally, `workos-stand-in.ts` prints the invite URL to stdout.
+  - Create and resend wait for the email and answer `emailed`: `false` when it did not go, though the
+    invitation is saved.
+  - An invitation counts as open for 7 days after it was last sent.
   - Resend & revoke always verify `inv.organizationId === workosOrgId` (`404 invitation_not_found` on
     mismatch — cross-org IDOR guard).
 
@@ -86,7 +89,9 @@
     `workos.userManagement.listInvitations({ email })` **before** checking `HUB_SIGNUP_ALLOW`:
     - 1 pending invite → auto-accepts, refreshes into that org, signs in.
     - 2+ pending invites → seals `__Host-hub_pending` and shows `choose_organization`.
-    - 0 pending invites → falls through to `HUB_SIGNUP_ALLOW`.
+    - 0 pending invites, and removed from a team before (an `inactive` WorkOS membership) →
+      `403 person_removed`: "You are no longer in this team."
+    - 0 pending invites otherwise → falls through to `HUB_SIGNUP_ALLOW`.
 - **`HUB_SIGNUP_ALLOW` integrity:** Invited users join **only** the inviting organization; they never
   reach `name_team` or `POST /auth/team`, so closed sign-up stays airtight.
 
@@ -113,13 +118,18 @@
   - Immediate lockout on the very next HTTP call (`personFor` rejects `removed_at is not null`).
   - Post-commit WorkOS cleanup: `deactivateOrganizationMembership` + revokes active WorkOS sessions
     **strictly filtered to `session.organizationId === workosOrgId`** (never touching the user's
-    sessions in other organizations) + best-effort Composio account revocation.
+    sessions in other organizations).
+  - Then it erases what they leave outside our database: their app sign-ins, their cloud computer and
+    their memory. The answer names what failed (`failed: ["apps" | "files" | "memory"]`), and
+    `POST /hub/team/members/:id/erase` tries it all again for as long as they are removed.
+  - A reply of theirs still running stops at its next step and is not kept in memory
+    ([auth.md](../auth.md), 3.3).
 - **Reactivate (`POST /hub/team/members/:id/reactivate`):**
   - Explicit reactivation (rather than re-inviting) preserves `identity`'s unique key, `agent_one_main`,
     and existing history.
   - Defaults to `role: "member"` (least privilege). Reactivates WorkOS membership **first** (fail-closed),
-    then clears `person.removed_at`, unpauses the main agent, and leaves schedules disabled until the
-    person re-enables them.
+    then clears `person.removed_at`, unpauses the agents that the removal paused (one paused before it
+    stays paused), and leaves schedules disabled until the person re-enables them.
 
 ### Database Migrations
 - **`db/migrations/0008_team_and_invitations.sql`:**
@@ -151,11 +161,12 @@
 | --- | --- | --- | --- | --- |
 | `GET team/members` | `member` (`?status=removed` → `admin`) | — | `{ members: [{ id, displayName, title, email, role, timeZone, status, createdAt, removedAt }], emailsUnavailable? }` | — |
 | `PATCH team/members/:id` | `owner` | `{ role }` | `{ ok, member }` (`409 last_owner`, `409 already_removed`) | `member.role_changed` |
-| `DELETE team/members/:id` | `admin` (`member` only) / `owner` | — | `{ ok }` (`409 cannot_remove_self`, `409 last_owner`) | `member.removed` (+ `agent.changed`) |
-| `POST team/members/:id/reactivate` | `admin` (`member` only) / `owner` | `{ role? }` | `{ ok, member }` (`409 already_active`) | `member.reactivated` (+ `agent.changed`) |
+| `DELETE team/members/:id` | `admin` (`member` only) / `owner` | — | `{ ok, failed }` (`409 cannot_remove_self`, `409 last_owner`) | `member.removed` (+ `sandbox.wiped`, `memory.cleared`) |
+| `POST team/members/:id/erase` | `admin` (`member` only) / `owner` | — | `{ ok, failed }` (`409 member_already_active`) | `sandbox.wiped`, `memory.cleared` |
+| `POST team/members/:id/reactivate` | `admin` (`member` only) / `owner` | `{ role? }` | `{ ok, member }` (`409 already_active`) | `member.reactivated` |
 | `GET team/invitations` | `admin` | — | `{ invitations: [{ id, email, role, state, invitedBy, inviterName, expiresAt, createdAt }] }` | — |
-| `POST team/invitations` | `admin` (`member` only) / `owner` | `{ email, role? }` | `201 { ok, invitation }` (`409 already_member`, `409 member_removed`, `409 invitation_exists`, `429 slow_down`) | `invitation.created` |
-| `POST team/invitations/:id/resend` | `admin` / `owner` | — | `{ ok, invitation }` (`404 invitation_not_found`, `409 invitation_not_pending`) | `invitation.resent` |
+| `POST team/invitations` | `admin` (`member` only) / `owner` | `{ email, role? }` | `201 { ok, invitation, emailed }` (`409 already_member`, `409 member_removed`, `409 invitation_exists`, `429 slow_down`) | `invitation.created` |
+| `POST team/invitations/:id/resend` | `admin` / `owner` | — | `{ ok, invitation, emailed }` (`404 invitation_not_found`, `409 invitation_not_pending`) | `invitation.resent` |
 | `DELETE team/invitations/:id` | `admin` / `owner` | — | `{ ok }` | `invitation.revoked` |
 | `GET org` / `PATCH org` | `admin` *(or `owner`, Dec #5)* | `{ name }` | `{ organization: { id, name, createdAt } }` | `org.changed` |
 | `POST org/transfer-ownership` | `owner` | `{ targetPersonId, demoteSelfTo? }` | `{ ok }` (`409 target_is_self`, `409 already_removed`) | `ownership.transferred` |
@@ -195,13 +206,15 @@
   - *Owner only:* Role `Menu` (`PATCH /team/members/:id`; disabled on self if sole owner; inline error on
     `409 last_owner`).
   - *Owner (any non-self) & Admin (`member` only):* **Remove** → `<Question danger>` explaining:
-    `"Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays."`
+    `"Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays."`
+    When something could not be erased, a notice stays: `"Noor is removed, but their memory could not be erased."` + **Try again**.
 - **Invite Teammate (`owner` & `admin`):** Email input + role `Menu` (`Member`; `Admin` shown to `owner`
   only) + **Send invite**.
   - `409 already_member`: `"Already on the team."`
   - `409 member_removed`: `"This person was removed."` + inline **Reactivate** button.
   - `409 invitation_exists`: `"An invite is already pending for this email."` + inline **Resend** button.
   - `429 slow_down`: `"Too many invites sent. Wait a few minutes."`
+  - `emailed: false`: `"The invitation was saved, but the email did not go."` + inline **Resend** button.
 - **Pending Invitations (`owner` & `admin`):** Email, role, inviter name, relative expiry
   (`"Expires in 5 days"`), **Resend**, and **Revoke** (`<Question>`). Empty: `"No pending invitations."`
 - **Removed Members (collapsible, `owner` & `admin`):** Loads `GET /team/members?status=removed`; shows
@@ -213,7 +226,7 @@
   toggle → `<Question danger word="transfer">` → `POST /org/transfer-ownership` + session reload.
 
 ### D. Settings → Usage & Audit (`/settings`, tab `activity` — `owner` & `admin` only)
-- **Usage:** Range selector (`7d`, `30d`, `90d`), summary counters (turns, input/output/cached tokens),
+- **Usage:** Counts stopped and failed replies too. Range selector (`7d`, `30d`, `90d`), summary counters (turns, input/output/cached tokens),
   daily trend, breakdown by teammate (`(Removed)` label when applicable) and by model. Empty:
   `"No usage recorded in this period."`
 - **Audit Log:** Filters for event group & teammate, newest-first list (timestamp in viewer's timezone,

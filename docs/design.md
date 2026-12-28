@@ -89,7 +89,7 @@ Two simple controls per agent:
 | Usage and audit | Our database, written only by event consumers |
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
 | Secrets | AWS Secrets Manager |
-| A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal |
+| A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal (a wipe that fails is said, and can be tried again) |
 | What a person opens and signs in to in the Mac app's own Browser | That Mac, apart for each person. Never copied up |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
