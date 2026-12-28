@@ -131,6 +131,8 @@ export function classify(error: unknown): Failure {
     if (status === 403 && code === "organization_required") return "no-organization";
     if (status === 403 && code === "person_removed") return "removed";
     if (status === 503 && code === "auth_unavailable") return "unreachable";
+    // Not the hub's own words: Cloudflare or the load balancer, while the hub is restarted.
+    if (status >= 502 && code === "http_error") return "unreachable";
     if (code === "session_stranded") return "stranded";
     if (status === 409 && code === "mac_not_connected") return "no-mac";
     if (status === 409 && code === "agent_paused") return "off";

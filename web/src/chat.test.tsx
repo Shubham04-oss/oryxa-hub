@@ -993,6 +993,17 @@ describe("a reply that lost the hub", () => {
     expect(eve.now.resume).toHaveBeenCalledOnce();
   });
 
+  it.each([502, 530])("is known by what stands before a hub that is down, a %i", async (status) => {
+    const { ClientError } = await import("eve/client");
+    const page = new ClientError(status, "<html>error code: 1033</html>");
+    const { at } = await open({ ...lost(), error: page });
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    await comeBack();
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+    // The hub's own word for a failure of its own is not that.
+    expect(classify(new ClientError(502, JSON.stringify({ code: "model_failed" })))).toBe("failed");
+  });
+
   it("a message that did not go waits for the person", async () => {
     const send = vi.fn(async () => {
       eve.now.error = new TypeError("away");
