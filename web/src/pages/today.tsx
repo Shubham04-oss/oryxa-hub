@@ -2,7 +2,9 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { isCode } from "../data/auth.ts";
+import { useTimeZone } from "../data/frame.ts";
 import type { OpenItem } from "../data/inbox.ts";
+import { datesIn } from "../data/settings.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
 import {
   type Answer,
@@ -38,6 +40,7 @@ export function TodayView(props: {
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
+  const dates = datesIn(useTimeZone());
   return (
     <div className="page">
       <h1>Today</h1>
@@ -81,7 +84,7 @@ export function TodayView(props: {
                         </Link>
                         <span className="caption finished-words">{chat.summary}</span>
                       </span>
-                      <span className="caption" title={new Date(chat.at).toLocaleString()}>
+                      <span className="caption" title={dates.when(Date.parse(chat.at))}>
                         {waited(chat.at)} ago
                       </span>
                     </li>

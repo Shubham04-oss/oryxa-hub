@@ -1,5 +1,7 @@
 // What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
 // picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
+import { timeZoneNow } from "./frame.ts";
+import { datesIn } from "./settings.ts";
 
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
@@ -234,14 +236,15 @@ export function momentOf(said: string, timeZone?: string): string | undefined {
   }
 }
 
-/** "Tue 18:00", or "29 Dec 18:00" once a day's name could mean today. Null when it isn't a time. */
+/**
+ * "Tue 18:00", or "29 Dec, 18:00" once a day's name could mean today, by the person's own clock
+ * (`useLooks` draws it again when that is known). Null when it isn't a time.
+ */
 export function comesBack(until: string | undefined, now = Date.now()): string | null {
-  const at = new Date(until ?? "");
-  if (Number.isNaN(at.getTime())) return null;
-  const near = at.getTime() - now < 6 * 24 * 3_600_000;
-  const day = at.toLocaleDateString(
-    "en-GB",
-    near ? { weekday: "short" } : { day: "numeric", month: "short" },
-  );
-  return `${day} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  const at = Date.parse(until ?? "");
+  if (Number.isNaN(at)) return null;
+  const timeZone = timeZoneNow();
+  const { time, when } = datesIn(timeZone, now);
+  if (at - now >= 6 * 24 * 3_600_000) return when(at);
+  return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
 }

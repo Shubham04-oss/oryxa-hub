@@ -55,20 +55,40 @@ export function onUnsaved(person: string, hear: (profile?: Profile) => void) {
   return () => unsaved.removeEventListener("change", listen);
 }
 
-/** "14:30" in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
-export function timeIn(zone: string, at = Date.now()): string {
-  const read = (timeZone?: string) =>
-    new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZone,
-    }).format(at);
+/** Writes in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
+function writer(zone: string | undefined, how: Intl.DateTimeFormatOptions) {
   try {
-    return read(zone || undefined);
+    return new Intl.DateTimeFormat("en-GB", { ...how, timeZone: zone || undefined });
   } catch {
-    return read();
+    return new Intl.DateTimeFormat("en-GB", how);
   }
+}
+
+const clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
+
+/** "14:30" in that time zone. */
+export const timeIn = (zone: string, at = Date.now()) => writer(zone, clock).format(at);
+
+/**
+ * How the app writes every date and time, in that time zone. One for a whole list: making it takes far
+ * longer than using it.
+ */
+export function datesIn(zone?: string, now = Date.now()) {
+  const time = writer(zone, clock);
+  const date = writer(zone, { day: "numeric", month: "short" });
+  const year = writer(zone, { year: "numeric" });
+  /** "22 Dec", or "22 Dec 2025" when that is not this year. */
+  const day = (at: number) => {
+    if (Number.isNaN(at)) return "";
+    const [its, ours] = [year.format(at), year.format(now)];
+    return its === ours ? date.format(at) : `${date.format(at)} ${its}`;
+  };
+  return {
+    time: time.format,
+    day,
+    /** "22 Dec, 14:30" */
+    when: (at: number) => day(at) && `${day(at)}, ${time.format(at)}`,
+  };
 }
 
 /** Whether it is the person's quiet hours, which may run past midnight. */

@@ -1,6 +1,7 @@
 // The person's own Claude and Codex as the page draws them, in Settings, the message box and the chat:
 // the logo, what the Mac says of each in words, and the button that helps.
 import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
+import { useTimeZone } from "./data/frame.ts";
 import {
   type App,
   check,
@@ -78,6 +79,8 @@ export function useHasCome(time: string | undefined): boolean {
 
 /** What the Mac says of both. A plan whose time has come is not used up any more. */
 export function useLooks(mac: ThisMac | undefined): Looks {
+  // For `comesBack`, which says it in their time.
+  useTimeZone();
   const now = () => looksOf(mac);
   const listen = useCallback((tell: () => void) => onLooks(mac, tell), [mac]);
   const { claude, codex } = useSyncExternalStore(listen, now, now);

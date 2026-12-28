@@ -2,8 +2,9 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { frameChanged } from "../data/frame.ts";
+import { frameChanged, useTimeZone } from "../data/frame.ts";
 import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { datesIn } from "../data/settings.ts";
 import { useFocusKept } from "../panel.tsx";
 import {
   type Answer,
@@ -122,6 +123,7 @@ function Items(props: {
   onAnswer: (id: string, answer: Answer) => void;
 }) {
   const { open, decided } = props.inbox;
+  const dates = datesIn(useTimeZone());
   const [item, show] = useShown(open, props.states);
   const [place, kept] = useKeyboardKept();
   const detail = useRef<HTMLDivElement>(null);
@@ -175,7 +177,7 @@ function Items(props: {
                   <span className="list-row-text">
                     <span className="list-row-top">
                       <span className="trunc">{done.title}</span>
-                      <span className="caption" title={new Date(done.at).toLocaleString()}>
+                      <span className="caption" title={dates.when(Date.parse(done.at))}>
                         {waited(done.at)} ago
                       </span>
                     </span>

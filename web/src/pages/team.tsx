@@ -4,6 +4,8 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole, isCode, type Role } from "../data/auth.ts";
+import { useTimeZone } from "../data/frame.ts";
+import { datesIn } from "../data/settings.ts";
 import {
   changeMemberRole,
   errorId,
@@ -69,13 +71,6 @@ export function expiresIn(iso: string, now = Date.now()): string {
   if (hours < 24) return hours === 1 ? "Expires in 1 hour" : `Expires in ${hours} hours`;
   const days = Math.ceil(hours / 24);
   return days === 1 ? "Expires in 1 day" : `Expires in ${days} days`;
-}
-
-function formatRemovedDate(iso: string | null): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(ms);
 }
 
 export type InviteFeedback =
@@ -471,6 +466,7 @@ export function TeamView(props: {
   onRevoke?: (id: string) => void;
   onReactivate?: (id: string, fromConflict?: boolean) => void;
 }) {
+  const dates = datesIn(useTimeZone());
   const [confirmOwner, setConfirmOwner] = useState<TeamMember>();
   const [confirmRemove, setConfirmRemove] = useState<TeamMember>();
   const [confirmRevoke, setConfirmRevoke] = useState<TeamInvitation>();
@@ -915,7 +911,7 @@ export function TeamView(props: {
                         <div className="settings-box">
                           {props.removedLoad.data.map((member) => {
                             const name = memberDisplayName(member);
-                            const removedDate = formatRemovedDate(member.removedAt);
+                            const removedDate = dates.day(Date.parse(member.removedAt ?? ""));
                             const meta = [
                               member.email === name ? null : member.email,
                               removedDate ? `Removed ${removedDate}` : null,

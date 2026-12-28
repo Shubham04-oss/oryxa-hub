@@ -3,6 +3,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { ChatSummary } from "./data/chats.ts";
+import { datesIn } from "./data/settings.ts";
 import { Empty, Icon } from "./ui.tsx";
 
 export type Day = "Today" | "Yesterday" | "Earlier";
@@ -19,8 +20,7 @@ export function byDay(
 ): { day: Day; sessions: Session[] }[] {
   // Swedish writes a date as 2026-12-22, which sorts and is read back as it stands.
   const date = new Intl.DateTimeFormat("sv", { timeZone });
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone, timeStyle: "short" });
-  const short = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" });
+  const their = datesIn(timeZone, now);
   const today = date.format(now);
   const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
   const days: { day: Day; sessions: Session[] }[] = [
@@ -33,16 +33,9 @@ export function byDay(
     const on = date.format(when);
     // A hub whose clock runs ahead of this one is still today.
     const n = on >= today ? 0 : on === yesterday ? 1 : 2;
-    const year = on.slice(0, 4);
     const at =
       // Less than nothing too: the list can be newer than the last tick of `useNow`.
-      now - when < 60_000
-        ? "Now"
-        : n < 2
-          ? time.format(when)
-          : year === today.slice(0, 4)
-            ? short.format(when)
-            : `${short.format(when)} ${year}`;
+      now - when < 60_000 ? "Now" : n < 2 ? their.time(when) : their.day(when);
     days[n]?.sessions.push({ id, title, at });
   }
   return days.filter(({ sessions }) => sessions.length > 0);
