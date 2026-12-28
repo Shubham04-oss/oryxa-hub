@@ -1016,7 +1016,7 @@ export function toolRow(
   if (no) {
     const onlyLooked = calls.every((c) => c.state !== "completed" || broke(c) || isLook(c.name));
     if (!declined(no))
-      return row(upper([did, saidMidway(no), "refused"].filter(Boolean).join(", ")));
+      return row(did ? `${did}, ${saidMidway(no)}, refused` : `${doing(no)}, refused`);
     if (!onlyLooked) return row(`${did}, then you said no`);
     const so = isActing(no.name) ? "it only looked" : "nothing changed";
     return row(`You said no, so ${so}`);

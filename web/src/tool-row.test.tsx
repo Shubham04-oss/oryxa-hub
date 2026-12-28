@@ -824,6 +824,8 @@ describe("tool row", () => {
     const step = (outcome: string) =>
       toolRow([ran("curl a.co", undefined, { ...no, interaction: { outcome } })], false)?.steps[0];
     expect(step("declined")).toMatchObject({ text: "curl a.co", meta: "you said no" });
+    // As it was written, also where it begins the line.
+    expect(says([ran("curl a.co", undefined, no)])).toBe("curl a.co, refused");
     expect(says([ran("npm test"), ran("npm run build")])).toBe("Ran 2 commands");
   });
 
