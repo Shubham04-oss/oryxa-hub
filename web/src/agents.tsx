@@ -35,8 +35,8 @@ export type AgentView = {
   name: string;
   /** The person has given it a name. */
   named: boolean;
-  /** The colour of its planet, as a CSS filter. */
-  tint: string;
+  /** Which of the six it looks like (`Mascot` in ui.tsx). */
+  character: number;
   job: string;
   instructions: string;
   permission: Permission;
@@ -71,15 +71,18 @@ export type Agents = {
 
 const isMain = (agent: Agent) => agent.kind === "main";
 
-// The canvas gives the first three; the rest keep apart from them and from each other.
-// ponytail: by place in the list, so removing one moves the colours after it up. A colour kept by the
-// hub would stay.
-const hues = [0, 130, 285, 60, 215, 330];
-
-const tintOf = (agent: Agent, index: number, named: boolean) => {
-  if (!isMain(agent) && !named) return "grayscale(1)";
-  const hue = hues[index % hues.length];
-  return hue ? `hue-rotate(${hue}deg)` : "none";
+/** Each agent's character, for the list with the oldest first: 0 is the main one's alone. */
+// ponytail: two whose ids ask for the same one are told apart by age, so removing the older gives the
+// newer its look. One kept by the hub would stay.
+const charactersOf = (agents: readonly Agent[]) => {
+  const taken: number[] = [];
+  for (const agent of agents) {
+    const own = [...agent.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
+    const wishes = [0, 1, 2, 3, 4].map((step) => 1 + ((own + step) % 5));
+    const free = wishes.find((character) => !taken.includes(character));
+    taken.push(isMain(agent) ? 0 : (free ?? wishes[0]));
+  }
+  return taken;
 };
 
 const AgentsContext = createContext<Agents | undefined>(undefined);
@@ -206,6 +209,7 @@ export function AgentsProvider(props: {
   const chat = useOpenChat();
   if (chat.id && chat.agent && !told[chat.id]) learn(chat.id, chat.agent);
   const value = useMemo<Agents>(() => {
+    const characters = charactersOf(rows ?? []);
     const view = (agent: Agent, index: number): AgentView => {
       const main = isMain(agent);
       const named = agent.name !== UNNAMED[agent.kind];
@@ -214,7 +218,7 @@ export function AgentsProvider(props: {
         main,
         name: main && !named ? "Your agent" : agent.name,
         named,
-        tint: tintOf(agent, index, named),
+        character: characters[index],
         job: agent.job,
         instructions: agent.instructions,
         permission: agent.permission,
@@ -237,7 +241,7 @@ export function AgentsProvider(props: {
           main: true,
           name: "Your agent",
           named: false,
-          tint: "none",
+          character: 0,
           job: "",
           instructions: "",
           permission: "ask",

@@ -123,21 +123,21 @@ later one may lean on an earlier one:
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | Today and Inbox |
 
-Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; only agents'
-planets and teammates' faces have another colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
+Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; only agents
+and teammates' faces have another colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
 Motion runs only when the person has not asked for less.
 
 The shared pieces are in `src/ui.tsx` (buttons, icons, notices, the card that asks), `src/menu.tsx`
 and `src/question.tsx`. A link that does a button's work takes the button's classes, `btn do small`.
 
-The pictures in `public/` are the design's own, copied byte for byte from the assets of its first
-canvas, "Oryxa Hub home":
+`public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
+"Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
 
-| File | What | Artifact asset |
-| --- | --- | --- |
-| `agent-main.svg` | An agent (the planet), turned to a colour of its own by `src/agents.tsx` | `ef9ae6f58622fe1d6c6345bd68811d86` |
-| `agent-specialist.svg` | The moon, in the day dial and on the pages outside the frame | `86b61e9ce563d041c405b49c06a4260a` |
-| `comet.svg` | The comet mark | `881e4b9750859dbdaf3debfe2ccba94a` |
+How the agents look is newer than the canvas, and lives in `mascot/`: six characters, each in six
+states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and
+the little ball beside it (`drop.webp`). `mascot/render.py` draws them all and says how to run it: by
+hand, when a state or a character is new, never in the build. `src/agents.tsx` gives each agent its
+character, and `Mascot` in `src/ui.tsx` shows the picture for what it is doing.
 
 ## Inside the Mac app
 
@@ -224,7 +224,8 @@ src/notify.ts          the browser's notifications: a yes is needed, a task is d
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
 src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it
-public/                the design's pictures (see "Where to restyle")
+mascot/                how the agents look, and what draws it (see "Where to restyle")
+public/                the comet mark
 ```
 
 Settings has a This Mac tab there, when the app gives the page its bridge, `window.thisMac`

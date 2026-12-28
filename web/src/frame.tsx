@@ -2,7 +2,7 @@
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
+import { AgentPanel, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
@@ -32,7 +32,7 @@ import { useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
-import { planet, Side } from "./side.tsx";
+import { Side } from "./side.tsx";
 import {
   Icon,
   IconButton,
@@ -41,6 +41,7 @@ import {
   NotAvailable,
   Notice,
   narrow,
+  OpenAgent,
   Unreachable,
   useAgain,
   useFresh,
@@ -274,6 +275,8 @@ export function FrameView(props: {
     onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
+  const { reachable, chats } = props;
+  const stateOf = useAgentStates({ reachable, chats, waiting: frame?.waiting });
 
   const { open, leave } = panel;
   const now = useRef(panel);
@@ -338,14 +341,13 @@ export function FrameView(props: {
   /** What the page and the panel share: the window, without the sidebar where that is beside them. */
   const room = () => (globalThis.innerWidth || 1280) - panel.sideWidth;
   const share = (100 * panel.widths[kind]) / room();
-  return (
+  const state = stateOf(agent);
+  const app = (
     <div
       className="app"
       data-panel={open ? "open" : "closed"}
       data-side={panel.side || undefined}
       data-wide={wide || undefined}
-      // Every planet in the frame is the open agent's; the sidebar gives each its own.
-      style={planet(agent.tint)}
     >
       <header className="app-header">
         <IconButton
@@ -382,6 +384,7 @@ export function FrameView(props: {
         person={props.person}
         name={name}
         inboxCount={openCount}
+        stateOf={stateOf}
         team={props.team}
         onSignOut={props.onSignOut}
       />
@@ -449,7 +452,7 @@ export function FrameView(props: {
           >
             <AgentPanel
               drafts={drafts}
-              reachable={props.reachable}
+              state={state}
               chats={props.chats}
               onOlder={props.onOlder}
               chatId={onChat ? chatId : undefined}
@@ -460,4 +463,5 @@ export function FrameView(props: {
       </Group>
     </div>
   );
+  return <OpenAgent value={{ character: agent.character, state }}>{app}</OpenAgent>;
 }

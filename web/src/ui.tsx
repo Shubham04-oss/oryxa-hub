@@ -3,10 +3,12 @@
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import {
   type ComponentProps,
+  createContext,
   type ReactElement,
   type ReactNode,
   type Ref,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -196,17 +198,76 @@ export function Unreachable({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** An agent's picture: the planet for the main agent, a moon for a specialist. */
-export function Mascot(props: { kind?: "main" | "specialist"; size: number; className?: string }) {
-  // Its base is "/" on the web, and the page's own folder in the Mac app's local window.
-  const src = `${import.meta.env.BASE_URL}agent-${props.kind ?? "main"}.svg`;
+/** What each state is called in the names of its pictures. */
+const poses = {
+  Idle: "idle",
+  Working: "working",
+  Waiting: "waiting",
+  Off: "off",
+  "Cannot be reached": "gone",
+  "Did not work": "bad",
+};
+
+/** What an agent is doing, in the words that every place says it with (`stateOf` in agent-panel.tsx). */
+export type AgentState = keyof typeof poses;
+
+/** The addresses of what mascot/render.py draws. As files: inlined, all of them would come with the page. */
+const pictures = import.meta.glob<string>("../mascot/*.webp", {
+  eager: true,
+  query: "?no-inline",
+  import: "default",
+});
+const picture = (name: string) => pictures[`../mascot/${name}.webp`];
+
+const pictureOf = (character: number, state: AgentState, size: number) => {
+  const name = `${character}-${poses[state]}`;
+  // The small ones have a larger face, and the first character a finer picture for where it is large.
+  if (size <= 34) return picture(`${name}-small`);
+  return picture(size >= 100 && name === "0-idle" ? "hero" : name);
+};
+
+/** The little ball beside the big one, and what marks now on the day's dial. */
+export const drop = picture("drop");
+
+// Held, so the browser keeps them.
+const held = new Map<string, HTMLImageElement>();
+/** Fetches an agent's own pictures: the next is there before it is shown, and with the hub away too. */
+export function preload(character: number) {
+  for (const state of Object.keys(poses) as AgentState[]) {
+    for (const src of [26, 84].map((size) => pictureOf(character, state, size))) {
+      if (held.has(src)) continue;
+      const image = new Image();
+      image.src = src;
+      held.set(src, image);
+    }
+  }
+}
+
+/** The agent that a place shows when it names none: in the frame the open one, elsewhere the first. */
+export const OpenAgent = createContext<{ character: number; state: AgentState }>({
+  character: 0,
+  state: "Idle",
+});
+
+/** An agent's picture. The word for its state is for whoever draws it to say beside it. */
+export function Mascot(props: {
+  character?: number;
+  state?: AgentState;
+  size: number;
+  className?: string;
+}) {
+  const open = useContext(OpenAgent);
+  const { character = open.character, state = open.state, size } = props;
   return (
     <img
       className={props.className ?? "mascot"}
-      src={src}
+      data-state={state}
+      src={pictureOf(character, state, size)}
       alt=""
-      width={props.size}
-      height={props.size}
+      width={size}
+      height={size}
+      // With the words beside it, never a moment later.
+      decoding="sync"
     />
   );
 }

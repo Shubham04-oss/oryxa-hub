@@ -137,13 +137,23 @@
   color: var(--ink);
 }
 
-.side-planet {
-  opacity: 0.65;
+.side-mascot {
+  opacity: 0.78;
   transition: opacity 0.15s ease;
 }
 
-.side-pick[aria-pressed="true"] > .side-planet {
+/* Who needs the person is never dimmed, picked or not. */
+.side-mascot:is([data-state="Waiting"], [data-state="Did not work"]),
+.side-pick[aria-pressed="true"] > .side-mascot {
   opacity: 1;
+}
+
+.side-says[data-state="Waiting"] {
+  color: var(--ink);
+}
+
+.side-says[data-state="Did not work"] {
+  color: var(--status-refused);
 }
 
 /* What can be done with it stands where its state is said, so that makes room. */
@@ -166,12 +176,16 @@
 
 @media (hover: hover) {
   .side-agent:hover > .side-act,
-  .side-agent:hover > .side-pick > .side-planet {
+  .side-agent:hover > .side-pick > .side-mascot {
     opacity: 1;
   }
 
   .side-agent:hover > .side-pick {
     padding-right: 32px;
+  }
+
+  .side-agent:hover > .side-pick:not([aria-pressed="true"]) {
+    color: var(--ink-soft);
   }
 
   .side-agent:hover .side-says {
@@ -452,37 +466,27 @@
 /* Who it is and how it is doing. */
 .face {
   position: relative;
-  display: grid;
   flex-shrink: 0;
-  place-items: center;
   width: 84px;
   height: 84px;
-  isolation: isolate;
 }
 
-/* Its disc, with a bite for the pencil: a painted ring would show on the Mac's clear panel. */
-.face::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: #0000002e;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--wash-strong);
-  -webkit-mask-image: radial-gradient(circle at 74px 70px, transparent 16.5px, #000 17.5px);
-  mask-image: radial-gradient(circle at 74px 70px, transparent 16.5px, #000 17.5px);
-}
-
-.face[data-off] .mascot {
-  opacity: 0.5;
-}
-
+/* Beside the body, and never on it. */
 .face .icon-button {
   position: absolute;
-  right: -4px;
-  bottom: 0;
+  right: -13px;
+  bottom: 1px;
+  width: 22px;
+  height: 22px;
   color: var(--ink);
   background: #3a3a3a;
+}
+
+/* It can be pressed a little round it too. */
+.face .icon-button::after {
+  position: absolute;
+  inset: -3px;
+  content: "";
 }
 
 .face-name {
@@ -527,28 +531,12 @@
   color: var(--ink-muted);
 }
 
-.face-state::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  background: var(--ink-faint);
-  border-radius: 50%;
-}
-
 .face-dot {
   color: var(--ink-faint);
 }
 
-.face-state[data-state="Working"]::before {
-  background: var(--ink);
-}
-
-.face-state[data-state="Cannot be reached"] {
+.face-state[data-state="Did not work"] > :first-child {
   color: var(--status-refused);
-}
-
-.face-state[data-state="Cannot be reached"]::before {
-  background: var(--status-refused);
 }
 
 /* What the panel shows: one button, which opens into one for each. */

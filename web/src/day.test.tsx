@@ -133,10 +133,10 @@ describe("the dial", () => {
     expect(arc("00:00", "06:00")).toBe("M170.00 20.00 A150 150 0 0 1 320.00 170.00");
   });
 
-  it("puts the moon at now in the person's zone, where it may be tomorrow already", async () => {
+  it("puts the little ball at now in the person's zone, where it may be tomorrow already", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-12-22T13:15:00Z"), toFake: ["Date"] });
     await show({ ...asha, timeZone: "Pacific/Auckland" });
-    expect(page.querySelector(".day-moon")?.getAttribute("alt")).toBe("Now, 02:15");
+    expect(page.querySelector(".day-now")?.getAttribute("alt")).toBe("Now, 02:15");
   });
 });
 
