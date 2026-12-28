@@ -2555,6 +2555,38 @@ describe("who wrote what", () => {
     expect(rows(at)).toEqual(["Stopped. You switched to Codex"]);
   });
 
+  it("left and back while the stop is under way, it is in the box once and not in the chat", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    picked("codex");
+    const chat = going("mac/claude");
+    let drop = noop;
+    // eve fails the stop only once the hub has answered it, though the page was left long before.
+    const cancel = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          drop = () => reject(new DOMException("aborted", "AbortError"));
+        }),
+    );
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    const { at, leave } = await open({ ...chat.eve, cancel }, undefined, saved);
+    await say(at, "And you?");
+    expect(cancel).toHaveBeenCalledOnce();
+    await leave();
+    const resume = vi.fn(async () => {});
+    const { at: back } = await open({ ...chat.eve, status: "idle", resume }, undefined, saved);
+    const has = () => [
+      back.querySelector("textarea")?.value,
+      back.querySelector(".thread")?.textContent?.includes("And you?"),
+    ];
+    expect(has()).toEqual(["And you?", false]);
+    await act(async () => drop());
+    expect(has()).toEqual(["And you?", false]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    expect(has()).toEqual(["And you?", false]);
+    expect(chat.did).toEqual([]);
+  });
+
   it("goes only once the stop has taken hold, so the next one hears what was cut short", async () => {
     picked("codex");
     const chat = going("mac/claude");

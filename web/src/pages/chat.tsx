@@ -521,7 +521,7 @@ export function Conversation(props: {
 
   const lastInLine = useRef<Promise<unknown>>(undefined);
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
-  async function send(message: Message, to: To, leaving = () => {}) {
+  async function send(message: Message & { id?: string }, to: To, leaving = () => {}) {
     const { text, files } = message;
     // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
     const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
@@ -570,7 +570,8 @@ export function Conversation(props: {
       // Removed on another Mac: read again, so what is tried next is for the one shown.
       if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
-      if (isDropped(error))
+      // Come back to before this, the page has put one that waited in the box: it is there already.
+      if (isDropped(error) && !(message.id && box.given.has(message.id)))
         box.put(({ unsure }) => ({
           unsure: [...unsure, { message, seen, left: Date.now() }],
         }));
