@@ -29,7 +29,7 @@ import {
 } from "./ui.tsx";
 
 const views: Record<PanelView, { name: string; icon: IconName }> = {
-  sessions: { name: "Sessions", icon: "sessions" },
+  sessions: { name: "Chats", icon: "sessions" },
   browser: { name: "Browser", icon: "globe" },
   computer: { name: "Computer", icon: "screen" },
   permission: { name: "Permission", icon: "shield" },
@@ -106,7 +106,7 @@ export function AgentPanel(props: {
       </div>
       {unsaved && (
         <p className="error panel-unsaved" role="alert">
-          {`What you wrote about ${unsaved} did not save. Pick ${unsaved} to try again.`}
+          {`Could not save what you wrote about ${unsaved}. Pick ${unsaved} to try again.`}
         </p>
       )}
       <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
@@ -467,7 +467,7 @@ function Job(props: { ready: boolean; job: Draft; instructions: Draft }) {
             },
           }}
         >
-          Did not save.
+          Could not save.
         </Notice>
       ) : (
         <p className="panel-line caption">A change holds from your next message.</p>

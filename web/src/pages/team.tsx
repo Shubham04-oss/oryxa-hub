@@ -21,6 +21,7 @@ import {
   type TeamInvitation,
   type TeamMember,
 } from "../data/team.ts";
+import { cityOf } from "../day.tsx";
 import { Menu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
 import { Question } from "../question.tsx";
@@ -259,20 +260,20 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       } else if (isCode(error, "invitation_exists")) {
         setInviteFeedback({
           kind: "error",
-          message: "An invite is already pending for this email.",
+          message: "An invitation is already pending for this email.",
           resendInvitationId: errorId(error, "invitationId"),
         });
       } else if (isCode(error, "slow_down")) {
         setInviteFeedback({
           kind: "error",
-          message: "Too many invites sent. Try again later.",
+          message: "Too many invitations sent. Try again later.",
         });
       } else if (isCode(error, "invalid_email")) {
         setInviteFeedback({ kind: "error", message: "Enter a valid email address." });
       } else if (isCode(error, "forbidden")) {
         setInviteFeedback({
           kind: "error",
-          message: "You do not have permission to send that invite.",
+          message: "You do not have permission to send that invitation.",
         });
       } else {
         setInviteFeedback({ kind: "error", message: "Could not send invitation. Try again." });
@@ -306,7 +307,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
       }
     } catch (error) {
       const message = isCode(error, "slow_down")
-        ? "Too many invites sent. Try again later."
+        ? "Too many invitations sent. Try again later."
         : isCode(error, "invitation_not_found")
           ? "This invitation is no longer pending."
           : isCode(error, "forbidden")
@@ -557,7 +558,7 @@ export function TeamView(props: {
               <>
                 {canManage && (
                   <>
-                    <h3>Invite teammate</h3>
+                    <h3>Invite someone</h3>
                     <form
                       className="settings-box team-invite"
                       noValidate
@@ -581,7 +582,7 @@ export function TeamView(props: {
                         />
                         {isOwner ? (
                           <Menu
-                            label="Invite role"
+                            label="Invitation role"
                             width={140}
                             side="bottom"
                             trigger={
@@ -609,7 +610,7 @@ export function TeamView(props: {
                           <span className="team-role-pill">Member</span>
                         )}
                         <Button type="submit" kind="do" small waiting={props.inviting}>
-                          {props.inviting ? "Sending" : "Send invite"}
+                          {props.inviting ? "Sending" : "Send invitation"}
                         </Button>
                       </div>
                       {props.inviteFeedback?.kind === "sent" && (
@@ -696,7 +697,7 @@ export function TeamView(props: {
                             ? null
                             : (member.email ??
                               (directory.emailsUnavailable ? "Email unavailable" : null)),
-                          member.timeZone,
+                          member.timeZone && cityOf(member.timeZone),
                         ].filter(Boolean);
 
                         return (
@@ -853,7 +854,6 @@ export function TeamView(props: {
                                       </Button>
                                       <Button
                                         small
-                                        kind="danger-quiet"
                                         waiting={props.revokingId === inv.id}
                                         onClick={() => setConfirmRevoke(inv)}
                                       >
@@ -975,7 +975,7 @@ export function TeamView(props: {
           <Question
             title={`Make ${memberDisplayName(confirmOwner)} an Owner?`}
             line="An Owner can change anyone’s role and remove anyone from the team, you included. You stay an Owner too."
-            no="Cancel"
+            no={`Keep as ${roleLabel(confirmOwner.role)}`}
             yes="Make Owner"
             onNo={() => setConfirmOwner(undefined)}
             onYes={() => {
@@ -990,7 +990,7 @@ export function TeamView(props: {
           <Question
             title={`Remove ${memberDisplayName(confirmRemove)}?`}
             line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays."
-            no="Cancel"
+            no="Keep them"
             yes="Remove"
             danger
             onNo={() => setConfirmRemove(undefined)}
@@ -1008,7 +1008,6 @@ export function TeamView(props: {
             line="The link in their email will stop working."
             no="Keep invitation"
             yes="Revoke"
-            danger
             onNo={() => setConfirmRevoke(undefined)}
             onYes={() => {
               const target = confirmRevoke;
@@ -1022,7 +1021,7 @@ export function TeamView(props: {
           <Question
             title={`Reactivate ${memberDisplayName(confirmReactivate)}?`}
             line="Restores their access as a Member and unpauses their main agent. Their schedules stay disabled until they turn them back on."
-            no="Cancel"
+            no="Keep removed"
             yes="Reactivate"
             onNo={() => setConfirmReactivate(undefined)}
             onYes={() => {
