@@ -26,6 +26,21 @@ export const offersText = (frame: Buffer): boolean =>
 export const waitsForText = (frame: Buffer): boolean =>
   frame[0] === 4 || frame[0] === 5 || (frame[0] === 255 && frame[1] === 0) || offersText(frame);
 
+/**
+ * What the app asks for by the release of a key that was never pressed and that no keyboard has: ⌘A, ⌘C,
+ * and ⌘V with no text on the Mac. A machine from before this passes it on, and its screen takes no notice.
+ */
+const ASKS = { 0x1fe00001: "all", 0x1fe00002: "copy", 0x1fe00003: "paste" } as const;
+export type Asked = (typeof ASKS)[keyof typeof ASKS];
+export const asksFor = (frame: Buffer): Asked | undefined =>
+  frame[0] === 4 && frame[1] === 0 ? ASKS[frame.readUInt32BE(4) as keyof typeof ASKS] : undefined;
+
+export function keyFrame(key: number, down: boolean): Buffer {
+  const frame = Buffer.from([4, down ? 1 : 0, 0, 0, 0, 0, 0, 0]);
+  frame.writeUInt32BE(key, 4);
+  return frame;
+}
+
 type RfbPhase = "version" | "security" | "clientInit" | "messages";
 
 /**

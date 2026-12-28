@@ -111,6 +111,8 @@ export function createDesktop(options: {
   /** What holds the text a small screen was lent: it can be pasted for as long as that runs. */
   const lent = new Map<AppName, ChildProcess>();
   let forgotten = 0;
+  /** Since the person's ⌘C in Files: the text that the Mac had all along, once it is known. */
+  let copied: { text?: string } | undefined;
   let dock: FSWatcher | undefined;
   let timeZone: string | undefined;
 
@@ -136,10 +138,47 @@ export function createDesktop(options: {
   const raise = (windowClass: string) =>
     done(["wmctrl", "-x", "-a", windowClass], options.env()).catch(() => {});
 
+  /** What runs on a small screen, as the agent's user. */
+  const onScreen = (name: AppName) => [
+    ...[...AS_AGENT, "PATH=/usr/bin:/bin"],
+    ...[`DISPLAY=${APPS[name].display}`, `XAUTHORITY=${KEYS_DIR}/${name}`],
+  ];
+
+  /** Which window has the keys. By its class, which is not a page's to choose, unlike its title. */
+  async function active(): Promise<AppName | "browser" | undefined> {
+    const is = await said(["sh", "-c", 'xprop -id "$(xdotool getactivewindow)" WM_CLASS'], options.env());
+    if (/, "Chromium[^"]*"$/m.test(is)) return "browser";
+    return /= "(terminal|files)", "Xephyr"$/m.exec(is)?.[1] as AppName | undefined;
+  }
+
+  /** Whether Files can paste what was copied there: nothing that was lent to it since is in the way. */
+  const hasCopied = async () =>
+    copied !== undefined &&
+    !alive(lent.get("files")) &&
+    (await said([...onScreen("files"), ...CLIPBOARD, "-o", "-t", "TARGETS"], options.env())) !== "";
+
   function takeBack(name: AppName): void {
     const holder = lent.get(name);
     lent.delete(name);
     if (holder) options.kill(holder);
+  }
+
+  async function lend(name: AppName, text: string): Promise<void> {
+    const [sudo, ...args] = [...onScreen(name), ...CLIPBOARD, "-i", "-verbose"];
+    // Spoken aloud, it stays with us instead of going on by itself, and says when it is ready.
+    const holder = spawn(sudo as string, args, { detached: true, stdio: ["pipe", "ignore", "pipe"] });
+    lent.set(name, holder);
+    holder.stdin.on("error", () => {});
+    holder.stdin.end(text);
+    await new Promise<void>((ready) => {
+      holder.once("error", () => ready());
+      holder.once("exit", () => ready());
+      let heard = "";
+      holder.stderr.on("data", (part) => {
+        heard += part;
+        if (heard.includes("Waiting for")) ready();
+      });
+    });
   }
 
   async function run(name: AppName): Promise<void> {
@@ -223,42 +262,40 @@ export function createDesktop(options: {
      */
     async lendText(): Promise<void> {
       const before = forgotten;
-      const active = ["sh", "-c", 'xprop -id "$(xdotool getactivewindow)" WM_CLASS'];
-      const name = /= "(terminal|files)", "Xephyr"$/m.exec(await said(active, options.env()))?.[1] as AppName | undefined;
-      if (!name) return;
+      const name = await active();
+      if (!name || name === "browser") return;
       const text = await said([...CLIPBOARD, "-o", "-t", "UTF8_STRING"], options.env());
+      // ponytail: text copied on the Mac after the files looks the same as text from before them. The
+      // files win once: only another text after that is sure to be newer.
+      if (name === "files" && copied && (copied.text ?? text) === text && (await hasCopied())) {
+        if (copied) copied.text = text;
+        return;
+      }
       if (before !== forgotten || !apps.has(name)) return;
+      if (name === "files") copied = undefined;
       takeBack(name);
-      if (!text) return;
-      const { display } = APPS[name];
-      const [sudo, ...args] = [...AS_AGENT, "PATH=/usr/bin:/bin", `DISPLAY=${display}`, `XAUTHORITY=${KEYS_DIR}/${name}`];
-      // Spoken aloud, it stays with us instead of going on by itself, and says when it is ready.
-      const holder = spawn(sudo as string, [...args, ...CLIPBOARD, "-i", "-verbose"], {
-        detached: true,
-        stdio: ["pipe", "ignore", "pipe"],
-      });
-      lent.set(name, holder);
-      holder.stdin.on("error", () => {});
-      holder.stdin.end(text);
-      await new Promise<void>((ready) => {
-        holder.once("error", () => ready());
-        holder.once("exit", () => ready());
-        let heard = "";
-        holder.stderr.on("data", (part) => {
-          heard += part;
-          if (heard.includes("Waiting for")) ready();
-        });
-      });
+      if (text) await lend(name, text);
     },
 
-    /** What the person pasted, or copied in the browser, is not left for the agent, who could paste it anywhere. */
+    active,
+    hasCopied,
+
+    /** The last ⌘C was in Files, or text that the Mac now has. */
+    noteCopy(inFiles: boolean): void {
+      copied = inFiles ? {} : undefined;
+    },
+
+    /** What the person pasted, or copied in the browser or Files, is not left for the agent, who could paste it anywhere. */
     async forgetText(): Promise<void> {
       forgotten += 1;
+      copied = undefined;
       const holders = [...lent.values()];
       for (const name of lent.keys()) takeBack(name);
       await Promise.all([
         // Its input is empty, and so is what it holds from here on.
         done([...CLIPBOARD, "-i"], options.env()).catch(() => {}),
+        // Files holds what was copied there itself, until somebody else holds something.
+        apps.has("files") && lend("files", ""),
         ...holders.map((holder) => alive(holder) && new Promise((gone) => holder.once("exit", gone))),
       ]);
     },
