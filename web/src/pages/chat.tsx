@@ -523,7 +523,8 @@ export function Conversation(props: {
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
   async function send(message: Message, to: To, leaving = () => {}) {
     const { text, files } = message;
-    const seen = timesIn(messages, message);
+    // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
+    const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
     // Each goes after the one before, however long the hub takes over either.
     const before = lastInLine.current;
     let next = () => {};

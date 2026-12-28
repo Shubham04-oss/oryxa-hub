@@ -990,7 +990,7 @@ describe("the box", () => {
     const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
     const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
     /** Sends "Order it" where the hub has said the same before, and leaves. */
-    async function dropped(now: object = saved) {
+    async function dropped(now: object = saved, as: object = { messages: [user("Order it")] }) {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       onTestFinished(() => void vi.useRealTimers());
       let drop = () => {};
@@ -998,7 +998,7 @@ describe("the box", () => {
         new Promise((_, reject) => {
           drop = () => reject(new DOMException("aborted", "AbortError"));
         });
-      const { at, leave } = await open({ send, messages: [user("Order it")] }, undefined, now);
+      const { at, leave } = await open({ send, ...as }, undefined, now);
       await type(box(at), "Order it");
       await key(box(at), "Enter");
       await leave();
@@ -1023,6 +1023,14 @@ describe("the box", () => {
       expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
       await pass(60_000);
       expect(resume).toHaveBeenCalledOnce();
+      expect([mine(at), box(at).value]).toEqual([["Order it"], "Order it"]);
+    });
+
+    it("one like an earlier one is not lost where the chat had not caught up with that", async () => {
+      await dropped(saved, { error: new TypeError("away") });
+      const resume = vi.fn(async () => {});
+      const { at } = await open({ messages: [user("Order it")], resume }, undefined, saved);
+      await pass(60_000);
       expect([mine(at), box(at).value]).toEqual([["Order it"], "Order it"]);
     });
 
