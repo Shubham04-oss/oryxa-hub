@@ -70,6 +70,7 @@ export const HUB_LINES = new Set([
   "connections not loaded",
   "event not published",
   "event refused",
+  "file not stored",
   "hub database: idle connection lost:",
   "inbox not kept",
   "memory: unavailable:",

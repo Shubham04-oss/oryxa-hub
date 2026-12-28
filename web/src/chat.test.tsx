@@ -55,6 +55,7 @@ vi.mock("eve/react", () => ({
 }));
 vi.mock("eve/events", () => ({
   openInteractions: (view: { prompts?: unknown[] }) => view.prompts ?? [],
+  session: (view: { status?: string }) => ({ status: view.status ?? "open" }),
   activeTurn: (view: { active?: unknown }) => view.active,
   turns: (view: { turns?: unknown[] }) => view.turns ?? [],
   turn: (view: { turns?: { turnId: string }[] }, id: string) =>
@@ -153,9 +154,10 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
 }
 
 /** Picks a file, as the browser's own window gives it. */
-async function attach(at: ParentNode, name: string) {
+async function attach(at: ParentNode, name: string, size = 1) {
   const input = at.querySelector("input[type=file]") as HTMLInputElement;
-  Object.defineProperty(input, "files", { value: [new File(["x"], name)], configurable: true });
+  const file = Object.defineProperty(new File(["x"], name), "size", { value: size });
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
   await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
   await vi.waitFor(() => expect(at.textContent).toContain(name));
 }
@@ -744,6 +746,30 @@ describe("chat", () => {
     ).not.toContain("Connect Gmail to do this");
   });
 
+  it("says of a file what the agent could not do with it, under its message", async () => {
+    const missed = (value: Record<string, string>, n: number) =>
+      ({ type: "data", kind: "file-missed", value, stepIndex: n }) as const;
+    const html = await chat({
+      messages: [
+        sent,
+        {
+          id: "m2",
+          role: "assistant",
+          parts: [
+            missed({ name: "prices.csv", why: "not_stored" }, 0),
+            missed({ name: "long.pdf", why: "not_read" }, 0),
+            missed({ name: "new.txt", why: "something later" }, 0),
+          ],
+        },
+      ],
+    });
+    expect(html).toContain("prices.csv did not reach the cloud computer. Send it again.");
+    expect(html).toContain(
+      "long.pdf is too long for Pluto to read whole. It is saved on the cloud computer.",
+    );
+    expect(html).not.toContain("new.txt");
+  });
+
   it("renders each failure", async () => {
     expect(await chat({ failure: "failed" })).toContain("Try again");
     expect(await chat({ failure: "stranded" })).toContain(
@@ -837,6 +863,34 @@ describe("the box", () => {
     expect(eve.now.send).toHaveBeenCalledWith([
       expect.objectContaining({ type: "file", filename: "b.pdf" }),
     ]);
+  });
+
+  it("a file over 8 MB is named and not taken, until another is picked", async () => {
+    const { at } = await open();
+    await type(box(at), "Read these.");
+    await attach(at, "film.mov", 8 * 1024 * 1024 + 1);
+    expect(at.querySelector("[role=alert]")?.textContent).toBe(
+      "Could not attach film.mov. A file can be up to 8 MB.",
+    );
+    expect(at.querySelector("[aria-label=Attached]")).toBeNull();
+    expect(box(at).value).toBe("Read these.");
+    await attach(at, "a.pdf", 8 * 1024 * 1024);
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    expect(at.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("what the hub finds too large is in the box again, and said", async () => {
+    const { ClientError } = await import("eve/client");
+    const send = async () => {
+      throw new ClientError(413, JSON.stringify({ ok: false, error: "exceeds the limit" }));
+    };
+    const { at } = await open({ send });
+    await type(box(at), "Read it.");
+    await attach(at, "a.pdf");
+    await press("button", "Send", at);
+    expect(at.querySelector("[role=alert]")?.textContent).toMatch(/^That is too large to send\./);
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    expect([box(at).value, box(at).disabled]).toEqual(["Read it.", false]);
   });
 
   it("gives back what did not go through, before what was typed meanwhile", async () => {
@@ -1697,6 +1751,20 @@ describe("who answers", () => {
     expect(pill(at)).toBeUndefined();
     await say(at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("says that a file does not reach their own Claude or Codex, while one is attached", async () => {
+    onMac("claude", "codex");
+    const { at } = await open();
+    const says = () => at.querySelector(".chat-foot .notice-line")?.textContent;
+    await attach(at, "notes.txt");
+    expect(says()).toBeUndefined();
+    await pick(at, "Our cloud", "Claude");
+    expect(says()).toMatch(/^A file does not reach your own Claude yet\./);
+    await pick(at, "Claude", "Codex");
+    expect(says()).toMatch(/^A file does not reach your own Codex yet\./);
+    await press("button", "Remove notes.txt", at);
+    expect(says()).toBeUndefined();
   });
 
   const rows = () =>
@@ -2927,6 +2995,19 @@ describe("beside the panel", () => {
     const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
     // Waiting for the person says more than being at work.
     expect(await watched({ status: "busy", view: { prompts: [waits] } })).toBe("waiting");
+  });
+
+  it("a page the agent found is asked about with its whole address", async () => {
+    const url = `https://irctc.example/book?from=DEL&said=${"x".repeat(500)}`;
+    const prompt = {
+      interactionId: "i1",
+      request: { kind: "approval", prompt: `Open this page?\n${url}` },
+      call: { name: "browser_open", input: { url, ask: true } },
+    };
+    const { at } = await open({ status: "busy", view: { prompts: [prompt] } });
+    expect(at.querySelector(".ask h2")?.textContent).toBe("Open this page?");
+    expect(at.querySelector(".ask p")?.textContent).toBe(url);
+    expect(at.querySelector(".ask")?.textContent).not.toContain("browser_open");
   });
 
   it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {

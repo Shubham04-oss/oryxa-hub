@@ -7,8 +7,9 @@ import { dirname, posix, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const MAX_SYMLINK_HOPS = 16;
-export const FS_MAX_READ_BYTES = 2 * 1024 * 1024;
 export const FS_MAX_WRITE_BYTES = 8 * 1024 * 1024;
+/** Whatever it stores it hands back: the files a person sends are read again on each model call. */
+export const FS_MAX_READ_BYTES = FS_MAX_WRITE_BYTES;
 const READ_CHUNK_BYTES = 64 * 1024;
 
 export class PathRefused extends Error {
@@ -182,7 +183,7 @@ export async function executeFsOperation(
           body: {
             ok: false,
             code: "file_too_large",
-            error: "File exceeds maximum readable size (2 MiB).",
+            error: "File exceeds maximum readable size (8 MiB).",
           },
         };
       }
@@ -202,7 +203,7 @@ export async function executeFsOperation(
               body: {
                 ok: false,
                 code: "file_too_large",
-                error: "File exceeds maximum readable size (2 MiB).",
+                error: "File exceeds maximum readable size (8 MiB).",
               },
             };
           }

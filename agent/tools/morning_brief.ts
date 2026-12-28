@@ -4,7 +4,7 @@ import * as z from "zod";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
-import { isInQuietHours, schedulerFromEnv } from "#lib/scheduler.ts";
+import { isQuietAt, schedulerFromEnv } from "#lib/scheduler.ts";
 import brief, { briefMutationApproval } from "../schedules/brief.ts";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -80,33 +80,30 @@ export default defineTool({
       ),
     );
     // Every tick inside them is skipped, so a brief set there would never come.
-    const isQuiet = (hour = 0, minute = 0) =>
-      isInQuietHours(
-        new Date(Date.UTC(2026, 0, 1, hour, minute)),
-        "UTC",
-        row?.quiet_start,
-        row?.quiet_end,
-      );
+    const isQuiet = (at: string) => isQuietAt(at, row?.quiet_start, row?.quiet_end);
     if (action === "get") {
       if (current?.state !== "active") return { status: "off" as const };
       const timing = current.expression;
-      const [minute, hour] = timing.type === "cron" ? timing.cron.split(" ").map(Number) : [];
+      const [minute = "0", hour = "0"] = timing.type === "cron" ? timing.cron.split(" ") : [];
+      const focus = (await mine.get(current.name))?.payload?.focus;
       return {
         status: "on" as const,
         timing,
-        ...(isQuiet(hour, minute) && { problem: "It is in their quiet hours, so it never comes." }),
+        ...(focus && { focus }),
+        ...(isQuiet(`${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`) && {
+          problem: "It is in their quiet hours, so it never comes.",
+        }),
       };
     }
     if (!row?.zone) {
       return refused("Their time zone is not known. Ask for it, and save it with change_profile.");
     }
     const [hour, minute] = (time as string).split(":").map(Number);
-    if (isQuiet(hour, minute)) {
+    if (isQuiet(time as string)) {
       return refused(
         `${time} is in their quiet hours, ${row.quiet_start} to ${row.quiet_end}, when nothing is sent.`,
       );
     }
-    // ponytail: keeps the time zone it was set in; move it with the profile's when people ask.
     const expression = {
       type: "cron" as const,
       cron: `${minute} ${hour} * * ${days ? daysOf(days).join(",") : "*"}`,

@@ -636,6 +636,8 @@ const labelOf = (call: EveToolPart): string => {
     const { name } = connectTarget(call);
     return name ? `Checked ${name}` : "Checked your apps";
   }
+  const saved = savedMemory(call);
+  if (saved) return `Saved to memory: “${saved}”`;
   const says = ownWords(call);
   if (SAID.has(call.name) || call.state !== "completed") return says || call.label;
   // Codex says a renamed file as "Edit a, and move it to b".
@@ -665,6 +667,9 @@ function endedBadly({ name, state, output }: EveToolPart): string | undefined {
   const code = field(output, "exitCode");
   return typeof code === "number" && code !== 0 ? `ended with error ${code}` : undefined;
 }
+/** The words that a call saved to the person's memory, so that they see what was saved. */
+const savedMemory = (call: EveToolPart) =>
+  call.name === "person__remember" && call.state === "completed" ? words(call.input, "text") : "";
 
 function parseJson(text: string): unknown {
   const trimmed = text.trim();
@@ -1026,6 +1031,9 @@ export function toolRow(
     return row(first.text, { tail: first.meta, stack: ["cross"], openable: false });
   if (calls.length === 1 && only.name === "bash")
     return row(did, { tail: first?.meta, stack: first?.tone === "bad" ? [first.icon] : stack });
+  const saved = calls.length === 1 && savedMemory(only);
+  // The row is cut to one line, and this opens to all of it.
+  if (saved) return row(did, { changes: [{ label: "Saved", now: saved }], openable: true });
   if (calls.length > 1 || only.name !== "change_profile") return row(did);
   const changes = profileChanges(only.input);
   const at = only.interaction?.outcome === "accepted" && more.endedAt?.(only.callId);

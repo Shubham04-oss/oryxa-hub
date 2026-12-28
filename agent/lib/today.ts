@@ -2,25 +2,70 @@ import type { RouteHandlerArgs } from "eve/channels";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
-import type { BriefItem } from "#lib/brief.ts";
+import { type BriefItem, briefConversationId } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { openItems } from "#lib/inbox.ts";
-import { localDateInTimeZone, schedulerFromEnv, withVerifiedUiAction } from "#lib/scheduler.ts";
+import {
+  isQuietAt,
+  localDateInTimeZone,
+  schedulerFromEnv,
+  withVerifiedUiAction,
+} from "#lib/scheduler.ts";
 
-/** When the person's morning brief comes, as agent/tools/morning_brief.ts set it; null for never. */
+/**
+ * When the person's morning brief comes and what it looks at first, as agent/tools/morning_brief.ts
+ * set it, and why it would be skipped then, as agent/schedules/brief.ts does; null for never.
+ */
 async function briefSchedule(query: Query) {
-  const [row] = await query<{ expression: string }>(
-    `select expression from schedule
-      where collection = 'brief' and state = 'active' and removed_at is null
-      order by created_at limit 1`,
+  const [row] = await query<{
+    expression: string;
+    focus: string | null;
+    off: boolean;
+    quiet_start: string | null;
+    quiet_end: string | null;
+  }>(
+    `select s.expression, s.payload #>> '{envelope,payload,focus}' as focus,
+            exists (select 1 from agent where kind = 'main' and removed_at is null
+                                          and paused_at is not null) as off,
+            to_char(pr.quiet_start, 'HH24:MI') as quiet_start,
+            to_char(pr.quiet_end, 'HH24:MI') as quiet_end
+       from schedule s left join profile pr on pr.person_id = s.person_id
+      where s.collection = 'brief' and s.state = 'active' and s.removed_at is null
+      order by s.created_at limit 1`,
   );
   const [, minute, hour, days] =
     /^(\d+) (\d+) \* \* ([\d,]+|\*)$/.exec(row?.expression ?? "") ?? [];
-  if (!minute || !hour || !days) return null;
+  if (!row || !minute || !hour || !days) return null;
+  const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+  const quiet = isQuietAt(time, row.quiet_start, row.quiet_end) && "quiet";
+  const skipped = row.off ? "off" : quiet;
   return {
-    time: `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`,
+    time,
     days: days === "*" ? null : days.split(",").map(Number),
+    ...(row.focus && { focus: row.focus }),
+    ...(skipped && { skipped }),
   };
+}
+
+/** Whether the brief of this day failed, and its chat, unless it failed before it had one. */
+async function failedBrief(query: Query, timeZone: string | null | undefined) {
+  const [last] = await query<{
+    schedule_id: string;
+    execution_id: string;
+    at: Date;
+    status: string;
+  }>(
+    `select o.schedule_id, o.execution_id, o.scheduled_at as at, o.status
+       from schedule_occurrence o join schedule s on s.id = o.schedule_id
+      where s.collection = 'brief' order by o.scheduled_at desc limit 1`,
+  );
+  const day = (at: Date) => localDateInTimeZone(at, timeZone);
+  if (last?.status !== "failed" || day(last.at) !== day(new Date())) return null;
+  const [chat] = await query<{ id: string }>(
+    "select id from conversation where id = $1 and session_id is not null",
+    [briefConversationId(last.schedule_id, last.execution_id)],
+  );
+  return { conversationId: chat?.id ?? null };
 }
 
 /** One look: what waits, today's brief and when it comes, and the chats that finished this week. */
@@ -46,7 +91,9 @@ export const todayOf = (person: Person) =>
       brief: brief
         ? { conversationId: brief.conversation_id, items: brief.items.map(({ text }) => text) }
         : null,
+      failed: brief ? null : await failedBrief(query, me?.time_zone),
       schedule,
+      timeZone: me?.time_zone ?? "",
       finished,
     };
   });
