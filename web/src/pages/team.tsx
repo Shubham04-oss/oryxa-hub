@@ -459,6 +459,7 @@ export function TeamView(props: {
   onRevoke?: (id: string) => void;
   onReactivate?: (id: string, fromConflict?: boolean) => void;
 }) {
+  const [confirmOwner, setConfirmOwner] = useState<TeamMember>();
   const [confirmRemove, setConfirmRemove] = useState<TeamMember>();
   const [confirmRevoke, setConfirmRevoke] = useState<TeamInvitation>();
   const [confirmReactivate, setConfirmReactivate] = useState<TeamMember>();
@@ -738,8 +739,9 @@ export function TeamView(props: {
                                       name: roleLabel(role),
                                       picked: member.role === role,
                                       onPick: () => {
-                                        if (role !== member.role)
-                                          props.onChangeRole?.(member.id, role);
+                                        if (role === member.role) return;
+                                        if (role === "owner") setConfirmOwner(member);
+                                        else props.onChangeRole?.(member.id, role);
                                       },
                                     }))}
                                   />
@@ -952,6 +954,21 @@ export function TeamView(props: {
             );
           }}
         </Loaded>
+
+        {confirmOwner && (
+          <Question
+            title={`Make ${memberDisplayName(confirmOwner)} an Owner?`}
+            line="An Owner can change anyone’s role and remove anyone from the team, you included. You stay an Owner too."
+            no="Cancel"
+            yes="Make Owner"
+            onNo={() => setConfirmOwner(undefined)}
+            onYes={() => {
+              const target = confirmOwner;
+              setConfirmOwner(undefined);
+              props.onChangeRole?.(target.id, "owner");
+            }}
+          />
+        )}
 
         {confirmRemove && (
           <Question

@@ -174,6 +174,46 @@ describe("TeamView", () => {
     ).toBeUndefined();
   });
 
+  it("asks before it makes someone an Owner, says what that lets them do, and takes no for one", async () => {
+    const onChangeRole = vi.fn();
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        onChangeRole={onChangeRole}
+      />,
+    );
+    const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
+    const pick = async (role: string) => {
+      await press("button", "Role for Noor: Admin", page);
+      await settle();
+      await press("menuitemradio", role);
+      await settle();
+    };
+    await pick("Owner");
+    expect(dialog().textContent).toContain("Make Noor an Owner?");
+    expect(dialog().textContent).toContain(
+      "An Owner can change anyone’s role and remove anyone from the team, you included.",
+    );
+    expect(onChangeRole).not.toHaveBeenCalled();
+    await press("button", "Cancel", dialog());
+    await settle();
+    expect(onChangeRole).not.toHaveBeenCalled();
+    await pick("Owner");
+    await press("button", "Make Owner", dialog());
+    await settle();
+    expect(onChangeRole.mock.calls).toEqual([["p2", "owner"]]);
+    // Every other role goes at once, as it did.
+    await pick("Member");
+    expect(dialog()).toBeNull();
+    expect(onChangeRole.mock.calls).toEqual([
+      ["p2", "owner"],
+      ["p2", "member"],
+    ]);
+  });
+
   it("ticks the picked role in both role menus as every other menu does", async () => {
     const page = await draw(
       <TeamView
