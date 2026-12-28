@@ -1882,7 +1882,20 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(mac.asked().at(-1), { type: "stop", turn: "ses_a.turn_1" });
   });
 
-  test("quiet work is kept alive every 5 minutes, before the AI SDK gives it up", async () => {
+  test("a Mac with no word yet is kept alive within the 4 minutes eve waits for a first one", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const { model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    mock.timers.tick(4 * 60_000 - 1);
+    say({ type: "text", text: "Here." });
+    say({ type: "end", end: "done" });
+    mock.timers.reset();
+    const types = (await reply).map(({ type }) => type);
+    assert.ok(types.includes("reasoning-delta"), "nothing said in time");
+    assert.ok(types.indexOf("reasoning-delta") < types.indexOf("text-delta"));
+  });
+
+  test("quiet work is kept alive, before eve gives it up", async () => {
     mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     const { model, say } = await onTheirMac();
     const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));

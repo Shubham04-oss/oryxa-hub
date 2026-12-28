@@ -26,6 +26,8 @@ const SEND = "gmail__GMAIL_SEND_EMAIL";
 const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
+/** And on these it takes one more look for as long as it has tools. */
+const LOOP = "Never stop looking";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
 /** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
@@ -131,11 +133,13 @@ describe("a turn on their own Mac", needsDatabase, () => {
         );
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
-      if (words.includes(LOOK) || words.includes(MAIL)) {
+      const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
+      if (words.includes(LOOK) || words.includes(MAIL) || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
         const run = words.includes(MAIL) ? mail : look;
-        const call = { index: 0, id: "call_0", type: "function", function: run };
+        const id = loops ? `call_${paid.length}` : "call_0";
+        const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
         say({ delta: {}, finish_reason: "tool_calls" });
       } else {
@@ -465,6 +469,20 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await over(2);
     assert.equal(paid.length, 3);
     assert.ok(!paid[2]?.includes(PICTURE), "it is not in the conversation");
+  });
+
+  test("a reply that never comes to an end is asked for its answer after 200 steps", async () => {
+    const began = await hub("POST", "session", { message: LOOP });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    const end = await until(
+      "its end",
+      () => facts.find(({ type }) => type === "turn.settled"),
+      90_000,
+    );
+    assert.equal(end.data.outcome, "completed");
+    assert.equal(paid.length, 200 + 1, "its steps, and its answer");
+    assert.match(JSON.stringify(facts), /From our cloud\./);
   });
 
   test("their own Claude on the Mac gets it with the tool's answer", async () => {
