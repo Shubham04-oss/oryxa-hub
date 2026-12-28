@@ -418,8 +418,11 @@ every minute, for a day at most.
   what was saved. One that can't be saved within 85 seconds stays on.
 - **Take over and Give back.** Taking over sets `control = "person"` on the Durable Object and
   daemon, pauses agent automation (`PageHeld`), enables interactive mouse/keyboard and clipboard
-  paste in noVNC, and lets the person finish sign-in, MFA or payment. Giving back immediately saves
-  an encrypted browser-profile snapshot to R2, sends the agent a message, and lets it carry on.
+  paste in noVNC, and lets the person finish sign-in, MFA or payment. ⌘A and ⌘C work in the computer's
+  browser and Files, not in its Terminal (the owner's decision of 2026-12-28). Only text the person had
+  marked in the browser goes to the Mac's clipboard, once for each ⌘C (`vm/README.md`). Giving back
+  immediately saves an encrypted browser-profile snapshot to R2, sends the agent a message, and lets it
+  carry on.
 - **Where its facts live.** The person's Durable Object holds `control`, replay protection
   (`used_jti`), and backup scheduling; R2 holds encrypted `/workspace` and browser-profile archives.
   Removing a team member invokes `DELETE /v1/vm`, closing live sockets with code `4003`, destroying

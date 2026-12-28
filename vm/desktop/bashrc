@@ -1,3 +1,4 @@
 # The Terminal window's shell. The machine's own name is a string of numbers: nobody needs it.
-[ -r ~/.bashrc ] && . ~/.bashrc
+[ -r /home/agent/.bashrc ] && . /home/agent/.bashrc
+HISTFILE=/home/agent/.bash_history
 PS1='\[\e[38;2;143;232;203m\]agent@computer\[\e[0m\] \w $ '
