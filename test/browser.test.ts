@@ -26,12 +26,12 @@ import {
   openLink,
   type PageStep,
 } from "#lib/mac-link.ts";
-import { rememberYes } from "#lib/permission.ts";
+import { onlyTheRequester, rememberYes } from "#lib/permission.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import { VmPageHeld, VmUnavailable, vmClient, vmIdFor } from "#lib/vm.ts";
 import browserAct from "#tools/browser_act.ts";
 import browserLook from "#tools/browser_look.ts";
-import browserOpen from "#tools/browser_open.ts";
+import browserOpen, { askForAddress } from "#tools/browser_open.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 
 const ada = {
@@ -458,6 +458,73 @@ describe("browser tools end-to-end against Cloudflare VM stand-in", () => {
     for (const leak of ["sam@example.com", "example.com", "Email", ADA_VM]) {
       assert.ok(!log.includes(leak), leak);
     }
+  });
+});
+
+describe("an address nobody gave", () => {
+  const found = "https://irctc.example/book?from=DEL";
+  const seat = { mac_seat: "claude" };
+  const from = (more: Record<string, string>, session: object = {}) => {
+    const call = ctx("find the booking page", undefined, ada, more);
+    return { ...call, session: { ...call.session, ...session } } as ToolContext;
+  };
+  const asks = (toolInput: object | undefined, call: ToolContext) =>
+    askForAddress({ ...call, toolName: "browser_open", toolInput } as never);
+  const denied = (answer: unknown) => (answer as { type?: string }).type === "denied";
+
+  test("is still refused without a yes, and Claude and Codex are told how to ask for one", async () => {
+    await assert.rejects(async () => open({ url: found }, from(seat)), {
+      name: "PageRefused",
+      message: /with ask set to true/,
+    });
+    // Our cloud searches with the hub's own tool.
+    await assert.rejects(async () => open({ url: found }, from({})), {
+      name: "PageRefused",
+      message: /search for the page/,
+    });
+    assert.deepEqual(standIn.calls, []);
+  });
+
+  test("waits for the person's yes each time, whatever their agent may do alone, then opens", async () => {
+    // No setting is read: a yes to this is never given beforehand.
+    assert.equal(await asks({ url: found, ask: true }, from(seat)), "user-approval");
+    assert.equal(
+      await asks({ url: found, ask: true }, from({ mac_seat: "codex" })),
+      "user-approval",
+    );
+    assert.equal(await asks({ url: found }, from(seat)), "not-applicable");
+    assert.equal(await asks(undefined, from(seat)), "user-approval", "input eve could not show");
+    assert.equal((await open({ url: found, ask: true }, from(seat))).url, found);
+  });
+
+  test("is asked about only for a person's own Claude or Codex, and only if it could be opened", async () => {
+    const ask = { url: found, ask: true };
+    const service = from(seat);
+    Object.assign(service.session.auth.current ?? {}, { principalType: "service" });
+    for (const [input, call] of [
+      [ask, from({})],
+      [ask, service],
+      [ask, from(seat, { schedule: { definition: "brief" } })],
+      [{ ...ask, url: "http://169.254.170.2/" }, from(seat)],
+      [{ ...ask, url: "https://me:secret@irctc.example/" }, from(seat)],
+      [{ ...ask, url: "file:///etc/passwd" }, from(seat)],
+    ] as const)
+      assert.ok(denied(await asks(input, call)), input.url);
+  });
+
+  test("is on the card in full, as it will be sent", () => {
+    const { prompt, response } = browserOpen.approval as {
+      prompt: (context: object) => string;
+      response: unknown;
+    };
+    assert.equal(response, onlyTheRequester);
+    const long = `${found}&said=${"x".repeat(1900)}`;
+    assert.equal(prompt({ input: { url: long } }), `Open this page?\n${long}`);
+    // Neither a look-alike letter nor a line break can dress it up.
+    assert.equal(
+      prompt({ input: { url: "https://\u0430pple.com/a\n\u202Eb" } }),
+      "Open this page?\nhttps://xn--pple-43d.com/a%E2%80%AEb",
+    );
   });
 });
 

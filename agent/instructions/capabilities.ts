@@ -5,6 +5,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
 import { seatOf, worksInCloud } from "#lib/mac-model.ts";
+import { toolsFor } from "#lib/tools.ts";
 
 // Read once per turn, for the person the session verified, as agent/connections/apps.ts is, so what
 // the model is told it can use is what it has.
@@ -33,11 +34,15 @@ export default defineDynamic(async (ctx) => {
   const auth = ctx.session.auth.current;
   const lines = (connected: boolean) =>
     offered.filter((app) => live.includes(app) === connected).map((app) => APPS[app]);
+  const app = seatOf(auth);
+  const cloud = worksInCloud(auth);
+  const tools = toolsFor({ app, cloud, browses: Boolean(auth?.attributes.mac_browser) });
   return defineInstructions({
     content: capabilitiesText({
+      tools,
       connected: lines(true),
       connectable: lines(false),
-      onMac: seatOf(auth) !== undefined && !worksInCloud(auth),
+      onMac: app !== undefined && !cloud,
     }),
   });
 });

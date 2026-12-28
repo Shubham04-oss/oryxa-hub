@@ -20,6 +20,7 @@ import {
   buildXvncArgs,
   createDaemonServer,
   type DaemonInstance,
+  downloadName,
   EXEC_MAX_STREAM_BYTES,
   encodeXauthority,
   validateTarListing,
@@ -34,6 +35,26 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
     ...extra,
   };
 }
+
+test("a download gets a file name of its own that is only a name, and never one that is there", () => {
+  const free = (name: string, ...there: string[]) => downloadName(name, new Set(there));
+  assert.equal(free("Invoice 7.pdf"), "Invoice 7.pdf");
+  assert.equal(free("Invoice 7.pdf", "Invoice 7.pdf"), "Invoice 7 (2).pdf");
+  assert.equal(free("a.tar.gz", "a.tar.gz", "a.tar (2).gz"), "a.tar (3).gz");
+  assert.equal(free("README", "README"), "README (2)");
+  // Not a way out of the folder, hidden, an option of a command's, or written backwards.
+  assert.equal(free("../../etc/passwd"), "_.._etc_passwd");
+  assert.equal(free("..\\x.pdf"), "_x.pdf");
+  assert.equal(free(".bashrc"), "bashrc");
+  assert.equal(free("--rf.txt"), "rf.txt");
+  assert.equal(free("a\n\u202efdp.exe"), "a__fdp.exe");
+  for (const none of ["", "..", " . ", "-"]) assert.equal(free(none), "download");
+  // As long as a disk takes, in any writing, and still what kind of file it is.
+  for (const letter of ["x", "च", "😀"]) {
+    const long = free(`${letter.repeat(400)}.pdf`, "x");
+    assert.ok(Buffer.byteLength(long) <= 240 && long.endsWith(".pdf") && !long.includes("\ufffd"));
+  }
+});
 
 describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-Closed & Streaming", () => {
   let rootDir: string;
@@ -1085,8 +1106,37 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.match(wsSetsid.stdout, /before/);
   });
 
-  test("refuses oversized /fs/read (> 2 MiB), non-regular files (FIFO), and oversized /fs/write (> 8 MiB) with 413/400", async () => {
-    const hugePath = join(workspaceDir, "huge-3mib.bin");
+  test("hands back the largest file it takes, through the worker it runs in production", async () => {
+    const workerDaemon = await createDaemonServer({
+      port: 0,
+      host: "127.0.0.1",
+      daemonToken: DAEMON_TOKEN,
+      workspaceRoot: workspaceDir,
+      tempRoot: tempDir,
+      browserProfileDir: profileDir,
+      execUser: "",
+      fsWorkerMode: "worker",
+    });
+    try {
+      const path = join(workspaceDir, "largest.bin");
+      const contentBase64 = Buffer.alloc(8 * 1024 * 1024, "a file ").toString("base64");
+      const post = (route: string, body: Record<string, unknown>) =>
+        fetch(`${workerDaemon.url}${route}`, {
+          method: "POST",
+          headers: authHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify(body),
+        });
+      assert.equal((await post("/fs/write", { path, contentBase64 })).status, 200);
+      const read = await post("/fs/read", { path });
+      assert.equal(read.status, 200);
+      assert.ok(((await read.json()) as { contentBase64: string }).contentBase64 === contentBase64);
+    } finally {
+      await workerDaemon.close();
+    }
+  });
+
+  test("refuses oversized /fs/read and /fs/write (> 8 MiB) and non-regular files (FIFO) with 413/400", async () => {
+    const hugePath = join(workspaceDir, "huge.bin");
     writeFileSync(hugePath, Buffer.alloc(FS_MAX_READ_BYTES + 1024, 0x61));
 
     const hugeRead = await fetch(`${daemon.url}/fs/read`, {

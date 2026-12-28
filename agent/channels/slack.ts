@@ -1,7 +1,9 @@
 import { defaultSlackAuth, slackChannel } from "eve/channels/slack";
 import { mayUseAgent } from "#lib/slack-access.ts";
+import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
 export default slackChannel({
+  uploadPolicy: { maxBytes: VM_MAX_WRITE_BYTES },
   onDirectMessage: (ctx, message) =>
     mayUseAgent(message, process.env.SLACK_TEAM_ID)
       ? { auth: defaultSlackAuth(message, ctx) }

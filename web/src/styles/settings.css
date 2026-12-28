@@ -307,6 +307,11 @@ header > .settings-line {
   padding: 16px;
 }
 
+/* Reconnect and Disconnect do not both fit on the narrowest card. */
+.app-card .settings-actions {
+  flex-wrap: wrap;
+}
+
 .app-card .settings-ok {
   position: absolute;
   top: 16px;

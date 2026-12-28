@@ -36,8 +36,10 @@ import {
   type PostRest,
   pageBody,
   SEATS,
+  strangers,
   upBody,
 } from "#lib/mac-link.ts";
+import { pickUp } from "#lib/mac-model.ts";
 import { moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -1008,11 +1010,15 @@ export function hubHandlers(
     }),
 
     /** What the person's Claude or Codex does there, for the turn that waits on it. */
-    macEvents: route(async (request, person) => {
+    macEvents: route(async (request, person, { attachSession }: SessionContext) => {
       const macKey = request.headers.get(MAC_HEADER);
       if (!isLive(person, macKey)) throw noMac();
       const { success, data } = upBody.safeParse(await body(request));
       if (!success) throw refuse(400, "invalid_events", "The hub does not take those events.");
+      for (const step of strangers(person, data.events)) {
+        // Refused, the app keeps what it said, dials again, and is asked for all of that step.
+        if (await pickUp(person, step, attachSession, request.signal)) throw noMac();
+      }
       if (!deliver(person, macKey, data.events)) throw noMac();
       return answer(200, { ok: true });
     }),

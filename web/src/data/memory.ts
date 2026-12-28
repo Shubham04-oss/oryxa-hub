@@ -9,11 +9,11 @@ export type MemoryItem = {
   createdAt: string;
 };
 
+/** What the hub lists: up to 200, and whether there are more. */
+export type Memories = { memories: readonly MemoryItem[]; more?: boolean };
+
 /** The person's saved memories, newest first. Throws NotAvailable when memory is unconfigured. */
-export async function listMemories(): Promise<MemoryItem[]> {
-  const { memories } = await hub<{ memories: MemoryItem[] }>("GET", "memories");
-  return memories;
-}
+export const listMemories = () => hub<Memories>("GET", "memories");
 
 /** Saves a new memory (used by Settings Undo after deleting one). */
 export async function saveMemory(content: string): Promise<MemoryItem> {
