@@ -1,5 +1,5 @@
-// Chat with one of the person's agents: a new one starts with the box in the middle, an open one is its messages
-// with the box under them. What waits for the person is a card in the conversation.
+// Chat with one of the person's agents: a new one starts with the box and their day under it, an open one is its
+// messages with the box under them. What waits for the person is a card in the conversation.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Client,
@@ -344,13 +344,13 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
  */
-export function ChatPage() {
+export function ChatPage({ day }: { day: ReactNode }) {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
   return (
     <>
-      <OpenChat key={open ?? last} id={open ?? last} />
+      <OpenChat key={open ?? last} id={open ?? last} day={day} />
       <Outlet />
     </>
   );
@@ -359,7 +359,7 @@ export function ChatPage() {
 /** For someone who was removed from the team: only the way out is offered. */
 function NotInTeam(props: { onSignOut: () => void }) {
   return (
-    <section className="chat" data-new>
+    <section className="chat" data-alone>
       <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
         You are no longer in this team.
       </Notice>
@@ -368,7 +368,7 @@ function NotInTeam(props: { onSignOut: () => void }) {
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id }: { id: string }) {
+function OpenChat({ id, day }: { id: string; day: ReactNode }) {
   const { learn } = useAgents();
   const { person: { id: person = "" } = {}, signOut } = useSession();
   const [load, retry] = useLoad(async () => {
@@ -390,10 +390,10 @@ function OpenChat({ id }: { id: string }) {
   }, [away]);
   if (load.state === "ready") {
     if (!load.data) return <NotInTeam onSignOut={signOut} />;
-    return <Conversation id={id} saved={load.data} reopen={retry} />;
+    return <Conversation id={id} saved={load.data} reopen={retry} day={day} />;
   }
   return (
-    <section className="chat" data-new>
+    <section className="chat" data-alone>
       <Loaded load={load} retry={retry}>
         {() => null}
       </Loaded>
@@ -408,6 +408,8 @@ export function Conversation(props: {
   reopen: () => void;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
+  /** What a new one shows under its box. */
+  day?: ReactNode;
 }) {
   const { id, saved } = props;
   const openUrl = props.openUrl ?? ((url: string) => window.location.assign(url));
@@ -1269,6 +1271,7 @@ export function Conversation(props: {
         }
         failure={whyOver ?? sendFailure ?? streamFailure}
         planet={!panel.open}
+        day={props.day}
         onWatch={watch}
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}
@@ -1947,6 +1950,8 @@ export function ChatView(props: {
   failure?: Failure;
   /** The panel that shows the agent is hidden, so its planet stands here. */
   planet: boolean;
+  /** Under the box, until something is said. */
+  day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
   /** Where the box is drawn while the browser fills the page. */
@@ -2160,7 +2165,6 @@ export function ChatView(props: {
       aria-labelledby="chat-heading"
       {...kept}
     >
-      {isNew && props.planet && <Mascot size={112} className="mascot bob" />}
       <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
         {isNew ? "What do you need?" : "Chat"}
       </h1>
@@ -2281,6 +2285,7 @@ export function ChatView(props: {
         </div>
       )}
       {props.slot ? createPortal(foot, props.slot) : foot}
+      {isNew && props.day}
     </section>
   );
 }

@@ -1,14 +1,27 @@
 // @vitest-environment happy-dom
-// Today and Inbox: each state by the line it must show, and what an answer and a brief's time do.
+// The day under a new chat's box, and the Inbox: each state by the line it must show, and what an answer
+// and a brief's time do.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { frameChanges } from "./data/frame.ts";
+import { frameChanged, frameChanges } from "./data/frame.ts";
 import type { Inbox, OpenItem } from "./data/inbox.ts";
 import { forgetSeat, keepSeat } from "./data/this-mac.ts";
 import type { Today } from "./data/today.ts";
 import { InboxPage, InboxView } from "./pages/inbox.tsx";
-import { TodayPage, TodayView } from "./pages/today.tsx";
-import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
+import { YourDay, YourDayView } from "./pages/today.tsx";
+import {
+  draw,
+  loading,
+  named,
+  noop,
+  notAvailable,
+  press,
+  ready,
+  render,
+  sharedStates,
+  type,
+  unreachable,
+} from "./test-kit.tsx";
 
 const item: OpenItem = {
   id: "i1",
@@ -71,69 +84,101 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("today", () => {
-  const view = (load: Parameters<typeof TodayView>[0]["load"]) => (
-    <TodayView load={load} retry={noop} refresh={noop} states={{}} onAnswer={noop} />
+describe("the day", () => {
+  // This computer's, wherever the tests run.
+  beforeEach(() => void vi.stubEnv("TZ", "UTC"));
+  afterEach(() => void vi.unstubAllEnvs());
+
+  const view = (load: Parameters<typeof YourDayView>[0]["load"]) => (
+    <YourDayView load={load} retry={noop} refresh={noop} states={{}} onAnswer={noop} />
   );
-  const today = (data: Partial<Today>) => render(view(ready({ ...quiet, ...data })));
+  const day = (data: Partial<Today>) => render(view(ready({ ...quiet, ...data })));
+  const nine = { time: "09:00", days: null };
+  const field = (page: ParentNode) => page.querySelector<HTMLInputElement>("input[type=time]");
 
-  it("renders the shared states", () => sharedStates(view));
+  it("says in one quiet line that it cannot be read, with a way to try again", async () => {
+    expect(await render(view(loading))).toContain("Loading");
+    const html = await render(view(unreachable));
+    expect(html).toContain("Could not load your day.");
+    expect(html).toContain("Try again");
+    // The person may be writing: it does not break in.
+    expect(html).not.toContain('role="alert"');
+    // A hub that has none for them: nothing to try again.
+    expect(await render(view(notAvailable))).not.toMatch(/Not available|Try again/);
+  });
 
-  it("says when nothing waits, no brief is set and nothing has finished", async () => {
-    const html = await today({});
-    expect(html).toContain("Nothing needs you.");
-    expect(html).toContain("No morning brief is set.");
-    expect(html).toContain("Nothing finished in the last week.");
+  it("is read again with Try again, which keeps the keyboard's place", async () => {
+    const routes: Record<string, unknown> = {};
+    fakeHub(routes);
+    const page = await draw(<YourDay />);
+    routes["GET today"] = { ...quiet, waiting: [item] };
+    await act(async () => named("button", "Try again", page)?.focus());
+    await press("button", "Try again", page);
+    expect(page.textContent).toContain("Send an email with Gmail?");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Your day");
+  });
+
+  it("leaves out what has nothing in it, but for the brief, which can be turned on", async () => {
+    const html = await day({});
+    expect(html).not.toContain("Waiting on you");
+    expect(html).not.toContain("Recently finished");
+    expect(html).toContain("No morning brief is set. It can come at 09:00, every day.");
     expect(html).toContain("Turn on");
     expect(html).not.toContain("Turn off");
+    expect(html).not.toContain('type="time"');
   });
 
   it("says when the brief comes, and on which days", async () => {
-    const daily = await today({ schedule: { time: "09:00", days: null } });
-    expect(daily).toContain("No brief yet today.");
-    expect(daily).toContain("It comes at 09:00 Kolkata time, every day.");
+    const at = (days: number[] | null) => day({ schedule: { time: "09:00", days } });
+    const daily = await at(null);
+    expect(daily).toContain("No brief yet today. Comes at 09:00 Kolkata time, every day.");
     expect(daily).toContain("Change the time");
     expect(daily).toContain("Turn off");
-    const some = await today({ schedule: { time: "09:05", days: [1, 5] } });
-    expect(some).toContain("It comes at 09:05 Kolkata time on Mon, Fri.");
+    expect(await at([1, 5])).toContain("Kolkata time, Mon, Fri.");
+    expect(await at([1, 2, 3, 4, 5])).toContain("Kolkata time, Mon to Fri.");
+    expect(await at([0, 1])).toContain("Kolkata time, Sun, Mon.");
+  });
+
+  it("names no city where the person's clock is this computer's, by whichever name", async () => {
+    vi.stubEnv("TZ", "Asia/Calcutta");
+    expect(await day({ schedule: nine })).toContain("Comes at 09:00, every day.");
   });
 
   it("promises no brief that will be skipped, and says why", async () => {
-    const at = { time: "09:00", days: null };
-    const hushed = await today({ schedule: { ...at, skipped: "quiet" } });
+    const hushed = await day({ schedule: { ...nine, skipped: "quiet" } });
     expect(hushed).toContain("in your quiet hours, so it will not come");
-    const off = await today({ schedule: { ...at, skipped: "off" } });
+    const off = await day({ schedule: { ...nine, skipped: "off" } });
     expect(off).toContain("your main agent is off, so it will not come");
     for (const html of [hushed, off]) {
       expect(html).toContain("No brief today.");
-      expect(html).not.toContain("It comes at");
+      expect(html).not.toContain("Comes at");
       expect(html).not.toContain("No brief yet");
     }
   });
 
   it("says when today's brief failed, and leads to its chat", async () => {
-    const schedule = { time: "09:00", days: null };
-    const html = await today({ schedule, failed: { conversationId: "b9" } });
+    const html = await day({ schedule: nine, failed: { conversationId: "b9" } });
     expect(html).toContain("Today’s brief did not work.");
     expect(html).toContain('href="/chat/b9"');
     expect(html).not.toContain("No brief yet");
     // It failed before it had a chat.
-    const early = await today({ schedule, failed: { conversationId: null } });
+    const early = await day({ schedule: nine, failed: { conversationId: null } });
     expect(early).toContain("Today’s brief did not work.");
     expect(early).not.toContain("/chat/");
   });
 
   it("shows a brief's Markdown as the chat does, and what it looks at first", async () => {
-    const html = await today({
+    const html = await day({
       brief: {
         conversationId: "b1",
         items: ["**Invoice 42** is due, see [it](https://x.test/42)"],
       },
-      schedule: { time: "09:00", days: null, focus: "invoices" },
+      schedule: { ...nine, focus: "invoices" },
     });
     expect(html).toContain("<strong>Invoice 42</strong>");
     expect(html).toContain('href="https://x.test/42"');
     expect(html).toContain("It looks at this first: invoices");
+    expect(html).not.toContain("No brief");
   });
 
   it("turns on in this computer's time zone while the person has none, and says so", async () => {
@@ -143,10 +188,9 @@ describe("today", () => {
       "PUT brief": { ok: true },
     };
     const sent = fakeHub(routes);
-    const page = await draw(<TodayPage />);
+    const page = await draw(<YourDay />);
     expect(page.textContent).toContain("Your time zone is not set, so this computer’s is used: ");
-    const schedule = { time: "09:00", days: null };
-    routes["GET today"] = { ...quiet, timeZone: here, schedule };
+    routes["GET today"] = { ...quiet, timeZone: here, schedule: nine };
     await press("button", "Turn on");
     expect(sent.pop()).toEqual(["PUT brief", { time: "09:00", timeZone: here }]);
     // The rest of the app reads the new zone too.
@@ -155,13 +199,13 @@ describe("today", () => {
   });
 
   it("offers no time where briefs are not switched on", async () => {
-    const html = await today({ schedule: "unavailable" });
+    const html = await day({ schedule: "unavailable" });
     expect(html).toContain("Morning briefs are not switched on yet.");
     expect(html).not.toContain("Turn on");
   });
 
   it("leads with what is waiting, then the brief, then what finished", async () => {
-    const html = await today({
+    const html = await day({
       waiting: [item],
       brief: { conversationId: "b1", items: ["Two invoices are due"] },
       finished: [{ id: "c2", title: "Notes", summary: "Filed them.", at: item.since }],
@@ -175,34 +219,89 @@ describe("today", () => {
   });
 
   it("shows the newest waiting item in front and how many wait", async () => {
-    const html = await today({ waiting: [item, question] });
+    const html = await day({ waiting: [item, question] });
     expect(html).toContain("Send an email with Gmail?");
     expect(html).not.toContain("Which project first?");
     expect(html).toContain("1 of 2");
     expect(html).toContain("Next");
+    expect(html).toContain("Open the chat");
   });
 
-  it("sets the brief's time and stops it, and says why one was refused", async () => {
-    const routes: Record<string, unknown> = { "GET today": quiet, "PUT brief": { ok: true } };
+  it("shows the time only when it is asked for, and saves another one", async () => {
+    const routes: Record<string, unknown> = {
+      "GET today": { ...quiet, schedule: nine },
+      "PUT brief": { ok: true },
+    };
     const sent = fakeHub(routes);
-    const page = await draw(<TodayPage />);
-    const box = () => page.querySelector<HTMLInputElement>("input[type=time]") as HTMLInputElement;
-    await type(box(), "10:15");
+    const page = await draw(<YourDay />);
+    expect(field(page)).toBeNull();
+    await press("button", "Change the time");
+    expect(field(page)?.value).toBe("09:00");
+    expect(document.activeElement).toBe(field(page));
+    // As it was: nothing to save.
+    await press("button", "Save");
+    expect(field(page)).toBeNull();
+    expect(sent).toEqual([]);
+
+    await press("button", "Change the time");
+    await type(field(page) as HTMLInputElement, "10:15");
+    routes["GET today"] = { ...quiet, schedule: { time: "10:15", days: null } };
+    await press("button", "Save");
+    expect(sent.pop()).toEqual(["PUT brief", { time: "10:15" }]);
+    expect(page.textContent).toContain("Comes at 10:15 Kolkata time, every day.");
+    expect(field(page)).toBeNull();
+    // The field went with the keyboard in it.
+    expect(document.activeElement).toBe(named("button", "Change the time", page));
+  });
+
+  it("asks for another time when that one is refused, and takes the keyboard from nothing", async () => {
+    const refused = Response.json({ ok: false, code: "brief_refused" }, { status: 409 });
+    const routes: Record<string, unknown> = { "GET today": quiet, "PUT brief": refused };
+    const sent = fakeHub(routes);
+    const page = await draw(
+      <>
+        <textarea />
+        <YourDay />
+      </>,
+    );
+    const box = page.querySelector("textarea");
+    const error = () => page.querySelector("[role=alert]")?.textContent;
+    // They write on while it is asked.
+    await act(async () => {
+      named("button", "Turn on", page)?.click();
+      box?.focus();
+    });
+    expect(error()).toContain("quiet hours");
+    expect(document.activeElement).toBe(box);
+    await type(field(page) as HTMLInputElement, "10:15");
+    routes["PUT brief"] = { ok: true };
     routes["GET today"] = { ...quiet, schedule: { time: "10:15", days: null } };
     await press("button", "Turn on");
     expect(sent.pop()).toEqual(["PUT brief", { time: "10:15" }]);
-    expect(page.textContent).toContain("It comes at 10:15 Kolkata time, every day.");
+    expect(error()).toBeUndefined();
 
-    routes["PUT brief"] = Response.json({ ok: false, code: "brief_refused" }, { status: 409 });
-    await type(box(), "23:00");
-    await press("button", "Change the time");
-    expect(page.querySelector("[role=alert]")?.textContent).toContain("quiet hours");
-
+    routes["PUT brief"] = undefined;
+    await press("button", "Turn off");
+    expect(error()).toContain("Could not save. Try again.");
     routes["PUT brief"] = { ok: true };
     routes["GET today"] = quiet;
+    await act(async () => named("button", "Turn off", page)?.focus());
     await press("button", "Turn off");
     expect(sent.pop()).toEqual(["PUT brief", { time: null }]);
     expect(page.textContent).toContain("No morning brief is set.");
+    expect(document.activeElement).toBe(named("button", "Turn on", page));
+  });
+
+  it("is right after a change in Settings, which opens over it", async () => {
+    const routes: Record<string, unknown> = {
+      "GET today": { ...quiet, schedule: { ...nine, skipped: "quiet" } },
+    };
+    fakeHub(routes);
+    const page = await draw(<YourDay />);
+    expect(page.textContent).toContain("it will not come");
+    routes["GET today"] = { ...quiet, schedule: nine };
+    await act(async () => frameChanged());
+    expect(page.textContent).toContain("Comes at 09:00");
   });
 });
 
@@ -214,7 +313,7 @@ describe("inbox", () => {
 
   const pages = [
     ["GET inbox", InboxPage, (open: OpenItem[]) => ({ open, decided: [] })],
-    ["GET today", TodayPage, (waiting: OpenItem[]) => ({ ...quiet, waiting })],
+    ["GET today", YourDay, (waiting: OpenItem[]) => ({ ...quiet, waiting })],
   ] as const;
 
   it("renders the shared states", () => sharedStates((load) => view(load)));
@@ -432,7 +531,7 @@ describe("inbox", () => {
       // One left is still a step away.
       routes[route] = data([next]);
       await again();
-      if (Page === TodayPage) {
+      if (Page === YourDay) {
         expect(page.textContent).not.toMatch(/\d of \d/);
         await press("button", "Next", page);
       } else await press("button", "Delete everything?2 h", page);
@@ -468,7 +567,7 @@ describe("inbox", () => {
       const routes: Record<string, unknown> = { "GET today": { ...quiet, waiting: [item] } };
       routes["POST inbox/i1"] = { ok: true, status: "already" };
       fakeHub(routes);
-      const page = await draw(<TodayPage />);
+      const page = await draw(<YourDay />);
       routes["GET today"] = { ...quiet, waiting: others };
       await press("button", "Approve", page);
       await press("button", way, page);
@@ -511,7 +610,7 @@ describe("inbox", () => {
         await act(async () => void dispatchEvent(new Event("focus")));
       };
       const pick =
-        Page === TodayPage
+        Page === YourDay
           ? () => press("button", "Next", page)
           : () => press("button", "Which project first?2 h", page);
       await look();

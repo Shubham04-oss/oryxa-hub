@@ -353,7 +353,8 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 `404 not_configured` without WorkOS; the `connections` routes also without Composio's key, the
 `memories` routes without `HUB_MEMORY_ID`, and `PUT brief` without the scheduler.
 
-**Inbox and Today (ORY-377).** eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
+**Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
+eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
 copy of each in `inbox_item` as it opens and settles, and the last words of each chat's finished turn
 in `conversation.last_summary`. An answer from the Inbox first reads the session: eve turns an answer
 that nothing waits for into a new message, and lets a second answer replace the first while a step
