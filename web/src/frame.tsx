@@ -381,13 +381,13 @@ export function FrameView(props: {
             )}
             {props.signOutFailed && (
               <div className="banner">
-                <Notice role="alert">Sign-out did not reach the hub. Try again.</Notice>
+                <Notice role="alert">Could not sign out. Try again.</Notice>
               </div>
             )}
             {props.onKeepSettings && (
               <div className="banner">
                 <Notice role="alert" loud={{ label: "Try again", onPick: props.onKeepSettings }}>
-                  Your settings did not save.
+                  Could not save your settings.
                 </Notice>
               </div>
             )}
@@ -420,7 +420,7 @@ export function FrameView(props: {
               drafts={drafts}
               reachable={props.reachable}
               chats={props.chats}
-              chatId={chatId}
+              chatId={onChat ? chatId : undefined}
               timeZone={props.timeZone}
             />
           </Panel>

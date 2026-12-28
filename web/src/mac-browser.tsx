@@ -96,7 +96,7 @@ export function MacBrowser() {
       </form>
       {refused && (
         <p className="error panel-line" role="alert">
-          That did not open.
+          Could not open that.
         </p>
       )}
       {!now && (
@@ -110,7 +110,7 @@ export function MacBrowser() {
         <div className="browser-page browser-away">
           {lost ? (
             <Notice role="alert" loud={{ label: "Try again", onPick: act("reload") }}>
-              This page did not open.
+              Could not open this page.
             </Notice>
           ) : (
             <Loading />
