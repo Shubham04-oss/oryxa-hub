@@ -61,7 +61,7 @@ export function Sessions(props: {
 }) {
   const now = useNow();
   if (!props.chats) return null;
-  if (props.chats.length === 0) return <Empty>No conversations yet.</Empty>;
+  if (props.chats.length === 0) return <Empty>No chats yet.</Empty>;
   return (
     <div className="sessions">
       {byDay(props.chats, now, props.timeZone).map(({ day, sessions }) => (

@@ -12,6 +12,7 @@ import {
   ActivityView,
   AUDIT_EVENT_OPTIONS,
   formatAuditEvent,
+  modelName,
 } from "./pages/activity.tsx";
 import { OrgTab, OrgView } from "./pages/org.tsx";
 import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
@@ -372,7 +373,8 @@ describe("Usage & Audit tab", () => {
     expect(html).toContain("120,500");
     expect(html).toContain("34,200");
     expect(html).toContain("88,000");
-    expect(html).toContain("12,300");
+    for (const was of ["Turns", "Cached read", "Cache write"]) expect(html).not.toContain(was);
+    expect(html).toContain("counted in tokens");
     // Daily usage trend appears between summary counters and breakdowns.
     expect(html).toContain('aria-label="Daily usage"');
     expect(html).toContain('dateTime="2026-12-22"');
@@ -391,7 +393,7 @@ describe("Usage & Audit tab", () => {
     expect(html).toContain("Asha");
     expect(html).toContain("Sam");
     expect(html).toContain("(Removed)");
-    expect(html).toContain("claude-sonnet-4-6");
+    expect(html).toContain("Claude Sonnet 4.6");
     expect(html).toContain("Changed Noor’s role from Member to Admin");
     expect(html).toContain("Removed Sam (Removed) from the team");
     expect(html).toContain("Load older");
@@ -477,6 +479,51 @@ describe("Usage & Audit tab", () => {
     expect(formatAuditEvent(ev("member.reactivated", { target: "p9", role: "member" }), map)).toBe(
       "Reactivated Sam (Removed) as Member",
     );
+  });
+
+  it("says what a tool did and which model answered without a name from the code", () => {
+    const line = (type: string, data: Record<string, unknown>) =>
+      formatAuditEvent(
+        {
+          id: "x",
+          occurredAt: "2026-12-24T00:00:00.000Z",
+          personId: "p1",
+          agentId: null,
+          sessionId: null,
+          turnId: null,
+          type,
+          data,
+        },
+        new Map(),
+      );
+    const used = (tool: string, outcome = "ok") => line("tool.used", { tool, outcome });
+    expect(used("web_search")).toBe("Searched the web");
+    expect(used("web_search", "failed")).toBe("Couldn’t search the web");
+    expect(used("read_page", "refused")).toBe("Couldn’t read a web page");
+    expect(used("computer")).toBe("Used the computer");
+    expect(used("gmail__GMAIL_SEND_EMAIL")).toBe("Sent an email");
+    expect(used("gmail__GMAIL_SEND_EMAIL", "failed")).toBe("Couldn’t send an email");
+    // One this app does not know yet still reads as words.
+    expect(used("new_thing")).toBe("Used new thing");
+
+    const asked = { tool: "gmail__GMAIL_SEND_EMAIL" };
+    expect(line("approval.requested", asked)).toBe("Asked for approval to send an email");
+    const decided = (decision: string) => line("approval.decided", { ...asked, decision });
+    expect(decided("approved")).toBe("Approved: send an email");
+    expect(decided("denied")).toBe("Denied: send an email");
+    expect(decided("expired")).toBe("Not answered: send an email");
+
+    const reply = (model?: string) => line("turn.completed", { model });
+    expect(reply("claude-opus-5-6")).toBe("Got a reply (Claude Opus 5.6)");
+    expect(reply("mac/claude")).toBe("Got a reply (Claude on a Mac)");
+    expect(reply()).toBe("Got a reply");
+    expect(modelName("anthropic/claude-haiku-4-5-20251001")).toBe("Claude Haiku 4.5");
+    expect(modelName("claude-opus-5-20261001")).toBe("Claude Opus 5");
+    expect(modelName("some-other/model-2")).toBe("some-other/model-2");
+    expect(line("turn.failed", { code: "model_error" })).toBe("A reply failed");
+    expect(line("browser.handed", { to: "person" })).toBe("Took over the cloud computer");
+    expect(line("browser.handed", { to: "agent" })).toBe("Gave the cloud computer back");
+    expect(line("conversation.started", {})).toBe("Started a chat");
   });
 
   it("switches 7d/30d/90d usage ranges, filters audit events, and paginates with Load older", async () => {

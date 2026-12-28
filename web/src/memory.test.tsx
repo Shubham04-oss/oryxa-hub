@@ -89,7 +89,7 @@ describe("MemoryTab states and rendering", () => {
 
     const retry = vi.fn();
     const down = await draw(<MemoryTab load={unreachable} retry={retry} onUpdate={noop} />);
-    expect(down.textContent).toContain("Can’t reach your memory right now.");
+    expect(down.textContent).toContain("Cannot reach your memory.");
     await press("button", "Try again", down);
     expect(retry).toHaveBeenCalledOnce();
 
@@ -538,7 +538,7 @@ describe("the list, as the hub has it", () => {
       document.querySelector("[role=alertdialog]") as Element,
     );
     await settle();
-    expect(at.textContent).toContain("Could not forget everything right now. Try again.");
+    expect(at.textContent).toContain("Could not forget everything. Try again.");
     expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
   });
 });
@@ -551,11 +551,9 @@ describe("Settings → Memory tab integration", () => {
         retry={noop}
         memories={notAvailable}
         person={person}
-        deleting="idle"
         tab="memory"
         onSignOut={noop}
         onExport={noop}
-        onDelete={noop}
       />,
     );
     expect(named("tab", "Memory", at)).toBeUndefined();
@@ -677,7 +675,7 @@ describe("Settings → Memory tab integration", () => {
     await vi.waitFor(() => expect(named("tab", "Memory")).toBeDefined());
     await press("tab", "Memory");
     expect(named("tab", "Memory")?.getAttribute("aria-selected")).toBe("true");
-    expect(dialog().textContent).toContain("Can’t reach your memory right now.");
+    expect(dialog().textContent).toContain("Cannot reach your memory.");
 
     await press("button", "Try again", dialog());
     expect(named("tab", "Memory")).toBeDefined();

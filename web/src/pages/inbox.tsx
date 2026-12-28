@@ -101,7 +101,7 @@ export function OpenItemCard(props: {
         {props.state !== "already" && `Waiting ${waited(item.since)}. `}
         {item.conversationId && (
           <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
-            Open the conversation
+            Open the chat
           </Link>
         )}
       </p>

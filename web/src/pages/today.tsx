@@ -146,7 +146,7 @@ function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: 
         <p className="error" role="alert">
           {state === "refused"
             ? "It needs your time zone, in Settings, and a time outside your quiet hours."
-            : "That did not save. Try again."}
+            : "Could not save. Try again."}
         </p>
       )}
     </form>

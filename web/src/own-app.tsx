@@ -130,7 +130,7 @@ export function lineOf(app: App, look: Look, named = false): string {
       return when ? `${used} It resets ${when}.` : used;
     }
     case "no_answer":
-      return "Couldn’t check.";
+      return "Could not check.";
   }
 }
 

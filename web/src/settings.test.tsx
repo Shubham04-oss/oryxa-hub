@@ -84,15 +84,7 @@ const show = (load: Load<Settings> = { state: "ready", data: settings }) =>
   act(async () => {
     root.render(
       <SessionProvider value={{ person } as unknown as Session}>
-        <SettingsView
-          load={load}
-          retry={noop}
-          person={person}
-          deleting="idle"
-          onSignOut={noop}
-          onExport={noop}
-          onDelete={noop}
-        />
+        <SettingsView load={load} retry={noop} person={person} onSignOut={noop} onExport={noop} />
       </SessionProvider>,
     );
   });
@@ -182,10 +174,8 @@ describe("settings tabs", () => {
           load={{ state: "ready", data: settings }}
           retry={noop}
           person={person}
-          deleting="idle"
           onSignOut={noop}
           onExport={noop}
-          onDelete={noop}
         />,
       );
     });
@@ -199,10 +189,8 @@ describe("settings tabs", () => {
             load={{ state: "ready", data: settings }}
             retry={noop}
             person={{ ...person, role }}
-            deleting="idle"
             onSignOut={noop}
             onExport={noop}
-            onDelete={noop}
           />,
         );
       });
@@ -303,24 +291,26 @@ it("Escape in a question closes the question only, and the window it was asked i
       <Dialog.Portal>
         <Dialog.Popup>
           <SettingsView
-            tab="account"
+            tab="apps"
             load={{ state: "ready", data: settings }}
             retry={noop}
+            apps={{
+              state: "ready",
+              data: [{ app: "gmail", name: "Gmail", description: "Mail", state: "connected" }],
+            }}
             person={person}
-            deleting="idle"
             onSignOut={noop}
             onExport={noop}
-            onDelete={noop}
           />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>,
   );
-  await press("button", "Delete", document);
+  await press("button", "Disconnect", document);
   await settle();
   const asked = () => document.querySelector("[role=alertdialog]");
-  expect(asked()?.textContent).toContain("Delete your data?");
-  await key(asked()?.querySelector("input") as Element, "Escape");
+  expect(asked()?.textContent).toContain("Disconnect Gmail?");
+  await key(asked()?.querySelector("button") as Element, "Escape");
   await settle();
   expect(asked()).toBeNull();
   expect(closed).not.toHaveBeenCalled();
@@ -434,7 +424,7 @@ describe.each([
     bridge.check.mockRejectedValueOnce(new Error("no answer"));
     bridge.check.mockRejectedValueOnce(new Error("no answer"));
     await thisMac(bridge);
-    expect(says()).toContain("Couldn’t check.");
+    expect(says()).toContain("Could not check.");
     await on("Check again");
     expect(says()).toContain("Connected");
   });
@@ -484,7 +474,7 @@ describe("this Mac", () => {
     login.openAtLogin.mockRejectedValue(new Error("refused"));
     await thisMac(login);
     await press("switch", "Open at login");
-    expect(text()).toContain("Did not save. Try again.");
+    expect(text()).toContain("Could not save. Try again.");
     expect(named("switch", "Open at login")?.getAttribute("aria-checked")).toBe("false");
   });
 
@@ -509,7 +499,6 @@ describe("settings", () => {
   const unnamed: Settings = { ...settings, profile: { ...settings.profile, name: "" } };
   const view = (
     load: Parameters<typeof SettingsView>[0]["load"],
-    deleting: Parameters<typeof SettingsView>[0]["deleting"] = "idle",
     tab: Parameters<typeof SettingsView>[0]["tab"] = "account",
   ) =>
     render(
@@ -518,10 +507,8 @@ describe("settings", () => {
         load={load}
         retry={noop}
         person={person}
-        deleting={deleting}
         onSignOut={noop}
         onExport={noop}
-        onDelete={noop}
       />,
     );
 
@@ -535,7 +522,7 @@ describe("settings", () => {
   });
 
   it("renders the profile and quiet hours, and no place it can't reach you yet", async () => {
-    const html = await view(ready(unnamed), "idle", "you");
+    const html = await view(ready(unnamed), "you");
     for (const what of ["Name", "Work", "09:00", "Quiet", "22:00", "Kolkata"])
       expect(html).toContain(what);
     expect(html).not.toContain("Slack");
@@ -546,10 +533,7 @@ describe("settings", () => {
     const html = await view(ready(settings));
     for (const what of ["Asha", "a@example.com", "Acme", "member", "Your data"])
       expect(html).toContain(what);
-  });
-
-  it("renders deleting and a failed delete", async () => {
-    expect(await view(ready(unnamed), "deleting")).toContain("Deleting your data");
-    expect(await view(ready(unnamed), "failed")).toContain("Your data was not deleted.");
+    // The hub can't delete it yet, so nothing here says that it could.
+    expect(html).not.toContain("Delete");
   });
 });

@@ -285,7 +285,7 @@ export function MemoryTab(props: {
       props.onUpdate(() => []);
       setPendingFocus({ kind: "heading" });
     } catch {
-      setFailed("Could not forget everything right now. Try again.");
+      setFailed("Could not forget everything. Try again.");
       // Some of them may be gone all the same.
       listMemories().then(
         (left) => props.onUpdate(() => left.memories),
@@ -339,7 +339,7 @@ export function MemoryTab(props: {
         {load.state === "loading" && <Loading />}
         {load.state === "unreachable" && (
           <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Can’t reach your memory right now.
+            Cannot reach your memory.
           </Notice>
         )}
         {load.state === "not-available" && <Notice>Not available.</Notice>}
