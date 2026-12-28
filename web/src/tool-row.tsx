@@ -100,6 +100,7 @@ const onMac = (name: string) => (Object.hasOwn(ON_MAC, name) ? ON_MAC[name] : un
 const SAID = new Map([
   ["mac_command", "ran"],
   ["mac_tool", "used"],
+  ["bash", "ran"],
 ]);
 const PAST: Record<string, string> = {
   Edit: "Edited",
@@ -635,7 +636,7 @@ const labelOf = (call: EveToolPart): string => {
     const { name } = connectTarget(call);
     return name ? `Checked ${name}` : "Checked your apps";
   }
-  const says = macWords(call);
+  const says = ownWords(call);
   if (SAID.has(call.name) || call.state !== "completed") return says || call.label;
   // Codex says a renamed file as "Edit a, and move it to b".
   const base = says || (onCloud(call.name) ? call.label : "");
@@ -643,8 +644,27 @@ const labelOf = (call: EveToolPart): string => {
   const past = base.replace(", and move it to ", ", and moved it to ");
   return past.replace(/^\w+/, (verb) => PAST[verb] ?? verb) || call.label;
 };
-/** What a step on the Mac says it is, or nothing for any other call. */
-const macWords = (call: EveToolPart) => (onMac(call.name) ? words(call.input, "text") : "");
+/** A command's first line, marked when there is more of it. */
+function firstLine(command: string): string {
+  const all = command.trim();
+  const line = (all.split("\n", 1)[0] ?? "").trimEnd().slice(0, 300);
+  return line === all ? line : `${line} …`;
+}
+/** What a step on the Mac or a command in the cloud says it is, or nothing for any other call. */
+const ownWords = (call: EveToolPart) =>
+  onMac(call.name)
+    ? words(call.input, "text")
+    : call.name === "bash"
+      ? firstLine(words(call.input, "command"))
+      : "";
+const CUT = "stopped after 2 minutes";
+/** A cloud command that ran and did not end well (agent/tools/bash.ts), and how it ended. */
+function endedBadly({ name, state, output }: EveToolPart): string | undefined {
+  if (name !== "bash" || state !== "completed") return undefined;
+  if (field(output, "timedOut") === true) return CUT;
+  const code = field(output, "exitCode");
+  return typeof code === "number" && code !== 0 ? `ended with error ${code}` : undefined;
+}
 
 function parseJson(text: string): unknown {
   const trimmed = text.trim();
@@ -768,8 +788,11 @@ const doing = (call: EveToolPart) => {
     const { name } = connectTarget(call);
     return name ? `Checking ${name}` : "Checking your apps";
   }
-  return macWords(call) || call.label;
+  return ownWords(call) || call.label;
 };
+/** The same inside a sentence: a command keeps its own capitals. */
+const saidMidway = (call: EveToolPart) =>
+  SAID.has(call.name) && ownWords(call) ? doing(call) : lower(doing(call));
 
 function why({ name, error }: EveToolPart): string {
   if (/longer than|too long/.test(error?.message ?? "")) return "It took too long to answer";
@@ -794,7 +817,7 @@ function step(call: EveToolPart, live: boolean): Step {
       : {
           id,
           icon: "stop",
-          text: `Stopped ${onMac(call.name) ? "at" : "while"} ${SAID.has(call.name) ? doing(call) : lower(doing(call))}`,
+          text: `Stopped ${ownWords(call) ? "at" : "while"} ${saidMidway(call)}`,
           tone: "bad",
         };
   if (isLeft(call)) return { ...plain, text: doing(call), meta: LEFT };
@@ -803,7 +826,7 @@ function step(call: EveToolPart, live: boolean): Step {
     return {
       ...plain,
       icon: "cross",
-      text: describeAppTool(call.name)?.present ?? call.label,
+      text: describeAppTool(call.name)?.present ?? (ownWords(call) || call.label),
       meta: declined(call) ? "you said no" : "refused",
       tone: "bad",
     };
@@ -814,6 +837,12 @@ function step(call: EveToolPart, live: boolean): Step {
     const what = call.name === "web_search" ? "the web" : siteOf(call) || "a page";
     const text = verb ? `Couldn’t ${verb} ${what}` : labelOf(call);
     return { id, icon: "cross", text, meta: why(call), tone: "bad" };
+  }
+  if (call.name === "bash") {
+    const ended = endedBadly(call);
+    const meta = [field(input, "network") === true && "online", ended].filter(Boolean).join(", ");
+    const bad = ended && ({ icon: ended === CUT ? "stop" : "cross", tone: "bad" } as const);
+    return { ...plain, meta: meta || undefined, ...bad };
   }
   const found = field(output, "results");
   if (call.name === "web_search" && Array.isArray(found)) {
@@ -892,7 +921,10 @@ function sentence(calls: readonly EveToolPart[]): string {
     const hits = named(name);
     if (!hits.length) continue;
     if (name === "bash") {
-      out.push(hits.length > 1 ? many(hits.length) : lower(labelOf(hits[0] as EveToolPart)));
+      const [one] = hits;
+      const line = one && ownWords(one);
+      if (hits.length > 1) out.push(many(hits.length));
+      else if (one) out.push(line ? `ran ${line}` : lower(one.label));
       continue;
     }
     const [one, ...more] = new Set(hits.map(labelOf));
@@ -918,6 +950,11 @@ function sentence(calls: readonly EveToolPart[]): string {
     out.push(
       `${failed.length} ${failed.every((c) => PAGES.has(c.name)) ? "didn’t load" : "failed"}`,
     );
+  const cut = calls.filter((c) => endedBadly(c) === CUT).length;
+  const wrong = calls.filter(endedBadly).length - cut;
+  // One command alone says it at the row's end.
+  if (wrong && calls.length > 1) out.push(`${wrong} ended with an error`);
+  if (cut && calls.length > 1) out.push(`${cut} ${CUT}`);
   if (calls.some(held)) out.push("waited for you");
   return upper(out.join(", "));
 }
@@ -979,7 +1016,7 @@ export function toolRow(
   if (no) {
     const onlyLooked = calls.every((c) => c.state !== "completed" || broke(c) || isLook(c.name));
     if (!declined(no))
-      return row(upper([did, lower(doing(no)), "refused"].filter(Boolean).join(", ")));
+      return row(did ? `${did}, ${saidMidway(no)}, refused` : `${doing(no)}, refused`);
     if (!onlyLooked) return row(`${did}, then you said no`);
     const so = isActing(no.name) ? "it only looked" : "nothing changed";
     return row(`You said no, so ${so}`);
@@ -987,6 +1024,8 @@ export function toolRow(
   // Nothing worked: it names what failed.
   if (first && calls.every(broke) && steps.every((s) => s.text === first.text))
     return row(first.text, { tail: first.meta, stack: ["cross"], openable: false });
+  if (calls.length === 1 && only.name === "bash")
+    return row(did, { tail: first?.meta, stack: first?.tone === "bad" ? [first.icon] : stack });
   if (calls.length > 1 || only.name !== "change_profile") return row(did);
   const changes = profileChanges(only.input);
   const at = only.interaction?.outcome === "accepted" && more.endedAt?.(only.callId);

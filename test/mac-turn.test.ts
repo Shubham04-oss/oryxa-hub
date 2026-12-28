@@ -352,6 +352,35 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("approval.decided");
   });
 
+  test("a card shows the names the app gave, from an answer too long for eve to keep", async () => {
+    const labels = Array.from({ length: 150 }, (_, n) => ({
+      id: `Label_${n}`,
+      name: `Label ${n}`,
+    }));
+    labels[12] = { id: "Label_12", name: "Invoices" };
+    // eve's own view of a chat drops an answer over 16,384 characters.
+    composio.state.data.GMAIL_LIST_LABELS = { labels, padding: "x".repeat(20_000) };
+    await db.superuser("update agent set permission = 'ask'");
+    const { sessionId, facts, step } = await begin();
+    const use = (call: string, name: string, input: object) => ({
+      ...{ type: "call", call, tool: "eve__tool" },
+      input: { name, input },
+    });
+    await step(1, [use("c1", "gmail__GMAIL_LIST_LABELS", {})]);
+    const input = { message_id: "m1", add_label_ids: ["Label_12"] };
+    await step(2, [use("c2", "gmail__GMAIL_ADD_LABEL_TO_EMAIL", input)]);
+    const card = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    assert.equal(
+      (card.data as Asked).request.prompt,
+      "Change an email's labels with Gmail?\nGmail named Label_12 “Invoices”.\n\n" +
+        "Message id: m1\nAdd label ids: Label_12",
+    );
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    composio.state.data = {};
+  });
+
   /** The stand-in machine's picture of a look, which is what it was asked. */
   const PICTURE = Buffer.from('{"action":"look"}').toString("base64");
 

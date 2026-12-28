@@ -1,5 +1,6 @@
 // The apps a person connected for their agent (docs/auth.md, section 3.8). Composio holds the
 // app's tokens; the hub's `connection` rows say which account is whose, and only for them.
+import { setTimeout as sleep } from "node:timers/promises";
 import { APP_NAMES, APPS, type AppName, isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -145,7 +146,11 @@ export async function completeConnect(
   // Before the row goes live, so an agent never runs on a session that could pick another account.
   // ponytail: if this fails the account stays at Composio, connected to nothing here; the person
   // connects again. Sweep them once Composio's bill or their list shows it.
-  await api.bindAccount(started.session_id, app, done.accountId).catch(appsUnavailable);
+  // Tried twice: the link is used up by now, so the person's own Try again could not get here.
+  const bind = () => api.bindAccount(started.session_id, app, done.accountId);
+  await bind()
+    .catch(() => sleep(500).then(bind))
+    .catch(appsUnavailable);
 
   const replaced = await transaction(person, async (query) => {
     // In one order, so two finished at once wait for each other and leave one live.

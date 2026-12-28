@@ -186,7 +186,16 @@ export function ConnectedView(props: { state: ConnectedState; onRetry: () => voi
         </div>
       )}
       {props.state.status === "failed" && (
-        <Notice role="alert" icon="alert" loud={{ label: "Try again", onPick: props.onRetry }}>
+        <Notice
+          role="alert"
+          icon="alert"
+          loud={{ label: "Try again", onPick: props.onRetry }}
+          buttons={
+            <Link to="/settings" search={{ tab: "apps" }} className="btn other small">
+              Settings
+            </Link>
+          }
+        >
           That did not work.
         </Notice>
       )}

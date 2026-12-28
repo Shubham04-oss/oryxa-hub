@@ -393,11 +393,16 @@ every minute, for a day at most.
   at once: the box and the hub refuse a larger one before it is a message. One the VM could not take, or
   a PDF too long for the model, does not end the chat: the model and the page are told which, and where
   it is (`agent/lib/files.ts`).
+- **Downloads.** What the person downloads in the cloud browser goes to `/workspace/Downloads`, where the
+  agent and Files find it: up to 8 MB a file and 32 MB in all, since `/workspace` is saved as one piece
+  held in memory. One that begins while the agent has the computer is not kept, unless the person gave it
+  back in the last 15 seconds.
 - **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
-  on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+  on its one page, and the Chromium profile is kept across sleeps in encrypted R2 backups. A site that
+  signs the person in only until the browser closes asks again after a sleep or a Stop, and the app says so.
 - **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
   presses, and every step answers with a picture of the screen after it. It is for what the page's text
   can't say, such as a drawing or a map, and for the Files window; Terminal is the person's. The

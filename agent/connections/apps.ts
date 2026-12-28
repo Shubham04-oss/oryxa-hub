@@ -1,5 +1,6 @@
 import { defineDynamic, defineMcpClientConnection } from "eve/connections";
-import { APPS, askWords, toolsOf } from "#lib/apps.ts";
+import { askByName } from "#lib/app-names.ts";
+import { APPS, toolsOf } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv, composioUrl } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
@@ -27,7 +28,7 @@ export default defineDynamic(async (ctx) => {
           // Made at each request, so the key is never part of what eve saves.
           headers: () => ({ "x-api-key": settings.apiKey }),
           tools: { allow: toolsOf(row.app) },
-          approval: { request: askForApps, response: onlyTheRequester, prompt: askWords },
+          approval: { request: askForApps, response: onlyTheRequester, prompt: askByName },
         }),
       ]),
     );

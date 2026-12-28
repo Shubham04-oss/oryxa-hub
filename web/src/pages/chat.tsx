@@ -1220,7 +1220,10 @@ export function wordsOf({ request: { title, prompt }, call }: Asked): {
   if (appTool) {
     // A tool's raw name is no title. Under one it stays: what a yes covers is never left out.
     const hasArgs = formatToolArgs(call?.input).length > 0;
-    const under = (text?: string) => (!hasArgs && text) || undefined;
+    // The arguments have a list of their own, so of the hub's words only the names an app gave are
+    // left: they end in an empty line, which no argument can hold (agent/lib/apps.ts).
+    const under = (text = "") =>
+      (hasArgs ? text.slice(0, Math.max(0, text.indexOf("\n\n"))) : text) || undefined;
     if (title && !hasRaw(title)) return { title, line: under(prompt) };
     if (prompt) {
       const nl = prompt.indexOf("\n");
@@ -1583,7 +1586,7 @@ export function PromptCard(props: {
         appTool ? appTool.icon : call && Object.hasOwn(icons, call.name) ? icons[call.name] : "chat"
       }
       title={title}
-      line={profile || hasAppArgs ? undefined : line}
+      line={profile ? undefined : line}
       detail={
         profile ? (
           <ProfileRows input={call.input} />
