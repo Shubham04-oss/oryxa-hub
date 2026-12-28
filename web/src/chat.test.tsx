@@ -65,6 +65,7 @@ vi.mock("eve/events", () => ({
   // What eve saves of who wrote what, by the turn alone: who-wrote.test.tsx has eve's own.
   runs: (view: { runs?: { turnId: string }[] }, of?: { turnId: string }) =>
     (view.runs ?? []).filter(({ turnId }) => !of || turnId === of.turnId),
+  data: (view: { data?: unknown[] }) => view.data ?? [],
   part: () => undefined,
   call: () => undefined,
 }));
@@ -122,7 +123,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
     messages: [],
     status: "idle",
     view: {},
-    send: vi.fn(async () => ({ sessionId: "s1" })),
+    send: vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" })),
     cancel: vi.fn(async () => ({ result: async () => {} })),
     ...as,
   };
@@ -171,7 +172,7 @@ function slowly() {
       new Promise((resolve, reject) => {
         sent.push(message);
         answers.push({
-          take: () => act(async () => resolve({ sessionId: "s1" })),
+          take: () => act(async () => resolve({ sessionId: "s1", deliveryId: "d1" })),
           refuse: () => act(async () => reject(new TypeError("aborted"))),
         });
       }),

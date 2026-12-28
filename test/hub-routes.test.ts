@@ -683,6 +683,45 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(events), /offsite|designer|venue/);
   });
 
+  test("conversations: the older ones come a page at a time, each once, whatever changes meanwhile", async () => {
+    const ada = await newPerson();
+    const grace = await newPerson(ada.workosOrg);
+    await grace.call("PUT", `conversations/${randomUUID()}`, { title: "Hers" });
+    // Some at the very same moment, and some a millionth of a second apart.
+    await db.superuser(
+      `insert into conversation (org_id, person_id, id, title, last_active_at)
+       select '${ada.org}', '${ada.person}', gen_random_uuid(), 'Chat ' || n,
+              timestamptz '2026-12-01 10:00:00.000001Z' + (n / 3) * interval '1 microsecond'
+       from generate_series(1, 230) n`,
+    );
+    type Page = { conversations: Conversation[]; next?: string };
+    const read = async (before?: string) => {
+      const query = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
+      return (await ada.call("GET", `conversations${query}`)).body as unknown as Page;
+    };
+    const first = await read();
+    assert.equal(first.conversations.length, 100);
+    // One of the older ones is written in, and a new one begins.
+    const second = await read(first.next);
+    const moved = second.conversations[7]?.id ?? "";
+    await ada.call("PUT", `conversations/${moved}`, { title: "Again" });
+    await ada.call("PUT", `conversations/${randomUUID()}`, { title: "New" });
+    const third = await read(second.next);
+    assert.deepEqual([second.conversations.length, third.conversations.length], [100, 30]);
+    assert.equal(third.next, undefined);
+    const ids = [first, second, third].flatMap(({ conversations }) => conversations);
+    assert.equal(new Set(ids.map(({ id }) => id)).size, 230);
+    assert.ok(ids.every(({ title }) => title.startsWith("Chat ")));
+    const noDay = `2026-99-99T00:00:00.000000Z_${moved}`;
+    for (const bad of ["", "x", noDay, `${first.next}'`, "' or 1=1 --"]) {
+      const { status, body } = await ada.call(
+        "GET",
+        `conversations?before=${encodeURIComponent(bad)}`,
+      );
+      assert.deepEqual([status, body.code], [400, "invalid_page"], bad);
+    }
+  });
+
   test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {
     const ada = await newPerson();
     const lawyer = await specialist(ada, "Lawyer");
@@ -1746,9 +1785,57 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
       await turn(lawyer, "idle");
       await turn(ada.main, "paused");
+      // Theirs has begun, so its first message goes to another one of the same agent.
+      chats[lawyer] = randomUUID();
+      await ada.call("PUT", `conversations/${chats[lawyer]}`, { title: "Plans", agent: lawyer });
       assert.match((await first(lawyer)).body.error, LET_THROUGH);
       assert.notEqual((await next()).body.code, "agent_paused");
       assert.deepEqual(await first(ada.main), PAUSED);
+    });
+
+    test("a first message sent again begins no second session, however slow the first", async () => {
+      const ada = await newPerson();
+      const [mine, other] = [randomUUID(), randomUUID()];
+      for (const id of [mine, other])
+        await ada.call("PUT", `conversations/${id}`, { title: "Plans" });
+      let began = 0;
+      let isDown = true;
+      const { workosAuth } = await import("#lib/auth.ts");
+      const [guarded] = guardEveRoutes(
+        [
+          {
+            method: "POST",
+            path: "/eve/v1/session",
+            async handler() {
+              if (isDown) return Response.json({ ok: false }, { status: 500 });
+              const session = `ses_${++began}`;
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              const headers = { "x-eve-session-id": session };
+              return Response.json({ ok: true }, { status: 202, headers });
+            },
+          } as never,
+        ],
+        [workosAuth(settings)],
+      );
+      const first = async (chat: string) => {
+        const headers = { cookie: ada.cookie, origin: WEB, "x-oryxa-chat": chat };
+        const request = new Request("http://127.0.0.1:3000/eve/v1/session", {
+          ...{ method: "POST", headers, body: JSON.stringify({ message: "Hi" }) },
+        });
+        const { handler } = guarded as unknown as {
+          handler: (...args: unknown[]) => Promise<Response>;
+        };
+        const response = await handler(request, { waitUntil: () => {} });
+        return [response.status, ((await response.json()) as { code?: string }).code];
+      };
+      // One that began nothing leaves the way free.
+      assert.deepEqual(await first(mine), [500, undefined]);
+      isDown = false;
+      const again = [409, "session_recorded"];
+      const both = Promise.all([first(mine), first(mine)]);
+      assert.deepEqual(await first(other), [202, undefined]);
+      assert.deepEqual((await both).sort(), [[202, undefined], again]);
+      assert.deepEqual([await first(mine), began], [again, 2]);
     });
 
     test("a message for a chat that is not the person's goes to no agent", async () => {

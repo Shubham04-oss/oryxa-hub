@@ -43,15 +43,52 @@ const unlisted =
     throw error;
   };
 
-/** Newest first: the hub's, and the new ones it has not heard of, whose first message waits in this tab. */
-export async function listChats(person: string): Promise<ChatSummary[]> {
-  const { conversations } = await hub<{ conversations: ChatSummary[] }>("GET", "conversations");
-  const listed = new Set(conversations.map(({ id }) => id));
+/** The chats of one person as far as they are read. */
+export type ChatList = {
+  person: string;
+  /** Newest first: the hub's, and the new ones it has not heard of, whose first message waits in this tab. */
+  chats: readonly ChatSummary[];
+  /** The hub's alone. */
+  read: readonly ChatSummary[];
+  /** Where the older ones go on; unset when these are all. */
+  next?: string;
+  /** Some older ones are read, so what falls off the hub's newest page stays. */
+  isLong?: boolean;
+};
+export type ChatPage = { conversations: readonly ChatSummary[]; next?: string };
+
+/** Reads older chats until there is one that `counts`. */
+export type ReadOlder = (counts: (chat: ChatSummary) => boolean) => Promise<void>;
+
+/** The hub's newest, or those that come after `before`. */
+export const listChats = (before?: string) =>
+  hub<ChatPage>("GET", `conversations${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+
+const activeAt = ({ lastActive }: ChatSummary) => Date.parse(lastActive);
+// Two of the same moment stay as they came, which is the hub's order.
+const newestFirst = (chats: readonly ChatSummary[]) =>
+  [...chats].sort((a, b) => activeAt(b) - activeAt(a));
+
+/** `list` with a page more: the newest ones again, or some `older` ones. */
+export function withPage(
+  person: string,
+  list: ChatList | undefined,
+  page: ChatPage,
+  older = false,
+): ChatList {
+  // Another person's is never carried over.
+  const now = list?.person === person ? list : undefined;
+  const isLong = older || !!now?.isLong;
+  const had = isLong ? (now?.read ?? []) : [];
+  // One that was written in since is in both: the newest page has it as it is now.
+  const [first, then] = older ? [had, page.conversations] : [page.conversations, had];
+  const ids = new Set(first.map(({ id }) => id));
+  const read = newestFirst([...first, ...then.filter(({ id }) => !ids.has(id))]);
+  const next = older || !isLong ? page.next : now?.next;
+  const listed = new Set(read.map(({ id }) => id));
   const waiting = heldChats(person).filter(({ id }) => !listed.has(id));
-  if (!waiting.length) return conversations;
-  return [...waiting, ...conversations].sort(
-    (a, b) => Date.parse(b.lastActive) - Date.parse(a.lastActive),
-  );
+  const chats = waiting.length ? newestFirst([...waiting, ...read]) : read;
+  return { person, chats, read, next, isLong };
 }
 
 export function newChatId(): string {
@@ -165,13 +202,31 @@ export type Held = Message & Partial<To> & { id: string; at: string; agent?: str
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";
 
 /** Sent as the person left, so nobody knows whether the hub has it: how many like it there were, and when. */
-export type Unsure = { message: Message & { id?: string }; seen: number; left: number };
+export type Unsure = {
+  message: Message & { id?: string };
+  seen: number;
+  left: number;
+  /** The hub did not take it, as the conversation had begun: it is there already, or not sent. */
+  refused?: boolean;
+};
+/** One from the press of Send until the agent has heard it. */
+export type Out = {
+  /** Its own id where it waited in this tab. */
+  key: string;
+  message: Message & { id?: string };
+  to: To;
+  /** The page that gave it to eve, which shows it there and nowhere else. */
+  by?: object;
+  /** As eve took it, once it has. */
+  deliveryId?: string;
+};
 /** What is in a conversation's box; `lost` names the files that have to be attached again. */
 export type InBox = {
   draft: string;
   files: readonly FilePart[];
   lost: readonly string[];
   unsure: readonly Unsure[];
+  out: readonly Out[];
   /** What is in it was put back though the hub may have it, and nothing here can tell. */
   maybeSent: boolean;
 };
@@ -181,8 +236,14 @@ export type Box = {
   put(change: (now: InBox) => Partial<InBox>): void;
   /** Calls back whenever it changes; returns the way to stop listening. */
   listen(listener: () => void): () => void;
-  /** The held messages that were put in it, so none is put there twice. */
+  /** The held messages, and the turns the hub dropped, that were put in it, so none is put there twice. */
   given: Set<string>;
+  /** The turns that were stopped from this browser: what the hub drops behind them comes back to it. */
+  stopped: Set<string>;
+  /** eve's session, as soon as this browser knows it. */
+  session?: string;
+  /** Over once the last message sent is on its way: the next one goes after it. */
+  line?: Promise<unknown>;
 };
 
 // ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was
@@ -196,7 +257,7 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
   const key = boxKey(person, isNew ? undefined : id);
   const kept = boxes.get(boxKey(person, id)) ?? boxes.get(key);
   if (kept) return kept;
-  let now: InBox = { draft: "", files: [], lost: [], unsure: [], maybeSent: false };
+  let now: InBox = { draft: "", files: [], lost: [], unsure: [], out: [], maybeSent: false };
   const listening = new Set<() => void>();
   const box: Box = {
     now: () => now,
@@ -209,10 +270,18 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
       return () => listening.delete(listener);
     },
     given: new Set(),
+    stopped: new Set(),
   };
   boxes.set(key, box);
   return box;
 }
+
+/** Whether it is still this person's: signing out takes it away. */
+export const isKept = (person: string, id: string, box: Box) =>
+  boxes.get(boxKey(person, id)) === box;
+
+/** The session of a conversation that began in this browser, which the hub may not have noted yet. */
+export const sessionIn = (person: string, id: string) => boxes.get(boxKey(person, id))?.session;
 
 /** The conversation begins, so its box is its own and the next new one gets another. */
 export function beginBox(person: string, id: string, box: Box): void {
@@ -242,6 +311,17 @@ const wordsIn = (messages: readonly Message[]) =>
     .map((m) => m.text)
     .filter(Boolean)
     .join("\n\n");
+
+/** Several messages as one. */
+export const joined = (messages: readonly Message[]): Message => ({
+  text: wordsIn(messages),
+  files: messages.flatMap((m) => m.files),
+});
+
+/** Whether one message has all that another says. */
+export const isIn = ({ text, files }: Message, all: Message) =>
+  (!text || `\n\n${all.text}\n\n`.includes(`\n\n${text}\n\n`)) &&
+  files.every((f) => all.files.some((had) => had.filename === f.filename));
 
 /** Puts messages back in the box, before what is there. A file without its data is only named. */
 export function putBack(box: Box, messages: readonly (Message & { id?: string })[]): void {

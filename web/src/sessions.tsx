@@ -1,10 +1,11 @@
 // The panel's list of the person's conversations, by the day each was last active.
 import { Collapsible } from "@base-ui/react/collapsible";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatSummary } from "./data/chats.ts";
 import { datesIn } from "./data/settings.ts";
-import { Empty, Icon } from "./ui.tsx";
+import { useFocusKept } from "./panel.tsx";
+import { Button, Empty, Icon } from "./ui.tsx";
 
 export type Day = "Today" | "Yesterday" | "Earlier";
 export type Session = { id: string; title: string; at: string };
@@ -54,16 +55,32 @@ function useNow() {
 export function Sessions(props: {
   /** Unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** Reads older ones; unset when these are all. */
+  onOlder?: () => Promise<void>;
   chatId?: string;
   timeZone?: string;
   folded: ReadonlySet<Day>;
   onFold: (day: Day, folded: boolean) => void;
 }) {
   const now = useNow();
+  const [older, setOlder] = useState<"idle" | "loading" | "failed">("idle");
+  // The button goes with the last of them.
+  const list = useRef<HTMLDivElement>(null);
+  const kept = useFocusKept(() =>
+    [...(list.current?.querySelectorAll<HTMLElement>(".session") ?? [])].at(-1)?.focus(),
+  );
   if (!props.chats) return null;
-  if (props.chats.length === 0) return <Empty>No chats yet.</Empty>;
+  if (props.chats.length === 0 && !props.onOlder) return <Empty>No chats yet.</Empty>;
+  const showOlder = () => {
+    setOlder("loading");
+    props.onFold("Earlier", false);
+    props.onOlder?.().then(
+      () => setOlder("idle"),
+      () => setOlder("failed"),
+    );
+  };
   return (
-    <div className="sessions">
+    <div className="sessions" ref={list} {...kept}>
       {byDay(props.chats, now, props.timeZone).map(({ day, sessions }) => (
         <Collapsible.Root
           key={day}
@@ -92,6 +109,16 @@ export function Sessions(props: {
           </Collapsible.Panel>
         </Collapsible.Root>
       ))}
+      {older === "failed" && (
+        <p className="error" role="alert">
+          Could not load older chats. Try again.
+        </p>
+      )}
+      {props.onOlder && (
+        <Button waiting={older === "loading"} onClick={showOlder}>
+          Show older
+        </Button>
+      )}
     </div>
   );
 }

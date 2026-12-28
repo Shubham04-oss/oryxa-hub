@@ -7,12 +7,15 @@ import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
 import {
+  type ChatList,
   type ChatSummary,
   chatsChanged,
   importOldChats,
   listChats,
   newChatId,
   onChatsChange,
+  type ReadOlder,
+  withPage,
 } from "./data/chats.ts";
 import {
   dockBadge,
@@ -141,7 +144,7 @@ function SignedInFrame(props: {
     return () => frameChanges.removeEventListener("change", refresh);
   }, [refreshFrame]);
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
-  const [chats, setChats] = useState<readonly ChatSummary[]>();
+  const [list, setList] = useState<ChatList>();
   const person = props.person.id;
   useEffect(() => {
     // The chat of a brief that has come is on the list too.
@@ -150,11 +153,20 @@ function SignedInFrame(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
   useEffect(() => {
     let live = true;
-    const load = () =>
-      void listChats(person).then(
-        (list) => live && setChats(list),
+    let [asked, shown] = [0, 0];
+    const load = () => {
+      asked += 1;
+      const mine = asked;
+      void listChats().then(
+        (page) => {
+          // One asked for earlier can come later, with the order of before.
+          if (!live || mine < shown) return;
+          shown = mine;
+          setList((now) => withPage(person, now, page));
+        },
         () => undefined,
       );
+    };
     // First, the conversations an earlier version kept in this browser; one that fails waits for
     // the next load.
     void importOldChats(person)
@@ -166,6 +178,16 @@ function SignedInFrame(props: {
       stop();
     };
   }, [person, check]);
+  /** Reads on until there is one that `counts`: a page of others' chats would look like nothing. */
+  const readOlder = async (counts: (chat: ChatSummary) => boolean) => {
+    let next = list?.next;
+    while (next) {
+      const page = await listChats(next);
+      setList((now) => withPage(person, now, page, true));
+      next = page.conversations.some(counts) ? undefined : page.next;
+    }
+  };
+  const chats = list?.chats;
   const [unsaved, setUnsaved] = useState<Profile>();
   useEffect(() => onUnsaved(person, setUnsaved), [person]);
   useEffect(look, [look]);
@@ -194,6 +216,7 @@ function SignedInFrame(props: {
           frame={frame}
           reachable={reachable}
           chats={chats}
+          onOlder={list?.next ? readOlder : undefined}
           team={team}
           timeZone={timeZone}
           onRetry={() => {
@@ -224,6 +247,8 @@ export function FrameView(props: {
   reachable: boolean;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** Reads older ones; unset when there are none. */
+  onOlder?: ReadOlder;
   /** Everyone in the organization, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
   /** The person's own; this browser's until they give one. */
@@ -426,6 +451,7 @@ export function FrameView(props: {
               drafts={drafts}
               reachable={props.reachable}
               chats={props.chats}
+              onOlder={props.onOlder}
               chatId={onChat ? chatId : undefined}
               timeZone={props.timeZone}
             />
