@@ -245,6 +245,7 @@ export function comesBack(until: string | undefined, now = Date.now()): string |
   if (Number.isNaN(at)) return null;
   const timeZone = timeZoneNow();
   const { time, when } = datesIn(timeZone, now);
-  if (at - now >= 6 * 24 * 3_600_000) return when(at);
+  // Six days, less the hour that is not there when summer time starts on one of them.
+  if (at - now >= (6 * 24 - 1) * 3_600_000) return when(at);
   return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
 }

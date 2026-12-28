@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
 import { datesIn } from "./data/settings.ts";
+import { comesBack } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
 import { ActivityView } from "./pages/activity.tsx";
@@ -45,6 +46,28 @@ describe("a date", () => {
     expect(when("2026-12-31T12:00:00Z")).toBe("23 Dec 2026, 09:14");
     expect(datesIn(zone).day(Date.parse(at))).toBe("23 Dec");
     expect(datesIn(zone).time(Date.parse("2026-12-22T11:05:00Z"))).toBe("00:05");
+  });
+
+  it("keeps to the clock on the wall when summer time starts and ends", () => {
+    const { when } = datesIn("America/New_York");
+    expect(
+      [
+        // It starts on 8 March: from 2:00 to 3:00 there is nothing.
+        "2026-03-08T06:59:00Z",
+        "2026-03-08T07:00:00Z",
+        // It ends on 1 November: from 1:00 to 2:00 is there twice.
+        "2026-11-01T05:30:00Z",
+        "2026-11-01T06:30:00Z",
+        "2026-11-01T07:00:00Z",
+        // The last hour of a day is another day's when the clocks are an hour ahead.
+        "2026-03-08T04:30:00Z",
+        "2026-03-09T04:30:00Z",
+      ].map((at) => when(Date.parse(at))),
+    ).toEqual([
+      ...["8 Mar, 01:59", "8 Mar, 03:00"],
+      ...["1 Nov, 01:30", "1 Nov, 01:30", "1 Nov, 02:00"],
+      ...["7 Mar, 23:30", "9 Mar, 00:30"],
+    ]);
   });
 
   it("is by this browser's clock where the zone is not set, or not known here", () => {
@@ -165,5 +188,15 @@ describe("in the person's own time", () => {
     expect(await line("2026-12-24T20:14:00Z")).toBe("Used up. It resets Fri 09:14.");
     await live("");
     expect(await line("2027-01-04T20:14:00Z")).toBe("Used up. It resets 5 Jan 2027, 09:14.");
+  });
+
+  it("a plan that is back over a change of the clocks is by the clock then", async () => {
+    await live("America/New_York");
+    const said = (now: string, until: string) => comesBack(until, Date.parse(now));
+    expect(said("2026-03-07T17:00:00Z", "2026-03-09T13:00:00Z")).toBe("Mon 09:00");
+    expect(said("2026-10-31T16:00:00Z", "2026-11-02T14:00:00Z")).toBe("Mon 09:00");
+    // Late on a Saturday, and early on the next, a day of 23 hours between: "Sat" would be today.
+    expect(said("2026-03-08T04:30:00Z", "2026-03-14T04:10:00Z")).toBe("14 Mar, 00:10");
+    expect(said("2026-11-01T03:30:00Z", "2026-11-07T05:10:00Z")).toBe("7 Nov, 00:10");
   });
 });
