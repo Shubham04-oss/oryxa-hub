@@ -9,8 +9,8 @@ import { isLateAnswer } from "#lib/session-view.ts";
  * For each rest or late answer that was dropped, the paused reply it came after, whose own rest may
  * still come: eve counts the dropped one as a turn, and shows a hook no turn before the last.
  */
-// ponytail: in memory, one short entry for each dropped until the hub restarts, which forgets the
-// rests it waits for as well (agent/lib/mac-link.ts).
+// ponytail: in memory, one short entry for each dropped until the hub restarts. After that a paused
+// reply is only looked for as the last turn of its chat (`pickUp`, agent/lib/mac-model.ts).
 const pausedBefore = new Map<string, string>();
 
 // A reply that paused while the person's Mac slept, and its rest (docs/design.md, section 4). The
