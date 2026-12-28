@@ -657,6 +657,30 @@ describe("chat", () => {
     );
   });
 
+  it("shows the name an app gave above the arguments, and still each id", async () => {
+    const named = "Google Calendar named ev1 “Team lunch”.\nGoogle Calendar named c1 “Work”.";
+    const input = { calendar_id: "c1", event_id: "ev1" };
+    const asked = (prompt: string) =>
+      ({
+        interactionId: "q-named",
+        turnId: "t1",
+        stepIndex: 0,
+        status: "open",
+        request: { kind: "approval", prompt, options: [{ id: "approve", label: "Approve" }] },
+        call: { callId: "c-named", name: "googlecalendar__GOOGLECALENDAR_DELETE_EVENT", input },
+      }) as const;
+    const args = "Calendar id: c1\nEvent id: ev1";
+    const ask = "Delete an event with Google Calendar?";
+    const at = await draw(view({ prompts: [asked(`${ask}\n${named}\n\n${args}`)] }));
+    expect(at.querySelector(".ask-words h2")?.textContent).toBe(ask);
+    expect(at.querySelector(".ask-words p")?.textContent).toBe(named);
+    expect(at.querySelector("dl.ask-args")?.textContent).toContain("Event IDev1");
+
+    // A line break inside an argument is indented by the hub, so it never ends in an empty line.
+    const written = await draw(view({ prompts: [asked(`${ask}\nText: ${named}\n  \n  ${args}`)] }));
+    expect(written.querySelector(".ask-words p")).toBeNull();
+  });
+
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
     const connectMessage = (app: string, name: string, status: string, callId = "conn-1") =>
       ({

@@ -15,6 +15,7 @@ import type { ApprovalContext } from "eve/tools/approval";
 import connections from "#connections/apps.ts";
 import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
+import { askByName } from "#lib/app-names.ts";
 import {
   APP_NAMES,
   APP_TOOLS,
@@ -837,7 +838,7 @@ describe("a person's connected apps", needsDatabase, () => {
         assert.deepEqual(connection.approval, {
           request: askForApps,
           response: onlyTheRequester,
-          prompt: askWords,
+          prompt: askByName,
         });
         // The key is only in what makes the headers, never in what could be saved.
         assert.deepEqual(connection.headers(), { "x-api-key": API_KEY });
