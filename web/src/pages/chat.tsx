@@ -1,7 +1,13 @@
 // Chat with one of the person's agents: a new one starts with the box in the middle, an open one is its messages
 // with the box under them. What waits for the person is a card in the conversation.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
-import { Client, ClientError, SessionFailedError, TurnFailedError } from "eve/client";
+import {
+  Client,
+  ClientError,
+  SessionFailedError,
+  SessionNotActiveError,
+  TurnFailedError,
+} from "eve/client";
 import {
   activeTurn,
   call,
@@ -10,6 +16,7 @@ import {
   part as partOf,
   runs,
   type SessionView,
+  session as sessionOf,
   turn,
   turns,
 } from "eve/events";
@@ -117,6 +124,8 @@ import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 export type Failure =
   | "failed"
   | "stranded"
+  | "ended"
+  | "too-large"
   | "unreachable"
   | "expired"
   | "signed-out"
@@ -144,11 +153,15 @@ export function classify(error: unknown): Failure {
     // Not the hub's own words: Cloudflare or the load balancer, while the hub is restarted.
     if (status >= 502 && code === "http_error") return "unreachable";
     if (code === "session_stranded") return "stranded";
+    if (status === 413) return "too-large";
     if (status === 409 && code === "mac_not_connected") return "no-mac";
     if (status === 409 && code === "agent_paused") return "off";
     return "failed";
   }
-  if (TurnFailedError.is(error) || SessionFailedError.is(error)) return "failed";
+  if (TurnFailedError.is(error)) return "failed";
+  // Not one that is still being made ready, which takes the message a moment later.
+  if (SessionNotActiveError.is(error) && !error.retryable) return "ended";
+  if (SessionFailedError.is(error)) return "ended";
   return "unreachable";
 }
 
@@ -407,23 +420,26 @@ export function Conversation(props: {
   const [settled, setSettled] = useState<unknown>();
   // An answer that nothing waited for any more: its card is gone, and there is nothing to try again.
   const stale = ClientError.is(agent.error) && agent.error.code === "not_asked";
-  // An older version of eve ran this one, so nothing in it goes on, whatever it was in the middle of.
-  const [stranded, setStranded] = useState(false);
+  // Why nothing in it goes on, whatever it was in the middle of: an older version of eve ran it, or it
+  // ended, by a failure or after 30 days without a word.
+  const [whyOver, setWhyOver] = useState<"stranded" | "ended">();
   const failed = agent.error && agent.error !== settled && !stale;
-  const streamFailure = stranded ? "stranded" : failed ? classify(agent.error) : undefined;
-  if (streamFailure === "stranded" && !stranded) setStranded(true);
+  const isEnded = sessionOf(agent.view).status === "ended";
+  const streamFailure = whyOver ?? (isEnded ? "ended" : failed ? classify(agent.error) : undefined);
+  if (!whyOver && (streamFailure === "stranded" || streamFailure === "ended"))
+    setWhyOver(streamFailure);
   // eve no longer follows it, but still reads it out. One open since before the update is all here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it turns out to be over.
   useEffect(() => {
     const sessionId = agent.session?.sessionId;
-    if (!stranded || !sessionId || agent.events.length) return;
+    if (!whyOver || !sessionId || agent.events.length) return;
     const old = new Client({ baseUrl: "" }).sessions.attach(sessionId);
     // Unread, it is as before: the notice says that it is over.
     void old
       .snapshot()
       .then((whole) => agent.replaceSession(whole))
       .catch(() => {});
-  }, [stranded]);
+  }, [whyOver]);
   /** Takes away the notice about this, and no other. */
   const settle = (failure: Failure) => {
     setSendFailure((now) => (now === failure ? undefined : now));
@@ -765,7 +781,7 @@ export function Conversation(props: {
   });
 
   const prompts = openInteractions(agent.view).filter(
-    (p) => !stranded && p.request.kind !== "sign-in" && p.answer === undefined,
+    (p) => !whyOver && p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
   // Says that something waits for the person, once, and never for what waited already when this
@@ -850,8 +866,8 @@ export function Conversation(props: {
   const { open } = withAsks(messages, [...pending.map(({ message }) => message), ...held]);
   const waits = prompts.length > 0 || !!open;
 
-  const working = !stranded && agent.status === "busy";
-  const running = stranded ? undefined : activeTurn(agent.view);
+  const working = !whyOver && agent.status === "busy";
+  const running = whyOver ? undefined : activeTurn(agent.view);
   const browser = lastBrowser(messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";
@@ -997,6 +1013,7 @@ export function Conversation(props: {
         }}
         writer={writersIn(agent.view)}
         waits={own?.is === "needs"}
+        withoutFiles={seat === "cloud" ? undefined : seats[seat].name}
         ownSays={own?.said}
         own={
           mac &&
@@ -1015,7 +1032,7 @@ export function Conversation(props: {
             />
           )
         }
-        failure={sendFailure ?? streamFailure}
+        failure={whyOver ?? sendFailure ?? streamFailure}
         planet={!panel.open}
         onWatch={watch}
         slot={panel.composerSlot}
@@ -1048,13 +1065,13 @@ export function Conversation(props: {
         }}
         onStop={() => void stop().catch(() => {})}
         onSignOut={session.signOut}
-        onNew={() =>
-          void navigate({
-            to: "/chat/$id",
-            params: { id: newChatId() },
-            search: { agent: other.id },
-          })
-        }
+        onNew={() => {
+          const next = newChatId();
+          // What this one did not take is for the new one.
+          putBack(boxOf(person, next, true), [{ text: draft, files }]);
+          box.put(() => ({ draft: "", files: [] }));
+          void navigate({ to: "/chat/$id", params: { id: next }, search: { agent: other.id } });
+        }}
         onAnswer={(interactionId, answer) => {
           setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
           authed(() => agent.respond([{ interactionId, ...answer }])).then(
@@ -1635,6 +1652,8 @@ export function ChatView(props: {
   ownSays?: boolean;
   /** It can't answer until that is put right, so nothing goes to it. */
   waits?: boolean;
+  /** Their own app, by name, when it answers next: a file does not reach it. */
+  withoutFiles?: string;
   /** Who wrote a reply. */
   writer?: (message: EveMessage) => Seat | undefined;
   failure?: Failure;
@@ -1743,9 +1762,10 @@ export function ChatView(props: {
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const asked = open?.at === msgIndex ? open : undefined;
+    const missed = missedFiles(message, props.name);
     // Nothing to show yet, or only what its card said.
-    if (!row && !asked && !cards.length && !connectCards.length && !heldBrowserCard && !says)
-      return [];
+    const hasCard = asked || cards.length || connectCards.length || heldBrowserCard;
+    if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some(isOnScreen);
     const goesOn = turnId !== undefined && turnId === props.liveTurn;
@@ -1758,6 +1778,7 @@ export function ChatView(props: {
         asked,
         connectCards,
         heldBrowserCard,
+        missed,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
@@ -1777,7 +1798,7 @@ export function ChatView(props: {
         </Notice>
       </section>
     );
-  const blocked = props.failure === "stranded" || props.failure === "no-organization";
+  const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the card, replace "Working".
   const thinking = props.working && !inline.length && !lines.some(({ row }) => row?.live);
@@ -1810,6 +1831,11 @@ export function ChatView(props: {
       {props.maybeSent && (
         <Notice role="alert">
           This may have been sent. If you send it again, it may run twice.
+        </Notice>
+      )}
+      {props.withoutFiles && props.files.length > 0 && (
+        <Notice>
+          A file does not reach your own {props.withoutFiles} yet. To have it read, pick Our cloud.
         </Notice>
       )}
       <Composer
@@ -1860,7 +1886,8 @@ export function ChatView(props: {
         <div className="thread" role="log" ref={thread}>
           <div className="thread-lines">
             {lines.map((line, index) => {
-              const { message, row, cards, asked, connectCards, heldBrowserCard, onWatch } = line;
+              const { message, row, cards, asked, connectCards, heldBrowserCard, missed, onWatch } =
+                line;
               return message.role === "user" ? (
                 <Mine
                   key={message.id}
@@ -1878,6 +1905,7 @@ export function ChatView(props: {
                   name={props.name}
                   by={markOf(index)}
                   row={row}
+                  missed={missed}
                   onWatch={onWatch}
                   planet={
                     index === lines.length - 1 && !thinking && !held.length ? planet : undefined
@@ -1998,6 +2026,19 @@ function FailureNotice(props: {
           matters.
         </Notice>
       );
+    case "ended":
+      return (
+        <Notice role="alert" loud={{ label: "New chat", onPick: props.onNew }}>
+          This chat has ended. Start a new one; your agent still remembers what matters.
+        </Notice>
+      );
+    case "too-large":
+      return (
+        <Notice role="alert">
+          That is too large to send. A file can be up to 8 MB: take one out, or send them one by
+          one.
+        </Notice>
+      );
     case "unreachable":
       return (
         <Notice role="alert" loud={again}>
@@ -2078,6 +2119,18 @@ const seats: Record<Seat, { name: string; wrote: string }> = {
   cloud: { name: "our cloud", wrote: "Our cloud wrote this" },
 };
 
+/** What the hub says went wrong with the files of the message this answers (agent/lib/files.ts). */
+function missedFiles(message: EveMessage, agent: string): string[] {
+  return message.parts.flatMap((part) => {
+    if (part.type !== "data" || part.kind !== "file-missed") return [];
+    const { name, why } = part.value as { name: string; why: string };
+    if (why === "not_stored") return [`${name} did not reach the cloud computer. Send it again.`];
+    if (why === "not_read")
+      return [`${name} is too long for ${agent} to read whole. It is saved on the cloud computer.`];
+    return [];
+  });
+}
+
 /** What the agent did, said and asks, as plain text at the left. */
 function Reply(props: {
   message: EveMessage;
@@ -2085,6 +2138,8 @@ function Reply(props: {
   /** Who wrote it, where that needs saying. */
   by?: Seat;
   row?: Row;
+  /** What it could not do with their files. */
+  missed: readonly string[];
   onWatch?: () => void;
   planet?: ReactNode;
   cards: ReactNode[];
@@ -2108,6 +2163,9 @@ function Reply(props: {
           <AppLogo app={props.by} size={14} />
         </span>
       )}
+      {props.missed.map((says) => (
+        <Notice key={says}>{says}</Notice>
+      ))}
       {props.row && <ToolRow row={props.row} onWatch={props.onWatch} />}
       {texts.length > 0 && <div className="message-body">{texts}</div>}
       {props.cards.length > 0 && (
