@@ -74,7 +74,7 @@ export function OrgTab(props: { person?: Person; onReloadSession?: () => void })
           ? "An organization name is 1 to 100 characters."
           : isCode(error, "forbidden")
             ? "You do not have permission to rename this organization."
-            : "Did not save. Try again.",
+            : "Could not save. Try again.",
       );
     } finally {
       setSavingName(false);
@@ -353,7 +353,7 @@ export function OrgView(props: {
                 : "They will become an Owner alongside you."
             }
             word="transfer"
-            no="Cancel"
+            no="Keep ownership"
             yes="Transfer ownership"
             danger
             onNo={() => setConfirmTransfer(false)}

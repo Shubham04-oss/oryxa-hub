@@ -68,7 +68,8 @@ const renamed: Record<string, string> = {
   "Pacific/Truk": "Pacific/Chuuk",
 };
 const today = (zone: string) => renamed[zone] ?? zone;
-const cityOf = (zone: string) => today(zone).split("/").at(-1)?.replaceAll("_", " ") ?? "";
+/** "Kolkata" for Asia/Kolkata, or for the older Asia/Calcutta. */
+export const cityOf = (zone: string) => today(zone).split("/").at(-1)?.replaceAll("_", " ") ?? "";
 
 /** The cities the design canvas lists first; every other one is found by its name. */
 const usual = ["Kolkata", "Dubai", "London", "New York", "Singapore"];
@@ -374,7 +375,7 @@ export function Day(props: {
       </div>
       {failed && (
         <Notice role="alert" ref={inView} loud={{ label: "Try again", onPick: settle }}>
-          Did not save.
+          Could not save.
         </Notice>
       )}
     </div>

@@ -114,7 +114,7 @@ describe("its bar", () => {
     await act(async () => field().focus());
     await type(field(), "file:///etc/passwd");
     await act(async () => field().form?.requestSubmit());
-    expect(document.querySelector("[role=alert]")?.textContent).toBe("That did not open.");
+    expect(document.querySelector("[role=alert]")?.textContent).toBe("Could not open that.");
     expect(field().value).toBe("file:///etc/passwd");
     await type(field(), "example.com");
     expect(document.querySelector("[role=alert]")).toBeNull();
@@ -172,11 +172,11 @@ describe("the page", () => {
   it("that did not open says so, and can be tried again", async () => {
     await open({ ...page, failed: true });
     expect(mac.place).not.toHaveBeenCalledWith(slot);
-    expect(document.body.textContent).toContain("This page did not open.");
+    expect(document.body.textContent).toContain("Could not open this page.");
     await press("button", "Try again");
     expect(mac.act).toHaveBeenLastCalledWith("reload");
     await act(async () => tell({ ...page, failed: true, loading: true }));
-    expect(document.body.textContent).not.toContain("This page did not open.");
+    expect(document.body.textContent).not.toContain("Could not open this page.");
   });
 
   it("fills the window, with the message box under it, and comes back", async () => {

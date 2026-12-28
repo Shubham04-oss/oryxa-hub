@@ -88,13 +88,13 @@ const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeA
 describe("the switcher", () => {
   it("says what the panel shows, and opens into each", async () => {
     await open();
-    await press("button", "Showing Sessions. Switch");
+    await press("button", "Showing Chats. Switch");
     const tabs = [...document.querySelectorAll("[role=tab]")].map((el) =>
       el.getAttribute("aria-label"),
     );
     // A Browser is there only in a Mac app that has one.
-    expect(tabs).toEqual(["Sessions", "Computer", "Permission", "Job", "Tools"]);
-    expect(document.activeElement).toBe(named("tab", "Sessions"));
+    expect(tabs).toEqual(["Chats", "Computer", "Permission", "Job", "Tools"]);
+    expect(document.activeElement).toBe(named("tab", "Chats"));
     await press("tab", "Job");
     // What was pressed is gone, so the keyboard is on what took its place.
     expect(document.activeElement).toBe(named("button", "Showing Job. Switch"));
@@ -116,9 +116,9 @@ describe("the switcher", () => {
 
   it("Escape puts it back as it was", async () => {
     await open();
-    await press("button", "Showing Sessions. Switch");
+    await press("button", "Showing Chats. Switch");
     await key(document.activeElement as Element, "Escape");
-    expect(document.activeElement).toBe(named("button", "Showing Sessions. Switch"));
+    expect(document.activeElement).toBe(named("button", "Showing Chats. Switch"));
   });
 });
 
@@ -222,7 +222,7 @@ describe("its name", () => {
     await type(input(), "Pluto");
     await enter();
     expect(input().value).toBe("Pluto");
-    expect(says()).toContain("Did not save. Try again.");
+    expect(says()).toContain("Could not save. Try again.");
     down = false;
     await press("button", "Rename");
     await pass(0);
@@ -272,7 +272,7 @@ describe("what it may do", () => {
     await press("switch", "Your agent");
     expect(sent).toEqual([{ state: "paused" }, { state: "idle" }]);
     expect(says()).toContain("Your agent is off");
-    expect(says()).toContain("Did not save. Try again.");
+    expect(says()).toContain("Could not save. Try again.");
   });
 
   it("does not say it is on when the hub, that last said it is off, can't be reached", async () => {
@@ -340,7 +340,7 @@ describe("its job", () => {
     await type(field("Job"), "Planning");
     await leave(field("Job"));
     await pass(800);
-    expect(says()).toContain("Did not save.");
+    expect(says()).toContain("Could not save.");
     // It stands under the instructions, which a short window has no room for.
     expect(inView.mock.contexts).toEqual([document.querySelector("aside [role=alert]")]);
     await press("button", "Your agent");
@@ -352,7 +352,7 @@ describe("its job", () => {
     await press("button", "Try again");
     await pass(0);
     expect(sent.slice(before)).toEqual([{ job: "Planning" }]);
-    expect(says()).not.toContain("Did not save.");
+    expect(says()).not.toContain("Could not save.");
     expect(field("Job").value).toBe("Planning");
   });
 
