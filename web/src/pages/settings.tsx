@@ -342,7 +342,7 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
         <div className="notify-look" role="img" aria-label="How a notification looks">
           {kinds.map(({ kind, title }) => (
             <div key={kind} className="notify-one" data-off={!on.includes(kind) || undefined}>
-              <Mascot size={30} />
+              <Mascot character={0} state="Idle" size={30} />
               <span className="notify-words">
                 <span className="notify-title">
                   <strong className="trunc">{title}</strong>

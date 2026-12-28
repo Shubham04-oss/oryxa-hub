@@ -402,14 +402,14 @@ header > .settings-line {
   text-align: center;
 }
 
-.day-planet {
+.day-mascot {
   position: absolute;
   top: 108px;
   left: 108px;
   display: block;
 }
 
-.day-moon {
+.day-now {
   position: absolute;
   display: block;
   pointer-events: none;
@@ -1101,7 +1101,7 @@ header > .settings-line {
     transition: rotate 0.14s ease;
   }
 
-  .day-planet {
+  .day-mascot {
     animation: day-bob 4.8s ease-in-out infinite;
   }
 

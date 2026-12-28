@@ -6,7 +6,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { safeReturnTo, useSession } from "../auth.tsx";
 import { type AuthApi, authApi, HubError, type Next, type Organization } from "../data/auth.ts";
-import { Button, Icon, Mascot } from "../ui.tsx";
+import { Button, drop, Icon, Mascot } from "../ui.tsx";
 
 export type Mode = "sign-in" | "sign-up";
 export type Step = "email" | "code" | "team" | "organization" | "done" | "removed";
@@ -270,7 +270,7 @@ function WebCodeFlow(props: CodeFlow) {
         <div className="sign-in-column">
           <div className="sign-in-art" aria-hidden="true">
             <span className="sign-in-orbit">
-              <Mascot kind="specialist" size={26} />
+              <img src={drop} alt="" width="26" height="26" />
             </span>
             <Mascot size={100} className="mascot bob" />
           </div>
@@ -504,9 +504,9 @@ function MacCodeFlow(props: CodeFlow) {
       <div className="auth-window">
         <div className="auth-art" aria-hidden="true">
           <span className="orbit">
-            <img src="/agent-specialist.svg" alt="" width="40" height="40" />
+            <img src={drop} alt="" width="40" height="40" />
           </span>
-          <img className="mascot bob" src="/agent-main.svg" alt="" width="150" height="150" />
+          <Mascot size={150} className="mascot bob" />
         </div>
         <div className="auth-side" ref={side}>
           <header className="auth-brand">

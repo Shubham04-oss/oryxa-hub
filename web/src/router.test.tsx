@@ -644,7 +644,7 @@ describe("with more than one agent", () => {
     const app = await open("/chat/c7?agent=s1");
     await write("For Scout alone");
     expect(document.body.textContent).toContain("Scout is off.");
-    await press("button", "Your agent");
+    await press("button", "Your agent Idle");
     expect(hint()).toBe("Message your agent");
     expect(sent).toEqual([]);
     // It is still there, waiting for the same one.
@@ -671,7 +671,7 @@ describe("with more than one agent", () => {
   it("what is typed to one before anything is sent goes along to another that is picked", async () => {
     const app = await open("/");
     await type(box() as HTMLTextAreaElement, "A train to Goa");
-    await press("button", "Scout");
+    await press("button", "Scout Idle");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // Also to another with the same one: nothing else would lead back to it.
     await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());

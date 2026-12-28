@@ -1,6 +1,6 @@
-/* The one home for design values, copied from the owner's design canvas (web/README.md names it),
-   then the element rules that use only them. Dark only, in neutral greys and black. Red is for what
-   can't be undone or went wrong; only agents' planets and teammates' faces have another colour. */
+/* The one home for design values, which began as those of the owner's design canvas (web/README.md
+   names it), then the element rules that use only them. Dark only, in neutral greys and black. Red is
+   for what can't be undone or went wrong; only agents and teammates' faces have another colour. */
 :root {
   color-scheme: dark;
 
@@ -36,7 +36,7 @@
   --danger-hover: #c93238;
   /* Claude's own colour, on its logo and nowhere else. */
   --claude: #d97757;
-  /* Teammates, by when they joined: the planet's coral, its ring's mint, its moons' lilac, and two. */
+  /* Teammates, by when they joined. */
   --tone-coral: linear-gradient(145deg, #ffab97, #f0806b);
   --tone-mint: linear-gradient(145deg, #8fe8cb, #4cc49c);
   --tone-lilac: linear-gradient(145deg, #cbbcf6, #a08be0);

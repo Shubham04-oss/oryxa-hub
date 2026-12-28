@@ -159,14 +159,21 @@ describe("whose plan answers", () => {
 describe("its state, in words", () => {
   const agent = (state: AgentView["state"]) => ({ state }) as AgentView;
 
-  it("being off or out of reach comes before what it was doing", () => {
+  it("a hub that does not answer comes first, then what waits for the person, then being off", () => {
     expect(stateOf(agent("idle"), true, undefined)).toBe("Idle");
+    expect(stateOf(agent("idle"), true, "idle")).toBe("Idle");
     expect(stateOf(agent("idle"), true, "working")).toBe("Working");
     expect(stateOf(agent("working"), true, undefined)).toBe("Working");
-    expect(stateOf(agent("working"), true, "waiting")).toBe("Waiting");
+    expect(stateOf(agent("idle"), true, "failed")).toBe("Did not work");
     expect(stateOf(agent("paused"), true, "working")).toBe("Off");
+    expect(stateOf(agent("paused"), true, "failed")).toBe("Off");
     expect(stateOf(agent("unreachable"), true, "working")).toBe("Cannot be reached");
     expect(stateOf(agent("idle"), false, "working")).toBe("Cannot be reached");
+    // Whatever else is true: only the person can go on with it, also for one that is off.
+    for (const state of ["idle", "working", "paused", "unreachable"] as const)
+      expect(stateOf(agent(state), true, "waiting")).toBe("Waiting");
+    // But no answer goes anywhere now, and what was known may be over.
+    expect(stateOf(agent("idle"), false, "waiting")).toBe("Cannot be reached");
   });
 });
 
