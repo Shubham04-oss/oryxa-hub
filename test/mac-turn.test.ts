@@ -77,6 +77,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
   const downs: Down[] = [];
   /** What our cloud's model, which costs money, was asked. */
   const paid: string[] = [];
+  /** Run as our cloud's model is asked for the nth time, before it answers. */
+  let asAsked: ((n: number) => Promise<unknown>) | undefined;
   const over = new AbortController();
   let line = new AbortController();
 
@@ -126,10 +128,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
       // The hub knows the gateway only by this path: whatever else finds the port is not the hub.
       const asked = Buffer.concat(chunks).toString("utf8");
       if (request.url?.startsWith("/compat/")) paid.push(asked);
+      await asAsked?.(paid.length);
       response.writeHead(200, { "content-type": "text/event-stream" });
-      const say = (choice: object) =>
+      const say = (choice: object, usage?: object) =>
         response.write(
-          `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
+          `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }], usage })}\n\n`,
         );
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
@@ -141,7 +144,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         const id = loops ? `call_${paid.length}` : "call_0";
         const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
-        say({ delta: {}, finish_reason: "tool_calls" });
+        const usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 };
+        say({ delta: {}, finish_reason: "tool_calls" }, usage);
       } else {
         say({ delta: { role: "assistant", content: "From our cloud." } });
         say({ delta: {}, finish_reason: "stop" });
@@ -221,6 +225,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     downs.length = 0;
     composio.used.length = 0;
     paid.length = 0;
+    asAsked = undefined;
   });
 
   type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
@@ -483,6 +488,33 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.equal(end.data.outcome, "completed");
     assert.equal(paid.length, 200 + 1, "its steps, and its answer");
     assert.match(JSON.stringify(facts), /From our cloud\./);
+  });
+
+  test("a reply whose person is removed meanwhile stops before its next step", async () => {
+    const used = () => vm.calls.filter(({ path }) => path.startsWith("/v1/")).length;
+    let before = 0;
+    // As our cloud's model decides on its third look.
+    asAsked = async (n) => {
+      if (n !== 3) return;
+      before = used();
+      await db.superuser("update person set removed_at = now()");
+    };
+    try {
+      const began = await hub("POST", "session", { message: LOOP });
+      const { sessionId } = (await began.json()) as { sessionId: string };
+      // What the hub says of it, as someone removed may no longer read the chat.
+      const end = await until("its end", () =>
+        events.find(({ type, session }) => type.startsWith("turn.") && session === sessionId),
+      );
+      assert.equal(end.type, "turn.stopped");
+      // Its three looks cost money, though it never finished.
+      assert.equal(end.type === "turn.stopped" && end.data.input_tokens, 300);
+      assert.ok(before > 0);
+      assert.equal(used(), before);
+      assert.equal(paid.length, 3);
+    } finally {
+      await db.superuser("update person set removed_at = null");
+    }
   });
 
   test("their own Claude on the Mac gets it with the tool's answer", async () => {
