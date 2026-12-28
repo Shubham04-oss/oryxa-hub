@@ -61,13 +61,17 @@ export function appCommand(name: AppName): string[] {
   const { display, run } = APPS[name];
   return [
     ...[...AS_AGENT, "-C", "/workspace", "PATH=/usr/local/bin:/usr/bin:/bin"],
-    ...["HOME=/home/agent", "LANG=C.UTF-8", "GTK_THEME=Adwaita:dark", "NO_AT_BRIDGE=1"],
+    // Only `/workspace` is there again after a sleep. Their own settings would be in the way there.
+    ...["HOME=/workspace", "XDG_CONFIG_HOME=/home/agent/.config", "XDG_CACHE_HOME=/home/agent/.cache"],
+    ...["XDG_DATA_HOME=/home/agent/.local/share", "XDG_STATE_HOME=/home/agent/.local/state"],
+    ...["LANG=C.UTF-8", "GTK_THEME=Adwaita:dark", "NO_AT_BRIDGE=1"],
     // Plain cursors: to show any other, the small screen would need more than its limited key gives.
     "XCURSOR_CORE=1",
     ...[`DISPLAY=${display}`, `XAUTHORITY=${KEYS_DIR}/${name}`],
     ...["/usr/bin/unshare", "-cn", "--", "/usr/bin/dbus-run-session", "--"],
-    // The small window manager keeps the program as large as its screen when that is resized.
-    ...["/bin/sh", "-c", 'matchbox-window-manager -use_titlebar no & exec "$@"', "sh"],
+    // The small window manager keeps the program as large as its screen when that is resized. Where both
+    // make the folder for their fonts at once, one of them makes its own in the person's folder instead.
+    ...["/bin/sh", "-c", `mkdir -p "$XDG_CACHE_HOME/fontconfig"; matchbox-window-manager -use_titlebar no & exec "$@"`, "sh"],
     ...run,
   ];
 }

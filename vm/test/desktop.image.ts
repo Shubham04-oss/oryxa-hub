@@ -4,7 +4,7 @@
 // Docker's own filter would keep the agent's user from starting an offline program (`unshare`).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { createDaemonServer } from "../daemon/server.ts";
@@ -313,6 +313,20 @@ await check("Files opens, and Terminal once more", async () => {
   await delay(2_500);
   if (out) (await view.picture()).save(`${out}/both.ppm`);
   return `${ms} ms`;
+});
+
+await check("their home is the folder that is kept, with nothing of the programs' own in it", async () => {
+  const { x, y, w, h } = windowOf("terminal.") as { x: number; y: number; w: number; h: number };
+  await view.click(...DOCK.terminal);
+  await delay(500);
+  await view.click(x + w / 2, y + h / 2);
+  await view.type("cd; echo kept > ~/kept\nexit\n");
+  await until("Terminal is closed", () => !windowOf("terminal."), 5_000);
+  assert.ok(existsSync("/workspace/kept"), "it would be gone after a sleep");
+  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith(".")), []);
+  await view.click(...DOCK.terminal);
+  await until("Terminal is open again", () => windowOf("terminal."));
+  await delay(1_000);
 });
 
 await check("what the person pastes reaches Files, and only the window that has the keys", async () => {

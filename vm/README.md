@@ -29,8 +29,9 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   on the screen the live view shows. Those run as `vm`, so none of them can start a program: a click
   in the dock touches a file, and the daemon opens what it names. The clock goes by where
   Cloudflare says the viewer is. Terminal (`xfce4-terminal`) and Files (`thunar`) run as `agent`,
-  offline, each in a small screen of its own (Xephyr) that shows as a window. Three OS users keep
-  them from the browser's logins:
+  offline, each in a small screen of its own (Xephyr) that shows as a window. Their home is
+  `/workspace`, the one folder that is kept while the machine sleeps; their own settings are in
+  `/home/agent`, and are not. Three OS users keep them from the browser's logins:
 
   | User | Runs | Can reach |
   | --- | --- | --- |
