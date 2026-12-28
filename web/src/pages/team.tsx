@@ -134,8 +134,8 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
 
   const [roleBusyId, setRoleBusyId] = useState<string>();
   const [removingId, setRemovingId] = useState<string>();
-  // ponytail: known to this page until it is closed. After that, reactivating and removing them
-  // erases again; keep it in the hub if this happens more than rarely.
+  // ponytail: known to this page until it is closed. After that, reactivating and removing them erases
+  // the files and memory again, but no app sign-in; keep it in the hub if this is more than rare.
   const [notErased, setNotErased] = useState<readonly NotErased[]>([]);
   const [erasingId, setErasingId] = useState<string>();
   const [resendingId, setResendingId] = useState<string>();
