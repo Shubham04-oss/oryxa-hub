@@ -456,8 +456,16 @@ function menu() {
       ],
     },
     { role: "windowMenu" },
-    // Help keeps only the search field macOS adds to it.
-    { role: "help", submenu: [] },
+    // Help keeps only the search field macOS adds to it. Left empty, or with one line alone, Electron
+    // writes "(empty)" under that.
+    {
+      role: "help",
+      submenu: [
+        { label: "", visible: false },
+        { type: "separator" },
+        { label: "", visible: false },
+      ],
+    },
   ];
   return Menu.buildFromTemplate(template);
 }
