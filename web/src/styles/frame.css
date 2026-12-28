@@ -1193,6 +1193,12 @@
     background: #1c1c1c;
     box-shadow: inset -1px 0 0 var(--wash-strong);
   }
+
+  .side-beside {
+    position: absolute;
+    inset: var(--header-height) 0 0;
+    z-index: 29;
+  }
 }
 
 /* No room for two: the open panel takes the page's place until it is closed. */
