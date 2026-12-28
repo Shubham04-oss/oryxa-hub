@@ -232,6 +232,26 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     assert.equal((await profileOf(ada)).timeZone, "Asia/Kolkata");
   });
 
+  test("a new time zone takes the brief with it, at the hour it had", async () => {
+    const was = { type: "cron", cron: "0 9 * * 1,5", timezone: "Asia/Calcutta" };
+    await db.superuser(
+      `insert into schedule (org_id, person_id, collection, namespace, name, expression,
+                             expression_json, time_zone, payload, creator, clock_name)
+       values ('${ada.orgId}', '${ada.personId}', 'brief', 'n', 'morning-brief', '${was.cron}',
+               '${JSON.stringify(was)}', '${was.timezone}', '{"kept": true}', '{}', 's-1')`,
+    );
+    const now = async () => (await db.superuser("select * from schedule"))[0];
+    // The same place by its other name is no move.
+    await run(caller(ada), { timeZone: "Asia/Kolkata" });
+    assert.deepEqual((await now())?.expression_json, was);
+    await run(caller(ada), { timeZone: "America/New_York" });
+    const moved = await now();
+    assert.deepEqual(moved?.expression_json, { ...was, timezone: "America/New_York" });
+    assert.equal(moved?.time_zone, "America/New_York");
+    assert.deepEqual(moved?.payload, { kept: true });
+    await db.superuser("delete from schedule");
+  });
+
   test("with do_anything, it runs without asking, through the Settings page's code and event", async () => {
     await permit(ada, "do_anything");
     await db.superuser(
