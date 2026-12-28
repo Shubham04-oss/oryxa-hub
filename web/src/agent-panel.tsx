@@ -59,9 +59,10 @@ export function stateOf(
 export function useAgentStates(props: {
   reachable: boolean;
   waiting: Frame["waiting"];
+  working: Frame["working"];
   chats?: readonly ChatSummary[];
 }): (agent: AgentView) => AgentState {
-  const { reachable, waiting = [], chats } = props;
+  const { reachable, waiting = [], working = [], chats } = props;
   const { all, open, of, owner } = useAgents();
   const { chat, doing, page } = usePanel();
   const asks = new Set(
@@ -76,11 +77,16 @@ export function useAgentStates(props: {
       return called.length === 1 ? [called[0].id] : [];
     }),
   );
+  const busy = new Set(
+    // The open chat hears of its end first too.
+    working.flatMap((one) => (doing && one.conversationId === chat ? [] : [owner(one.agent)])),
+  );
   const here = chat ? of(chat) : open;
   return (agent) => {
     const itself = agent.id === here.id ? doing : undefined;
     const waits = asks.has(agent.id) || (agent.id === here.id && page?.mine);
-    return stateOf(agent, reachable, waits ? "waiting" : itself);
+    const works = busy.has(agent.id) ? "working" : itself;
+    return stateOf(agent, reachable, waits ? "waiting" : works);
   };
 }
 

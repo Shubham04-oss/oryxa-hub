@@ -302,7 +302,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -376,15 +376,20 @@ may allow. The first two would take a reading of the words, the last an event fr
 then a yes only on that Mac.
 
 The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
-moment after the open chat asks or is answered (`web/src/notify.ts`). It tells of what came since its
-window opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and
-what a window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so
-that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
+moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). It tells of
+what came since its window opened: each thing once in a browser, by a list in `localStorage` and the
+notification's tag, and what a window has heard of outlives a reload in `sessionStorage`. A window not in
+front waits 5 seconds, so that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
 notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
 told by the web app; the badge and Today show it when one opens.
 
-Not served yet: whether a turn is running (`agentState` is `idle` or
-`paused`, never `working`), an agent's tools, timers and recent activity, export and
+An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
+reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
+records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
+silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. `agentState` and
+an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+
+Not served yet: an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
 person's profile (ORY-381) and its agent's name, job, instructions and permission (ORY-390, ORY-409);
 an agent that is off refuses new messages in its own chats, and the main one's briefs are skipped, with

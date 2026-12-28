@@ -47,6 +47,7 @@ import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { VmPathError, VmUnavailable } from "#lib/vm.ts";
+import { workingOf } from "#lib/working.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -153,7 +154,7 @@ const agentOut = (row: AgentRow) => ({
   instructions: row.instructions,
   permission: row.permission,
   runMode: row.run_mode,
-  // ponytail: "working" means a turn is running, which eve knows and the hub does not read yet.
+  // Never "working": the web app reads this too seldom to hear the end of it, so the frame says that.
   state: row.paused ? "paused" : "idle",
 });
 
@@ -692,7 +693,7 @@ export function hubHandlers(
   return {
     frame: route(async (_request, person) => {
       // person's policy shows the whole org, so the id picks this person's display_name.
-      const { row, waiting } = await transaction(person, async (query) => {
+      const { row, waiting, working } = await transaction(person, async (query) => {
         const [row] = await query<{
           name: string | null;
           paused: boolean | null;
@@ -706,13 +707,15 @@ export function hubHandlers(
                   (select conversation_id from brief order by brief_date desc limit 1) as brief`,
           [person.personId],
         );
-        return { row, waiting: await newsOf(query) };
+        const waiting = await newsOf(query);
+        return { row, waiting, working: await workingOf(query, person) };
       });
       return answer(200, {
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
         waiting,
+        working,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
       });

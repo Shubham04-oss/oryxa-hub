@@ -276,7 +276,8 @@ export function FrameView(props: {
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
-  const stateOf = useAgentStates({ reachable, chats, waiting: frame?.waiting });
+  const { waiting, working } = frame ?? {};
+  const stateOf = useAgentStates({ reachable, chats, waiting, working });
 
   const { open, leave } = panel;
   const now = useRef(panel);

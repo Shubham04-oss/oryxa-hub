@@ -18,6 +18,8 @@ export type Frame = {
     agent: string;
     conversationId: string | null;
   }[];
+  /** Whose turns run right now, and in which chat, if in one of the app's. An older hub does not say. */
+  working?: readonly { agent: string; conversationId: string | null }[];
   /** The chat of the newest brief. */
   brief?: string | null;
 };

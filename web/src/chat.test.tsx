@@ -3201,6 +3201,38 @@ describe("beside the panel", () => {
     expect(counted).toHaveBeenCalledTimes(1);
   });
 
+  it("who works is read again once a reply has begun, is over, and is left before that", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
+    const turnsTo = (status: string) =>
+      act(async () => {
+        eve.now.status = status;
+        eve.redraw();
+      });
+    const later = () => act(async () => vi.advanceTimersByTime(1000));
+    const chat = await open({ status: "idle" });
+    await turnsTo("busy");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(1);
+    await later();
+    expect(counted).toHaveBeenCalledTimes(1);
+    await turnsTo("idle");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(2);
+    // One that is over within the second is never said to have begun.
+    await turnsTo("busy");
+    await turnsTo("idle");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(2);
+    await turnsTo("busy");
+    await chat.leave();
+    await later();
+    expect(counted).toHaveBeenCalledTimes(3);
+  });
+
   it("the rest of the page looks at once when the hub is lost, and when it is back", async () => {
     const counted = vi.fn();
     frameChanges.addEventListener("change", counted);

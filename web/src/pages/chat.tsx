@@ -1094,22 +1094,23 @@ export function Conversation(props: {
   const waits = prompts.length > 0 || !!open;
 
   const working = !whyOver && agent.status === "busy";
-  // The frame counts what waits, and tells of it, from the hub's own note, made a moment after this
-  // page hears; what their own Claude or Codex asked it notes once that reply is over.
-  const waiting = [...prompts.map((p) => p.interactionId), working ? "" : open?.id].join();
-  const counted = useRef(waiting);
-  const mayWait = useRef(false);
-  mayWait.current = !!waiting || counted.current !== waiting;
-  // Left with an answer on its way, or just before the next look: the rows would say it still waits.
-  useEffect(() => () => void (mayWait.current && setTimeout(frameChanged, 1000)), []);
+  // The frame counts what waits, tells of it, and says in every other chat that this one's agent works,
+  // from the hub's own note, made a moment after this page hears; what their own Claude or Codex asked
+  // it notes once that reply is over.
+  const goesOn = [...prompts.map((p) => p.interactionId), working ? "works" : open?.id].join();
+  const counted = useRef(goesOn);
+  const mayDiffer = useRef(false);
+  mayDiffer.current = !!goesOn || counted.current !== goesOn;
+  // Left with an answer on its way, or just before the next look: the rows would go on with the last.
+  useEffect(() => () => void (mayDiffer.current && setTimeout(frameChanged, 1000)), []);
   useEffect(() => {
-    if (counted.current === waiting) return;
+    if (counted.current === goesOn) return;
     const soon = setTimeout(() => {
-      counted.current = waiting;
+      counted.current = goesOn;
       frameChanged();
     }, 1000);
     return () => clearTimeout(soon);
-  }, [waiting]);
+  }, [goesOn]);
   const running = whyOver ? undefined : activeTurn(agent.view);
   // Their own Claude or Codex hears a message once its reply is over; our cloud in the middle of it.
   const hearer = running && seatOf(runs(agent.view, running).findLast((r) => r.modelId)?.modelId);

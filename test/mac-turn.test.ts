@@ -856,6 +856,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
     const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");
+    type Busy = { working: { agent: string; conversationId: string | null }[] };
+    /** The frame says so in every chat: the hub's hook and its routes have to share one list. */
+    const works = (is: boolean) =>
+      said<Busy>(`works: ${is}`, "frame", ({ working }) =>
+        is
+          ? working.some((one) => one.agent === lawyer && one.conversationId === chat)
+          : !working.some((one) => one.agent === lawyer),
+      );
+    await works(true);
     const call = { name: DRAFT, input: email };
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     assert.equal(first.type === "turn" && first.permission, "ask");
@@ -865,12 +874,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { data } = await until("a question", () =>
       facts.find(({ type }) => type === "interaction.opened"),
     );
+    await works(false);
     const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
     assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    await works(true);
     await step(2, [
       { type: "text", text: "All done." },
       { type: "end", end: "done" },
     ]);
+    await works(false);
     const about = (type: HubEvent["type"], n = 0) =>
       until(type, () => events.filter((e) => e.type === type && e.session === sessionId)[n]);
     for (const type of ["approval.requested", "approval.decided", "tool.used", "turn.completed"])

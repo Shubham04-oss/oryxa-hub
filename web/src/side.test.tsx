@@ -386,6 +386,46 @@ describe("what each is doing", () => {
     expect(inPanel()).toBe("Idle");
   });
 
+  const busy = (...working: { agent: string; conversationId: string | null }[]) =>
+    ready({ displayName: "Ada", inboxCount: 0, waiting: [], working });
+
+  it("is that it works, in whichever chat, unless there is more to say of it", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "s1")];
+    const theirs = { agent: "s1", conversationId: "c2" };
+    await open({ chats, frame: busy(theirs) });
+    expect(says()).toEqual(["Your agent Idle", "Scout Working"]);
+    expect(drawn(side())).toEqual(["Idle", "Working"]);
+    await press("button", "Scout Working", side());
+    expect(inPanel()).toBe("Working");
+    document.body.replaceChildren();
+    // The main one goes on with the chats of one that was removed.
+    await open({ chats, frame: busy({ agent: "gone", conversationId: null }) });
+    expect(says()).toEqual(["Your agent Working", "Scout Idle"]);
+    document.body.replaceChildren();
+    const asked = { displayName: "Ada", inboxCount: 1, waiting: [asks("Scout", "c3")] };
+    await open({ chats, frame: ready({ ...asked, working: [theirs] }) });
+    expect(says()[1]).toBe("Scout Waiting");
+    document.body.replaceChildren();
+    agents[1].state = "paused";
+    await open({ chats, frame: busy(theirs) });
+    expect(says()[1]).toBe("Scout Off");
+  });
+
+  it("the open chat hears first that its reply is over, and speaks for itself alone", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "a1")];
+    await open({ chats, frame: busy({ agent: "a1", conversationId: "c1" }) });
+    // Until it has caught up, what the hub said last holds.
+    expect(says()[0]).toBe("Your agent Working");
+    await tell("idle");
+    expect([says()[0], inPanel()]).toEqual(["Your agent Idle", "Idle"]);
+    await tell("failed");
+    expect(says()[0]).toBe("Your agent Did not work");
+    document.body.replaceChildren();
+    await open({ chats, frame: busy({ agent: "a1", conversationId: "c2" }) });
+    await tell("idle");
+    expect(says()[0]).toBe("Your agent Working");
+  });
+
   it("is that none can be reached when the hub does not answer", async () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
     await open({ reachable: false, frame: waiting(asks("Scout", "old")) });
