@@ -1111,6 +1111,18 @@ describe("Try again after a reply that failed", () => {
     expect(named("button", "Try again", at)).toBeUndefined();
   });
 
+  it("asked for twice, the words and the name of the file are there once", async () => {
+    const now = await failed([words("Read this"), notes]);
+    const first = await open({ send: taken(), ...now });
+    await press("button", "Try again", first.at);
+    await first.leave();
+    // eve says again what went wrong, as the chat is opened again.
+    const { at } = await open({ send: taken(), ...now });
+    await press("button", "Try again", at);
+    expect(at.querySelector("textarea")?.value).toBe("Read this");
+    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+  });
+
   it("does not take the files of another message for its own", async () => {
     const { at } = await open({ send: taken() });
     await attach(at, "other.txt");

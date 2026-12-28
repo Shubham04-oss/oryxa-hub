@@ -37,6 +37,7 @@ import {
   markGone,
   newChatId,
   putBack,
+  putBackOnce,
   type SavedChat,
   saveChat,
   type To,
@@ -940,7 +941,7 @@ export function Conversation(props: {
           // Said and done, so that a second press does not send it twice.
           setSettled(agent.error);
           const last = lastSaid();
-          if (last?.files.some((f) => !f.data)) return putBack(box, [last]);
+          if (last?.files.some((f) => !f.data)) return putBackOnce(box, last);
           if (last?.text || last?.files.length) say(last);
         }}
         onStop={() => void stop().catch(() => {})}

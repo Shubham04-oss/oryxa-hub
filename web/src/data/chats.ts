@@ -247,6 +247,14 @@ export function putBack(box: Box, messages: readonly (Message & { id?: string })
   }));
 }
 
+/** `putBack`, but for what the person has there from an earlier time. */
+export function putBackOnce(box: Box, { text, files }: Message): void {
+  const now = box.now();
+  const has = `\n\n${now.draft}\n\n`.includes(`\n\n${text}\n\n`);
+  const names = new Set([...now.files.map((f) => f.filename), ...now.lost]);
+  putBack(box, [{ text: has ? "" : text, files: files.filter((f) => !names.has(f.filename)) }]);
+}
+
 // Held messages wait in this tab alone, so a reload keeps them and closing the tab leaves nothing.
 // Each under whose it is: the next person to sign in in this tab is not who wrote it.
 const HELD = "oryxa.held:";
