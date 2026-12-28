@@ -1,8 +1,89 @@
 // @vitest-environment happy-dom
 // The shared pieces, as a person uses them: buttons, a notice and the card that asks.
-import { describe, expect, it, vi } from "vitest";
+import { act } from "react";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { draw, named, press, type } from "./test-kit.tsx";
-import { AskCard, Button, IconButton, Notice, waited } from "./ui.tsx";
+import {
+  AskCard,
+  Button,
+  IconButton,
+  Loaded,
+  NotAvailable,
+  Notice,
+  useFresh,
+  useLoad,
+  waited,
+} from "./ui.tsx";
+
+type Read = { read: () => Promise<string> };
+const Once = ({ read }: Read) => {
+  const [load, retry] = useLoad(read);
+  return <Loaded {...{ load, retry }}>{(data) => <p>{data}</p>}</Loaded>;
+};
+const Fresh = ({ read }: Read) => {
+  const [load, retry] = useFresh(read);
+  return <Loaded {...{ load, retry }}>{(data) => <p>{data}</p>}</Loaded>;
+};
+
+describe("a page whose read failed", () => {
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const comeBack = () => act(async () => void dispatchEvent(new Event("focus")));
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    return () => void vi.useRealTimers();
+  });
+  async function show(Page: typeof Once, read: Read["read"]) {
+    return draw(<Page read={read} />);
+  }
+  const away = () => vi.fn(async (): Promise<string> => Promise.reject(new TypeError("away")));
+
+  it("reads again by itself until it works, with the notice left as it is, and then no more", async () => {
+    const read = away();
+    const page = await show(Once, read);
+    const notice = page.querySelector("[role=alert]");
+    expect(notice?.textContent).toContain("Cannot reach the hub.");
+    await pass(75_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(page.querySelector("[role=alert]")).toBe(notice);
+    read.mockResolvedValue("Here it is");
+    await pass(75_000);
+    expect(page.textContent).toBe("Here it is");
+    const asked = read.mock.calls.length;
+    await pass(600_000);
+    await comeBack();
+    expect(read).toHaveBeenCalledTimes(asked);
+  });
+
+  it("reads again as the person comes back to the window", async () => {
+    const read = away();
+    const page = await show(Once, read);
+    read.mockRejectedValueOnce(new NotAvailable());
+    await comeBack();
+    expect(page.textContent).toContain("Not available.");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask at the same moment as every other window", async () => {
+    const random = vi.spyOn(Math, "random");
+    onTestFinished(() => random.mockRestore());
+    const [early, late] = [away(), away()];
+    random.mockReturnValue(0);
+    await show(Once, early);
+    random.mockReturnValue(0.99);
+    await show(Once, late);
+    await pass(46_000);
+    expect([early.mock.calls.length, late.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("asks no more often where it is read by the minute anyway", async () => {
+    const read = away();
+    await show(Fresh, read);
+    await comeBack();
+    expect(read).toHaveBeenCalledTimes(2);
+    await pass(60_000);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("waited", () => {
   it("uses the largest whole unit", () => {

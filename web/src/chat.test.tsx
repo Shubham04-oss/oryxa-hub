@@ -103,7 +103,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.mocked(notify).mockClear();
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const asked = `${init.method} ${url.replace("/eve/v1/", "")}`;
     hub.calls.push(asked);
     if (hub.down) return Response.json({ code: "auth_unavailable" }, { status: 503 });
@@ -975,6 +975,35 @@ describe("the box", () => {
     await act(async () => named("button", "Stop", again.at)?.focus());
     await over();
     expect(document.activeElement).toBe(box(again.at));
+  });
+});
+
+describe("a reply that lost the hub", () => {
+  const comeBack = () => act(async () => window.dispatchEvent(new Event("focus")));
+  const lost = () => ({ error: new TypeError("away"), resume: vi.fn(async () => {}) });
+
+  it("is caught up with once the hub is there again, and not before", async () => {
+    const { at } = await open(lost());
+    expect(at.textContent).toContain("Cannot reach your agent.");
+    hub.down = true;
+    await comeBack();
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    hub.down = false;
+    await comeBack();
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+  });
+
+  it("a message that did not go waits for the person", async () => {
+    const send = vi.fn(async () => {
+      eve.now.error = new TypeError("away");
+      throw eve.now.error;
+    });
+    const { at } = await open({ ...lost(), error: undefined, send });
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Hello");
+    await press("button", "Send", at);
+    await comeBack();
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
   });
 });
 

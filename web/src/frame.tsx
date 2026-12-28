@@ -1,6 +1,6 @@
 // The frame around every signed-in page: the header, the sidebar, the page, and the panel beside it.
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { AgentPanel, useAgentDrafts } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
@@ -32,9 +32,11 @@ import {
   IconButton,
   type Load,
   Loading,
+  NotAvailable,
   Notice,
   narrow,
   Unreachable,
+  useAgain,
   useFresh,
 } from "./ui.tsx";
 
@@ -48,6 +50,11 @@ export function AppFrame() {
       void navigate({ to: "/sign-in", search: { returnTo: pathname + search }, replace: true });
     }
   }, [session.status, navigate]);
+  // Asked first, as reading again who is signed in shows "Loading" meanwhile.
+  useAgain(
+    session.status === "unreachable",
+    () => void hubReachable().then((is) => is && session.reload()),
+  );
   if (session.status === "unreachable")
     return (
       <main className="bare">
@@ -91,7 +98,31 @@ function SignedInFrame(props: {
   signOutFailed: boolean;
   children: ReactNode;
 }) {
-  const [frame, retryFrame, refreshFrame] = useFresh(loadFrame);
+  const [reachable, setReachable] = useState(true);
+  const [check, setCheck] = useState(0);
+  const was = useRef(true);
+  const look = useCallback(
+    () =>
+      void hubReachable().then((is) => {
+        // There again: what did not load meanwhile is read too.
+        if (is && !was.current) setCheck((n) => n + 1);
+        was.current = is;
+        setReachable(is);
+      }),
+    [],
+  );
+  // The frame is read by the minute, so that says when the hub went away and when it is back.
+  const readFrame = useCallback(async () => {
+    try {
+      const data = await loadFrame();
+      if (!was.current) look();
+      return data;
+    } catch (error) {
+      if (!(error instanceof NotAvailable)) look();
+      throw error;
+    }
+  }, [look]);
+  const [frame, retryFrame, refreshFrame] = useFresh(readFrame);
   const [timeZone, setTimeZone] = useState<string>();
   // A change saved on another page shows here at once, without "Loading" or a reload.
   useEffect(() => {
@@ -105,8 +136,6 @@ function SignedInFrame(props: {
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
   }, [refreshFrame]);
-  const [reachable, setReachable] = useState(true);
-  const [check, setCheck] = useState(0);
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
   const [chats, setChats] = useState<readonly ChatSummary[]>();
   const person = props.person.id;
@@ -131,10 +160,7 @@ function SignedInFrame(props: {
   }, [person, check]);
   const [unsaved, setUnsaved] = useState<Profile>();
   useEffect(() => onUnsaved(person, setUnsaved), [person]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-checks once per "Try again".
-  useEffect(() => {
-    void hubReachable().then(setReachable);
-  }, [check]);
+  useEffect(look, [look]);
   // Each read asks WorkOS for the emails too, so not by the minute: once, and after Settings, which is
   // where the team changes.
   const inSettings = useLocation({ select: ({ pathname }) => pathname === "/settings" });
@@ -163,7 +189,7 @@ function SignedInFrame(props: {
           team={team}
           timeZone={timeZone}
           onRetry={() => {
-            setCheck((n) => n + 1);
+            look();
             retryFrame();
           }}
           onSignOut={props.onSignOut}

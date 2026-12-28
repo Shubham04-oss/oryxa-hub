@@ -26,9 +26,32 @@ export type Load<T> =
   | { state: "not-available" }
   | { state: "ready"; data: T };
 
-/** Runs a data-layer read; any failure other than NotAvailable means the hub cannot be reached. */
+/**
+ * While `away`, does `again` when the person comes back to this window, and about once a minute. Each
+ * window has a minute of its own, so that they do not all ask at once after the hub was restarted.
+ */
+export function useAgain(away: boolean, again: () => void) {
+  const now = useRef(again);
+  now.current = again;
+  useEffect(() => {
+    if (!away) return;
+    const ask = () => now.current();
+    addEventListener("focus", ask);
+    const tick = setInterval(ask, 45_000 + Math.random() * 30_000);
+    return () => {
+      removeEventListener("focus", ask);
+      clearInterval(tick);
+    };
+  }, [away]);
+}
+
+/**
+ * Runs a data-layer read; any failure other than NotAvailable means the hub cannot be reached, and is
+ * read again by itself, unless the caller does that.
+ */
 export function useLoad<T>(
   read: () => Promise<T>,
+  byItself = true,
 ): [Load<T>, () => void, (update: (data: T) => T) => void, (data: T) => void] {
   const [load, setLoad] = useState<Load<T>>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -46,6 +69,14 @@ export function useLoad<T>(
     };
   }, [attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  useAgain(byItself && load.state === "unreachable", () => {
+    // Only over the notice: "Try again" may have been quicker.
+    const settle = (next: Load<T>) => setLoad((l) => (l.state === "unreachable" ? next : l));
+    read().then(
+      (data) => settle({ state: "ready", data }),
+      (error) => error instanceof NotAvailable && settle({ state: "not-available" }),
+    );
+  });
   // Applies a saved change without reloading, so the page does not flash "Loading".
   const update = useCallback(
     (change: (data: T) => T) =>
@@ -65,7 +96,7 @@ export function useLoad<T>(
  * page left as it is, once a minute and when they come back to this window. Its third is that read.
  */
 export function useFresh<T>(read: () => Promise<T>): [Load<T>, () => void, () => void] {
-  const [load, retry, , show] = useLoad(read);
+  const [load, retry, , show] = useLoad(read, false);
   const asked = useRef(0);
   const refresh = useCallback(() => {
     asked.current += 1;

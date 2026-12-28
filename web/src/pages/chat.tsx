@@ -53,7 +53,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { frameChanged, loadTimeZone } from "../data/frame.ts";
+import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import {
   type App,
@@ -99,6 +99,7 @@ import {
   Loaded,
   Mascot,
   Notice,
+  useAgain,
   useLoad,
 } from "../ui.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
@@ -307,6 +308,11 @@ function OpenChat({ id }: { id: string }) {
     learn(id, saved.agent ?? heldIn(person, id)[0]?.agent);
     return saved;
   });
+  // The panel beside it must not go on saying Idle until its own next look.
+  const away = load.state === "unreachable";
+  useEffect(() => {
+    if (away) frameChanged();
+  }, [away]);
   if (load.state === "ready") {
     return <Conversation id={id} saved={load.data} reopen={retry} />;
   }
@@ -655,6 +661,13 @@ export function Conversation(props: {
     void session
       .refresh()
       .then((renewed) => (renewed ? agent.resume() : session.expire()))
+      .catch(() => {});
+  });
+
+  // Asked first, as catching up closes the box meanwhile. What the person sent is theirs to try again.
+  useAgain(streamFailure === "unreachable" && !sendFailure, () => {
+    void hubReachable()
+      .then((is) => (is ? agent.resume() : undefined))
       .catch(() => {});
   });
 

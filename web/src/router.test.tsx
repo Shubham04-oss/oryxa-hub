@@ -41,7 +41,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The app at `path`, for someone who is signed in inside the Mac app. */
-async function open(path: string, person = "u1") {
+async function open(path: string, person = "u1", as: Partial<Session> = {}) {
   asMacApp();
   const app = createRouter({
     routeTree: router.routeTree,
@@ -50,6 +50,7 @@ async function open(path: string, person = "u1") {
   const session = {
     status: "signed-in",
     person: { id: person, email: "ada@example.com", organizationName: "Acme", role: "member" },
+    ...as,
   } as unknown as Session;
   const page = document.body.appendChild(document.createElement("div"));
   const root = createRoot(page);
@@ -161,6 +162,76 @@ it("Inbox and Today open from the person's menu, and under no conversation's nam
     expect(document.querySelector("main")?.textContent).toContain(words);
     expect(title()).toBe("");
   }
+});
+
+describe("after the hub was away", () => {
+  /** The hub as it can be reached or not, and what it was asked. */
+  function outage(down: boolean) {
+    const is = { down, asked: [] as string[] };
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      is.asked.push(url.replace("/eve/v1/", ""));
+      if (is.down) throw new TypeError("Failed to fetch");
+      return usual(url, init);
+    });
+    return is;
+  }
+  const comeBack = () => act(async () => void dispatchEvent(new Event("focus")));
+  const page = () => document.body.textContent ?? "";
+
+  it("the conversation and all round it are there again when the person comes back", async () => {
+    const is = outage(true);
+    await open("/chat/c1");
+    expect(page()).toContain("Cannot reach the hub.");
+    expect(box()).toBeNull();
+    is.down = false;
+    await comeBack();
+    expect(page()).not.toContain("Cannot reach the hub.");
+    expect(box()).not.toBeNull();
+    expect(title()).toBe("Acme renewal");
+  });
+
+  it("a page that was open says so, and stops saying it, by itself", async () => {
+    const is = outage(false);
+    await open("/today");
+    is.down = true;
+    await comeBack();
+    expect(page()).toContain("Cannot reach the hub.");
+    is.down = false;
+    await comeBack();
+    expect(page()).not.toContain("Cannot reach the hub.");
+  });
+
+  it("a conversation that does not open has the panel say so at once too", async () => {
+    const is = outage(false);
+    const app = await open("/today");
+    const state = () => document.querySelector("aside.panel")?.textContent;
+    expect(state()).toContain("Idle");
+    is.down = true;
+    await act(async () => app.navigate({ to: "/chat/c1" }));
+    expect(state()).not.toContain("Idle");
+    expect(state()).toContain("Cannot be reached");
+  });
+
+  it("the start page opens the app, without a flash of Loading for each try", async () => {
+    const is = outage(true);
+    const reload = vi.fn();
+    await open("/", "u1", { status: "unreachable", person: undefined, reload });
+    await comeBack();
+    expect(reload).not.toHaveBeenCalled();
+    is.down = false;
+    await comeBack();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("while all is well, asks after the hub no more than once", async () => {
+    const is = outage(false);
+    await open("/chat/c1");
+    await comeBack();
+    await comeBack();
+    expect(is.asked.filter((url) => url === "health")).toHaveLength(1);
+    expect(is.asked.filter((url) => url === "hub/conversations")).toHaveLength(1);
+  });
 });
 
 it("Settings at its own address opens over a new conversation", async () => {
