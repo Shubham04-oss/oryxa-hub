@@ -1,5 +1,5 @@
-// Chat with one of the person's agents: a new one starts with the box and their day under it, an open one is its
-// messages with the box under them. What the agent asks the person is the top of that box.
+// Chat with one of the person's agents: a new one starts with the box and their day under it, an open
+// one is its messages with the box under them. What the agent asks the person is the top of that box.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Client,
@@ -1287,7 +1287,7 @@ export function Conversation(props: {
           )
         }
         failure={failure}
-        planet={!panel.open}
+        mascot={!panel.open}
         day={props.day}
         onWatch={watch}
         slot={panel.composerSlot}
@@ -1983,8 +1983,8 @@ export function ChatView(props: {
   /** Who wrote a reply. */
   writer?: (message: EveMessage) => Seat | undefined;
   failure?: Failure;
-  /** The panel that shows the agent is hidden, so its planet stands here. */
-  planet: boolean;
+  /** The panel that shows the agent is hidden, so its mascot stands here. */
+  mascot: boolean;
   /** Under the box, until something is said. */
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
@@ -2105,8 +2105,8 @@ export function ChatView(props: {
   // The row's own words, or the question, replace "Working".
   const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
   const isOff = props.off && held.length > 0;
-  const planet = props.planet && (
-    <Mascot size={30} className={props.working ? "planet nod" : "planet"} />
+  const mascot = props.mascot && (
+    <Mascot size={30} className={props.working ? "line-mascot nod" : "line-mascot"} />
   );
   const foot = (
     <div className="chat-foot">
@@ -2225,8 +2225,8 @@ export function ChatView(props: {
                   row={row}
                   missed={missed}
                   onWatch={onWatch}
-                  planet={
-                    index === lines.length - 1 && !thinking && !held.length ? planet : undefined
+                  mascot={
+                    index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
                   }
                   cards={[
                     ...given.map((file) => <FileCard key={file.path} file={file} />),
@@ -2275,7 +2275,7 @@ export function ChatView(props: {
             )}
             {isOff && (
               <div className="message" data-role="agent">
-                {!thinking && planet}
+                {!thinking && mascot}
                 <Notice icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
                   {props.name} is off.
                 </Notice>
@@ -2288,7 +2288,7 @@ export function ChatView(props: {
             )}
             {thinking && (
               <div className="message" data-role="agent">
-                {planet}
+                {mascot}
                 <p className="tool-row">
                   <span className="shimmer">Working</span>
                 </p>
@@ -2451,7 +2451,7 @@ function Reply(props: {
   /** What it could not do with their files. */
   missed: readonly string[];
   onWatch?: () => void;
-  planet?: ReactNode;
+  mascot?: ReactNode;
   cards: ReactNode[];
 }) {
   const texts = props.message.parts.flatMap((part, index) =>
@@ -2462,7 +2462,7 @@ function Reply(props: {
   return (
     <article className="message" data-role="agent">
       <span className="sr-only">{props.name}</span>
-      {!props.cards.length && props.planet}
+      {!props.cards.length && props.mascot}
       {props.by && (
         <span
           className="by"
@@ -2480,7 +2480,7 @@ function Reply(props: {
       {texts.length > 0 && <div className="message-body">{texts}</div>}
       {props.cards.length > 0 && (
         <div className="message-cards">
-          {props.planet}
+          {props.mascot}
           {props.cards}
         </div>
       )}

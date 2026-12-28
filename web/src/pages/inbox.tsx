@@ -20,7 +20,10 @@ import {
 } from "../ui.tsx";
 import { type Asked, PromptCard, wordsOf } from "./chat.tsx";
 
-/** Answering, shared by Inbox and the day under a new chat: busy while sending, then the list and the count follow. */
+/**
+ * Answering, shared by Inbox and the day under a new chat: busy while sending, then the list and the
+ * count follow.
+ */
 export function useAnswers(refresh: () => void) {
   const [states, setStates] = useState<Record<string, AnswerState>>({});
   const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));

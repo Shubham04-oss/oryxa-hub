@@ -99,7 +99,7 @@ it("can still be read, says that it is over, and shows nothing as under way", as
     expect(at.textContent).toContain(words);
   expect(at.querySelector("textarea")?.disabled).toBe(true);
   expect(named("button", "Stop", at)).toBeUndefined();
-  expect(at.querySelector(".planet.nod")).toBeNull();
+  expect(at.querySelector(".line-mascot.nod")).toBeNull();
   expect(asked).toEqual(["live", "history"]);
 });
 
@@ -160,7 +160,7 @@ it.each([
   expect(boxIn(at).disabled).toBe(true);
   expect(named("button", "New chat", at)).toBeDefined();
   for (const words of ["Try again", "Stop"]) expect(named("button", words, at)).toBeUndefined();
-  expect(at.querySelector(".planet.nod")).toBeNull();
+  expect(at.querySelector(".line-mascot.nod")).toBeNull();
 });
 
 it("takes what was written along to the new chat when it ended while open", async () => {

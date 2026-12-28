@@ -45,7 +45,7 @@
   text-align: center;
 }
 
-/* Wider than the column by its padding, so the planet has room at the left; it fades at both ends. */
+/* Wider than the column by its padding, so the mascot has room at the left; it fades at both ends. */
 .thread {
   display: flex;
   flex: 1;
@@ -128,18 +128,18 @@
   padding: 0 11px 0 9px;
 }
 
-/* The agent's planet, by the newest line while the panel is hidden. */
-.planet {
+/* The agent's mascot, by the newest line while the panel is hidden. */
+.line-mascot {
   position: absolute;
   top: -5px;
   left: -40px;
 }
 
-.message-cards > .planet {
+.message-cards > .line-mascot {
   top: 17px;
 }
 
-.message:has(> .tools) > .planet {
+.message:has(> .tools) > .line-mascot {
   top: -3px;
 }
 
@@ -163,12 +163,12 @@
   top: 18px;
 }
 
-/* The planet stands outside it, and the lines make room for both. */
-.thread:has(.by) .planet {
+/* The mascot stands outside it, and the lines make room for both. */
+.thread:has(.by) .line-mascot {
   left: -62px;
 }
 
-.thread:has(.by):has(.planet) .message[data-role="agent"] {
+.thread:has(.by):has(.line-mascot) .message[data-role="agent"] {
   margin-left: 38px;
 }
 
@@ -935,12 +935,12 @@ a.tool-call {
     display: none;
   }
 
-  /* No margin to stand in, so the lines make room for the planet. */
-  .thread:has(.planet) .message[data-role="agent"] {
+  /* No margin to stand in, so the lines make room for the mascot. */
+  .thread:has(.line-mascot) .message[data-role="agent"] {
     margin-left: 40px;
   }
 
-  .thread:has(.by):has(.planet) .message[data-role="agent"] {
+  .thread:has(.by):has(.line-mascot) .message[data-role="agent"] {
     margin-left: 62px;
   }
 }
