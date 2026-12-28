@@ -24,7 +24,7 @@ export function useAnswers(refresh: () => void) {
     answer(id, given).then(
       (result) => {
         set(id, result === "already" ? "already" : "sent");
-        if (result === "ok") refresh();
+        refresh();
         frameChanged();
       },
       () => set(id, "failed"),
@@ -35,12 +35,14 @@ export function useAnswers(refresh: () => void) {
 
 /**
  * The item in front: the one picked, or else the newest. It stays until it is gone, so a newer one
- * never takes its place under a click.
+ * never takes its place under a click. One answered elsewhere stays until another is picked, for the
+ * person to read that.
  */
-export function useShown(items: readonly OpenItem[]) {
-  const [shown, show] = useState<string>();
-  const item = items.find(({ id }) => id === shown) ?? items[0];
-  if (item && item.id !== shown) show(item.id);
+export function useShown(items: readonly OpenItem[], states: Record<string, AnswerState>) {
+  const [shown, show] = useState<OpenItem>();
+  const gone = shown && states[shown.id] === "already" ? shown : undefined;
+  const item = items.find(({ id }) => id === shown?.id) ?? gone ?? items[0];
+  if (item && item !== shown) show(item);
   return [item, show] as const;
 }
 
@@ -79,7 +81,7 @@ export function OpenItemCard(props: {
         <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
-        Waiting {waited(item.since)}.{" "}
+        {props.state !== "already" && `Waiting ${waited(item.since)}. `}
         {item.conversationId && (
           <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
             Open the conversation
@@ -118,7 +120,7 @@ function Items(props: {
   onAnswer: (id: string, answer: Answer) => void;
 }) {
   const { open, decided } = props.inbox;
-  const [item, show] = useShown(open);
+  const [item, show] = useShown(open, props.states);
   const [place, kept] = useKeyboardKept();
   return (
     <div className="split" {...kept}>
@@ -137,7 +139,7 @@ function Items(props: {
                     type="button"
                     className="list-row"
                     aria-pressed={one.id === item?.id}
-                    onClick={() => show(one.id)}
+                    onClick={() => show(one)}
                   >
                     <span className="dot" aria-hidden="true" />
                     <span className="list-row-text">

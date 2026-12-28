@@ -267,6 +267,63 @@ describe("inbox", () => {
     }
   });
 
+  it("one answered elsewhere leaves the list and the count at once, and stays to be read", async () => {
+    const look = holdTime();
+    for (const [route, Page, data] of pages) {
+      const next = { ...item, id: "i3", prompt: "Delete everything?" };
+      const last = { ...item, id: "i4", prompt: "Pay the bill?" };
+      const routes: Record<string, unknown> = { [route]: data([item, next, last]) };
+      routes["POST inbox/i1"] = { ok: true, status: "already" };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      const count = () => page.querySelector(".needs-count")?.textContent;
+      const front = () => page.querySelector(".ask h2")?.textContent;
+      const again = () => act(async () => void dispatchEvent(new Event("focus")));
+      await look();
+      expect(count()).toBe("3");
+      routes[route] = data([next, last]);
+      await act(async () => named("button", "Approve", page)?.focus());
+      await press("button", "Approve", page);
+      expect(count()).toBe("2");
+      // Its card says so for as long as the person looks at it, whatever is read again meanwhile.
+      await look();
+      await again();
+      expect(front()).toBe("Send an email with Gmail?");
+      expect(page.textContent).toContain("This is no longer waiting.");
+      expect(page.textContent).not.toContain("Waiting 2 h");
+      expect(named("button", "Approve", page)).toBeUndefined();
+      // The buttons went from under the keyboard, which has a place all the same.
+      expect(document.activeElement?.matches("section[aria-labelledby]")).toBe(true);
+      // One left is still a step away.
+      routes[route] = data([next]);
+      await again();
+      if (Page === TodayPage) {
+        expect(page.textContent).not.toMatch(/\d of \d/);
+        await press("button", "Next", page);
+      } else await press("button", "Delete everything?2 h", page);
+      expect(front()).toBe("Delete everything?");
+      expect(page.textContent).not.toContain("This is no longer waiting.");
+      await look();
+    }
+  });
+
+  it("from one that is gone, Next is the first that waits and Previous the last", async () => {
+    const others = ["i3", "i4", "i5"].map((id) => ({ ...item, id, prompt: `Do ${id}?` }));
+    for (const [way, to] of [
+      ["Next", "Do i3?"],
+      ["Previous", "Do i5?"],
+    ] as const) {
+      const routes: Record<string, unknown> = { "GET today": { ...quiet, waiting: [item] } };
+      routes["POST inbox/i1"] = { ok: true, status: "already" };
+      fakeHub(routes);
+      const page = await draw(<TodayPage />);
+      routes["GET today"] = { ...quiet, waiting: others };
+      await press("button", "Approve", page);
+      await press("button", way, page);
+      expect(page.querySelector(".ask h2")?.textContent).toBe(to);
+    }
+  });
+
   it("one that takes another's place cannot be pressed until the person can have seen it", async () => {
     const look = holdTime();
     for (const [route, Page, data] of pages) {
