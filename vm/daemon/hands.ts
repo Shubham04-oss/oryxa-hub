@@ -20,6 +20,9 @@ const SECRET_FIELD_SELECTOR = [
 /** What may hold a shadow root, besides the page itself: https://dom.spec.whatwg.org/#dom-element-attachshadow */
 const MAY_HIDE = "article, aside, blockquote, div, footer, h1, h2, h3, h4, h5, h6, header, main, nav, p, section, span";
 
+/** Of the text a person copies, in characters: as much as they may paste. */
+const MOST_COPIED = 256 * 1024;
+
 /** What the machine asks a frame, which answers for itself alone. */
 type Question =
   /** Whether its tab is the one in front in its window. */
@@ -47,7 +50,15 @@ type Question =
   /** To let no mouse in until it is told `free`, which says whether any came; and whether none has. */
   | "guard"
   | "guarded"
-  | "free";
+  | "free"
+  /**
+   * To note what is marked on it and hear the next Ctrl+C; what was, where that came to it; whether any key
+   * did since, also one that the page kept to itself; and to stop.
+   */
+  | "hear"
+  | "marked"
+  | "pressed"
+  | "deaf";
 
 /**
  * Playwright runs this in each frame apart from the page's own scripts, which could lie to it. For the
@@ -120,6 +131,25 @@ const ENGINE = `({
       // Should nobody come to say so.
       const late = setTimeout(ours.free, 60_000);
     };
+    // The browser's own count of the keys, which no page can keep one from or change.
+    const presses = () =>
+      parts(page).filter((part) => part.nodeType === 9)
+        .reduce((sum, part) => sum + get(part, "defaultView").performance.eventCounts.get("keydown"), 0);
+    // Only a real key counts, which no script can make. What is marked is noted before it comes, so that a
+    // page cannot answer it by marking something. A password field is not copied, as in any browser; what the
+    // page shows as plain text is, and so is a code: they are the person's own to copy.
+    const hear = () => {
+      ours.deaf?.();
+      const it = active();
+      const text = it.matches("input[type=password i]") ? "" : String(get(it.ownerDocument, "defaultView").getSelection());
+      const unlisten = listen(["keydown"], (event) => {
+        if (event.isTrusted && event.ctrlKey && event.key.toLowerCase() === "c")
+          ours.marked = { text: text.length > ${MOST_COPIED} ? "" : text };
+      });
+      const before = presses();
+      ours.pressed = () => presses() !== before;
+      ours.deaf = () => { unlisten(); ours.deaf = ours.marked = ours.pressed = undefined; };
+    };
     // One behind another is out of its window, and takes itself for all there is: it says it is visible.
     const behind = () => {
       const near = (a, b) => Math.abs(a - b) < 20;
@@ -162,12 +192,20 @@ const ENGINE = `({
       guard,
       guarded: () => ours.free && !ours.came,
       free: () => ours.free?.(),
+      hear,
+      marked: () => ours.marked,
+      // One that was not asked before the key cannot tell.
+      pressed: () => ours.pressed?.() ?? true,
+      deaf: () => ours.deaf?.(),
     };
     const yes = what.startsWith("of:")
       ? /^https?:\\/\\/(?:www\\.)?(.*)$/.exec(self.origin)?.[1] === what.slice(3)
       : answers[what]();
     // Its answer is how many: one for no, since none is what Playwright makes of a page that left.
-    return yes ? [page, new Comment()] : [page];
+    if (!yes?.text) return yes ? [page, new Comment()] : [page];
+    const said = Document.prototype.createElementNS.call(page, "http://www.w3.org/1999/xhtml", "i");
+    said.textContent = yes.text;
+    return [page, said];
   },
 })`;
 /** Before the browser's first page opens: Playwright takes no new way to ask after that. */
@@ -729,8 +767,69 @@ export function createHands(options: {
     throw new PageRefused(CHANGED);
   }
 
+  /** What was marked, of the frame that heard the key; nothing where none did. */
+  async function markedIn(frames: Frame[]): Promise<string | undefined> {
+    const heard = frames.map(async (frame) => {
+      if (!(await asks(frame, "marked"))) throw new PageRefused(CHANGED);
+      const said = await frame.$$("asks=marked");
+      const text = await said[1]?.textContent().catch(() => "");
+      for (const it of said) void it.dispose().catch(() => {});
+      return text ?? "";
+    });
+    return Promise.any(heard).catch(() => undefined);
+  }
+
+  /**
+   * Has `press` press Ctrl+C in the browser, and says what the person copied by it. That is what was marked on
+   * the page the key came to, never what the clipboard holds: a page can put there what it likes, whenever.
+   * Where the key came to no page, the browser's own bar had it: then only a whole address, that of a tab in front.
+   * Every page has to say so, and none may have come, gone or changed meanwhile: it could have had the key.
+   */
+  async function copied(press: () => Promise<void>): Promise<string> {
+    const pages = options.pages();
+    let changed = false;
+    const note = () => {
+      changed = true;
+    };
+    const kinds = ["frameattached", "framedetached", "framenavigated"] as const;
+    for (const page of pages) for (const kind of kinds) page.on(kind as "framedetached", note);
+    const browser = pages[0]?.context();
+    browser?.on("page", note);
+    const frames = pages.flatMap(framesOf);
+    /** Whether all of them did so in time. A tab that is stuck answers never, and is not the one in use. */
+    const all = (what: "hear" | "deaf") =>
+      Promise.race([
+        Promise.all(frames.map((frame) => asks(frame, what).then(() => true, () => false))).then((did) => !did.includes(false)),
+        delay(700, false),
+      ]);
+    const heard = await all("hear");
+    try {
+      await press();
+      for (const from = Date.now(); Date.now() - from < 400; await delay(30)) {
+        const text = await Promise.race([markedIn(frames), delay(300, undefined)]);
+        if (text !== undefined) return text;
+      }
+      if (!heard) return "";
+      const [text, tabs] = await Promise.race([
+        Promise.all([run("xclip", ["-o", "-selection", "clipboard"]).then(String, () => ""), shown()]),
+        delay(400, ["", []] as [string, Page[]]),
+      ]);
+      if (!tabs.some((page) => page.url() === text)) return "";
+      const pressed = await Promise.race([
+        Promise.all(frames.map((frame) => asks(frame, "pressed"))).catch(() => [true]),
+        delay(400, [true]),
+      ]);
+      return changed || pressed.includes(true) ? "" : text;
+    } finally {
+      for (const page of pages) for (const kind of kinds) page.off(kind as "framedetached", note);
+      browser?.off("page", note);
+      void all("deaf");
+    }
+  }
+
   return {
     shown,
+    copied,
     /** `mayAct` throws once the person has taken over. */
     async use(step: Step, mayAct: () => void): Promise<Seen> {
       // Neither the first step nor the first picture is of a desktop that is still being drawn.

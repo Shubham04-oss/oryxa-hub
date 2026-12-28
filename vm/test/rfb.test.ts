@@ -2,7 +2,7 @@
 // and protocol-error (1002) fail-closed behavior.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "../daemon/rfb.ts";
+import { asksFor, keyFrame, offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "../daemon/rfb.ts";
 
 function completeHandshake(filter: RfbClientFilter, isAgentControlled: boolean): void {
   const out = filter.push(
@@ -171,6 +171,20 @@ describe("vm/daemon/rfb.ts — Strict RFB 3.8 Client Filter", () => {
     assert.deepEqual([...input, clientFenceFrame(0, Buffer.alloc(0))].map(offersText), [false, false, false, false]);
     assert.equal(waitsForText(clientFenceFrame(0, Buffer.alloc(0))), false);
     assert.equal(waitsForText(enableContinuousUpdatesFrame(1, 9, 9)), false);
+  });
+
+  test("knows the app's ⌘A, ⌘C and empty ⌘V by the release of keys that no keyboard has", () => {
+    const asked = [0x1fe00001, 0x1fe00002, 0x1fe00003].map((key) => asksFor(keyEventFrame(0, key)));
+    assert.deepEqual(asked, ["all", "copy", "paste"]);
+    // Pressed, or any other key's, or a key as noVNC sends the real ones: that is for the screen.
+    for (const frame of [keyEventFrame(1, 0x1fe00002), keyEventFrame(0, 0x63), qemuExtendedKeyEventFrame(0, 0x1fe00002, 0x2e)])
+      assert.equal(asksFor(frame), undefined);
+    assert.deepEqual(keyFrame(0x63, true), keyEventFrame(1, 0x63));
+    assert.deepEqual(keyFrame(0x63, false), keyEventFrame(0, 0x63));
+    const filter = new RfbClientFilter();
+    completeHandshake(filter, true);
+    assert.deepEqual(filter.push(keyEventFrame(0, 0x1fe00002), true), [], "not while the agent has it");
+    assert.equal(filter.push(keyEventFrame(0, 0x1fe00002), false).length, 1);
   });
 
   test("handles QEMU Audio (255 sub 1) and rejects unknown message types or QEMU submessages with 1002", () => {

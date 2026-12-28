@@ -23,7 +23,7 @@ import {
   type FsResult,
   PathRefused,
 } from "./fs-helper.ts";
-import { offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "./rfb.ts";
+import { type Asked, asksFor, keyFrame, offersText, RfbClientFilter, RfbProtocolError, waitsForText } from "./rfb.ts";
 
 export { confinePathForRoots, PathRefused };
 
@@ -476,6 +476,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
 
   let control: Control = "agent";
   const currentControl = (): Control => control;
+  /** How often the agent has got the computer back: what the person asked for before that is off. */
+  let givenBack = 0;
+  let shortcut: Promise<void> = Promise.resolve();
   let xvncProc: ChildProcess | null = null;
   let openboxProc: ChildProcess | null = null;
   let screenStartPromise: Promise<void> | null = null;
@@ -1558,7 +1561,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       const before = control;
       control = body.control;
       if (control === "agent" && before === "person" && alive(xvncProc)) {
-        await Promise.race([desktop.forgetText(), delay(2_000)]);
+        givenBack += 1;
+        // A copy under way first, or it would land on the clipboard after that was emptied.
+        await Promise.race([shortcut.then(() => desktop.forgetText()), delay(2_000)]);
       }
       if (control === "person") {
         activeBrowserAbort?.abort(new PageHeld());
@@ -1950,22 +1955,67 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     wss.handleUpgrade(req, socket, head, (ws) => {
       const rfb: Socket = createConnection(vncSocketPath);
       const filter = new RfbClientFilter();
-      /** What came after an offer of text, while that is lent to the window that has the keys. */
+      /** What came after an offer of text or a shortcut, until that is done. */
       let waiting: Buffer[] | undefined;
+      const hold = (work: Promise<void>) => {
+        waiting = [];
+        void Promise.race([work.catch(() => {}), delay(2_000)]).then(() => {
+          const next = waiting ?? [];
+          waiting = undefined;
+          if (currentControl() === "person" && !rfb.destroyed) pass(next);
+        });
+      };
+      /** The person's ⌘A, ⌘C, or ⌘V without text: in the browser and Files, never in Terminal. */
+      const use = async (asked: Asked): Promise<void> => {
+        const [turn, until] = [givenBack, Date.now() + 2_000];
+        const mayAct = () =>
+          currentControl() === "person" && turn === givenBack && Date.now() < until && !rfb.destroyed;
+        const press = async (letter: "a" | "c" | "v") => {
+          if (!mayAct()) return;
+          const keys = [0xffe3, letter.charCodeAt(0)];
+          for (const key of keys) rfb.write(keyFrame(key, true));
+          // Held for a moment, as a finger does: a small screen misses some keys otherwise.
+          await delay(50);
+          for (const key of keys.reverse()) rfb.write(keyFrame(key, false));
+        };
+        let text = "";
+        try {
+          const window = await desktop.active();
+          if (asked === "paste") {
+            if (window === "files" && (await desktop.hasCopied())) await press("v");
+          } else if (window === "browser" || window === "files") {
+            if (asked === "all") {
+              await press("a");
+              // What is marked is read on the page itself, which first has to get there.
+              await delay(150);
+            } else if (window === "files") {
+              desktop.noteCopy(true);
+              await press("c");
+            } else {
+              text = await hands.copied(() => press("c"));
+              if (text) desktop.noteCopy(false);
+            }
+          }
+        } finally {
+          // Each ⌘C is answered, if only with nothing, so that the app never takes one's answer for
+          // another's. The screen's own messages are never text.
+          if (asked === "copy" && ws.readyState === ws.OPEN) ws.send(mayAct() ? text : "");
+        }
+      };
       const pass = (frames: Buffer[]) => {
         for (const frame of frames) {
           if (waiting && waitsForText(frame)) {
             waiting.push(frame);
             continue;
           }
+          const asked = asksFor(frame);
+          if (asked) {
+            shortcut = use(asked).catch(() => {});
+            hold(shortcut);
+            continue;
+          }
           rfb.write(frame);
-          if (!offersText(frame)) continue;
-          waiting = [];
-          void Promise.race([desktop.lendText().catch(() => {}), delay(2_000)]).then(() => {
-            const next = waiting ?? [];
-            waiting = undefined;
-            if (currentControl() === "person" && !rfb.destroyed) pass(next);
-          });
+          if (offersText(frame)) hold(desktop.lendText());
         }
       };
       ws.on("message", (data: RawData) => {

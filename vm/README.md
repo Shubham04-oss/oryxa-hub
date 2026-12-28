@@ -40,11 +40,27 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
 
   The small screens have clipboards of their own. What the person pastes (⌘V, up to 256 KB) is lent to
   the one of the two that has the keys, just before the key gets there, and to neither when the browser
-  has them. Once the agent has the computer again, nothing that was pasted, or copied in the browser, is
-  left for it.
+  has them. Once the agent has the computer again, nothing that was pasted, or copied in the browser or
+  Files, is left for it.
+
+  ⌘A and ⌘C reach the daemon as the release of keys that no keyboard has (`asksFor` in `daemon/rfb.ts`),
+  of which an older image takes no notice. In the browser and Files they become Ctrl+A and Ctrl+C, in
+  Terminal nothing. The daemon answers each ⌘C with one text message on the live view's socket, empty
+  where there is nothing for the Mac, and the app takes one answer to each press, within 5 seconds.
+  The answer is never what the clipboard holds, since any page can fill that: it is what was marked, noted
+  apart from the page's own scripts before the key goes out, on the page that a real Ctrl+C then came to
+  (`copied` in `daemon/hands.ts`). Never a password field, never more than 256 KB, and only plain
+  text. A password that the page itself shows as plain text, and a one-time code, are copied at the person's
+  own ⌘C. Where every page says that no key came to it, the address bar had it, and only the whole address of
+  a tab in front is taken.
+  Nothing from Files goes to the Mac. What was copied there is pasted there, before the text the Mac had.
 
   Known limits: only a US keyboard's characters can be typed in Terminal and Files (any can be pasted),
-  nothing copied there can be pasted elsewhere yet, and Files has no viewer for what it lists. Ctrl+V
+  nothing copied there can be pasted elsewhere yet, and Files has no viewer for what it lists. A page can
+  mark text itself, before ⌘C: that is copied, as in any browser. What a page copies in a way of its own
+  (Google Docs, a drawing, a paper in the browser's viewer) and a part of an address stay in the computer:
+  there Ctrl+C and Ctrl+V do it. Text copied on the Mac after files were copied in Files cannot be told
+  from older text: the first ⌘V there still pastes the files. Ctrl+V
   pastes in Terminal too, so a program there never gets it. A program left running in Terminal does not
   keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
 - **Mouse and keys (`daemon/hands.ts`)**: `/browser/computer` takes one step of the agent's and answers
