@@ -1314,6 +1314,8 @@ export function Conversation(props: {
             // One that was answered elsewhere since goes as this page hears of that.
             (error) => {
               const isGone = ClientError.is(error) && error.code === "not_asked";
+              // Its question says so. The notice's "Try again" would send the last message once more.
+              if (classify(error) === "failed") setSettled(error);
               setAnswers((a) => ({ ...a, [interactionId]: isGone ? "already" : "failed" }));
             },
           );

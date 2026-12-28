@@ -2984,6 +2984,34 @@ describe("who wrote what", () => {
     expect(named("button", "Yes", other.at)).toBeDefined();
   });
 
+  // "Try again" sends the last message, so beside a question it would have the work done twice.
+  it("an answer that did not go is tried again on its question alone", async () => {
+    const { ClientError } = await import("eve/client");
+    const prompt = {
+      interactionId: "i1",
+      request: { kind: "approval", prompt: "Send it?", options: [{ id: "a", label: "Yes" }] },
+    };
+    const error = new ClientError(500, "{}");
+    const { at } = await open({
+      messages: [text("t0", "user")],
+      view: { prompts: [prompt] },
+      respond: vi.fn(() => Promise.reject(error)),
+    });
+    // As eve keeps what it refused with.
+    const change = (now: object) =>
+      act(async () => {
+        Object.assign(eve.now, now);
+        eve.redraw();
+      });
+    await press("button", "Yes", at);
+    await change({ error });
+    expect(at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(at.querySelectorAll(".notice-line")).toHaveLength(0);
+    // Away from the hub, going back to it is what helps.
+    await change({ error: new TypeError("away") });
+    expect(at.querySelector(".notice-line")?.textContent).toContain("Cannot reach your agent.");
+  });
+
   it("an answer that nobody waits for any more is no failure to talk about", async () => {
     const { ClientError } = await import("eve/client");
     const stale = new ClientError(409, JSON.stringify({ code: "not_asked" }));
