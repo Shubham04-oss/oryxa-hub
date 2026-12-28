@@ -121,21 +121,40 @@ test("the local stand-in caller has no organization or person; its event still p
   assert.equal("org" in line || "person" in line, false);
 });
 
-test("a failed turn carries only its code; a turn cancelled by a person publishes nothing", () => {
-  const failed = (outcome: "failed" | "cancelled", code?: string) =>
+test("a failed and a stopped turn say what they used, and never why in words", async () => {
+  const run = { runId: "r1", status: "settled", modelId: "m", usage: usage(50_000, 2000) } as const;
+  const ended = (outcome: "failed" | "cancelled", code?: string, runs = [run]) =>
     turnEvent({
       session: "ses_abc",
       turn: { ...settled, outcome },
-      runs: [],
+      runs,
       failure: code ? { code, message: "the provider said: <the person's prompt>" } : undefined,
       attributes: { org_id: ORG, person_id: PERSON },
       now: new Date(settled.endedAt),
     });
-  assert.deepEqual(failed("failed", "MODEL_CALL_FAILED")?.data, { code: "MODEL_CALL_FAILED" });
-  assert.equal(failed("failed", "MODEL_CALL_FAILED")?.type, "turn.failed");
+  const spent = {
+    body: "cloud",
+    model: "m",
+    input_tokens: 50_000,
+    output_tokens: 2000,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    duration_ms: 2500,
+  };
+  const failed = ended("failed", "MODEL_CALL_FAILED");
+  assert.equal(failed?.type, "turn.failed");
+  assert.deepEqual(failed?.data, { code: "MODEL_CALL_FAILED", ...spent });
   // The session failed, and ended its turn `cancelled`.
-  assert.deepEqual(failed("cancelled", "SESSION_FAILED")?.data, { code: "SESSION_FAILED" });
-  assert.equal(failed("cancelled"), undefined);
+  assert.deepEqual(ended("cancelled", "SESSION_FAILED")?.data, {
+    code: "SESSION_FAILED",
+    ...spent,
+  });
+  const stopped = ended("cancelled");
+  assert.equal(stopped?.type, "turn.stopped");
+  assert.deepEqual(stopped?.data, spent);
+  for (const event of [failed, stopped]) assert.equal(await publish(event as HubEvent), true);
+  // Ended before it asked a model anything: nobody's reply, and nothing to count.
+  assert.equal(ended("cancelled", undefined, []), undefined);
 });
 
 test("content never gets into an event: any field or value outside the type's list is refused", async () => {
@@ -150,6 +169,9 @@ test("content never gets into an event: any field or value outside the type's li
     { ...good, id: "not-a-uuid" },
     { ...good, type: "message.sent" },
     { ...good, type: "turn.failed", data: { code: prose } },
+    { ...good, type: "turn.failed", data: { ...good.data, code: prose } },
+    { ...good, type: "turn.failed", data: { code: "A", input_tokens: 1 } },
+    { ...good, type: "turn.stopped", data: { ...good.data, code: "A" } },
     { ...good, data: { ...good.data, input_tokens: -1 } },
   ];
   const log = errors();

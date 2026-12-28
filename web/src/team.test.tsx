@@ -302,7 +302,7 @@ describe("TeamView", () => {
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Remove Noor?");
     expect(dialog.textContent).toContain(
-      "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays.",
+      "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays.",
     );
     expect(named("button", "Remove", dialog)?.className).toContain("danger");
     await press("button", "Remove", dialog);
@@ -566,5 +566,101 @@ describe("TeamTab interactions", () => {
     expect(page.textContent).toContain("Invitation already revoked.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.textContent).toBe("Invitation already revoked.");
+  });
+
+  it("says what a removal could not erase, and offers it again until it is gone", async () => {
+    const erase: unknown[] = [
+      { ok: true, failed: ["memory"] },
+      { ok: true, failed: [] },
+    ];
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method && init.method !== "GET") asked.push(`${init.method} ${url}`);
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/invitations") return Response.json({ invitations: [] });
+      if (url === "/eve/v1/hub/team/members/p2") {
+        return Response.json({ ok: true, failed: ["files", "memory"] });
+      }
+      if (url === "/eve/v1/hub/team/members/p2/erase") return Response.json(erase.shift());
+      return Response.json({ ok: true });
+    });
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+    await press("button", "Remove", named("group", "Noor", page));
+    await settle();
+    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await vi.waitFor(() =>
+      expect(page.querySelector("[role=alert]")?.textContent).toContain(
+        "Noor is removed, but the files on their cloud computer and their memory could not be erased.",
+      ),
+    );
+    // Gone from the team all the same, and nothing says that it is done.
+    expect(named("group", "Noor", page)).toBeUndefined();
+    expect(page.textContent).not.toContain("Removed Noor.");
+
+    await press("button", "Try again", page);
+    await vi.waitFor(() =>
+      expect(page.querySelector("[role=alert]")?.textContent).toContain(
+        "Noor is removed, but their memory could not be erased.",
+      ),
+    );
+    await press("button", "Try again", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("Erased. Noor is removed."));
+    expect(page.querySelector("[role=alert]")).toBeNull();
+    // Never a second removal, which would remove someone who is back.
+    expect(asked).toEqual([
+      "DELETE /eve/v1/hub/team/members/p2",
+      "POST /eve/v1/hub/team/members/p2/erase",
+      "POST /eve/v1/hub/team/members/p2/erase",
+    ]);
+  });
+
+  it("an active member again keeps what is theirs, and the offer to erase it goes", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/invitations") return Response.json({ invitations: [] });
+      if (url === "/eve/v1/hub/team/members/p2/erase") {
+        return Response.json({ ok: false, code: "member_already_active" }, { status: 409 });
+      }
+      return Response.json({ ok: true, failed: ["memory"] });
+    });
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+    await press("button", "Remove", named("group", "Noor", page));
+    await settle();
+    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await vi.waitFor(() => expect(named("button", "Try again", page)).toBeDefined());
+    await press("button", "Try again", page);
+    await vi.waitFor(() => expect(page.textContent).toContain("This member is active again."));
+    expect(named("button", "Try again", page)).toBeUndefined();
+  });
+
+  it("says when an invitation's email did not go, and Resend sends it", async () => {
+    const emailed = [false, true, false];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
+      if (url === "/eve/v1/hub/team/invitations" && init?.method !== "POST") {
+        return Response.json({ invitations: [] });
+      }
+      return Response.json({ ok: true, emailed: emailed.shift(), invitation: pendingInvite });
+    });
+    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
+    await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    const saved = "The invitation was saved, but the email did not go.";
+    await type(page.querySelector('input[type="email"]') as HTMLInputElement, "new@example.com");
+    await press("button", "Send invitation", page);
+    await vi.waitFor(() =>
+      expect(page.querySelector("[role=alert]")?.textContent).toContain(saved),
+    );
+    expect(page.textContent).not.toContain("Invitation sent to");
+    expect(named("group", "new@example.com", page)).toBeDefined();
+
+    await press("button", "Resend", page.querySelector("[role=alert]") as HTMLElement);
+    await vi.waitFor(() => expect(page.textContent).toContain("Invitation sent to"));
+    expect(page.textContent).not.toContain(saved);
+
+    // The same from its row.
+    await press("button", "Resend", named("group", "new@example.com", page));
+    await vi.waitFor(() => expect(page.textContent).toContain(saved));
   });
 });

@@ -101,7 +101,7 @@ export async function advance(flow: Flow, action: Action, api: AuthApi = authApi
 const errorLines: Record<FlowError, string> = {
   invalid_email: "Enter a valid email address.",
   invalid_code: "That code is not right, or it has expired.",
-  slow_down: "Too many tries. Wait a minute, then try again.",
+  slow_down: "Too many tries. Wait 10 minutes, then try again.",
   missing_name: "Enter your team’s name.",
   invalid_name: "That name is too long. Try a shorter one.",
   invalid_organization: "Choose one of these organizations.",
@@ -254,7 +254,7 @@ function WebCodeFlow(props: CodeFlow) {
     team: ["Name your team", "You will be its owner. You can invite people later."],
     organization: [busy ? "Signing you in" : "Choose an organization"],
     done: ["Signing you in"],
-    removed: ["Not available."],
+    removed: ["You are no longer in this team."],
   };
   const [title, line] = stuck ? ["Sign in"] : heads[flow.step];
   const emailReady = /^\S+@\S+\.\S+$/.test(typed.email.trim());
@@ -378,7 +378,7 @@ function WebCodeFlow(props: CodeFlow) {
               </form>
             )}
 
-            {stuck && (
+            {(stuck || flow.step === "removed") && (
               <div className="sign-in-code">
                 {error}
                 <Button onClick={otherEmail}>Use a different email</Button>
@@ -486,7 +486,14 @@ function MacCodeFlow(props: CodeFlow) {
     return (
       <main className="auth">
         <p className="notice" role="alert">
-          Not available.
+          You are no longer in this team.{" "}
+          <button
+            type="button"
+            className="button small"
+            onClick={() => props.onAction({ type: "different-email" })}
+          >
+            Use a different email
+          </button>
         </p>
       </main>
     );

@@ -45,6 +45,8 @@ const emailMismatch = () =>
 // Only after a verified code, so it tells nothing to anyone but the address's owner.
 const signUpClosed = () =>
   fail(403, "sign_up_closed", "Sign-up is not open to this address.", [setCookie("pending", "")]);
+const personRemoved = () =>
+  fail(403, "person_removed", "This person was removed.", [setCookie("pending", "")]);
 
 /** What `me` says under `eve dev` with no WorkOS: the stand-in local caller. */
 export const STAND_IN = {
@@ -195,6 +197,16 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       }
     };
 
+  /** A removed person gets no session, here or at WorkOS. */
+  function endAtWorkos(sid: unknown, context: Context) {
+    if (typeof sid !== "string") return;
+    context.waitUntil(
+      workos()
+        .then((w) => w.userManagement.revokeSession({ sessionId: sid }))
+        .catch(() => {}),
+    );
+  }
+
   /** A verified WorkOS sign-in, in an organization: the person in our database, then the cookie. */
   async function startSession(
     signedIn: { accessToken: string; refreshToken: string },
@@ -239,15 +251,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
         },
       });
     } catch (error) {
-      // A removed person gets no session, here or at WorkOS.
-      const sid = claims.sid;
-      if (typeof sid === "string") {
-        context.waitUntil(
-          workos()
-            .then((w) => w.userManagement.revokeSession({ sessionId: sid }))
-            .catch(() => {}),
-        );
-      }
+      endAtWorkos(claims.sid, context);
       throw error;
     }
     const sealed = await hub.cookies.seal("session", {
@@ -521,6 +525,19 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
           return answer(200, { ok: true, next: "choose_organization", organizations }, [
             setCookie("pending", sealed),
           ]);
+        }
+
+        // Removing someone makes their membership inactive, so WorkOS names no organization for them.
+        const removedFrom = await viaWorkos(
+          w.userManagement.listOrganizationMemberships({
+            userId: signedIn.user.id,
+            statuses: ["inactive"],
+          }),
+        );
+        if (removedFrom.data.length > 0) {
+          const { decodeJwt } = await import("jose");
+          endAtWorkos(decodeJwt(signedIn.accessToken).sid, context);
+          return personRemoved();
         }
 
         if (!maySignUp(settings.signUpAllow, address)) return signUpClosed();

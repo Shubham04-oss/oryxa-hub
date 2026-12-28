@@ -72,9 +72,25 @@ export async function changeMemberRole(
   return member;
 }
 
-/** Removes an active member from the organization (owner or admin for members). */
-export async function removeMember(id: string): Promise<void> {
-  await hub<{ ok: true }>("DELETE", `team/members/${encodeURIComponent(id)}`);
+/** What a removal erases outside the hub: app sign-ins, the cloud computer's files, the memory. */
+export type Erased = "apps" | "files" | "memory";
+
+/** Removes an active member (owner, or admin for members), and says what could not be erased. */
+export async function removeMember(id: string): Promise<Erased[]> {
+  const { failed = [] } = await hub<{ ok: true; failed?: Erased[] }>(
+    "DELETE",
+    `team/members/${encodeURIComponent(id)}`,
+  );
+  return failed;
+}
+
+/** Tries again what removing them could not erase, and says what still could not be. */
+export async function eraseMember(id: string): Promise<Erased[]> {
+  const { failed } = await hub<{ ok: true; failed: Erased[] }>(
+    "POST",
+    `team/members/${encodeURIComponent(id)}/erase`,
+  );
+  return failed;
 }
 
 /** Reactivates a removed member, defaulting to least-privilege "member" role. */
@@ -100,23 +116,27 @@ export async function listInvitations(): Promise<TeamInvitation[]> {
   }
 }
 
+/** An invitation as it now stands, and whether its email went out. */
+export type SentInvitation = { invitation: TeamInvitation; emailed: boolean };
+
 /** Sends a new team invitation. Throws HubError on conflicts (already_member, member_removed, invitation_exists). */
-export async function sendInvitation(email: string, role?: InviteRole): Promise<TeamInvitation> {
-  const { invitation } = await hub<{ ok: true; invitation: TeamInvitation }>(
-    "POST",
-    "team/invitations",
-    role ? { email, role } : { email },
-  );
-  return invitation;
+export async function sendInvitation(email: string, role?: InviteRole): Promise<SentInvitation> {
+  const { invitation, emailed = true } = await hub<{
+    ok: true;
+    invitation: TeamInvitation;
+    emailed?: boolean;
+  }>("POST", "team/invitations", role ? { email, role } : { email });
+  return { invitation, emailed };
 }
 
 /** Resends an existing pending invitation and rotates its expiry. */
-export async function resendInvitation(id: string): Promise<TeamInvitation> {
-  const { invitation } = await hub<{ ok: true; invitation: TeamInvitation }>(
-    "POST",
-    `team/invitations/${encodeURIComponent(id)}/resend`,
-  );
-  return invitation;
+export async function resendInvitation(id: string): Promise<SentInvitation> {
+  const { invitation, emailed = true } = await hub<{
+    ok: true;
+    invitation: TeamInvitation;
+    emailed?: boolean;
+  }>("POST", `team/invitations/${encodeURIComponent(id)}/resend`);
+  return { invitation, emailed };
 }
 
 /** Revokes a pending invitation so its link can no longer be accepted. */

@@ -125,6 +125,8 @@ describe("invitation lookup, acceptance, and auth interop", needsDatabase, () =>
       const map: Record<string, keyof typeof team> = {
         "POST team/invitations": "createInvitation",
         "DELETE team/invitations/:id": "revokeInvitation",
+        "DELETE team/members/:id": "removeMember",
+        "POST team/members/:id/reactivate": "reactivateMember",
       };
       const handler = team[map[`${method} ${path}`] as keyof typeof team];
       assert.ok(handler, `${method} ${path}`);
@@ -388,6 +390,63 @@ describe("invitation lookup, acceptance, and auth interop", needsDatabase, () =>
     assert.equal(res.status, 403);
     assert.equal(res.body.code, "sign_up_closed");
     assert.ok(!stranger.cookies.has(PENDING_COOKIE));
+  });
+
+  // On the list of who may start a team, and not.
+  for (const domain of ["example.com", "elsewhere.test"]) {
+    test(`someone removed who signs in again is told, and starts no team (${domain})`, async () => {
+      const owner = new Browser();
+      const team = (await owner.signUp(`owner-${domain}@example.com`, "Gone Co")).organization;
+      const email = `gone@${domain}`;
+      await owner.teamCall("POST", "team/invitations", { email });
+      const first = new Browser();
+      await first.signInWithCode(email);
+      const { person } = (await first.authCall("me")).body;
+      const params = { id: person as string };
+      assert.equal(
+        (await owner.teamCall("DELETE", "team/members/:id", undefined, params)).status,
+        200,
+      );
+      await settle();
+      const [orgs, revoked] = [standIn.orgs.size, standIn.revoked.size];
+
+      const again = new Browser();
+      const told = await again.signInWithCode(email);
+      assert.deepEqual([told.status, told.body.code], [403, "person_removed"]);
+      await settle();
+      // No cookie of ours, no session left at WorkOS, and no way on to a new team.
+      assert.equal(again.cookies.size, 0);
+      assert.equal(standIn.revoked.size, revoked + 1);
+      assert.equal((await again.authCall("team", { name: "By accident" })).status, 401);
+      assert.equal(standIn.orgs.size, orgs);
+
+      // Back in the team, they are let in to it, and asked nothing.
+      await owner.teamCall("POST", "team/members/:id/reactivate", {}, params);
+      const back = new Browser();
+      assert.deepEqual((await back.signInWithCode(email)).body, { ok: true, next: "done" });
+      const me = (await back.authCall("me")).body;
+      assert.deepEqual([me.person, me.organization?.id], [person, team?.id]);
+    });
+  }
+
+  test("someone removed from one team can still join another that invites them", async () => {
+    const owner = new Browser();
+    await owner.signUp("owner-was@example.com", "Was Co");
+    await owner.teamCall("POST", "team/invitations", { email: "moves@elsewhere.test" });
+    const first = new Browser();
+    await first.signInWithCode("moves@elsewhere.test");
+    const { person } = (await first.authCall("me")).body;
+    await owner.teamCall("DELETE", "team/members/:id", undefined, { id: person as string });
+    const other = new Browser();
+    const next = await other.signUp("owner-next@example.com", "Next Co");
+    await other.teamCall("POST", "team/invitations", { email: "moves@elsewhere.test" });
+
+    const again = new Browser();
+    assert.deepEqual((await again.signInWithCode("moves@elsewhere.test")).body, {
+      ok: true,
+      next: "done",
+    });
+    assert.equal((await again.authCall("me")).body.organization?.id, next.organization?.id);
   });
 
   test("POST /eve/v1/auth/invite/accept: checks session & email match, switches org, rotates session, publishes event", async () => {

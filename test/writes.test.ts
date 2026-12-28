@@ -96,17 +96,23 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
-  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
+  [
+    "agent/lib/team-routes.ts: update agent",
+    "part of member.removed: turns the removed member's agents off",
+  ],
   [
     "agent/lib/team-routes.ts: update schedule",
     "part of member.removed: disables the removed member's schedules",
   ],
   [
     "agent/lib/team-routes.ts: update connection",
-    "connection.disconnected for live connections; pending ones publish nothing",
+    "part of member.removed: disconnects the removed member's apps",
+  ],
+  [
+    "agent/lib/team-routes.ts: update agent",
+    "part of member.reactivated: turns on again those that were on",
   ],
   ["agent/lib/team-routes.ts: update person", "member.reactivated"],
-  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
   ["agent/lib/team-routes.ts: insert into org_invitation", "invitation.created"],
   ["agent/lib/team-routes.ts: update org_invitation", "invitation.resent"],
   ["agent/lib/team-routes.ts: update org_invitation", "invitation.revoked"],

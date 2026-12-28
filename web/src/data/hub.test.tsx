@@ -22,6 +22,7 @@ import { getAudit, getOrg, getUsage, renameOrg, transferOwnership } from "./org.
 import { loadSettings, saveProfile } from "./settings.ts";
 import {
   changeMemberRole,
+  eraseMember,
   errorId,
   listInvitations,
   listMembers,
@@ -536,19 +537,20 @@ describe("the hub's data routes", () => {
       "/eve/v1/hub/team/members/m1": [
         [200, { ok: true, member: { id: "m1", role: "admin" } }],
         [409, { ok: false, code: "last_owner", error: "Keep one owner." }],
-        [200, { ok: true }],
+        [200, { ok: true, failed: ["memory"] }],
       ],
+      "/eve/v1/hub/team/members/m1/erase": [[200, { ok: true, failed: [] }]],
       "/eve/v1/hub/team/members/m1/reactivate": [
         [200, { ok: true, member: { id: "m1", role: "member", status: "active" } }],
       ],
       "/eve/v1/hub/team/invitations": [
         [200, { invitations: [invitation] }],
         [403, { ok: false, code: "forbidden", error: "No." }],
-        [201, { ok: true, invitation }],
+        [201, { ok: true, emailed: false, invitation }],
         [409, { ok: false, code: "member_removed", error: "Removed.", personId: "m9" }],
         [409, { ok: false, code: "invitation_exists", error: "Pending.", invitationId: "inv9" }],
       ],
-      "/eve/v1/hub/team/invitations/inv1/resend": [[200, { ok: true, invitation }]],
+      "/eve/v1/hub/team/invitations/inv1/resend": [[200, { ok: true, emailed: true, invitation }]],
       "/eve/v1/hub/team/invitations/inv1": [[200, { ok: true }]],
     });
 
@@ -559,12 +561,16 @@ describe("the hub's data routes", () => {
       status: 409,
       code: "last_owner",
     });
-    await removeMember("m1");
+    expect(await removeMember("m1")).toEqual(["memory"]);
+    expect(await eraseMember("m1")).toEqual([]);
     expect(await reactivateMember("m1")).toEqual({ id: "m1", role: "member", status: "active" });
 
     expect(await listInvitations()).toEqual([invitation]);
     await expect(listInvitations()).rejects.toBeInstanceOf(NotAvailable);
-    expect(await sendInvitation("noor@example.com", "admin")).toEqual(invitation);
+    expect(await sendInvitation("noor@example.com", "admin")).toEqual({
+      invitation,
+      emailed: false,
+    });
 
     const removedErr = await sendInvitation("old@example.com").catch((e) => e);
     expect(removedErr).toMatchObject({ status: 409, code: "member_removed" });
@@ -574,7 +580,7 @@ describe("the hub's data routes", () => {
     expect(existsErr).toMatchObject({ status: 409, code: "invitation_exists" });
     expect(errorId(existsErr, "invitationId")).toBe("inv9");
 
-    expect(await resendInvitation("inv1")).toEqual(invitation);
+    expect(await resendInvitation("inv1")).toEqual({ invitation, emailed: true });
     await revokeInvitation("inv1");
 
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
@@ -583,6 +589,7 @@ describe("the hub's data routes", () => {
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "admin" }],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "member" }],
       ["DELETE", "/eve/v1/hub/team/members/m1", undefined],
+      ["POST", "/eve/v1/hub/team/members/m1/erase", undefined],
       ["POST", "/eve/v1/hub/team/members/m1/reactivate", {}],
       ["GET", "/eve/v1/hub/team/invitations", undefined],
       ["GET", "/eve/v1/hub/team/invitations", undefined],

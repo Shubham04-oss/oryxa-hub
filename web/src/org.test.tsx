@@ -432,15 +432,15 @@ describe("Usage & Audit tab", () => {
     expect(emptyHtml).not.toContain("Load older");
   });
 
-  it("includes conversation.changed, memory events, and all 30 event types in the audit filter", () => {
+  // test/subscribers.test.ts holds the list to the events there are.
+  it("names each kind of event once in the audit filter", () => {
     const ids = AUDIT_EVENT_OPTIONS.map((opt) => opt.id);
     expect(ids).toContain("conversation.changed");
     expect(ids).toContain("memory.saved");
     expect(ids).toContain("memory.changed");
     expect(ids).toContain("memory.deleted");
     expect(ids).toContain("memory.cleared");
-    // "all" + all 30 HubEvent types = 31 filter options.
-    expect(new Set(ids).size).toBe(31);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("formats audit event types into clear plain English", () => {
@@ -476,6 +476,15 @@ describe("Usage & Audit tab", () => {
     expect(formatAuditEvent(ev("computer.turned", { on: true }), map)).toBe(
       "Woke the cloud computer",
     );
+    // What an admin's removal of someone erased says whose it was.
+    expect(formatAuditEvent(ev("sandbox.wiped", { target_person: "p9" }), map)).toBe(
+      "Erased Sam’s cloud computer",
+    );
+    expect(formatAuditEvent(ev("memory.cleared", { deleted: 3, target_person: "p9" }), map)).toBe(
+      "Erased Sam’s memory",
+    );
+    expect(formatAuditEvent(ev("memory.cleared", { deleted: 3 }), map)).toBe("Cleared 3 memories");
+    expect(formatAuditEvent(ev("turn.stopped", {}), map)).toBe("A reply was stopped");
     expect(formatAuditEvent(ev("member.reactivated", { target: "p9", role: "member" }), map)).toBe(
       "Reactivated Sam (Removed) as Member",
     );

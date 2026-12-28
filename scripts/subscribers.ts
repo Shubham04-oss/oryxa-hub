@@ -1,4 +1,4 @@
-// The event subscribers (docs/schema.md, section 5): `usage` writes each turn.completed to
+// The event subscribers (docs/schema.md, section 5): `usage` writes each turn, however it ended, to
 // usage_ledger, and `audit` writes every event to audit_log. Both connect as hub_events, which may
 // only insert into those two tables, and an event id a table already holds writes nothing.
 //
@@ -56,9 +56,11 @@ export async function handle(
     ]);
     return rowCount ? "written" : "repeat";
   }
-  if (event.type !== "turn.completed") return "ignored";
-  need(event, ["org", "person", "session", "turn"]);
+  if (!isTurn(event)) return "ignored";
   const { data } = event;
+  // A failed turn of a hub before ORY-417 does not say what it used.
+  if (!("body" in data)) return "ignored";
+  need(event, ["org", "person", "session", "turn"]);
   const { rowCount } = await db.query(USAGE, [
     ...about,
     event.session,
@@ -72,6 +74,9 @@ export async function handle(
   ]);
   return rowCount ? "written" : "repeat";
 }
+
+type Turn = Extract<HubEvent, { type: `turn.${string}` }>;
+const isTurn = (event: HubEvent): event is Turn => event.type.startsWith("turn.");
 
 // Both tables are kept by organization; only `eve dev`'s stand-in caller acts for no one.
 function need(event: HubEvent, fields: readonly ("org" | "person" | "session" | "turn")[]) {
