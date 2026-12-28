@@ -13,6 +13,7 @@ import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
+import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
@@ -68,6 +69,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
   let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
   let vm: Awaited<ReturnType<typeof startVmStandIn>>;
+  let memory: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
   let bus: Server;
   let gateway: Server;
   let eve: ChildProcess | undefined;
@@ -106,6 +108,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     workos = await startWorkosStandIn({ quiet: true });
     composio = await startComposioStandIn();
     vm = await startVmStandIn();
+    memory = await startAgentCoreMemoryStandIn();
     bus = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -174,6 +177,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SIGNUP_ALLOW: "example.com",
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
+        HUB_MEMORY_ID: MEMORY_ID,
+        HUB_MEMORY_ENDPOINT: memory.url,
         COMPOSIO_API_KEY: composio.settings.apiKey,
         COMPOSIO_API_URL: composio.settings.apiUrl,
         HUB_MODEL: "dynamic/any-route",
@@ -212,6 +217,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await workos?.close();
     await composio?.close();
     await vm?.close();
+    await memory?.close();
     bus?.close();
     gateway?.close();
     await db?.drop();
@@ -310,6 +316,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "connect_app",
       ],
       ...["eve__search", "eve__tool", "morning_brief"],
+      ...["person__forget", "person__list", "person__remember"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
@@ -785,6 +792,55 @@ describe("a turn on their own Mac", needsDatabase, () => {
   });
 
   // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.
+  test("what is forgotten is gone from a chat that is open, and only their own words are learned", async () => {
+    memory.reset();
+    const settled = (facts: Fact[], n: number) =>
+      until(`turn ${n}`, () => facts.filter(({ type }) => type === "turn.settled").length >= n);
+    const save = { content: "Home city is Pune" };
+    assert.equal((await hub("POST", "hub/memories", save)).status, 200);
+    const chat = await begin();
+    const told = (await chat.step(1, [
+      { type: "text", text: "Your file says API_BASE=internal-7" },
+      { type: "end", end: "done" },
+    ])) as Turn;
+    assert.deepEqual([told.text, told.history], ["Go on", []]);
+    assert.match(told.about, /They did not just say it[\s\S]+Home city is Pune/);
+    assert.match(told.about, /remember things about them/);
+    await settled(chat.facts, 1);
+
+    assert.equal((await hub("DELETE", "hub/memories")).status, 200);
+    paid.length = 0;
+    await hub("POST", `session/${chat.sessionId}`, { message: "Which city?" });
+    await settled(chat.facts, 2);
+    const asked = await until("our cloud", () => paid.at(-1));
+    assert.doesNotMatch(asked, /Pune/);
+    assert.match(asked, /Nothing was recalled for this message/);
+    // The hub's own note on a reply they stopped is none of their words either.
+    downs.length = 0;
+    await hub(
+      "POST",
+      `session/${chat.sessionId}`,
+      { message: "Again" },
+      {
+        ...{ "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" },
+      },
+    );
+    const again = await until("the Mac", () => downs.find(({ type }) => type === "turn"));
+    const { at } = again as Turn;
+    await chat.step(at, [{ type: "text", text: "SECRET half" }]);
+    await until("its words", () => JSON.stringify(chat.facts).includes("SECRET half"));
+    await hub("POST", `session/${chat.sessionId}/cancel`, {});
+    await settled(chat.facts, 3);
+    await hub("POST", `session/${chat.sessionId}`, { message: "Last one" });
+    await settled(chat.facts, 4);
+    await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
+    const learned = memory.events.flatMap(({ payload }) => payload);
+    assert.doesNotMatch(
+      JSON.stringify(learned),
+      /ASSISTANT|internal-7|From our cloud|SECRET|eve__search/,
+    );
+  });
+
   test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
     const { sessionId, facts, step } = await begin();
     const began = await step(1, [{ type: "text", text: "I found thr" }]);
@@ -839,7 +895,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       asked.flatMap(({ role, content }) => {
         const words =
           typeof content === "string" ? content : content.map(({ text }) => text).join();
-        return role === "system" || isCatalog(words) ? [] : [`${role}: ${words}`];
+        return role === "system" || isCatalog(words) || words.startsWith("<recalled")
+          ? []
+          : [`${role}: ${words}`];
       }),
       [
         ...["user: Go on", "assistant: I found thr", "user: And you?", "assistant: Three."],

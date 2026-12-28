@@ -13,6 +13,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
+import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -37,6 +38,7 @@ async function listen(server: Server) {
 describe("a morning brief", needsDatabase, () => {
   let db: HubDatabase;
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
+  let memory: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
   let eve: ChildProcess | undefined;
   let said = "";
   /** eve allows one dev server in a folder, and test/mac-turn.test.ts has the real one. */
@@ -157,6 +159,7 @@ describe("a morning brief", needsDatabase, () => {
     symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
     db = await freshHubDatabase();
     workos = await startWorkosStandIn({ quiet: true });
+    memory = await startAgentCoreMemoryStandIn();
     const awsUrl = await listen(aws);
     const gatewayUrl = await listen(gateway);
     const sessionSecret = "a test secret that is long enough to use";
@@ -184,6 +187,8 @@ describe("a morning brief", needsDatabase, () => {
       HUB_SESSION_SECRET: sessionSecret,
       HUB_WEB_ORIGIN: WEB,
       HUB_SIGNUP_ALLOW: "example.com",
+      HUB_MEMORY_ID: MEMORY_ID,
+      HUB_MEMORY_ENDPOINT: memory.url,
       HUB_MODEL: "dynamic/any-route",
       HUB_MODEL_CONTEXT_TOKENS: "128000",
       HUB_AI_GATEWAY_URL: `${gatewayUrl}/compat`,
@@ -201,6 +206,7 @@ describe("a morning brief", needsDatabase, () => {
   after(async () => {
     await stop();
     await workos?.close();
+    await memory?.close();
     for (const server of [aws, gateway]) {
       server.closeAllConnections();
       server.close();
@@ -288,6 +294,9 @@ describe("a morning brief", needsDatabase, () => {
       ["Two invoices are due", "Reply to Grace"],
     );
     await until("the tick to be taken off the queue", () => deleted === 1);
+    // Learned from what they said in the chat before it, and not from the brief.
+    await until("the chat's words", () => memory.events.length > 0);
+    assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
     assert.match(briefAsked, /Requested focus: invoices/);
     assert.match(briefAsked, /Pay invoice 42\?/);
     await db.superuser("delete from inbox_item");

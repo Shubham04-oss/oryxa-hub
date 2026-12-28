@@ -635,6 +635,8 @@ const labelOf = (call: EveToolPart): string => {
     const { name } = connectTarget(call);
     return name ? `Checked ${name}` : "Checked your apps";
   }
+  const saved = savedMemory(call);
+  if (saved) return `Saved to memory: “${saved}”`;
   const says = macWords(call);
   if (SAID.has(call.name) || call.state !== "completed") return says || call.label;
   // Codex says a renamed file as "Edit a, and move it to b".
@@ -643,6 +645,9 @@ const labelOf = (call: EveToolPart): string => {
   const past = base.replace(", and move it to ", ", and moved it to ");
   return past.replace(/^\w+/, (verb) => PAST[verb] ?? verb) || call.label;
 };
+/** The words that a call saved to the person's memory, so that they see what was saved. */
+const savedMemory = (call: EveToolPart) =>
+  call.name === "person__remember" && call.state === "completed" ? words(call.input, "text") : "";
 /** What a step on the Mac says it is, or nothing for any other call. */
 const macWords = (call: EveToolPart) => (onMac(call.name) ? words(call.input, "text") : "");
 
@@ -987,6 +992,9 @@ export function toolRow(
   // Nothing worked: it names what failed.
   if (first && calls.every(broke) && steps.every((s) => s.text === first.text))
     return row(first.text, { tail: first.meta, stack: ["cross"], openable: false });
+  const saved = calls.length === 1 && savedMemory(only);
+  // The row is cut to one line, and this opens to all of it.
+  if (saved) return row(did, { changes: [{ label: "Saved", now: saved }], openable: true });
   if (calls.length > 1 || only.name !== "change_profile") return row(did);
   const changes = profileChanges(only.input);
   const at = only.interaction?.outcome === "accepted" && more.endedAt?.(only.callId);

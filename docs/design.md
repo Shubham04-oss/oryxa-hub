@@ -118,10 +118,11 @@ strictly by `[orgId, personId]` from verified session auth (`personOf`), never f
 
 - **Hybrid direct-record + event-capture strategy.** Every person has one `actorId = "<orgId>_<personId>"`
   and one slash-terminated root namespace `/users/<orgId>_<personId>/`. Explicit saves (`person__remember`,
-  Settings Undo) write direct records to `/users/<orgId>_<personId>/`; completed turns capture clean
-  person/assistant conversational text via `CreateEvent` (idempotent on eve's `operationId`, with recalled
-  memory, tool outputs and injected messages stripped, and skipping turns with no new person-authored
-  message—including Mac sleep-resume `reply()` continuations—or turns that invoked `person__forget`) so
+  Settings Undo) write direct records to `/users/<orgId>_<personId>/`; completed turns capture the person's
+  own words, and nothing the agent said, which may repeat a page, an email or a file on their Mac
+  (ORY-416), via `CreateEvent` (idempotent on eve's `operationId`, with recalled memory and injected
+  messages stripped, and skipping briefs, turns with no new person-authored message—including Mac
+  sleep-resume `reply()` continuations—and turns that used `person__forget` or `person__remember`) so
   AgentCore's built-in `SEMANTIC` and `USER_PREFERENCE` strategies extract durable facts and preferences
   into `/users/{actorId}/facts/` and `/users/{actorId}/preferences/`. Listing (`ListMemoryRecords`) and
   recall (`RetrieveMemoryRecords`) query via `namespacePath = "/users/<orgId>_<personId>/"` so direct and
@@ -131,13 +132,16 @@ strictly by `[orgId, personId]` from verified session auth (`personOf`), never f
   minimum relevance threshold).
 - **Fail-open recall, `seenAddress()` safety, complete deletion, and regional processing.**
   `recall["turn.started"]` queries `RetrieveMemoryRecords` via `namespacePath` with a 2.5 s timeout, fails
-  open on errors or stalls (logging sanitized `"memory: unavailable:"` only), returns stable record IDs,
-  and wraps every recalled record in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
+  open on errors or stalls (logging sanitized `"memory: unavailable:"` only), and returns one message
+  under one id, also when nothing came back, so that it takes the place of what the chat recalled before
+  and what is forgotten leaves an open chat with its next message. It is wrapped in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
   never treats URLs from memory as person-given. `"Forget everything"` (`DELETE /eve/v1/hub/memories`) and
   `member.removed` delete every memory record under `/users/<orgId>_<personId>/` **and** purge all raw
-  conversational events for that `actorId` (`ListSessions` → `ListEvents` → `DeleteEvent`); stored records
-  and source events are removed immediately, though any already-queued AWS async extraction job can take
-  about a minute to settle. While the AgentCore Memory store sits in Mumbai (`ap-south-1`), AWS's built-in
+  conversational events for that `actorId` (`ListSessions` → `ListEvents` → `DeleteEvent`). The records are
+  gone before the answer. The events, which nothing reads back, go after it, at the pace AWS allows (20
+  deletions a second in the account): minutes for hundreds of chats, and a hub that restarts meanwhile
+  leaves the rest to expire after 90 days. An already-queued AWS extraction job can take about a minute
+  to settle. While the AgentCore Memory store sits in Mumbai (`ap-south-1`), AWS's built-in
   extraction strategies may route extraction inference across Asia-Pacific cross-region Bedrock profiles.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
@@ -304,7 +308,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
-| `GET memories` | `{ memories: [{ id, content, createdAt }] }`, newest first, up to 200. `502 memory_unavailable` | |
+| `GET memories` | `{ memories: [{ id, content, createdAt }], more }`, newest first, up to 200; `more` when there are others. `502 memory_unavailable` | |
 | `POST memories` | `{ content }` (1..1,000 chars, used by Settings Undo): `{ ok, memory }`. `400 invalid_memory`, `502 memory_unavailable` | `memory.saved` |
 | `PATCH memories/:id` | `{ content }`, verified in caller's namespace first: `{ ok, memory }`. `400 invalid_memory`, `404 memory_not_found`, `502 memory_unavailable` | `memory.changed` |
 | `DELETE memories/:id` | Verified in caller's namespace first: `{ ok }`. `404 memory_not_found`, `502 memory_unavailable` | `memory.deleted` |

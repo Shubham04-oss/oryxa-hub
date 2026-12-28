@@ -151,6 +151,8 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
     delayMs: 0,
     /** Optional hook to inject a poisoned cross-namespace record into retrieve/list responses. */
     injectWrongNamespace: null as StoredRecord | null,
+    /** The id of an event that DeleteEvent refuses to delete. */
+    refuseDelete: undefined as string | undefined,
     /** Optional page-size cap for ListSessions / ListEvents / ListMemoryRecords pagination tests. */
     maxPageSize: undefined as number | undefined,
   };
@@ -385,6 +387,9 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
       const actorId = decodeURIComponent(deleteEventMatch[2] ?? "");
       const sessionId = decodeURIComponent(deleteEventMatch[3] ?? "");
       const eventId = decodeURIComponent(deleteEventMatch[4] ?? "");
+      if (eventId === state.refuseDelete) {
+        return [400, { message: "Refused." }, { "x-amzn-errortype": "ValidationException" }];
+      }
       const index = events.findIndex(
         (evt) =>
           evt.memoryId === memoryId &&
@@ -683,6 +688,7 @@ export async function startAgentCoreMemoryStandIn(options: { port?: number } = {
       state.down = false;
       state.delayMs = 0;
       state.injectWrongNamespace = null;
+      state.refuseDelete = undefined;
       state.maxPageSize = undefined;
     },
     close: () =>
