@@ -68,7 +68,7 @@ const renamed: Record<string, string> = {
   "Pacific/Truk": "Pacific/Chuuk",
 };
 const today = (zone: string) => renamed[zone] ?? zone;
-const cityOf = (zone: string) => today(zone).split("/").at(-1)?.replaceAll("_", " ") ?? "";
+export const cityOf = (zone: string) => today(zone).split("/").at(-1)?.replaceAll("_", " ") ?? "";
 
 /** The cities the design canvas lists first; every other one is found by its name. */
 const usual = ["Kolkata", "Dubai", "London", "New York", "Singapore"];

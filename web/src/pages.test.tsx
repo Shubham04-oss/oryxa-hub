@@ -33,7 +33,10 @@ const question: OpenItem = {
   freeform: true,
   conversationId: null,
 };
-const quiet: Today = { waiting: [], brief: null, schedule: null, finished: [] };
+const quiet: Today = {
+  ...{ waiting: [], brief: null, failed: null, schedule: null, finished: [] },
+  timeZone: "Asia/Kolkata",
+};
 
 /** A hub that answers each `METHOD path` with what `routes` says now, and what it was sent. */
 function fakeHub(routes: Record<string, unknown>) {
@@ -87,11 +90,67 @@ describe("today", () => {
   it("says when the brief comes, and on which days", async () => {
     const daily = await today({ schedule: { time: "09:00", days: null } });
     expect(daily).toContain("No brief yet today.");
-    expect(daily).toContain("It comes at 09:00, every day.");
+    expect(daily).toContain("It comes at 09:00 Kolkata time, every day.");
     expect(daily).toContain("Change the time");
     expect(daily).toContain("Turn off");
     const some = await today({ schedule: { time: "09:05", days: [1, 5] } });
-    expect(some).toContain("It comes at 09:05 on Mon, Fri.");
+    expect(some).toContain("It comes at 09:05 Kolkata time on Mon, Fri.");
+  });
+
+  it("promises no brief that will be skipped, and says why", async () => {
+    const at = { time: "09:00", days: null };
+    const hushed = await today({ schedule: { ...at, skipped: "quiet" } });
+    expect(hushed).toContain("in your quiet hours, so it will not come");
+    const off = await today({ schedule: { ...at, skipped: "off" } });
+    expect(off).toContain("your main agent is off, so it will not come");
+    for (const html of [hushed, off]) {
+      expect(html).toContain("No brief today.");
+      expect(html).not.toContain("It comes at");
+      expect(html).not.toContain("No brief yet");
+    }
+  });
+
+  it("says when today's brief failed, and leads to its chat", async () => {
+    const schedule = { time: "09:00", days: null };
+    const html = await today({ schedule, failed: { conversationId: "b9" } });
+    expect(html).toContain("Today’s brief did not work.");
+    expect(html).toContain('href="/chat/b9"');
+    expect(html).not.toContain("No brief yet");
+    // It failed before it had a chat.
+    const early = await today({ schedule, failed: { conversationId: null } });
+    expect(early).toContain("Today’s brief did not work.");
+    expect(early).not.toContain("/chat/");
+  });
+
+  it("shows a brief's Markdown as the chat does, and what it looks at first", async () => {
+    const html = await today({
+      brief: {
+        conversationId: "b1",
+        items: ["**Invoice 42** is due, see [it](https://x.test/42)"],
+      },
+      schedule: { time: "09:00", days: null, focus: "invoices" },
+    });
+    expect(html).toContain("<strong>Invoice 42</strong>");
+    expect(html).toContain('href="https://x.test/42"');
+    expect(html).toContain("It looks at this first: invoices");
+  });
+
+  it("turns on in this computer's time zone while the person has none, and says so", async () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const routes: Record<string, unknown> = {
+      "GET today": { ...quiet, timeZone: "" },
+      "PUT brief": { ok: true },
+    };
+    const sent = fakeHub(routes);
+    const page = await draw(<TodayPage />);
+    expect(page.textContent).toContain("Your time zone is not set, so this computer’s is used: ");
+    const schedule = { time: "09:00", days: null };
+    routes["GET today"] = { ...quiet, timeZone: here, schedule };
+    await press("button", "Turn on");
+    expect(sent.pop()).toEqual(["PUT brief", { time: "09:00", timeZone: here }]);
+    // The rest of the app reads the new zone too.
+    expect(counted).toBe(1);
+    expect(page.textContent).not.toContain("is not set");
   });
 
   it("offers no time where briefs are not switched on", async () => {
@@ -131,7 +190,7 @@ describe("today", () => {
     routes["GET today"] = { ...quiet, schedule: { time: "10:15", days: null } };
     await press("button", "Turn on");
     expect(sent.pop()).toEqual(["PUT brief", { time: "10:15" }]);
-    expect(page.textContent).toContain("It comes at 10:15, every day.");
+    expect(page.textContent).toContain("It comes at 10:15 Kolkata time, every day.");
 
     routes["PUT brief"] = Response.json({ ok: false, code: "brief_refused" }, { status: 409 });
     await type(box(), "23:00");

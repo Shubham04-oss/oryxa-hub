@@ -26,7 +26,14 @@ const hub: Record<string, object> = {
   "hub/profile": { profile },
   "hub/conversations": { conversations: list },
   "hub/inbox": { open: [], decided: [] },
-  "hub/today": { waiting: [], brief: null, schedule: null, finished: [] },
+  "hub/today": {
+    waiting: [],
+    brief: null,
+    failed: null,
+    schedule: null,
+    timeZone: "",
+    finished: [],
+  },
 };
 beforeEach(() => {
   forgetChats();
