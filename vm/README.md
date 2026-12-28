@@ -29,8 +29,9 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   on the screen the live view shows. Those run as `vm`, so none of them can start a program: a click
   in the dock touches a file, and the daemon opens what it names. The clock goes by where
   Cloudflare says the viewer is. Terminal (`xfce4-terminal`) and Files (`thunar`) run as `agent`,
-  offline, each in a small screen of its own (Xephyr) that shows as a window. Three OS users keep
-  them from the browser's logins:
+  offline, each in a small screen of its own (Xephyr) that shows as a window. Their home is
+  `/workspace`, the one folder that is kept while the machine sleeps; their own settings are in
+  `/home/agent`, and are not. Three OS users keep them from the browser's logins:
 
   | User | Runs | Can reach |
   | --- | --- | --- |
@@ -64,7 +65,7 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   pastes in Terminal too, so a program there never gets it. A program left running in Terminal does not
   keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
 - **Mouse and keys (`daemon/hands.ts`)**: `/browser/computer` takes one step of the agent's and answers
-  with a picture of the screen (`maim`). On a web page it goes through Playwright, never the screen, only
+  with a picture of the screen (`maim`), and the address and title of the page in it. On a web page it goes through Playwright, never the screen, only
   on the site the call names, and never while a field for a password, a code or a card is filled in; in
   Files and on the dock it goes through `xdotool`. It refuses the browser's own bar and menus, and the
   Terminal window, which is the person's: the agent has its own commands. Typing asks before each letter

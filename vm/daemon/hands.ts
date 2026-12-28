@@ -756,13 +756,22 @@ export function createHands(options: {
     return true;
   }
 
-  /** Taken again where a page changed as it was. */
-  async function takePicture(mayAct: () => void): Promise<Buffer> {
+  /** The page in front. */
+  async function here(): Promise<Pick<Seen, "url" | "title">> {
+    const [page] = await shown();
+    return page
+      ? { url: page.url(), title: await Promise.race([page.title(), delay(1_000, "")]).catch(() => "") }
+      : {};
+  }
+
+  /** Taken again where a page changed as it was, so that its address is that of the page in it. */
+  async function takePicture(mayAct: () => void): Promise<Seen> {
     for (const from = Date.now(); Date.now() - from < 2_000; ) {
       await mayBeShown();
+      const page = await here();
       const picture = await run("maim", ["--format=jpg", "--quality=8"]);
       mayAct();
-      if (await isAsAsked()) return picture;
+      if (await isAsAsked()) return { ...page, picture: picture.toString("base64") };
     }
     throw new PageRefused(CHANGED);
   }
@@ -840,13 +849,13 @@ export function createHands(options: {
         await delay(700);
         mayAct();
       }
-      const [page] = await shown();
-      const here = page && { url: page.url(), title: await Promise.race([page.title(), delay(1_000, "")]).catch(() => "") };
       try {
-        return { ...here, picture: (await takePicture(mayAct)).toString("base64") };
+        return await takePicture(mayAct);
       } catch (error) {
-        if (error instanceof PageRefused) return { ...here, held: error.message };
-        throw error;
+        if (!(error instanceof PageRefused)) throw error;
+        const page = await here();
+        mayAct();
+        return { ...page, held: error.message };
       }
     },
   };

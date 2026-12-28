@@ -21,6 +21,18 @@ test("Terminal and Files run as the agent, without a network, and know nothing o
   }
 });
 
+// Only `/workspace` is there again after a sleep.
+test("their home is the folder that is kept, and their own settings are not in it", () => {
+  for (const name of names) {
+    const command = appCommand(name);
+    assert.ok(command.includes("HOME=/workspace"));
+    for (const what of ["CONFIG", "CACHE", "DATA", "STATE"])
+      assert.ok(command.some((part) => part.startsWith(`XDG_${what}_HOME=/home/agent/`)), what);
+  }
+  assert.ok(names.every((name) => appCommand(name).includes("INPUTRC=/home/agent/.inputrc")));
+  assert.match(read("bashrc"), /^HISTFILE=\/home\/agent\//m);
+});
+
 test("each has a screen of its own, run by a user that is neither the browser's nor the agent's", () => {
   assert.equal(new Set(names.map((name) => APPS[name].display)).size, names.length);
   for (const name of names) {
