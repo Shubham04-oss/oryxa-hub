@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -13,6 +12,7 @@ import type {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { tempFolder } from "../test-kit.ts";
 import {
   addresses,
   callOf,
@@ -125,7 +125,7 @@ test("a version too old to be held to a folder is refused", () => {
 
 describe("the person's PATH", () => {
   const shell = (says: string) => {
-    const file = join(mkdtempSync(join(tmpdir(), "shell-")), "sh");
+    const file = join(tempFolder("shell"), "sh");
     writeFileSync(file, `#!/bin/sh\n${says}\n`);
     chmodSync(file, 0o755);
     return file;
@@ -461,7 +461,7 @@ describe("reading what Claude Code says", () => {
 
 /** A `claude` that answers its version and sign-in, first on PATH. */
 function install(version: string, loggedIn: boolean, plan?: string) {
-  const bin = mkdtempSync(join(tmpdir(), "claude-"));
+  const bin = tempFolder("claude");
   const says = `if [ "$1" = auth ]; then echo '{"loggedIn": ${loggedIn}, "email": "ann@example.com"${plan ? `, "subscriptionType": "${plan}"` : ""}}'; ${loggedIn ? "" : "exit 1; "}else echo "${version} (Claude Code)"; fi`;
   writeFileSync(join(bin, "claude"), `#!/bin/sh\n${says}\n`);
   chmodSync(join(bin, "claude"), 0o755);

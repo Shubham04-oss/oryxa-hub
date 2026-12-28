@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import {
@@ -11,6 +9,7 @@ import {
   type Up,
   upBody,
 } from "../../../agent/lib/mac-link.ts";
+import { tempFolder } from "../test-kit.ts";
 import type { App, Check, Driver, Opening, Question, TurnEvent } from "./driver.ts";
 import {
   backoff,
@@ -117,7 +116,7 @@ describe("this Mac's end of the line", () => {
       done: (answer: BrowseAnswer) => void;
     };
     const looking: Looking[] = [];
-    const folder = join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Workspace");
+    const folder = join(tempFolder("oryxa-link"), "Workspace");
 
     const driver = (app: App): Driver => ({
       check: async () => ({ status }),
@@ -1321,7 +1320,7 @@ describe("this Mac's end of the line", () => {
   });
 
   describe("another workspace", () => {
-    const next = () => join(mkdtempSync(join(tmpdir(), "oryxa-link-")), "Next");
+    const next = () => join(tempFolder("oryxa-link"), "Next");
 
     test("is where every chat goes on, told what was said, and an idle agent is closed", async () => {
       const { begin, link, emit, did, opened, lines, folder } = setUp();
