@@ -42,7 +42,7 @@ export default defineTool({
   description:
     "Run a bash command inside the person's isolated cloud computer (/workspace). Commands run " +
     "offline by default without network access. Set network: true only when the command needs " +
-    "outbound internet access.",
+    "outbound internet access. A command is stopped after 2 minutes: split longer work.",
   inputSchema: z.strictObject({
     command: z
       .string()
@@ -90,13 +90,21 @@ export default defineTool({
         if (!settings) throw new SandboxUnavailable();
 
         const cwd = input.cwd ? resolveWorkspacePath(input.cwd) : WORKSPACE_ROOT;
-        const offlineSignal = AbortSignal.any([
-          ctx.abortSignal,
-          AbortSignal.timeout(COMMAND_TIMEOUT_MS),
-        ]);
-
         // For networked commands, let the daemon enforce COMMAND_TIMEOUT_MS while vmClient's fetch
         // timeout sits 10s higher so partial stdout/stderr + timedOut: true return cleanly.
+        const runOffline = async () => {
+          const sandbox = await ctx.getSandbox();
+          // Counted from here, so waking the computer takes nothing from the command's time.
+          const limit = AbortSignal.timeout(COMMAND_TIMEOUT_MS);
+          const result = await sandbox.run({
+            command: input.command,
+            workingDirectory: cwd,
+            signal: AbortSignal.any([ctx.abortSignal, limit]),
+          });
+          // eve's sandbox only gives the exit code of a killed command, not that the limit killed it.
+          const timedOut = limit.aborted && !ctx.abortSignal.aborted && result.exitCode !== 0;
+          return { ...result, timedOut };
+        };
         const raw: {
           exitCode: number;
           stdout: string;
@@ -112,11 +120,7 @@ export default defineTool({
                 timeoutMs: COMMAND_TIMEOUT_MS,
                 signal: ctx.abortSignal,
               })
-            : await (await ctx.getSandbox()).run({
-                command: input.command,
-                workingDirectory: cwd,
-                signal: offlineSignal,
-              });
+            : await runOffline();
 
         const stdout = cap(raw.stdout);
         const stderr = cap(raw.stderr);
@@ -136,7 +140,7 @@ export default defineTool({
     if (output.stderr) parts.push(`[stderr]\n${output.stderr}`);
     if (parts.length === 0) parts.push("(no output)");
     if (output.truncated) parts.push("[output truncated]");
-    if (output.timedOut) parts.push("[command timed out]");
+    if (output.timedOut) parts.push("[stopped after 2 minutes, the longest a command may run]");
     if (output.exitCode !== 0) {
       parts.push(`[exit code: ${output.exitCode}]`);
       return toolOutput.errorText(parts.join("\n"));
