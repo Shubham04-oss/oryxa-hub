@@ -780,7 +780,7 @@ Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by t
     Another person's copy in the same browser is never read; sign-out clears it.
 27. A conversation's key is the person and the web app's id together.
 28. A conversation is one eve session for life, and its title is its first line, for good.
-29. The list shows the newest 100; there is no paging yet.
+29. The list shows the newest 100, and "Show older" the next 100 each time (ORY-421).
 
 Made for connected apps (2026-12-23, ORY-403). The owner approved the table, the tools and their kinds;
 these are not yet confirmed:

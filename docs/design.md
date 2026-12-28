@@ -182,8 +182,18 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   gateway's), and the chat marks each reply from that alone.
 - **What a stopped reply had said (ORY-392).** eve keeps none of the words of a model call that is cut
   short, and saves the message it was to answer a second time. So the hub puts those words, with a fixed
-  first line, ahead of the next message (`stoppedNote`, eve's `context`). Both models then read them as the
+  first line, ahead of the next message (`stoppedNotes`, eve's `context`). Both models then read them as the
   reply they were, and the message once (`withStopped`). The chat does not show the note.
+- **Stop takes back what was not heard yet (ORY-421).** eve hands a follow-up to their own Claude or Codex
+  only once the reply is over, and on a cancel begins the next turn with whatever waits. So the hub notes on
+  each message when it was sent (`sent`, in its metadata), and drops a turn whose messages were all sent
+  before the stop it comes after (`agent/hooks/taken-back.ts`), with a `taken-back` fact on it. The page
+  where Stop was pressed puts those words in the box; any other shows them as "Not sent". The next message
+  tells the model how many to leave out (`UNREAD`). Under a follow-up that waits the page says so, with
+  "Stop and send now", which sends the same words again in one message. Until the reply is over eve shows a
+  waiting follow-up nowhere, so only the page that sent it knows of it: a reload does not show it until then.
+- **A chat begins once (ORY-421).** A first message for a chat that has its session is refused with
+  `409 session_recorded`. The page then opens the chat, and keeps the words only if they are not in it.
 - **An answer nobody waits for (ORY-392).** eve makes a new message of an answer to a closed card, and our
   cloud would answer that one for money. The hub looks first, and refuses it with `409 not_asked`. One
   whose card closes in the moment after that look, or that comes from a button in Slack, is dropped as its
@@ -291,7 +301,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE agents/:id` | `{ ok }`; marked removed, and its conversations go to the main agent. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
 | `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Morning brief ticks honor quiet hours | |
 | `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
-| `GET conversations` | `{ conversations: [{ id, title, lastActive, agent }] }`, newest first, at most 100 | |
+| `GET conversations` | `{ conversations: [{ id, title, lastActive, agent }], next }`, newest first, at most 100; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
