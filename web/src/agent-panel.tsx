@@ -48,7 +48,7 @@ export function stateOf(
 ): AgentState {
   if (!reachable) return "Cannot be reached";
   // Before all else the hub says, as only the person can go on with it: one that is off waits too.
-  if (doing === "waiting") return "Waiting";
+  if (doing === "waiting") return "Needs you";
   if (agent.state === "unreachable") return "Cannot be reached";
   if (agent.state === "paused") return "Off";
   if (doing === "working" || agent.state === "working") return "Working";

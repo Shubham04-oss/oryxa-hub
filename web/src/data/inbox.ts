@@ -30,7 +30,14 @@ export type OpenItem = {
   };
 };
 
-export type DecidedItem = { id: string; title: string; choice: string; at: string };
+export type DecidedItem = {
+  id: string;
+  title: string;
+  /** The tool it was about; unset by a hub older than this page. */
+  tool?: string | null;
+  choice: string;
+  at: string;
+};
 
 /** Both newest first. */
 export type Inbox = { open: OpenItem[]; decided: DecidedItem[] };

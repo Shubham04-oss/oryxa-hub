@@ -498,6 +498,45 @@ describe("chat", () => {
     expect(await first(...own.parts, call("c9"))).toBe("Which year?");
   });
 
+  it("its buttons say what a yes does, by the tool and not the title, and send what they did", async () => {
+    const onAnswer = vi.fn();
+    const call = { callId: "c1", name: "gmail__GMAIL_SEND_EMAIL", input: {} };
+    const at = await draw(view({ prompts: [wants("i1", "Delete it?", { call })], onAnswer }));
+    const says = [...at.querySelectorAll(".ask-buttons button")].map((b) => b.textContent);
+    expect(says).toEqual(["Send", "Don’t send"]);
+    // The box's own, which sends no email, is not called the same.
+    expect(at.querySelector(".composer-button.send")?.getAttribute("aria-label")).toBe(
+      "Send message",
+    );
+    await press("button", "Don’t send", at);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "deny" });
+  });
+
+  it("the box says that they can write instead, only where a message takes the request back", async () => {
+    const hint = async (props: Partial<Props>) => {
+      const at = await draw(view({ to: "Scout", prompts: [wants("i1", "Send it?")], ...props }));
+      expect(at.querySelector("form[aria-label=Message] label")?.textContent).toBe("Message");
+      return at.querySelector("textarea")?.placeholder;
+    };
+    expect(await hint({})).toBe("Or say what to do instead");
+    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to do instead");
+    const question = { request: { kind: "question", prompt: "Which year?" } };
+    for (const props of [
+      { prompts: [] },
+      { prompts: [wants("i1", "", question)] },
+      // Their own app asks, and their message is the answer.
+      { prompts: [], messages: [asksYear("t1") as never] },
+      // The yes is on its way, or something else ended it.
+      { answers: { i1: "sending" } },
+      { answers: { i1: "already" } },
+      // The message would wait here, or can't go.
+      { off: true },
+      { own: "Signed out.", waits: true },
+      { failure: "no-organization" },
+    ] satisfies Partial<Props>[])
+      expect(await hint(props)).toBe("Message Scout");
+  });
+
   it("one that comes or takes another's place takes no click or key meant for something else", async () => {
     const look = holdTime();
     const { at, change } = await changing({ messages: [sent] });
@@ -617,7 +656,7 @@ describe("chat", () => {
     );
   });
 
-  it("shows the agent's change in full before Approve, and says when an answer did not go through", async () => {
+  it("shows the agent's change in full before its buttons, and says when an answer did not go through", async () => {
     const prompt = {
       interactionId: "q2",
       turnId: "t1",
@@ -641,7 +680,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
     expect(words).toContain(
-      "Change your profile? Time zone Asia/Kolkata Work ends Not set Approve Deny",
+      "Change your profile? Time zone Asia/Kolkata Work ends Not set Change Don’t change",
     );
     // One with something this page does not know yet is said in the agent's own words, and any other
     // tool by its name too.
@@ -654,7 +693,7 @@ describe("chat", () => {
     const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
     expect(failed).toContain("Could not send your answer. Try again.");
     // The buttons stay, so the person can answer again.
-    expect(failed).toContain("Approve");
+    expect(failed).toContain(">Change<");
   });
 
   it("renders qualified app approval cards with plain-language titles and full structured arguments", async () => {
@@ -2948,6 +2987,30 @@ describe("who wrote what", () => {
     const { at } = await open(chat.eve);
     await say(at, "Shorter");
     expect(chat.did).toEqual(["Shorter to codex"]);
+  });
+
+  it("a message while an approval waits goes at once, and neither answers it nor stops anything", async () => {
+    // Left with a question open, the page has the frame count again a second later: not in another test.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const request = { kind: "approval", prompt: "Send it?", options: [{ id: "a", label: "Yes" }] };
+    for (const [seat, model] of [
+      ["cloud", "any-route"],
+      ["codex", "mac/codex"],
+    ] as const) {
+      picked(seat);
+      const chat = going(model);
+      const respond = vi.fn();
+      const view = { ...chat.eve.view, prompts: [{ interactionId: "i1", request }] };
+      const { at } = await open({ ...chat.eve, view, respond });
+      const box = at.querySelector("textarea") as HTMLTextAreaElement;
+      expect(box.placeholder).toBe("Or say what to do instead");
+      await type(box, "Save it as a draft");
+      await key(box, "Enter");
+      // What it does there: test/mac-turn.test.ts.
+      expect(chat.did).toEqual([`Save it as a draft to ${model.replace("mac/", "")}`]);
+      expect(respond).not.toHaveBeenCalled();
+    }
   });
 
   it("a plan that is back by now lets our cloud finish, and answers from the next message on", async () => {

@@ -314,7 +314,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, choice, at }` | |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
@@ -362,7 +362,17 @@ waits for something else as well. So one is only sent to an item that eve still 
 answered; one that eve has ended, or can never go on with after an upgrade, is closed here instead. Our
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
-place there cannot be pressed for its first 0.7 seconds.
+place there cannot be pressed for its first 0.7 seconds, nor can a question that comes on the message box,
+whose buttons are grey until then.
+
+**A yes says what it does (ORY-424).** Wherever the web app shows an approval, its buttons name the act of
+the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx`), and so does what is
+listed as decided. The words never come from the title or the model. A tool that no one word is true of
+keeps eve's own, "Approve" and "Deny", and so do Slack, the ids that are sent and what `inbox_item` keeps.
+While an approval waits on the message box, the box says that the person can write instead: eve takes the
+approval back, runs nothing and reads the message, in our cloud and on their own Claude or Codex. It does
+not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
+agent's state is "Needs you" for as long as anything waits.
 
 **Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
 in a brief, where nobody is there to answer. What the person's own Claude or Codex asks is no interaction

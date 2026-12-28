@@ -101,6 +101,7 @@ import { notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import {
+  actLabel,
   ChangeWords,
   describeAppTool,
   field,
@@ -1906,7 +1907,7 @@ export function PromptCard(props: {
           call && !Object.hasOwn(icons, call.name) && <p className="caption">Action: {call.name}</p>
         )
       }
-      options={options}
+      options={options.map((option) => ({ ...option, label: actLabel(option, call?.name) }))}
       freeform={freeform}
       onBox={!!props.onBox}
       {...answering}
@@ -2102,6 +2103,11 @@ export function ChatView(props: {
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
+  // A message takes an approval back and is read in its place, unless it would wait here or can't go,
+  // or the approval has its answer.
+  const answered = front && ["sending", "sent", "already"].includes(props.answers[front.id]);
+  const canSayInstead =
+    front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the question, replace "Working".
   const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
@@ -2145,7 +2151,7 @@ export function ChatView(props: {
       )}
       <Composer
         box={box}
-        to={props.to ?? "your agent"}
+        hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
         draft={props.draft}
         onDraft={props.onDraft}
         files={props.files}

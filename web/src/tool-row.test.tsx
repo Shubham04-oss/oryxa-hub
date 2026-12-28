@@ -1,9 +1,17 @@
 // @vitest-environment happy-dom
 // The row of a reply's tool calls: its words, its steps and its links.
 import { describe, expect, it, vi } from "vitest";
+import { APPS } from "../../agent/lib/apps.ts";
 import { isAppId } from "./data/connections.ts";
 import { draw, press, render } from "./test-kit.tsx";
-import { describeAppTool, profileChanges, ToolRow, ToolSteps, toolRow } from "./tool-row.tsx";
+import {
+  actLabel,
+  describeAppTool,
+  profileChanges,
+  ToolRow,
+  ToolSteps,
+  toolRow,
+} from "./tool-row.tsx";
 
 describe("tool row", () => {
   type Part = Parameters<typeof toolRow>[0][number];
@@ -884,6 +892,36 @@ describe("tool row", () => {
       ["cross", "bad", "ended with error 2"],
       ["stop", "bad", "stopped after 2 minutes"],
     ]);
+  });
+
+  it("an approval's buttons say what the tool that will run does, or what they came with", () => {
+    const always = "Yes, always in this chat";
+    const says = (tool?: string | null) =>
+      [
+        { id: "approve", label: "Approve" },
+        { id: "deny", label: "Deny" },
+        { id: "always", label: always },
+      ].map((option) => actLabel(option, tool));
+    for (const [tool, act, not] of [
+      ["gmail__GMAIL_SEND_EMAIL", "Send", "Don’t send"],
+      ["bash", "Run", "Don’t run"],
+      ["browser_open", "Open", "Don’t open"],
+      ["change_profile", "Change", "Don’t change"],
+    ])
+      expect(says(tool)).toEqual([act, not, always]);
+    // A yes to the first two covers more than one step; the third both sets and stops.
+    for (const tool of ["browser_act", "computer", "morning_brief", "send_email", "constructor"])
+      expect(says(tool)).toEqual(["Approve", "Deny", always]);
+    for (const none of [undefined, null]) expect(says(none)[0]).toBe("Approve");
+  });
+
+  it("each app tool that asks has the verb its own question begins with, and no other has one", () => {
+    for (const [app, { tools }] of Object.entries(APPS))
+      for (const [tool, [kind, label]] of Object.entries(tools))
+        expect([tool, actLabel({ id: "approve", label: "Approve" }, `${app}__${tool}`)]).toEqual([
+          tool,
+          kind === "read" ? "Approve" : label.split(" ")[0],
+        ]);
   });
 
   it("ignores prototype property names like constructor__x instead of throwing", () => {

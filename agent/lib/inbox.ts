@@ -80,9 +80,15 @@ export const newsOf = (query: Query) =>
 export const inboxOf = (person: Person) =>
   transaction(person, async (query) => {
     const open = await openItems(query);
-    const decided = await query<{ id: string; title: string; choice: string; at: Date }>(
+    const decided = await query<{
+      id: string;
+      title: string;
+      tool: string | null;
+      choice: string;
+      at: Date;
+    }>(
       `select id, coalesce(nullif(title, ''), split_part(prompt, E'\\n', 1)) as title,
-              coalesce(choice_label, '') as choice, settled_at as at
+              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at
          from inbox_item where outcome in ('answered', 'accepted', 'declined')
         order by settled_at desc, id desc limit $1`,
       [DECIDED_LISTED],

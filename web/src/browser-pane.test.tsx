@@ -376,7 +376,7 @@ describe("where the computer is shown", () => {
     control = "person";
     await press("button", "Take over");
     await act(async () => panel.pick("job"));
-    expect(state()).toBe("Waiting");
+    expect(state()).toBe("Needs you");
     await watch();
     control = "agent";
     await press("button", "Give back");
@@ -385,7 +385,7 @@ describe("where the computer is shown", () => {
     // Opened again, before anyone has looked at the page.
     control = "person";
     const again = await show(() => live(control));
-    expect(again.page.querySelector(".face-state")?.textContent).toBe("Waiting");
+    expect(again.page.querySelector(".face-state")?.textContent).toBe("Needs you");
   });
 
   it("the panel says nothing waits while the person has it where no agent uses it", async () => {
