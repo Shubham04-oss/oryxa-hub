@@ -580,6 +580,8 @@
   display: flex;
   flex-shrink: 0;
   gap: 2px;
+  /* Taller than the button it stands in for, by as much as it takes back: nothing below moves. */
+  margin: -2px 0;
   padding: 3px;
   background: var(--wash);
   border-radius: var(--radius-pill);
