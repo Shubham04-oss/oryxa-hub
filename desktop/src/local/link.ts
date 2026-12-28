@@ -291,8 +291,19 @@ export function macLink({
       }
       // ponytail: what it says unasked, once its reply is over, reaches no chat.
       if (!run || run.over) return;
-      // It asked the person something, and has yet to hear that it is stopped.
-      if (run.question && event.type !== "end") return;
+      /** The steps with no end yet, in the part of the reply that this one is told in. */
+      const running = () => {
+        const steps = new Set<string>();
+        for (const news of chat.call?.held ?? run.log) {
+          if (news.type === "step") steps.add(news.step);
+          if (news.type === "stepped") steps.delete(news.step);
+        }
+        return steps;
+      };
+      // It asked the person something, and has yet to hear that it is stopped: all that still counts
+      // is how a step of before the question ended.
+      const counts = event.type === "end" || (event.type === "called" && running().has(event.id));
+      if (run.question && !counts) return;
       const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
       if (event.type === "text") return tell({ type: "text", text: event.text });
       if (event.type === "call") {
@@ -319,6 +330,9 @@ export function macLink({
         if (run.question) chat.agent.stop();
         return;
       }
+      // Its own question cut these off, and after a whole reply the hub takes them as left running.
+      if (run.question)
+        for (const step of running()) tell({ type: "stepped", step, outcome: "failed" });
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
       tell({ type: "end", end, ...(event.until && { until: event.until }) });

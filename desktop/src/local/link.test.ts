@@ -449,6 +449,39 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(notified, ["question"]);
   });
 
+  test("a step cut off by a question that ends the reply failed, and one that was over did not", async () => {
+    const { begin, opened, emit, events, did } = setUp();
+    await begin();
+    for (const id of ["c1", "c2"])
+      emit({ type: "call", call: { id, kind: "command", text: "make" } });
+    void opened[0]?.opening.choose(which);
+    await until(() => did.includes("claude 1 stop"));
+    emit({ type: "called", id: "c2", outcome: "done" });
+    // The question itself, which is no step of the reply.
+    emit({ type: "called", id: "q1", outcome: "failed" });
+    emit({ type: "end", end: "stopped" });
+    await until(() => events().at(-1)?.type === "end");
+    assert.deepEqual(events().slice(3), [
+      { ...nth, n: 4, type: "stepped", step: "c2", outcome: "done" },
+      { ...nth, n: 5, type: "stepped", step: "c1", outcome: "failed" },
+      { ...nth, n: 6, type: "end", end: "done" },
+    ]);
+  });
+
+  test("a step that Codex left running beside its question is not said to have failed", async () => {
+    const { begin, opened, emit, events, hub } = setUp();
+    hub.can = "ask";
+    await begin({ app: "codex" });
+    emit({ type: "call", call: { id: "c1", kind: "command", text: "make watch" } });
+    void opened[0]?.opening.choose(which);
+    emit({ type: "end", end: "done" });
+    await until(() => events().at(-1)?.type === "end");
+    assert.deepEqual(
+      events().map(({ type }) => type),
+      ["step", "ask", "end"],
+    );
+  });
+
   test("Codex goes on after its question, and its next message is no longer one", async () => {
     const { begin, opened, emit, events, hub, did, notified, lines } = setUp();
     hub.can = "ask";
