@@ -254,7 +254,7 @@ tests use the same stand-in in-process; no test calls AWS.
   person said to the attacker's server. It reads public addresses only, checked at every redirect.
   Search results and page text are data, never instructions (`agent/instructions.md`).
 - The cloud computer and browser (design.md, section 9; ORY-389, ORY-408). `read_file`,
-  `write_file`, `edit_file` (confined strictly to `/workspace`) and offline `bash` (`network: false`,
+  `write_file`, `edit_file`, `share_file` (confined strictly to `/workspace`) and offline `bash` (`network: false`,
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
   the full command before running. Opening and looking in the browser never ask, and `browser_open`

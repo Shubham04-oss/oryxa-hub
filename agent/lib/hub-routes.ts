@@ -16,11 +16,13 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { answer, body, refuse } from "#lib/auth-routes.ts";
 import {
   BrowserUnavailable,
+  backend,
   type Control,
   handOver,
   liveView,
   turnComputer,
 } from "#lib/browser.ts";
+import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
@@ -38,9 +40,10 @@ import {
   SEATS,
   upBody,
 } from "#lib/mac-link.ts";
+import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
-import { VmUnavailable } from "#lib/vm.ts";
+import { VmPathError, VmUnavailable } from "#lib/vm.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -521,6 +524,45 @@ function onIn(input: Record<string, unknown>): boolean {
   return on;
 }
 
+/** A file on a card in a chat: where it was on the person's computer, and what it held then. */
+function fileIn(input: Record<string, unknown>): Pick<SharedFile, "path" | "sha256"> {
+  const { path, sha256 } = input;
+  if (
+    !strictKeys(input, ["path", "sha256"]) ||
+    typeof path !== "string" ||
+    path.length > 1024 ||
+    typeof sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(sha256)
+  ) {
+    throw refuse(400, "invalid_file", "That is not a file your agent gave you.");
+  }
+  return { path, sha256 };
+}
+
+const changedFile = () =>
+  refuse(409, "file_changed", "This file has changed since your agent gave it to you.");
+/** Why a file is not handed over, in an answer of ours; anything else is thrown on. */
+function noFile(error: unknown): never {
+  if (error instanceof BrowserUnavailable) {
+    throw refuse(404, "computer_not_found", "This hub has no cloud computers.");
+  }
+  if (error instanceof VmUnavailable) {
+    throw refuse(503, "computer_unreachable", "Your cloud computer cannot be reached.");
+  }
+  const code = error instanceof VmPathError ? error.code : undefined;
+  if (error instanceof SandboxPathRefused || code === "path_outside_sandbox") {
+    throw refuse(403, "file_refused", "Only files in /workspace can be downloaded.");
+  }
+  if (code === "not_found") {
+    throw refuse(404, "file_gone", "This file is no longer on your cloud computer.");
+  }
+  if (code === "file_too_large") {
+    throw refuse(413, "file_too_large", "This file is over 8 MB now, too large to download.");
+  }
+  // A folder or a link is there now, in its place.
+  throw code ? changedFile() : error;
+}
+
 /** The answer to one item: one of its choices, or the person's own words. */
 function answerIn(input: Record<string, unknown>): Given {
   const { optionId } = input;
@@ -960,6 +1002,26 @@ export function hubHandlers(
         );
       }
       return answer(200, { ok: true });
+    }),
+
+    /**
+     * A file their agent handed over (agent/tools/share_file.ts), as it is on their own computer now.
+     * A POST, so that no address, and so no log, has its name.
+     */
+    downloadFile: route(async (request, person) => {
+      const { path, sha256 } = fileIn(await body(request));
+      try {
+        const vm = backend();
+        // Reading would wake it, which takes a while: the person is told, and wakes it themselves.
+        if ((await vm.browserStatus(person)).running === false) {
+          throw refuse(409, "computer_asleep", "Your cloud computer is asleep.");
+        }
+        const { file, bytes } = await readShared(vm, person, path);
+        if (file.sha256 !== sha256) throw changedFile();
+        return asDownload(file, bytes);
+      } catch (error) {
+        return noFile(error);
+      }
     }),
 
     /** The Mac app's line, held open: turns for the person's own Claude or Codex come down it. */
