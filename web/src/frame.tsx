@@ -32,6 +32,7 @@ import { useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
+import { useUnseen } from "./seen.ts";
 import { Side } from "./side.tsx";
 import {
   Icon,
@@ -277,7 +278,8 @@ export function FrameView(props: {
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
   const { waiting, working } = frame ?? {};
-  const stateOf = useAgentStates({ reachable, chats, waiting, working });
+  const unseen = useUnseen(frame?.unseen, onChat ? chatId : undefined);
+  const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
 
   const { open, leave } = panel;
   const now = useRef(panel);
@@ -455,6 +457,7 @@ export function FrameView(props: {
               drafts={drafts}
               state={state}
               chats={props.chats}
+              unseen={unseen}
               onOlder={props.onOlder}
               chatId={onChat ? chatId : undefined}
               timeZone={props.timeZone}

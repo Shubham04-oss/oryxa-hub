@@ -31,9 +31,11 @@ import {
 } from "./pages/chat.tsx";
 import { ThisMacTab } from "./pages/this-mac.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { sawChat } from "./seen.ts";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
+vi.mock("./seen.ts", { spy: true });
 // noVNC can only draw against a live server (browser-pane.test.tsx has what is round it).
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -3512,6 +3514,24 @@ describe("telling the person", () => {
       id: "c1 t",
     });
   });
+});
+
+it("a turn that ends in front of them is seen, however it ends, and not one behind", async () => {
+  const noted = vi.mocked(sawChat).mockImplementation(noop);
+  onTestFinished(() => void noted.mockReset());
+  const looks = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => looks.mockRestore());
+  await open();
+  const finish = (outcome: string, endedAt: string) =>
+    eve.options.onFinish?.({ view: { turns: [{ turnId: "t", outcome, endedAt }] }, messages: [] });
+  finish("completed", "2026-12-28T10:00:00.000Z");
+  finish("failed", "2026-12-28T10:01:00.000Z");
+  looks.mockReturnValue(false);
+  finish("completed", "2026-12-28T10:02:00.000Z");
+  expect(noted.mock.calls).toEqual([
+    ["c1", "2026-12-28T10:00:00.000Z"],
+    ["c1", "2026-12-28T10:01:00.000Z"],
+  ]);
 });
 
 describe("a question with choices", () => {

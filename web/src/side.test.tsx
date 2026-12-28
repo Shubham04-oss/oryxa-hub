@@ -445,6 +445,84 @@ describe("what each is doing", () => {
     expect(says()[0]).toBe("Your agent Working");
   });
 
+  describe("once it ended where nobody looked", () => {
+    let looking: boolean;
+    beforeEach(() => {
+      looking = true;
+      vi.spyOn(document, "hasFocus").mockImplementation(() => looking);
+    });
+    afterEach(() => vi.restoreAllMocks());
+    let turns = 0;
+    /** Each a later one: what was seen in a test before is not seen in the next. */
+    const ended = (agent: string, conversationId: string, failed = false) => ({
+      ...{ agent, conversationId, failed, name: "Scout", turn: "t1", long: true },
+      at: new Date(Date.UTC(2026, 11, 28, 0, 0, ++turns)).toISOString(),
+    });
+    const left = (...unseen: ReturnType<typeof ended>[]) =>
+      ready({ displayName: "Ada", inboxCount: 0, waiting: [], working: [], unseen });
+    const dots = () =>
+      [...document.querySelectorAll('[role=img][aria-label="Not seen yet"]')].map(
+        (dot) => dot.closest(".session")?.querySelector(".session-title")?.textContent,
+      );
+    const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "s1"), chat("c4", "a1")];
+    const seen = (one: ReturnType<typeof ended>) =>
+      `PUT /eve/v1/hub/conversations/${one.conversationId}/seen {"at":"${one.at}"}`;
+
+    it("is Finished, or that it did not work, unless there is more to say of it", async () => {
+      const [fine, bad] = [ended("s1", "c2"), ended("s1", "c3", true)];
+      await open({ chats, frame: left(fine) });
+      expect(says()).toEqual(["Your agent Idle", "Scout Finished"]);
+      document.body.replaceChildren();
+      await open({ chats, frame: left(fine, bad) });
+      expect(says()[1]).toBe("Scout Did not work");
+      document.body.replaceChildren();
+      const works = { agent: "s1", conversationId: "c3" };
+      const frame = left(fine, ended("gone", "c4"));
+      if (frame.state !== "ready") throw new Error();
+      await open({ chats, frame: ready({ ...frame.data, working: [works] }) });
+      // The main one has the chats of one that was removed, and its open chat is only idle.
+      await tell("idle");
+      expect(says()).toEqual(["Your agent Finished", "Scout Working"]);
+      expect(dots()).toEqual(["c4"]);
+      await tell("working");
+      expect(says()[0]).toBe("Your agent Working");
+      expect(sent).toEqual([]);
+    });
+
+    it("has a dot at its chat, and both go as that is opened, for every window", async () => {
+      const [one, two] = [ended("s1", "c2"), ended("s1", "c3")];
+      await open({ chats, frame: left(one, two) }, "/chat/c9?agent=s1");
+      await press("button", "Scout Finished", side());
+      expect([inPanel(), dots()]).toEqual(["Finished", ["c2", "c3"]]);
+      const pick = (id: string) =>
+        act(async () =>
+          document.querySelector<HTMLElement>(`.session[href^="/chat/${id}"]`)?.click(),
+        );
+      await pick("c2");
+      expect([says()[1], dots(), sent]).toEqual(["Scout Finished", ["c3"], [seen(one)]]);
+      // Not back with the frame that was read before.
+      await pick("c3");
+      expect([says()[1], inPanel(), dots()]).toEqual(["Scout Idle", "Idle", []]);
+      expect(sent).toEqual([seen(one), seen(two)]);
+    });
+
+    it("is not seen in a window behind another, until they come back to it", async () => {
+      looking = false;
+      const one = ended("s1", "c2");
+      await open({ chats, frame: left(one) }, "/chat/c2");
+      expect([says()[1], dots(), sent]).toEqual(["Scout Finished", ["c2"], []]);
+      looking = true;
+      await act(async () => void dispatchEvent(new Event("focus")));
+      expect([says()[1], dots(), sent]).toEqual(["Scout Idle", [], [seen(one)]]);
+    });
+
+    it("stays marked when the hub could not note it", async () => {
+      refuses = "auth_unavailable";
+      await open({ chats, frame: left(ended("s1", "c2")) }, "/chat/c2");
+      expect([says()[1], dots(), sent.length]).toEqual(["Scout Finished", ["c2"], 1]);
+    });
+  });
+
   it("is that none can be reached when the hub does not answer", async () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
     await open({ reachable: false, frame: waiting(asks("Scout", "old")) });

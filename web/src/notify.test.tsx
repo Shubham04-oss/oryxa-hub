@@ -167,6 +167,30 @@ describe("a notification", () => {
     expect(opened).toEqual(["/chat/c1", "/inbox", "/chat/b2"]);
   });
 
+  it("tells of a chat that finished after a minute or more, once with the open chat's own word", async () => {
+    const ended = (conversationId: string, more: object = {}) => ({
+      ...{ conversationId, agent: "a1", name: "Lawyer", turn: "t1" },
+      ...{ at: "2026-12-22T06:29:00.000Z", failed: false, long: true, ...more },
+    });
+    tellNews("u1", { ...frame, unseen: [ended("old")] });
+    const unseen = [
+      ...[ended("c1"), ended("c2", { long: false }), ended("c3", { failed: true })],
+      ended("old"),
+    ];
+    expect(tellNews("u1", { ...frame, unseen })).toBe(false);
+    // The chat's own page, behind another window, says the same of that turn.
+    notify({ ...done, id: "c1 t1" });
+    tellNews("u1", { ...frame, unseen });
+    expect(await titles()).toHaveLength(1);
+    // Its next turn is another thing, and none is told of while they look at the app.
+    tellNews("u1", { ...frame, unseen: [ended("c1", { turn: "t2" })] });
+    expect(await titles()).toEqual([expect.any(String), "Lawyer is done"]);
+    expect(shown[1]).toMatchObject({ tag: "c1 t2" });
+    looking = true;
+    tellNews("u1", { ...frame, unseen: [ended("c1", { turn: "t3" })] });
+    expect(await titles()).toHaveLength(2);
+  });
+
   it("is one from two windows, though the second reads it a minute later", async () => {
     tellNews("u1", { ...frame, waiting: [] });
     inAnother(() => {

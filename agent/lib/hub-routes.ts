@@ -46,6 +46,7 @@ import { moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
+import { unseenOf } from "#lib/unseen.ts";
 import { VmPathError, VmUnavailable } from "#lib/vm.ts";
 import { workingOf } from "#lib/working.ts";
 
@@ -532,6 +533,17 @@ function sessionIn(input: Record<string, unknown>): string {
   return session;
 }
 
+/** Up to when they looked at a conversation: when the last turn their page knew of ended. */
+function seenIn(input: Record<string, unknown>): Date {
+  const { at } = input;
+  const time = strictKeys(input, ["at"]) && typeof at === "string" ? Date.parse(at) : Number.NaN;
+  // One still to come would hide all that ends until then; a minute, as two clocks can differ.
+  if (!(time > 0 && time < Date.now() + 60_000)) {
+    throw refuse(400, "invalid_conversation", "That is not when a turn ended.");
+  }
+  return new Date(time);
+}
+
 /** Who gets the browser's page: the person, or their agent. */
 function controlIn(input: Record<string, unknown>): Control {
   const { control } = input;
@@ -693,7 +705,7 @@ export function hubHandlers(
   return {
     frame: route(async (_request, person) => {
       // person's policy shows the whole org, so the id picks this person's display_name.
-      const { row, waiting, working } = await transaction(person, async (query) => {
+      const { row, waiting, working, unseen } = await transaction(person, async (query) => {
         const [row] = await query<{
           name: string | null;
           paused: boolean | null;
@@ -708,7 +720,8 @@ export function hubHandlers(
           [person.personId],
         );
         const waiting = await newsOf(query);
-        return { row, waiting, working: await workingOf(query, person) };
+        const working = await workingOf(query, person);
+        return { row, waiting, working, unseen: await unseenOf(query) };
       });
       return answer(200, {
         displayName: row?.name || null,
@@ -716,6 +729,7 @@ export function hubHandlers(
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
         waiting,
         working,
+        unseen,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
       });
@@ -942,6 +956,21 @@ export function hubHandlers(
     recordSession: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
       await saveSession(person, id, sessionIn(await body(request)), waitUntil);
+      return answer(200, { ok: true });
+    }),
+
+    /** The person has it open in front of them, in one of their windows. */
+    seeConversation: route(async (request, person, { params }) => {
+      const id = conversationId(params.id);
+      const at = seenIn(await body(request));
+      const [row] = await transaction(person, (query) =>
+        query(
+          // Never back: a late word of an older turn leaves the mark of a newer one.
+          "update conversation set seen_at = greatest(seen_at, $2) where id = $1 returning id",
+          [id, at],
+        ),
+      );
+      if (!row) throw conversationNotFound();
       return answer(200, { ok: true });
     }),
 

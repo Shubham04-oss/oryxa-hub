@@ -206,6 +206,7 @@ const poses = {
   Off: "off",
   "Cannot be reached": "gone",
   "Did not work": "bad",
+  Finished: "idle",
 };
 
 /** What an agent is doing, in the words that every place says it with (`stateOf` in agent-panel.tsx). */

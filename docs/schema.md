@@ -252,6 +252,11 @@ create table conversation (
   agent_id       uuid,                           -- whom it is with; null is the main agent
   created_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
+  ended_at       timestamptz,                    -- when its last turn ended, by eve; null while one runs
+  ended_turn     text,                           -- eve's id of that turn
+  ended_failed   boolean,
+  ended_long     boolean,                        -- a minute or longer: worth a notification
+  seen_at        timestamptz,                    -- the last end the person has looked at
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -274,6 +279,11 @@ changed by a message. This row is the only place that says so: the channel reads
 comes and keeps the id on the turn's verified caller (`withAgent` in `agent/lib/agents.ts`), where the
 turn's instructions, permission, off switch and events find it. Removing an agent sets its
 conversations back to null, so the main agent goes on with them. A brief is the main agent's.
+
+A chat is marked as not seen while `ended_at` is later than `seen_at` (ORY-424,
+`0012_conversation_seen.sql`). Both are eve's time of an end, never the hub's or the browser's clock, so
+it does not matter which is written first. `seen_at` only grows. Chats from before have neither and count
+as seen, and a turn that was stopped, that asks or that paused with the Mac leaves `ended_at` null.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
@@ -499,8 +509,9 @@ Where events come from:
 `update … set`, `delete`, `merge`, `truncate`) and fails unless each is listed with the event it
 publishes, or with the reason it needs none (`workos_org` is part of `org.created`; `identity` and
 `profile` are part of `person.created`; a new time zone on `person` is part of `profile.changed`;
-marking a conversation active needs none, as each message's turn events record it; nor does a link to
-connect an app that nobody has finished). A new write fails CI until someone lists it; an entry
+marking a conversation active needs none, as each message's turn events record it; nor does how its last
+turn ended, for the same reason, or that the person has looked at it; nor does a link to connect an app
+that nobody has finished). A new write fails CI until someone lists it; an entry
 whose write is gone fails it too.
 
 ### Types in the first build

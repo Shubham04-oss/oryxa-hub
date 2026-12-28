@@ -97,9 +97,10 @@ import {
 } from "../data/this-mac.ts";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { AgentText } from "../markdown.tsx";
-import { notify } from "../notify.ts";
+import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { sawChat } from "../seen.ts";
 import {
   actLabel,
   ChangeWords,
@@ -433,6 +434,8 @@ export function Conversation(props: {
     // A turn that ends while this page is open, once; what it catches up on never calls this.
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
+      // At once: they may leave before the frame, which has the marks, is read again.
+      if (last?.endedAt && isLooking()) sawChat(id, last.endedAt);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       // The frame tells of a question, as of all that waits, whichever chat is open.
       if (withAsks(messages).open) return;

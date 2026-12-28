@@ -45,6 +45,8 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/connections.ts: update connection", "connection.connected"],
   ["agent/lib/connections.ts: update connection", "connection.disconnected"],
+  ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say that it began"],
+  ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say how it ended"],
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
   ["agent/lib/hub-routes.ts: update agent", "agent.removed"],
   ["agent/lib/hub-routes.ts: insert into agent", "agent.created"],
@@ -63,6 +65,10 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/hub-routes.ts: insert into conversation", "conversation.started"],
   ["agent/lib/hub-routes.ts: update conversation", "conversation.changed"],
+  [
+    "agent/lib/hub-routes.ts: update conversation",
+    "none: up to when they looked at it, which nothing follows from",
+  ],
   [
     "agent/lib/inbox.ts: update inbox_item",
     "none: taken for one answer, which eve settles; approval.decided says so",
