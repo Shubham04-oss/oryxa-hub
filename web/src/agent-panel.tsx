@@ -14,6 +14,7 @@ import { type Draft, useDraft } from "./draft.ts";
 import { MacBrowser } from "./mac-browser.tsx";
 import { catchFocus, type Panel, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
+import type { Unseen } from "./seen.ts";
 import { type Day, Sessions } from "./sessions.tsx";
 import { Tools } from "./tools.tsx";
 import {
@@ -44,24 +45,27 @@ export function stateOf(
   agent: AgentView,
   /** False when the hub did not answer. */
   reachable: boolean,
-  doing: Panel["doing"],
+  doing: Panel["doing"] | "finished",
 ): AgentState {
   if (!reachable) return "Cannot be reached";
   // Before all else the hub says, as only the person can go on with it: one that is off waits too.
-  if (doing === "waiting") return "Waiting";
+  if (doing === "waiting") return "Needs you";
   if (agent.state === "unreachable") return "Cannot be reached";
   if (agent.state === "paused") return "Off";
   if (doing === "working" || agent.state === "working") return "Working";
-  return doing === "failed" ? "Did not work" : "Idle";
+  if (doing === "failed") return "Did not work";
+  return doing === "finished" ? "Finished" : "Idle";
 }
 
 /** `stateOf` for each of the person's agents, from all that this page knows: the rows and the panel ask it. */
 export function useAgentStates(props: {
   reachable: boolean;
   waiting: Frame["waiting"];
+  working: Frame["working"];
+  unseen: Unseen;
   chats?: readonly ChatSummary[];
 }): (agent: AgentView) => AgentState {
-  const { reachable, waiting = [], chats } = props;
+  const { reachable, waiting = [], working = [], unseen, chats } = props;
   const { all, open, of, owner } = useAgents();
   const { chat, doing, page } = usePanel();
   const asks = new Set(
@@ -76,11 +80,21 @@ export function useAgentStates(props: {
       return called.length === 1 ? [called[0].id] : [];
     }),
   );
+  const busy = new Set(
+    // The open chat hears of its end first too.
+    working.flatMap((one) => (doing && one.conversationId === chat ? [] : [owner(one.agent)])),
+  );
   const here = chat ? of(chat) : open;
   return (agent) => {
     const itself = agent.id === here.id ? doing : undefined;
     const waits = asks.has(agent.id) || (agent.id === here.id && page?.mine);
-    return stateOf(agent, reachable, waits ? "waiting" : itself);
+    const works = busy.has(agent.id) ? "working" : itself;
+    const does = waits ? "waiting" : works;
+    if (does && does !== "idle") return stateOf(agent, reachable, does);
+    // Last of all, what ended in a chat that they have not looked at.
+    const ended = unseen.filter((one) => owner(one.agent) === agent.id);
+    const how = ended.some(({ failed }) => failed) ? "failed" : "finished";
+    return stateOf(agent, reachable, ended.length ? how : does);
   };
 }
 
@@ -104,6 +118,8 @@ export function AgentPanel(props: {
   state: AgentState;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** Those of them that ended a turn and were not looked at since. */
+  unseen: Unseen;
   /** Reads older ones; unset when there are none. */
   onOlder?: ReadOlder;
   /** The conversation that is open. */
@@ -152,6 +168,7 @@ export function AgentPanel(props: {
           <Sessions
             key={agent.id}
             chats={props.chats?.filter(isTheirs)}
+            unseen={props.unseen}
             onOlder={onOlder && (() => onOlder(isTheirs))}
             chatId={props.chatId}
             timeZone={props.timeZone}
@@ -197,7 +214,7 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
           character={agent.character}
           state={state}
           size={84}
-          className={`mascot ${state === "Working" ? "nod" : "bob"}`}
+          className={`mascot ${state === "Working" ? "nod" : ""}`}
         />
         <IconButton
           label="Rename"

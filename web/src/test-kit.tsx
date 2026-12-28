@@ -9,7 +9,7 @@ import {
 import { act, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import type { Load } from "./ui.tsx";
 
 // React's own switch for tests that act outside a test library.
@@ -41,8 +41,11 @@ export function asMacApp(): void {
 export async function draw(node: ReactNode, at?: string): Promise<HTMLElement> {
   const page = document.body.appendChild(document.createElement("div"));
   const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
+  onTestFinished(() => {
+    // What a page puts off as it goes would come in the middle of a later test.
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    act(() => root.unmount());
+    vi.useRealTimers();
     page.remove();
   });
   const app = await inRouter(node, at);

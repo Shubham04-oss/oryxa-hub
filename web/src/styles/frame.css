@@ -143,17 +143,21 @@
 }
 
 /* Who needs the person is never dimmed, picked or not. */
-.side-mascot:is([data-state="Waiting"], [data-state="Did not work"]),
+.side-mascot:is([data-state="Needs you"], [data-state="Did not work"]),
 .side-pick[aria-pressed="true"] > .side-mascot {
   opacity: 1;
 }
 
-.side-says[data-state="Waiting"] {
+.side-says[data-state="Needs you"] {
   color: var(--ink);
 }
 
 .side-says[data-state="Did not work"] {
   color: var(--status-refused);
+}
+
+.side-says[data-state="Finished"] {
+  color: var(--ink);
 }
 
 /* What can be done with it stands where its state is said, so that makes room. */
@@ -766,6 +770,15 @@
   flex: 1;
 }
 
+/* It ended a turn that they have not looked at. */
+.session-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  background: var(--ink);
+  border-radius: 50%;
+}
+
 .session-at {
   flex-shrink: 0;
   font: var(--type-caption);
@@ -1216,14 +1229,26 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .nod {
+  /* By its picture too: a page can still think that it works when the hub can't be reached. */
+  .nod[data-state="Working"] {
     animation: nod 1.8s ease-in-out infinite;
+  }
+
+  .side-mascot.nod {
+    animation-name: side-nod;
   }
 
   @keyframes nod {
     50% {
       translate: 0 -4px;
       rotate: -6deg;
+    }
+  }
+
+  @keyframes side-nod {
+    50% {
+      translate: 0 -1.5px;
+      rotate: -3deg;
     }
   }
 }

@@ -1,7 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type Interaction, interaction } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
-import { MAIN, withAgent } from "#lib/agents.ts";
+import { CALLED, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -67,9 +67,7 @@ export async function openItems(query: Query) {
  */
 export const newsOf = (query: Query) =>
   query<{ id: string; kind: OpenRow["kind"]; agent: string; conversationId: string | null }>(
-    `select i.id, i.kind, c.id as "conversationId",
-            coalesce((select nullif(name, 'Main') from agent
-                       where id = coalesce(c.agent_id, ${MAIN})), 'Your agent') as agent
+    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent
        from inbox_item i left join lateral
             (select id, agent_id from conversation where session_id = i.session_id limit 1) c on true
       where i.status = 'open' order by i.opened_at desc, i.id desc limit $1`,
@@ -80,9 +78,15 @@ export const newsOf = (query: Query) =>
 export const inboxOf = (person: Person) =>
   transaction(person, async (query) => {
     const open = await openItems(query);
-    const decided = await query<{ id: string; title: string; choice: string; at: Date }>(
+    const decided = await query<{
+      id: string;
+      title: string;
+      tool: string | null;
+      choice: string;
+      at: Date;
+    }>(
       `select id, coalesce(nullif(title, ''), split_part(prompt, E'\\n', 1)) as title,
-              coalesce(choice_label, '') as choice, settled_at as at
+              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at
          from inbox_item where outcome in ('answered', 'accepted', 'declined')
         order by settled_at desc, id desc limit $1`,
       [DECIDED_LISTED],

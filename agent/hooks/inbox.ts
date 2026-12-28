@@ -14,6 +14,7 @@ import { transaction } from "#lib/db.ts";
 import { answerAsk, choiceOf, kept, keptJson, MAC_ASK, type MacQuestion } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
+import { turnBegan, turnEnded } from "#lib/unseen.ts";
 
 const TOOL = /^[\w.-]{1,128}$/;
 
@@ -68,7 +69,8 @@ function askedOnMac(view: HookContext["view"], turnId: string) {
   };
 }
 
-// Our copy of what the person's conversations ask and end with, for the Inbox and Today. eve owns it.
+// Our copy of what the person's conversations ask and end with, for the Inbox, Today and the marks on
+// the chats they have not looked at. eve owns it.
 export default defineHook({
   events: {
     "interaction.opened": (event, ctx) =>
@@ -118,6 +120,7 @@ export default defineHook({
         const { turnId } = event.data;
         const said = deliveries(ctx.view, { turnId });
         if (isLateAnswer(ctx.view, turnId) || said.some(({ reply }) => reply)) return;
+        await turnBegan(person, ctx.session.id);
         const words = said.flatMap(({ parts = [] }) =>
           parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])),
         );
@@ -128,7 +131,9 @@ export default defineHook({
         const { turnId } = event.data;
         // The rest of a reply that paused begins in the middle of what it said.
         const rest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
-        if (turn(ctx.view, turnId)?.outcome !== "completed") return;
+        const over = turn(ctx.view, turnId);
+        if (over?.outcome === "failed") await turnEnded(person, ctx.session.id, over);
+        if (over?.outcome !== "completed") return;
         const { prompt, questions } = askedOnMac(ctx.view, turnId);
         if (questions.length)
           await transaction(person, (query) =>
@@ -144,9 +149,11 @@ export default defineHook({
             ),
           );
         const said = reply(ctx.view, turnId);
-        const summary = chatSummary(said, rest);
         // One that paused as their Mac fell asleep is not over.
-        if (!summary || saysAsleep(said.at(-1)?.value)) return;
+        if (saysAsleep(said.at(-1)?.value)) return;
+        if (!questions.length) await turnEnded(person, ctx.session.id, over, rest);
+        const summary = chatSummary(said, rest);
+        if (!summary) return;
         // ponytail: a first turn over before the web app recorded its session is not listed.
         await transaction(person, (query) =>
           query(

@@ -1,0 +1,48 @@
+// Which of the person's agents have a turn running, in whichever chat. eve knows it, and tells
+// agent/hooks/working.ts; the frame reads it from here (hub-routes.ts).
+import { MAIN } from "#lib/agents.ts";
+import type { Person } from "#lib/auth-person.ts";
+import type { Query } from "#lib/db.ts";
+
+/**
+ * How long a turn that eve says nothing more of still counts, as eve can end one without telling a
+ * hook. Counted from its last event, not its first, so a turn may take all day: only one answer of a
+ * model's, or one command on their Mac, is ever silent for long.
+ */
+// ponytail: nothing limits that command, and after an hour of one its agent says "Idle" until it ends.
+export const SILENT_MS = 60 * 60_000;
+
+// ponytail: in this process's memory, like the Mac's lines (mac-link.ts), so the hub runs as one
+// instance. A restart empties it, so no turn that died with the hub is on it; eve's first event of one
+// that goes on puts that back.
+const running = new Map<string, { person: string; agent: string | null; heard: number }>();
+
+/** Keeps whether this session of theirs works, by the last that eve said of it. */
+export function noteWork(
+  { personId: person }: Person,
+  session: string,
+  agent: string | null,
+  works: boolean,
+  now: Date,
+): void {
+  if (works) running.set(session, { person, agent, heard: now.getTime() });
+  else running.delete(session);
+}
+
+/**
+ * Whose turns run, and in which chats: null for one that is in none, as from Slack. The chat's row says
+ * whose it is; before a first turn's session is on it, the turn's own caller does.
+ */
+export async function workingOf(query: Query, { personId }: Person) {
+  const mine = [...running].filter(
+    ([, { person, heard }]) => person === personId && Date.now() - heard < SILENT_MS,
+  );
+  if (!mine.length) return [];
+  return query<{ agent: string; conversationId: string | null }>(
+    `select c.id as "conversationId",
+            coalesce(case when c.id is null then w.agent else c.agent_id end, ${MAIN}) as agent
+       from unnest($1::text[], $2::uuid[]) as w (session, agent)
+            left join conversation c on c.session_id = w.session`,
+    [mine.map(([session]) => session), mine.map(([, { agent }]) => agent)],
+  );
+}

@@ -303,10 +303,10 @@ describe("what each is doing", () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
     const chats = [chat("c1", "a1"), chat("c2", "s1")];
     await open({ chats, frame: waiting(asks("Scout", "c2")) });
-    expect(says()).toEqual(["Your agent Idle", "Scout Waiting", "Ledger Off"]);
-    expect(drawn(side())).toEqual(["Idle", "Waiting", "Off"]);
+    expect(says()).toEqual(["Your agent Idle", "Scout Needs you", "Ledger Off"]);
+    expect(drawn(side())).toEqual(["Idle", "Needs you", "Off"]);
     for (const [name, state] of [
-      ["Scout", "Waiting"],
+      ["Scout", "Needs you"],
       ["Ledger", "Off"],
       ["Your agent", "Idle"],
     ]) {
@@ -329,23 +329,23 @@ describe("what each is doing", () => {
       looks(document.querySelector("main")),
     ];
     expect(shown()).toEqual([[main], [main]]);
-    await press("button", "Scout Waiting", side());
+    await press("button", "Scout Needs you", side());
     expect(shown()).toEqual([[theirs], [theirs]]);
   });
 
   it("what waits is its chat's agent's, whatever name the hub had for that one", async () => {
     const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "gone")];
     await open({ chats, frame: waiting(asks("Your agent", "c2")) });
-    expect(says()).toEqual(["Your agent Idle", "Scout Waiting"]);
+    expect(says()).toEqual(["Your agent Idle", "Scout Needs you"]);
     document.body.replaceChildren();
     // The main one goes on with the chats of one that was removed.
     await open({ chats, frame: waiting(asks("Scout", "c3")) });
-    expect(says()).toEqual(["Your agent Waiting", "Scout Idle"]);
+    expect(says()).toEqual(["Your agent Needs you", "Scout Idle"]);
   });
 
   it("goes by the name for a chat the list does not have, unless two could be meant", async () => {
     await open({ frame: waiting(asks("Scout", "old")) });
-    expect(says()).toEqual(["Your agent Idle", "Scout Waiting"]);
+    expect(says()).toEqual(["Your agent Idle", "Scout Needs you"]);
     document.body.replaceChildren();
     agents[1].name = "Your agent";
     await open({ frame: waiting(asks("Your agent", "old")) });
@@ -353,20 +353,20 @@ describe("what each is doing", () => {
     document.body.replaceChildren();
     // In no chat of the app's, as in Slack: that is the main one.
     await open({ frame: waiting(asks("Your agent", null)) });
-    expect(says()).toEqual(["Your agent Waiting", "Your agent Idle"]);
+    expect(says()).toEqual(["Your agent Needs you", "Your agent Idle"]);
   });
 
   it("the open chat hears of an answer first, and speaks for itself alone", async () => {
     const chats = [chat("c1", "a1"), chat("c2", "a1")];
     await open({ chats, frame: waiting(asks("Your agent", "c1")) });
     // Until it has caught up, what the hub said last holds.
-    expect(says()[0]).toBe("Your agent Waiting");
+    expect(says()[0]).toBe("Your agent Needs you");
     for (const [doing, word] of [
       ["working", "Working"],
       ["idle", "Idle"],
       ["failed", "Did not work"],
-      ["waiting", "Waiting"],
-      [undefined, "Waiting"],
+      ["waiting", "Needs you"],
+      [undefined, "Needs you"],
     ] as const) {
       await tell(doing);
       expect([says()[0], inPanel()]).toEqual([`Your agent ${word}`, word]);
@@ -374,7 +374,7 @@ describe("what each is doing", () => {
     document.body.replaceChildren();
     await open({ chats, frame: waiting(asks("Your agent", "c2")) });
     await tell("working");
-    expect(says()[0]).toBe("Your agent Waiting");
+    expect(says()[0]).toBe("Your agent Needs you");
   });
 
   it("what one chat says is never taken for the agent opened next", async () => {
@@ -384,6 +384,143 @@ describe("what each is doing", () => {
     await tell("working", "c1");
     expect(says()).toEqual(["Your agent Working", "Scout Idle"]);
     expect(inPanel()).toBe("Idle");
+  });
+
+  const busy = (...working: { agent: string; conversationId: string | null }[]) =>
+    ready({ displayName: "Ada", inboxCount: 0, waiting: [], working });
+
+  it("is that it works, in whichever chat, unless there is more to say of it", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "s1")];
+    const theirs = { agent: "s1", conversationId: "c2" };
+    await open({ chats, frame: busy(theirs) });
+    expect(says()).toEqual(["Your agent Idle", "Scout Working"]);
+    expect(drawn(side())).toEqual(["Idle", "Working"]);
+    await press("button", "Scout Working", side());
+    expect(inPanel()).toBe("Working");
+    document.body.replaceChildren();
+    // The main one goes on with the chats of one that was removed.
+    await open({ chats, frame: busy({ agent: "gone", conversationId: null }) });
+    expect(says()).toEqual(["Your agent Working", "Scout Idle"]);
+    document.body.replaceChildren();
+    const asked = { displayName: "Ada", inboxCount: 1, waiting: [asks("Scout", "c3")] };
+    await open({ chats, frame: ready({ ...asked, working: [theirs] }) });
+    expect(says()[1]).toBe("Scout Needs you");
+    document.body.replaceChildren();
+    agents[1].state = "paused";
+    await open({ chats, frame: busy(theirs) });
+    expect(says()[1]).toBe("Scout Off");
+  });
+
+  it("only the picture of one that works moves, in the rows and in the panel", async () => {
+    const moving = (at: ParentNode | null) =>
+      [...(at?.querySelectorAll(".nod, .bob") ?? [])].map((el) => [
+        el.className,
+        el.getAttribute("data-state"),
+      ]);
+    const aside = () => document.querySelector("aside");
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    const frame = busy({ agent: "s1", conversationId: "c2" });
+    await open({ chats, frame });
+    expect(moving(side())).toEqual([["mascot side-mascot nod", "Working"]]);
+    expect(moving(aside())).toEqual([]);
+    await press("button", "Scout Working", side());
+    expect(moving(aside())).toEqual([["mascot nod", "Working"]]);
+    document.body.replaceChildren();
+    await open({ chats, frame, reachable: false });
+    expect(moving(document)).toEqual([]);
+  });
+
+  it("the open chat hears first that its reply is over, and speaks for itself alone", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "a1")];
+    await open({ chats, frame: busy({ agent: "a1", conversationId: "c1" }) });
+    // Until it has caught up, what the hub said last holds.
+    expect(says()[0]).toBe("Your agent Working");
+    await tell("idle");
+    expect([says()[0], inPanel()]).toEqual(["Your agent Idle", "Idle"]);
+    await tell("failed");
+    expect(says()[0]).toBe("Your agent Did not work");
+    document.body.replaceChildren();
+    await open({ chats, frame: busy({ agent: "a1", conversationId: "c2" }) });
+    await tell("idle");
+    expect(says()[0]).toBe("Your agent Working");
+  });
+
+  describe("once it ended where nobody looked", () => {
+    let looking: boolean;
+    beforeEach(() => {
+      looking = true;
+      vi.spyOn(document, "hasFocus").mockImplementation(() => looking);
+    });
+    afterEach(() => vi.restoreAllMocks());
+    let turns = 0;
+    /** Each a later one: what was seen in a test before is not seen in the next. */
+    const ended = (agent: string, conversationId: string, failed = false) => ({
+      ...{ agent, conversationId, failed, name: "Scout", turn: "t1", long: true },
+      at: new Date(Date.UTC(2026, 11, 28, 0, 0, ++turns)).toISOString(),
+    });
+    const left = (...unseen: ReturnType<typeof ended>[]) =>
+      ready({ displayName: "Ada", inboxCount: 0, waiting: [], working: [], unseen });
+    const dots = () =>
+      [...document.querySelectorAll('[role=img][aria-label="Not seen yet"]')].map(
+        (dot) => dot.closest(".session")?.querySelector(".session-title")?.textContent,
+      );
+    const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "s1"), chat("c4", "a1")];
+    const seen = (one: ReturnType<typeof ended>) =>
+      `PUT /eve/v1/hub/conversations/${one.conversationId}/seen {"at":"${one.at}"}`;
+
+    it("is Finished, or that it did not work, unless there is more to say of it", async () => {
+      const [fine, bad] = [ended("s1", "c2"), ended("s1", "c3", true)];
+      await open({ chats, frame: left(fine) });
+      expect(says()).toEqual(["Your agent Idle", "Scout Finished"]);
+      document.body.replaceChildren();
+      await open({ chats, frame: left(fine, bad) });
+      expect(says()[1]).toBe("Scout Did not work");
+      document.body.replaceChildren();
+      const works = { agent: "s1", conversationId: "c3" };
+      const frame = left(fine, ended("gone", "c4"));
+      if (frame.state !== "ready") throw new Error();
+      await open({ chats, frame: ready({ ...frame.data, working: [works] }) });
+      // The main one has the chats of one that was removed, and its open chat is only idle.
+      await tell("idle");
+      expect(says()).toEqual(["Your agent Finished", "Scout Working"]);
+      expect(dots()).toEqual(["c4"]);
+      await tell("working");
+      expect(says()[0]).toBe("Your agent Working");
+      expect(sent).toEqual([]);
+    });
+
+    it("has a dot at its chat, and both go as that is opened, for every window", async () => {
+      const [one, two] = [ended("s1", "c2"), ended("s1", "c3")];
+      await open({ chats, frame: left(one, two) }, "/chat/c9?agent=s1");
+      await press("button", "Scout Finished", side());
+      expect([inPanel(), dots()]).toEqual(["Finished", ["c2", "c3"]]);
+      const pick = (id: string) =>
+        act(async () =>
+          document.querySelector<HTMLElement>(`.session[href^="/chat/${id}"]`)?.click(),
+        );
+      await pick("c2");
+      expect([says()[1], dots(), sent]).toEqual(["Scout Finished", ["c3"], [seen(one)]]);
+      // Not back with the frame that was read before.
+      await pick("c3");
+      expect([says()[1], inPanel(), dots()]).toEqual(["Scout Idle", "Idle", []]);
+      expect(sent).toEqual([seen(one), seen(two)]);
+    });
+
+    it("is not seen in a window behind another, until they come back to it", async () => {
+      looking = false;
+      const one = ended("s1", "c2");
+      await open({ chats, frame: left(one) }, "/chat/c2");
+      expect([says()[1], dots(), sent]).toEqual(["Scout Finished", ["c2"], []]);
+      looking = true;
+      await act(async () => void dispatchEvent(new Event("focus")));
+      expect([says()[1], dots(), sent]).toEqual(["Scout Idle", [], [seen(one)]]);
+    });
+
+    it("stays marked when the hub could not note it", async () => {
+      refuses = "auth_unavailable";
+      await open({ chats, frame: left(ended("s1", "c2")) }, "/chat/c2");
+      expect([says()[1], dots(), sent.length]).toEqual(["Scout Finished", ["c2"], 1]);
+    });
   });
 
   it("is that none can be reached when the hub does not answer", async () => {

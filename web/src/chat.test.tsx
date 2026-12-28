@@ -31,9 +31,11 @@ import {
 } from "./pages/chat.tsx";
 import { ThisMacTab } from "./pages/this-mac.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { sawChat } from "./seen.ts";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
+vi.mock("./seen.ts", { spy: true });
 // noVNC can only draw against a live server (browser-pane.test.tsx has what is round it).
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -131,6 +133,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
     messages: [],
     status: "idle",
     view: {},
+    events: [],
     send: vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" })),
     cancel: vi.fn(async () => ({ result: async () => {} })),
     ...as,
@@ -498,6 +501,45 @@ describe("chat", () => {
     expect(await first(...own.parts, call("c9"))).toBe("Which year?");
   });
 
+  it("its buttons say what a yes does, by the tool and not the title, and send what they did", async () => {
+    const onAnswer = vi.fn();
+    const call = { callId: "c1", name: "gmail__GMAIL_SEND_EMAIL", input: {} };
+    const at = await draw(view({ prompts: [wants("i1", "Delete it?", { call })], onAnswer }));
+    const says = [...at.querySelectorAll(".ask-buttons button")].map((b) => b.textContent);
+    expect(says).toEqual(["Send", "Don’t send"]);
+    // The box's own, which sends no email, is not called the same.
+    expect(at.querySelector(".composer-button.send")?.getAttribute("aria-label")).toBe(
+      "Send message",
+    );
+    await press("button", "Don’t send", at);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "deny" });
+  });
+
+  it("the box says that they can write instead, only where a message takes the request back", async () => {
+    const hint = async (props: Partial<Props>) => {
+      const at = await draw(view({ to: "Scout", prompts: [wants("i1", "Send it?")], ...props }));
+      expect(at.querySelector("form[aria-label=Message] label")?.textContent).toBe("Message");
+      return at.querySelector("textarea")?.placeholder;
+    };
+    expect(await hint({})).toBe("Or say what to do instead");
+    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to do instead");
+    const question = { request: { kind: "question", prompt: "Which year?" } };
+    for (const props of [
+      { prompts: [] },
+      { prompts: [wants("i1", "", question)] },
+      // Their own app asks, and their message is the answer.
+      { prompts: [], messages: [asksYear("t1") as never] },
+      // The yes is on its way, or something else ended it.
+      { answers: { i1: "sending" } },
+      { answers: { i1: "already" } },
+      // The message would wait here, or can't go.
+      { off: true },
+      { own: "Signed out.", waits: true },
+      { failure: "no-organization" },
+    ] satisfies Partial<Props>[])
+      expect(await hint(props)).toBe("Message Scout");
+  });
+
   it("one that comes or takes another's place takes no click or key meant for something else", async () => {
     const look = holdTime();
     const { at, change } = await changing({ messages: [sent] });
@@ -609,15 +651,15 @@ describe("chat", () => {
     expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
       html.indexOf('class="chat-foot"'),
     );
-    expect(html).toContain("Approve");
-    expect(html).toContain("Deny");
+    expect(html).toContain(">Yes<");
+    expect(html).toContain(">No<");
     expect(html).not.toMatch(/<textarea[^>]*disabled/);
     expect(await chat({ prompts: [prompt], answers: { q1: "sending" } })).toContain(
       "Sending your answer",
     );
   });
 
-  it("shows the agent's change in full before Approve, and says when an answer did not go through", async () => {
+  it("shows the agent's change in full before its buttons, and says when an answer did not go through", async () => {
     const prompt = {
       interactionId: "q2",
       turnId: "t1",
@@ -641,7 +683,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
     expect(words).toContain(
-      "Change your profile? Time zone Asia/Kolkata Work ends Not set Approve Deny",
+      "Change your profile? Time zone Asia/Kolkata Work ends Not set Change Don’t change",
     );
     // One with something this page does not know yet is said in the agent's own words, and any other
     // tool by its name too.
@@ -654,7 +696,7 @@ describe("chat", () => {
     const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
     expect(failed).toContain("Could not send your answer. Try again.");
     // The buttons stay, so the person can answer again.
-    expect(failed).toContain("Approve");
+    expect(failed).toContain(">Change<");
   });
 
   it("renders qualified app approval cards with plain-language titles and full structured arguments", async () => {
@@ -2950,6 +2992,30 @@ describe("who wrote what", () => {
     expect(chat.did).toEqual(["Shorter to codex"]);
   });
 
+  it("a message while an approval waits goes at once, and neither answers it nor stops anything", async () => {
+    // Left with a question open, the page has the frame count again a second later: not in another test.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const request = { kind: "approval", prompt: "Send it?", options: [{ id: "a", label: "Yes" }] };
+    for (const [seat, model] of [
+      ["cloud", "any-route"],
+      ["codex", "mac/codex"],
+    ] as const) {
+      picked(seat);
+      const chat = going(model);
+      const respond = vi.fn();
+      const view = { ...chat.eve.view, prompts: [{ interactionId: "i1", request }] };
+      const { at } = await open({ ...chat.eve, view, respond });
+      const box = at.querySelector("textarea") as HTMLTextAreaElement;
+      expect(box.placeholder).toBe("Or say what to do instead");
+      await type(box, "Save it as a draft");
+      await key(box, "Enter");
+      // What it does there: test/mac-turn.test.ts.
+      expect(chat.did).toEqual([`Save it as a draft to ${model.replace("mac/", "")}`]);
+      expect(respond).not.toHaveBeenCalled();
+    }
+  });
+
   it("a plan that is back by now lets our cloud finish, and answers from the next message on", async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 20, 9, 0), toFake: ["Date", "setTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
@@ -3164,6 +3230,42 @@ describe("beside the panel", () => {
     ],
   };
 
+  it("the time it has worked is with whichever line is live, once, until it waits or ends", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-28T10:00:40Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = "2026-12-28T10:00:00.000Z";
+    const events = [{ type: "turn.started", data: { turnId: "t" }, meta: { at } }];
+    const view = { active: { turnId: "t" } };
+    const said = { ...clicking, parts: [{ type: "text", text: "On it.", state: "done" }] };
+    const drawn = async (now: object) => {
+      const chat = await open({ status: "busy", events, view, messages: [clicking], ...now });
+      const times = [...chat.at.querySelectorAll(".work-time")].map((el) => el.textContent);
+      await chat.leave();
+      return times;
+    };
+    expect(await drawn({})).toEqual(["40 s"]);
+    expect(await drawn({ messages: [said] })).toEqual(["· 40 s"]);
+    const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
+    expect(await drawn({ view: { ...view, prompts: [waits] } })).toEqual([]);
+    expect(await drawn({ status: "idle" })).toEqual([]);
+    // It has not heard all of it, or hears no more: then it does not know.
+    expect(await drawn({ status: "resuming" })).toEqual([]);
+    expect(await drawn({ error: new TypeError("Failed to fetch") })).toEqual([]);
+
+    // Quiet for long, but not while a step runs, one that no row shows too, or a reply is written.
+    vi.setSystemTime(Date.parse("2026-12-28T10:03:00Z"));
+    expect(await drawn({ messages: [said] })).toEqual(["Nothing new for 3 minutes."]);
+    expect(await drawn({})).toEqual(["3 min"]);
+    const [step] = clicking.parts;
+    const hidden = { ...clicking, parts: [{ ...step, hidden: true }] };
+    expect(await drawn({ messages: [hidden] })).toEqual(["· 3 min"]);
+    const writing = { ...said, parts: [{ type: "text", text: "On", state: "streaming" }] };
+    expect(await drawn({ messages: [writing] })).toEqual(["· 3 min"]);
+    // Words come without a time of their own, so they are as new as this page's hearing of them.
+    const word = { type: "content.delta", data: { partId: "p", delta: "So" }, meta: { at } };
+    expect(await drawn({ messages: [said], events: [...events, word] })).toEqual(["· 3 min"]);
+  });
+
   it("the panel says that the agent works, or waits for the person", async () => {
     const watched = async (now: object) => {
       await open(now, <PanelProbe />);
@@ -3199,6 +3301,38 @@ describe("beside the panel", () => {
     await (await open()).leave();
     await act(async () => vi.advanceTimersByTime(5000));
     expect(counted).toHaveBeenCalledTimes(1);
+  });
+
+  it("who works is read again once a reply has begun, is over, and is left before that", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
+    const turnsTo = (status: string) =>
+      act(async () => {
+        eve.now.status = status;
+        eve.redraw();
+      });
+    const later = () => act(async () => vi.advanceTimersByTime(1000));
+    const chat = await open({ status: "idle" });
+    await turnsTo("busy");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(1);
+    await later();
+    expect(counted).toHaveBeenCalledTimes(1);
+    await turnsTo("idle");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(2);
+    // One that is over within the second is never said to have begun.
+    await turnsTo("busy");
+    await turnsTo("idle");
+    await later();
+    expect(counted).toHaveBeenCalledTimes(2);
+    await turnsTo("busy");
+    await chat.leave();
+    await later();
+    expect(counted).toHaveBeenCalledTimes(3);
   });
 
   it("the rest of the page looks at once when the hub is lost, and when it is back", async () => {
@@ -3380,6 +3514,24 @@ describe("telling the person", () => {
       id: "c1 t",
     });
   });
+});
+
+it("a turn that ends in front of them is seen, however it ends, and not one behind", async () => {
+  const noted = vi.mocked(sawChat).mockImplementation(noop);
+  onTestFinished(() => void noted.mockReset());
+  const looks = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => looks.mockRestore());
+  await open();
+  const finish = (outcome: string, endedAt: string) =>
+    eve.options.onFinish?.({ view: { turns: [{ turnId: "t", outcome, endedAt }] }, messages: [] });
+  finish("completed", "2026-12-28T10:00:00.000Z");
+  finish("failed", "2026-12-28T10:01:00.000Z");
+  looks.mockReturnValue(false);
+  finish("completed", "2026-12-28T10:02:00.000Z");
+  expect(noted.mock.calls).toEqual([
+    ["c1", "2026-12-28T10:00:00.000Z"],
+    ["c1", "2026-12-28T10:01:00.000Z"],
+  ]);
 });
 
 describe("a question with choices", () => {

@@ -254,7 +254,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
     asAsked = undefined;
   });
 
-  type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
+  type Fact = {
+    type: string;
+    data: Record<string, unknown>;
+    scope?: { turnId?: string };
+    meta: { at: string };
+  };
   type Asked = { interactionId: string; request: { prompt: string } };
   type Turn = Extract<Down, { type: "turn" }>;
 
@@ -640,6 +645,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     id: string;
     kind: string;
     prompt: string;
+    tool: string;
     conversationId: string;
     options: { id: string }[];
     ask?: object;
@@ -677,8 +683,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("turn.completed");
     assert.equal(paid.length, 0, `the turn keeps its own Claude: ${paid}`);
     assert.deepEqual(await (await answer("deny")).json(), { ok: true, status: "already" });
-    const { decided } = await look<{ decided: { title: string; choice: string }[] }>("inbox");
-    assert.deepEqual(decided[0]?.choice, "Approve");
+    const { decided } = await look<{ decided: { tool: string; choice: string }[] }>("inbox");
+    assert.deepEqual([decided[0]?.choice, decided[0]?.tool], ["Approve", DRAFT]);
     const { finished } = await said<{ finished: object[] }>("its end", "today", (today) =>
       Boolean(today.finished.length),
     );
@@ -688,6 +694,39 @@ describe("a turn on their own Mac", needsDatabase, () => {
         ...{ id: chat, title: "Write to Bob", summary: "All done.", at: "" },
       },
     );
+  });
+
+  test("a message in place of a yes takes the request back: nothing runs, and it is read next", async () => {
+    // The box says so while an approval waits there (web/src/pages/chat.tsx).
+    const instead = "Save it as a draft";
+    const withdrawn = (facts: Fact[]) =>
+      until("the request taken back", () =>
+        facts.find(
+          ({ type, data }) => type === "interaction.settled" && data.outcome === "withdrawn",
+        ),
+      );
+    const began = await hub("POST", "session", { message: MAIL });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    // The tool that will run, by which the web app names the buttons.
+    assert.equal(open[0]?.tool, SEND);
+    await hub("POST", `session/${sessionId}`, { message: instead });
+    await withdrawn(facts);
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    assert.match(paid.at(-1) ?? "", new RegExp(instead));
+    await said("none", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 0);
+
+    const turn = await using(SEND, email, "ask");
+    await turn.asked();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${turn.sessionId}`, { message: instead }, seat);
+    await withdrawn(turn.facts);
+    await until("the message", () =>
+      downs.find((one) => one.type === "turn" && one.text === instead),
+    );
+    await turn.cancel();
+    assert.deepEqual(composio.used, []);
   });
 
   test("our cloud asks with choices, and an answer from the Inbox goes to it", async () => {
@@ -856,6 +895,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
     const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");
+    type Busy = { working: { agent: string; conversationId: string | null }[] };
+    /** The frame says so in every chat: the hub's hook and its routes have to share one list. */
+    const works = (is: boolean) =>
+      said<Busy>(`works: ${is}`, "frame", ({ working }) =>
+        is
+          ? working.some((one) => one.agent === lawyer && one.conversationId === chat)
+          : !working.some((one) => one.agent === lawyer),
+      );
+    await works(true);
     const call = { name: DRAFT, input: email };
     const first = await step(1, [{ type: "call", call: "c1", tool: "eve__tool", input: call }]);
     assert.equal(first.type === "turn" && first.permission, "ask");
@@ -865,12 +913,24 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { data } = await until("a question", () =>
       facts.find(({ type }) => type === "interaction.opened"),
     );
+    await works(false);
     const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
     assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    await works(true);
     await step(2, [
       { type: "text", text: "All done." },
       { type: "end", end: "done" },
     ]);
+    await works(false);
+    // Marked until they look at it: the page says so by eve's time of the end, which is the hub's too.
+    type Marks = { unseen: { conversationId: string; agent: string; at: string }[] };
+    const mark = ({ unseen }: Marks) => unseen.find((one) => one.conversationId === chat);
+    const end = await until("its end", () => facts.find(({ type }) => type === "turn.settled"));
+    const marked = mark(await said<Marks>("a mark", "frame", (frame) => !!mark(frame)));
+    assert.deepEqual([marked?.agent, marked?.at], [lawyer, end.meta.at]);
+    const seen = await hub("PUT", `hub/conversations/${chat}/seen`, { at: end.meta.at });
+    assert.equal(seen.status, 200);
+    assert.equal(mark(await look<Marks>("frame")), undefined);
     const about = (type: HubEvent["type"], n = 0) =>
       until(type, () => events.filter((e) => e.type === type && e.session === sessionId)[n]);
     for (const type of ["approval.requested", "approval.decided", "tool.used", "turn.completed"])

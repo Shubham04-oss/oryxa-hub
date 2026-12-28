@@ -61,6 +61,8 @@ describe("a morning brief", needsDatabase, () => {
   /** What the cloud's model, which costs money, was asked for a brief. */
   let briefs = 0;
   let briefAsked = "";
+  /** Who worked while its model was asked, as the frame says it. */
+  let working: unknown;
 
   const aws = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -99,6 +101,8 @@ describe("a morning brief", needsDatabase, () => {
     if (asked.includes("Prepare the person's scheduled brief")) {
       briefs++;
       briefAsked = asked;
+      const frame = await fetch(`http://127.0.0.1:${env.PORT}/eve/v1/hub/frame`, { headers });
+      ({ working } = (await frame.json()) as { working: unknown });
       say({ delta: { role: "assistant", content: "- Two invoices are due\n- Reply to Grace" } });
       say({ delta: {}, finish_reason: "stop" });
     } else if (asked.includes('"role":"tool"')) {
@@ -281,14 +285,18 @@ describe("a morning brief", needsDatabase, () => {
         items: { text: string }[];
         kind: string;
         session: string;
+        chat: string;
+        main: string;
       }>(
-        `select b.brief_date::text as day, b.items, c.kind, b.session_id as session
+        `select b.brief_date::text as day, b.items, c.kind, b.session_id as session, c.id as chat,
+                (select id from agent where kind = 'main') as main
            from brief b join conversation c on c.id = b.conversation_id`,
       );
       return row;
     });
     assert.equal(brief.day, "2026-12-27");
     assert.equal(brief.kind, "brief");
+    assert.deepEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
     assert.deepEqual(
       brief.items.map(({ text }) => text),
       ["Two invoices are due", "Reply to Grace"],

@@ -171,7 +171,7 @@ describe("its state, in words", () => {
     expect(stateOf(agent("idle"), false, "working")).toBe("Cannot be reached");
     // Whatever else is true: only the person can go on with it, also for one that is off.
     for (const state of ["idle", "working", "paused", "unreachable"] as const)
-      expect(stateOf(agent(state), true, "waiting")).toBe("Waiting");
+      expect(stateOf(agent(state), true, "waiting")).toBe("Needs you");
     // But no answer goes anywhere now, and what was known may be over.
     expect(stateOf(agent("idle"), false, "waiting")).toBe("Cannot be reached");
   });

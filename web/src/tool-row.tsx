@@ -2,10 +2,11 @@
 // the design canvas draws it (ToolRow).
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
+import type { ReactNode } from "react";
 import { type AppId, appName, isAppId } from "./data/connections.ts";
 import { safeUrl } from "./markdown.tsx";
 import { appIcon } from "./pages/apps.tsx";
-import { Button, Icon, type IconName } from "./ui.tsx";
+import { Button, Icon, type IconName, type Option } from "./ui.tsx";
 
 type Part = EveMessage["parts"][number];
 export type Result = { title: string; site: string; href?: string };
@@ -621,6 +622,46 @@ export function describeAppTool(name: string): AppToolInfo | undefined {
   };
 }
 
+/**
+ * What a yes to a tool does, in one word: the verb that its question begins with. The others keep "Yes"
+ * and "No": a yes to `browser_act` or `computer` covers more than the step it shows, and
+ * `morning_brief` both sets and stops.
+ */
+const ACTS: Record<string, string> = {
+  bash: "Run",
+  browser_open: "Open",
+  change_profile: "Change",
+  gmail__GMAIL_CREATE_EMAIL_DRAFT: "Create",
+  gmail__GMAIL_UPDATE_DRAFT: "Change",
+  gmail__GMAIL_ADD_LABEL_TO_EMAIL: "Change",
+  gmail__GMAIL_SEND_EMAIL: "Send",
+  gmail__GMAIL_REPLY_TO_THREAD: "Reply",
+  gmail__GMAIL_FORWARD_MESSAGE: "Forward",
+  googlecalendar__GOOGLECALENDAR_CREATE_EVENT: "Create",
+  googlecalendar__GOOGLECALENDAR_PATCH_EVENT: "Change",
+  googlecalendar__GOOGLECALENDAR_DELETE_EVENT: "Delete",
+  slack__SLACK_CREATE_A_REMINDER: "Create",
+  slack__SLACK_SEND_MESSAGE: "Send",
+  slack__SLACK_SCHEDULE_MESSAGE: "Schedule",
+  notion__NOTION_CREATE_NOTION_PAGE: "Create",
+  notion__NOTION_ADD_PAGE_CONTENT: "Add",
+  notion__NOTION_UPDATE_PAGE: "Change",
+  notion__NOTION_INSERT_ROW_DATABASE: "Add",
+  notion__NOTION_UPDATE_ROW_DATABASE: "Change",
+  notion__NOTION_CREATE_COMMENT: "Post",
+  linear__LINEAR_CREATE_LINEAR_ISSUE: "Create",
+  linear__LINEAR_UPDATE_ISSUE: "Change",
+  linear__LINEAR_CREATE_LINEAR_COMMENT: "Post",
+};
+
+/** An approval's choice as its button says it: "Send" and "Don’t send", or "Yes" and "No", for eve's own. */
+export function actLabel({ id, label }: Option, tool?: string | null): string {
+  const act = tool && Object.hasOwn(ACTS, tool) ? ACTS[tool] : undefined;
+  if (id === "approve") return act ?? "Yes";
+  if (id === "deny") return act ? `Don’t ${lower(act)}` : "No";
+  return label;
+}
+
 const isLook = (name: string) => LOOKS.has(name) || (describeAppTool(name)?.readOnly ?? false);
 
 const connectTarget = (call: EveToolPart): { app?: AppId; name?: string } => {
@@ -712,7 +753,7 @@ function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
 }
 
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
-const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
+export const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser, or with the mouse and the keys of the computer round it (agent/tools/). */
 export const isOnScreen = (part: Part): part is EveToolPart =>
   part.type === "tool" && (part.name === "computer" || part.name.startsWith("browser_"));
@@ -1054,7 +1095,13 @@ const Ring = ({ size, of, d }: { size: number; of: number; d: string }) => (
   </svg>
 );
 
-export function ToolRow({ row, onWatch }: { row: Row; onWatch?: () => void }) {
+export function ToolRow(props: {
+  row: Row;
+  onWatch?: () => void;
+  /** Last on the line, so that nothing moves as it grows. */
+  time?: ReactNode;
+}) {
+  const { row, onWatch } = props;
   const inner = (
     <>
       <span className="tool-stack" aria-hidden="true">
@@ -1087,6 +1134,7 @@ export function ToolRow({ row, onWatch }: { row: Row; onWatch?: () => void }) {
             Watch
           </Button>
         )}
+        {props.time}
       </div>
       {row.openable && (
         <Collapsible.Panel>

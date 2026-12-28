@@ -202,10 +202,11 @@ export function Unreachable({ onRetry }: { onRetry: () => void }) {
 const poses = {
   Idle: "idle",
   Working: "working",
-  Waiting: "waiting",
+  "Needs you": "waiting",
   Off: "off",
   "Cannot be reached": "gone",
   "Did not work": "bad",
+  Finished: "idle",
 };
 
 /** What an agent is doing, in the words that every place says it with (`stateOf` in agent-panel.tsx). */

@@ -63,7 +63,7 @@ const keepIds = (store: Storage, key: string, person: string, ids: readonly stri
  * What was there when the window opened is on its badge and under a new chat: that is only noted. A reload
  * keeps what is noted, so what came meanwhile is told of, and nothing twice.
  */
-export function tellNews(person: string, { waiting = [], brief }: Frame): boolean {
+export function tellNews(person: string, { waiting = [], unseen = [], brief }: Frame): boolean {
   const things: Notification[] = waiting.map(({ id, kind, agent, conversationId }) => ({
     kind: "needs-yes",
     title: `${agent} ${kind === "question" ? "has a question" : "needs your yes"}`,
@@ -72,6 +72,12 @@ export function tellNews(person: string, { waiting = [], brief }: Frame): boolea
   }));
   if (brief)
     things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
+  for (const { conversationId, name, turn, failed, long } of unseen) {
+    if (failed || !long) continue;
+    const [title, path] = [`${name} is done`, `/chat/${conversationId}`];
+    // The id that the chat's own page gives it (pages/chat.tsx).
+    things.push({ kind: "finished", title, path, id: `${conversationId} ${turn}` });
+  }
   const seen = idsIn(sessionStorage, SEEN, person);
   const ids = things.map(({ id }) => id);
   keepIds(sessionStorage, SEEN, person, ids);
@@ -80,7 +86,7 @@ export function tellNews(person: string, { waiting = [], brief }: Frame): boolea
   return news.some(({ kind }) => kind === "brief");
 }
 
-const isLooking = () => document.visibilityState === "visible" && document.hasFocus();
+export const isLooking = () => document.visibilityState === "visible" && document.hasFocus();
 
 /** Shows it if the person wants it now: turned on, not in their quiet hours, and not already seen. */
 export function notify(notification: Notification): void {

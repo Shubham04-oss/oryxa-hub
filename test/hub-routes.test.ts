@@ -4,12 +4,14 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
-import { emptySessionView, foldEvents } from "eve/events";
+import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
+import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
+import { SILENT_MS } from "#lib/working.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -33,6 +35,8 @@ type Answer = {
   displayName?: string | null;
   inboxCount?: number;
   agentState?: string;
+  working?: { agent: string; conversationId: string | null }[];
+  unseen?: Unseen[];
   agents?: Agent[];
   agent?: Agent;
   laptopPaired?: boolean;
@@ -57,12 +61,21 @@ type Answer = {
   tools?: string[];
 };
 type Conversation = { id: string; title: string; lastActive: string; agent: string };
+type Unseen = {
+  conversationId: string;
+  agent: string;
+  name: string;
+  turn: string;
+  at: string;
+  failed: boolean;
+  long: boolean;
+};
 
 type Hub = ReturnType<typeof hubHandlers>;
 
 /** The channel's route table (agent/channels/hub.ts), as `METHOD path` with `:id` for the row. */
 function handlerFor(hub: Hub, method: string, path: string) {
-  const [first, id] = path.split("/");
+  const [first, id, more] = path.split("/");
   const routes: Record<string, keyof Hub> = {
     "GET frame": "frame",
     "GET agents": "agents",
@@ -76,6 +89,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "GET conversations/:id": "conversation",
     "PUT conversations/:id": "touchConversation",
     "PATCH conversations/:id": "recordSession",
+    "PUT conversations/:id/seen": "seeConversation",
     "GET browser/:id": "browser",
     "PUT computer": "turnComputer",
     "POST files": "downloadFile",
@@ -86,7 +100,8 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT brief": "saveBrief",
     "GET tools": "tools",
   };
-  const name = routes[`${method} ${id === undefined ? first : `${first}/:id`}`];
+  const route = [first, id !== undefined && ":id", more].filter(Boolean).join("/");
+  const name = routes[`${method} ${route}`];
   assert.ok(name, `${method} ${path}`);
   // eve hands a handler its path parameters percent-decoded.
   const params: Record<string, string> = id === undefined ? {} : { id: decodeURIComponent(id) };
@@ -239,6 +254,134 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(frame.status, 200);
     assert.deepEqual(frame.body, {
       ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
+      ...{ working: [], unseen: [] },
+    });
+  });
+
+  describe("who works, in whichever chat", () => {
+    type Fact = [type: string, data: object];
+    const turnId = "turn_0";
+    const began: Fact[] = [
+      [
+        "delivery.admitted",
+        { deliveryId: "d0", principal: { id: "p1", type: "user" }, source: {} },
+      ],
+      ["turn.started", { turnId, cause: { deliveryId: "d0" }, follows: null }],
+      ["delivery.consumed", { deliveryId: "d0", turnId, parts: [{ kind: "text", text: "Go" }] }],
+      ["model.requested", { runId: "r0", owner: { turnId } }],
+    ];
+    const over = (outcome: string): Fact => ["turn.settled", { turnId, outcome }];
+    const asks: Fact[] = [
+      ["model.settled", { runId: "r0", outcome: "completed" }],
+      [
+        "interaction.opened",
+        {
+          interactionId: "i0",
+          subject: { turnId },
+          request: { kind: "question", prompt: "Which one?" },
+        },
+      ],
+    ];
+
+    type Browser = Awaited<ReturnType<typeof newPerson>>;
+    /** eve tells the hub's hook of the last of these, which are all that a session has so far. */
+    function hears(who: Browser, session: string, facts: Fact[], agent?: string, now = new Date()) {
+      const events = facts.map(([type, data], line) => ({
+        ...{ type, data },
+        meta: { at: now.toISOString(), endOfLine: true, position: { line, index: 0 } },
+      })) as unknown as ReceivedEvent[];
+      const caller = callerOf({ orgId: who.org, personId: who.person, role: "owner" });
+      const attributes = { ...caller.attributes, ...(agent && { agent_id: agent }) };
+      const ctx = {
+        session: { id: session, auth: { current: { ...caller, attributes } } },
+        ...{ view: foldEvents(emptySessionView(), events), now },
+      };
+      return working.events["*"]?.(events.at(-1) as never, ctx as never);
+    }
+    const works = async (who: Browser) => (await who.call("GET", "frame")).body.working;
+
+    async function chatOf(who: Browser, session: string | null, agent?: string) {
+      const id = randomUUID();
+      await who.call("PUT", `conversations/${id}`, { title: "Go", ...(agent && { agent }) });
+      if (session) await who.call("PATCH", `conversations/${id}`, { session });
+      return id;
+    }
+
+    test("from a turn's first event until it is over, however it ends", async () => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_ends");
+      for (const outcome of ["completed", "failed", "cancelled"]) {
+        for (const n of [2, 3, 4]) {
+          await hears(ada, "ses_ends", began.slice(0, n));
+          assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: chat }]);
+        }
+        await hears(ada, "ses_ends", [...began, over(outcome)]);
+        assert.deepEqual(await works(ada), [], outcome);
+      }
+    });
+
+    test("not while it waits for the person, and again once they have answered", async () => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_waits");
+      await hears(ada, "ses_waits", [...began, ...asks]);
+      assert.deepEqual(await works(ada), []);
+      const goesOn: Fact[] = [
+        ["interaction.settled", { interactionId: "i0", outcome: "answered" }],
+        ["model.requested", { runId: "r1", owner: { turnId } }],
+      ];
+      await hears(ada, "ses_waits", [...began, ...asks, ...goesOn]);
+      assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: chat }]);
+    });
+
+    test("in a first turn that begins before its chat has a session, and in no chat of ours", async () => {
+      const ada = await newPerson();
+      const lawyer = await specialist(ada, "Lawyer");
+      const chat = await chatOf(ada, null, lawyer);
+      await hears(ada, "ses_first", began, lawyer);
+      assert.deepEqual(await works(ada), [{ agent: lawyer, conversationId: null }]);
+      await ada.call("PATCH", `conversations/${chat}`, { session: "ses_first" });
+      assert.deepEqual(await works(ada), [{ agent: lawyer, conversationId: chat }]);
+      // As from Slack, which names no agent.
+      await hears(ada, "ses_first", [...began, over("completed")], lawyer);
+      await hears(ada, "ses_slack", began);
+      assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: null }]);
+    });
+
+    test("for the main one once its agent is removed, and for one that is off", async () => {
+      const ada = await newPerson();
+      const lawyer = await specialist(ada, "Lawyer");
+      const chat = await chatOf(ada, "ses_removed", lawyer);
+      await hears(ada, "ses_removed", began, lawyer);
+      await ada.call("DELETE", `agents/${lawyer}`);
+      await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
+      const { working, agentState } = (await ada.call("GET", "frame")).body;
+      assert.deepEqual(working, [{ agent: ada.main, conversationId: chat }]);
+      assert.equal(agentState, "paused");
+    });
+
+    test("not for ever when eve never says that it is over", async () => {
+      const ada = await newPerson();
+      const silent = (ms: number) =>
+        hears(ada, "ses_dead", began, undefined, new Date(Date.now() - ms));
+      await silent(SILENT_MS - 60_000);
+      assert.equal((await works(ada))?.length, 1);
+      await silent(SILENT_MS + 1000);
+      assert.deepEqual(await works(ada), []);
+    });
+
+    test("for nobody else, in the same organization or another", async () => {
+      const ada = await newPerson();
+      await hears(ada, "ses_hers", began);
+      assert.deepEqual(await works(await newPerson(ada.workosOrg)), []);
+      assert.deepEqual(await works(await newPerson()), []);
+      assert.equal((await works(ada))?.length, 1);
+    });
+
+    test("an older web app, which reads the agents too seldom to hear the end, is not told", async () => {
+      const ada = await newPerson();
+      await hears(ada, "ses_older", began);
+      const { agents } = (await ada.call("GET", "agents")).body;
+      assert.equal(agents?.[0]?.state, "idle");
     });
   });
 
@@ -979,10 +1122,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     options: APPROVE,
   };
 
-  /** What eve's hook does with the last of a session's events. */
-  async function hears(browser: Browser, session: string, facts: Fact[]) {
+  /** What eve's hook does with the last of a session's events, or another of the same moment. */
+  async function hears(
+    browser: Browser,
+    session: string,
+    facts: Fact[],
+    last = facts.at(-1) as Fact,
+  ) {
     const { default: hook } = await import("#hooks/inbox.ts");
-    const last = facts.at(-1) as Fact;
     const run = hook.events?.[last.type as "interaction.opened"] as
       | ((event: unknown, ctx: unknown) => Promise<void>)
       | undefined;
@@ -1131,6 +1278,199 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual([open, decided], [[], []]);
   });
 
+  describe("a chat that finished, until the person has looked at it", () => {
+    // Before now, as every turn that has ended.
+    const START = Date.now() - 60 * 60_000;
+    const at = (second: number) => new Date(START + second * 1000).toISOString();
+    type Step = [second: number, type: string, data: object];
+    const timed = (...steps: Step[]) =>
+      steps.map(([second, type, data], line) => ({
+        ...{ type, data },
+        meta: { position: { line, index: 0 }, at: at(second), endOfLine: true },
+      })) as unknown as Fact[];
+    /** A turn from its first second to its last, begun by what the person wrote unless it is said otherwise. */
+    const begins = (turnId: string, from: number, parts: object[] | "rest" = [{ text: "Go" }]) => {
+      const deliveryId = `d_${turnId}`;
+      const isRest = parts === "rest";
+      const said = isRest ? [] : parts.map((part) => ({ kind: "text", ...part }));
+      return [
+        [from, "delivery.admitted", { deliveryId, ...(isRest && { reply: true }) }],
+        [from, "turn.started", { turnId, cause: { deliveryId }, follows: null }],
+        [from, "delivery.consumed", { deliveryId, turnId, parts: said }],
+        [from, "model.requested", { runId: `r_${turnId}`, owner: { turnId } }],
+      ] satisfies Step[];
+    };
+    const ends = (turnId: string, to: number, outcome = "completed", value = "Done."): Step[] => {
+      const part = { partId: `p_${turnId}`, runId: `r_${turnId}` };
+      return [
+        [to, "content.completed", { ...part, kind: "text", phase: "reply", value }],
+        [to, "turn.settled", { turnId, outcome, reply: [part.partId] }],
+      ];
+    };
+    /** eve tells the hub of a turn's start and of its end. */
+    async function takes(who: Browser, session: string, begun: Step[], ended: Step[] = []) {
+      const start = timed(...begun);
+      await hears(who, session, start, start[1]);
+      if (ended.length) await hears(who, session, timed(...begun, ...ended));
+    }
+    async function chatOf(who: Browser, session: string, agent?: string) {
+      const id = randomUUID();
+      const title = "Secret plan";
+      await who.call("PUT", `conversations/${id}`, { title, ...(agent && { agent }) });
+      await who.call("PATCH", `conversations/${id}`, { session });
+      return id;
+    }
+    const unseen = async (who: Browser) => (await who.call("GET", "frame")).body.unseen ?? [];
+    const turns = async (who: Browser) => (await unseen(who)).map(({ turn }) => turn);
+    const see = (who: Browser, chat: string, second: number) =>
+      who.call("PUT", `conversations/${chat}/seen`, { at: at(second) });
+
+    test("is marked with its turn and its agent, without a word of it, and not once it is seen", async () => {
+      const ada = await newPerson();
+      const lawyer = await specialist(ada, "Lawyer");
+      const [mine, theirs] = [await chatOf(ada, "ses_f1"), await chatOf(ada, "ses_f2", lawyer)];
+      assert.deepEqual(await unseen(ada), []);
+      await takes(ada, "ses_f1", begins("turn_0", 0), ends("turn_0", 5));
+      await takes(ada, "ses_f2", begins("turn_0", 0), ends("turn_0", 9, "failed"));
+      const common = { turn: "turn_0", long: false };
+      const hers = { ...common, conversationId: mine, agent: ada.main, name: "Your agent" };
+      assert.deepEqual(await unseen(ada), [
+        {
+          ...{ ...common, conversationId: theirs, agent: lawyer, name: "Lawyer" },
+          ...{ at: at(9), failed: true },
+        },
+        { ...hers, at: at(5), failed: false },
+      ]);
+      assert.deepEqual((await see(ada, theirs, 9)).body, { ok: true });
+      assert.deepEqual(await unseen(ada), [{ ...hers, at: at(5), failed: false }]);
+      await see(ada, mine, 5);
+      assert.deepEqual(await unseen(ada), []);
+      // Its next one is news again.
+      await takes(ada, "ses_f1", begins("turn_1", 20), ends("turn_1", 25));
+      assert.deepEqual(await turns(ada), ["turn_1"]);
+    });
+
+    test("seen as it ended, before the hub has noted that it did; and a late word of an older one", async () => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_race");
+      await see(ada, chat, 5);
+      await takes(ada, "ses_race", begins("turn_0", 0), ends("turn_0", 5));
+      assert.deepEqual(await unseen(ada), []);
+      await takes(ada, "ses_race", begins("turn_1", 10), ends("turn_1", 15));
+      await see(ada, chat, 5);
+      assert.deepEqual(await turns(ada), ["turn_1"]);
+      await see(ada, chat, 15);
+      await see(ada, chat, 5);
+      assert.deepEqual(await unseen(ada), [], "never back");
+    });
+
+    test("not one that the person ended, or that waits for them or for their Mac", async () => {
+      const ada = await newPerson();
+      await chatOf(ada, "ses_over");
+      const questions = [{ question: "Who for?", many: false, options: [] }];
+      const asksOnMac: Step = [
+        3,
+        "call.requested",
+        {
+          ...{ callId: "q1", capability: { name: "mac_ask", kind: "tool" } },
+          ...{ owner: { runId: "r_turn_0" }, input: { text: "Who for?", questions } },
+        },
+      ];
+      for (const [why, begun, ended] of [
+        ["stopped", begins("turn_0", 0), ends("turn_0", 5, "cancelled")],
+        ["asks", [...begins("turn_0", 0), asksOnMac], ends("turn_0", 5)],
+        [
+          "asleep",
+          begins("turn_0", 0),
+          ends("turn_0", 5, "completed", "I found\n\nYour Mac is asleep."),
+        ],
+      ] as const) {
+        await takes(ada, "ses_over", [...begun], [...ended]);
+        assert.deepEqual(await unseen(ada), [], why);
+      }
+    });
+
+    test("only the last turn counts: a next one takes the mark away, a dropped answer does not", async () => {
+      const ada = await newPerson();
+      await chatOf(ada, "ses_next");
+      await takes(ada, "ses_next", begins("turn_0", 0), ends("turn_0", 5));
+      await takes(ada, "ses_next", begins("turn_1", 6, []), ends("turn_1", 6, "cancelled"));
+      await takes(ada, "ses_next", begins("turn_2", 7, "rest"), ends("turn_2", 7, "cancelled"));
+      assert.deepEqual(await turns(ada), ["turn_0"]);
+      await takes(ada, "ses_next", begins("turn_3", 8));
+      assert.deepEqual(await unseen(ada), []);
+    });
+
+    test("is worth telling of after a minute of work, without what it waited for the person", async () => {
+      const ada = await newPerson();
+      await chatOf(ada, "ses_long");
+      const isLong = async (turn: string, to: number, begun = begins(turn, 0)) => {
+        await takes(ada, "ses_long", begun, ends(turn, to));
+        const [one] = await unseen(ada);
+        assert.equal(one?.turn, turn);
+        return one?.long;
+      };
+      assert.equal(await isLong("turn_0", 59), false);
+      assert.equal(await isLong("turn_1", 60), true);
+      // Two asked at once, answered after 40 and 50 seconds: it waited for 50.
+      const waited = async (turn: string) => {
+        for (const [n, seconds] of [40, 50].entries())
+          await superuser(
+            `insert into inbox_item (org_id, person_id, session_id, turn_id, interaction_id, kind,
+                                     status, outcome, opened_at, settled_at)
+             values ('${ada.org}', '${ada.person}', 'ses_long', '${turn}', '${turn}_${n}', 'approval',
+                     'settled', 'accepted', '${at(5)}', '${at(5 + seconds)}')`,
+          );
+      };
+      await waited("turn_2");
+      assert.equal(await isLong("turn_2", 109), false);
+      await waited("turn_3");
+      assert.equal(await isLong("turn_3", 110), true);
+      // The rest of a reply that paused: a Mac is only called asleep after a minute.
+      assert.equal(await isLong("turn_4", 0, begins("turn_4", 0, "rest")), true);
+    });
+
+    test("never a brief's, one in no chat, or another person's", async () => {
+      const ada = await newPerson();
+      const [brief, chat] = [await chatOf(ada, "ses_brief"), await chatOf(ada, "ses_mine")];
+      await superuser(`update conversation set kind = 'brief' where id = '${brief}'`);
+      for (const session of ["ses_brief", "ses_slack"])
+        await takes(ada, session, begins("turn_0", 0), ends("turn_0", 5));
+      assert.deepEqual(await unseen(ada), []);
+      await takes(ada, "ses_mine", begins("turn_0", 0), ends("turn_0", 5));
+      published();
+      for (const other of [await newPerson(ada.workosOrg), await newPerson()]) {
+        assert.deepEqual(await unseen(other), []);
+        const refused = await see(other, chat, 5);
+        assert.deepEqual([refused.status, refused.body.code], [404, "conversation_not_found"]);
+        await takes(other, "ses_mine", begins("turn_1", 6));
+      }
+      assert.deepEqual(await turns(ada), ["turn_0"]);
+      assert.deepEqual(published(), [], "what they looked at is no event");
+    });
+
+    test("seen takes the time a turn ended, and nothing else", async () => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_bad");
+      const wrongs = [
+        ...[{}, { at: 7 }, { at: "" }, { at: "soon" }, { at: null }, { at: "-004800-01-01" }],
+        // It would hide all that ends until then.
+        { at: new Date(Date.now() + 5 * 60_000).toISOString() },
+        { at: at(5), agent: ada.main },
+      ];
+      for (const wrong of wrongs) {
+        const refused = await ada.call("PUT", `conversations/${chat}/seen`, wrong);
+        assert.deepEqual(
+          [refused.status, refused.body.code],
+          [400, "invalid_conversation"],
+          JSON.stringify(wrong),
+        );
+      }
+      for (const missing of [randomUUID(), "c1"])
+        assert.equal((await see(ada, missing, 5)).body.code, "conversation_not_found");
+    });
+  });
+
   test("the Inbox hook never throws, whatever it is handed", async (t) => {
     const { default: hook } = await import("#hooks/inbox.ts");
     const log = t.mock.method(console, "error", () => {});
@@ -1191,8 +1531,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { open, decided } = (await ada.call("GET", "inbox")).body;
       assert.deepEqual(open, []);
       assert.deepEqual(
-        decided?.map(({ title, choice }) => [title, choice]),
-        [["Send an email with Gmail?", "Approve"]],
+        decided?.map(({ title, tool, choice }) => [title, tool, choice]),
+        [["Send an email with Gmail?", "gmail__GMAIL_SEND_EMAIL", "Approve"]],
       );
     }
   });
@@ -1503,6 +1843,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PUT", "profile", { name: "Evil", timeZone: "", workStart: "", workEnd: "" }],
       ["PUT", `conversations/${randomUUID()}`, { title: "Evil" }],
       ["PATCH", `conversations/${randomUUID()}`, { session: "ses_evil" }],
+      ["PUT", `conversations/${randomUUID()}/seen`, { at: new Date().toISOString() }],
       ["POST", `inbox/${randomUUID()}`, { optionId: "approve" }],
       ["PUT", "brief", { time: "09:00" }],
     ];
@@ -1536,6 +1877,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["GET", `conversations/${randomUUID()}`],
       ["PUT", `conversations/${randomUUID()}`],
       ["PATCH", `conversations/${randomUUID()}`],
+      ["PUT", `conversations/${randomUUID()}/seen`],
       ["GET", "inbox"],
       ["POST", `inbox/${randomUUID()}`],
       ["GET", "today"],

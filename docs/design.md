@@ -302,7 +302,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long }` with the agent's id and name, eve's time of the end and whether it took a minute or longer, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -314,7 +314,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, choice, at }` | |
+| `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
@@ -362,7 +363,18 @@ waits for something else as well. So one is only sent to an item that eve still 
 answered; one that eve has ended, or can never go on with after an upgrade, is closed here instead. Our
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
-place there cannot be pressed for its first 0.7 seconds.
+place there cannot be pressed for its first 0.7 seconds, nor can a question that comes on the message box,
+whose buttons are grey until then.
+
+**A yes says what it does (ORY-424).** Wherever the web app shows an approval, its buttons name the act of
+the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx`), and so does what is
+listed as decided. The words never come from the title or the model. A tool that no one word is true of
+has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
+"Deny".
+While an approval waits on the message box, the box says that the person can write instead: eve takes the
+approval back, runs nothing and reads the message, in our cloud and on their own Claude or Codex. It does
+not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
+agent's state is "Needs you" for as long as anything waits.
 
 **Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
 in a brief, where nobody is there to answer. What the person's own Claude or Codex asks is no interaction
@@ -376,15 +388,30 @@ may allow. The first two would take a reading of the words, the last an event fr
 then a yes only on that Mac.
 
 The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
-moment after the open chat asks or is answered (`web/src/notify.ts`). It tells of what came since its
-window opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and
-what a window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so
-that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
+moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). That an agent
+is done comes from the open chat itself, and for every other chat from `unseen`, when its turn took a
+minute or longer without its waits for the person and did not fail. It tells of what came since its window
+opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and what a
+window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so that
+one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
 notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
 told by the web app; the badge and Today show it when one opens.
 
-Not served yet: whether a turn is running (`agentState` is `idle` or
-`paused`, never `working`), an agent's tools, timers and recent activity, export and
+An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
+reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
+records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
+silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. `agentState` and
+an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+
+A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
+does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a
+window that is visible and in front. The web app says so to the hub (`web/src/seen.ts`), so both go at once
+in that window, and in every other one as it next reads the frame. A turn that asks, that the person stopped
+or that paused as the Mac fell asleep leaves no mark, nor does a brief, which is on Today. The hub keeps the
+end from eve's hook (`agent/hooks/inbox.ts`, `agent/lib/unseen.ts`) and the look, both in eve's time of the
+end, so either may come first and a late word of an older turn leaves the mark of a newer one.
+
+Not served yet: an agent's tools, timers and recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
 person's profile (ORY-381) and its agent's name, job, instructions and permission (ORY-390, ORY-409);
 an agent that is off refuses new messages in its own chats, and the main one's briefs are skipped, with

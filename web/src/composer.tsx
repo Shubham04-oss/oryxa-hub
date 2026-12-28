@@ -12,8 +12,8 @@ const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
-  /** Whom it goes to, as its hint says it. */
-  to: string;
+  /** What it says while it is empty. */
+  hint: string;
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
@@ -43,6 +43,8 @@ export function Composer(props: {
     void Promise.all(fits.map(readFile)).then(props.onAttach, () => undefined);
   };
   const ready = !props.blocked && !props.waits && (props.draft.trim() !== "" || files.length > 0);
+  // The question's own button may be called Send, and sends something else.
+  const sendName = props.ask ? "Send message" : "Send";
   const send = () => {
     if (!ready) return;
     setRefused([]);
@@ -118,7 +120,7 @@ export function Composer(props: {
               id={boxId}
               ref={box}
               rows={1}
-              placeholder={`Message ${props.to}`}
+              placeholder={props.hint}
               value={props.draft}
               disabled={props.blocked}
               onChange={(event) => props.onDraft(event.target.value)}
@@ -147,8 +149,8 @@ export function Composer(props: {
                 <button
                   type="submit"
                   className="composer-button send"
-                  aria-label="Send"
-                  title="Send"
+                  aria-label={sendName}
+                  title={sendName}
                   aria-disabled={!ready}
                 >
                   <Icon name="send" size={15} />

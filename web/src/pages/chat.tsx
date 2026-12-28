@@ -97,10 +97,12 @@ import {
 } from "../data/this-mac.ts";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { AgentText } from "../markdown.tsx";
-import { notify } from "../notify.ts";
+import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { sawChat } from "../seen.ts";
 import {
+  actLabel,
   ChangeWords,
   describeAppTool,
   field,
@@ -111,6 +113,7 @@ import {
   type Row,
   ToolRow,
   toolRow,
+  unfinished,
 } from "../tool-row.tsx";
 import {
   type Answer,
@@ -126,6 +129,7 @@ import {
   useHeld,
   useLoad,
 } from "../ui.tsx";
+import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
 export type Failure =
@@ -430,6 +434,8 @@ export function Conversation(props: {
     // A turn that ends while this page is open, once; what it catches up on never calls this.
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
+      // At once: they may leave before the frame, which has the marks, is read again.
+      if (last?.endedAt && isLooking()) sawChat(id, last.endedAt);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       // The frame tells of a question, as of all that waits, whichever chat is open.
       if (withAsks(messages).open) return;
@@ -1094,22 +1100,23 @@ export function Conversation(props: {
   const waits = prompts.length > 0 || !!open;
 
   const working = !whyOver && agent.status === "busy";
-  // The frame counts what waits, and tells of it, from the hub's own note, made a moment after this
-  // page hears; what their own Claude or Codex asked it notes once that reply is over.
-  const waiting = [...prompts.map((p) => p.interactionId), working ? "" : open?.id].join();
-  const counted = useRef(waiting);
-  const mayWait = useRef(false);
-  mayWait.current = !!waiting || counted.current !== waiting;
-  // Left with an answer on its way, or just before the next look: the rows would say it still waits.
-  useEffect(() => () => void (mayWait.current && setTimeout(frameChanged, 1000)), []);
+  // The frame counts what waits, tells of it, and says in every other chat that this one's agent works,
+  // from the hub's own note, made a moment after this page hears; what their own Claude or Codex asked
+  // it notes once that reply is over.
+  const goesOn = [...prompts.map((p) => p.interactionId), working ? "works" : open?.id].join();
+  const counted = useRef(goesOn);
+  const mayDiffer = useRef(false);
+  mayDiffer.current = !!goesOn || counted.current !== goesOn;
+  // Left with an answer on its way, or just before the next look: the rows would go on with the last.
+  useEffect(() => () => void (mayDiffer.current && setTimeout(frameChanged, 1000)), []);
   useEffect(() => {
-    if (counted.current === waiting) return;
+    if (counted.current === goesOn) return;
     const soon = setTimeout(() => {
-      counted.current = waiting;
+      counted.current = goesOn;
       frameChanged();
     }, 1000);
     return () => clearTimeout(soon);
-  }, [waiting]);
+  }, [goesOn]);
   const running = whyOver ? undefined : activeTurn(agent.view);
   // Their own Claude or Codex hears a message once its reply is over; our cloud in the middle of it.
   const hearer = running && seatOf(runs(agent.view, running).findLast((r) => r.modelId)?.modelId);
@@ -1128,6 +1135,7 @@ export function Conversation(props: {
   const failure = whyOver ?? sendFailure ?? streamFailure;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;
+  const work = useWork(agent.events, running?.turnId);
   const now = waits ? "waiting" : working ? "working" : failure === "failed" ? "failed" : "idle";
   useAgentDoing(
     id,
@@ -1194,6 +1202,7 @@ export function Conversation(props: {
         to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
         messages={messages}
         working={working}
+        work={working && !waits && !isDeaf ? work : undefined}
         // Waiting only on a card, its buttons are the way to stop.
         canStop={running !== undefined && (working || !prompts.length)}
         liveTurn={running?.turnId}
@@ -1905,7 +1914,7 @@ export function PromptCard(props: {
           call && !Object.hasOwn(icons, call.name) && <p className="caption">Action: {call.name}</p>
         )
       }
-      options={options}
+      options={options.map((option) => ({ ...option, label: actLabel(option, call?.name) }))}
       freeform={freeform}
       onBox={!!props.onBox}
       {...answering}
@@ -1930,6 +1939,8 @@ export function ChatView(props: {
   to?: string;
   messages: readonly EveMessage[];
   working: boolean;
+  /** How long the turn has worked, while this page knows. */
+  work?: Timing;
   canStop: boolean;
   /** The turn still running, if any: its replies stay live after the person writes again. */
   liveTurn?: string;
@@ -2101,9 +2112,26 @@ export function ChatView(props: {
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
+  // A message takes an approval back and is read in its place, unless it would wait here or can't go,
+  // or the approval has its answer.
+  const answered = front && ["sending", "sent", "already"].includes(props.answers[front.id]);
+  const canSayInstead =
+    front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the question, replace "Working".
   const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
+  const { work } = props;
+  const timed = lines.findLast(({ row }) => row?.live);
+  // A step that no row shows runs too, and words that are being written are not nothing.
+  const goesOn = messages.some(
+    (message) =>
+      isLive(message) &&
+      message.parts.some((part) =>
+        part.type === "tool"
+          ? unfinished(part)
+          : part.type === "text" && part.state === "streaming",
+      ),
+  );
   const isOff = props.off && held.length > 0;
   const mascot = props.mascot && (
     <Mascot size={30} className={props.working ? "line-mascot nod" : "line-mascot"} />
@@ -2144,7 +2172,7 @@ export function ChatView(props: {
       )}
       <Composer
         box={box}
-        to={props.to ?? "your agent"}
+        hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
         draft={props.draft}
         onDraft={props.onDraft}
         files={props.files}
@@ -2223,6 +2251,7 @@ export function ChatView(props: {
                   name={props.name}
                   by={markOf(index)}
                   row={row}
+                  time={work && line === timed && <WorkTime work={work} />}
                   missed={missed}
                   onWatch={onWatch}
                   mascot={
@@ -2290,7 +2319,11 @@ export function ChatView(props: {
               <div className="message" data-role="agent">
                 {mascot}
                 <p className="tool-row">
-                  <span className="shimmer">Working</span>
+                  {work ? (
+                    <Working work={work} mayBeQuiet={!goesOn} />
+                  ) : (
+                    <span className="shimmer">Working</span>
+                  )}
                 </p>
               </div>
             )}
@@ -2448,6 +2481,8 @@ function Reply(props: {
   /** Who wrote it, where that needs saying. */
   by?: Seat;
   row?: Row;
+  /** How long its turn has worked, while the row is live. */
+  time?: ReactNode;
   /** What it could not do with their files. */
   missed: readonly string[];
   onWatch?: () => void;
@@ -2476,7 +2511,7 @@ function Reply(props: {
       {props.missed.map((says) => (
         <Notice key={says}>{says}</Notice>
       ))}
-      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} />}
+      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} time={props.time} />}
       {texts.length > 0 && <div className="message-body">{texts}</div>}
       {props.cards.length > 0 && (
         <div className="message-cards">
