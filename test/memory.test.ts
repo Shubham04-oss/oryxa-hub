@@ -1017,6 +1017,21 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     ]);
   });
 
+  test("a brief saves nothing, and nobody is asked for what they told their agent to save", async () => {
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+    const tools = await provider.tools?.(
+      toolsCtx({ orgId: ORG_A, personId: PERSON_A, sessionId: "ses_brief" }),
+    );
+    const approval = tools?.remember.approval as unknown as {
+      request: (ctx: { session: { schedule?: object } }) => unknown;
+    };
+    assert.deepEqual(approval.request({ session: { schedule: { definition: "brief" } } }), {
+      type: "denied",
+      reason: "A brief saves nothing to memory.",
+    });
+    assert.equal(approval.request({ session: {} }), "not-applicable");
+  });
+
   test("a list says when there is more than it shows", async () => {
     const person = { orgId: ORG_A, personId: PERSON_A };
     const actor = memoryActorId(person);

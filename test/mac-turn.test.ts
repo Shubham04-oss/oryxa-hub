@@ -835,7 +835,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await settled(chat.facts, 4);
     await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
     const learned = memory.events.flatMap(({ payload }) => payload);
-    assert.doesNotMatch(JSON.stringify(learned), /ASSISTANT|internal-7|From our cloud|SECRET|eve__search/);
+    assert.doesNotMatch(
+      JSON.stringify(learned),
+      /ASSISTANT|internal-7|From our cloud|SECRET|eve__search/,
+    );
   });
 
   test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
