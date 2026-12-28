@@ -2,6 +2,7 @@
 // the logo, what the Mac says of each in words, and the button that helps.
 import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
 import { useSession } from "./auth.tsx";
+import { useTimeZone } from "./data/frame.ts";
 import {
   type App,
   check,
@@ -84,6 +85,8 @@ export function useHasCome(time: string | undefined): boolean {
  * time has come is not used up any more.
  */
 export function useLooks(mac: ThisMac | undefined): Looks {
+  // For `comesBack`, which says it in their time.
+  useTimeZone();
   const person = useSession().person?.id ?? "";
   const now = () => looksOf(mac);
   const noted = () => usedUpOf(mac);

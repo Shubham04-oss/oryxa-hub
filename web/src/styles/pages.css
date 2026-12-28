@@ -253,6 +253,16 @@ button.list-row:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* What is picked comes right under Open, before Decided: that has nothing to focus, so Tab goes the
+     same way. */
+  .split-list {
+    display: contents;
+  }
+
+  .split-list > :last-child {
+    order: 1;
+  }
+
   .split-detail {
     position: static;
   }
