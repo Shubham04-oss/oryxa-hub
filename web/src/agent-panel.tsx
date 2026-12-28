@@ -335,7 +335,11 @@ function PageSlot() {
 function InSmallWindow() {
   const { page, setPip } = usePanel();
   const line =
-    page?.state === "closed" ? "Your computer is asleep." : "Your computer is still live there.";
+    page?.state === "closed"
+      ? "Your computer is asleep."
+      : page?.state === "live"
+        ? "Your computer is still live there."
+        : "It is in the small window.";
   return (
     <PanelCard title="In the small window" line={line}>
       <Button small onClick={() => setPip(false)}>

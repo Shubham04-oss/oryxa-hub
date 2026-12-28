@@ -500,6 +500,25 @@ describe("where the computer is shown", () => {
     expect(where()).toBe("nowhere");
   });
 
+  it("is called live in the small window only while its picture is", async () => {
+    let answer: Answer = live;
+    await show(() => answer());
+    await watch();
+    await press("button", "Small window");
+    await act(async () => panel.pick("computer"));
+    expect(says()).toContain("Your computer is still live there.");
+    answer = () => refused(502, "browser_unavailable");
+    vi.useFakeTimers();
+    await act(async () => picture.lose());
+    expect(says()).toContain("It is in the small window.");
+    expect(says()).not.toContain("live");
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(document.querySelector(".small-window")?.textContent).toContain(
+      "Cannot show the computer.",
+    );
+    expect(says()).toContain("It is in the small window.");
+  });
+
   it("asleep while in the small window, it says so there, and wakes there", async () => {
     vi.useFakeTimers();
     let asleep = false;
