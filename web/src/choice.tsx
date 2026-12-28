@@ -276,7 +276,8 @@ type Mine = { text: string; files: readonly unknown[] };
 
 /**
  * The conversation without the words of what the person's own Claude or Codex asked. `open` is the one
- * that waits; `rows` are the messages that answered one, those still `held` here included. A question that anything else followed stays in words, where the person answered it.
+ * that waits; `rows` are the messages that answered one, those still `held` here included. A question
+ * that anything else followed stays in words, where the person answered it.
  */
 export function withAsks(messages: readonly EveMessage[], held: readonly Mine[] = []) {
   const shown = [...messages];

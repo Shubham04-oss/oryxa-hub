@@ -280,7 +280,7 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
 function You(props: { person: Person; name: string; inboxCount: number; onSignOut: () => void }) {
   const navigate = useNavigate();
   const { tuckSide } = usePanel();
-  const open = (to: "/inbox" | "/today" | "/settings") => {
+  const open = (to: "/inbox" | "/settings") => {
     // Said here too: on the page it is on already, no move follows.
     tuckSide();
     void navigate({ to });
@@ -317,12 +317,6 @@ function You(props: { person: Person; name: string; inboxCount: number; onSignOu
             icon: "bell",
             more: props.inboxCount ? String(props.inboxCount) : undefined,
             onPick: () => open("/inbox"),
-          },
-          {
-            id: "today",
-            name: "Today",
-            icon: "calendar",
-            onPick: () => open("/today"),
           },
           {
             id: "settings",

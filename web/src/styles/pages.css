@@ -20,10 +20,6 @@
   gap: var(--space-3);
 }
 
-.section .section {
-  margin-top: var(--space-3);
-}
-
 .section-head {
   display: flex;
   align-items: center;
@@ -41,66 +37,6 @@
   margin-right: var(--space-1);
 }
 
-/* Cards and rows */
-.card {
-  padding: var(--space-4);
-  background: var(--surface-200);
-  border: 1px solid var(--surface-300);
-  border-radius: var(--radius-card);
-}
-
-.card.line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.brief-time {
-  width: auto;
-}
-
-/* Under the name of the conversation that ended with it. */
-.finished-words {
-  display: block;
-}
-
-.rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.card.rows {
-  padding: 0;
-  overflow: hidden;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 48px;
-  padding: var(--space-2) var(--space-4);
-}
-
-.row + .row {
-  border-top: 1px solid var(--surface-300);
-}
-
-.row-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.row .field {
-  width: min(16rem, 55%);
-}
-
-.rows dd {
-  margin: 0;
-}
-
 .see-all {
   width: fit-content;
   font: var(--type-label);
@@ -115,7 +51,7 @@
   color: var(--ink-muted);
 }
 
-/* Today's waiting items as a stack: one card in front, the rest edged behind it. */
+/* What waits as a stack: one card in front, the rest edged behind it. */
 .deck {
   position: relative;
 }
@@ -240,6 +176,133 @@ button.list-row:hover {
 .list-row-top .caption {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+/* The day, under the box of a new chat. */
+.your-day {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  width: 100%;
+  max-width: 600px;
+  margin-top: 14px;
+}
+
+.your-day .section {
+  gap: 8px;
+  min-width: 0;
+}
+
+.your-day .section-head {
+  justify-content: space-between;
+  min-height: 23px;
+}
+
+.your-day .section-head h2 {
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+}
+
+/* Said only when it takes a while: a new chat must not flicker. */
+.your-day > .loading {
+  animation: late 0.6s step-end;
+}
+
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The buttons beside the question where there is room, at the end of what a yes covers. */
+.your-day .ask:not(.pick) {
+  flex-flow: row wrap;
+  padding: 12px 14px 12px 12px;
+}
+
+.your-day .ask:not(.pick) > * {
+  flex-basis: 100%;
+}
+
+.your-day .ask:not(.pick) > .ask-head {
+  flex: 1 1 200px;
+}
+
+.your-day .ask:not(.pick) > .ask-buttons {
+  flex: none;
+  align-self: flex-end;
+  max-width: 100%;
+  margin-bottom: 4px;
+}
+
+.quiet-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quiet-rows > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 7px 0;
+}
+
+.quiet-rows > li + li {
+  box-shadow: var(--line-row);
+}
+
+.row-main {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A chat that ended, and under its name what it ended with. */
+.row-main > a {
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.row-main > a:hover {
+  text-decoration: underline;
+}
+
+.row-main > .caption {
+  display: block;
+}
+
+.quiet-rows > li > .caption {
+  flex-shrink: 0;
+}
+
+.brief-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+.brief-when > p {
+  flex: 1 1 170px;
+}
+
+.brief-when > .error {
+  flex-basis: 100%;
+}
+
+.brief-acts {
+  display: flex;
+  gap: 6px;
+}
+
+.brief-time {
+  width: auto;
+  height: 28px;
 }
 
 @media (max-width: 47.99rem) {

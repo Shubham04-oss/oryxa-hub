@@ -515,6 +515,9 @@ describe("Settings → Apps tab integration", () => {
         });
       if (path === "hub/profile") return Response.json(settings);
       if (path === "hub/conversations") return Response.json({ conversations: [] });
+      // The page behind Settings: without a day it has no "Try again" of its own.
+      if (path === "hub/today")
+        return Response.json({ ok: false, code: "not_configured", error: "No." }, { status: 404 });
       if (path === "hub/connections") {
         calls += 1;
         if (calls === 1) {

@@ -1,5 +1,5 @@
 /* The chat, copied from the design canvas (Main, Composer, ToolRow, Choice): the thread, then the box
-   under it, or the box alone in the middle of a new one. */
+   under it, or in a new one the box and the day under that. */
 .chat {
   display: flex;
   flex: 1;
@@ -20,18 +20,32 @@
   stroke-width: inherit;
 }
 
-.chat[data-new] {
+/* One line alone in the middle: it opens, or why it does not. */
+.chat[data-alone] {
   align-items: center;
   justify-content: safe center;
-  gap: 22px;
   padding-bottom: 46px;
+}
+
+/* A new one is as high as its day, and the page scrolls. */
+.chat[data-new] {
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 44px 28px 24px;
+}
+
+/* A scrollbar that comes with the day must not move the box, which comes back whole when it is typed in. */
+.app-main:has(> .chat[data-new]) {
+  scroll-padding: 24px;
+  scrollbar-gutter: stable both-edges;
 }
 
 .chat[data-new] > h1 {
   text-align: center;
 }
 
-/* Wider than the column by its padding, so the planet has room at the left; it fades at both ends. */
+/* Wider than the column by its padding, so the mascot has room at the left; it fades at both ends. */
 .thread {
   display: flex;
   flex: 1;
@@ -114,18 +128,18 @@
   padding: 0 11px 0 9px;
 }
 
-/* The agent's planet, by the newest line while the panel is hidden. */
-.planet {
+/* The agent's mascot, by the newest line while the panel is hidden. */
+.line-mascot {
   position: absolute;
   top: -5px;
   left: -40px;
 }
 
-.message-cards > .planet {
+.message-cards > .line-mascot {
   top: 17px;
 }
 
-.message:has(> .tools) > .planet {
+.message:has(> .tools) > .line-mascot {
   top: -3px;
 }
 
@@ -149,12 +163,12 @@
   top: 18px;
 }
 
-/* The planet stands outside it, and the lines make room for both. */
-.thread:has(.by) .planet {
+/* The mascot stands outside it, and the lines make room for both. */
+.thread:has(.by) .line-mascot {
   left: -62px;
 }
 
-.thread:has(.by):has(.planet) .message[data-role="agent"] {
+.thread:has(.by):has(.line-mascot) .message[data-role="agent"] {
   margin-left: 38px;
 }
 
@@ -652,7 +666,9 @@ a.tool-call {
   font: var(--type-body);
 }
 
+/* What went wrong comes under the box here, so that it moves nothing the person writes in. */
 .chat[data-new] > .chat-foot {
+  flex-direction: column-reverse;
   width: 100%;
   max-width: 600px;
 }
@@ -919,12 +935,12 @@ a.tool-call {
     display: none;
   }
 
-  /* No margin to stand in, so the lines make room for the planet. */
-  .thread:has(.planet) .message[data-role="agent"] {
+  /* No margin to stand in, so the lines make room for the mascot. */
+  .thread:has(.line-mascot) .message[data-role="agent"] {
     margin-left: 40px;
   }
 
-  .thread:has(.by):has(.planet) .message[data-role="agent"] {
+  .thread:has(.by):has(.line-mascot) .message[data-role="agent"] {
     margin-left: 62px;
   }
 }

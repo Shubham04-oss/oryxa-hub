@@ -462,13 +462,13 @@ describe("the teammates", () => {
 });
 
 describe("the person", () => {
-  it("has Inbox with its count, Today and Settings in one menu, and the way out", async () => {
+  it("has Inbox with its count and Settings in one menu, and the way out", async () => {
     const signOut = vi.fn();
     await open({ onSignOut: signOut, frame: ready({ displayName: "Ada", inboxCount: 3 }) });
     expect(document.querySelector("header")?.textContent).not.toContain("Ada");
     await press("button", "AAdaAcme3 waiting", side());
     const items = [...document.querySelectorAll("[role=menuitem]")].map((el) => el.textContent);
-    expect(items).toEqual(["Inbox3", "Today", "Settings", "Sign out"]);
+    expect(items).toEqual(["Inbox3", "Settings", "Sign out"]);
     await press("menuitem", "Sign out");
     expect(signOut).toHaveBeenCalledOnce();
   });
@@ -524,7 +524,7 @@ describe("the sidebar itself", () => {
       addEventListener: (_: string, listen: () => void) => resized.push(listen),
       removeEventListener() {},
     }));
-    await open({}, "/today");
+    await open({}, "/inbox");
     expect(shown()).toBe(true);
     small = true;
     await act(async () => {
@@ -534,7 +534,7 @@ describe("the sidebar itself", () => {
     // The page it is on already, too.
     await press("button", "Sidebar");
     await press("button", "AAdaAcme", side());
-    await press("menuitem", "Today");
+    await press("menuitem", "Inbox");
     expect(shown()).toBe(false);
     await press("button", "Sidebar");
     expect(shown()).toBe(true);
@@ -587,9 +587,9 @@ describe("the sidebar itself", () => {
     await open();
     await press("button", "Sidebar");
     await press("button", "AAdaAcme", side());
-    expect(named("menuitem", "Today")).toBeDefined();
+    expect(named("menuitem", "Inbox")).toBeDefined();
     await leave();
-    expect(named("menuitem", "Today")).toBeUndefined();
+    expect(named("menuitem", "Inbox")).toBeUndefined();
     expect(shown()).toBe(true);
     await press("button", "More for Scout");
     await press("menuitem", "Remove");

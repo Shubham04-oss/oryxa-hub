@@ -107,7 +107,7 @@ describe("the chats past the newest page", () => {
         down ? { code: "unexpected" } : { conversations: [chat("c2", 2)], next: "c2" },
       "conversations?before=c2": () => ({ conversations: [chat("c1", 1)] }),
     });
-    await open("/today");
+    await open("/inbox");
     expect([listed(), asked]).toEqual([["Chat c3"], ["conversations"]]);
     await press("button", "Show older");
     expect(document.body.textContent).toContain("Could not load older chats. Try again.");
@@ -136,7 +136,7 @@ describe("the chats past the newest page", () => {
       "conversations?before=c4": () => ({ conversations: [other("c3", 3)], next: "c3" }),
       "conversations?before=c3": () => ({ conversations: [chat("c2", 2)], next: "c2" }),
     });
-    await open("/today");
+    await open("/inbox");
     expect(listed()).toEqual([]);
     expect(document.body.textContent).not.toContain("No chats yet.");
     await press("button", "Show older");
@@ -147,7 +147,7 @@ describe("the chats past the newest page", () => {
   it("an answer that comes late does not put the order of before back", async () => {
     const waits: ((body: object) => void)[] = [];
     pages({ conversations: () => new Promise((done) => waits.push(done)) });
-    await open("/today");
+    await open("/inbox");
     await act(async () => chatsChanged());
     await act(async () => waits[1]?.({ conversations: [chat("c1", 5), chat("c2", 4)] }));
     await act(async () => waits[0]?.({ conversations: [chat("c2", 4), chat("c1", 3)] }));
@@ -209,7 +209,7 @@ it("a brief that comes while the app is open is told of once, and its chat is on
   hub["auth/me"] = { person: "u1", email: null, organization: { name: "" }, role: "member" };
   const waits = { id: "i1", kind: "approval", agent: "Scout", conversationId: "c1" };
   hub["hub/frame"] = { displayName: "Ada", inboxCount: 1, waiting: [waits], brief: null };
-  await open("/today");
+  await open("/inbox");
   hub["hub/frame"] = { ...hub["hub/frame"], brief: "b1" };
   const brief = {
     id: "b1",
@@ -251,7 +251,7 @@ describe("what is typed and not sent", () => {
       await act(async () => app.navigate({ to: "/chat/c1" }));
       expect([box()?.value, attached()]).toEqual(["half a thought", "notes.pdf"]);
     }
-    for (const to of ["/today", "/inbox", "/settings"]) {
+    for (const to of ["/inbox", "/settings"]) {
       await act(async () => app.navigate({ to }));
       await act(async () => app.navigate({ to: "/chat/c1" }));
       expect([to, box()?.value, attached()]).toEqual([to, "half a thought", "notes.pdf"]);
@@ -263,7 +263,7 @@ describe("what is typed and not sent", () => {
     await type(field(), "A train to Goa");
     await act(async () => app.navigate({ to: "/chat/c1" }));
     expect(box()?.value).toBe("");
-    await act(async () => app.navigate({ to: "/today" }));
+    await act(async () => app.navigate({ to: "/inbox" }));
     await act(async () => app.navigate({ to: "/" }));
     expect(box()?.value).toBe("A train to Goa");
   });
@@ -284,19 +284,108 @@ describe("what is typed and not sent", () => {
   });
 });
 
-it("Inbox and Today open from the person's menu, and under no conversation's name", async () => {
+it("the Inbox opens from the person's menu, and under no conversation's name", async () => {
   await open("/chat/c1");
   expect(title()).toBe("Acme renewal");
-  for (const [row, words] of [
-    ["Inbox", "Nothing is waiting."],
-    ["Today", "Nothing needs you."],
-  ] as const) {
-    await press("button", "AAdaAcme");
-    await press("menuitem", row);
-    expect(document.querySelector("h1")?.textContent).toBe(row);
-    expect(document.querySelector("main")?.textContent).toContain(words);
-    expect(title()).toBe("");
+  await press("button", "AAdaAcme");
+  await press("menuitem", "Inbox");
+  expect(document.querySelector("h1")?.textContent).toBe("Inbox");
+  expect(document.querySelector("main")?.textContent).toContain("Nothing is waiting.");
+  expect(title()).toBe("");
+});
+
+describe("the start page", () => {
+  const day = () => document.querySelector(".your-day");
+  const item = {
+    ...{ id: "i1", kind: "approval", title: "", prompt: "Pay the bill?", tool: null },
+    ...{ options: [{ id: "approve", label: "Yes" }], freeform: false, conversationId: "c1" },
+    since: "2026-12-22T10:00:00Z",
+  };
+  /** The day, once it is let through, or refused. */
+  function holdDay() {
+    const usual = globalThis.fetch;
+    const held: ((answer: Response) => void)[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.endsWith("/hub/today")
+        ? new Promise<Response>((done) => held.push(done))
+        : usual(url, init),
+    );
+    return held;
   }
+  const waits = () => Response.json({ ...hub["hub/today"], waiting: [item] });
+
+  it("is a new chat with the day under its box, and no chat that has begun shows it", async () => {
+    const app = await open("/");
+    expect(title()).toBe("New chat");
+    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
+    expect(day()?.textContent).toContain("No morning brief is set.");
+    const [form] = document.querySelectorAll(".composer");
+    expect(form?.compareDocumentPosition(day() as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    hub["hub/conversations/c1"] = { conversation: { id: "c1", agent: "a1", session: "s1" } };
+    onTestFinished(() => void delete hub["hub/conversations/c1"]);
+    await act(async () => app.navigate({ to: "/chat/c1" }));
+    expect(day()).toBeNull();
+  });
+
+  it("takes what is typed before the day is there, and the day takes nothing from it", async () => {
+    const held = holdDay();
+    await open("/");
+    const field = box() as HTMLTextAreaElement;
+    await act(async () => field.focus());
+    await type(field, "half a tho");
+    await act(async () => held[0]?.(waits()));
+    expect(day()?.textContent).toContain("Pay the bill?");
+    expect([box(), document.activeElement, field.value]).toEqual([field, field, "half a tho"]);
+  });
+
+  it("works though the day cannot be read, which can be tried again", async () => {
+    const held = holdDay();
+    await open("/");
+    await act(async () => held[0]?.(Response.json({ code: "unexpected" }, { status: 500 })));
+    expect(day()?.textContent).toContain("Could not load your day.");
+    await type(box() as HTMLTextAreaElement, "Hello");
+    await press("button", "Try again", day() as Element);
+    await act(async () => held[1]?.(waits()));
+    expect(day()?.textContent).toContain("Pay the bill?");
+    expect(box()?.value).toBe("Hello");
+  });
+
+  it("goes as the first message is sent, and is there to try again when that fails", async () => {
+    await open("/");
+    await type(box() as HTMLTextAreaElement, "A train to Goa");
+    let fail = () => {};
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise((_, no) => {
+            fail = () => no(new TypeError("Failed to fetch"));
+          })
+        : usual(url, init),
+    );
+    const field = box();
+    await act(async () => field?.focus());
+    await press("button", "Send");
+    expect(day()).toBeNull();
+    expect(document.querySelector("h1")?.textContent).toBe("Chat");
+    expect(document.querySelector(".thread")?.textContent).toContain("A train to Goa");
+    await act(async () => fail());
+    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
+    expect(day()).not.toBeNull();
+    expect(document.querySelector(".chat-foot")?.textContent).toContain("Try again");
+    // The same box all along, with the words and the keyboard in it.
+    expect([box(), document.activeElement]).toEqual([field, field]);
+    expect(field?.value).toBe("A train to Goa");
+  });
+
+  it("opens at the address the Today page had, from which Back leads on", async () => {
+    const app = await open("/chat/c1");
+    await act(async () => openAppPath("/today", app.history));
+    expect(app.history.location.pathname).toMatch(/^\/chat\/(?!c1)/);
+    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
+    expect(title()).toBe("New chat");
+    await act(async () => app.history.back());
+    expect(app.history.location.pathname).toBe("/chat/c1");
+  });
 });
 
 describe("after the hub was away", () => {
@@ -328,7 +417,7 @@ describe("after the hub was away", () => {
 
   it("a page that was open says so, and stops saying it, by itself", async () => {
     const is = outage(false);
-    await open("/today");
+    await open("/inbox");
     is.down = true;
     await comeBack();
     expect(page()).toContain("Cannot reach the hub.");
@@ -339,7 +428,7 @@ describe("after the hub was away", () => {
 
   it("a conversation that does not open has the panel say so at once too", async () => {
     const is = outage(false);
-    const app = await open("/today");
+    const app = await open("/inbox");
     const state = () => document.querySelector("aside.panel")?.textContent;
     expect(state()).toContain("Idle");
     is.down = true;
@@ -422,10 +511,10 @@ describe("what the Mac app asks for", () => {
     expect(settings()).toBeNull();
     expect(app.history.location.pathname).toBe("/chat/c1");
     // From any other page it is a step, which Back undoes.
-    await ask(app, "/today");
+    await ask(app, "/inbox");
     await ask(app, "/settings");
     await act(async () => app.history.back());
-    expect(app.history.location.pathname).toBe("/today");
+    expect(app.history.location.pathname).toBe("/inbox");
   });
 
   it("an address with a tab goes to it, the same one twice too, and one without stays", async () => {

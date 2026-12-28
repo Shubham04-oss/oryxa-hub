@@ -268,9 +268,9 @@ export function FrameView(props: {
   useOwnApps();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  // Blank until the hub answers: a conversation of last week must not say "New chat" first. Today
-  // and Inbox have a heading of their own.
-  const onChat = pathname !== "/today" && pathname !== "/inbox";
+  // Blank until the hub answers: a conversation of last week must not say "New chat" first. The Inbox
+  // has a heading of its own.
+  const onChat = pathname !== "/inbox";
   const title =
     onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";

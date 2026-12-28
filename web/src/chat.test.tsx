@@ -257,7 +257,7 @@ describe("chat", () => {
       off={false}
       onTurnOn={noop}
       onOurCloud={noop}
-      planet={false}
+      mascot={false}
       messages={[]}
       working={false}
       canStop={false}
@@ -320,14 +320,19 @@ describe("chat", () => {
     call: { callId: "c4", name: "change_profile", input: {} },
   } as const;
 
-  it("starts with the box in the middle, ready, and the planet only when the panel is hidden", async () => {
-    const html = await chat({});
+  it("starts with the box, ready, and the day under it, which goes with the first message", async () => {
+    const day = <p>Your day</p>;
+    const html = await chat({ day, mascot: true });
     expect(html).toContain("What do you need?");
     expect(html).toMatch(/<textarea(?![^>]*disabled)/);
+    expect(html.indexOf("Your day")).toBeGreaterThan(html.indexOf("<textarea"));
     expect(html).not.toContain("<img");
-    expect(await chat({ planet: true })).toContain("/hero.webp");
     // Catching up on one that is there already is not a new one.
-    expect(await chat({ resuming: true })).not.toContain("What do you need?");
+    for (const props of [{ resuming: true }, { messages: [sent] }]) {
+      const begun = await chat({ day, ...props });
+      expect(begun).not.toContain("What do you need?");
+      expect(begun).not.toContain("Your day");
+    }
   });
 
   it("keeps the box, and what has the keyboard, when the first message makes it a conversation", async () => {
@@ -3313,7 +3318,7 @@ describe("beside the panel", () => {
     expect(named("button", "Watch", over.at)).toBeUndefined();
   });
 
-  it("the planet stands by the newest reply while the panel is hidden, and only then", async () => {
+  it("the mascot stands by the newest reply while the panel is hidden, and only then", async () => {
     const said = (id: string, text: string) => ({
       id,
       role: "assistant",
@@ -3321,10 +3326,10 @@ describe("beside the panel", () => {
     });
     const messages = [said("1", "One."), said("2", "Two.")];
     const { at } = await open({ messages }, <PanelProbe />);
-    expect(at.querySelector(".planet")).toBeNull();
+    expect(at.querySelector(".line-mascot")).toBeNull();
     await act(async () => panel.toggle());
-    expect(at.querySelectorAll(".planet")).toHaveLength(1);
-    expect(at.querySelector(".planet")?.closest("article")?.textContent).toContain("Two.");
+    expect(at.querySelectorAll(".line-mascot")).toHaveLength(1);
+    expect(at.querySelector(".line-mascot")?.closest("article")?.textContent).toContain("Two.");
   });
 });
 
