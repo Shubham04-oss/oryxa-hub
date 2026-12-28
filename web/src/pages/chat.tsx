@@ -49,7 +49,6 @@ import {
   type SavedChat,
   saveChat,
   type To,
-  titleOf,
   touchChat,
   unbeginBox,
 } from "../data/chats.ts";
@@ -373,15 +372,11 @@ export function Conversation(props: {
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
-      const { open } = withAsks(messages);
-      if (open) {
-        const title = `${other.name} has a question`;
-        const body = titleOf(open.asks[0].question);
-        return notify({ kind: "needs-yes", title, body, chatId: id, id: open.id });
-      }
-      const body = titleOf(textOf(messages.find((m) => m.role === "user")));
+      // The frame tells of a question, as of all that waits, whichever chat is open.
+      if (withAsks(messages).open) return;
       const title = `${other.name} is done`;
-      notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
+      // eve's turn ids are a session's own.
+      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${last.turnId}` });
     },
   });
   // Until the hub has it, or something of it waits here.
@@ -768,35 +763,6 @@ export function Conversation(props: {
     (p) => !stranded && p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
-  // Says that something waits for the person, once, and never for what waited already when this
-  // page opened: those are only noted, once it has caught up.
-  const told = useRef<Set<string>>(undefined);
-  useEffect(() => {
-    if (agent.status === "resuming" || (!told.current && agent.error)) return;
-    const before = told.current;
-    told.current = new Set([...(before ?? []), ...prompts.map((p) => p.interactionId)]);
-    if (!before) return;
-    for (const prompt of prompts) {
-      if (before.has(prompt.interactionId)) continue;
-      const what = prompt.request.kind === "question" ? "has a question" : "needs your yes";
-      const title = `${other.name} ${what}`;
-      const body = wordsOf(prompt).title;
-      notify({ kind: "needs-yes", title, body, chatId: id, id: prompt.interactionId });
-    }
-  });
-
-  // The frame counts what waits, from the hub's own note of it, made a moment after this page hears.
-  const waiting = prompts.map((p) => p.interactionId).join();
-  const counted = useRef(waiting);
-  useEffect(() => {
-    if (counted.current === waiting) return;
-    const soon = setTimeout(() => {
-      counted.current = waiting;
-      frameChanged();
-    }, 1000);
-    return () => clearTimeout(soon);
-  }, [waiting]);
-
   /** Goes on with what is in the box, or else with a reply that `stopped` short. */
   const goOn = (stopped: unknown) => {
     if (draft.trim() || files.length) sendBox();
@@ -851,6 +817,18 @@ export function Conversation(props: {
   const waits = prompts.length > 0 || !!open;
 
   const working = !stranded && agent.status === "busy";
+  // The frame counts what waits, and tells of it, from the hub's own note, made a moment after this
+  // page hears; what their own Claude or Codex asked it notes once that reply is over.
+  const waiting = [...prompts.map((p) => p.interactionId), working ? "" : open?.id].join();
+  const counted = useRef(waiting);
+  useEffect(() => {
+    if (counted.current === waiting) return;
+    const soon = setTimeout(() => {
+      counted.current = waiting;
+      frameChanged();
+    }, 1000);
+    return () => clearTimeout(soon);
+  }, [waiting]);
   const running = stranded ? undefined : activeTurn(agent.view);
   const browser = lastBrowser(messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.

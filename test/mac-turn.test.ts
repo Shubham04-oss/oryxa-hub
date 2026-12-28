@@ -591,6 +591,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.deepEqual(await given.json(), { ok: true, status: "ok" });
     await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
     assert.match(paid.at(-1) ?? "", /The site/);
+    assert.match(paid.at(-1) ?? "", /"name":"ask_question"/);
     assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 0);
   });
 
