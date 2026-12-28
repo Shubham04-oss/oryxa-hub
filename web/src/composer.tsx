@@ -48,106 +48,6 @@ export function Composer(props: {
     setRefused([]);
     props.onSend();
   };
-  const form = (
-    <form
-      aria-label="Message"
-      onSubmit={(event) => {
-        event.preventDefault();
-        send();
-      }}
-    >
-      {files.length > 0 && (
-        <ul className="composer-files" aria-label="Attached">
-          {files.map((file, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the same file can be attached twice.
-            <li key={`${index} ${file.filename}`}>
-              <Icon name="page" size={12} />
-              <span className="trunc">{file.filename}</span>
-              <button
-                type="button"
-                className="composer-button"
-                aria-label={`Remove ${file.filename}`}
-                onClick={() => {
-                  props.onRemove(index);
-                  // The button goes with its file, so the keyboard moves to the box.
-                  box.current?.focus();
-                }}
-              >
-                <Icon name="close" size={11} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="composer-line">
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            const picked = [...(event.target.files ?? [])];
-            // Cleared, so the same file can be picked again after it was removed.
-            event.target.value = "";
-            attach(picked);
-          }}
-        />
-        <button
-          type="button"
-          className="composer-button"
-          aria-label="Attach a file"
-          title="Attach a file"
-          disabled={props.blocked}
-          onClick={() => picker.current?.click()}
-        >
-          <Icon name="plus" size={15} />
-        </button>
-        <label htmlFor={boxId} className="sr-only">
-          Message
-        </label>
-        <textarea
-          id={boxId}
-          ref={box}
-          rows={1}
-          placeholder={`Message ${props.to}`}
-          value={props.draft}
-          disabled={props.blocked}
-          onChange={(event) => props.onDraft(event.target.value)}
-          onKeyDown={(event) => {
-            // Enter that ends a word being composed (Japanese, Hindi) is not Send.
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            send();
-          }}
-        />
-        <div className="composer-acts">
-          {props.seat}
-          {props.canStop && (
-            <button
-              type="button"
-              className="composer-button stop"
-              aria-label="Stop"
-              title="Stop"
-              onClick={props.onStop}
-            >
-              <span aria-hidden="true" />
-            </button>
-          )}
-          {(ready || !props.canStop) && (
-            <button
-              type="submit"
-              className="composer-button send"
-              aria-label="Send"
-              title="Send"
-              aria-disabled={!ready}
-            >
-              <Icon name="send" size={15} />
-            </button>
-          )}
-        </div>
-      </div>
-    </form>
-  );
   return (
     <>
       {refused.length > 0 && (
@@ -158,7 +58,105 @@ export function Composer(props: {
       {/* Not in the form: what is typed or pressed in the question is no message. */}
       <div className="composer">
         {props.ask}
-        {form}
+        <form
+          aria-label="Message"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send();
+          }}
+        >
+          {files.length > 0 && (
+            <ul className="composer-files" aria-label="Attached">
+              {files.map((file, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the same file can be attached twice.
+                <li key={`${index} ${file.filename}`}>
+                  <Icon name="page" size={12} />
+                  <span className="trunc">{file.filename}</span>
+                  <button
+                    type="button"
+                    className="composer-button"
+                    aria-label={`Remove ${file.filename}`}
+                    onClick={() => {
+                      props.onRemove(index);
+                      // The button goes with its file, so the keyboard moves to the box.
+                      box.current?.focus();
+                    }}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="composer-line">
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              onChange={(event) => {
+                const picked = [...(event.target.files ?? [])];
+                // Cleared, so the same file can be picked again after it was removed.
+                event.target.value = "";
+                attach(picked);
+              }}
+            />
+            <button
+              type="button"
+              className="composer-button"
+              aria-label="Attach a file"
+              title="Attach a file"
+              disabled={props.blocked}
+              onClick={() => picker.current?.click()}
+            >
+              <Icon name="plus" size={15} />
+            </button>
+            <label htmlFor={boxId} className="sr-only">
+              Message
+            </label>
+            <textarea
+              id={boxId}
+              ref={box}
+              rows={1}
+              placeholder={`Message ${props.to}`}
+              value={props.draft}
+              disabled={props.blocked}
+              onChange={(event) => props.onDraft(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter that ends a word being composed (Japanese, Hindi) is not Send.
+                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                  return;
+                event.preventDefault();
+                send();
+              }}
+            />
+            <div className="composer-acts">
+              {props.seat}
+              {props.canStop && (
+                <button
+                  type="button"
+                  className="composer-button stop"
+                  aria-label="Stop"
+                  title="Stop"
+                  onClick={props.onStop}
+                >
+                  <span aria-hidden="true" />
+                </button>
+              )}
+              {(ready || !props.canStop) && (
+                <button
+                  type="submit"
+                  className="composer-button send"
+                  aria-label="Send"
+                  title="Send"
+                  aria-disabled={!ready}
+                >
+                  <Icon name="send" size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
       </div>
     </>
   );
