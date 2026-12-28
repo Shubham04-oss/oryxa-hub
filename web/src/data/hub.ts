@@ -22,8 +22,9 @@ export async function hub<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
+  read?: (response: Response) => Promise<T>,
 ): Promise<T> {
-  const send = () => hubFetch<T>(method, `/eve/v1/hub/${path}`, body);
+  const send = () => hubFetch<T>(method, `/eve/v1/hub/${path}`, body, read);
   try {
     try {
       return await send();

@@ -113,12 +113,13 @@ const ON_CLOUD: Record<string, { icon: IconName; many: (n: number) => string }> 
   read_file: { icon: "page", many: (n) => `read ${n} files` },
   write_file: { icon: "pencil", many: (n) => `wrote ${n} files` },
   edit_file: { icon: "pencil", many: (n) => `edited ${n} files` },
+  share_file: { icon: "page", many: (n) => `gave you ${n} files` },
 };
 const onCloud = (name: string) => (Object.hasOwn(ON_CLOUD, name) ? ON_CLOUD[name] : undefined);
 const PAGES = new Set(["read_page", "browser_open"]);
 /** What only looks: a yes is never needed for it, and a no undoes none of it. */
 const LOOKS = new Set([
-  ...["web_search", "connect_app", "read_file", ...PAGES],
+  ...["web_search", "connect_app", "read_file", "share_file", ...PAGES],
   ...["mac_read", "mac_search", "mac_web", "mac_page"],
 ]);
 

@@ -718,10 +718,10 @@ describe("tool row", () => {
     expect(says([mac("write", "Edit a.ts"), no])).toBe("Edited a.ts, then you said no");
   });
 
-  it("formats cloud VM steps (bash, read_file, write_file, edit_file) alongside Mac and app steps", () => {
+  it("formats cloud VM steps (bash, read_file, write_file, edit_file, share_file) alongside Mac and app steps", () => {
     const cloud = (
       id: string,
-      name: "bash" | "read_file" | "write_file" | "edit_file",
+      name: "bash" | "read_file" | "write_file" | "edit_file" | "share_file",
       label: string,
       state = "completed",
       interaction?: object,
@@ -776,6 +776,10 @@ describe("tool row", () => {
         cloud("e2", "edit_file", "Edit /workspace/b.ts"),
       ]),
     ).toBe("Read 2 files, edited 2 files");
+
+    const gave = (id: string) => cloud(id, "share_file", `Gave you ${id}.pdf`);
+    expect(toolRow([gave("a")], false)).toMatchObject({ says: "Gave you a.pdf", stack: ["page"] });
+    expect(says([gave("a"), gave("b")])).toBe("Gave you 2 files");
 
     // read_file only looks, while edit_file changes something.
     const declinedBash = cloud("bn", "bash", "Running a networked command", "rejected", {
