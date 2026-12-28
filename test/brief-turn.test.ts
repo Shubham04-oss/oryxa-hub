@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
+import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -36,6 +38,7 @@ async function listen(server: Server) {
 describe("a morning brief", needsDatabase, () => {
   let db: HubDatabase;
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
+  let memory: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
   let eve: ChildProcess | undefined;
   let said = "";
   /** eve allows one dev server in a folder, and test/mac-turn.test.ts has the real one. */
@@ -48,6 +51,8 @@ describe("a morning brief", needsDatabase, () => {
     ScheduleExpressionTimezone: string;
     Target: { Input: string };
   }[] = [];
+  /** What a clock was changed to. */
+  const moves: { ScheduleExpression: string; ScheduleExpressionTimezone: string }[] = [];
   const queue: string[] = [];
   let deleted = 0;
   const stopped: string[] = [];
@@ -55,6 +60,7 @@ describe("a morning brief", needsDatabase, () => {
   const answers: string[] = [];
   /** What the cloud's model, which costs money, was asked for a brief. */
   let briefs = 0;
+  let briefAsked = "";
 
   const aws = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -73,6 +79,9 @@ describe("a morning brief", needsDatabase, () => {
     else if (request.method === "POST" && request.url?.startsWith("/schedules/")) {
       clocks.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       answer = { ScheduleArn: `arn:aws:scheduler:${AWS}:schedule/hub-test/s` };
+    } else if (request.method === "PUT" && request.url?.startsWith("/schedules/")) {
+      moves.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      answer = { ScheduleArn: `arn:aws:scheduler:${AWS}:schedule/hub-test/s` };
     } else if (request.method === "DELETE" && request.url) stopped.push(request.url);
     response.writeHead(200, { "content-type": "application/x-amz-json-1.0" });
     response.end(JSON.stringify(answer));
@@ -89,6 +98,7 @@ describe("a morning brief", needsDatabase, () => {
       );
     if (asked.includes("Prepare the person's scheduled brief")) {
       briefs++;
+      briefAsked = asked;
       say({ delta: { role: "assistant", content: "- Two invoices are due\n- Reply to Grace" } });
       say({ delta: {}, finish_reason: "stop" });
     } else if (asked.includes('"role":"tool"')) {
@@ -149,6 +159,7 @@ describe("a morning brief", needsDatabase, () => {
     symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
     db = await freshHubDatabase();
     workos = await startWorkosStandIn({ quiet: true });
+    memory = await startAgentCoreMemoryStandIn();
     const awsUrl = await listen(aws);
     const gatewayUrl = await listen(gateway);
     const sessionSecret = "a test secret that is long enough to use";
@@ -176,6 +187,8 @@ describe("a morning brief", needsDatabase, () => {
       HUB_SESSION_SECRET: sessionSecret,
       HUB_WEB_ORIGIN: WEB,
       HUB_SIGNUP_ALLOW: "example.com",
+      HUB_MEMORY_ID: MEMORY_ID,
+      HUB_MEMORY_ENDPOINT: memory.url,
       HUB_MODEL: "dynamic/any-route",
       HUB_MODEL_CONTEXT_TOKENS: "128000",
       HUB_AI_GATEWAY_URL: `${gatewayUrl}/compat`,
@@ -193,6 +206,7 @@ describe("a morning brief", needsDatabase, () => {
   after(async () => {
     await stop();
     await workos?.close();
+    await memory?.close();
     for (const server of [aws, gateway]) {
       server.closeAllConnections();
       server.close();
@@ -232,6 +246,26 @@ describe("a morning brief", needsDatabase, () => {
     assert.match(clock.ScheduleExpressionTimezone, /^Asia\/(Kolkata|Calcutta)$/);
     // Ids only: what they asked for stays in our database.
     assert.doesNotMatch(JSON.stringify(clock), /invoices|x@example\.com/);
+    assert.match(await ask({ action: "get" }), /invoices/);
+    const [{ profile }] = [
+      (await (await fetch(`${url}/eve/v1/hub/profile`, { headers })).json()) as { profile: object },
+    ];
+    const settle = async (timeZone: string) => {
+      const body = JSON.stringify({ ...profile, timeZone });
+      const saved = await fetch(`${url}/eve/v1/hub/profile`, { method: "PUT", headers, body });
+      assert.equal(saved.status, 200);
+      return moves.at(-1);
+    };
+    // Settings picks another place: it comes at nine there, and at nine here once they are back.
+    const there = await settle("America/New_York");
+    assert.equal(there?.ScheduleExpression, clock.ScheduleExpression);
+    assert.equal(there?.ScheduleExpressionTimezone, "America/New_York");
+    assert.equal((await settle("Asia/Kolkata"))?.ScheduleExpressionTimezone, "Asia/Kolkata");
+    // What waits in the Inbox when the brief is made.
+    await db.superuser(
+      `insert into inbox_item (org_id, person_id, session_id, interaction_id, kind, prompt)
+         select org_id, id, 'ses_elsewhere', 'i1', 'approval', 'Pay invoice 42?' from person`,
+    );
 
     // A hub that has just started has seen no schedule yet, and must still deliver.
     await stop();
@@ -242,8 +276,13 @@ describe("a morning brief", needsDatabase, () => {
     );
     queue.push(tick);
     const brief = await until("a brief", async () => {
-      const [row] = await db.superuser<{ day: string; items: { text: string }[]; kind: string }>(
-        `select b.brief_date::text as day, b.items, c.kind
+      const [row] = await db.superuser<{
+        day: string;
+        items: { text: string }[];
+        kind: string;
+        session: string;
+      }>(
+        `select b.brief_date::text as day, b.items, c.kind, b.session_id as session
            from brief b join conversation c on c.id = b.conversation_id`,
       );
       return row;
@@ -255,6 +294,26 @@ describe("a morning brief", needsDatabase, () => {
       ["Two invoices are due", "Reply to Grace"],
     );
     await until("the tick to be taken off the queue", () => deleted === 1);
+    // Learned from what they said in the chat before it, and not from the brief.
+    await until("the chat's words", () => memory.events.length > 0);
+    assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
+    assert.match(briefAsked, /Requested focus: invoices/);
+    assert.match(briefAsked, /Pay invoice 42\?/);
+    // Nobody is there to answer one, and a brief that waits is never sent.
+    assert.doesNotMatch(briefAsked, /"name":"ask_question"/);
+    await db.superuser("delete from inbox_item");
+    // Its chat, as the web app draws it: the hub's orders are nobody's message.
+    const facts = [];
+    const { sessions: kept } = new Client({ baseUrl: url, headers });
+    for await (const fact of kept.attach(brief.session).stream({ follow: false })) facts.push(fact);
+    const drawn = conversationOf(facts).messages.map(({ role, parts }) => [
+      role,
+      parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
+    ]);
+    assert.deepEqual(drawn, [
+      ["user", "My brief for 27 December"],
+      ["assistant", "- Two invoices are due\n- Reply to Grace"],
+    ]);
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);

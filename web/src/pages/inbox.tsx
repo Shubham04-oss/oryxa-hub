@@ -2,6 +2,7 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { inWords, Questions } from "../choice.tsx";
 import { frameChanged, useTimeZone } from "../data/frame.ts";
 import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
 import { datesIn } from "../data/settings.ts";
@@ -22,9 +23,10 @@ import { type Asked, PromptCard, wordsOf } from "./chat.tsx";
 export function useAnswers(refresh: () => void) {
   const [states, setStates] = useState<Record<string, AnswerState>>({});
   const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));
-  const respond = (id: string, given: Answer) => {
+  const respond = (item: OpenItem, given: Answer) => {
+    const { id } = item;
     set(id, "sending");
-    answer(id, given).then(
+    answer(item, given).then(
       (result) => {
         set(id, result === "already" ? "already" : "sent");
         refresh();
@@ -95,7 +97,15 @@ export function OpenItemCard(props: {
         inert={held === "new"}
         style={{ pointerEvents: held && "none" }}
       >
-        <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
+        {item.ask ? (
+          <Questions
+            asks={item.ask.questions}
+            state={props.state}
+            onAnswer={(said) => props.onAnswer({ text: inWords(item.ask?.questions ?? [], said) })}
+          />
+        ) : (
+          <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
+        )}
       </div>
       <p className="caption">
         {props.state !== "already" && `Waiting ${waited(item.since)}. `}
@@ -119,7 +129,7 @@ export function InboxView(props: {
   load: Load<Inbox>;
   retry: () => void;
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   return (
     <div className="page wide">
@@ -134,7 +144,7 @@ export function InboxView(props: {
 function Items(props: {
   inbox: Inbox;
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   const { open, decided } = props.inbox;
   const dates = datesIn(useTimeZone());
@@ -215,7 +225,7 @@ function Items(props: {
             // Into view, or with the list above it.
             moved={`${picks} ${open.length}`}
             state={props.states[item.id]}
-            onAnswer={(given) => props.onAnswer(item.id, given)}
+            onAnswer={(given) => props.onAnswer(item, given)}
           />
         </div>
       )}

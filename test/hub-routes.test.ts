@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
 import { emptySessionView, foldEvents } from "eve/events";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { vmIdFor } from "#lib/vm.ts";
@@ -50,6 +51,8 @@ type Answer = {
   waiting?: Record<string, unknown>[];
   brief?: unknown;
   schedule?: unknown;
+  failed?: unknown;
+  timeZone?: string;
   finished?: Record<string, unknown>[];
   tools?: string[];
 };
@@ -229,7 +232,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const ada = await newPerson();
     const frame = await ada.call("GET", "frame");
     assert.equal(frame.status, 200);
-    assert.deepEqual(frame.body, { displayName: null, inboxCount: 0, agentState: "idle" });
+    assert.deepEqual(frame.body, {
+      ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
+    });
   });
 
   test("the roster: the main agent first, then specialists; a removed one is gone", async () => {
@@ -1002,6 +1007,77 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
   });
 
+  test("the frame says what waits by its kind and its agent's name, and never a word of it", async () => {
+    const ada = await newPerson();
+    const chat = randomUUID();
+    const agent = await specialist(ada, "Lawyer");
+    await ada.call("PUT", `conversations/${chat}`, { title: "Secret plan", agent });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_law" });
+    await hears(ada, "ses_law", turnOf(...asks("int_1", SEND)));
+    // In no chat the hub lists, so the main one's, which has no name yet.
+    await hears(ada, "ses_new", turnOf(...asks("int_2", { kind: "question", prompt: "Which?" })));
+    const { waiting, brief } = (await ada.call("GET", "frame")).body;
+    const [{ id: second } = {}, { id: first } = {}] = waiting ?? [];
+    assert.deepEqual(waiting, [
+      { id: second, kind: "question", agent: "Your agent", conversationId: null },
+      { id: first, kind: "approval", agent: "Lawyer", conversationId: chat },
+    ]);
+    assert.equal(brief, null);
+  });
+
+  test("a question of the Mac's that the person wrote after, in the same turn, does not wait", async () => {
+    const ada = await newPerson();
+    const questions = [{ question: "Who for?", many: false, options: [] }];
+    let line = 0;
+    const at = (second: number, type: string, data: object) =>
+      ({
+        ...{ type, data },
+        meta: {
+          position: { line: line++, index: 0 },
+          endOfLine: true,
+          at: `2026-12-26T00:00:0${second}.000Z`,
+        },
+      }) as unknown as Fact;
+    const says = (second: number, deliveryId: string, text: string) => [
+      at(second, "delivery.admitted", { deliveryId }),
+      at(second, "delivery.consumed", {
+        ...{ deliveryId, turnId: "turn_1" },
+        parts: [{ kind: "text", text }],
+      }),
+    ];
+    const asked = (second: number, callId: string) => [
+      at(second, "call.requested", {
+        ...{ callId, capability: { name: "mac_ask", kind: "tool" }, owner: { runId: "run_1" } },
+        input: { text: "Who for?", questions },
+      }),
+    ];
+    const turn = (facts: () => Fact[]) => [
+      at(0, "session.started", {}),
+      at(1, "turn.started", { turnId: "turn_1", cause: { deliveryId: "d1" }, follows: null }),
+      ...says(1, "d1", "Write it"),
+      at(2, "model.requested", { runId: "run_1", owner: { turnId: "turn_1" } }),
+      ...facts(),
+      at(9, "turn.settled", { turnId: "turn_1", outcome: "completed" }),
+    ];
+    await hears(
+      ada,
+      "ses_said",
+      turn(() => [...asked(3, "q1"), ...says(4, "d2", "Investors")]),
+    );
+    assert.deepEqual((await ada.call("GET", "inbox")).body.open, []);
+    // Asked again after what they wrote, twice the same: it waits, once.
+    const again = () => [
+      ...[...asked(3, "q1"), ...says(4, "d2", "Hm")],
+      ...[...asked(5, "q2"), ...asked(6, "q3")],
+    ];
+    await hears(ada, "ses_asks", turn(again));
+    const { open } = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual(
+      open?.map(({ prompt, ask }) => [prompt, ask]),
+      [["Who for?", { session: "ses_asks", questions }]],
+    );
+  });
+
   test("one that ended without the person's answer is not listed as decided", async () => {
     const ada = await newPerson();
     const facts = asks("int_1", SEND);
@@ -1228,7 +1304,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("today: the brief of this day where the person is, and what finished this week", async () => {
     const ada = await newPerson();
     const empty = (await ada.call("GET", "today")).body;
-    assert.deepEqual(empty, { waiting: [], brief: null, schedule: "unavailable", finished: [] });
+    assert.deepEqual(empty, {
+      ...{ waiting: [], brief: null, failed: null, timeZone: "", finished: [] },
+      schedule: "unavailable",
+    });
     // Kiritimati is a day ahead of Pago Pago at every hour, so one of the two briefs is not today's.
     await superuser(
       `update person set time_zone = 'Pacific/Kiritimati' where id = '${ada.person}'`,
@@ -1309,6 +1388,47 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       time: "09:05",
       days: [1, 5],
     });
+    // What it looks at first, and why it would be skipped: both as agent/schedules/brief.ts has them.
+    await superuser(
+      `update schedule set payload = '{"envelope": {"payload": {"focus": "invoices"}}}'
+        where person_id = '${ada.person}'`,
+    );
+    const quiet = (start: string, end: string) =>
+      superuser(
+        `update profile set quiet_start = ${start}, quiet_end = ${end} where person_id = '${ada.person}'`,
+      );
+    const schedule = async () => (await ada.call("GET", "today")).body.schedule;
+    const plain = { time: "09:05", days: [1, 5], focus: "invoices" };
+    assert.deepEqual(await schedule(), plain);
+    await quiet("'22:00'", "'09:30'");
+    assert.deepEqual(await schedule(), { ...plain, skipped: "quiet" });
+    await quiet("null", "null");
+    const main = `where kind = 'main' and person_id = '${ada.person}'`;
+    await superuser(`update agent set paused_at = now() ${main}`);
+    assert.deepEqual(await schedule(), { ...plain, skipped: "off" });
+    await superuser(`update agent set paused_at = null ${main}`);
+
+    // Today's failed: it says so, and leads to its chat once there is one. Yesterday's is over.
+    const failed = async () => (await ada.call("GET", "today")).body.failed;
+    const [{ id: scheduleId }] = (await superuser<{ id: string }>(
+      `select id from schedule where person_id = '${ada.person}'`,
+    )) as [{ id: string }];
+    const ran = (execution: string, days: number, status: string) =>
+      superuser(
+        `insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${scheduleId}', '${execution}', '${ada.org}', '${ada.person}',
+                 now() - interval '${days} days', '${status}')`,
+      );
+    await ran("tick:old", 2, "failed");
+    assert.equal(await failed(), null);
+    await ran("tick:new", 0, "failed");
+    assert.deepEqual(await failed(), { conversationId: null });
+    const chat = briefConversationId(scheduleId, "tick:new");
+    await superuser(
+      `insert into conversation (org_id, person_id, id, session_id, title, kind)
+       values ('${ada.org}', '${ada.person}', '${chat}', 'ses_failed', 'Brief', 'brief')`,
+    );
+    assert.deepEqual(await failed(), { conversationId: chat });
     // A new time is not a new choice of days.
     await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual(asked.pop()?.[1], { action: "set", time: "10:30", days: [1, 5] });
@@ -1317,6 +1437,17 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     output = { status: "refused", reason: "Their time zone is not known." };
     const refused = await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual([refused.status, refused.body.code], [409, "brief_refused"]);
+
+    // Turn on from a computer: its time zone is used only while the person has none.
+    output = { status: "on" };
+    const zone = async () => (await ada.call("GET", "today")).body.timeZone;
+    const mars = await ada.call("PUT", "brief", { time: "09:00", timeZone: "Mars/Olympus" });
+    assert.deepEqual([mars.status, mars.body.code], [400, "invalid_brief"]);
+    assert.equal(await zone(), "");
+    await ada.call("PUT", "brief", { time: "09:00", timeZone: "Asia/Kolkata" });
+    assert.equal(await zone(), "Asia/Kolkata");
+    await ada.call("PUT", "brief", { time: "09:00", timeZone: "Europe/London" });
+    assert.equal(await zone(), "Asia/Kolkata");
   });
 
   test("a request from another site, or with no origin, is refused on every changing route", async () => {
@@ -1952,7 +2083,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("only those whose settings are there", async () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
-      assert.deepEqual([...(await tools())], ["read_page", "change_profile"]);
+      assert.deepEqual([...(await tools())], ["read_page", "ask_question", "change_profile"]);
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));
     });

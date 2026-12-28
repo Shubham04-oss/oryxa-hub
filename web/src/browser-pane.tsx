@@ -335,7 +335,10 @@ export function Away(props: {
         <h3>
           <span role="status">{props.waking ? "Waking up" : "Asleep"}</span>
         </h3>
-        <p>Your files and sign-ins are kept. It wakes when your agent needs it.</p>
+        <p>
+          Your files are kept. Some sites may ask you to sign in again. It wakes when your agent
+          needs it.
+        </p>
         {!props.waking && (
           <Button small onClick={props.onWake}>
             Wake it

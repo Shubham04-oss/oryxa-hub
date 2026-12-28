@@ -13,6 +13,7 @@ import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
+import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
@@ -26,6 +27,10 @@ const SEND = "gmail__GMAIL_SEND_EMAIL";
 const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
+/** And on these it asks which of two. */
+const ASK = "Ask me which";
+/** And on these it runs a command, after which eve reads a chat's files again. */
+const RUN = "Run a command";
 /** And on these it takes one more look for as long as it has tools. */
 const LOOP = "Never stop looking";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -68,6 +73,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
   let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
   let vm: Awaited<ReturnType<typeof startVmStandIn>>;
+  let memory: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
   let bus: Server;
   let gateway: Server;
   let eve: ChildProcess | undefined;
@@ -108,6 +114,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     workos = await startWorkosStandIn({ quiet: true });
     composio = await startComposioStandIn();
     vm = await startVmStandIn();
+    memory = await startAgentCoreMemoryStandIn();
     bus = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -137,10 +144,24 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
       const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
-      if (words.includes(LOOK) || words.includes(MAIL) || loops) {
+      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
-        const run = words.includes(MAIL) ? mail : look;
+        const which = {
+          name: "ask_question",
+          arguments: JSON.stringify({
+            question: "Which one?",
+            options: ["The hub", "The site"].map((label) => ({ label, description: "It." })),
+          }),
+        };
+        const bash = { name: "bash", arguments: '{"command":"ls"}' };
+        const run = words.includes(RUN)
+          ? bash
+          : words.includes(MAIL)
+            ? mail
+            : words.includes(ASK)
+              ? which
+              : look;
         const id = loops ? `call_${paid.length}` : "call_0";
         const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
@@ -178,6 +199,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SIGNUP_ALLOW: "example.com",
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
+        HUB_MEMORY_ID: MEMORY_ID,
+        HUB_MEMORY_ENDPOINT: memory.url,
         COMPOSIO_API_KEY: composio.settings.apiKey,
         COMPOSIO_API_URL: composio.settings.apiUrl,
         HUB_MODEL: "dynamic/any-route",
@@ -216,11 +239,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await workos?.close();
     await composio?.close();
     await vm?.close();
+    await memory?.close();
     bus?.close();
     gateway?.close();
     await db?.drop();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // What a test left unanswered goes on waiting in the Inbox.
+    await db.superuser("delete from inbox_item");
     events.length = 0;
     downs.length = 0;
     composio.used.length = 0;
@@ -233,10 +259,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
   type Turn = Extract<Down, { type: "turn" }>;
 
   /** A chat whose first message goes to the person's Mac. */
-  async function begin(more = {}) {
+  async function begin(more = {}, message: unknown = "Go on") {
     const work = { "x-oryxa-work": "mac" };
     const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...work, ...more };
-    const began = await hub("POST", "session", { message: "Go on" }, seat);
+    const began = await hub("POST", "session", { message }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
     return { sessionId, ...follow(sessionId) };
   }
@@ -315,6 +341,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "connect_app",
       ],
       ...["eve__search", "eve__tool", "morning_brief"],
+      ...["person__forget", "person__list", "person__remember"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
@@ -351,6 +378,35 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { data } = await turn.event("turn.completed");
     assert.deepEqual("body" in data && [data.body, data.model], ["local", "mac/claude"]);
     await turn.event("approval.decided");
+  });
+
+  test("a card shows the names the app gave, from an answer too long for eve to keep", async () => {
+    const labels = Array.from({ length: 150 }, (_, n) => ({
+      id: `Label_${n}`,
+      name: `Label ${n}`,
+    }));
+    labels[12] = { id: "Label_12", name: "Invoices" };
+    // eve's own view of a chat drops an answer over 16,384 characters.
+    composio.state.data.GMAIL_LIST_LABELS = { labels, padding: "x".repeat(20_000) };
+    await db.superuser("update agent set permission = 'ask'");
+    const { sessionId, facts, step } = await begin();
+    const use = (call: string, name: string, input: object) => ({
+      ...{ type: "call", call, tool: "eve__tool" },
+      input: { name, input },
+    });
+    await step(1, [use("c1", "gmail__GMAIL_LIST_LABELS", {})]);
+    const input = { message_id: "m1", add_label_ids: ["Label_12"] };
+    await step(2, [use("c2", "gmail__GMAIL_ADD_LABEL_TO_EMAIL", input)]);
+    const card = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    assert.equal(
+      (card.data as Asked).request.prompt,
+      "Change an email's labels with Gmail?\nGmail named Label_12 “Invoices”.\n\n" +
+        "Message id: m1\nAdd label ids: Label_12",
+    );
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    composio.state.data = {};
   });
 
   /** The stand-in machine's picture of a look, which is what it was asked. */
@@ -547,7 +603,47 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.match(JSON.stringify(down.output), /Made from the Mac/);
   });
 
-  type Item = { id: string; prompt: string; conversationId: string };
+  test("a file they attached is told once, wherever Claude works, and never as one it has", async () => {
+    const png =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const file = (filename: string, mediaType: string, data: string) => ({
+      ...{ type: "file", filename, mediaType, data },
+    });
+    const message = [
+      { type: "text", text: "Read these" },
+      file("a.png", "image/png", png),
+      file("b.csv", "text/csv", `data:text/csv;base64,${btoa("a,b")}`),
+    ];
+    for (const [work, words] of [
+      [
+        "mac",
+        /^\(They attached "(a\.png|b\.csv)"\. You did not get it: files do not reach you here\.\)$/,
+      ],
+      [
+        "cloud",
+        /^\(They attached "(a\.png|b\.csv)"\. You did not get it with this message\. It is on their cloud computer: \/workspace\/\S+\)$/,
+      ],
+    ] as const) {
+      const { step } = await begin({ "x-oryxa-work": work }, message);
+      const down = await step(1, [{ type: "end", end: "done" }]);
+      const [said, ...files] = down.type === "turn" ? down.text.split("\n\n") : [];
+      assert.equal(said, "Read these");
+      assert.deepEqual(
+        files.map((line) => words.exec(line)?.[1]),
+        ["a.png", "b.csv"],
+        files.join(),
+      );
+    }
+  });
+
+  type Item = {
+    id: string;
+    kind: string;
+    prompt: string;
+    conversationId: string;
+    options: { id: string }[];
+    ask?: object;
+  };
   const look = async <Answer>(path: string) =>
     (await (await hub("GET", `hub/${path}`)).json()) as Answer;
   /** Asks the hub until it says so: its hooks run a moment after the chat has heard. */
@@ -594,6 +690,111 @@ describe("a turn on their own Mac", needsDatabase, () => {
     );
   });
 
+  test("our cloud asks with choices, and an answer from the Inbox goes to it", async () => {
+    const began = await hub("POST", "session", { message: ASK });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const [item] = open as [Item];
+    assert.deepEqual([open.length, item.kind, item.prompt], [1, "question", "Which one?"]);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    const [, site] = item.options;
+    const given = await hub("POST", `hub/inbox/${item.id}`, { optionId: site?.id });
+    assert.deepEqual(await given.json(), { ok: true, status: "ok" });
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    assert.match(paid.at(-1) ?? "", /The site/);
+    assert.match(paid.at(-1) ?? "", /"name":"ask_question"/);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 0);
+  });
+
+  test("what their own Claude asks waits in the Inbox, and one answer from there goes to it", async () => {
+    const { sessionId, facts, step } = await begin();
+    const questions = [
+      { question: "Who for?", many: false, options: [{ label: "Investors", description: "" }] },
+      { question: "What in it?", many: true, options: [] },
+    ];
+    const text = "Who for?\n- Investors\n\nWhat in it?";
+    await step(1, [
+      { type: "ask", ask: "q1", text, questions },
+      { type: "end", end: "done" },
+    ]);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const [item] = open as [Item];
+    assert.deepEqual(
+      [open.length, item.kind, item.prompt, item.ask],
+      [1, "question", text, { session: sessionId, questions }],
+    );
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    // A page from before this one knows no such question: its answer is refused, and nothing is lost.
+    const older = await hub("POST", `hub/inbox/${item.id}`, { text: "Investors" });
+    assert.equal(older.status, 409);
+
+    const answer = "Who for?\nInvestors\n\nWhat in it?\nThe price";
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const respond = (more = {}, message = answer) =>
+      hub(
+        "POST",
+        `session/${sessionId}`,
+        { message },
+        { ...seat, "x-oryxa-answers": item.id, ...more },
+      );
+    // Their Mac is not there: refused, and it goes on waiting.
+    assert.equal((await respond({ "x-oryxa-mac": "b2".repeat(32) })).status, 409);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    // Two windows at once: one answer, and never a second message.
+    const both = await Promise.all([respond(), respond()]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [202, 409]);
+    const madeUp = await respond({ "x-oryxa-answers": "not-an-id" });
+    assert.deepEqual(((await madeUp.json()) as { code: string }).code, "not_asked");
+    const down = await until("the answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === answer),
+    );
+    assert.equal((await respond({}, "Again")).status, 409);
+    await step(down.at, [
+      { type: "text", text: "Written." },
+      { type: "end", end: "done" },
+    ]);
+    await until("its end", () => facts.filter(({ type }) => type === "turn.settled")[1]);
+    assert.equal(downs.filter(({ type }) => type === "turn").length, 2);
+    assert.equal(paid.length, 0);
+    const { decided } = await look<{ decided: { title: string; choice: string }[] }>("inbox");
+    assert.deepEqual([decided[0]?.title, decided[0]?.choice], ["Who for?", "Investors, The price"]);
+  });
+
+  test("a message in the chat answers what the Mac asked, one sent before its reply is over too", async () => {
+    const { sessionId, facts, step } = await begin();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const ask = (id: string) => ({
+      ...{ type: "ask", ask: id, text: "Who for?" },
+      questions: [{ question: "Who for?", options: [], many: false }],
+    });
+    await step(1, [ask("q1"), { type: "end", end: "done" }]);
+    await said("one", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 1);
+    await hub("POST", `session/${sessionId}`, { message: "Investors" }, seat);
+    await said("none", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 0);
+    const next = await until("the answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "Investors"),
+    );
+    await step(next.at, [ask("q2")]);
+    await until("the question", () => JSON.stringify(facts).includes("q2") || undefined, 5000);
+    await hub("POST", `session/${sessionId}`, { message: "Customers" }, seat);
+    await step(next.at, [{ type: "end", end: "done" }], 1);
+    const last = await until("the second answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "Customers"),
+    );
+    await step(last.at, [
+      { type: "text", text: "Done." },
+      { type: "end", end: "done" },
+    ]);
+    await until("its end", () => facts.filter(({ type }) => type === "turn.settled")[2]);
+    const { open, decided } = await look<{ open: Item[]; decided: { choice: string }[] }>("inbox");
+    assert.deepEqual(open, []);
+    assert.deepEqual(
+      decided.slice(0, 2).map(({ choice }) => choice),
+      ["Customers", "Investors"],
+    );
+  });
+
   test("a change asks on ask, and a no is told to the Mac and runs nothing", async () => {
     const turn = await using(DRAFT, email, "ask");
     await turn.answer(await turn.asked(), "deny");
@@ -623,6 +824,35 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
     return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
   }
+
+  test("a page that Claude found is opened after a yes to its whole address, on do anything too", async () => {
+    await db.superuser("update agent set permission = 'do_anything'");
+    const url = "https://irctc.example/book?from=DEL&to=BOM";
+    for (const [optionId, opened] of [
+      ["deny", false],
+      ["approve", true],
+    ] as const) {
+      const { sessionId, facts, step } = await begin();
+      const open = (call: string, more = {}) => ({
+        ...{ type: "call", call, tool: "browser_open", input: { url, on: "computer", ...more } },
+      });
+      await step(1, [open("c1")]);
+      const refused = await step(2, [open("c2", { ask: true })]);
+      assert.ok(refused.type === "result" && refused.isError);
+      assert.match(JSON.stringify(refused.output), /ask set to true/);
+      const card = await until("a question", () =>
+        facts.find(({ type }) => type === "interaction.opened"),
+      );
+      const { interactionId, request } = card.data as Asked;
+      assert.equal(request.prompt, `Open this page?\n${url}`);
+      const answers = [{ interactionId, optionId }];
+      assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+      const down = await step(3, [{ type: "end", end: "done" }]);
+      assert.ok(down.type === "result");
+      assert.equal(!down.isError, opened, JSON.stringify(down));
+      await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    }
+  });
 
   test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
     const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");
@@ -817,6 +1047,55 @@ describe("a turn on their own Mac", needsDatabase, () => {
   });
 
   // What the web app does when the person switches (web/src/pages/chat.tsx), and what it goes by.
+  test("what is forgotten is gone from a chat that is open, and only their own words are learned", async () => {
+    memory.reset();
+    const settled = (facts: Fact[], n: number) =>
+      until(`turn ${n}`, () => facts.filter(({ type }) => type === "turn.settled").length >= n);
+    const save = { content: "Home city is Pune" };
+    assert.equal((await hub("POST", "hub/memories", save)).status, 200);
+    const chat = await begin();
+    const told = (await chat.step(1, [
+      { type: "text", text: "Your file says API_BASE=internal-7" },
+      { type: "end", end: "done" },
+    ])) as Turn;
+    assert.deepEqual([told.text, told.history], ["Go on", []]);
+    assert.match(told.about, /They did not just say it[\s\S]+Home city is Pune/);
+    assert.match(told.about, /remember things about them/);
+    await settled(chat.facts, 1);
+
+    assert.equal((await hub("DELETE", "hub/memories")).status, 200);
+    paid.length = 0;
+    await hub("POST", `session/${chat.sessionId}`, { message: "Which city?" });
+    await settled(chat.facts, 2);
+    const asked = await until("our cloud", () => paid.at(-1));
+    assert.doesNotMatch(asked, /Pune/);
+    assert.match(asked, /Nothing was recalled for this message/);
+    // The hub's own note on a reply they stopped is none of their words either.
+    downs.length = 0;
+    await hub(
+      "POST",
+      `session/${chat.sessionId}`,
+      { message: "Again" },
+      {
+        ...{ "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" },
+      },
+    );
+    const again = await until("the Mac", () => downs.find(({ type }) => type === "turn"));
+    const { at } = again as Turn;
+    await chat.step(at, [{ type: "text", text: "SECRET half" }]);
+    await until("its words", () => JSON.stringify(chat.facts).includes("SECRET half"));
+    await hub("POST", `session/${chat.sessionId}/cancel`, {});
+    await settled(chat.facts, 3);
+    await hub("POST", `session/${chat.sessionId}`, { message: "Last one" });
+    await settled(chat.facts, 4);
+    await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
+    const learned = memory.events.flatMap(({ payload }) => payload);
+    assert.doesNotMatch(
+      JSON.stringify(learned),
+      /ASSISTANT|internal-7|From our cloud|SECRET|eve__search/,
+    );
+  });
+
   test("once the one who writes is stopped the other answers, and eve keeps who wrote what", async () => {
     const { sessionId, facts, step } = await begin();
     const began = await step(1, [{ type: "text", text: "I found thr" }]);
@@ -871,7 +1150,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       asked.flatMap(({ role, content }) => {
         const words =
           typeof content === "string" ? content : content.map(({ text }) => text).join();
-        return role === "system" || isCatalog(words) ? [] : [`${role}: ${words}`];
+        return role === "system" || isCatalog(words) || words.startsWith("<recalled")
+          ? []
+          : [`${role}: ${words}`];
       }),
       [
         ...["user: Go on", "assistant: I found thr", "user: And you?", "assistant: Three."],
@@ -1020,5 +1301,129 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("POST", `session/${waits.sessionId}`, { message: "Which three?" });
     await until("our cloud's answer", () => turns(waits).at(2));
     assert.ok(paid.at(0)?.includes("ee of them."), paid.at(0));
+  });
+
+  describe("a file they send", () => {
+    /** A PDF of so many pages, `bytes` long and a little more. */
+    const pdf = (pages: number, bytes: number) => {
+      const page = (_: unknown, n: number) => `${n + 1} 0 obj <</Type /Page /N ${n}>> endobj\n`;
+      const all = `%PDF-1.4\n${Array.from({ length: pages }, page).join("")}`;
+      return `${all}${" ".repeat(bytes)}\n%%EOF\n`;
+    };
+    const send = (session: string, text: string, name?: string, content = "a,b") => {
+      const mediaType = name?.endsWith(".pdf") ? "application/pdf" : "text/csv";
+      const data = `data:${mediaType};base64,${Buffer.from(content).toString("base64")}`;
+      const file = name ? [{ type: "file", filename: name, mediaType, data }] : [];
+      return hub("POST", session, { message: [{ type: "text", text }, ...file] });
+    };
+    /** A chat that begins with a file, and a way to go on with it. */
+    async function chat(...first: [text: string, name?: string, content?: string]) {
+      const began = await send("session", ...first);
+      const { sessionId } = (await began.json()) as { sessionId: string };
+      const { facts } = follow(sessionId);
+      let turns = 0;
+      /** How the next turn ended, what the page was told in it, and what the model was asked last. */
+      const answered = async () => {
+        const over = ({ type }: Fact) => type === "turn.settled" || type === "session.ended";
+        const end = await until(`turn ${turns + 1}`, () => facts.filter(over)[turns], 60_000);
+        turns += 1;
+        // The page shows what belongs to a turn in the reply of that turn.
+        const isMissed = ({ type, scope }: Fact) => type === "data.emitted" && scope?.turnId;
+        const missed = facts.splice(0).filter(isMissed);
+        facts.push(...Array.from({ length: turns }, () => end));
+        const asked = paid.splice(0).at(-1) ?? "";
+        return {
+          outcome: end.data.outcome,
+          missed: missed.map(({ data }) => data.value),
+          // A file's bytes as how many characters they are.
+          asked: asked.replace(/base64,([\w+/=]+)/g, (_, bytes: string) => `${bytes.length} long`),
+        };
+      };
+      const more = async (...next: [text: string, name?: string, content?: string]) => {
+        assert.equal((await send(`session/${sessionId}`, ...next)).status, 202);
+        return answered();
+      };
+      return { sessionId, first: await answered(), more };
+    }
+    after(() => {
+      vm.state.down = false;
+      vm.state.maxReadBytes = 2 * 1024 * 1024;
+    });
+
+    test("one the cloud computer cannot take is missed in words, and the chat goes on", async () => {
+      vm.state.down = true;
+      const { first, more } = await chat("What does it say?", "prices.csv");
+      assert.equal(first.outcome, "completed");
+      assert.match(first.asked, /What does it say\?/);
+      assert.match(first.asked, /prices\.csv did not reach your cloud computer/);
+      assert.doesNotMatch(first.asked, /Attached file/);
+      assert.deepEqual(first.missed, [{ name: "prices.csv", why: "not_stored" }]);
+
+      const second = await more("And now?");
+      assert.equal(second.outcome, "completed");
+      assert.match(second.asked, /did not reach your cloud computer/);
+      assert.deepEqual(second.missed, [], "the person was told already");
+
+      vm.state.down = false;
+      const again = await more("Here it is again.", "prices.csv");
+      assert.match(again.asked, /Attached file \/workspace\/\.eve\/attachments\/\w+\/prices\.csv/);
+      assert.doesNotMatch(again.asked, /did not reach/);
+      assert.deepEqual(again.missed, []);
+    });
+
+    for (const mib of [2, 8]) {
+      test(`one over 2 MB is read again after a command, by a computer that hands over ${mib}`, async () => {
+        vm.state.maxReadBytes = mib * 1024 * 1024;
+        const content = pdf(5, 3_000_000);
+        const whole = `${Buffer.from(content).toString("base64").length} long`;
+        const { first, more } = await chat("Read this.", "five.pdf", content);
+        assert.ok(first.asked.includes(whole), "the model has all of it");
+        const second = await more(RUN);
+        assert.equal(second.outcome, "completed");
+        assert.ok(second.asked.includes(whole), "and after a command still");
+
+        // Its computer away when the file is read again: named, and the chat goes on.
+        vm.state.down = true;
+        const third = await more(RUN);
+        vm.state.down = false;
+        assert.equal(third.outcome, "completed");
+        assert.match(third.asked, /five\.pdf \(application\/pdf\) It cannot be opened just now\./);
+        assert.ok(!third.asked.includes(whole));
+        assert.ok((await more(RUN)).asked.includes(whole), "back once the computer is");
+      });
+    }
+
+    test("a PDF too long for the model is named with its place, and the person is told", async () => {
+      const { first } = await chat("Sum it up.", "long.pdf", pdf(60, 700_000));
+      assert.equal(first.outcome, "completed");
+      assert.match(first.asked, /Sum it up\./);
+      assert.match(
+        first.asked,
+        /The file \/workspace\/\.eve\/attachments\/\w+\/long\.pdf is too long to be given to you whole/,
+      );
+      assert.deepEqual(first.missed, [{ name: "long.pdf", why: "not_read" }]);
+
+      // Nor is it there to be read in parts.
+      vm.state.down = true;
+      const lost = await chat("Sum it up.", "lost.pdf", pdf(60, 700_000));
+      vm.state.down = false;
+      assert.match(lost.first.asked, /lost\.pdf did not reach your cloud computer/);
+      assert.deepEqual(lost.first.missed, [{ name: "lost.pdf", why: "not_stored" }]);
+    });
+
+    test("one over 8 MB is refused before it is a message, and the chat goes on", async () => {
+      const { sessionId, more } = await chat("Hello");
+      const largest = await more("Keep it.", "whole.csv", "a".repeat(8 * 1024 * 1024));
+      assert.match(largest.asked, /Attached file \S+\/whole\.csv/);
+      const refused = await send(
+        `session/${sessionId}`,
+        "Read it.",
+        "big.csv",
+        "a".repeat(9_000_000),
+      );
+      assert.equal(refused.status, 413);
+      assert.match(((await refused.json()) as { error: string }).error, /big\.csv/);
+      assert.equal((await more("Still there?")).outcome, "completed");
+    });
   });
 });

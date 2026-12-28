@@ -12,6 +12,7 @@ import {
   clearMemories,
   deleteMemory,
   listMemories,
+  type Memories,
   type MemoryItem,
   saveMemory,
   updateMemory,
@@ -33,19 +34,24 @@ const MAX_MEMORY_LENGTH = 1000;
 
 /** Loads memories on mount and refreshes whenever the window regains focus. */
 export function useMemories(): [
-  Load<readonly MemoryItem[]>,
+  Load<Memories>,
   () => void,
   (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void,
 ] {
-  const [load, setLoad] = useState<Load<readonly MemoryItem[]>>({ state: "loading" });
+  const [load, setLoad] = useState<Load<Memories>>({ state: "loading" });
   const latest = useRef(0);
+  /** The read that "Loading" waits for: dropped, it would wait for good. */
+  const waited = useRef(0);
 
   const read = useCallback((showLoading: boolean) => {
     latest.current += 1;
     const mine = latest.current;
-    if (showLoading) setLoad({ state: "loading" });
+    if (showLoading) {
+      waited.current = mine;
+      setLoad({ state: "loading" });
+    }
     listMemories().then(
-      (items) => mine === latest.current && setLoad({ state: "ready", data: items }),
+      (data) => mine === latest.current && setLoad({ state: "ready", data }),
       (error) =>
         mine === latest.current &&
         setLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
@@ -63,13 +69,18 @@ export function useMemories(): [
   }, [read]);
 
   const retry = useCallback(() => read(true), [read]);
-  const update = useCallback(
-    (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) =>
-      setLoad((current) =>
-        current.state === "ready" ? { state: "ready", data: change(current.data) } : current,
-      ),
-    [],
-  );
+  const update = useCallback((change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => {
+    // A list asked for before this change does not know of it.
+    if (waited.current !== latest.current) latest.current += 1;
+    setLoad((current) =>
+      current.state === "ready"
+        ? {
+            state: "ready",
+            data: { ...current.data, memories: change(current.data.memories) },
+          }
+        : current,
+    );
+  }, []);
   return [load, retry, update];
 }
 
@@ -87,7 +98,7 @@ type PendingFocus =
 type UndoEntry = { key: number; item: MemoryItem };
 
 export function MemoryTab(props: {
-  load: Load<readonly MemoryItem[]>;
+  load: Load<Memories>;
   retry: () => void;
   onUpdate: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   timeZone?: string;
@@ -231,7 +242,7 @@ export function MemoryTab(props: {
         // Refresh in the background only if no newer mutation happened while this restore was in flight.
         listMemories().then(
           (fresh) => {
-            if (mutationEpoch.current === myEpoch) props.onUpdate(() => fresh);
+            if (mutationEpoch.current === myEpoch) props.onUpdate(() => fresh.memories);
           },
           () => undefined,
         );
@@ -250,7 +261,7 @@ export function MemoryTab(props: {
       undoStackRef.current = undoStackRef.current.filter((entry) => entry.key !== key);
       setUndoStack(undoStackRef.current);
       if (undoStackRef.current.length === 0) {
-        const firstId = props.load.state === "ready" ? props.load.data[0]?.id : undefined;
+        const firstId = props.load.state === "ready" ? props.load.data.memories[0]?.id : undefined;
         setPendingFocus(firstId ? { kind: "edit-button", id: firstId } : { kind: "heading" });
       } else {
         setPendingFocus({ kind: "undo" });
@@ -275,6 +286,11 @@ export function MemoryTab(props: {
       setPendingFocus({ kind: "heading" });
     } catch {
       setFailed("Could not forget everything. Try again.");
+      // Some of them may be gone all the same.
+      listMemories().then(
+        (left) => props.onUpdate(() => left.memories),
+        () => undefined,
+      );
     } finally {
       setClearing(false);
     }
@@ -351,12 +367,12 @@ export function MemoryTab(props: {
               </div>
             )}
 
-            {load.data.length === 0 ? (
+            {load.data.memories.length === 0 ? (
               <Empty>Nothing yet. It saves what matters as you talk.</Empty>
             ) : (
               <>
                 <ul className="memory-list" aria-label="Saved memories">
-                  {load.data.map((item) => {
+                  {load.data.memories.map((item) => {
                     const editing = editingId === item.id;
                     const saving = savingIds.has(item.id);
                     const deleting = deletingIds.has(item.id);
@@ -424,6 +440,10 @@ export function MemoryTab(props: {
                     );
                   })}
                 </ul>
+
+                {load.data.more && (
+                  <Notice>There are more than these. Forget everything removes them all.</Notice>
+                )}
 
                 <div className="memory-footer">
                   <Button

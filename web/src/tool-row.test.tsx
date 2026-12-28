@@ -54,6 +54,27 @@ describe("tool row", () => {
     expect(once).toMatchObject({ says: "Searched once", live: false, stack: ["search"] });
   });
 
+  it("shows the words it saved to memory", () => {
+    const save = (state: string) =>
+      call({
+        callId: "m",
+        name: "person__remember",
+        label: state === "completed" ? "Saved to memory" : "Saving to memory",
+        state,
+        input: { text: "Flies from Pune" },
+      });
+    expect(toolRow([save("completed")], false)).toMatchObject({
+      says: "Saved to memory: “Flies from Pune”",
+      changes: [{ label: "Saved", now: "Flies from Pune" }],
+      openable: true,
+    });
+    expect(says([search("a", "x"), save("completed")])).toBe(
+      "Searched once, saved to memory: “Flies from Pune”",
+    );
+    // Nothing is said to be saved that was not.
+    expect(says([save("failed")])).not.toContain("Pune");
+  });
+
   it("speaks the running call's own words while live, and counts the steps", () => {
     const reading = page("c", "https://ovhcloud.com", "running", "Reading ovhcloud.com");
     expect(toolRow([reading], true)).toMatchObject({ says: "Reading ovhcloud.com", live: true });
@@ -788,6 +809,77 @@ describe("tool row", () => {
     expect(says([cloud("e1", "edit_file", "Edit /workspace/a.ts"), declinedBash])).toBe(
       "Edited /workspace/a.ts, then you said no",
     );
+  });
+
+  const ran = (
+    command: string,
+    output: object | undefined = { exitCode: 0 },
+    more: { state?: string; network?: boolean; interaction?: object; callId?: string } = {},
+  ) =>
+    call({
+      callId: command,
+      name: "bash",
+      label: more.network ? "Ran a networked command" : "Ran a command",
+      state: "completed",
+      input: { command, network: more.network },
+      output,
+      ...more,
+    });
+
+  it("says a cloud command by its first line, running, done, stopped and refused", () => {
+    const running = ran("npm test", undefined, { state: "running" });
+    expect(toolRow([running], true)).toMatchObject({ says: "npm test", live: true });
+    expect(toolRow([running], false)?.steps[0]?.text).toBe("Stopped at npm test");
+    expect(toolRow([ran("npm test")], false)).toMatchObject({
+      says: "Ran npm test",
+      tail: undefined,
+      stack: ["terminal"],
+      steps: [{ text: "npm test" }],
+    });
+    // A word that also names a step on the Mac stays the command it is.
+    expect(says([ran("Edit notes.md")])).toBe("Ran Edit notes.md");
+    // The rest of a longer one is marked, never silently dropped.
+    expect(says([ran("\n  cd app\nrm -rf build\n")])).toBe("Ran cd app …");
+    expect(says([ran("x".repeat(20_000))])).toBe(`Ran ${"x".repeat(300)} …`);
+    const no = { state: "rejected", network: true };
+    const step = (outcome: string) =>
+      toolRow([ran("curl a.co", undefined, { ...no, interaction: { outcome } })], false)?.steps[0];
+    expect(step("declined")).toMatchObject({ text: "curl a.co", meta: "you said no" });
+    // As it was written, also where it begins the line.
+    expect(says([ran("curl a.co", undefined, no)])).toBe("curl a.co, refused");
+    expect(says([ran("npm test"), ran("npm run build")])).toBe("Ran 2 commands");
+  });
+
+  it("still says which command had the internet", async () => {
+    const online = ran("curl a.co", { exitCode: 0 }, { network: true });
+    expect(toolRow([online], false)).toMatchObject({ says: "Ran curl a.co", tail: "online" });
+    const row = toolRow([ran("npm test"), online], false);
+    expect(row?.steps.map((s) => s.meta)).toEqual([undefined, "online"]);
+  });
+
+  it("does not let a failed command, or one stopped at its limit, look like one that worked", () => {
+    const failed = ran("npm test", { exitCode: 2, stdout: "", stderr: "no" });
+    const cut = ran("sleep 500", { exitCode: 137, timedOut: true });
+    expect(toolRow([failed], false)).toMatchObject({
+      says: "Ran npm test",
+      tail: "ended with error 2",
+      stack: ["cross"],
+    });
+    expect(toolRow([cut], false)).toMatchObject({
+      says: "Ran sleep 500",
+      tail: "stopped after 2 minutes",
+      stack: ["stop"],
+    });
+    const online = ran("curl a.co", { exitCode: 6 }, { network: true });
+    expect(toolRow([online], false)?.tail).toBe("online, ended with error 6");
+
+    const row = toolRow([ran("ls"), failed, cut], false);
+    expect(row?.says).toBe("Ran 3 commands, 1 ended with an error, 1 stopped after 2 minutes");
+    expect(row?.steps.map(({ icon, tone, meta }) => [icon, tone, meta])).toEqual([
+      ["terminal", undefined, undefined],
+      ["cross", "bad", "ended with error 2"],
+      ["stop", "bad", "stopped after 2 minutes"],
+    ]);
   });
 
   it("ignores prototype property names like constructor__x instead of throwing", () => {

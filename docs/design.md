@@ -118,10 +118,11 @@ strictly by `[orgId, personId]` from verified session auth (`personOf`), never f
 
 - **Hybrid direct-record + event-capture strategy.** Every person has one `actorId = "<orgId>_<personId>"`
   and one slash-terminated root namespace `/users/<orgId>_<personId>/`. Explicit saves (`person__remember`,
-  Settings Undo) write direct records to `/users/<orgId>_<personId>/`; completed turns capture clean
-  person/assistant conversational text via `CreateEvent` (idempotent on eve's `operationId`, with recalled
-  memory, tool outputs and injected messages stripped, and skipping turns with no new person-authored
-  message—including Mac sleep-resume `reply()` continuations—or turns that invoked `person__forget`) so
+  Settings Undo) write direct records to `/users/<orgId>_<personId>/`; completed turns capture the person's
+  own words, and nothing the agent said, which may repeat a page, an email or a file on their Mac
+  (ORY-416), via `CreateEvent` (idempotent on eve's `operationId`, with recalled memory and injected
+  messages stripped, and skipping briefs, turns with no new person-authored message—including Mac
+  sleep-resume `reply()` continuations—and turns that used `person__forget` or `person__remember`) so
   AgentCore's built-in `SEMANTIC` and `USER_PREFERENCE` strategies extract durable facts and preferences
   into `/users/{actorId}/facts/` and `/users/{actorId}/preferences/`. Listing (`ListMemoryRecords`) and
   recall (`RetrieveMemoryRecords`) query via `namespacePath = "/users/<orgId>_<personId>/"` so direct and
@@ -131,13 +132,16 @@ strictly by `[orgId, personId]` from verified session auth (`personOf`), never f
   minimum relevance threshold).
 - **Fail-open recall, `seenAddress()` safety, complete deletion, and regional processing.**
   `recall["turn.started"]` queries `RetrieveMemoryRecords` via `namespacePath` with a 2.5 s timeout, fails
-  open on errors or stalls (logging sanitized `"memory: unavailable:"` only), returns stable record IDs,
-  and wraps every recalled record in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
+  open on errors or stalls (logging sanitized `"memory: unavailable:"` only), and returns one message
+  under one id, also when nothing came back, so that it takes the place of what the chat recalled before
+  and what is forgotten leaves an open chat with its next message. It is wrapped in `recalledMemory(...)` so `seenAddress()` (`agent/lib/read-page.ts`)
   never treats URLs from memory as person-given. `"Forget everything"` (`DELETE /eve/v1/hub/memories`) and
   `member.removed` delete every memory record under `/users/<orgId>_<personId>/` **and** purge all raw
-  conversational events for that `actorId` (`ListSessions` → `ListEvents` → `DeleteEvent`); stored records
-  and source events are removed immediately, though any already-queued AWS async extraction job can take
-  about a minute to settle. While the AgentCore Memory store sits in Mumbai (`ap-south-1`), AWS's built-in
+  conversational events for that `actorId` (`ListSessions` → `ListEvents` → `DeleteEvent`). The records are
+  gone before the answer. The events, which nothing reads back, go after it, at the pace AWS allows (20
+  deletions a second in the account): minutes for hundreds of chats, and a hub that restarts meanwhile
+  leaves the rest to expire after 90 days. An already-queued AWS extraction job can take about a minute
+  to settle. While the AgentCore Memory store sits in Mumbai (`ap-south-1`), AWS's built-in
   extraction strategies may route extraction inference across Asia-Pacific cross-region Bedrock profiles.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
@@ -165,6 +169,10 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
   As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
   test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30` (configured in `infra/envs/dev/ecs.tf`), it takes about 30 seconds.
+  One that had paused has no step to run again. The Mac still sends the rest, of a turn the new hub knows
+  nothing about, so the hub looks in that chat: where the last reply is the paused one, it refuses the
+  events, and the Mac dials again and is asked for all of that step. What the chat has of it is left out,
+  and the rest is posted as above.
 - **What it asks** (ORY-392). A question goes up as an `ask`: its choices, and the same in words. The hub
   saves both in the reply, as a call to `mac_ask` and the words after it. The chat draws a card from the
   call in place of the words, and sends the answer as the person's next message, in plain words, so
@@ -209,10 +217,11 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   the line dropped or the app restarted, the agent is told that the action may already have run and to
   check before trying again.
 
-Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them,
-and a hub that restarts while a Mac sleeps forgets the rest it waited for; the steps after a pause are not
-shown, and a call to the hub's tools there is refused, since its turn is over; an attached file is only
-named to the Mac's agent; and what it says unasked, once a reply is over, reaches no chat.
+Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them, a
+paused reply whose Mac app was opened again, with the hub restarted as well, keeps saying that the Mac is
+asleep; the steps after a pause are not shown, and a call to the hub's tools there is refused, since its
+turn is over; the Mac's agent does not get an attached file, and is told so, with where it is when it
+works on the cloud computer; and what it says unasked, once a reply is over, reaches no chat.
 
 The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
 nothing.
@@ -283,7 +292,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, agentState }`; `inboxCount` is how many approvals and questions are open | |
+| `GET frame` | `{ displayName, inboxCount, waiting, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -295,16 +304,16 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
-| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
-| `GET today` | `{ waiting, brief, schedule, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` or null; when it comes, `{ time, days }` (`days` null for every day), null for never, or `"unavailable"`; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
-| `PUT brief` | `{ time }` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed` |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, choice, at }` | |
+| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
+| `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
+| `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
 | `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own Claude or Codex what the Mac's agent gets. Only to show; what a message may use never comes from here | |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
 | `DELETE connections/:app` | `{ ok }`; the tokens are deleted at Composio first. `404 connection_not_found`, `502 apps_unavailable`, which changes nothing | `connection.disconnected` |
-| `GET memories` | `{ memories: [{ id, content, createdAt }] }`, newest first, up to 200. `502 memory_unavailable` | |
+| `GET memories` | `{ memories: [{ id, content, createdAt }], more }`, newest first, up to 200; `more` when there are others. `502 memory_unavailable` | |
 | `POST memories` | `{ content }` (1..1,000 chars, used by Settings Undo): `{ ok, memory }`. `400 invalid_memory`, `502 memory_unavailable` | `memory.saved` |
 | `PATCH memories/:id` | `{ content }`, verified in caller's namespace first: `{ ok, memory }`. `400 invalid_memory`, `404 memory_not_found`, `502 memory_unavailable` | `memory.changed` |
 | `DELETE memories/:id` | Verified in caller's namespace first: `{ ok }`. `404 memory_not_found`, `502 memory_unavailable` | `memory.deleted` |
@@ -325,6 +334,8 @@ files on the Mac; anything else, or nothing, has them on the cloud computer when
 says which conversation it is in, so that it goes to the right agent; one the person does not have answers
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
 and from then on the session says which it is, whatever the header says.
+`x-oryxa-answers: <inbox item id>`, on a message from the Inbox or Today, says that it answers what the
+person's own Claude or Codex asked there; `409 not_asked` when that no longer waits, and nothing is sent.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
@@ -340,6 +351,25 @@ answered; one that eve has ended, or can never go on with after an upgrade, is c
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
 place there cannot be pressed for its first 0.7 seconds.
+
+**Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
+in a brief, where nobody is there to answer. What the person's own Claude or Codex asks is no interaction
+of eve's: the hook copies a `mac_ask` that nothing followed once its turn is over, and the person's next
+message settles it. An answer to it from the Inbox is that message, sent on eve's own session route, since
+the Mac app puts its key on nothing else, so it needs no new Mac app. The hub takes the item before the
+message goes, so two windows send one. The hub never hears of three things: a question that is only words,
+from our cloud or an app too old to send its questions as such; one in the rest of a reply that paused
+while the Mac slept; and the Mac app's own sheet for a command outside the workspace, which that Mac alone
+may allow. The first two would take a reading of the words, the last an event from a new Mac app, and even
+then a yes only on that Mac.
+
+The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
+moment after the open chat asks or is answered (`web/src/notify.ts`). It tells of what came since its
+window opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and
+what a window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so
+that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
+notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
+told by the web app; the badge and Today show it when one opens.
 
 Not served yet: whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and
@@ -370,6 +400,13 @@ of `agent/lib/scheduler.ts`; what they share is kept on the process (`Symbol.for
 `test/brief-turn.test.ts` proves it on a real hub that has just restarted. Settled brief turns extract up to
 10 concise bullets into `brief` and publish `brief.sent` (IDs and item count only).
 
+The chat of a brief shows "My brief for 28 December" as the person's message. The hub's orders and the
+newest 10 items of their Inbox go beside it in eve's `context`, the items as JSON and marked as data,
+because they can quote what somebody else wrote. After every save of a profile, from Settings or by
+`change_profile`, `moveBriefToTimeZone` sets the brief's clock to the person's time zone, at the hour it
+had. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
+again makes up for it.
+
 ## 9. The person's cloud computer and browser
 
 Each person gets one isolated Cloudflare Container VM (`vm/`, `agent/lib/vm.ts`,
@@ -388,11 +425,22 @@ every minute, for a day at most.
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
-- **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
+- **Downloads.** What the person downloads in the cloud browser goes to `/workspace/Downloads`, where the
+  agent and Files find it: up to 8 MB a file and 32 MB in all, since `/workspace` is saved as one piece
+  held in memory. One that begins while the agent has the computer is not kept, unless the person gave it
+  back in the last 15 seconds.
+- **The files a person sends (ORY-415).** eve keeps each under `/workspace/.eve/attachments` and gives
+  pictures and PDFs to the model from there on every call. One may be up to 8 MB, the most the VM stores
+  at once: the box and the hub refuse a larger one before it is a message. One the VM could not take, or
+  a PDF too long for the model, does not end the chat: the model and the page are told which, and where
+  it is (`agent/lib/files.ts`).
+- **Three browser tools.** `browser_open` opens an address (one that the person's own Claude or Codex found
+  by searching, only after a yes to it: [auth.md](auth.md), section 3.4), `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
-  on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+  on its one page, and the Chromium profile is kept across sleeps in encrypted R2 backups. A site that
+  signs the person in only until the browser closes asks again after a sleep or a Stop, and the app says so.
 - **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
   presses, and every step answers with a picture of the screen after it. It is for what the page's text
   can't say, such as a drawing or a map, and for the Files window; Terminal is the person's. The

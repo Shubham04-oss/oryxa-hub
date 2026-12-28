@@ -11,6 +11,7 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/hooks/inbox.ts: insert into inbox_item",
     "none: a copy of eve's; approval.requested says so",
   ],
+  ["agent/hooks/inbox.ts: insert into inbox_item", "none: what the Mac asked, no approval"],
   ["agent/hooks/inbox.ts: update conversation", "none: the turn's own turn.completed says so"],
   ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],
@@ -67,6 +68,7 @@ const WRITES: [write: string, publishes: string][] = [
     "none: taken for one answer, which eve settles; approval.decided says so",
   ],
   ["agent/lib/inbox.ts: update inbox_item", "none: given back when the answer did not reach eve"],
+  ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",

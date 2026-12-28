@@ -50,16 +50,20 @@ export function useConnections(
 ] {
   const [load, setLoad] = useState<Load<readonly ConnectedApp[]>>({ state: "loading" });
   const latest = useRef(0);
+  const shown = useRef(false);
 
   const read = useCallback((showLoading: boolean) => {
     latest.current += 1;
     const mine = latest.current;
-    if (showLoading) setLoad({ state: "loading" });
+    const show = (next: Load<readonly ConnectedApp[]>) => {
+      if (mine !== latest.current) return;
+      shown.current = next.state === "ready";
+      setLoad(next);
+    };
+    if (showLoading) show({ state: "loading" });
     listConnections().then(
-      (apps) => mine === latest.current && setLoad({ state: "ready", data: apps }),
-      (error) =>
-        mine === latest.current &&
-        setLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
+      (apps) => show({ state: "ready", data: apps }),
+      (error) => show({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
     );
   }, []);
 
@@ -77,8 +81,11 @@ export function useConnections(
 
   const retry = useCallback(() => read(true), [read]);
   const update = useCallback(
-    (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) =>
-      setLoad((l) => (l.state === "ready" ? { state: "ready", data: change(l.data) } : l)),
+    (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => {
+      // A list asked for before this change does not know of it. With none shown, it is waited for.
+      if (shown.current) latest.current += 1;
+      setLoad((l) => (l.state === "ready" ? { state: "ready", data: change(l.data) } : l));
+    },
     [],
   );
   return [load, retry, update];
@@ -233,12 +240,27 @@ export function AppsView(props: {
                           </span>
                         )}
                       </span>
-                      {item.state === "connected" ? (
-                        <span className="settings-actions">
+                      <span className="settings-actions">
+                        {item.state === "connected" ? (
                           <span className="settings-ok">
                             <Icon name="check" />
                             Connected
                           </span>
+                        ) : (
+                          <Button
+                            small
+                            kind="do"
+                            waiting={props.connecting !== undefined}
+                            onClick={() => props.onConnect(item.app)}
+                          >
+                            {opening
+                              ? "Opening…"
+                              : item.state === "needs_reconnect"
+                                ? "Reconnect"
+                                : "Connect"}
+                          </Button>
+                        )}
+                        {item.state !== "not_connected" && (
                           <Button
                             small
                             waiting={props.disconnecting === item.app}
@@ -246,21 +268,8 @@ export function AppsView(props: {
                           >
                             Disconnect
                           </Button>
-                        </span>
-                      ) : (
-                        <Button
-                          small
-                          kind="do"
-                          waiting={props.connecting !== undefined}
-                          onClick={() => props.onConnect(item.app)}
-                        >
-                          {opening
-                            ? "Opening…"
-                            : item.state === "needs_reconnect"
-                              ? "Reconnect"
-                              : "Connect"}
-                        </Button>
-                      )}
+                        )}
+                      </span>
                     </div>
                   );
                 })}
@@ -286,7 +295,7 @@ export function AppsView(props: {
           <Question
             title={`Disconnect ${confirming.name}?`}
             line={`Your agent will stop using ${confirming.name} until you connect it again.`}
-            no="Keep connected"
+            no={confirming.state === "connected" ? "Keep connected" : "Keep it"}
             yes="Disconnect"
             onNo={() => setConfirming(undefined)}
             onYes={() => {

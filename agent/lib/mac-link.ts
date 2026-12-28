@@ -208,6 +208,8 @@ type LiveLink = {
   called: Set<string>;
   /** Turns to stop once the Mac is back. */
   owed: Set<string>;
+  /** Turns this hub has asked about, or looked up: of any other, one before a restart did. */
+  known: Set<string>;
   /** As the newest line brought it: a rest only ever comes, or is given up, on a line. */
   postRest?: PostRest;
 };
@@ -221,7 +223,12 @@ const keyOf = ({ orgId, personId }: Owner) => `${orgId}:${personId}`;
 function linkOf(person: Owner): LiveLink {
   const known = links.get(keyOf(person));
   if (known) return known;
-  const link: LiveLink = { waiting: new Map(), called: new Set(), owed: new Set() };
+  const link: LiveLink = {
+    waiting: new Map(),
+    called: new Set(),
+    owed: new Set(),
+    known: new Set(),
+  };
   links.set(keyOf(person), link);
   return link;
 }
@@ -363,6 +370,15 @@ export function deliver(person: Owner, macKey: string | null, events: readonly U
   return true;
 }
 
+/** The steps these events are of whose turns this hub knows nothing about. Told of each only once. */
+export const strangers = (person: Owner, events: readonly Up[]) => {
+  const { known } = linkOf(person);
+  const steps = new Map(events.map(({ turn, at }) => [turn, { turn, at }]));
+  return [...steps.values()].filter(({ turn }) => !known.has(turn));
+};
+/** This turn was looked up: nothing in it waits for its Mac. */
+export const passOver = (person: Owner, turn: string) => void linkOf(person).known.add(turn);
+
 export type Asking = ReturnType<typeof askMac>;
 
 /**
@@ -372,12 +388,13 @@ export type Asking = ReturnType<typeof askMac>;
  * whose answer is the turn's next step.
  *
  * Once asleep, the wait goes on, for `hearRest`: `refuse` answers a call that has no turn left to run
- * it, and `rest` posts what was still to say.
+ * it, and `rest` posts what was still to say. `asleep` is for one that had paused before a restart.
  */
-export function askMac(person: Owner, step: Step, hear: (event: Heard) => void) {
+export function askMac(person: Owner, step: Step, hear: (event: Heard) => void, asleep?: true) {
   const link = linkOf(person);
   const { turn } = step;
-  const waiting: Waiting = { step, hear, next: 1 };
+  const waiting: Waiting = { step, hear, next: 1, ...(asleep && { asleep }) };
+  link.known.add(turn);
   link.called.delete(turn);
   clearTimeout(link.waiting.get(turn)?.timer);
   link.waiting.set(turn, waiting);

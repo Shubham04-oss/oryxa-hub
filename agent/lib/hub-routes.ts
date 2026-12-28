@@ -25,7 +25,7 @@ import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
-import { answerItem, type Given, inboxOf } from "#lib/inbox.ts";
+import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
 import {
   browsesAt,
   deliver,
@@ -36,8 +36,11 @@ import {
   type PostRest,
   pageBody,
   SEATS,
+  strangers,
   upBody,
 } from "#lib/mac-link.ts";
+import { pickUp } from "#lib/mac-model.ts";
+import { moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { VmUnavailable } from "#lib/vm.ts";
@@ -532,14 +535,18 @@ function answerIn(input: Record<string, unknown>): Given {
   return { text: text.trim() };
 }
 
-/** When the brief comes, or null to stop it. */
-function briefTimeIn(input: Record<string, unknown>): string | null {
-  const { time } = input;
-  if (strictKeys(input, ["time"]) && time === null) return null;
-  if (!strictKeys(input, ["time"]) || typeof time !== "string" || !TIME.test(time)) {
+/** When the brief comes, or null to stop it, and the time zone of the computer it is set on. */
+function briefIn(input: Record<string, unknown>): { time: string | null; timeZone?: string } {
+  const { time, timeZone } = input;
+  if (strictKeys(input, ["time"]) && time === null) return { time };
+  if (!strictKeys(input, ["time", "timeZone"]) || typeof time !== "string" || !TIME.test(time)) {
     throw refuse(400, "invalid_brief", "A brief comes at a time, such as 09:00.");
   }
-  return time;
+  if (timeZone === undefined) return { time };
+  if (typeof timeZone !== "string" || !isTimeZone(timeZone)) {
+    throw refuse(400, "invalid_brief", "That is not a time zone, such as Asia/Kolkata.");
+  }
+  return { time, timeZone };
 }
 
 /** What Composio's verifier put in the address the person came back to. */
@@ -621,18 +628,28 @@ export function hubHandlers(
   return {
     frame: route(async (_request, person) => {
       // person's policy shows the whole org, so the id picks this person's display_name.
-      const [row] = await transaction(person, (query) =>
-        query<{ name: string | null; paused: boolean | null; open: number }>(
+      const { row, waiting } = await transaction(person, async (query) => {
+        const [row] = await query<{
+          name: string | null;
+          paused: boolean | null;
+          open: number;
+          brief: string | null;
+        }>(
           `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
                    where kind = 'main' and removed_at is null) as paused,
-                  (select count(*)::int from inbox_item where status = 'open') as open`,
+                  (select count(*)::int from inbox_item where status = 'open') as open,
+                  (select conversation_id from brief order by brief_date desc limit 1) as brief`,
           [person.personId],
-        ),
-      );
+        );
+        return { row, waiting: await newsOf(query) };
+      });
       return answer(200, {
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
+        // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
+        waiting,
+        brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
       });
     }),
@@ -777,6 +794,7 @@ export function hubHandlers(
       const whole = await body(request);
       const event = await saveProfile(person, () => whole);
       if (event) waitUntil(publish(event));
+      await moveBriefToTimeZone(person);
       return answer(200, { ok: true });
     }),
 
@@ -865,8 +883,17 @@ export function hubHandlers(
 
     today: route(async (_request, person) => answer(200, await todayOf(person))),
 
-    saveBrief: route(async (request, person, { invokeTool }: ToolContext) => {
-      await saveBrief(person, briefTimeIn(await body(request)), invokeTool);
+    saveBrief: route(async (request, person, { invokeTool, waitUntil }: ToolContext) => {
+      const { time, timeZone } = briefIn(await body(request));
+      if (timeZone) {
+        // Theirs, once they have one, is never that of the computer they happen to be at.
+        const event = await saveProfile(person, (current) => ({
+          ...current,
+          timeZone: current.timeZone || timeZone,
+        }));
+        if (event) waitUntil(publish(event));
+      }
+      await saveBrief(person, time, invokeTool);
       return answer(200, { ok: true });
     }),
 
@@ -983,11 +1010,15 @@ export function hubHandlers(
     }),
 
     /** What the person's Claude or Codex does there, for the turn that waits on it. */
-    macEvents: route(async (request, person) => {
+    macEvents: route(async (request, person, { attachSession }: SessionContext) => {
       const macKey = request.headers.get(MAC_HEADER);
       if (!isLive(person, macKey)) throw noMac();
       const { success, data } = upBody.safeParse(await body(request));
       if (!success) throw refuse(400, "invalid_events", "The hub does not take those events.");
+      for (const step of strangers(person, data.events)) {
+        // Refused, the app keeps what it said, dials again, and is asked for all of that step.
+        if (await pickUp(person, step, attachSession, request.signal)) throw noMac();
+      }
       if (!deliver(person, macKey, data.events)) throw noMac();
       return answer(200, { ok: true });
     }),

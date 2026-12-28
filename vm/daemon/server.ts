@@ -3,15 +3,15 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { type AddressInfo, createConnection, type Socket } from "node:net";
 import { hostname } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, extname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { BrowserContext, ElementHandle, Page } from "playwright-core";
+import type { BrowserContext, Download, ElementHandle, Page } from "playwright-core";
 import type { RawData, WebSocket as WsSocket } from "ws";
 import { checkOutboundUrl } from "../src/auth.ts";
 import { alive, createDesktop } from "./desktop.ts";
@@ -19,6 +19,7 @@ import { asks, createHands, isSecret, learnToAsk, noteLeaving, PageRefused, SCRE
 import {
   confinePathForRoots,
   executeFsOperation,
+  FS_MAX_WRITE_BYTES,
   type FsOperation,
   type FsResult,
   PathRefused,
@@ -57,6 +58,10 @@ const BLOCKED_EXEC_ENV_KEYS = new Set([
   "ENV",
 ]);
 const FS_WORKER_TIMEOUT_MS = 60_000;
+// `/workspace` is saved as one piece, held in memory (src/user-vm.ts): too much in it, and none is.
+const DOWNLOADS_MAX_BYTES = 32 * 1024 * 1024;
+/** How long after the person gave the computer back a download may still be one they asked for. */
+const LATE_DOWNLOAD_MS = 15_000;
 const OPENBOX_CONFIG = fileURLToPath(new URL("../desktop/openbox.xml", import.meta.url).href);
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
@@ -237,6 +242,18 @@ export function validateTarListing(listing: string): void {
     const memberClean = normalizeArchiveMember(rest);
     if (memberClean) assertNoSymlinkAncestor(memberClean);
   }
+}
+
+/** The name a site gave a download, made safe to be a file's, and free among those that are `there`. */
+export function downloadName(suggested: string, there: ReadonlySet<string>): string {
+  const clean = suggested.replace(/[\p{C}/\\]/gu, "_").replace(/^[.\s-]+/, "").trim() || "download";
+  const kind = Buffer.byteLength(extname(clean)) <= 20 ? extname(clean) : "";
+  const stem = clean.slice(0, clean.length - kind.length);
+  // A disk takes 255 bytes, and a letter may be four of them.
+  const base = Buffer.from(stem).subarray(0, 200).toString("utf8").replace(/\ufffd+$/, "");
+  let name = base + kind;
+  for (let n = 2; there.has(name); n++) name = `${base} (${n})${kind}`;
+  return name;
 }
 
 /** Builds Chromium launch arguments for Playwright's private debugging pipe (ZERO TCP ports). */
@@ -478,6 +495,9 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
   const currentControl = (): Control => control;
   /** How often the agent has got the computer back: what the person asked for before that is off. */
   let givenBack = 0;
+  let givenBackAt = Number.NEGATIVE_INFINITY;
+  const downloading = new Set<Promise<void>>();
+  let keeping: Promise<unknown> = Promise.resolve();
   let shortcut: Promise<void> = Promise.resolve();
   let xvncProc: ChildProcess | null = null;
   let openboxProc: ChildProcess | null = null;
@@ -1345,6 +1365,42 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     return screenStartPromise;
   }
 
+  /** Puts a download where the agent and Files find it, before the browser closes and drops it. */
+  async function keepDownload(download: Download): Promise<void> {
+    const file = await download.path();
+    const { size } = await stat(file);
+    const folder = resolve(workspaceRoot, "Downloads");
+    const keep = async () => {
+      const { body } = await runFsOp("list", { path: folder });
+      const there = (body.entries ?? []) as { name: string; size: number }[];
+      const total = there.reduce((sum, one) => sum + one.size, size);
+      if (size > FS_MAX_WRITE_BYTES || total > DOWNLOADS_MAX_BYTES) throw new Error("too large");
+      const name = downloadName(download.suggestedFilename(), new Set(there.map((one) => one.name)));
+      // As the agent's user: a folder it had lead elsewhere must not lead into the browser's own.
+      const { status } = await runFsOp("write", {
+        path: resolve(folder, name),
+        contentBase64: (await readFile(file)).toString("base64"),
+      });
+      if (status !== 200) throw new Error(`status ${status}`);
+    };
+    // One after another, so that two of one name do not take the same.
+    const kept = keeping.then(keep);
+    keeping = kept.catch(() => {});
+    await kept;
+  }
+
+  /** Only what the person asked for: a page can send a file by itself. */
+  function keepDownloads(ctx: BrowserContext): void {
+    ctx.on("download", (download) => {
+      if (control !== "person" && Date.now() - givenBackAt > LATE_DOWNLOAD_MS) return;
+      const kept = keepDownload(download)
+        // Never the file's name or its site.
+        .catch((error) => console.error("[download] not kept:", String(error?.message).split("\n", 1)[0]))
+        .finally(() => downloading.delete(kept));
+      downloading.add(kept);
+    });
+  }
+
   async function launchBrowser(): Promise<BrowserContext> {
     await ensureScreenRunning();
     if (!browserContext) {
@@ -1365,6 +1421,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         env: buildBrowserEnv(),
       });
       noteLeaving(ctx);
+      keepDownloads(ctx);
       ctx.on("close", () => {
         if (browserContext === ctx) {
           browserContext = null;
@@ -1416,6 +1473,10 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         "The browser was closed just now, most likely as the person stopped the computer. Say so, and go on only if they ask.",
       ),
     );
+    // The browser drops what it downloaded as it closes, and a stop saves the files right after.
+    if (browserContext && downloading.size > 0) {
+      await Promise.race([Promise.all(downloading), delay(5_000)]);
+    }
     // Wait up to 3s for Chromium to flush its profile cleanly before shutting down Xvnc.
     if (browserContext) {
       const ctx = browserContext;
@@ -1562,6 +1623,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       control = body.control;
       if (control === "agent" && before === "person" && alive(xvncProc)) {
         givenBack += 1;
+        givenBackAt = Date.now();
         // A copy under way first, or it would land on the clipboard after that was emptied.
         await Promise.race([shortcut.then(() => desktop.forgetText()), delay(2_000)]);
       }

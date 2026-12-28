@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { frameChanges } from "./data/frame.ts";
 import type { Inbox, OpenItem } from "./data/inbox.ts";
+import { forgetSeat, keepSeat } from "./data/this-mac.ts";
 import type { Today } from "./data/today.ts";
 import { InboxPage, InboxView } from "./pages/inbox.tsx";
 import { TodayPage, TodayView } from "./pages/today.tsx";
@@ -33,7 +34,10 @@ const question: OpenItem = {
   freeform: true,
   conversationId: null,
 };
-const quiet: Today = { waiting: [], brief: null, schedule: null, finished: [] };
+const quiet: Today = {
+  ...{ waiting: [], brief: null, failed: null, schedule: null, finished: [] },
+  timeZone: "Asia/Kolkata",
+};
 
 /** A hub that answers each `METHOD path` with what `routes` says now, and what it was sent. */
 function fakeHub(routes: Record<string, unknown>) {
@@ -87,11 +91,67 @@ describe("today", () => {
   it("says when the brief comes, and on which days", async () => {
     const daily = await today({ schedule: { time: "09:00", days: null } });
     expect(daily).toContain("No brief yet today.");
-    expect(daily).toContain("It comes at 09:00, every day.");
+    expect(daily).toContain("It comes at 09:00 Kolkata time, every day.");
     expect(daily).toContain("Change the time");
     expect(daily).toContain("Turn off");
     const some = await today({ schedule: { time: "09:05", days: [1, 5] } });
-    expect(some).toContain("It comes at 09:05 on Mon, Fri.");
+    expect(some).toContain("It comes at 09:05 Kolkata time on Mon, Fri.");
+  });
+
+  it("promises no brief that will be skipped, and says why", async () => {
+    const at = { time: "09:00", days: null };
+    const hushed = await today({ schedule: { ...at, skipped: "quiet" } });
+    expect(hushed).toContain("in your quiet hours, so it will not come");
+    const off = await today({ schedule: { ...at, skipped: "off" } });
+    expect(off).toContain("your main agent is off, so it will not come");
+    for (const html of [hushed, off]) {
+      expect(html).toContain("No brief today.");
+      expect(html).not.toContain("It comes at");
+      expect(html).not.toContain("No brief yet");
+    }
+  });
+
+  it("says when today's brief failed, and leads to its chat", async () => {
+    const schedule = { time: "09:00", days: null };
+    const html = await today({ schedule, failed: { conversationId: "b9" } });
+    expect(html).toContain("Today’s brief did not work.");
+    expect(html).toContain('href="/chat/b9"');
+    expect(html).not.toContain("No brief yet");
+    // It failed before it had a chat.
+    const early = await today({ schedule, failed: { conversationId: null } });
+    expect(early).toContain("Today’s brief did not work.");
+    expect(early).not.toContain("/chat/");
+  });
+
+  it("shows a brief's Markdown as the chat does, and what it looks at first", async () => {
+    const html = await today({
+      brief: {
+        conversationId: "b1",
+        items: ["**Invoice 42** is due, see [it](https://x.test/42)"],
+      },
+      schedule: { time: "09:00", days: null, focus: "invoices" },
+    });
+    expect(html).toContain("<strong>Invoice 42</strong>");
+    expect(html).toContain('href="https://x.test/42"');
+    expect(html).toContain("It looks at this first: invoices");
+  });
+
+  it("turns on in this computer's time zone while the person has none, and says so", async () => {
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const routes: Record<string, unknown> = {
+      "GET today": { ...quiet, timeZone: "" },
+      "PUT brief": { ok: true },
+    };
+    const sent = fakeHub(routes);
+    const page = await draw(<TodayPage />);
+    expect(page.textContent).toContain("Your time zone is not set, so this computer’s is used: ");
+    const schedule = { time: "09:00", days: null };
+    routes["GET today"] = { ...quiet, timeZone: here, schedule };
+    await press("button", "Turn on");
+    expect(sent.pop()).toEqual(["PUT brief", { time: "09:00", timeZone: here }]);
+    // The rest of the app reads the new zone too.
+    expect(counted).toBe(1);
+    expect(page.textContent).not.toContain("is not set");
   });
 
   it("offers no time where briefs are not switched on", async () => {
@@ -131,7 +191,7 @@ describe("today", () => {
     routes["GET today"] = { ...quiet, schedule: { time: "10:15", days: null } };
     await press("button", "Turn on");
     expect(sent.pop()).toEqual(["PUT brief", { time: "10:15" }]);
-    expect(page.textContent).toContain("It comes at 10:15, every day.");
+    expect(page.textContent).toContain("It comes at 10:15 Kolkata time, every day.");
 
     routes["PUT brief"] = Response.json({ ok: false, code: "brief_refused" }, { status: 409 });
     await type(box(), "23:00");
@@ -194,6 +254,81 @@ describe("inbox", () => {
     expect(page.querySelector("[role=radio]")).not.toBeNull();
     expect(page.querySelector(".pick-own")).not.toBeNull();
     expect(page.querySelector('a[href^="/chat/"]')).toBeNull();
+  });
+
+  describe("what their own Claude or Codex asks", () => {
+    const [who, what] = ["Who for?", "What in it?"];
+    const ask = {
+      session: "ses_1",
+      questions: [
+        { question: who, many: false, options: [{ label: "Investors", description: "" }] },
+        { question: what, many: true, options: [{ label: "The price", description: "" }] },
+      ],
+    };
+    const asked: OpenItem = {
+      ...{ ...question, id: "i4", tool: "mac_ask", options: [], conversationId: "c1", ask },
+      prompt: `${who}\n- Investors\n\n${what}\n- The price`,
+    };
+    /** Picks the first choice of each, presses Answer, and gives what went to eve and with which headers. */
+    async function answerIt(answer: Response) {
+      const inbox = "/eve/v1/hub/inbox";
+      let open = [asked];
+      const sent: [string, unknown, Record<string, string>][] = [];
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url === inbox) return Response.json({ open, decided: [] });
+        if (url.endsWith("/auth/me"))
+          return Response.json({
+            ...{ person: "u1", email: null, organization: { name: "" }, role: "member" },
+          });
+        if (!url.startsWith("/eve/v1/session/")) return Response.json({ ok: true });
+        const { "content-type": _, ...headers } = (init?.headers ?? {}) as Record<string, string>;
+        sent.push([url, JSON.parse(String(init?.body)), headers]);
+        if (answer.ok) open = [];
+        return answer;
+      });
+      const page = await draw(<InboxPage />);
+      for (const choice of ["Investors", "The price"])
+        await act(async () =>
+          [...page.querySelectorAll<HTMLElement>("label")]
+            .find((label) => label.textContent?.includes(choice))
+            ?.click(),
+        );
+      await press("button", "Answer", page);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await act(async () => {});
+      return { page, sent };
+    }
+    const words = `${who}\nInvestors\n\n${what}\nThe price`;
+    const taken = () => Response.json({ ok: true }, { status: 202 });
+
+    it("shows every question, and the answer is their next message in that chat", async () => {
+      const { page, sent } = await answerIt(taken());
+      const headers = { "x-oryxa-answers": "i4", "x-oryxa-chat": "c1" };
+      expect(sent).toEqual([["/eve/v1/session/ses_1", { message: words }, headers]]);
+      await vi.waitFor(() => expect(page.textContent).toContain("Nothing is waiting."));
+    });
+
+    it("goes to the one they picked on this Mac, where that one works", async () => {
+      window.thisMac = { browser: {} } as typeof window.thisMac;
+      keepSeat("u1", "claude", "mac");
+      onTestFinished(() => {
+        window.thisMac = undefined;
+        forgetSeat();
+      });
+      const { sent } = await answerIt(taken());
+      expect(sent[0]?.[2]).toMatchObject({ "x-oryxa-seat": "claude", "x-oryxa-work": "mac" });
+    });
+
+    it("says when it was answered elsewhere, or did not go through", async () => {
+      const no = (code: string) => Response.json({ ok: false, code }, { status: 409 });
+      const late = await answerIt(no("not_asked"));
+      await vi.waitFor(() => expect(late.page.textContent).toContain("no longer waiting"));
+      const away = await answerIt(no("mac_not_connected"));
+      await vi.waitFor(() =>
+        expect(away.page.textContent).toContain("Could not send your answer."),
+      );
+      expect(named("button", "Answer", away.page)).toBeDefined();
+    });
   });
 
   it("renders sending, sent, no longer waiting and did not go through, for both kinds", async () => {

@@ -24,9 +24,7 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
 - **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
-  in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number. The
-  count is always 0, since the hub serves no inbox and the Inbox page is hidden, so the badge stays
-  empty.
+  in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number.
 
 - **The menu bar's item** (ORY-407, `src/tray.ts`). The comet, with the app's state on its first line:
   Ready, Working, Needs your answer (one of [its cards](#the-hubs-chat-on-this-mac) waits for a yes),
@@ -331,12 +329,12 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A menu item to check for updates or restart into one now.
-- Attached files, in a chat answered on this Mac: it is only told their names.
+- Attached files, in a chat answered on this Mac: it is told their names, and that it did not get them.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - ⌘K search: the design draws it, but there is no screen for it yet.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
-  app keeps. The web app tells only of the chat it has open, and only those who turned that on.
+  app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.
 - A notification, with the window closed, for a yes that the hub asks for in the chat (its own tools and
   the person's apps): this Mac isn't told that the hub is asking.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload

@@ -6,6 +6,8 @@ import { useTimeZone } from "../data/frame.ts";
 import type { OpenItem } from "../data/inbox.ts";
 import { datesIn } from "../data/settings.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
+import { cityOf } from "../day.tsx";
+import { AgentText } from "../markdown.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -29,7 +31,8 @@ export function TodayPage() {
 
 const noBrief = (schedule: Today["schedule"]) => {
   if (schedule === "unavailable") return "Morning briefs are not switched on yet.";
-  return schedule ? "No brief yet today." : "No morning brief is set.";
+  if (!schedule) return "No morning brief is set.";
+  return schedule.skipped ? "No brief today." : "No brief yet today.";
 };
 
 export function TodayView(props: {
@@ -38,14 +41,14 @@ export function TodayView(props: {
   /** Reads it again without a blank page. */
   refresh: () => void;
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   const dates = datesIn(useTimeZone());
   return (
     <div className="page">
       <h1>Today</h1>
       <Loaded load={props.load} retry={props.retry}>
-        {({ waiting, brief, schedule, finished }) => (
+        {({ waiting, brief, failed, schedule, timeZone, finished }) => (
           <>
             <Waiting items={waiting} states={props.states} onAnswer={props.onAnswer} />
             <section className="section" aria-labelledby="brief-heading">
@@ -55,7 +58,9 @@ export function TodayView(props: {
                   <ul className="card rows">
                     {brief.items.map((text) => (
                       <li key={text} className="row">
-                        {text}
+                        <div className="row-main">
+                          <AgentText text={text} />
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -63,11 +68,18 @@ export function TodayView(props: {
                     Open the brief
                   </Link>
                 </>
+              ) : failed ? (
+                <Failed chat={failed.conversationId} />
               ) : (
                 <Empty>{noBrief(schedule)}</Empty>
               )}
               {schedule !== "unavailable" && (
-                <BriefTime key={schedule?.time} schedule={schedule} refresh={props.refresh} />
+                <BriefTime
+                  key={schedule?.time}
+                  schedule={schedule}
+                  timeZone={timeZone}
+                  refresh={props.refresh}
+                />
               )}
             </section>
             <section className="section" aria-labelledby="finished-heading">
@@ -100,17 +112,40 @@ export function TodayView(props: {
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const comesAt = ({ time, days }: Schedule) =>
-  `It comes at ${time}${days ? ` on ${days.map((day) => DAYS[day]).join(", ")}` : ", every day"}.`;
+const WHY = { quiet: "that is in your quiet hours", off: "your main agent is off" };
+
+const comesAt = ({ time, days, skipped }: Schedule, timeZone: string) => {
+  const at = timeZone ? `${time} ${cityOf(timeZone)} time` : time;
+  const when = `${at}${days ? ` on ${days.map((day) => DAYS[day]).join(", ")}` : ", every day"}`;
+  return skipped
+    ? `It is set for ${when}, but ${WHY[skipped]}, so it will not come.`
+    : `It comes at ${when}.`;
+};
+
+function Failed({ chat }: { chat: string | null }) {
+  return (
+    <>
+      <Empty>Today’s brief did not work. You can ask your agent for one in a new chat.</Empty>
+      {chat && (
+        <Link to="/chat/$id" params={{ id: chat }} className="see-all">
+          Open its chat
+        </Link>
+      )}
+    </>
+  );
+}
 
 /** When the brief comes: set, moved or stopped. Its days are changed by asking the agent. */
-function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: () => void }) {
+function BriefTime(props: { schedule: Schedule | null; timeZone: string; refresh: () => void }) {
+  const { schedule, timeZone, refresh } = props;
+  // This computer's, while the person has none; a hub behind this page says nothing of theirs.
+  const here = timeZone === "" ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
   const [time, setTime] = useState(schedule?.time ?? "09:00");
   const [state, setState] = useState<"idle" | "saving" | "refused" | "failed">("idle");
   const saving = state === "saving";
   const save = (next: string | null) => {
     setState("saving");
-    saveBrief(next).then(
+    saveBrief(next, next === null ? undefined : here).then(
       () => {
         setState("idle");
         refresh();
@@ -126,7 +161,13 @@ function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: 
         save(time);
       }}
     >
-      <p>{schedule ? comesAt(schedule) : "A short list of what needs you, sent every day."}</p>
+      <p>
+        {schedule ? comesAt(schedule, timeZone) : "A short list of what needs you, sent every day."}
+        {!schedule &&
+          here &&
+          ` Your time zone is not set, so this computer’s is used: ${cityOf(here)}.`}
+        {schedule?.focus && ` It looks at this first: ${schedule.focus}`}
+      </p>
       <input
         type="time"
         className="field brief-time"
@@ -145,7 +186,7 @@ function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: 
       {(state === "refused" || state === "failed") && (
         <p className="error" role="alert">
           {state === "refused"
-            ? "It needs your time zone, in Settings, and a time outside your quiet hours."
+            ? "That is in your quiet hours. Pick another time, or change them in Settings."
             : "Could not save. Try again."}
         </p>
       )}
@@ -157,7 +198,7 @@ function BriefTime({ schedule, refresh }: { schedule: Schedule | null; refresh: 
 function Waiting(props: {
   items: OpenItem[];
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   const { items } = props;
   const [item, show] = useShown(items, props.states);
@@ -200,7 +241,7 @@ function Waiting(props: {
             // Previous and Next are higher than the heading they stand beside.
             moved={others > 0}
             state={props.states[item.id]}
-            onAnswer={(given) => props.onAnswer(item.id, given)}
+            onAnswer={(given) => props.onAnswer(item, given)}
           />
           <Link to="/inbox" className="see-all">
             See all

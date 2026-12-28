@@ -176,6 +176,7 @@ async function readRawBody(req: IncomingMessage): Promise<Buffer> {
 const STAND_IN_MAX_STREAM_BYTES = 512 * 1024;
 const STAND_IN_RUNAWAY_BYTES = 4 * 1024 * 1024;
 const STAND_IN_MAX_READ_BYTES = 2 * 1024 * 1024;
+const STAND_IN_MAX_WRITE_BYTES = 8 * 1024 * 1024;
 
 function createStandInLimiter(onRunaway: () => void) {
   let outBytes = 0;
@@ -229,6 +230,8 @@ export async function startVmStandIn(
   const state = {
     down: false,
     asleep: false,
+    /** The most it hands over at once: 2 MiB in the image live on 28 December 2026, 8 MiB after it. */
+    maxReadBytes: STAND_IN_MAX_READ_BYTES,
     /** What its screen shows besides a picture, or why a step on it is refused. */
     screen: {} as { held?: string; url?: string; title?: string; error?: string },
     /** Called as a step on it comes in, which is then never answered. */
@@ -479,11 +482,11 @@ export async function startVmStandIn(
           error: "Path is not a regular file.",
         });
       }
-      if (info.size > STAND_IN_MAX_READ_BYTES) {
+      if (info.size > state.maxReadBytes) {
         return sendJson(res, 413, {
           ok: false,
           code: "file_too_large",
-          error: "File exceeds maximum readable size (2 MiB).",
+          error: "File exceeds maximum readable size.",
         });
       }
       const bytes = await readFile(target);
@@ -502,10 +505,18 @@ export async function startVmStandIn(
               contentBase64: body.contentBase64 as string | undefined,
             },
           ];
-      for (const file of files) {
+      const contents = files.map((file) => Buffer.from(String(file.contentBase64 ?? ""), "base64"));
+      if (Buffer.concat(contents).byteLength > STAND_IN_MAX_WRITE_BYTES) {
+        return sendJson(res, 413, {
+          ok: false,
+          code: "file_too_large",
+          error: "Write payload exceeds maximum allowed size (8 MiB).",
+        });
+      }
+      for (const [index, file] of files.entries()) {
         const target = await resolveVmPath(vm, String(file.path ?? ""));
         await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, Buffer.from(String(file.contentBase64 ?? ""), "base64"));
+        await writeFile(target, contents[index] as Buffer);
       }
       return sendJson(res, 200, { ok: true, written: files.length });
     }

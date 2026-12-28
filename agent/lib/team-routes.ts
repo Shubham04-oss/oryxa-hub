@@ -364,7 +364,7 @@ export function teamHandlers(
     try {
       const active = memorySettings === undefined ? memoryFromEnv() : memorySettings;
       if (active) {
-        const { deleted } = await memoryStore(active).clear(target);
+        const { deleted } = await memoryStore(active).clear(target, waitUntil);
         waitUntil(
           publish({
             ...about(),

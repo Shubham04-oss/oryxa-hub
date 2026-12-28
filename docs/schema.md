@@ -233,8 +233,10 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   `[{ text, href }]` items (up to 10).
 - **`inbox_item`** (`unique (person_id, session_id, interaction_id)`): open and settled approvals
   and questions across a person's sessions: a copy of eve's, kept by `agent/hooks/inbox.ts` for the
-  Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it.
-  `tool_input`, `agent_name` and `conversation_id` stay unset: the prompt says every argument, and the
+  Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it. What the person's
+  own Claude or Codex asked is here as `tool_name` `mac_ask`, with its turn's id as `interaction_id` and
+  its questions in `tool_input`; their next message answers it.
+  Otherwise `tool_input`, and always `agent_name` and `conversation_id`, stay unset: the prompt says every argument, and the
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
 

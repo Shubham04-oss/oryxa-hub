@@ -31,6 +31,8 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
   const state = {
     /** Answer every REST call with 503, as when Composio is down. */
     down: false,
+    /** What a tool answers with, by its name, in place of the stand-in's own words. */
+    data: {} as Record<string, unknown>,
     /** Another origin for the MCP address of new sessions. */
     mcpOrigin: "",
   };
@@ -67,7 +69,7 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
       const account = accounts.get(session.accounts[0] ?? "");
       used.push({ tool: String(params.name), account: account?.id, input: params.arguments });
       const answer = account
-        ? { successful: true, data: { from: "the stand-in" } }
+        ? { successful: true, data: state.data[String(params.name)] ?? { from: "the stand-in" } }
         : { successful: false, error: "No connected account.", data: {} };
       return result({ content: [{ type: "text", text: JSON.stringify(answer) }] });
     }

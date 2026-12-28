@@ -230,8 +230,8 @@ forwarded.
   cannot be resolved or `HUB_MEMORY_ID` is unset, memory turns off cleanly and never falls back to a
   shared scope. `"Forget everything"` and removing a team member delete every memory record under
   the person's prefix **and** purge all raw conversational events (`ListSessions` → `ListEvents` →
-  `DeleteEvent`); stored records and source events are removed immediately, though already-queued
-  AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
+  `DeleteEvent`); the records are gone before the answer, the events in the minutes after it, and
+  already-queued AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
   (`ap-south-1`), with the AWS caveat that built-in extraction strategies may process memory text
   via Asia-Pacific cross-region Bedrock inference profiles.
 
@@ -267,7 +267,10 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
   the full command before running. Opening and looking in the browser never ask, and `browser_open`
-  keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
+  keeps `read_page`'s rule for addresses. The person's own Claude and Codex search with a tool of their
+  own, whose results the hub never sees. So for an address that nobody gave they may ask (`ask`): a card
+  shows it whole, as it will be sent, and only a yes opens it, that once, on `do_anything` too (the
+  owner's choice, ORY-420). Clicking and typing (`browser_act`) change something: on
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
   page is on the site the call names: it holds the very thing it checked, so a page that moves on
@@ -381,8 +384,14 @@ is told (`502 apps_unavailable`), so the page never says "disconnected" while a 
 It does not withdraw the grant at the app itself: Gmail and Google Calendar can share one, so
 withdrawing one could end the other. The person can remove it in the app's own settings.
 
-Known limits: a card for forwarding an email shows who gets it and any added text, but names the
-forwarded email by its id. An app that stops accepting its token shows as `needs_reconnect` on the
+- **A card shows the name the app gave, beside the id** (the owner's choice, ORY-419). A hook keeps each
+  id and name in what an app's read answered, the newest 200, in the chat's own state
+  (`agent/lib/app-names.ts`). The card says "Google Calendar named ev1 “Team lunch”." above the arguments
+  and still shows every id: the id is what runs. A name never comes from the model, from a change's
+  answer, or from fields another person fills in freely, such as an event's extended properties.
+
+Known limits: a thing the agent has not read in this chat, or one the app gives no name for, is on the
+card by its id only, and a name is as old as that read. An app that stops accepting its token shows as `needs_reconnect` on the
 Settings page, and to `connect_app`; the turn's own instructions still list it as connected.
 
 **The Composio stand-in.** `node test/composio-stand-in.ts` runs one on 127.0.0.1:4200 (`PORT` changes
@@ -495,7 +504,7 @@ The operator public key is configuration, not a secret.
   extracted `/facts/` and `/preferences/` records (unwrapping preference JSON and preserving
   sub-namespaces on edit), `person__forget` never bulk-deletes query results and deletes only
   explicit IDs, `seenAddress()` ignores URLs inside recalled memory, capture filters injected/tool
-  content, skips forget turns and turns with no new user message (including Mac sleep-resume
+  content and all the agent said, skips briefs, remember and forget turns, and turns with no new user message (including Mac sleep-resume
   `reply()` turns) and deduplicates by `operationId`, `HUB_MEMORY_ENDPOINT` rejects non-loopback
   hosts, recall/capture fail open without logging content, and `"Forget everything"` /
   `member.removed` delete both stored records and paginated raw events (`test/memory.test.ts`).
