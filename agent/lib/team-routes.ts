@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "eve/channels/auth";
-import { isApp } from "#lib/apps.ts";
 import {
   crossSite,
   fromWebApp,
@@ -21,23 +20,18 @@ import {
   WorkosFailed,
   workosClient,
 } from "#lib/auth-routes.ts";
-import {
-  type ComposioSettings,
-  ComposioUnavailable,
-  composio,
-  composioFromEnv,
-} from "#lib/composio.ts";
+import { type ComposioSettings, composio, composioFromEnv } from "#lib/composio.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { sendInvitation } from "#lib/email.ts";
-import { eventId, HubEvent, publish, publishInOrder } from "#lib/events.ts";
+import { eventId, HubEvent, publish } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
-import { type MemorySettings, MemoryUnavailable, memoryFromEnv, memoryStore } from "#lib/memory.ts";
+import { type MemorySettings, memoryFromEnv, memoryStore } from "#lib/memory.ts";
 import {
   disablePersonClocks,
   type SchedulerSdkClient,
   type SchedulerSettings,
 } from "#lib/scheduler.ts";
-import { type VmSettings, vmClient, vmFromEnv } from "#lib/vm.ts";
+import { vmClient, vmFromEnv } from "#lib/vm.ts";
 
 type Context = {
   params: Readonly<Record<string, string>>;
@@ -60,6 +54,9 @@ const ISO_TS =
 const CHANGED_AT = "(extract(epoch from updated_at) * 1000000)::bigint::text as changed_at";
 const MAX_USAGE_RANGE_MS = 90 * 24 * 3600 * 1000;
 const DEFAULT_USAGE_RANGE_MS = 30 * 24 * 3600 * 1000;
+
+/** How long an invitation works, from when it was last sent. */
+const INVITATION_DAYS = 7;
 
 const AUDIT_TYPES = new Set<string>(HubEvent.options.map((option) => option.shape.type.value));
 
@@ -259,6 +256,9 @@ const toUsageMetrics = (row: UsageBucketRow | undefined) => ({
   cacheWriteTokens: Number(row?.cache_write_tokens ?? 0),
 });
 
+/** What removing someone erases outside our database, as the answer names what it could not. */
+type Erased = "apps" | "files" | "memory";
+
 /**
  * Team directory, invitations, member lifecycle, organization settings, and admin usage/audit
  * routes under /eve/v1/hub/ (ORY-405).
@@ -306,6 +306,91 @@ export function teamHandlers(
         throw error;
       }
     };
+
+  /**
+   * Erases what a removed person leaves outside our database: their app sign-ins, their cloud
+   * computer and their memory. Each may fail alone, and can be erased again. Answers what failed.
+   */
+  async function erase(
+    actor: Person,
+    targetId: string,
+    removed: { changedAt: string; accounts: readonly string[] },
+    waitUntil: Context["waitUntil"],
+  ): Promise<Erased[]> {
+    const target = { orgId: actor.orgId, personId: targetId };
+    const failed: Erased[] = [];
+    const attempt = async (what: Erased, line: string, run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (reason) {
+        failed.push(what);
+        const error = reason instanceof Error ? reason.name : "Error";
+        console.error(line, { personId: targetId, error });
+      }
+    };
+    const about = () => ({
+      version: 1 as const,
+      time: now(),
+      org: actor.orgId,
+      person: actor.personId,
+    });
+
+    // What is not set up here has nothing of theirs, so it is not a failure.
+    if (removed.accounts.length > 0) {
+      await attempt("apps", "composio: accounts not deleted:", async () => {
+        const active = composioSettings === undefined ? composioFromEnv() : composioSettings;
+        if (!active) return;
+        const api = composio(active);
+        const results = await Promise.allSettled(
+          removed.accounts.map((id) => api.deleteAccount(id)),
+        );
+        const refused = results.find((result) => result.status === "rejected");
+        if (refused) throw refused.reason;
+      });
+    }
+    await attempt("files", "sandbox: wipe failed:", async () => {
+      const active = vmFromEnv();
+      if (!active) return;
+      await vmClient(active).wipeVm(target);
+      waitUntil(
+        publish({
+          ...about(),
+          id: eventId("sandbox.wiped", targetId, removed.changedAt),
+          type: "sandbox.wiped",
+          data: { target_person: targetId },
+        }),
+      );
+    });
+    // Last, so a reply of theirs that was just ending has kept what it would by now.
+    await attempt("memory", "memory: wipe failed:", async () => {
+      const active = memorySettings === undefined ? memoryFromEnv() : memorySettings;
+      if (!active) return;
+      const { deleted } = await memoryStore(active).clear(target);
+      waitUntil(
+        publish({
+          ...about(),
+          id: eventId("memory.cleared", targetId, removed.changedAt),
+          type: "memory.cleared",
+          data: { deleted, target_person: targetId },
+        }),
+      );
+    });
+    return failed;
+  }
+
+  /** Whether an invitation's email went out. The invitation itself stands either way. */
+  async function emailInvitation(
+    email: Omit<Parameters<typeof sendInvitation>[0], "webOrigin">,
+  ): Promise<boolean> {
+    if (!settings) return false;
+    try {
+      await sendInvitation({ ...email, webOrigin: settings.webOrigin });
+      return true;
+    } catch (reason) {
+      console.error("an invitation email was not sent:", describeWorkosError(reason));
+      return false;
+    }
+  }
 
   return {
     /** GET /eve/v1/hub/team/members */
@@ -456,14 +541,9 @@ export function teamHandlers(
             `update person set removed_at = now(), updated_at = now() where id = $1 returning ${CHANGED_AT}`,
             [targetId],
           );
-          const pausedAgents = await query<{
-            id: string;
-            kind: "main" | "specialist";
-            changed_at: string;
-          }>(
+          await query(
             `update agent set paused_at = now(), updated_at = now()
-            where person_id = $1 and removed_at is null and paused_at is null
-           returning id, kind, ${CHANGED_AT}`,
+              where person_id = $1 and removed_at is null and paused_at is null`,
             [targetId],
           );
           const disabledSchedules = await query<{ clock_name: string }>(
@@ -473,26 +553,32 @@ export function teamHandlers(
              returning clock_name`,
             [targetId],
           );
-          const removedConnections = await query<{
-            id: string;
-            app: string;
-            account_id: string;
-            connected_at: Date | null;
-          }>(
+          const removedConnections = await query<{ account_id: string }>(
             `update connection set removed_at = now(), updated_at = now()
               where person_id = $1 and removed_at is null
-             returning id, app, account_id, connected_at`,
+             returning account_id`,
             [targetId],
           );
           return {
             changedAt: updated?.changed_at ?? "",
-            pausedAgents,
             disabledClocks: disabledSchedules.map((row) => row.clock_name),
-            removedConnections,
+            accounts: removedConnections.map((row) => row.account_id),
             workosOrgId: wOrg?.workos_org_id ?? null,
             workosUserId: ident?.subject ?? null,
           };
         },
+      );
+
+      waitUntil(
+        publish({
+          id: eventId("member.removed", targetId, removed.changedAt),
+          version: 1,
+          time: now(),
+          org: person.orgId,
+          person: person.personId,
+          type: "member.removed",
+          data: { target: targetId },
+        }),
       );
 
       // Post-commit: best-effort disable the removed member's EventBridge Scheduler clocks.
@@ -549,148 +635,46 @@ export function teamHandlers(
         }
       }
 
-      // Post-commit: best-effort Composio cleanup for the removed member's connections.
-      if (removed.removedConnections.length > 0) {
-        let activeComposio: ComposioSettings | null = null;
-        try {
-          activeComposio = composioSettings === undefined ? composioFromEnv() : composioSettings;
-        } catch (reason) {
-          console.error("composio: unavailable:", reason instanceof Error ? reason.name : "error");
-        }
-        if (activeComposio) {
-          const api = composio(activeComposio);
-          const results = await Promise.allSettled(
-            removed.removedConnections.map((conn) => api.deleteAccount(conn.account_id)),
+      return answer(200, {
+        ok: true,
+        failed: await erase(person, targetId, removed, waitUntil),
+      });
+    }),
+
+    /**
+     * POST /eve/v1/hub/team/members/:id/erase: tries again what a removal could not erase. Not a
+     * second DELETE, which would remove someone who was reactivated in between.
+     */
+    eraseMember: route(["owner", "admin"], async (_request, person, { params, waitUntil }) => {
+      const targetId = memberIdParam(params.id);
+      const removed = await transaction(
+        { orgId: person.orgId, personId: targetId },
+        async (query) => {
+          await lockOrg(query, person.orgId);
+          const actorRole = await assertActorRole(query, person.personId, ["owner", "admin"]);
+          const [target] = await query<{ role: string; removed_at: Date | null; removed: string }>(
+            `select role, removed_at,
+                    (extract(epoch from removed_at) * 1000000)::bigint::text as removed
+               from person where id = $1`,
+            [targetId],
           );
-          for (const result of results) {
-            if (result.status === "rejected" && !(result.reason instanceof ComposioUnavailable)) {
-              console.error(
-                "composio: unavailable:",
-                result.reason instanceof Error ? result.reason.name : "error",
-              );
-            }
+          if (!target) throw memberNotFound();
+          if (actorRole === "admin" && parseRole(target.role) !== "member") throw forbidden();
+          if (!target.removed_at) {
+            throw refuse(409, "member_already_active", "This member is already active.");
           }
-        }
-      }
-
-      // Post-commit: best-effort hard wipe of the removed member's per-person Cloudflare VM & R2 snapshots.
-      let sandboxWiped = false;
-      let activeVm: VmSettings | null = null;
-      try {
-        activeVm = vmFromEnv();
-      } catch (reason) {
-        console.error("sandbox: wipe failed:", {
-          personId: targetId,
-          error: reason instanceof Error ? reason.name : "Error",
-        });
-      }
-      if (activeVm) {
-        try {
-          await vmClient(activeVm).wipeVm({ orgId: person.orgId, personId: targetId });
-          sandboxWiped = true;
-        } catch (reason) {
-          console.error("sandbox: wipe failed:", {
-            personId: targetId,
-            error: reason instanceof Error ? reason.name : "Error",
-          });
-        }
-      }
-
-      // Post-commit: best-effort wipe of the removed member's AgentCore Memory records and events.
-      let memoryCleared: { deleted: number; deletedEvents: number } | null = null;
-      let activeMemory: MemorySettings | null = null;
-      try {
-        activeMemory = memorySettings === undefined ? memoryFromEnv() : memorySettings;
-      } catch (reason) {
-        console.error("memory: wipe failed:", {
-          personId: targetId,
-          error: reason instanceof Error ? reason.name : "Error",
-        });
-      }
-      if (activeMemory) {
-        try {
-          memoryCleared = await memoryStore(activeMemory).clear({
-            orgId: person.orgId,
-            personId: targetId,
-          });
-        } catch (reason) {
-          console.error("memory: wipe failed:", {
-            personId: targetId,
-            error:
-              reason instanceof MemoryUnavailable
-                ? reason.name
-                : reason instanceof Error
-                  ? reason.name
-                  : "Error",
-          });
-        }
-      }
-
-      const time = now();
-      const events: HubEvent[] = [
-        {
-          id: eventId("member.removed", targetId, removed.changedAt),
-          version: 1,
-          time,
-          org: person.orgId,
-          person: person.personId,
-          type: "member.removed",
-          data: { target: targetId },
+          const accounts = await query<{ account_id: string }>(
+            `select c.account_id from connection c join person p on p.id = c.person_id
+              where p.id = $1 and c.removed_at = p.removed_at`,
+            [targetId],
+          );
+          return { changedAt: target.removed, accounts: accounts.map((row) => row.account_id) };
         },
-        ...removed.pausedAgents.map((agent) => ({
-          id: eventId("agent.changed", agent.id, agent.changed_at),
-          version: 1 as const,
-          time,
-          org: person.orgId,
-          person: targetId,
-          agent: agent.id,
-          type: "agent.changed" as const,
-          data: { kind: agent.kind, fields: ["paused_at" as const] },
-        })),
-        ...removed.removedConnections.flatMap((conn) =>
-          conn.connected_at !== null && isApp(conn.app)
-            ? [
-                {
-                  id: eventId("connection.disconnected", conn.id),
-                  version: 1 as const,
-                  time,
-                  org: person.orgId,
-                  person: targetId,
-                  type: "connection.disconnected" as const,
-                  data: { connection: conn.id, app: conn.app },
-                },
-              ]
-            : [],
-        ),
-        ...(sandboxWiped
-          ? [
-              {
-                id: eventId("sandbox.wiped", targetId, removed.changedAt),
-                version: 1 as const,
-                time,
-                org: person.orgId,
-                person: person.personId,
-                type: "sandbox.wiped" as const,
-                data: { target_person: targetId },
-              },
-            ]
-          : []),
-        ...(memoryCleared && (memoryCleared.deleted > 0 || memoryCleared.deletedEvents > 0)
-          ? [
-              {
-                id: eventId("memory.cleared", targetId, removed.changedAt),
-                version: 1 as const,
-                time,
-                org: person.orgId,
-                person: targetId,
-                type: "memory.cleared" as const,
-                data: { deleted: memoryCleared.deleted },
-              },
-            ]
-          : []),
-      ];
-      waitUntil(publishInOrder(events));
-      return answer(200, { ok: true });
+      );
+      return answer(200, {
+        ok: true,
+        failed: await erase(person, targetId, removed, waitUntil),
+      });
     }),
 
     /** POST /eve/v1/hub/team/members/:id/reactivate */
@@ -759,8 +743,8 @@ export function teamHandlers(
         await viaWorkos(w.userManagement.reactivateOrganizationMembership(membership.id));
       }
 
-      // Scoped to targetId so RLS lets this transaction unpause the target's main agent while
-      // leaving schedules disabled.
+      // Scoped to targetId so RLS lets this transaction turn their agents on again while leaving
+      // schedules disabled.
       const reactivated = await transaction(
         { orgId: person.orgId, personId: targetId },
         async (query) => {
@@ -778,56 +762,33 @@ export function teamHandlers(
           if (!target.removed_at) {
             throw refuse(409, "member_already_active", "This member is already active.");
           }
+          // Those the removal turned off, in its one transaction. One they had turned off stays off.
+          await query(
+            `update agent set paused_at = null, updated_at = now() from person p
+              where p.id = $1 and agent.person_id = p.id and agent.removed_at is null
+                and agent.paused_at = p.removed_at`,
+            [targetId],
+          );
           const [updated] = await query<{ changed_at: string }>(
             `update person set removed_at = null, role = $2, updated_at = now()
               where id = $1 returning ${CHANGED_AT}`,
             [targetId, role],
           );
-          const [mainAgent] = await query<{
-            id: string;
-            kind: "main" | "specialist";
-            changed_at: string;
-          }>(
-            `update agent set paused_at = null, updated_at = now()
-              where person_id = $1 and kind = 'main' and removed_at is null and paused_at is not null
-             returning id, kind, ${CHANGED_AT}`,
-            [targetId],
-          );
-          return { changedAt: updated?.changed_at ?? "", mainAgent: mainAgent ?? null };
+          return { changedAt: updated?.changed_at ?? "" };
         },
       );
 
-      const time = now();
-      const events: HubEvent[] = [
-        {
+      waitUntil(
+        publish({
           id: eventId("member.reactivated", targetId, reactivated.changedAt),
           version: 1,
-          time,
+          time: now(),
           org: person.orgId,
           person: person.personId,
           type: "member.reactivated",
           data: { target: targetId, role },
-        },
-        ...(reactivated.mainAgent
-          ? [
-              {
-                id: eventId(
-                  "agent.changed",
-                  reactivated.mainAgent.id,
-                  reactivated.mainAgent.changed_at,
-                ),
-                version: 1 as const,
-                time,
-                org: person.orgId,
-                person: targetId,
-                agent: reactivated.mainAgent.id,
-                type: "agent.changed" as const,
-                data: { kind: reactivated.mainAgent.kind, fields: ["paused_at" as const] },
-              },
-            ]
-          : []),
-      ];
-      waitUntil(publishInOrder(events));
+        }),
+      );
       return answer(200, { ok: true, member: { id: targetId, role, status: "active" } });
     }),
 
@@ -1020,7 +981,7 @@ export function teamHandlers(
           email: address,
           organizationId: orgContext.workosOrgId,
           inviterUserId: orgContext.actorWorkosUserId ?? undefined,
-          expiresInDays: 7,
+          expiresInDays: INVITATION_DAYS,
         }),
       );
 
@@ -1048,19 +1009,12 @@ export function teamHandlers(
         throw error;
       }
 
-      if (settings) {
-        waitUntil(
-          sendInvitation({
-            to: address,
-            organizationName: orgContext.orgName,
-            inviterName: orgContext.actorName,
-            webOrigin: settings.webOrigin,
-            token: created.token,
-          }).catch((reason) =>
-            console.error("workos: an invitation email was not sent:", describeWorkosError(reason)),
-          ),
-        );
-      }
+      const emailed = await emailInvitation({
+        to: address,
+        organizationName: orgContext.orgName,
+        inviterName: orgContext.actorName,
+        token: created.token,
+      });
 
       waitUntil(
         publish({
@@ -1076,6 +1030,7 @@ export function teamHandlers(
 
       return answer(201, {
         ok: true,
+        emailed,
         invitation: {
           id: saved.id,
           email: created.email,
@@ -1180,22 +1135,12 @@ export function teamHandlers(
           throw error;
         }
 
-        if (settings) {
-          waitUntil(
-            sendInvitation({
-              to: resent.email,
-              organizationName: found.orgName,
-              inviterName: found.actorName,
-              webOrigin: settings.webOrigin,
-              token: resent.token,
-            }).catch((reason) =>
-              console.error(
-                "workos: an invitation email was not sent:",
-                describeWorkosError(reason),
-              ),
-            ),
-          );
-        }
+        const emailed = await emailInvitation({
+          to: resent.email,
+          organizationName: found.orgName,
+          inviterName: found.actorName,
+          token: resent.token,
+        });
 
         waitUntil(
           publish({
@@ -1211,6 +1156,7 @@ export function teamHandlers(
 
         return answer(200, {
           ok: true,
+          emailed,
           invitation: {
             id,
             email: resent.email,
@@ -1373,10 +1319,11 @@ export function teamHandlers(
                   (select count(*)::int from person where removed_at is null) as active_members,
                   (select count(*)::int from person where removed_at is not null) as removed_members,
                   (select count(*)::int from org_invitation
-                    where accepted_at is null and revoked_at is null) as pending_invitations
+                    where accepted_at is null and revoked_at is null
+                      and updated_at > now() - make_interval(days => $2)) as pending_invitations
              from org o
             where o.id = $1`,
-          [person.orgId],
+          [person.orgId, INVITATION_DAYS],
         ),
       );
       if (!row) throw refuse(404, "org_not_found", "Organization not found.");
