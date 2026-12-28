@@ -1038,6 +1038,31 @@ describe("a reply that lost the hub", () => {
     expect(classify(new ClientError(502, JSON.stringify({ code: "model_failed" })))).toBe("failed");
   });
 
+  it("is left alone when the hub answers only after the person has gone, or it came back", async () => {
+    const usual = globalThis.fetch;
+    let answer = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.endsWith("/health")
+        ? new Promise((resolve) => {
+            answer = () => resolve(Response.json({ ok: true }));
+          })
+        : usual(url, init),
+    );
+    const { leave } = await open(lost());
+    await comeBack();
+    await leave();
+    await act(async () => answer());
+    expect(eve.now.resume).not.toHaveBeenCalled();
+    await open(lost());
+    await comeBack();
+    await act(async () => {
+      eve.now.error = undefined;
+      eve.redraw();
+    });
+    await act(async () => answer());
+    expect(eve.now.resume).not.toHaveBeenCalled();
+  });
+
   it("goes on once the person has emptied the box of what did not go", async () => {
     const send = vi.fn(async () => {
       eve.now.error = new TypeError("away");

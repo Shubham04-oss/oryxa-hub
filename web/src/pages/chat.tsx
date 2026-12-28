@@ -670,9 +670,18 @@ export function Conversation(props: {
   });
 
   // Asked first, as catching up closes the box meanwhile. What the person sent is theirs to try again.
-  useAgain(streamFailure === "unreachable" && !sendFailure, () => {
+  const cutOff = streamFailure === "unreachable" && !sendFailure;
+  const goesBack = useRef(cutOff);
+  // Not once the page is left: that would open the stream of a chat nobody looks at.
+  useEffect(() => {
+    goesBack.current = cutOff;
+    return () => {
+      goesBack.current = false;
+    };
+  }, [cutOff]);
+  useAgain(cutOff, () => {
     void hubReachable()
-      .then((is) => (is ? agent.resume() : undefined))
+      .then((is) => (is && goesBack.current ? agent.resume() : undefined))
       .catch(() => {});
   });
 
