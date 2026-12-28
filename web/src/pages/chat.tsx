@@ -1791,7 +1791,7 @@ export function ChatView(props: {
       )}
       {props.maybeSent && (
         <Notice role="alert">
-          This may have been sent. Look in your chats before you send it again.
+          This may have been sent. If you send it again, it may run twice.
         </Notice>
       )}
       <Composer

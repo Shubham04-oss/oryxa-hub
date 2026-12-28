@@ -1053,7 +1053,7 @@ describe("the box", () => {
       expect([mine(at), box(at).value]).toEqual([[], "Order it"]);
     });
 
-    const may = "This may have been sent. Look in your chats before you send it again.";
+    const may = "This may have been sent. If you send it again, it may run twice.";
     it.each([
       ["typed in", (at: ParentNode) => type(box(at), "Order it now")],
       ["emptied", (at: ParentNode) => type(box(at), "")],
