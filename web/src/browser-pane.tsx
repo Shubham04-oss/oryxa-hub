@@ -216,7 +216,7 @@ export function AgentBrowser(props: {
   // The panel draws round it, and its bar has the button that stops it.
   const { state } = view;
   // "Wake it" goes as it wakes. The bar's buttons come only after this, and would take the keyboard.
-  const asleep = state === "closed";
+  const asleep = state === "closed" && busy !== "wake";
   const slept = useRef(asleep);
   // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
   useLayoutEffect(() => {
@@ -252,7 +252,9 @@ export function AgentBrowser(props: {
     if (state === "closed") retry();
   }, [step]);
   const using = props.using && used;
-  const away = <Away state={state} waking={!!busy} failed={failed} onRetry={retry} onWake={wake} />;
+  const away = (
+    <Away state={state} waking={busy === "wake"} failed={failed} onRetry={retry} onWake={wake} />
+  );
   return (
     <>
       {view.state === "live" &&
@@ -318,11 +320,13 @@ export function Away(props: {
     return (
       <div className="asleep">
         <Icon name="moon" size={22} />
-        <h3>Asleep</h3>
+        <h3>{props.waking ? "Waking up" : "Asleep"}</h3>
         <p>Your files and sign-ins are kept. It wakes when your agent needs it.</p>
-        <Button small waiting={props.waking} onClick={props.onWake}>
-          Wake it
-        </Button>
+        {!props.waking && (
+          <Button small onClick={props.onWake}>
+            Wake it
+          </Button>
+        )}
         {props.failed && (
           <p className="error" role="alert">
             {NO}

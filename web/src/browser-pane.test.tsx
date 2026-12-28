@@ -194,7 +194,7 @@ describe("where the computer is shown", () => {
   async function show(
     answer: Answer = live,
     given = vi.fn(),
-    { used = true, turned = (): Response => Response.json({ ok: true }) } = {},
+    { used = true, turned = (): Response | Promise<Response> => Response.json({ ok: true }) } = {},
   ) {
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -457,6 +457,23 @@ describe("where the computer is shown", () => {
   });
 
   const says = () => document.querySelector("aside")?.textContent;
+
+  it("says that it is waking up for as long as that takes, and asks again if it did not", async () => {
+    let answer: (hub: Response) => void = noop;
+    const turned = () => new Promise<Response>((done) => (answer = done));
+    await show(() => refused(404, "browser_not_found"), vi.fn(), { turned });
+    await watch();
+    await act(async () => named("button", "Wake it")?.focus());
+    await press("button", "Wake it");
+    expect(says()).toContain("Waking up");
+    expect(says()).not.toContain("Asleep");
+    expect(named("button", "Wake it")).toBeUndefined();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Your cloud computer");
+    await act(async () => answer(refused(503, "browser_unavailable")));
+    expect(says()).toContain("Asleep");
+    expect(says()).toContain("That did not work. Try again.");
+    expect(named("button", "Wake it")).toBeDefined();
+  });
 
   it("says that it is in the small window, or asleep", async () => {
     vi.useFakeTimers();
