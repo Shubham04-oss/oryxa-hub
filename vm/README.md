@@ -49,7 +49,7 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   pastes in Terminal too, so a program there never gets it. A program left running in Terminal does not
   keep the machine awake: it ends with it, 10 minutes after the last use of the mouse or the keys.
 - **Mouse and keys (`daemon/hands.ts`)**: `/browser/computer` takes one step of the agent's and answers
-  with a picture of the screen (`maim`). On a web page it goes through Playwright, never the screen, only
+  with a picture of the screen (`maim`), and the address and title of the page in it. On a web page it goes through Playwright, never the screen, only
   on the site the call names, and never while a field for a password, a code or a card is filled in; in
   Files and on the dock it goes through `xdotool`. It refuses the browser's own bar and menus, and the
   Terminal window, which is the person's: the agent has its own commands. Typing asks before each letter
