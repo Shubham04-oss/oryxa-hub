@@ -10,10 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
-import pg from "pg";
+import type pg from "pg";
 import { createdEvents, eventId, HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { drainLog, handle, Refused, type Subscriber } from "../scripts/subscribers.ts";
-import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { eventsPool, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
 const ORG = "0193c5a2-0000-7000-8000-000000000001";
 const PERSON = "0193c5a2-0000-7000-8000-000000000002";
@@ -96,8 +96,7 @@ describe("the event subscribers", needsDatabase, () => {
 
   before(async () => {
     db = await freshHubDatabase();
-    // As the subscribers connect in AWS: hub_events, which may only insert.
-    events = new pg.Pool({ connectionString: db.url("hub_events"), max: 2 });
+    events = eventsPool(db);
   });
   after(async () => {
     await events?.end();
