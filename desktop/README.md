@@ -331,7 +331,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A menu item to check for updates or restart into one now.
-- Attached files, in a chat answered on this Mac: it is only told their names.
+- Attached files, in a chat answered on this Mac: it is told their names, and that it did not get them.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - ⌘K search: the design draws it, but there is no screen for it yet.

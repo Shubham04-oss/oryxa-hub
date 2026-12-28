@@ -38,6 +38,16 @@ export function profileText(profile: Profile): string | null {
 /** What an agent hears of a hub tool whose answer never reached it: trying again could send twice. */
 export const MAY_HAVE_RUN = "This action may already have run — check before trying again.";
 
+/** What each of the hub's tools lets the agent do anywhere, by its name (`toolsFor`, tools.ts). */
+const ALWAYS: Record<string, string> = {
+  web_search: "search the web",
+  read_page: "read web pages",
+  browser_open: "use the browser beside the chat",
+  change_profile: "change the person's profile",
+  morning_brief: "set up, change or stop their morning brief",
+  person__remember: "remember things about them for later chats",
+};
+
 type AppLine = { name: string; description: string };
 
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
@@ -46,6 +56,8 @@ const PRINT_PDF =
 
 /** What the agent can use this turn, as the model reads it, so it never claims anything else. */
 export function capabilitiesText(apps: {
+  /** The names of the tools that work here for whoever answers. */
+  tools: readonly string[];
   connected: readonly AppLine[];
   connectable: readonly AppLine[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
@@ -53,22 +65,27 @@ export function capabilitiesText(apps: {
 }): string {
   const listed = (lines: readonly AppLine[]) =>
     lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
+  const has = (tool: string) => apps.tools.includes(tool);
+  const always = Object.keys(ALWAYS).flatMap((tool) => (has(tool) ? [ALWAYS[tool]] : []));
+  const inCloud = !apps.onMac && has("bash");
   return [
     "# What you can use",
     "",
-    "- Always: search the web, read web pages, use the browser beside the chat, and change the person's profile.",
+    `- Always: ${always.join("; ")}.`,
     apps.onMac
       ? "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there."
-      : "- On your cloud computer: read, write and edit files in `/workspace`, run `bash` commands there, and use `computer` for its screen, mouse and keys.",
+      : inCloud &&
+        "- On your cloud computer: read, write and edit files in `/workspace`, run `bash` commands there, and use `computer` for its screen, mouse and keys.",
     apps.onMac &&
-      "- On their cloud computer, when you have the `computer` tool: see its screen, and use its mouse and keys.",
+      has("computer") &&
+      "- On their cloud computer: see its screen, and use its mouse and keys.",
     apps.connected.length > 0
       ? `- Their connected apps: ${listed(apps.connected)}.`
       : "- They have connected no apps.",
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
-    ...(apps.onMac
+    ...(!inCloud
       ? []
       : [
           "",

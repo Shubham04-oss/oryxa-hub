@@ -1,6 +1,5 @@
 // Which tools an agent has, by who answers: what the hub hands the person's own Claude or Codex
 // (mac-model.ts), and what the web app's Tools lists (`GET tools`, hub-routes.ts).
-import { composioFromEnv } from "#lib/composio.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import type { Seat } from "#lib/mac-link.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
@@ -52,7 +51,8 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   edit_file: hasVm,
   share_file: hasVm,
   change_profile: always,
-  connect_app: () => composioFromEnv() !== null,
+  // The key alone, as composioFromEnv goes by: a wrong address costs a turn its apps, not the turn.
+  connect_app: () => Boolean(process.env.COMPOSIO_API_KEY),
   morning_brief: () => schedulerFromEnv() !== null,
   person__remember: () => memoryFromEnv() !== null,
 };

@@ -2997,6 +2997,19 @@ describe("beside the panel", () => {
     expect(await watched({ status: "busy", view: { prompts: [waits] } })).toBe("waiting");
   });
 
+  it("a page the agent found is asked about with its whole address", async () => {
+    const url = `https://irctc.example/book?from=DEL&said=${"x".repeat(500)}`;
+    const prompt = {
+      interactionId: "i1",
+      request: { kind: "approval", prompt: `Open this page?\n${url}` },
+      call: { name: "browser_open", input: { url, ask: true } },
+    };
+    const { at } = await open({ status: "busy", view: { prompts: [prompt] } });
+    expect(at.querySelector(".ask h2")?.textContent).toBe("Open this page?");
+    expect(at.querySelector(".ask p")?.textContent).toBe(url);
+    expect(at.querySelector(".ask")?.textContent).not.toContain("browser_open");
+  });
+
   it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {
     const asked: string[] = [];
     const answer = globalThis.fetch;

@@ -226,8 +226,8 @@ forwarded.
   cannot be resolved or `HUB_MEMORY_ID` is unset, memory turns off cleanly and never falls back to a
   shared scope. `"Forget everything"` and removing a team member delete every memory record under
   the person's prefix **and** purge all raw conversational events (`ListSessions` → `ListEvents` →
-  `DeleteEvent`); stored records and source events are removed immediately, though already-queued
-  AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
+  `DeleteEvent`); the records are gone before the answer, the events in the minutes after it, and
+  already-queued AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
   (`ap-south-1`), with the AWS caveat that built-in extraction strategies may process memory text
   via Asia-Pacific cross-region Bedrock inference profiles.
 
@@ -258,7 +258,10 @@ tests use the same stand-in in-process; no test calls AWS.
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
   the full command before running. Opening and looking in the browser never ask, and `browser_open`
-  keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
+  keeps `read_page`'s rule for addresses. The person's own Claude and Codex search with a tool of their
+  own, whose results the hub never sees. So for an address that nobody gave they may ask (`ask`): a card
+  shows it whole, as it will be sent, and only a yes opens it, that once, on `do_anything` too (the
+  owner's choice, ORY-420). Clicking and typing (`browser_act`) change something: on
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
   page is on the site the call names: it holds the very thing it checked, so a page that moves on
@@ -492,7 +495,7 @@ The operator public key is configuration, not a secret.
   extracted `/facts/` and `/preferences/` records (unwrapping preference JSON and preserving
   sub-namespaces on edit), `person__forget` never bulk-deletes query results and deletes only
   explicit IDs, `seenAddress()` ignores URLs inside recalled memory, capture filters injected/tool
-  content, skips forget turns and turns with no new user message (including Mac sleep-resume
+  content and all the agent said, skips briefs, remember and forget turns, and turns with no new user message (including Mac sleep-resume
   `reply()` turns) and deduplicates by `operationId`, `HUB_MEMORY_ENDPOINT` rejects non-loopback
   hosts, recall/capture fail open without logging content, and `"Forget everything"` /
   `member.removed` delete both stored records and paginated raw events (`test/memory.test.ts`).

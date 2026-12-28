@@ -33,6 +33,7 @@ import { connectedApps } from "#lib/connections.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { askForApps, onlyTheRequester } from "#lib/permission.ts";
+import { toolsFor } from "#lib/tools.ts";
 import connectApp from "#tools/connect_app.ts";
 import { API_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -159,7 +160,13 @@ describe("the apps and their tools", () => {
   });
 
   test("the model is told what is connected, what could be, and nothing else", () => {
-    const text = capabilitiesText({ connected: [APPS.gmail], connectable: [APPS.slack] });
+    const tools = ["web_search", "read_page", "browser_open", "change_profile"];
+    const text = capabilitiesText({
+      tools: [...tools, "morning_brief", "person__remember", "bash"],
+      connected: [APPS.gmail],
+      connectable: [APPS.slack],
+    });
+    assert.match(text, /^- Always: search the web; .+ morning brief; remember things about them/m);
     assert.match(text, /^- Their connected apps: Gmail \(read, draft and send email\)\.$/m);
     assert.match(text, /^- Apps they could connect, which you cannot use yet: Slack \(/m);
     assert.match(text, /^- Nothing else\. Never say you can use/m);
@@ -173,6 +180,7 @@ describe("the apps and their tools", () => {
     assert.doesNotMatch(text, /On their Mac/);
     assert.doesNotMatch(text, /Notion/);
     const onMac = capabilitiesText({
+      tools,
       connected: [APPS.gmail],
       connectable: [APPS.slack],
       onMac: true,
@@ -182,7 +190,10 @@ describe("the apps and their tools", () => {
       onMac,
       /Using your cloud computer|\/workspace|\bbash\b|read_file|share_file/,
     );
-    const none = capabilitiesText({ connected: [], connectable: [] });
+    // Nothing this hub, or this Mac, does not have.
+    assert.doesNotMatch(onMac, /brief|remember|cloud computer/);
+    const none = capabilitiesText({ tools, connected: [], connectable: [] });
+    assert.doesNotMatch(none, /brief|remember|cloud computer/);
     assert.match(none, /They have connected no apps\./);
     assert.doesNotMatch(none, /could connect/);
   });
@@ -911,15 +922,23 @@ describe("a person's connected apps", needsDatabase, () => {
       assert.deepEqual(logged, [line, line]);
     });
 
-    test("the model is told exactly what this person has", async () => {
+    test("the model is told exactly what this person has", async (t) => {
       await ada.connect("notion");
       const text = async (who: SessionAuthContext) =>
         JSON.stringify(await resolved(capabilities, who));
       const cloudAda = await text(caller(ada.person));
+      assert.doesNotMatch(cloudAda, /remember things about them|cloud computer/);
+      const set = { HUB_MEMORY_ID: "m1", HUB_SANDBOX_URL: "https://vm.test" };
+      Object.assign(process.env, set, { HUB_SANDBOX_SECRET: "s".repeat(32) });
+      t.after(() => {
+        for (const name of [...Object.keys(set), "HUB_SANDBOX_SECRET"]) delete process.env[name];
+      });
+      const withBoth = await text(caller(ada.person));
+      assert.match(withBoth, /remember things about them/);
+      assert.match(withBoth, /# Using your cloud computer/);
+      assert.match(withBoth, /\/workspace/);
       assert.match(cloudAda, /Their connected apps: Notion \([^)]*\)\./);
       assert.match(cloudAda, /cannot use yet: Gmail/);
-      assert.match(cloudAda, /# Using your cloud computer/);
-      assert.match(cloudAda, /\/workspace/);
       assert.doesNotMatch(cloudAda, /On their Mac/);
       const macAda = await text({
         ...caller(ada.person),
@@ -941,7 +960,13 @@ describe("a person's connected apps", needsDatabase, () => {
     test("an error while reading what they have leaves the model the hub's own tools", async () => {
       await ada.connect("gmail");
       const builtIn = JSON.stringify(
-        defineInstructions({ content: capabilitiesText({ connected: [], connectable: [] }) }),
+        defineInstructions({
+          content: capabilitiesText({
+            tools: toolsFor({ cloud: false, browses: false }),
+            connected: [],
+            connectable: [],
+          }),
+        }),
       );
       const read = async (who: SessionAuthContext) =>
         assert.equal(JSON.stringify(await resolved(capabilities, who)), builtIn);
