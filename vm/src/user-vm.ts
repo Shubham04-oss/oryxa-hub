@@ -1030,12 +1030,10 @@ export class UserVm extends Container<Env> {
       }
     }
 
-    // Only an authenticated active-work call after a wipe provisions a fresh container under a
-    // new wipe_epoch (preserving used_jti and container_schedules).
-    if (isWiped) {
-      this.#bumpWipeEpoch();
-      this.#setMeta("wiped", "0");
-    }
+    // Only an authenticated active-work call after a wipe provisions a fresh container (preserving
+    // used_jti and container_schedules). The wipe alone counts wipe_epoch up: this is no second wipe
+    // to those that came in after it too.
+    if (isWiped) this.#setMeta("wiped", "0");
 
     const requestWipeEpoch = this.#currentWipeEpoch();
     this.#lastRequestMs = this.nowMs();

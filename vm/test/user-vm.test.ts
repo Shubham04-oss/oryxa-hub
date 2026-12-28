@@ -1150,6 +1150,12 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       return answer.status;
     };
 
+    /** Goes on once this many requests in all were let in: checking one takes longer than `settled`. */
+    const letIn = async (harness: ReturnType<typeof createFakeHarness>, requests: number) => {
+      while (harness.sql.usedJti.size < requests) await settled();
+      await settled();
+    };
+
     test("when the person stops it, the browser closes first, which is when it writes down a fresh sign-in", async () => {
       const { harness } = withFile();
       const vm = await newVm(harness);
@@ -1351,9 +1357,9 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       const { harness } = withFile({
         "/browser/close": async () => {
           writing = write(vm);
-          await settled();
+          await letIn(harness, 3);
           wiped = vm.fetch(await signedRequest("DELETE", "/v1/vm"));
-          await settled();
+          await letIn(harness, 4);
           return cfResponse("{}");
         },
       });
@@ -1365,6 +1371,27 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.equal(harness.ctx.container.running, false);
       assert.equal(harness.startTokens.length, 1);
       assert.equal(harness.r2Objects.size, 0);
+    });
+
+    test("and what comes in after that wipe gets a new one, however much of it there is", async () => {
+      const late: Promise<number>[] = [];
+      const { harness } = withFile({
+        "/browser/close": async () => {
+          late.push(write(vm));
+          await letIn(harness, 3);
+          void vm.fetch(await signedRequest("DELETE", "/v1/vm"));
+          await letIn(harness, 4);
+          // The person is a member again, and the stop is still not over.
+          late.push(write(vm), write(vm), write(vm));
+          await letIn(harness, 7);
+          return cfResponse("{}");
+        },
+      });
+      const vm = await newVm(harness);
+      await openPage(vm);
+      await turn(vm, "stop");
+      assert.deepEqual(await Promise.all(late), [410, 200, 200, 200]);
+      assert.equal(harness.startTokens.length, 2);
     });
 
     test("and giving the browser back does not wait for the files to be saved", async () => {
