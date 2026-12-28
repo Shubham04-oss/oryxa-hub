@@ -41,7 +41,7 @@ export function TodayView(props: {
   /** Reads it again without a blank page. */
   refresh: () => void;
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   const dates = datesIn(useTimeZone());
   return (
@@ -198,7 +198,7 @@ function BriefTime(props: { schedule: Schedule | null; timeZone: string; refresh
 function Waiting(props: {
   items: OpenItem[];
   states: Record<string, AnswerState>;
-  onAnswer: (id: string, answer: Answer) => void;
+  onAnswer: (item: OpenItem, answer: Answer) => void;
 }) {
   const { items } = props;
   const [item, show] = useShown(items, props.states);
@@ -241,7 +241,7 @@ function Waiting(props: {
             // Previous and Next are higher than the heading they stand beside.
             moved={others > 0}
             state={props.states[item.id]}
-            onAnswer={(given) => props.onAnswer(item.id, given)}
+            onAnswer={(given) => props.onAnswer(item, given)}
           />
           <Link to="/inbox" className="see-all">
             See all

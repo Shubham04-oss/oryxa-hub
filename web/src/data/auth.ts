@@ -53,12 +53,13 @@ export async function hubFetch<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   url: string,
   body?: unknown,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const response = await fetch(url, {
     method,
     // Same origin, so the session cookie goes along on its own.
     credentials: "same-origin",
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;

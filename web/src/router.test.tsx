@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
+import { forgetNotifications } from "./notify.ts";
 import { openAppPath, router } from "./router.tsx";
 import { asMacApp, key, named, press, type } from "./test-kit.tsx";
 
@@ -92,6 +93,42 @@ it("Settings opens over the conversation, which goes on behind it as it was", as
   expect(settings()).toBeNull();
   expect(box()).toBe(before);
   expect(before.value).toBe("half a thought");
+});
+
+it("a brief that comes while the app is open is told of once, and its chat is on the list", async () => {
+  const told: string[] = [];
+  class Shown {
+    static permission = "granted";
+    constructor(title: string) {
+      told.push(title);
+    }
+  }
+  vi.stubGlobal("Notification", Shown);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const was = { ...hub };
+  onTestFinished(() => {
+    Object.assign(hub, was);
+    delete hub["auth/me"];
+    vi.restoreAllMocks();
+    forgetNotifications();
+  });
+  // A window that has just opened: the tests before this one ran in it too.
+  forgetNotifications();
+  localStorage.setItem("oryxa.notifications", '{"person":"u1","kinds":["brief","needs-yes"]}');
+  hub["auth/me"] = { person: "u1", email: null, organization: { name: "" }, role: "member" };
+  const waits = { id: "i1", kind: "approval", agent: "Scout", conversationId: "c1" };
+  hub["hub/frame"] = { displayName: "Ada", inboxCount: 1, waiting: [waits], brief: null };
+  await open("/today");
+  hub["hub/frame"] = { ...hub["hub/frame"], brief: "b1" };
+  const brief = {
+    id: "b1",
+    title: "Morning brief · 2026-12-28",
+    lastActive: "2026-12-28T03:30:00Z",
+  };
+  hub["hub/conversations"] = { conversations: [brief, ...list] };
+  for (let n = 0; n < 2; n++) await act(async () => void dispatchEvent(new Event("focus")));
+  await vi.waitFor(() => expect(told).toEqual(["Your brief is here"]));
+  await vi.waitFor(() => expect(document.body.textContent).toContain(brief.title));
 });
 
 describe("what is typed and not sent", () => {

@@ -11,6 +11,15 @@ export type Frame = {
   displayName: string | null;
   /** What waits for their yes or answer, in every conversation. */
   inboxCount: number;
+  /** The newest of it, by its kind and its agent's name alone. An older hub does not say. */
+  waiting?: readonly {
+    id: string;
+    kind: "approval" | "question";
+    agent: string;
+    conversationId: string | null;
+  }[];
+  /** The chat of the newest brief. */
+  brief?: string | null;
 };
 
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */

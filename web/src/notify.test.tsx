@@ -2,7 +2,7 @@
 // When a notification shows and when it must not. `Shown` stands in for the browser's own.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isQuiet, type Profile } from "./data/settings.ts";
-import { notify, turn } from "./notify.ts";
+import { ELSEWHERE_MS, notify, tellNews, turn } from "./notify.ts";
 
 const profile: Profile = {
   name: "",
@@ -38,18 +38,18 @@ describe("quiet hours", () => {
 });
 
 describe("a notification", () => {
-  const shown: { title: string; body?: string; tag?: string; onclick?: () => void }[] = [];
+  type One = { title: string; body?: string; tag?: string; onclick?: () => void };
+  const shown: One[] = [];
   let looking: boolean;
   let who: string;
   let hub: () => Response;
   const yes = {
     kind: "needs-yes",
     title: "Your agent needs your yes",
-    body: "Send it?",
-    chatId: "c1",
+    path: "/chat/c1",
     id: "i1",
   } as const;
-  const done = { ...yes, kind: "finished", title: "Your agent is done" } as const;
+  const done = { ...yes, kind: "finished", title: "Your agent is done", id: "c1 t1" } as const;
 
   beforeEach(async () => {
     shown.length = 0;
@@ -71,18 +71,21 @@ describe("a notification", () => {
     );
     vi.spyOn(document, "hasFocus").mockImplementation(() => looking);
     // Midday in Kolkata.
-    vi.useFakeTimers({ now: at("06:30"), toFake: ["Date"] });
+    vi.useFakeTimers({ now: at("06:30"), toFake: ["Date", "setTimeout"] });
     await turn("u1", "needs-yes", true);
     await turn("u1", "finished", true);
+    await turn("u1", "brief", true);
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
+    sessionStorage.clear();
+    history.replaceState(null, "", "/");
   });
-  const titles = async () => {
-    await new Promise((settled) => setTimeout(settled, 5));
+  const titles = async (ms = ELSEWHERE_MS) => {
+    await vi.advanceTimersByTimeAsync(ms);
     return shown.map((one) => one.title);
   };
 
@@ -94,7 +97,9 @@ describe("a notification", () => {
     notify(done);
     expect((await titles()).sort()).toEqual(["Your agent is done", "Your agent needs your yes"]);
     // Tagged, so the same one from two tabs is one: the browser puts the second in its place.
-    expect(shown[0]).toMatchObject({ body: "Send it?", tag: "i1" });
+    expect(shown[0]).toMatchObject({ tag: "i1" });
+    // Anyone near the screen can read it.
+    expect(shown[0]).not.toHaveProperty("body");
     shown[0]?.onclick?.();
     expect(opened).toEqual(["/chat/c1"]);
     removeEventListener("oryxa-hub:navigate", open);
@@ -123,6 +128,78 @@ describe("a notification", () => {
     vi.setSystemTime(at("06:30"));
     hub = () => Response.json({ ok: false, code: "unexpected" }, { status: 503 });
     notify(yes);
+    expect(await titles()).toEqual([]);
+  });
+
+  const item = (id: string, more: object = {}) => ({
+    ...{ id, kind: "approval" as const, agent: "Lawyer", conversationId: "c1" },
+    ...more,
+  });
+  const frame = { displayName: null, inboxCount: 0 };
+  /** Another window of the same browser: what it has heard of is its own. */
+  const inAnother = (work: () => void) => {
+    const kept = sessionStorage.getItem("oryxa.seen");
+    sessionStorage.clear();
+    work();
+    sessionStorage.setItem("oryxa.seen", kept ?? "null");
+  };
+
+  it("tells of what is new in any chat and of a brief, once, and not of what was there", async () => {
+    tellNews("u1", { ...frame, waiting: [item("old")], brief: "b1" });
+    const waiting = [
+      item("i2", { kind: "question", agent: "Your agent", conversationId: null }),
+      ...[item("i1"), item("old")],
+    ];
+    expect(tellNews("u1", { ...frame, waiting, brief: "b1" })).toBe(false);
+    expect(tellNews("u1", { ...frame, waiting, brief: "b2" })).toBe(true);
+    // Read again by the minute, and by the page after a reload, which keeps its own storage.
+    expect(tellNews("u1", { ...frame, waiting, brief: "b2" })).toBe(false);
+    expect((await titles()).sort()).toEqual([
+      "Lawyer needs your yes",
+      "Your agent has a question",
+      "Your brief is here",
+    ]);
+    const opened: unknown[] = [];
+    const open = (event: Event) => opened.push((event as CustomEvent).detail);
+    addEventListener("oryxa-hub:navigate", open);
+    for (const one of shown.toSorted((a, b) => a.title.localeCompare(b.title))) one.onclick?.();
+    removeEventListener("oryxa-hub:navigate", open);
+    expect(opened).toEqual(["/chat/c1", "/inbox", "/chat/b2"]);
+  });
+
+  it("is one from two windows, though the second reads it a minute later", async () => {
+    tellNews("u1", { ...frame, waiting: [] });
+    inAnother(() => {
+      tellNews("u1", { ...frame, waiting: [] });
+      tellNews("u1", { ...frame, waiting: [item("i1")] });
+    });
+    expect(await titles()).toEqual(["Lawyer needs your yes"]);
+    tellNews("u1", { ...frame, waiting: [item("i1")] });
+    expect(await titles(60_000)).toHaveLength(1);
+  });
+
+  it("is none for the chat they are looking at, from another window either", async () => {
+    history.replaceState(null, "", "/chat/c1");
+    // The window behind hears first, and waits for the one in front.
+    notify(yes);
+    await vi.advanceTimersByTimeAsync(ELSEWHERE_MS / 2);
+    looking = true;
+    notify(yes);
+    await vi.advanceTimersByTimeAsync(10);
+    looking = false;
+    expect(await titles()).toEqual([]);
+    // In front, but with another chat open.
+    looking = true;
+    notify({ ...yes, id: "i3", path: "/chat/c2" });
+    expect(await titles(10)).toEqual(["Your agent needs your yes"]);
+  });
+
+  it("tells one person nothing of what another heard here, and takes an older hub's frame", async () => {
+    tellNews("u1", { ...frame, waiting: [item("i1")] });
+    who = "u2";
+    await turn("u2", "needs-yes", true);
+    expect(tellNews("u2", { ...frame, waiting: [item("i2")] })).toBe(false);
+    expect(tellNews("u2", frame)).toBe(false);
     expect(await titles()).toEqual([]);
   });
 
