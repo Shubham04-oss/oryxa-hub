@@ -11,7 +11,6 @@ import type { Session } from "eve/sessions";
 import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
-import { uploadPolicy } from "#lib/files.ts";
 import {
   chatOf,
   refuseUnknownChat,
@@ -21,6 +20,7 @@ import {
   seated,
 } from "#lib/hub-routes.ts";
 import { awaited, stoppedNote, viewOf } from "#lib/session-view.ts";
+import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
 const SESSION_PATH = "/eve/v1/session/:sessionId";
@@ -231,7 +231,8 @@ export function guardEveRoutes(
 const auth: readonly EveAuthFn[] = [oncePerRequest(withTurn(workosAuth())), localDev()];
 const base = eveChannel({
   auth,
-  uploadPolicy,
+  // A larger file is refused before it is a message: the cloud computer could not store it.
+  uploadPolicy: { maxBytes: VM_MAX_WRITE_BYTES },
   // Every new message comes through here. Reading a conversation, stopping a turn and answering
   // a genuinely open interaction on a running turn still work while the agent is off or the Mac away.
   async onMessage(ctx) {

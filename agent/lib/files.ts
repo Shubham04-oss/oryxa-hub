@@ -6,10 +6,6 @@ import {
   type EveModelMessage,
   type RenderAttachment,
 } from "eve/experimental/harness";
-import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
-
-/** Anything larger is refused before it becomes a message: the computer could not store it. */
-export const uploadPolicy = { maxBytes: VM_MAX_WRITE_BYTES };
 
 /** What the page is told of a file: it never reached the computer, or was too long to be read whole. */
 export type MissedFile = { readonly name: string; readonly why: "not_stored" | "not_read" };

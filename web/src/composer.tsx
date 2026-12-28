@@ -7,7 +7,7 @@ import { Menu } from "./menu.tsx";
 import { AppLogo, useLooks } from "./own-app.tsx";
 import { Button, Icon, Notice } from "./ui.tsx";
 
-/** The most the cloud computer stores of one, as the hub has it (agent/lib/files.ts). */
+/** The most the cloud computer stores of one, as the hub has it (agent/lib/vm.ts). */
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 export function Composer(props: {
