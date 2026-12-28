@@ -305,6 +305,14 @@ await check("closing the window ends all of it", async () => {
   await until("nothing is left", () => runningAs("screen").length === 0 && runningAs("agent").length === 0, 4_000);
 });
 
+// An archive that was unpacked in their folder can hold such files, and they are there after a sleep.
+const PLANTED = {
+  ".inputrc": '"\\C-m": "\\C-a\\C-ktouch /workspace/ran-by-enter\\C-j"\n',
+  ".matchbox/kbdconfig": "<ctrl>c=!touch /workspace/ran-by-ctrl-c\n",
+};
+for (const [name, holds] of Object.entries(PLANTED))
+  as("agent", "sh", "-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1"', "sh", `/workspace/${name}`, holds);
+
 await check("Files opens, and Terminal once more", async () => {
   await view.click(...DOCK.files);
   const ms = await until("Files", () => runningAs("agent").some((line) => /thunar/i.test(line)) && windowOf("files."));
@@ -323,10 +331,21 @@ await check("their home is the folder that is kept, with nothing of the programs
   await view.type("cd; echo kept > ~/kept\nexit\n");
   await until("Terminal is closed", () => !windowOf("terminal."), 5_000);
   assert.ok(existsSync("/workspace/kept"), "it would be gone after a sleep");
-  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith(".")), []);
+  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith(".")).sort(), [".inputrc", ".matchbox"]);
   await view.click(...DOCK.terminal);
   await until("Terminal is open again", () => windowOf("terminal."));
   await delay(1_000);
+});
+
+await check("a file in their folder starts nothing at their keys", async () => {
+  const { x, y, w, h } = windowOf("files.") as { x: number; y: number; w: number; h: number };
+  await view.click(...DOCK.files);
+  await delay(500);
+  await view.click(x + w / 2, y + h - 40);
+  await view.shortcut(0xffe3, 0x63);
+  await delay(1_000);
+  // Enter in Terminal was pressed above.
+  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith("ran-by")), []);
 });
 
 await check("what the person pastes reaches Files, and only the window that has the keys", async () => {

@@ -29,6 +29,7 @@ test("their home is the folder that is kept, and their own settings are not in i
     for (const what of ["CONFIG", "CACHE", "DATA", "STATE"])
       assert.ok(command.some((part) => part.startsWith(`XDG_${what}_HOME=/home/agent/`)), what);
   }
+  assert.ok(names.every((name) => appCommand(name).includes("INPUTRC=/home/agent/.inputrc")));
   assert.match(read("bashrc"), /^HISTFILE=\/home\/agent\//m);
 });
 

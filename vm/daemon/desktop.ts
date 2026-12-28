@@ -56,14 +56,19 @@ export function screenCommand(name: AppName): string[] {
 
 const AS_AGENT = ["sudo", "-n", "-u", "agent", "-g", "agent", "--", "/usr/bin/env", "-i"];
 
+/** It reads which keys start which program from its home. */
+const SMALL_MANAGER = "HOME=/home/agent matchbox-window-manager -use_titlebar no";
+
 /** Offline, as the agent's own commands are until the person says yes: it is the same user. */
 export function appCommand(name: AppName): string[] {
   const { display, run } = APPS[name];
   return [
     ...[...AS_AGENT, "-C", "/workspace", "PATH=/usr/local/bin:/usr/bin:/bin"],
-    // Only `/workspace` is there again after a sleep. Their own settings would be in the way there.
+    // Only `/workspace` is there again after a sleep. Their own settings are kept out of it:
+    // they would be in the way, and an archive unpacked there could make the person's keys start things.
     ...["HOME=/workspace", "XDG_CONFIG_HOME=/home/agent/.config", "XDG_CACHE_HOME=/home/agent/.cache"],
     ...["XDG_DATA_HOME=/home/agent/.local/share", "XDG_STATE_HOME=/home/agent/.local/state"],
+    "INPUTRC=/home/agent/.inputrc",
     ...["LANG=C.UTF-8", "GTK_THEME=Adwaita:dark", "NO_AT_BRIDGE=1"],
     // Plain cursors: to show any other, the small screen would need more than its limited key gives.
     "XCURSOR_CORE=1",
@@ -71,7 +76,7 @@ export function appCommand(name: AppName): string[] {
     ...["/usr/bin/unshare", "-cn", "--", "/usr/bin/dbus-run-session", "--"],
     // The small window manager keeps the program as large as its screen when that is resized. Where both
     // make the folder for their fonts at once, one of them makes its own in the person's folder instead.
-    ...["/bin/sh", "-c", `mkdir -p "$XDG_CACHE_HOME/fontconfig"; matchbox-window-manager -use_titlebar no & exec "$@"`, "sh"],
+    ...["/bin/sh", "-c", `mkdir -p "$XDG_CACHE_HOME/fontconfig"; ${SMALL_MANAGER} & exec "$@"`, "sh"],
     ...run,
   ];
 }
