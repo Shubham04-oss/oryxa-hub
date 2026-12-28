@@ -411,6 +411,25 @@ describe("what each is doing", () => {
     expect(says()[1]).toBe("Scout Off");
   });
 
+  it("only the picture of one that works moves, in the rows and in the panel", async () => {
+    const moving = (at: ParentNode | null) =>
+      [...(at?.querySelectorAll(".nod, .bob") ?? [])].map((el) => [
+        el.className,
+        el.getAttribute("data-state"),
+      ]);
+    const aside = () => document.querySelector("aside");
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    const frame = busy({ agent: "s1", conversationId: "c2" });
+    await open({ chats, frame });
+    expect(moving(side())).toEqual([["mascot side-mascot nod", "Working"]]);
+    expect(moving(aside())).toEqual([]);
+    await press("button", "Scout Working", side());
+    expect(moving(aside())).toEqual([["mascot nod", "Working"]]);
+    document.body.replaceChildren();
+    await open({ chats, frame, reachable: false });
+    expect(moving(document)).toEqual([]);
+  });
+
   it("the open chat hears first that its reply is over, and speaks for itself alone", async () => {
     const chats = [chat("c1", "a1"), chat("c2", "a1")];
     await open({ chats, frame: busy({ agent: "a1", conversationId: "c1" }) });

@@ -111,6 +111,7 @@ import {
   type Row,
   ToolRow,
   toolRow,
+  unfinished,
 } from "../tool-row.tsx";
 import {
   type Answer,
@@ -126,6 +127,7 @@ import {
   useHeld,
   useLoad,
 } from "../ui.tsx";
+import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
 export type Failure =
@@ -1129,6 +1131,7 @@ export function Conversation(props: {
   const failure = whyOver ?? sendFailure ?? streamFailure;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;
+  const work = useWork(agent.events, running?.turnId);
   const now = waits ? "waiting" : working ? "working" : failure === "failed" ? "failed" : "idle";
   useAgentDoing(
     id,
@@ -1195,6 +1198,7 @@ export function Conversation(props: {
         to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
         messages={messages}
         working={working}
+        work={working && !waits && !isDeaf ? work : undefined}
         // Waiting only on a card, its buttons are the way to stop.
         canStop={running !== undefined && (working || !prompts.length)}
         liveTurn={running?.turnId}
@@ -1931,6 +1935,8 @@ export function ChatView(props: {
   to?: string;
   messages: readonly EveMessage[];
   working: boolean;
+  /** How long the turn has worked, while this page knows. */
+  work?: Timing;
   canStop: boolean;
   /** The turn still running, if any: its replies stay live after the person writes again. */
   liveTurn?: string;
@@ -2105,6 +2111,18 @@ export function ChatView(props: {
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the question, replace "Working".
   const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
+  const { work } = props;
+  const timed = lines.findLast(({ row }) => row?.live);
+  // A step that no row shows runs too, and words that are being written are not nothing.
+  const goesOn = messages.some(
+    (message) =>
+      isLive(message) &&
+      message.parts.some((part) =>
+        part.type === "tool"
+          ? unfinished(part)
+          : part.type === "text" && part.state === "streaming",
+      ),
+  );
   const isOff = props.off && held.length > 0;
   const mascot = props.mascot && (
     <Mascot size={30} className={props.working ? "line-mascot nod" : "line-mascot"} />
@@ -2224,6 +2242,7 @@ export function ChatView(props: {
                   name={props.name}
                   by={markOf(index)}
                   row={row}
+                  time={work && line === timed && <WorkTime work={work} />}
                   missed={missed}
                   onWatch={onWatch}
                   mascot={
@@ -2291,7 +2310,11 @@ export function ChatView(props: {
               <div className="message" data-role="agent">
                 {mascot}
                 <p className="tool-row">
-                  <span className="shimmer">Working</span>
+                  {work ? (
+                    <Working work={work} mayBeQuiet={!goesOn} />
+                  ) : (
+                    <span className="shimmer">Working</span>
+                  )}
                 </p>
               </div>
             )}
@@ -2449,6 +2472,8 @@ function Reply(props: {
   /** Who wrote it, where that needs saying. */
   by?: Seat;
   row?: Row;
+  /** How long its turn has worked, while the row is live. */
+  time?: ReactNode;
   /** What it could not do with their files. */
   missed: readonly string[];
   onWatch?: () => void;
@@ -2477,7 +2502,7 @@ function Reply(props: {
       {props.missed.map((says) => (
         <Notice key={says}>{says}</Notice>
       ))}
-      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} />}
+      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} time={props.time} />}
       {texts.length > 0 && <div className="message-body">{texts}</div>}
       {props.cards.length > 0 && (
         <div className="message-cards">

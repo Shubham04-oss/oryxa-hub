@@ -332,6 +332,13 @@
   white-space: nowrap;
 }
 
+.work-time {
+  flex-shrink: 0;
+  font: var(--type-label);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
 .tools button > .icon {
   transition: rotate 0.15s ease;
 }

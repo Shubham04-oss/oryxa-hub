@@ -153,7 +153,7 @@ function AgentRow(props: {
           character={agent.character}
           state={state}
           size={26}
-          className="mascot side-mascot"
+          className={`mascot side-mascot ${state === "Working" ? "nod" : ""}`}
         />
         {/* The space is for a screen reader, which would say the two as one word. */}
         <span className="side-name trunc">{agent.name}</span>{" "}

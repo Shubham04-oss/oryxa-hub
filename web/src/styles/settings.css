@@ -1101,10 +1101,6 @@ header > .settings-line {
     transition: rotate 0.14s ease;
   }
 
-  .day-mascot {
-    animation: day-bob 4.8s ease-in-out infinite;
-  }
-
   .day-handle {
     transition: scale 0.15s ease;
   }
@@ -1121,12 +1117,6 @@ header > .settings-line {
     from {
       opacity: 0;
       translate: 0 -4px;
-    }
-  }
-
-  @keyframes day-bob {
-    50% {
-      translate: 0 -5px;
     }
   }
 }

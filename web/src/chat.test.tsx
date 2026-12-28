@@ -131,6 +131,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
     messages: [],
     status: "idle",
     view: {},
+    events: [],
     send: vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" })),
     cancel: vi.fn(async () => ({ result: async () => {} })),
     ...as,
@@ -3163,6 +3164,42 @@ describe("beside the panel", () => {
       },
     ],
   };
+
+  it("the time it has worked is with whichever line is live, once, until it waits or ends", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-28T10:00:40Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = "2026-12-28T10:00:00.000Z";
+    const events = [{ type: "turn.started", data: { turnId: "t" }, meta: { at } }];
+    const view = { active: { turnId: "t" } };
+    const said = { ...clicking, parts: [{ type: "text", text: "On it.", state: "done" }] };
+    const drawn = async (now: object) => {
+      const chat = await open({ status: "busy", events, view, messages: [clicking], ...now });
+      const times = [...chat.at.querySelectorAll(".work-time")].map((el) => el.textContent);
+      await chat.leave();
+      return times;
+    };
+    expect(await drawn({})).toEqual(["40 s"]);
+    expect(await drawn({ messages: [said] })).toEqual(["· 40 s"]);
+    const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
+    expect(await drawn({ view: { ...view, prompts: [waits] } })).toEqual([]);
+    expect(await drawn({ status: "idle" })).toEqual([]);
+    // It has not heard all of it, or hears no more: then it does not know.
+    expect(await drawn({ status: "resuming" })).toEqual([]);
+    expect(await drawn({ error: new TypeError("Failed to fetch") })).toEqual([]);
+
+    // Quiet for long, but not while a step runs, one that no row shows too, or a reply is written.
+    vi.setSystemTime(Date.parse("2026-12-28T10:03:00Z"));
+    expect(await drawn({ messages: [said] })).toEqual(["Nothing new for 3 minutes."]);
+    expect(await drawn({})).toEqual(["3 min"]);
+    const [step] = clicking.parts;
+    const hidden = { ...clicking, parts: [{ ...step, hidden: true }] };
+    expect(await drawn({ messages: [hidden] })).toEqual(["· 3 min"]);
+    const writing = { ...said, parts: [{ type: "text", text: "On", state: "streaming" }] };
+    expect(await drawn({ messages: [writing] })).toEqual(["· 3 min"]);
+    // Words come without a time of their own, so they are as new as this page's hearing of them.
+    const word = { type: "content.delta", data: { partId: "p", delta: "So" }, meta: { at } };
+    expect(await drawn({ messages: [said], events: [...events, word] })).toEqual(["· 3 min"]);
+  });
 
   it("the panel says that the agent works, or waits for the person", async () => {
     const watched = async (now: object) => {

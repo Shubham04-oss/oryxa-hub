@@ -121,7 +121,7 @@ export function MacBrowser() {
         <div className="browser-foot" data-wide={wide || undefined}>
           {agents || now?.other ? (
             <p role="status" className="browser-now">
-              <Mascot size={26} className={`mascot ${using ? "nod" : "bob"}`} />
+              <Mascot size={26} className={`mascot ${using ? "nod" : ""}`} />
               <span className="trunc">{words}</span>
             </p>
           ) : (
