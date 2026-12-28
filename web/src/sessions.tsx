@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatSummary } from "./data/chats.ts";
 import { datesIn } from "./data/settings.ts";
 import { useFocusKept } from "./panel.tsx";
+import type { Unseen } from "./seen.ts";
 import { Button, Empty, Icon } from "./ui.tsx";
 
 export type Day = "Today" | "Yesterday" | "Earlier";
@@ -55,6 +56,8 @@ function useNow() {
 export function Sessions(props: {
   /** Unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** The chats to mark. */
+  unseen: Unseen;
   /** Reads older ones; unset when these are all. */
   onOlder?: () => Promise<void>;
   chatId?: string;
@@ -102,6 +105,9 @@ export function Sessions(props: {
                   aria-current={session.id === props.chatId ? "page" : undefined}
                 >
                   <span className="session-title trunc">{session.title}</span>
+                  {props.unseen.some((one) => one.conversationId === session.id) && (
+                    <span className="session-dot" role="img" aria-label="Not seen yet" />
+                  )}
                   <span className="session-at">{session.at}</span>
                 </Link>
               </li>

@@ -11,6 +11,10 @@ export type AgentSetup = Agent & { permission: "ask" | "do_anything"; paused: bo
 /** The person's main agent, as a subquery: row-level security shows only their own. */
 export const MAIN = "(select id from agent where kind = 'main' and removed_at is null)";
 
+/** What a notification calls the agent of the conversation `c`, as a subquery. */
+export const CALLED = `coalesce((select nullif(name, 'Main') from agent
+  where id = coalesce(c.agent_id, ${MAIN})), 'Your agent')`;
+
 /** The agent this turn's caller is with, as `withAgent` set it; null is the main one, as for a brief. */
 export const agentIn = (auth: SessionAuthContext | null | undefined): string | null => {
   const id = auth?.attributes.agent_id;

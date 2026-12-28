@@ -156,6 +156,10 @@
   color: var(--status-refused);
 }
 
+.side-says[data-state="Finished"] {
+  color: var(--ink);
+}
+
 /* What can be done with it stands where its state is said, so that makes room. */
 .side-act {
   top: 4px;
@@ -764,6 +768,15 @@
 
 .session-title {
   flex: 1;
+}
+
+/* It ended a turn that they have not looked at. */
+.session-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  background: var(--ink);
+  border-radius: 50%;
 }
 
 .session-at {

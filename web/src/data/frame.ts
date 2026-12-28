@@ -20,6 +20,20 @@ export type Frame = {
   }[];
   /** Whose turns run right now, and in which chat, if in one of the app's. An older hub does not say. */
   working?: readonly { agent: string; conversationId: string | null }[];
+  /**
+   * The chats whose last turn ended and that they have not looked at since, newest first, with its
+   * agent's id and name. `long` when it is worth a notification. An older hub does not say.
+   */
+  unseen?: readonly {
+    conversationId: string;
+    agent: string;
+    name: string;
+    turn: string;
+    /** When it ended, by eve's clock. */
+    at: string;
+    failed: boolean;
+    long: boolean;
+  }[];
   /** The chat of the newest brief. */
   brief?: string | null;
 };

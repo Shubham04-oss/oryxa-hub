@@ -1,7 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type Interaction, interaction } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
-import { MAIN, withAgent } from "#lib/agents.ts";
+import { CALLED, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -67,9 +67,7 @@ export async function openItems(query: Query) {
  */
 export const newsOf = (query: Query) =>
   query<{ id: string; kind: OpenRow["kind"]; agent: string; conversationId: string | null }>(
-    `select i.id, i.kind, c.id as "conversationId",
-            coalesce((select nullif(name, 'Main') from agent
-                       where id = coalesce(c.agent_id, ${MAIN})), 'Your agent') as agent
+    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent
        from inbox_item i left join lateral
             (select id, agent_id from conversation where session_id = i.session_id limit 1) c on true
       where i.status = 'open' order by i.opened_at desc, i.id desc limit $1`,

@@ -254,7 +254,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
     asAsked = undefined;
   });
 
-  type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
+  type Fact = {
+    type: string;
+    data: Record<string, unknown>;
+    scope?: { turnId?: string };
+    meta: { at: string };
+  };
   type Asked = { interactionId: string; request: { prompt: string } };
   type Turn = Extract<Down, { type: "turn" }>;
 
@@ -883,6 +888,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "end", end: "done" },
     ]);
     await works(false);
+    // Marked until they look at it: the page says so by eve's time of the end, which is the hub's too.
+    type Marks = { unseen: { conversationId: string; agent: string; at: string }[] };
+    const mark = ({ unseen }: Marks) => unseen.find((one) => one.conversationId === chat);
+    const end = await until("its end", () => facts.find(({ type }) => type === "turn.settled"));
+    const marked = mark(await said<Marks>("a mark", "frame", (frame) => !!mark(frame)));
+    assert.deepEqual([marked?.agent, marked?.at], [lawyer, end.meta.at]);
+    const seen = await hub("PUT", `hub/conversations/${chat}/seen`, { at: end.meta.at });
+    assert.equal(seen.status, 200);
+    assert.equal(mark(await look<Marks>("frame")), undefined);
     const about = (type: HubEvent["type"], n = 0) =>
       until(type, () => events.filter((e) => e.type === type && e.session === sessionId)[n]);
     for (const type of ["approval.requested", "approval.decided", "tool.used", "turn.completed"])
