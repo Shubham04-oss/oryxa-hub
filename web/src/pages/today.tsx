@@ -187,7 +187,7 @@ function BriefTime(props: { schedule: Schedule | null; timeZone: string; refresh
         <p className="error" role="alert">
           {state === "refused"
             ? "That is in your quiet hours. Pick another time, or change them in Settings."
-            : "That did not save. Try again."}
+            : "Could not save. Try again."}
         </p>
       )}
     </form>

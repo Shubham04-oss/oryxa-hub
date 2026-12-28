@@ -11,6 +11,7 @@ import type { Session } from "eve/sessions";
 import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
+import { eventId } from "#lib/events.ts";
 import {
   chatOf,
   refuseUnknownChat,
@@ -203,9 +204,9 @@ export function guardEveRoutes(
                     // Without its note the message goes all the same.
                     const note = await stoppedNote(target, request.signal).catch(() => undefined);
                     const context = [...(options.context ?? []), ...(note ? [note] : [])];
-                    const go = () => target.send(message, note ? { ...options, context } : options);
+                    const whole = note ? { ...options, context } : options;
                     const item = request.headers.get(ANSWERS_HEADER);
-                    if (item === null) return go();
+                    if (item === null) return target.send(message, whole);
                     const person = personOf(caller);
                     const words = typeof message === "string" ? message : "";
                     if (!person || !(await answerAsk(person, sessionId, words, item))) {
@@ -213,7 +214,9 @@ export function guardEveRoutes(
                       return { sessionId, deliveryId: "" } as never;
                     }
                     try {
-                      return await go();
+                      // The same for the same answer on another try, so one that did arrive goes once.
+                      const idempotencyKey = eventId("inbox.answer", item, words);
+                      return await target.send(message, { ...whole, idempotencyKey });
                     } catch (error) {
                       await putBack(person, item, error);
                       throw error;

@@ -10,7 +10,6 @@ import { isAdminRole } from "../data/auth.ts";
 import type { ConnectedApp } from "../data/connections.ts";
 import type { MemoryItem } from "../data/memory.ts";
 import {
-  deleteData,
   exportData,
   leaveUnsaved,
   loadSettings,
@@ -19,7 +18,6 @@ import {
 } from "../data/settings.ts";
 import { Day } from "../day.tsx";
 import { type Notification, turn, turnedOn } from "../notify.ts";
-import { Question } from "../question.tsx";
 import {
   Button,
   Icon,
@@ -49,7 +47,6 @@ export function SettingsPage() {
   const [load, retry] = useLoad(loadSettings);
   const [apps, retryApps, updateApps] = useConnections();
   const [memories, retryMemories, updateMemories] = useMemories();
-  const [deleting, setDeleting] = useState<"idle" | "deleting" | "failed">("idle");
   const close = () =>
     router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
   return (
@@ -64,7 +61,6 @@ export function SettingsPage() {
         retryMemories={retryMemories}
         onUpdateMemories={updateMemories}
         person={session.person}
-        deleting={deleting}
         tab={isSettingsTab(tab) ? tab : undefined}
         visit={state.__TSR_key}
         onReloadSession={session.reload}
@@ -78,10 +74,6 @@ export function SettingsPage() {
             URL.revokeObjectURL(link.href);
           })
         }
-        onDelete={() => {
-          setDeleting("deleting");
-          deleteData().then(session.signOut, () => setDeleting("failed"));
-        }}
       />
     </SettingsDialog>
   );
@@ -136,11 +128,9 @@ export function SettingsView(props: {
   onUpdateMemories?: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   openUrl?: (url: string) => void;
   person?: Person;
-  deleting: "idle" | "deleting" | "failed";
   onReloadSession?: () => void;
   onSignOut: () => void;
   onExport: () => void;
-  onDelete: () => void;
   /** The tab it opens on. */
   tab?: SettingsTab;
   /** Changes each time it is opened, though it is open already: `tab` is then asked for again. */
@@ -394,7 +384,6 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
 }
 
 function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
-  const [confirming, setConfirming] = useState(false);
   const { name } = props;
   const email = props.person?.email ?? "Stand-in person";
   return (
@@ -430,57 +419,16 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
           {() => (
             <>
               <h3>Your data</h3>
-              <div className="settings-pair">
-                <div className="settings-box settings-row two-lines">
-                  <span className="settings-what">
-                    <strong>Export</strong>
-                    {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
-                    <span className="caption">Your settings, in one file.</span>
-                  </span>
-                  <Button small onClick={props.onExport}>
-                    Export
-                  </Button>
-                </div>
-                <div className="settings-box settings-row two-lines">
-                  <span className="settings-what">
-                    <strong>Delete</strong>
-                    <span className="caption">Removes your data for good, then signs you out.</span>
-                  </span>
-                  <Button
-                    small
-                    kind="danger-quiet"
-                    waiting={props.deleting === "deleting"}
-                    onClick={() => setConfirming(true)}
-                  >
-                    Delete
-                  </Button>
-                </div>
+              <div className="settings-box settings-row two-lines">
+                <span className="settings-what">
+                  <strong>Export</strong>
+                  {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
+                  <span className="caption">Your settings, in one file.</span>
+                </span>
+                <Button small onClick={props.onExport}>
+                  Export
+                </Button>
               </div>
-              {props.deleting === "deleting" && <p className="caption">Deleting your data</p>}
-              {props.deleting === "failed" && (
-                <p className="error" role="alert">
-                  Your data was not deleted. Try again.
-                </p>
-              )}
-              {confirming && (
-                <Question
-                  title="Delete your data?"
-                  // ponytail: this wording is the shell's best guess; the hub owns the real list.
-                  facts={[
-                    ["Goes", "Your profile, your chats and what your agent remembers."],
-                    ["Stays", "Your team’s records that name you, such as approvals."],
-                  ]}
-                  word="delete"
-                  no="Keep it"
-                  yes="Delete my data"
-                  danger
-                  onNo={() => setConfirming(false)}
-                  onYes={() => {
-                    setConfirming(false);
-                    props.onDelete();
-                  }}
-                />
-              )}
             </>
           )}
         </Loaded>

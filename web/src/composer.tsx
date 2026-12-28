@@ -156,7 +156,7 @@ const why: Partial<Record<Look["status"], string>> = {
   not_installed: "Not on this Mac",
   too_old: "Too old",
   limit: "Used up",
-  no_answer: "Couldn’t check",
+  no_answer: "Could not check",
 };
 
 const works = { cloud: "Cloud computer", mac: "This Mac" };

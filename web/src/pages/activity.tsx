@@ -7,6 +7,7 @@ import { datesIn } from "../data/settings.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
 import { SearchMenu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
+import { describeAppTool } from "../tool-row.tsx";
 import { Button, Empty, Icon, inView, type Load, Loaded, NotAvailable, Notice } from "../ui.tsx";
 import { memberDisplayName, roleLabel } from "./team.tsx";
 
@@ -37,17 +38,17 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "profile.changed", name: "Profile updated", more: "Profile" },
   { id: "approval.requested", name: "Approval requested", more: "Approvals" },
   { id: "approval.decided", name: "Approval decided", more: "Approvals" },
-  { id: "turn.completed", name: "Turn completed", more: "Chat" },
-  { id: "turn.failed", name: "Turn failed", more: "Chat" },
+  { id: "turn.completed", name: "Reply finished", more: "Chat" },
+  { id: "turn.failed", name: "Reply failed", more: "Chat" },
   { id: "tool.used", name: "Tool used", more: "Chat" },
-  { id: "conversation.started", name: "Conversation started", more: "Chat" },
-  { id: "conversation.changed", name: "Conversation updated", more: "Chat" },
+  { id: "conversation.started", name: "Chat started", more: "Chat" },
+  { id: "conversation.changed", name: "Chat updated", more: "Chat" },
   { id: "memory.saved", name: "Memory saved", more: "Memory" },
   { id: "memory.changed", name: "Memory updated", more: "Memory" },
   { id: "memory.deleted", name: "Memory deleted", more: "Memory" },
   { id: "memory.cleared", name: "Memories cleared", more: "Memory" },
-  { id: "browser.handed", name: "Browser handed over", more: "Browser" },
-  { id: "computer.turned", name: "Computer stopped or woken", more: "Browser" },
+  { id: "browser.handed", name: "Computer handed over", more: "Computer" },
+  { id: "computer.turned", name: "Computer stopped or woken", more: "Computer" },
 ];
 
 const formatCount = (n: number) => COUNT.format(n);
@@ -61,6 +62,44 @@ const fieldList = (value: unknown): string =>
     : "";
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** What each tool does, for a line that says that it did, or that it is to. */
+const TOOLS: Record<string, readonly [did: string, to: string]> = {
+  web_search: ["Searched the web", "search the web"],
+  read_page: ["Read a web page", "read a web page"],
+  browser_open: ["Opened a page on the computer", "open a page on the computer"],
+  browser_look: ["Looked at a page on the computer", "look at a page on the computer"],
+  browser_act: ["Used a page on the computer", "use a page on the computer"],
+  computer: ["Used the computer", "use the computer"],
+  bash: ["Ran a command", "run a command"],
+  read_file: ["Read a file", "read a file"],
+  write_file: ["Wrote a file", "write a file"],
+  edit_file: ["Edited a file", "edit a file"],
+  change_profile: ["Changed the profile", "change the profile"],
+  connect_app: ["Checked an app", "connect an app"],
+  morning_brief: ["Changed the morning brief", "change the morning brief"],
+};
+
+function toolWords(tool: string): readonly [did: string, to: string] {
+  if (Object.hasOwn(TOOLS, tool)) return TOOLS[tool];
+  const app = describeAppTool(tool);
+  if (app) return [app.past, app.ask.charAt(0).toLowerCase() + app.ask.slice(1).replace(/\?$/, "")];
+  const name = tool.replace(/[_.-]+/g, " ") || "a tool";
+  return [`Used ${name}`, `use ${name}`];
+}
+
+/** "Claude Opus 5.6" for claude-opus-5-6. A name it can't read so stays as it is. */
+export function modelName(id: string): string {
+  const mac = /^mac\/([a-z])([a-z]*)$/.exec(id);
+  if (mac) return `${mac[1].toUpperCase()}${mac[2]} on a Mac`;
+  // A date can follow the version, so a part of it has two digits at most.
+  const claude = /(?:^|[/.])claude-([a-z])([a-z]*)-(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?!\d)/.exec(
+    id,
+  );
+  if (!claude) return id;
+  const [, first, rest, major, minor] = claude;
+  return `Claude ${first.toUpperCase()}${rest} ${major}${minor ? `.${minor}` : ""}`;
+}
 
 /** Formats one audit log row into plain English using only safe event fields and resolved names. */
 export function formatAuditEvent(
@@ -121,26 +160,33 @@ export function formatAuditEvent(
     case "connection.disconnected":
       return `Disconnected ${appName(str(d.app) || "an app")}`;
     case "browser.handed":
-      return d.to === "person" ? "Took over the agent browser" : "Handed browser back to agent";
+      return d.to === "person" ? "Took over the cloud computer" : "Gave the cloud computer back";
     case "computer.turned":
       return d.on === true ? "Woke the cloud computer" : "Stopped the cloud computer";
     case "approval.requested":
-      return `Requested approval for ${str(d.tool) || "a tool"}`;
+      return `Asked for approval to ${toolWords(str(d.tool))[1]}`;
     case "approval.decided": {
-      const decision = str(d.decision);
-      const verb = decision ? decision[0].toUpperCase() + decision.slice(1) : "Decided";
-      return `${verb} approval for ${str(d.tool) || "a tool"}`;
+      // The rest are ways to end without an answer, such as a time that ran out.
+      const said =
+        d.decision === "approved"
+          ? "Approved"
+          : d.decision === "denied"
+            ? "Denied"
+            : "Not answered";
+      return `${said}: ${toolWords(str(d.tool))[1]}`;
     }
     case "turn.completed":
-      return str(d.model) ? `Completed a turn (${str(d.model)})` : "Completed a turn";
+      return str(d.model) ? `Got a reply (${modelName(str(d.model))})` : "Got a reply";
     case "turn.failed":
-      return str(d.code) ? `Turn failed (${str(d.code)})` : "Turn failed";
-    case "tool.used":
-      return `Used ${str(d.tool) || "a tool"}${str(d.outcome) ? ` (${str(d.outcome)})` : ""}`;
+      return "A reply failed";
+    case "tool.used": {
+      const [did, to] = toolWords(str(d.tool));
+      return d.outcome === "ok" ? did : `Couldn’t ${to}`;
+    }
     case "conversation.started":
-      return "Started a conversation";
+      return "Started a chat";
     case "conversation.changed":
-      return "Updated a conversation";
+      return "Updated a chat";
     case "memory.saved":
       return "Saved a memory";
     case "memory.changed":
@@ -402,7 +448,7 @@ export function ActivityView(props: {
               <>
                 <dl className="activity-stats">
                   <div className="activity-stat">
-                    <dt>Turns</dt>
+                    <dt>Replies</dt>
                     <dd>{formatCount(usage.totals.turns)}</dd>
                   </div>
                   <div className="activity-stat">
@@ -414,14 +460,14 @@ export function ActivityView(props: {
                     <dd>{formatCount(usage.totals.outputTokens)}</dd>
                   </div>
                   <div className="activity-stat">
-                    <dt>Cached read</dt>
+                    <dt>Cached</dt>
                     <dd>{formatCount(usage.totals.cachedTokens)}</dd>
                   </div>
-                  <div className="activity-stat">
-                    <dt>Cache write</dt>
-                    <dd>{formatCount(usage.totals.cacheWriteTokens)}</dd>
-                  </div>
                 </dl>
+                <p className="settings-note">
+                  All but replies are counted in tokens, the pieces of words that a model reads and
+                  writes.
+                </p>
 
                 {usage.byDay.length > 0 && (
                   <div className="settings-box activity-table-wrap">
@@ -430,7 +476,7 @@ export function ActivityView(props: {
                         <tr>
                           <th scope="col">Day</th>
                           <th scope="col">Trend</th>
-                          <th scope="col">Turns</th>
+                          <th scope="col">Replies</th>
                           <th scope="col">Total</th>
                           <th scope="col">Input</th>
                           <th scope="col">Output</th>
@@ -477,7 +523,7 @@ export function ActivityView(props: {
                       <thead>
                         <tr>
                           <th scope="col">Teammate</th>
-                          <th scope="col">Turns</th>
+                          <th scope="col">Replies</th>
                           <th scope="col">Input</th>
                           <th scope="col">Output</th>
                           <th scope="col">Cached</th>
@@ -514,7 +560,7 @@ export function ActivityView(props: {
                       <thead>
                         <tr>
                           <th scope="col">Model</th>
-                          <th scope="col">Turns</th>
+                          <th scope="col">Replies</th>
                           <th scope="col">Input</th>
                           <th scope="col">Output</th>
                           <th scope="col">Cached</th>
@@ -523,7 +569,7 @@ export function ActivityView(props: {
                       <tbody>
                         {usage.byModel.map((row) => (
                           <tr key={row.model || "unknown"}>
-                            <td>{row.model || "Unknown"}</td>
+                            <td>{row.model ? modelName(row.model) : "Unknown"}</td>
                             <td>{formatCount(row.turns)}</td>
                             <td>{formatCount(row.inputTokens)}</td>
                             <td>{formatCount(row.outputTokens)}</td>

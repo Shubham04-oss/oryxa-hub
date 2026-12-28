@@ -151,7 +151,7 @@ export function Questions(props: {
       )}
       {props.state === "failed" && (
         <p className="error" role="alert">
-          Your answer did not go through. Try again.
+          Could not send your answer. Try again.
         </p>
       )}
     </form>

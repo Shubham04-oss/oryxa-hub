@@ -159,7 +159,7 @@ describe("built in", () => {
 
   it("says when it could not load, tries again, and keeps the keyboard's place", async () => {
     const { page, answers, names } = await show({ tools: down });
-    expect(page.textContent).toContain("Couldn't load its tools.");
+    expect(page.textContent).toContain("Could not load its tools.");
     answers.tools = () => Response.json({ tools: ["web_search"] });
     await act(async () => named("button", "Try again", page)?.focus());
     await press("button", "Try again", page);
@@ -191,7 +191,7 @@ describe("connected apps", () => {
   it("say so when there are none, and when they could not load", async () => {
     const apps = [app("linear", "Linear", "not_connected")];
     const { page, answers } = await show({ connections: down });
-    expect(page.textContent).toContain("Couldn't load your apps.");
+    expect(page.textContent).toContain("Could not load your apps.");
     answers.connections = () => Response.json({ apps });
     await press("button", "Try again", page);
     expect(page.textContent).toContain("No apps connected yet.");
@@ -276,11 +276,11 @@ describe("this Mac", () => {
     onMac({ workspace: undefined, check: () => Promise.reject(new Error("no")) });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     onTestFinished(() => localStorage.clear());
-    const rest = ["Claude: Couldn’t check.", "Codex: Couldn’t check."];
+    const rest = ["Claude: Could not check.", "Codex: Could not check."];
     // It works nowhere but on its Mac.
     expect((await show()).groups()["This Mac"]).toEqual(["Workspace: ~/Oryxa/Workspace", ...rest]);
     onMac({ workspace: () => Promise.reject(new Error("no")), check: () => Promise.reject() });
-    expect((await show()).groups()["This Mac"]).toEqual(["Workspace: Couldn’t check.", ...rest]);
+    expect((await show()).groups()["This Mac"]).toEqual(["Workspace: Could not check.", ...rest]);
   });
 
   it("is asked once as it opens, though the window comes to the front with it, and again later", async () => {

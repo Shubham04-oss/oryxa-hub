@@ -1,5 +1,4 @@
 // The person's own profile, as the hub keeps it, and their data.
-import { NotAvailable } from "../ui.tsx";
 import { frameChanged } from "./frame.ts";
 import { hub } from "./hub.ts";
 
@@ -103,9 +102,4 @@ export function isQuiet({ timeZone, quietStart, quietEnd }: Profile, at = Date.n
 /** The settings on this page as one file: not yet all of the person's data. */
 export async function exportData(): Promise<Blob> {
   return new Blob([JSON.stringify(await loadSettings(), null, 2)], { type: "application/json" });
-}
-
-/** Refused until the hub can delete: the page must never say data is gone when it is not. */
-export async function deleteData(): Promise<void> {
-  throw new NotAvailable();
 }

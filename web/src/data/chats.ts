@@ -79,7 +79,7 @@ const SPACING = /[\s\u0000-\u001f\u007f]+/g;
 
 /** A title as the hub takes it: the first line, on one line, at most 80 characters. */
 export const titleOf = (firstLine: string) =>
-  firstLine.split("\n")[0].replace(SPACING, " ").trim().slice(0, 80).trim() || "New conversation";
+  firstLine.split("\n")[0].replace(SPACING, " ").trim().slice(0, 80).trim() || "New chat";
 
 /**
  * Before each message: creates the list entry or marks it active. The title stays the first line, and

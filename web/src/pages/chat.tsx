@@ -851,7 +851,7 @@ export function Conversation(props: {
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
-  // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
+  // in Chat A), "current" resolves to the person's own VM so Give back and Open the computer work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
   const asking = prompts.some((p) => isActing(p.call?.name));
   const watchMac =
@@ -947,7 +947,7 @@ export function Conversation(props: {
               () => {
                 setGivenBackCalls((prev) => new Set([...prev, callId]));
                 setGivenBackSeq((n) => n + 1);
-                if (!waits) say({ text: "The page is yours again.", files: [] });
+                if (!waits) say({ text: "The computer is yours again.", files: [] });
               },
               () => setGiveBackFailed(true),
             )
@@ -1058,7 +1058,7 @@ export function Conversation(props: {
         // yes carries on with that, and a message would take its question away. One that never used it
         // waits for nothing.
         onGivenBack={() => {
-          if (usedComputer && !waits) say({ text: "The page is yours again.", files: [] });
+          if (usedComputer && !waits) say({ text: "The computer is yours again.", files: [] });
         }}
       />
     </>
@@ -1411,7 +1411,7 @@ function ConnectCard(props: {
       </div>
       {props.failed && (
         <p className="error" role="alert">
-          Can't reach your apps right now.
+          Cannot reach your apps.
         </p>
       )}
     </section>
@@ -1469,11 +1469,11 @@ function PageHeldCard(props: {
     <section className="ask" aria-labelledby={titleId} aria-busy={props.giving}>
       <div className="ask-head">
         <span className="ask-icon">
-          <Icon name="globe" size={15} />
+          <Icon name="screen" size={15} />
         </span>
         <div className="ask-words">
-          <h2 id={titleId}>You have the browser right now</h2>
-          <p>Give it back so your agent can continue, or open the live view to finish up.</p>
+          <h2 id={titleId}>You have the computer right now</h2>
+          <p>Give it back so your agent can continue, or open it to finish up.</p>
         </div>
       </div>
       <div className="ask-buttons">
@@ -1482,7 +1482,7 @@ function PageHeldCard(props: {
         </Button>
         {props.onOpenBrowser && (
           <Button waiting={props.giving} onClick={props.onOpenBrowser}>
-            Open live view
+            Open the computer
           </Button>
         )}
       </div>
@@ -1781,7 +1781,7 @@ export function ChatView(props: {
       {own}
       {props.lost && props.lost.length > 0 && (
         <Notice role="alert">
-          Did not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
+          Could not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
           again.
         </Notice>
       )}
@@ -1922,7 +1922,7 @@ export function ChatView(props: {
                 </Notice>
                 {props.turnOnFailed && (
                   <p className="error" role="alert">
-                    Did not turn on. Try again.
+                    Could not turn it on. Try again.
                   </p>
                 )}
               </div>
@@ -1971,9 +1971,9 @@ function FailureNotice(props: {
       );
     case "stranded":
       return (
-        <Notice role="alert" loud={{ label: "New conversation", onPick: props.onNew }}>
-          This conversation can’t continue after an update. Start a new one; your agent still
-          remembers what matters.
+        <Notice role="alert" loud={{ label: "New chat", onPick: props.onNew }}>
+          This chat can’t continue after an update. Start a new one; your agent still remembers what
+          matters.
         </Notice>
       );
     case "unreachable":
