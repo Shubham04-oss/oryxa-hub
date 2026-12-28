@@ -1,13 +1,16 @@
 // Everything waiting for the person's yes, no or answer, then what they already decided.
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { frameChanged } from "../data/frame.ts";
+import { flushSync } from "react-dom";
+import { frameChanged, useTimeZone } from "../data/frame.ts";
 import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { datesIn } from "../data/settings.ts";
 import { useFocusKept } from "../panel.tsx";
 import {
   type Answer,
   type AnswerState,
   Empty,
+  inView,
   type Load,
   Loaded,
   useFresh,
@@ -24,7 +27,7 @@ export function useAnswers(refresh: () => void) {
     answer(id, given).then(
       (result) => {
         set(id, result === "already" ? "already" : "sent");
-        if (result === "ok") refresh();
+        refresh();
         frameChanged();
       },
       () => set(id, "failed"),
@@ -35,12 +38,14 @@ export function useAnswers(refresh: () => void) {
 
 /**
  * The item in front: the one picked, or else the newest. It stays until it is gone, so a newer one
- * never takes its place under a click.
+ * never takes its place under a click. One answered elsewhere stays until another is picked, for the
+ * person to read that.
  */
-export function useShown(items: readonly OpenItem[]) {
-  const [shown, show] = useState<string>();
-  const item = items.find(({ id }) => id === shown) ?? items[0];
-  if (item && item.id !== shown) show(item.id);
+export function useShown(items: readonly OpenItem[], states: Record<string, AnswerState>) {
+  const [shown, show] = useState<OpenItem>();
+  const gone = shown && states[shown.id] === "already" ? shown : undefined;
+  const item = items.find(({ id }) => id === shown?.id) ?? gone ?? items[0];
+  if (item && item !== shown) show(item);
   return [item, show] as const;
 }
 
@@ -56,7 +61,7 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
   call: tool ? { callId: id, name: tool } : undefined,
 });
 
-// Long enough to see that the card is another one, short enough not to be in the way.
+// Long enough to see that the card is another one, or moved, short enough not to be in the way.
 const SEEN_MS = 700;
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
@@ -64,22 +69,36 @@ export function OpenItemCard(props: {
   item: OpenItem;
   /** How many wait behind it, for the edges of the next two. */
   behind?: number;
+  /** Changes with whatever moves the card on the page: a press meant for what was there is not for it. */
+  moved?: string | boolean;
   state?: AnswerState;
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
-  const [seen, setSeen] = useState(false);
+  const [held, setHeld] = useState<"new" | "moved" | undefined>("new");
+  const [moved, setMoved] = useState(props.moved);
+  if (moved !== props.moved) {
+    setMoved(props.moved);
+    setHeld(held ?? "moved");
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: starts again with every move.
   useEffect(() => {
-    const soon = setTimeout(() => setSeen(true), SEEN_MS);
+    const soon = setTimeout(() => setHeld(undefined), SEEN_MS);
     return () => clearTimeout(soon);
-  }, []);
+  }, [props.moved]);
   return (
     <div className="section">
-      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} inert={!seen}>
+      <div
+        className="deck"
+        data-more={Math.min(props.behind ?? 0, 2)}
+        // Not when it moved: that would take the keyboard from words being typed in it.
+        inert={held === "new"}
+        style={{ pointerEvents: held && "none" }}
+      >
         <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
-        Waiting {waited(item.since)}.{" "}
+        {props.state !== "already" && `Waiting ${waited(item.since)}. `}
         {item.conversationId && (
           <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
             Open the conversation
@@ -118,8 +137,19 @@ function Items(props: {
   onAnswer: (id: string, answer: Answer) => void;
 }) {
   const { open, decided } = props.inbox;
-  const [item, show] = useShown(open);
+  const dates = datesIn(useTimeZone());
+  const [item, show] = useShown(open, props.states);
   const [place, kept] = useKeyboardKept();
+  const detail = useRef<HTMLDivElement>(null);
+  const [picks, setPicks] = useState(0);
+  // In a small window it is under the list, which may be longer than the page is high.
+  const pick = (one: OpenItem) => {
+    flushSync(() => {
+      show(one);
+      setPicks(picks + 1);
+    });
+    inView(detail.current);
+  };
   return (
     <div className="split" {...kept}>
       <div className="split-list">
@@ -137,7 +167,7 @@ function Items(props: {
                     type="button"
                     className="list-row"
                     aria-pressed={one.id === item?.id}
-                    onClick={() => show(one.id)}
+                    onClick={() => pick(one)}
                   >
                     <span className="dot" aria-hidden="true" />
                     <span className="list-row-text">
@@ -165,7 +195,7 @@ function Items(props: {
                   <span className="list-row-text">
                     <span className="list-row-top">
                       <span className="trunc">{done.title}</span>
-                      <span className="caption" title={new Date(done.at).toLocaleString()}>
+                      <span className="caption" title={dates.when(Date.parse(done.at))}>
                         {waited(done.at)} ago
                       </span>
                     </span>
@@ -178,10 +208,12 @@ function Items(props: {
         </section>
       </div>
       {item && (
-        <div className="split-detail">
+        <div className="split-detail" ref={detail}>
           <OpenItemCard
             key={item.id}
             item={item}
+            // Into view, or with the list above it.
+            moved={`${picks} ${open.length}`}
             state={props.states[item.id]}
             onAnswer={(given) => props.onAnswer(item.id, given)}
           />

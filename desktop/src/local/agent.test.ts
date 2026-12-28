@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { tempFolder } from "../test-kit.ts";
 import { type AgentEvent, type Attached, localAgent, missed, sendingAfter } from "./agent.ts";
 import type { Agent, App, Driver, HubTool, Opening } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
-function setUp(folder = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa", "Workspace")) {
+function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const did: string[] = [];
   const opened: Opening[] = [];
   const heard: string[] = [];
@@ -167,7 +167,7 @@ describe("a local agent", () => {
   });
 
   test("a workspace that can't be made is a failed reply, not a stuck one", () => {
-    const inTheWay = join(mkdtempSync(join(tmpdir(), "oryxa-")), "Oryxa");
+    const inTheWay = join(tempFolder("oryxa"), "Oryxa");
     writeFileSync(inTheWay, "");
     const { agent, did, events } = setUp(join(inTheWay, "Workspace"));
     agent.send("claude", "go");

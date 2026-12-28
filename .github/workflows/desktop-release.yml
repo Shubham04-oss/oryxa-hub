@@ -76,10 +76,10 @@ jobs:
           pnpm dist:mac -c.mac.identity="Developer ID Application" -c.mac.hardenedRuntime=true \
             -c.dmg.sign=true \
             -c.extraMetadata.updateFeed="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/releases.json"
-          spctl -a -vvv -t exec "release/mac-universal/Oryxa Hub.app" 2>&1 | tee /dev/stderr \
+          spctl -a -vvv -t exec "release/mac-arm64/Oryxa Hub.app" 2>&1 | tee /dev/stderr \
             | grep -q "source=Notarized Developer ID"
 
-          dmg="release/Oryxa-Hub-$VERSION-universal.dmg"
+          dmg="release/Oryxa-Hub-$VERSION-arm64.dmg"
           xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
             --issuer "$APPLE_API_ISSUER" --wait
           xcrun stapler staple "$dmg"
@@ -91,7 +91,7 @@ jobs:
             const [version, url] = process.argv.slice(1);
             const release = { version, name: version, pub_date: new Date().toISOString(), url };
             console.log(JSON.stringify({ currentRelease: version, releases: [{ version, updateTo: release }] }));
-          ' "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Oryxa-Hub-$VERSION-universal.zip" \
+          ' "$VERSION" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Oryxa-Hub-$VERSION-arm64.zip" \
             > release/releases.json
 
       - name: Publish the release

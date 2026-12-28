@@ -9,7 +9,7 @@ import type { ChatSummary } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, named, noop, press, ready, type } from "./test-kit.tsx";
+import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 
 const row = {
   id: "a1",
@@ -423,5 +423,73 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(false);
     // Nothing of that is kept for a large one.
     expect(JSON.parse(localStorage.getItem("oryxa.panel:ada") ?? "{}").side).not.toBe(false);
+  });
+
+  /** A window too small for the sidebar beside the page. */
+  const small = () =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("59.99rem"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+  const leave = () => key(document.activeElement ?? document.body, "Escape");
+  const beside = () => document.querySelector<HTMLElement>(".side-beside");
+
+  it("closes on Escape while it lies over, from wherever the keyboard is", async () => {
+    small();
+    const page = await open({ children: <textarea /> });
+    for (const at of [
+      () => named("button", "Scout", side()),
+      () => page.querySelector("textarea"),
+      () => null,
+    ]) {
+      await press("button", "Sidebar");
+      await act(async () => (at() ?? (document.activeElement as HTMLElement))?.focus());
+      expect(shown()).toBe(true);
+      await leave();
+      expect(shown()).toBe(false);
+      expect(document.activeElement).toBe(named("button", "Sidebar"));
+    }
+  });
+
+  it("closes on a press beside it, which presses nothing under it", async () => {
+    small();
+    await open();
+    expect(beside()).toBeNull();
+    await press("button", "Sidebar");
+    await act(async () => beside()?.click());
+    expect(shown()).toBe(false);
+    expect(beside()).toBeNull();
+    expect(document.activeElement).toBe(named("button", "Sidebar"));
+  });
+
+  it("leaves Escape to what is open in it, and to what is being typed in the panel", async () => {
+    small();
+    await open();
+    await press("button", "Sidebar");
+    await press("button", "AAdaAcme", side());
+    expect(named("menuitem", "Today")).toBeDefined();
+    await leave();
+    expect(named("menuitem", "Today")).toBeUndefined();
+    expect(shown()).toBe(true);
+    await press("button", "More for Scout");
+    await press("menuitem", "Remove");
+    expect(document.querySelector("[role=alertdialog]")).not.toBeNull();
+    await leave();
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(shown()).toBe(true);
+    await press("button", "Rename");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Name");
+    await leave();
+    expect(shown()).toBe(true);
+    await leave();
+    expect(shown()).toBe(false);
+  });
+
+  it("stays on Escape where it is beside the page", async () => {
+    await open();
+    expect(beside()).toBeNull();
+    await leave();
+    expect(shown()).toBe(true);
   });
 });

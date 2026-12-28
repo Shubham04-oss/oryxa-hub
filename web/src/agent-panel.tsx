@@ -326,13 +326,20 @@ function ComputerBar() {
 function PageSlot() {
   const { setSlot } = usePanel();
   const slot = useCallback((el: HTMLElement | null) => setSlot("browser", el), [setSlot]);
-  return <div className="page-slot" ref={slot} />;
+  // It can hold the keyboard itself, where a key presses nothing.
+  return (
+    <section className="page-slot" aria-label="Your cloud computer" tabIndex={-1} ref={slot} />
+  );
 }
 
 function InSmallWindow() {
   const { page, setPip } = usePanel();
   const line =
-    page?.state === "closed" ? "Your computer is asleep." : "Your computer is still live there.";
+    page?.state === "closed"
+      ? "Your computer is asleep."
+      : page?.state === "live"
+        ? "Your computer is still live there."
+        : "It is in the small window.";
   return (
     <PanelCard title="In the small window" line={line}>
       <Button small onClick={() => setPip(false)}>

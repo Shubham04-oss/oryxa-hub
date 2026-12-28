@@ -14,7 +14,15 @@ import {
   turns,
 } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
@@ -65,6 +73,7 @@ import {
   type Lent,
   type Look,
   momentOf,
+  noteUsedUp,
   type Seat,
   type ThisMac,
   type Work,
@@ -222,6 +231,9 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
       : modelId
         ? "cloud"
         : undefined;
+
+/** How long a plan that is used up "for now" is taken to be so. */
+const UNTIMED_LIMIT_MS = 3_600_000;
 
 /** How long a message waits for the one writing to stop. */
 const STOP_WAIT_MS = 20_000;
@@ -705,10 +717,24 @@ export function Conversation(props: {
       .then((name) => setZone({ name }));
   }, [named]);
   const until = named && zone ? momentOf(named, zone.name) : undefined;
-  useHasCome(until);
+  // The Mac may not know it any more, and all that shows how the app stands asks there.
+  const lentFor = pick.lent && pick.seat !== "cloud" ? pick.seat : undefined;
+  // ponytail: one that names no time counts for an hour after its reply, for nobody knows better. An
+  // old chat's word would mark a plan that works again, in Tools and Settings too.
+  const reply = turn(agent.view, last?.metadata?.turnId ?? "");
+  const over = Date.parse(reply?.endedAt ?? "");
+  const isOld = useHasCome(over ? new Date(over + UNTIMED_LIMIT_MS).toISOString() : undefined);
+  const counts = broke?.until ? until : reply && !isOld;
+  const ranOut = broke?.why === "limit" && counts ? broke.app : undefined;
+  const usedUp = lentFor ?? ranOut;
+  const usedUntil = lentFor ? pick.lent?.until : until;
+  useLayoutEffect(() => {
+    noteUsedUp(mac, usedUp && { app: usedUp, until: usedUntil });
+    return () => noteUsedUp(mac, undefined);
+  }, [usedUp, usedUntil]);
   const own =
     mac && pick.seat !== "cloud"
-      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke : undefined, pick.lent, until)
+      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke.why : undefined, pick.lent)
       : undefined;
 
   const unsent = props.unsent;
@@ -737,11 +763,7 @@ export function Conversation(props: {
   const began = useRef({ turn: running?.turnId, work: pick.work });
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
-  const canAnswer =
-    who === "cloud" ||
-    writer !== undefined ||
-    // The Mac may have forgotten that it is used up.
-    (looks[who].status === "ready" && own?.is !== "limit");
+  const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
   useAgentDoing(
     waits ? "waiting" : working ? "working" : undefined,
     onMac,
@@ -970,26 +992,22 @@ type OwnLine = {
 /** What there is to say of the app they picked: that it can't answer, or who does for it. */
 function ownLine(
   look: Look,
-  broke: ReturnType<typeof brokeOff>,
+  /** Why the last reply broke off, if it did. */
+  broke: NonNullable<ReturnType<typeof brokeOff>>["why"] | undefined,
   lent: Lent | undefined,
-  /** The time that `broke` gave. */
-  until: string | undefined,
 ): OwnLine | undefined {
   if (lent && !hasCome(lent.until)) return { is: "lent", look, until: lent.until };
-  const usedUp = broke?.why === "limit";
-  if (look.status === "limit") return { is: "limit", look, until: look.until, said: usedUp };
-  const said = broke?.why === "signed_out";
+  const said = broke === "signed_out";
   switch (look.status) {
+    case "limit":
+      return { is: "limit", look, until: look.until, said: broke === "limit" };
     case "signed_out":
     case "signing":
     case "not_installed":
     case "too_old":
       return { is: "needs", look, said };
     case "ready":
-      if (said) return { is: "back", look, said };
-      // The Mac forgets it, at once or when it is started again, and the reply alone knows.
-      if (usedUp && (broke.until ? until && !hasCome(until) : true))
-        return { is: "limit", look: { status: "limit", until }, until, said: true };
+      return said ? { is: "back", look, said } : undefined;
   }
 }
 

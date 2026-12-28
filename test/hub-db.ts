@@ -94,6 +94,14 @@ export async function freshHubDatabase(): Promise<HubDatabase> {
   };
 }
 
+/** A pool as the subscribers connect in AWS: hub_events, which may only insert. */
+export function eventsPool(db: HubDatabase): pg.Pool {
+  const pool = new pg.Pool({ connectionString: db.url("hub_events"), max: 2 });
+  // Its end does not wait for connections to close, so `drop` may cut one off after the last test.
+  pool.on("error", () => {});
+  return pool;
+}
+
 /** A connection as one role, closed after `work`. */
 export async function as<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client(url);

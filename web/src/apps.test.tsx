@@ -96,7 +96,7 @@ describe("AppsView", () => {
     const down = await draw(
       <AppsView load={unreachable} retry={retry} onConnect={noop} onDisconnect={noop} />,
     );
-    expect(down.textContent).toContain("Can't reach your apps right now.");
+    expect(down.textContent).toContain("Can’t reach your apps right now.");
     await press("button", "Try again", down);
     expect(retry).toHaveBeenCalledOnce();
 
@@ -204,7 +204,7 @@ describe("AppsView", () => {
       />,
     );
     expect(at.querySelector("[role=alert]")?.textContent).toContain(
-      "Can't reach your apps right now.",
+      "Can’t reach your apps right now.",
     );
     await press("button", "Try again", at);
     expect(retryAction).toHaveBeenCalledOnce();
@@ -268,12 +268,12 @@ describe("AppsTab interactions", () => {
       />,
     );
     await press("button", "Connect", named("group", "Gmail", at) as HTMLElement);
-    expect(at.textContent).toContain("Can't reach your apps right now.");
+    expect(at.textContent).toContain("Can’t reach your apps right now.");
     expect(opened).toEqual([]);
 
     await press("button", "Try again", at);
     expect(opened).toEqual(["https://oauth.example/gmail"]);
-    expect(at.textContent).not.toContain("Can't reach your apps right now.");
+    expect(at.textContent).not.toContain("Can’t reach your apps right now.");
   });
 
   it("disconnects an app via DELETE and updates the list state", async () => {
@@ -490,7 +490,7 @@ describe("Settings → Apps tab integration", () => {
     await vi.waitFor(() => expect(named("tab", "Apps")).toBeDefined());
     await press("tab", "Apps");
     expect(named("tab", "Apps")?.getAttribute("aria-selected")).toBe("true");
-    expect(dialog().textContent).toContain("Can't reach your apps right now.");
+    expect(dialog().textContent).toContain("Can’t reach your apps right now.");
 
     // Clicking Try again enters loading, yet keeps the Apps tab mounted and selected (never jumping to You).
     await press("button", "Try again");
