@@ -911,8 +911,8 @@ describe("tool row", () => {
       expect(says(tool)).toEqual([act, not, always]);
     // A yes to the first two covers more than one step; the third both sets and stops.
     for (const tool of ["browser_act", "computer", "morning_brief", "send_email", "constructor"])
-      expect(says(tool)).toEqual(["Approve", "Deny", always]);
-    for (const none of [undefined, null]) expect(says(none)[0]).toBe("Approve");
+      expect(says(tool)).toEqual(["Yes", "No", always]);
+    for (const none of [undefined, null]) expect(says(none)[0]).toBe("Yes");
   });
 
   it("each app tool that asks has the verb its own question begins with, and no other has one", () => {
@@ -920,7 +920,7 @@ describe("tool row", () => {
       for (const [tool, [kind, label]] of Object.entries(tools))
         expect([tool, actLabel({ id: "approve", label: "Approve" }, `${app}__${tool}`)]).toEqual([
           tool,
-          kind === "read" ? "Approve" : label.split(" ")[0],
+          kind === "read" ? "Yes" : label.split(" ")[0],
         ]);
   });
 

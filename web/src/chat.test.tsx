@@ -648,8 +648,8 @@ describe("chat", () => {
     expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
       html.indexOf('class="chat-foot"'),
     );
-    expect(html).toContain("Approve");
-    expect(html).toContain("Deny");
+    expect(html).toContain(">Yes<");
+    expect(html).toContain(">No<");
     expect(html).not.toMatch(/<textarea[^>]*disabled/);
     expect(await chat({ prompts: [prompt], answers: { q1: "sending" } })).toContain(
       "Sending your answer",

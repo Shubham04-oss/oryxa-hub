@@ -368,7 +368,8 @@ whose buttons are grey until then.
 **A yes says what it does (ORY-424).** Wherever the web app shows an approval, its buttons name the act of
 the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx`), and so does what is
 listed as decided. The words never come from the title or the model. A tool that no one word is true of
-keeps eve's own, "Approve" and "Deny", and so do Slack, the ids that are sent and what `inbox_item` keeps.
+has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
+"Deny".
 While an approval waits on the message box, the box says that the person can write instead: eve takes the
 approval back, runs nothing and reads the message, in our cloud and on their own Claude or Codex. It does
 not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The

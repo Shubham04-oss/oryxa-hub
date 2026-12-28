@@ -622,8 +622,8 @@ export function describeAppTool(name: string): AppToolInfo | undefined {
 }
 
 /**
- * What a yes to a tool does, in one word: the verb that its question begins with. The others keep the
- * words they come with: a yes to `browser_act` or `computer` covers more than the step it shows, and
+ * What a yes to a tool does, in one word: the verb that its question begins with. The others keep "Yes"
+ * and "No": a yes to `browser_act` or `computer` covers more than the step it shows, and
  * `morning_brief` both sets and stops.
  */
 const ACTS: Record<string, string> = {
@@ -653,11 +653,12 @@ const ACTS: Record<string, string> = {
   linear__LINEAR_CREATE_LINEAR_COMMENT: "Post",
 };
 
-/** An approval's choice as its button says it: "Send" and "Don’t send" for eve's Approve and Deny. */
+/** An approval's choice as its button says it: "Send" and "Don’t send", or "Yes" and "No", for eve's own. */
 export function actLabel({ id, label }: Option, tool?: string | null): string {
   const act = tool && Object.hasOwn(ACTS, tool) ? ACTS[tool] : undefined;
-  if (!act) return label;
-  return id === "approve" ? act : id === "deny" ? `Don’t ${lower(act)}` : label;
+  if (id === "approve") return act ?? "Yes";
+  if (id === "deny") return act ? `Don’t ${lower(act)}` : "No";
+  return label;
 }
 
 const isLook = (name: string) => LOOKS.has(name) || (describeAppTool(name)?.readOnly ?? false);

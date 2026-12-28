@@ -457,10 +457,12 @@ describe("inbox", () => {
     // As the button said it, and as the hub has it where the button did too.
     expect(await chose("Approve", item.tool)).toBe("Send");
     expect(await chose("Deny", item.tool)).toBe("Don’t send");
-    expect(await chose("Approve", "computer")).toBe("Approve");
+    expect(await chose("Approve", "computer")).toBe("Yes");
     expect(await chose("The hub", "ask_question")).toBe("The hub");
+    // A choice that a question came with keeps its words, whatever they are.
+    expect(await chose("Approve", "ask_question")).toBe("Approve");
     // A hub older than this page does not say which tool.
-    expect(await chose("Approve")).toBe("Approve");
+    expect(await chose("Approve")).toBe("Yes");
   });
 
   it("an answer goes to the hub, and the list and the count follow without a blank page", async () => {

@@ -70,7 +70,7 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
 
 /** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
 const chosen = ({ choice, tool }: DecidedItem) =>
-  actLabel({ id: choice.toLowerCase(), label: choice }, tool);
+  tool === "ask_question" ? choice : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
