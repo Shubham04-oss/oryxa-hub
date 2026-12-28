@@ -25,7 +25,7 @@ import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
-import { answerItem, type Given, inboxOf } from "#lib/inbox.ts";
+import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
 import {
   browsesAt,
   deliver,
@@ -650,18 +650,28 @@ export function hubHandlers(
   return {
     frame: route(async (_request, person) => {
       // person's policy shows the whole org, so the id picks this person's display_name.
-      const [row] = await transaction(person, (query) =>
-        query<{ name: string | null; paused: boolean | null; open: number }>(
+      const { row, waiting } = await transaction(person, async (query) => {
+        const [row] = await query<{
+          name: string | null;
+          paused: boolean | null;
+          open: number;
+          brief: string | null;
+        }>(
           `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
                    where kind = 'main' and removed_at is null) as paused,
-                  (select count(*)::int from inbox_item where status = 'open') as open`,
+                  (select count(*)::int from inbox_item where status = 'open') as open,
+                  (select conversation_id from brief order by brief_date desc limit 1) as brief`,
           [person.personId],
-        ),
-      );
+        );
+        return { row, waiting: await newsOf(query) };
+      });
       return answer(200, {
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
+        // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
+        waiting,
+        brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
       });
     }),

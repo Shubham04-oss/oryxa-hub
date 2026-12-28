@@ -11,6 +11,7 @@ import type { Session } from "eve/sessions";
 import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { eventId } from "#lib/events.ts";
 import {
   chatOf,
   refuseUnknownChat,
@@ -20,6 +21,7 @@ import {
   seated,
   sessionOf,
 } from "#lib/hub-routes.ts";
+import { answerAsk, putBack } from "#lib/inbox.ts";
 import { awaited, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
@@ -70,6 +72,12 @@ async function refusal(request: Request, caller: EveAuthResult): Promise<Respons
     throw error;
   }
 }
+
+/**
+ * On a message from the Inbox: the item it answers, which the Mac's agent asked. It comes this way since
+ * the Mac app puts its key on a message alone, and that one item is answered once.
+ */
+const ANSWERS_HEADER = "x-oryxa-answers";
 
 /** To an answer that nothing waits for, say to a card that a stop has just closed. */
 const NOT_ASKED = {
@@ -223,12 +231,28 @@ export function guardEveRoutes(
                   const send: Session["send"] = async (message, options) => {
                     // Without its notes the message goes all the same.
                     const notes = await stoppedNotes(target, request.signal).catch(() => []);
-                    return target.send(message, {
+                    const whole = {
                       ...options,
                       ...(notes.length && { context: [...(options.context ?? []), ...notes] }),
                       // For `isBehindStop`: a stop pressed later takes it back while it waits.
                       metadata: { ...options.metadata, sent },
-                    });
+                    };
+                    const item = request.headers.get(ANSWERS_HEADER);
+                    if (item === null) return target.send(message, whole);
+                    const person = personOf(caller);
+                    const words = typeof message === "string" ? message : "";
+                    if (!person || !(await answerAsk(person, sessionId, words, item))) {
+                      refused = Response.json(NOT_ASKED, { status: 409 });
+                      return { sessionId, deliveryId: "" } as never;
+                    }
+                    try {
+                      // The same for the same answer on another try, so one that did arrive goes once.
+                      const idempotencyKey = eventId("inbox.answer", item, words);
+                      return await target.send(message, { ...whole, idempotencyKey });
+                    } catch (error) {
+                      await putBack(person, item, error);
+                      throw error;
+                    }
                   };
                   return send;
                 }

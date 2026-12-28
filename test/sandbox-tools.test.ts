@@ -26,7 +26,7 @@ import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { VM_MAX_READ_FILE_BYTES, VmPathError, vmClient } from "#lib/vm.ts";
 import { environment as hubSandboxEnv } from "#sandbox.ts";
-import bashTool from "#tools/bash.ts";
+import bashTool, { type BashOutput } from "#tools/bash.ts";
 import editFileTool from "#tools/edit_file.ts";
 import readFileTool from "#tools/read_file.ts";
 import writeFileTool from "#tools/write_file.ts";
@@ -508,6 +508,34 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
     for (const leak of ["secret-arg-123", "ORYXA_SANDBOX_NETWORK", "/etc", "oops"]) {
       assert.ok(!log.includes(leak), `tool.used must never leak ${leak}`);
     }
+  });
+
+  test("a command stopped at its time limit says so, and one that ended by itself does not", async (t) => {
+    const runBash = bashTool.execute as (
+      input: { command: string; network?: boolean },
+      ctx: ToolContext,
+    ) => Promise<BashOutput>;
+    const wait = AbortSignal.timeout.bind(AbortSignal);
+    // The tool's own two minutes, made short; every other limit stays as it is.
+    t.mock.method(AbortSignal, "timeout", (ms: number) => wait(ms === 120_000 ? 1_500 : ms));
+
+    const cut = await runBash({ command: "echo begun; sleep 30" }, await toolCtx(ada, "call_cut"));
+    assert.equal(cut.timedOut, true);
+    assert.notEqual(cut.exitCode, 0);
+    assert.match(cut.stdout, /begun/);
+    const told = bashTool.toModelOutput?.(cut, {} as never) as { type: string; value: string };
+    assert.equal(told.type, "error-text");
+    assert.match(told.value, /\[stopped after 2 minutes, the longest a command may run\]/);
+
+    const failed = await runBash({ command: "exit 3" }, await toolCtx(ada, "call_failed"));
+    assert.deepEqual([failed.exitCode, failed.timedOut], [3, undefined]);
+
+    // The person's own Stop is not the time limit.
+    const stop = new AbortController();
+    const ctx = { ...(await toolCtx(ada, "call_stopped")), abortSignal: stop.signal };
+    setTimeout(() => stop.abort(), 300);
+    const stopped = await runBash({ command: "sleep 30" }, ctx).catch(() => undefined);
+    assert.equal(stopped?.timedOut, undefined);
   });
 
   test("read_file, write_file, and edit_file work inside /workspace, refuse outside paths, and emit content-free events", async () => {

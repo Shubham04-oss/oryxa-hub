@@ -65,7 +65,7 @@ export type InviteScreen =
 const inviteErrorLines: Record<InviteError, string> = {
   invalid_code: "That code is not right, or it has expired.",
   email_mismatch: "This invitation was sent to a different email address.",
-  slow_down: "Too many tries. Wait a minute, then try again.",
+  slow_down: "Too many tries. Wait 10 minutes, then try again.",
   unsupported: "This account needs a sign-in step we do not support yet.",
   invalid_organization: "Choose one of these organizations.",
   sign_out_failed: "Could not sign out. Try again.",
@@ -609,6 +609,12 @@ export function InviteView(props: {
                 </div>
               ))}
 
+            {screen.kind === "removed" && (
+              <Link to="/sign-in" className="btn other">
+                Use a different email
+              </Link>
+            )}
+
             {screen.kind === "open-mac" && (
               <div className="sign-in-actions">
                 <a href={screen.macLink} className="btn do">
@@ -751,7 +757,7 @@ function headingFor(screen: InviteScreen): readonly [title: string, line?: strin
     case "open-mac":
       return [`Join ${screen.organizationName}`, "Open this invitation in Oryxa Hub on your Mac."];
     case "removed":
-      return ["Not available."];
+      return ["You are no longer in this team."];
     case "joining":
       return [`Joining ${screen.organizationName}`];
     case "signed-out-send":

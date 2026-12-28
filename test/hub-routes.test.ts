@@ -232,7 +232,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const ada = await newPerson();
     const frame = await ada.call("GET", "frame");
     assert.equal(frame.status, 200);
-    assert.deepEqual(frame.body, { displayName: null, inboxCount: 0, agentState: "idle" });
+    assert.deepEqual(frame.body, {
+      ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
+    });
   });
 
   test("the roster: the main agent first, then specialists; a removed one is gone", async () => {
@@ -1042,6 +1044,77 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(after.open, []);
     assert.equal(after.decided?.[0]?.title, "Send an email with Gmail?");
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
+  });
+
+  test("the frame says what waits by its kind and its agent's name, and never a word of it", async () => {
+    const ada = await newPerson();
+    const chat = randomUUID();
+    const agent = await specialist(ada, "Lawyer");
+    await ada.call("PUT", `conversations/${chat}`, { title: "Secret plan", agent });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_law" });
+    await hears(ada, "ses_law", turnOf(...asks("int_1", SEND)));
+    // In no chat the hub lists, so the main one's, which has no name yet.
+    await hears(ada, "ses_new", turnOf(...asks("int_2", { kind: "question", prompt: "Which?" })));
+    const { waiting, brief } = (await ada.call("GET", "frame")).body;
+    const [{ id: second } = {}, { id: first } = {}] = waiting ?? [];
+    assert.deepEqual(waiting, [
+      { id: second, kind: "question", agent: "Your agent", conversationId: null },
+      { id: first, kind: "approval", agent: "Lawyer", conversationId: chat },
+    ]);
+    assert.equal(brief, null);
+  });
+
+  test("a question of the Mac's that the person wrote after, in the same turn, does not wait", async () => {
+    const ada = await newPerson();
+    const questions = [{ question: "Who for?", many: false, options: [] }];
+    let line = 0;
+    const at = (second: number, type: string, data: object) =>
+      ({
+        ...{ type, data },
+        meta: {
+          position: { line: line++, index: 0 },
+          endOfLine: true,
+          at: `2026-12-26T00:00:0${second}.000Z`,
+        },
+      }) as unknown as Fact;
+    const says = (second: number, deliveryId: string, text: string) => [
+      at(second, "delivery.admitted", { deliveryId }),
+      at(second, "delivery.consumed", {
+        ...{ deliveryId, turnId: "turn_1" },
+        parts: [{ kind: "text", text }],
+      }),
+    ];
+    const asked = (second: number, callId: string) => [
+      at(second, "call.requested", {
+        ...{ callId, capability: { name: "mac_ask", kind: "tool" }, owner: { runId: "run_1" } },
+        input: { text: "Who for?", questions },
+      }),
+    ];
+    const turn = (facts: () => Fact[]) => [
+      at(0, "session.started", {}),
+      at(1, "turn.started", { turnId: "turn_1", cause: { deliveryId: "d1" }, follows: null }),
+      ...says(1, "d1", "Write it"),
+      at(2, "model.requested", { runId: "run_1", owner: { turnId: "turn_1" } }),
+      ...facts(),
+      at(9, "turn.settled", { turnId: "turn_1", outcome: "completed" }),
+    ];
+    await hears(
+      ada,
+      "ses_said",
+      turn(() => [...asked(3, "q1"), ...says(4, "d2", "Investors")]),
+    );
+    assert.deepEqual((await ada.call("GET", "inbox")).body.open, []);
+    // Asked again after what they wrote, twice the same: it waits, once.
+    const again = () => [
+      ...[...asked(3, "q1"), ...says(4, "d2", "Hm")],
+      ...[...asked(5, "q2"), ...asked(6, "q3")],
+    ];
+    await hears(ada, "ses_asks", turn(again));
+    const { open } = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual(
+      open?.map(({ prompt, ask }) => [prompt, ask]),
+      [["Who for?", { session: "ses_asks", questions }]],
+    );
   });
 
   test("one that ended without the person's answer is not listed as decided", async () => {
@@ -2097,7 +2170,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("only those whose settings are there", async () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
-      assert.deepEqual([...(await tools())], ["read_page", "change_profile"]);
+      assert.deepEqual([...(await tools())], ["read_page", "ask_question", "change_profile"]);
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));
     });

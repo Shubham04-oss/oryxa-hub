@@ -1501,18 +1501,37 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
     const evs = published();
     const clearedEvent = evs.find((e) => e.type === "memory.cleared");
     assert.ok(clearedEvent && clearedEvent.type === "memory.cleared");
-    assert.equal(clearedEvent.person, member1.person.personId);
-    assert.equal(clearedEvent.data.deleted, 3);
+    // Who did it, and whose it was.
+    assert.equal(clearedEvent.person, owner.person.personId);
+    assert.deepEqual(clearedEvent.data, { deleted: 3, target_person: member1.person.personId });
 
-    // Fault-tolerance: when AgentCore Memory is down (503), member removal still succeeds and logs IDs only.
+    // When AgentCore Memory is down (503), they are removed, the answer says their memory is not, and the log has ids only.
     memStandIn.state.down = true;
     const errors: unknown[][] = [];
     mock.method(console, "error", (...args: unknown[]) => void errors.push(args));
     const r2 = await removeMember(member2.person.personId);
     assert.equal(r2.status, 200);
-    assert.equal(r2.body.ok, true);
+    assert.deepEqual(r2.body, { ok: true, failed: ["memory"] });
     const wipeLog = errors.find(([line]) => line === "memory: wipe failed:");
     assert.ok(wipeLog, "expected sanitized memory: wipe failed: log");
     assert.deepEqual(wipeLog[1], { personId: member2.person.personId, error: "MemoryUnavailable" });
+    assert.ok(!published().some((e) => e.type === "memory.cleared"));
+
+    // Tried again: still down, then back.
+    const again = async () => {
+      const response = await team.eraseMember(
+        new Request("http://127.0.0.1:3000/eve/v1/hub/team/members/erase", {
+          method: "POST",
+          headers: { cookie: owner.cookie, origin: WEB },
+        }),
+        { params: { id: member2.person.personId }, waitUntil: () => {} },
+      );
+      return response.json();
+    };
+    assert.deepEqual(await again(), { ok: true, failed: ["memory"] });
+    memStandIn.state.down = false;
+    assert.equal((await store.list(member2.person)).length, 1);
+    assert.deepEqual(await again(), { ok: true, failed: [] });
+    assert.deepEqual(await store.list(member2.person), []);
   });
 });

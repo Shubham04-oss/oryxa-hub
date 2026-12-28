@@ -307,6 +307,11 @@ header > .settings-line {
   padding: 16px;
 }
 
+/* Reconnect and Disconnect do not both fit on the narrowest card. */
+.app-card .settings-actions {
+  flex-wrap: wrap;
+}
+
 .app-card .settings-ok {
   position: absolute;
   top: 16px;
@@ -599,10 +604,6 @@ header > .settings-line {
 .notify-when {
   font-size: 12px;
   color: #c4c4c4;
-}
-
-.notify-body {
-  color: var(--ink-soft);
 }
 
 /* Team, Organization, and Usage & Audit tabs. */

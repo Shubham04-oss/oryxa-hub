@@ -41,6 +41,10 @@ const PAGES: Record<string, string> = {
     <input style="top:60px" aria-label="Name" oninput="tell('name:'+value,event)">
     <input style="top:150px" type="password" oninput="tell('secret',event)">`,
   "/filled": `<input type="password" value="hunter2">`,
+  "/downloads": `${PLACED}<style>a{position:absolute;left:100px;width:200px;height:60px}</style>
+    <a href="/file/invoice.pdf" style="top:60px">Invoice</a><a href="/file/late.pdf" style="top:150px">Late</a>
+    <a href="/file/large.bin" style="top:240px">Large</a><a id="own" href="/file/unasked.pdf" style="top:330px">Unasked</a>
+    <script>if (location.hash) setTimeout(() => own.click(), 1000)</script>`,
   "/empty": "",
   // Once it has been opened, always between one page and the next, as one is that is still loading.
   "/calm": `<script>setTimeout(() => { location = '/restless' }, 2500)</script>`,
@@ -198,6 +202,15 @@ createServer((req, res) => {
   if (pathname === "/did") did.push(decodeURIComponent(search.slice(1)));
   if (pathname === "/paper") return res.writeHead(200, { "content-type": "application/pdf" }).end(PAPER);
   if (pathname === "/never") return;
+  if (pathname.startsWith("/file/")) {
+    const size = pathname.includes("large") ? 9 * 1024 * 1024 : 10;
+    const send = () => {
+      did.push(pathname);
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment" });
+      res.end(Buffer.alloc(size, "invoice 7 "));
+    };
+    return void setTimeout(send, pathname.includes("late") ? 1_500 : 0);
+  }
   if (pathname === "/when") return void waiting.push(res);
   if (pathname === "/slow.js")
     return void setTimeout(() => {
@@ -211,7 +224,7 @@ createServer((req, res) => {
 }).listen(80);
 
 let daemon = await createDaemonServer({ port: 0, host: "127.0.0.1", daemonToken: TOKEN });
-type Answer = Record<string, unknown> & { error?: string; picture?: string; held?: string; url?: string; title?: string };
+type Answer = Record<string, unknown> & { error?: string; stdout?: string; picture?: string; held?: string; url?: string; title?: string };
 const post = async (path: string, body: object) => {
   const answer = await fetch(daemon.url + path, {
     method: "POST",
@@ -633,6 +646,63 @@ await check("never types into a field that hides what it is for", async () => {
   await use("click", { ...at(200, 90), site: ONE });
   refused(await use("type", { text: "hunter2", site: ONE }), /hides what it is for/);
   assert.deepEqual(did, []);
+});
+
+/** What is in the folder that downloads are kept in, as the agent finds it. */
+const kept = async () => {
+  const { stdout } = await post("/exec", { command: "cd /workspace/Downloads && ls", network: "offline" });
+  return (stdout ?? "").split("\n").filter(Boolean);
+};
+const asPerson = async (body: () => Promise<unknown>) => {
+  await post("/browser/control", { control: "person" });
+  await body().finally(() => post("/browser/control", { control: "agent" }));
+};
+const click = (x: number, y: number) => person("mousemove", at(x, y).x, at(x, y).y, "click", 1);
+
+// Before the first check that gives the computer back: for some seconds after one, a download is kept.
+await check("keeps what the person downloads, and nothing that a page sends by itself", async () => {
+  await post("/exec", { command: "rm -rf /workspace/Downloads", network: "offline" });
+  await open("/downloads#unasked");
+  await told("/file/unasked.pdf");
+  await delay(1_000);
+  assert.deepEqual(await kept(), []);
+
+  await asPerson(async () => {
+    for (const top of [60, 60, 240]) {
+      did.length = 0;
+      click(200, top + 30);
+      await told(top === 60 ? "/file/invoice.pdf" : "/file/large.bin");
+      await delay(1_500);
+    }
+  });
+  // Nine megabytes are more than is kept, and a second one does not replace the first.
+  assert.deepEqual(await kept(), ["invoice (2).pdf", "invoice.pdf"]);
+  // The agent's user can read it, and it is all there.
+  const read = await post("/exec", { command: "cat /workspace/Downloads/invoice.pdf", network: "offline" });
+  assert.equal(read.stdout, "invoice 7 ");
+
+  // Asked for by the person, though it begins only after they gave the computer back.
+  await asPerson(async () => click(200, 180));
+  await told("/file/late.pdf");
+  // As at a stop, which saves the folder as soon as the browser has closed.
+  await delay(200);
+  await post("/browser/close", {});
+  assert.deepEqual(await kept(), ["invoice (2).pdf", "invoice.pdf", "late.pdf"]);
+});
+
+await check("never keeps a download outside the folder, wherever that leads", async () => {
+  await post("/exec", {
+    command: "rm -rf /workspace/Downloads && ln -s /home/vm/.oryxa /workspace/Downloads",
+    network: "offline",
+  });
+  await open("/downloads");
+  await asPerson(async () => {
+    click(200, 90);
+    await told("/file/invoice.pdf");
+    await delay(1_500);
+  });
+  assert.ok(!existsSync("/home/vm/.oryxa/invoice.pdf"));
+  await post("/exec", { command: "rm /workspace/Downloads", network: "offline" });
 });
 
 await check("a page that is stuck gets no click once the person has taken over", async () => {

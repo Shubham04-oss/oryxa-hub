@@ -1,19 +1,29 @@
 // Telling the person their agent needs them, or is done, through the browser's own notifications.
 // What each person turned on is kept in this browser, and goes with them on sign-out.
 import { authApi } from "./data/auth.ts";
+import type { Frame } from "./data/frame.ts";
 import { isQuiet, loadSettings } from "./data/settings.ts";
 
+/** Anyone near the screen can read one, and the Mac keeps it: never a word of what it is about. */
 export type Notification = {
-  kind: "needs-yes" | "finished";
+  kind: "needs-yes" | "brief" | "finished";
+  /** Whose agent it is about, by name, and what kind of thing it is. */
   title: string;
-  body: string;
-  chatId: string;
-  /** What it is about: the question that waits, or the turn that ended. */
+  /** Where a click goes: the chat it is about. */
+  path: string;
+  /** What it is about: the thing that waits, the brief's chat, or the turn that ended. */
   id: string;
 };
 type Kind = Notification["kind"];
 
 const KEY = "oryxa.notifications";
+/** What this browser has told of, whichever window did, and what this window has heard of. */
+const TOLD = "oryxa.told";
+const SEEN = "oryxa.seen";
+/** More than one read of the frame lists, so none of those is forgotten and told of again. */
+const KEPT = 300;
+/** How long a window that is not in front leaves it to the one that is, which reads the frame at once. */
+export const ELSEWHERE_MS = 5000;
 
 /** What this person turned on here; nothing while the browser does not allow notifications. */
 export function turnedOn(person: string): readonly Kind[] {
@@ -34,35 +44,77 @@ export async function turn(person: string, kind: Kind, on: boolean): Promise<boo
   return true;
 }
 
+const idsIn = (store: Storage, key: string, person: string): readonly string[] | undefined => {
+  try {
+    const kept = JSON.parse(store.getItem(key) ?? "null");
+    return kept?.person === person && Array.isArray(kept.ids) ? kept.ids : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** The newest last, so it is the oldest that go. */
+const keepIds = (store: Storage, key: string, person: string, ids: readonly string[]) => {
+  const before = (idsIn(store, key, person) ?? []).filter((id) => !ids.includes(id));
+  store.setItem(key, JSON.stringify({ person, ids: [...before, ...ids].slice(-KEPT) }));
+};
+
+/**
+ * Tells of what the frame has that this window did not know of, and says whether a brief is among it.
+ * What was there when the window opened is on its badge and in Today: that is only noted. A reload
+ * keeps what is noted, so what came meanwhile is told of, and nothing twice.
+ */
+export function tellNews(person: string, { waiting = [], brief }: Frame): boolean {
+  const things: Notification[] = waiting.map(({ id, kind, agent, conversationId }) => ({
+    kind: "needs-yes",
+    title: `${agent} ${kind === "question" ? "has a question" : "needs your yes"}`,
+    path: conversationId ? `/chat/${conversationId}` : "/inbox",
+    id,
+  }));
+  if (brief)
+    things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
+  const seen = idsIn(sessionStorage, SEEN, person);
+  const ids = things.map(({ id }) => id);
+  keepIds(sessionStorage, SEEN, person, ids);
+  const news = seen ? things.filter(({ id }) => !seen.includes(id)) : [];
+  news.forEach(notify);
+  return news.some(({ kind }) => kind === "brief");
+}
+
+const isLooking = () => document.visibilityState === "visible" && document.hasFocus();
+
 /** Shows it if the person wants it now: turned on, not in their quiet hours, and not already seen. */
 export function notify(notification: Notification): void {
-  const looking = document.visibilityState === "visible" && document.hasFocus();
-  if (notification.kind === "finished" && looking) return;
   // Without an answer from the hub nobody knows whose hours these are, so it stays silent.
   void show(notification).catch(() => {});
 }
 
-async function show({ kind, title, body, chatId, id }: Notification) {
+async function show({ kind, title, path, id }: Notification) {
   // Before asking the hub anything: most people have nothing turned on.
   if (globalThis.Notification?.permission !== "granted") return;
+  // They may be looking at that very chat in another window, which then notes it as told.
+  if (!isLooking()) await new Promise((done) => setTimeout(done, ELSEWHERE_MS));
   // The profile first: it renews the session when that is due, once for everyone who asks (hub.ts).
   const { profile } = await loadSettings();
   const person = await authApi.me();
   if (!person || !turnedOn(person.id).includes(kind) || isQuiet(profile)) return;
+  if (idsIn(localStorage, TOLD, person.id)?.includes(id)) return;
+  keepIds(localStorage, TOLD, person.id, [id]);
+  if (isLooking() && (kind === "finished" || location.pathname === path)) return;
   // ponytail: Chrome on Android shows only a service worker's notifications, so it throws here and
   // stays silent. Add a worker when someone needs them there.
-  // Tagged, so two tabs with the same chat open show one: the second takes the place of the first.
-  const shown = new globalThis.Notification(title, { body, tag: id });
+  // Tagged, so of two windows that tell at the same moment the second takes the place of the first.
+  const shown = new globalThis.Notification(title, { tag: id });
   shown.onclick = () => {
     window.focus();
     // main.tsx opens it through the router, as it does for the Mac app's menu.
-    dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: `/chat/${chatId}` }));
+    dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: path }));
   };
 }
 
 /** Called on sign-out, which nothing here may stop. */
 export function forgetNotifications(): void {
   try {
-    localStorage.removeItem(KEY);
+    for (const key of [KEY, TOLD]) localStorage.removeItem(key);
+    sessionStorage.removeItem(SEEN);
   } catch {}
 }

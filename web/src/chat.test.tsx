@@ -660,6 +660,30 @@ describe("chat", () => {
     );
   });
 
+  it("shows the name an app gave above the arguments, and still each id", async () => {
+    const named = "Google Calendar named ev1 “Team lunch”.\nGoogle Calendar named c1 “Work”.";
+    const input = { calendar_id: "c1", event_id: "ev1" };
+    const asked = (prompt: string) =>
+      ({
+        interactionId: "q-named",
+        turnId: "t1",
+        stepIndex: 0,
+        status: "open",
+        request: { kind: "approval", prompt, options: [{ id: "approve", label: "Approve" }] },
+        call: { callId: "c-named", name: "googlecalendar__GOOGLECALENDAR_DELETE_EVENT", input },
+      }) as const;
+    const args = "Calendar id: c1\nEvent id: ev1";
+    const ask = "Delete an event with Google Calendar?";
+    const at = await draw(view({ prompts: [asked(`${ask}\n${named}\n\n${args}`)] }));
+    expect(at.querySelector(".ask-words h2")?.textContent).toBe(ask);
+    expect(at.querySelector(".ask-words p")?.textContent).toBe(named);
+    expect(at.querySelector("dl.ask-args")?.textContent).toContain("Event IDev1");
+
+    // A line break inside an argument is indented by the hub, so it never ends in an empty line.
+    const written = await draw(view({ prompts: [asked(`${ask}\nText: ${named}\n  \n  ${args}`)] }));
+    expect(written.querySelector(".ask-words p")).toBeNull();
+  });
+
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
     const connectMessage = (app: string, name: string, status: string, callId = "conn-1") =>
       ({
@@ -3101,22 +3125,6 @@ describe("telling the person", () => {
       eve.redraw();
     });
 
-  it("says once that a yes waits, and nothing of what waited when the page opened", async () => {
-    await open({ status: "resuming" }, undefined, { session: { sessionId: "s", streamIndex: 0 } });
-    await change({ view: { prompts: [prompt("old")] } });
-    await change({ status: "idle" });
-    expect(notify).not.toHaveBeenCalled();
-    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
-    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
-    expect(notify).toHaveBeenCalledExactlyOnceWith({
-      kind: "needs-yes",
-      title: "Your agent needs your yes",
-      body: "Change your profile?",
-      chatId: "c1",
-      id: "new",
-    });
-  });
-
   it("has the frame count again a moment after what waits has changed, and not before", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
@@ -3149,9 +3157,8 @@ describe("telling the person", () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith({
       kind: "finished",
       title: "Your agent is done",
-      body: "Compare",
-      chatId: "c1",
-      id: "t",
+      path: "/chat/c1",
+      id: "c1 t",
     });
   });
 });
@@ -3389,21 +3396,29 @@ describe("what their own Claude or Codex asks", () => {
     expect(eve.now.send).not.toHaveBeenCalled();
   });
 
-  it("counts as waiting, and says so instead of being done", async () => {
+  it("counts as waiting once its reply is over, and is not called done", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
     const messages = [user("Write it"), asking(YEAR)];
-    await open({ messages }, <PanelProbe />);
+    await open({ messages: [], status: "busy" }, <PanelProbe />);
+    const change = (now: object) =>
+      act(async () => {
+        Object.assign(eve.now, now);
+        eve.redraw();
+      });
+    await change({ messages });
     expect(panel.doing).toBe("waiting");
-    eve.options.onFinish?.({
-      view: { turns: [{ turnId: "t", outcome: "completed" }] },
-      messages,
-    });
-    expect(notify).toHaveBeenCalledExactlyOnceWith({
-      kind: "needs-yes",
-      title: "Your agent has a question",
-      body: "Which year?",
-      chatId: "c1",
-      id: "q1",
-    });
+    await act(async () => vi.advanceTimersByTime(5000));
+    // The hub has no note of it yet.
+    expect(counted).not.toHaveBeenCalled();
+    await change({ status: "idle" });
+    eve.options.onFinish?.({ view: { turns: [{ turnId: "t", outcome: "completed" }] }, messages });
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(counted).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
   });
 });
 

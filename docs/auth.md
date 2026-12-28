@@ -47,16 +47,17 @@ adds another row for the same person.
 
   1. The event's workspace is one we have an installation for. Otherwise refuse.
   2. The sender is a human. Bots are refused.
-  3. The sender belongs to that workspace. A guest from another organization in a shared channel
-     is refused **(call)**.
+  3. The sender belongs to that workspace. Someone of another organization in a conversation the
+     two share is refused **(call)**: it is the sender's own workspace that counts, not the one that
+     received the message.
   4. In the first build, the message is a direct message. Mentions in channels are refused until
      the team space exists **(call)**.
 
 - The sender is then mapped to a person by `(provider, workspace, user id)`. The first direct
   message from a member of an installed workspace creates their person and their main agent, with
   no setup step **(call)**. This is what makes connecting "very easy".
-- The same check guards the approval buttons and Slack's Stop button. Only the person a turn
-  belongs to can approve for it or stop it.
+- The same check guards the approval buttons (`mayAnswer`). Only the person a turn belongs to can
+  approve for it or stop it; for Slack's Stop button that is eve's own rule.
 - Slack retries deliveries. Each message's Slack event id is its idempotency key, so a retry never
   starts a second turn.
 - Names and emails are not pulled from Slack in the first build **(call)**. The agent knows a
@@ -135,6 +136,9 @@ Hop by hop:
 5. **The session.** The hub checks WorkOS's access token as in step 7 below, finds or creates the
    person (`personFor`, as for every request), and only then sets the session cookie. A removed
    person gets `403 person_removed`, no cookie, and their WorkOS session revoked.
+   So does someone who belongs to no team now and was removed from one (WorkOS keeps that
+   membership as `inactive`): they are told, and are not asked to name a new team by accident. A
+   pending invitation still lets them in to the team that sent it.
 6. **The cookies.** `__Host-hub_session` holds WorkOS's access and refresh tokens and the email
    address, for `me`. `__Host-hub_pending` holds what a pending sign-in needs to finish. Both are
    encrypted and authenticated (a JWT, JWE `dir` with A256GCM) with a key derived from the secret
@@ -235,6 +239,11 @@ forwarded.
 stand-in on 127.0.0.1:4300 (`PORT` changes it) implementing the AWS SDK REST-JSON protocol. Run the
 hub with `HUB_MEMORY_ID`, `HUB_MEMORY_REGION` and `HUB_MEMORY_ENDPOINT` set to its address. The
 tests use the same stand-in in-process; no test calls AWS.
+
+**Someone removed while a reply of theirs runs** (`agent/hooks/in-team.ts`). Before each model call and
+each tool the hub asks the database whether the reply's person is still in the team. If not, or if it
+cannot tell, the reply stops there. Memory asks the same before it keeps a finished reply
+(`agent/memory/person.ts`), so nothing is written back after the wipe.
 
 ### 3.4 Permission levels
 
@@ -375,8 +384,14 @@ is told (`502 apps_unavailable`), so the page never says "disconnected" while a 
 It does not withdraw the grant at the app itself: Gmail and Google Calendar can share one, so
 withdrawing one could end the other. The person can remove it in the app's own settings.
 
-Known limits: a card for forwarding an email shows who gets it and any added text, but names the
-forwarded email by its id. An app that stops accepting its token shows as `needs_reconnect` on the
+- **A card shows the name the app gave, beside the id** (the owner's choice, ORY-419). A hook keeps each
+  id and name in what an app's read answered, the newest 200, in the chat's own state
+  (`agent/lib/app-names.ts`). The card says "Google Calendar named ev1 “Team lunch”." above the arguments
+  and still shows every id: the id is what runs. A name never comes from the model, from a change's
+  answer, or from fields another person fills in freely, such as an event's extended properties.
+
+Known limits: a thing the agent has not read in this chat, or one the app gives no name for, is on the
+card by its id only, and a name is as old as that read. An app that stops accepting its token shows as `needs_reconnect` on the
 Settings page, and to `connect_app`; the turn's own instructions still list it as connected.
 
 **The Composio stand-in.** `node test/composio-stand-in.ts` runs one on 127.0.0.1:4200 (`PORT` changes
@@ -462,8 +477,8 @@ The operator public key is configuration, not a secret.
 ## 5. Tests every rule needs
 
 - A request with a bad or missing Slack signature is refused.
-- A message from an unknown workspace, from a bot, or from a guest of another organization is
-  refused.
+- A message from an unknown workspace, from a bot, or from someone of another organization is
+  refused, and so is their click on a card (`test/slack-access.test.ts`).
 - A channel mention is refused in the first build.
 - The first DM from a new member creates exactly one person and one main agent, even when two
   messages arrive together.
@@ -493,6 +508,13 @@ The operator public key is configuration, not a secret.
   `reply()` turns) and deduplicates by `operationId`, `HUB_MEMORY_ENDPOINT` rejects non-loopback
   hosts, recall/capture fail open without logging content, and `"Forget everything"` /
   `member.removed` delete both stored records and paginated raw events (`test/memory.test.ts`).
+- A reply whose person is removed stops before its next step, uses their computer no more and keeps
+  nothing in memory; one the hub cannot check stops too (`test/in-team.test.ts`,
+  `test/mac-turn.test.ts`, `test/memory.test.ts`).
+- Someone removed from their team who signs in is told, and starts no team (`test/auth-routes.test.ts`).
+- A removal says which of the person's apps, files and memory could not be erased, and only who may
+  remove them can try it again, never for someone active or of another organization
+  (`test/team-routes.test.ts`).
 - With row-level security on, a query run as person A returns none of person B's rows.
 - A web request is refused with no session cookie, a changed cookie, one sealed with another
   secret, a pending sign-in, a bearer token, and a cookie whose token is expired, from another

@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { frameChanges } from "./data/frame.ts";
 import type { Inbox, OpenItem } from "./data/inbox.ts";
+import { forgetSeat, keepSeat } from "./data/this-mac.ts";
 import type { Today } from "./data/today.ts";
 import { InboxPage, InboxView } from "./pages/inbox.tsx";
 import { TodayPage, TodayView } from "./pages/today.tsx";
@@ -253,6 +254,81 @@ describe("inbox", () => {
     expect(page.querySelector("[role=radio]")).not.toBeNull();
     expect(page.querySelector(".pick-own")).not.toBeNull();
     expect(page.querySelector('a[href^="/chat/"]')).toBeNull();
+  });
+
+  describe("what their own Claude or Codex asks", () => {
+    const [who, what] = ["Who for?", "What in it?"];
+    const ask = {
+      session: "ses_1",
+      questions: [
+        { question: who, many: false, options: [{ label: "Investors", description: "" }] },
+        { question: what, many: true, options: [{ label: "The price", description: "" }] },
+      ],
+    };
+    const asked: OpenItem = {
+      ...{ ...question, id: "i4", tool: "mac_ask", options: [], conversationId: "c1", ask },
+      prompt: `${who}\n- Investors\n\n${what}\n- The price`,
+    };
+    /** Picks the first choice of each, presses Answer, and gives what went to eve and with which headers. */
+    async function answerIt(answer: Response) {
+      const inbox = "/eve/v1/hub/inbox";
+      let open = [asked];
+      const sent: [string, unknown, Record<string, string>][] = [];
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url === inbox) return Response.json({ open, decided: [] });
+        if (url.endsWith("/auth/me"))
+          return Response.json({
+            ...{ person: "u1", email: null, organization: { name: "" }, role: "member" },
+          });
+        if (!url.startsWith("/eve/v1/session/")) return Response.json({ ok: true });
+        const { "content-type": _, ...headers } = (init?.headers ?? {}) as Record<string, string>;
+        sent.push([url, JSON.parse(String(init?.body)), headers]);
+        if (answer.ok) open = [];
+        return answer;
+      });
+      const page = await draw(<InboxPage />);
+      for (const choice of ["Investors", "The price"])
+        await act(async () =>
+          [...page.querySelectorAll<HTMLElement>("label")]
+            .find((label) => label.textContent?.includes(choice))
+            ?.click(),
+        );
+      await press("button", "Answer", page);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      await act(async () => {});
+      return { page, sent };
+    }
+    const words = `${who}\nInvestors\n\n${what}\nThe price`;
+    const taken = () => Response.json({ ok: true }, { status: 202 });
+
+    it("shows every question, and the answer is their next message in that chat", async () => {
+      const { page, sent } = await answerIt(taken());
+      const headers = { "x-oryxa-answers": "i4", "x-oryxa-chat": "c1" };
+      expect(sent).toEqual([["/eve/v1/session/ses_1", { message: words }, headers]]);
+      await vi.waitFor(() => expect(page.textContent).toContain("Nothing is waiting."));
+    });
+
+    it("goes to the one they picked on this Mac, where that one works", async () => {
+      window.thisMac = { browser: {} } as typeof window.thisMac;
+      keepSeat("u1", "claude", "mac");
+      onTestFinished(() => {
+        window.thisMac = undefined;
+        forgetSeat();
+      });
+      const { sent } = await answerIt(taken());
+      expect(sent[0]?.[2]).toMatchObject({ "x-oryxa-seat": "claude", "x-oryxa-work": "mac" });
+    });
+
+    it("says when it was answered elsewhere, or did not go through", async () => {
+      const no = (code: string) => Response.json({ ok: false, code }, { status: 409 });
+      const late = await answerIt(no("not_asked"));
+      await vi.waitFor(() => expect(late.page.textContent).toContain("no longer waiting"));
+      const away = await answerIt(no("mac_not_connected"));
+      await vi.waitFor(() =>
+        expect(away.page.textContent).toContain("Could not send your answer."),
+      );
+      expect(named("button", "Answer", away.page)).toBeDefined();
+    });
   });
 
   it("renders sending, sent, no longer waiting and did not go through, for both kinds", async () => {

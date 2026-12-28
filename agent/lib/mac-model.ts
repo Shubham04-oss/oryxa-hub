@@ -82,7 +82,7 @@ function newest(said: readonly Said[]): Said[] {
   return kept;
 }
 
-/** The hub's own note on a reply that was stopped (`stoppedNote`). */
+/** The hub's own note on a reply that was stopped (`stoppedNotes`). */
 const isNote = ({ role, content }: Prompt[number]) =>
   role === "user" && textIn(content).startsWith(STOPPED);
 
@@ -169,7 +169,7 @@ function withoutUnread(prompt: Prompt): Prompt {
 }
 
 /**
- * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNote`). eve keeps the
+ * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
  * goes only here: a person may well say the same twice.
  */

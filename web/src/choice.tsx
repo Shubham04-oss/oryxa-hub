@@ -195,7 +195,7 @@ const nameOf = ({ label }: { label: string }, at: number) => oneLine(label) || `
  * The person's answers as their next message: each question on a line, its answer on the next. Leaving
  * it to the agent names the questions too, since it may ask another before it reads this.
  */
-const inWords = (asks: readonly Ask[], said?: readonly Said[]) =>
+export const inWords = (asks: readonly Ask[], said?: readonly Said[]) =>
   asks
     .map(({ question, options }, n) => {
       const { picked, own } = said?.[n] ?? { picked: [], own: YOU_DECIDE };

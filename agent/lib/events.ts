@@ -78,6 +78,21 @@ export const WEB_TOOLS = [
 export const SANDBOX_TOOLS = ["bash", "read_file", "write_file", "edit_file"] as const;
 /** How a call ended: done, refused (an address it may not reach), failed, or not set up here. */
 const OUTCOMES = ["ok", "refused", "failed", "unavailable"] as const;
+/** What a turn used, however it ended. */
+const spend = {
+  body: z.enum(["cloud", "local"]),
+  // A model name from configuration or the gateway: no spaces, so it cannot carry prose.
+  model: z
+    .string()
+    .regex(/^[\w.:/@-]{1,128}$/)
+    .optional(),
+  input_tokens: count,
+  output_tokens: count,
+  cached_tokens: count,
+  cache_write_tokens: count,
+  duration_ms: count,
+};
+const failureCode = z.string().regex(/^[\w.-]{1,64}$/);
 
 /**
  * Every event type, with the fixed list of fields its `data` may hold. Anything else is refused,
@@ -87,24 +102,21 @@ export const HubEvent = z.discriminatedUnion("type", [
   z.strictObject({
     ...envelope,
     type: z.literal("turn.completed"),
-    data: z.strictObject({
-      body: z.enum(["cloud", "local"]),
-      // A model name from configuration or the gateway: no spaces, so it cannot carry prose.
-      model: z
-        .string()
-        .regex(/^[\w.:/@-]{1,128}$/)
-        .optional(),
-      input_tokens: count,
-      output_tokens: count,
-      cached_tokens: count,
-      cache_write_tokens: count,
-      duration_ms: count,
-    }),
+    data: z.strictObject(spend),
   }),
   z.strictObject({
     ...envelope,
     type: z.literal("turn.failed"),
-    data: z.strictObject({ code: z.string().regex(/^[\w.-]{1,64}$/) }),
+    data: z.union([
+      z.strictObject({ code: failureCode, ...spend }),
+      // As hubs before ORY-417 published it, and the bus may still hold.
+      z.strictObject({ code: failureCode }),
+    ]),
+  }),
+  z.strictObject({
+    ...envelope,
+    type: z.literal("turn.stopped"),
+    data: z.strictObject(spend),
   }),
   // A row's event always names whose row it is. Never its name: the org's name is the customer's.
   z.strictObject({
@@ -346,7 +358,8 @@ export const HubEvent = z.discriminatedUnion("type", [
     org: z.uuid(),
     person: z.uuid(),
     type: z.literal("memory.cleared"),
-    data: z.strictObject({ deleted: count }),
+    // Whose memory, when an admin's removal of them cleared it.
+    data: z.strictObject({ deleted: count, target_person: z.uuid().optional() }),
   }),
   // Dynamic schedules and daily briefs: ids and counts only, never prompts or brief prose.
   z.strictObject({
@@ -392,7 +405,7 @@ export function eventId(...parts: string[]): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-/** What a settled turn publishes: `turn.completed` with its spend, `turn.failed` with its code. */
+/** What a settled turn publishes: how it ended, and what it used. */
 export function turnEvent(input: {
   session: string;
   turn: TurnObservation;
@@ -418,41 +431,38 @@ export function turnEvent(input: {
     turn: turn.turnId,
   };
 
-  // A session that fails ends its turn `cancelled`, with the error on the session.
-  if (turn.outcome !== "completed" && input.failure) {
-    const type = "turn.failed";
-    return {
-      ...about,
-      id: eventId(type, input.session, turn.turnId),
-      type,
-      data: { code: input.failure.code },
-    };
-  }
-  if (turn.outcome !== "completed") return undefined;
-
   const used = (key: "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens") =>
     input.runs.reduce((sum, run) => sum + (run.usage?.[key] ?? 0), 0);
   const last = input.runs.filter((run) => run.responseModelId ?? run.modelId).at(-1);
-  const type = "turn.completed";
-  return {
-    ...about,
-    id: eventId(type, input.session, turn.turnId),
-    type,
-    data: {
-      // The seat its verified caller sat at (agent/channels/eve.ts): their own Mac, or the cloud.
-      body: one("mac_seat") ? "local" : "cloud",
-      model: last?.responseModelId ?? last?.modelId,
-      input_tokens: used("inputTokens"),
-      output_tokens: used("outputTokens"),
-      cached_tokens: used("cacheReadTokens"),
-      cache_write_tokens: used("cacheWriteTokens"),
-      // Wall time, including any wait for the person to approve something.
-      duration_ms: Math.max(
-        0,
-        Date.parse(turn.endedAt ?? about.time) - Date.parse(turn.startedAt ?? about.time),
-      ),
-    },
+  const spent = {
+    // The seat its verified caller sat at (agent/channels/eve.ts): their own Mac, or the cloud.
+    body: one("mac_seat") ? ("local" as const) : ("cloud" as const),
+    model: last?.responseModelId ?? last?.modelId,
+    input_tokens: used("inputTokens"),
+    output_tokens: used("outputTokens"),
+    cached_tokens: used("cacheReadTokens"),
+    cache_write_tokens: used("cacheWriteTokens"),
+    // Wall time, including any wait for the person to approve something.
+    duration_ms: Math.max(
+      0,
+      Date.parse(turn.endedAt ?? about.time) - Date.parse(turn.startedAt ?? about.time),
+    ),
   };
+  const idFor = (type: HubEvent["type"]) => eventId(type, input.session, turn.turnId);
+
+  if (turn.outcome === "completed") {
+    const type = "turn.completed";
+    return { ...about, id: idFor(type), type, data: spent };
+  }
+  // A session that fails ends its turn `cancelled`, with the error on the session.
+  if (input.failure) {
+    const type = "turn.failed";
+    return { ...about, id: idFor(type), type, data: { code: input.failure.code, ...spent } };
+  }
+  // Stopped before any model was asked, as a late answer is: it used nothing.
+  if (input.runs.length === 0) return undefined;
+  const type = "turn.stopped";
+  return { ...about, id: idFor(type), type, data: spent };
 }
 
 /**

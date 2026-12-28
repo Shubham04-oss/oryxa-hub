@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { completeConnect, startConnect } from "#lib/connections.ts";
-import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
+import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { inviteLimiter, teamHandlers } from "#lib/team-routes.ts";
 import { vmClient } from "#lib/vm.ts";
 import { API_KEY as COMPOSIO_KEY, startComposioStandIn } from "./composio-stand-in.ts";
@@ -38,6 +40,8 @@ type InvitationOut = {
 
 type Answer = {
   ok?: boolean;
+  failed?: string[];
+  emailed?: boolean;
   code?: string;
   personId?: string;
   invitationId?: string;
@@ -65,6 +69,7 @@ function handlerFor(team: Team, method: string, pathWithQuery: string) {
     ["GET", /^team\/members$/, "members"],
     ["PATCH", /^team\/members\/([^/]+)$/, "changeMemberRole"],
     ["DELETE", /^team\/members\/([^/]+)$/, "removeMember"],
+    ["POST", /^team\/members\/([^/]+)\/erase$/, "eraseMember"],
     ["POST", /^team\/members\/([^/]+)\/reactivate$/, "reactivateMember"],
     ["GET", /^team\/invitations$/, "invitations"],
     ["POST", /^team\/invitations$/, "createInvitation"],
@@ -322,7 +327,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
 
     // Admin removes member target.
     const removed = await admin.call("DELETE", `team/members/${target.personId}`);
-    assert.deepEqual([removed.status, removed.body], [200, { ok: true }]);
+    assert.deepEqual([removed.status, removed.body], [200, { ok: true, failed: [] }]);
 
     // DB checks: person removed, ALL agents paused, ALL schedules disabled.
     const [pRow] = await superuser<{ removed_at: Date | null }>(
@@ -350,14 +355,10 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     // Target's hub session is immediately refused with 403 person_removed.
     assert.equal((await target.call("GET", "team/members")).status, 403);
 
-    // Events: member.removed + agent.changed for each paused agent.
-    const removeEvents = published();
-    assert.equal(removeEvents[0]?.type, "member.removed");
-    assert.deepEqual(removeEvents[0]?.data, { target: target.personId });
-    assert.equal(
-      removeEvents.filter((e) => e.type === "agent.changed").length,
-      2,
-      "both main and specialist paused",
+    // One event, which names the admin: what followed for the removed person was not their doing.
+    assert.deepEqual(
+      published().map(({ type, person, data }) => ({ type, person, data })),
+      [{ type: "member.removed", person: admin.personId, data: { target: target.personId } }],
     );
 
     // Removed list shows target for admin/owner.
@@ -393,7 +394,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     assert.ok(stillRemoved?.removed_at, "fail-closed: DB untouched when WorkOS fails");
     standIn.failPaths.clear();
 
-    // Owner reactivates target as admin: WorkOS reactivated, DB cleared, ONLY main agent unpaused, schedules stay disabled!
+    // Owner reactivates target as admin: WorkOS reactivated, DB cleared, both agents on again as they were, schedules stay disabled!
     const reactivated = await owner.call("POST", `team/members/${target.personId}/reactivate`, {
       role: "admin",
     });
@@ -409,17 +410,23 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     );
     assert.deepEqual(agentsAfterReactivate, [
       { kind: "main", paused: false },
-      { kind: "specialist", paused: true },
+      { kind: "specialist", paused: false },
     ]);
     const [schedAfterReactivate] = await superuser<{ enabled: boolean }>(
       `select enabled from schedule where person_id = '${target.personId}'`,
     );
     assert.equal(schedAfterReactivate?.enabled, false, "schedules stay disabled on reactivation");
 
-    const reactivateEvents = published();
-    assert.equal(reactivateEvents[0]?.type, "member.reactivated");
-    assert.deepEqual(reactivateEvents[0]?.data, { target: target.personId, role: "admin" });
-    assert.equal(reactivateEvents[1]?.type, "agent.changed");
+    assert.deepEqual(
+      published().map(({ type, person, data }) => ({ type, person, data })),
+      [
+        {
+          type: "member.reactivated",
+          person: owner.personId,
+          data: { target: target.personId, role: "admin" },
+        },
+      ],
+    );
 
     // Reactivating an already-active member -> 409 member_already_active.
     const dup = await owner.call("POST", `team/members/${target.personId}/reactivate`, {});
@@ -493,7 +500,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       published();
 
       const res1 = await owner.call("DELETE", `team/members/${target.personId}`);
-      assert.deepEqual([res1.status, res1.body], [200, { ok: true }]);
+      assert.deepEqual([res1.status, res1.body], [200, { ok: true, failed: [] }]);
 
       // All of target's live & pending rows are now marked removed_at is not null.
       const targetStillOpen = await superuser<{ id: string }>(
@@ -521,46 +528,26 @@ describe("team directory, invitations, member lifecycle, and org settings", need
         assert.equal(composioStandIn.accounts.has(row.account_id), false);
       }
 
-      // Events: member.removed + agent.changed + connection.disconnected for live apps only (NOT pending slack or already-removed notion).
-      const events1 = published();
-      assert.equal(events1[0]?.type, "member.removed");
-      const disconnected1 = events1
-        .filter((e) => e.type === "connection.disconnected")
-        .sort((a, b) => a.data.app.localeCompare(b.data.app));
+      // Removing someone is the admin's one event; the apps it disconnected are part of it.
       assert.deepEqual(
-        disconnected1.map(({ time: _time, ...rest }) => rest),
-        liveBefore.map((r) => ({
-          id: eventId("connection.disconnected", r.id),
-          version: 1,
-          org: owner.orgId,
-          person: target.personId,
-          type: "connection.disconnected",
-          data: { connection: r.id, app: r.app },
-        })),
+        published().map(({ type, person }) => [type, person]),
+        [["member.removed", owner.personId]],
       );
 
-      // Scenario 2: Composio unreachable (503) — member removal still succeeds, DB updated, events emitted, only sanitized error logged.
+      // Scenario 2: Composio unreachable (503) — member removal still succeeds and says what it could not erase, DB updated, only sanitized error logged.
       await connectLive(targetDown, "gmail");
       await connectPending(targetDown, "slack");
-      const downRows = await superuser<{
-        id: string;
-        app: string;
-        account_id: string;
-        connected_at: Date | null;
-      }>(
-        `select id, app, account_id, connected_at from connection
-          where person_id = '${targetDown.personId}' and removed_at is null order by app`,
+      const downRows = await superuser<{ account_id: string }>(
+        `select account_id from connection
+          where person_id = '${targetDown.personId}' and removed_at is null`,
       );
-      const downLive = downRows.find((r) => r.connected_at !== null);
-      assert.ok(downLive);
-
       composioStandIn.state.down = true;
       composioStandIn.calls.length = 0;
       published();
       const errLog = mock.method(console, "error", () => {});
       try {
         const res2 = await owner.call("DELETE", `team/members/${targetDown.personId}`);
-        assert.deepEqual([res2.status, res2.body], [200, { ok: true }]);
+        assert.deepEqual([res2.status, res2.body], [200, { ok: true, failed: ["apps"] }]);
       } finally {
         composioStandIn.state.down = false;
       }
@@ -569,48 +556,46 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       assert.deepEqual(loggedErrors, [
         ["composio: unavailable:", "HttpError 503"],
         ["composio: unavailable:", "HttpError 503"],
+        [
+          "composio: accounts not deleted:",
+          { personId: targetDown.personId, error: "ComposioUnavailable" },
+        ],
       ]);
 
       const downStillOpen = await superuser<{ id: string }>(
         `select id from connection where person_id = '${targetDown.personId}' and removed_at is null`,
       );
       assert.deepEqual(downStillOpen, []);
-      const disconnected2 = published().filter((e) => e.type === "connection.disconnected");
-      assert.equal(disconnected2.length, 1);
-      assert.equal(disconnected2[0]?.id, eventId("connection.disconnected", downLive.id));
-      assert.deepEqual(disconnected2[0]?.data, { connection: downLive.id, app: "gmail" });
 
-      // Scenario 3: Composio unconfigured — member removal still succeeds, DB updated, events emitted, zero Composio calls.
+      // Tried again once Composio is back: only the accounts that the removal disconnected.
+      await superuser(
+        `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url, connected_at, removed_at)
+         values ('${targetDown.orgId}', '${targetDown.personId}', 'notion', 'ca_long_gone', 'trs_older', '${composioStandIn.url}/tool_router/v3/trs_older/mcp', now(), now() - interval '1 day')`,
+      );
+      composioStandIn.calls.length = 0;
+      const again = await owner.call("POST", `team/members/${targetDown.personId}/erase`);
+      assert.deepEqual([again.status, again.body], [200, { ok: true, failed: [] }]);
+      assert.deepEqual(
+        composioStandIn.calls.map((c) => `${c.method} ${c.path}`).sort(),
+        downRows.map((r) => `DELETE /api/v3/connected_accounts/${r.account_id}`).sort(),
+      );
+
+      // Scenario 3: Composio unconfigured — member removal still succeeds with nothing to erase there, DB updated, zero Composio calls.
       await connectLive(targetUnconfigured, "gmail");
       await connectPending(targetUnconfigured, "slack");
-      const unconfRows = await superuser<{
-        id: string;
-        app: string;
-        connected_at: Date | null;
-      }>(
-        `select id, app, connected_at from connection
-          where person_id = '${targetUnconfigured.personId}' and removed_at is null order by app`,
-      );
-      const unconfLive = unconfRows.find((r) => r.connected_at !== null);
-      assert.ok(unconfLive);
-
       delete process.env.COMPOSIO_API_KEY;
       delete process.env.COMPOSIO_API_URL;
       composioStandIn.calls.length = 0;
       published();
 
       const res3 = await owner.call("DELETE", `team/members/${targetUnconfigured.personId}`);
-      assert.deepEqual([res3.status, res3.body], [200, { ok: true }]);
+      assert.deepEqual([res3.status, res3.body], [200, { ok: true, failed: [] }]);
       assert.deepEqual(composioStandIn.calls, []);
 
       const unconfStillOpen = await superuser<{ id: string }>(
         `select id from connection where person_id = '${targetUnconfigured.personId}' and removed_at is null`,
       );
       assert.deepEqual(unconfStillOpen, []);
-      const disconnected3 = published().filter((e) => e.type === "connection.disconnected");
-      assert.equal(disconnected3.length, 1);
-      assert.equal(disconnected3[0]?.id, eventId("connection.disconnected", unconfLive.id));
-      assert.deepEqual(disconnected3[0]?.data, { connection: unconfLive.id, app: "gmail" });
     } finally {
       if (prevComposioKey === undefined) delete process.env.COMPOSIO_API_KEY;
       else process.env.COMPOSIO_API_KEY = prevComposioKey;
@@ -1018,6 +1003,128 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     });
   });
 
+  test("POST team/members/:id/erase is for whoever may remove that person, in their own team", async () => {
+    const wOrg = standIn.addOrg("Erase Co");
+    const owner = await createCaller("erase-owner@example.com", wOrg.id);
+    const admin = await createCaller("erase-admin@example.com", wOrg.id);
+    const otherAdmin = await createCaller("erase-admin2@example.com", wOrg.id);
+    const member = await createCaller("erase-member@example.com", wOrg.id);
+    const gone = await createCaller("erase-gone@example.com", wOrg.id);
+    const stranger = await createCaller("erase-other@example.com", standIn.addOrg("Elsewhere").id);
+    for (const { personId } of [admin, otherAdmin])
+      await owner.call("PATCH", `team/members/${personId}`, { role: "admin" });
+    for (const { personId } of [otherAdmin, gone])
+      await owner.call("DELETE", `team/members/${personId}`);
+
+    const erase = async (who: typeof owner, whom: typeof owner) => {
+      const { status, body } = await who.call("POST", `team/members/${whom.personId}/erase`);
+      return [status, body.code];
+    };
+    assert.deepEqual(await erase(member, gone), [403, "forbidden"]);
+    assert.deepEqual(await erase(admin, otherAdmin), [403, "forbidden"]);
+    assert.deepEqual(await erase(stranger, gone), [404, "member_not_found"]);
+    assert.deepEqual(await erase(gone, gone), [403, "person_removed"]);
+    assert.deepEqual(await erase(admin, gone), [200, undefined]);
+    assert.deepEqual(await erase(owner, otherAdmin), [200, undefined]);
+  });
+
+  test("reactivating someone turns on the agents that were on, and leaves off the one they had off", async () => {
+    const wOrg = standIn.addOrg("Agents Back Co");
+    const owner = await createCaller("back-owner@example.com", wOrg.id);
+    const target = await createCaller("back-target@example.com", wOrg.id);
+    await superuser(`update agent set paused_at = now() where person_id = '${target.personId}'`);
+    await superuser(
+      `insert into agent (org_id, person_id, kind, name) values ('${target.orgId}', '${target.personId}', 'specialist', 'Helper')`,
+    );
+    const isOn = () =>
+      superuser(
+        `select kind, paused_at is null as on from agent where person_id = '${target.personId}' order by kind`,
+      );
+    const before = await isOn();
+    assert.deepEqual(before, [
+      { kind: "main", on: false },
+      { kind: "specialist", on: true },
+    ]);
+    // Twice, as what was on is kept for each removal alone.
+    for (let n = 0; n < 2; n++) {
+      await owner.call("DELETE", `team/members/${target.personId}`);
+      assert.deepEqual(
+        (await isOn()).map((agent) => agent.on),
+        [false, false],
+      );
+      await owner.call("POST", `team/members/${target.personId}/reactivate`, {});
+      assert.deepEqual(await isOn(), before);
+    }
+  });
+
+  test("an invitation whose email did not go is kept, and the answer says so", async (t) => {
+    let refuse = true;
+    const sentTo: string[] = [];
+    const ses = createServer(async (request, response) => {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      response.setHeader("content-type", "application/json");
+      if (refuse) {
+        response.writeHead(400, { "x-amzn-errortype": "MessageRejected" });
+        return response.end(JSON.stringify({ message: "late@example.com is not verified" }));
+      }
+      sentTo.push(...JSON.parse(raw).Destination.ToAddresses);
+      response.end(JSON.stringify({ MessageId: "1" }));
+    });
+    await new Promise<void>((resolve) => ses.listen(0, "127.0.0.1", resolve));
+    const settingsForEmail = {
+      AWS_ENDPOINT_URL_SESV2: `http://127.0.0.1:${(ses.address() as AddressInfo).port}`,
+      AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
+      AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
+      HUB_EMAIL_FROM: "Oryxa <signin@example.com>",
+      HUB_EMAIL_SET_ARN: "arn:aws:ses:ap-south-1:000000000000:configuration-set/oryxa-hub-dev",
+    };
+    Object.assign(process.env, settingsForEmail);
+    t.after(() => {
+      ses.close();
+      for (const name of Object.keys(settingsForEmail)) delete process.env[name];
+    });
+
+    const owner = await createCaller("mail-owner@example.com", standIn.addOrg("Mail Co").id);
+    const log = t.mock.method(console, "error", () => {});
+    const invited = await owner.call("POST", "team/invitations", { email: "late@example.com" });
+    assert.deepEqual([invited.status, invited.body.emailed], [201, false]);
+    const id = invited.body.invitation?.id;
+    const listed = await owner.call("GET", "team/invitations");
+    assert.deepEqual(
+      listed.body.invitations?.map((invitation) => invitation.id),
+      [id],
+    );
+    const again = await owner.call("POST", `team/invitations/${id}/resend`);
+    assert.deepEqual([again.status, again.body.emailed], [200, false]);
+    // Never whose address it was.
+    assert.equal(log.mock.callCount(), 2);
+    assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /late@/);
+
+    refuse = false;
+    const third = await owner.call("POST", `team/invitations/${id}/resend`);
+    assert.deepEqual([third.status, third.body.emailed], [200, true]);
+    assert.deepEqual(sentTo, ["late@example.com"]);
+  });
+
+  test("an invitation that has expired is no longer counted as open", async () => {
+    const owner = await createCaller("count-owner@example.com", standIn.addOrg("Count Co").id);
+    const invite = async (email: string) =>
+      (await owner.call("POST", "team/invitations", { email })).body.invitation?.id as string;
+    const old = await invite("old@example.com");
+    const resent = await invite("resent@example.com");
+    await invite("new@example.com");
+    await superuser(
+      `update org_invitation set created_at = now() - interval '8 days', updated_at = now() - interval '8 days'
+        where id in ('${old}', '${resent}')`,
+    );
+    const open = async () => (await owner.call("GET", "org")).body.organization?.pendingInvitations;
+    assert.equal(await open(), 1);
+    // Sent again, it works for another seven days.
+    await owner.call("POST", `team/invitations/${resent}/resend`);
+    assert.equal(await open(), 2);
+  });
+
   test("inviteLimiter enforces 20/org/hr, 3/emailHash/hr, and 100/global/hr when SES is enabled", () => {
     let clock = 1_000_000;
     const allow = inviteLimiter(() => clock);
@@ -1080,7 +1187,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       published();
 
       const res1 = await owner.call("DELETE", `team/members/${target.personId}`);
-      assert.deepEqual([res1.status, res1.body], [200, { ok: true }]);
+      assert.deepEqual([res1.status, res1.body], [200, { ok: true, failed: [] }]);
 
       assert.deepEqual(
         vmStandIn.calls.filter((c) => c.method === "DELETE" && c.path === "/v1/vm"),
@@ -1116,7 +1223,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       const errLog = mock.method(console, "error", () => {});
       try {
         const res2 = await owner.call("DELETE", `team/members/${targetDown.personId}`);
-        assert.deepEqual([res2.status, res2.body], [200, { ok: true }]);
+        assert.deepEqual([res2.status, res2.body], [200, { ok: true, failed: ["files"] }]);
       } finally {
         vmStandIn.state.down = false;
       }
@@ -1126,9 +1233,33 @@ describe("team directory, invitations, member lifecycle, and org settings", need
         ["sandbox: wipe failed:", { personId: targetDown.personId, error: "VmUnavailable" }],
       ]);
       assert.deepEqual(
-        published().filter((e) => e.type === "sandbox.wiped"),
-        [],
+        published().map((e) => e.type),
+        ["member.removed"],
       );
+
+      // Trying again wipes it, and says only that: they were removed once. A third time is no new fact.
+      const erase = () => owner.call("POST", `team/members/${targetDown.personId}/erase`);
+      const again = await erase();
+      assert.deepEqual([again.status, again.body], [200, { ok: true, failed: [] }]);
+      const [wiped, ...more] = published();
+      assert.deepEqual(more, []);
+      assert.deepEqual(
+        [wiped?.type, wiped?.person, wiped?.data],
+        ["sandbox.wiped", owner.personId, { target_person: targetDown.personId }],
+      );
+      await erase();
+      assert.deepEqual(
+        published().map((e) => e.id),
+        [wiped?.id],
+      );
+
+      // Someone who is back, or was never removed, keeps what is theirs.
+      await owner.call("POST", `team/members/${targetDown.personId}/reactivate`, {});
+      vmStandIn.calls.length = 0;
+      published();
+      const back = await erase();
+      assert.deepEqual([back.status, back.body.code], [409, "member_already_active"]);
+      assert.deepEqual([vmStandIn.calls, published()], [[], []]);
 
       // Scenario 3: HUB_SANDBOX_URL unset -> zero VM calls and no sandbox.wiped event.
       delete process.env.HUB_SANDBOX_URL;
@@ -1136,7 +1267,7 @@ describe("team directory, invitations, member lifecycle, and org settings", need
       vmStandIn.calls.length = 0;
       published();
       const res3 = await owner.call("DELETE", `team/members/${targetUnconf.personId}`);
-      assert.deepEqual([res3.status, res3.body], [200, { ok: true }]);
+      assert.deepEqual([res3.status, res3.body], [200, { ok: true, failed: [] }]);
       assert.deepEqual(vmStandIn.calls, []);
       assert.deepEqual(
         published().filter((e) => e.type === "sandbox.wiped"),

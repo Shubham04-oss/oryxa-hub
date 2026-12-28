@@ -82,6 +82,14 @@ test("the audit subscriber's rule in infra lists every event type the hub publis
   assert.deepEqual(listed, types);
 });
 
+test("the Activity page has words and a filter for every event type", () => {
+  const page = readFileSync(new URL("../web/src/pages/activity.tsx", import.meta.url), "utf8");
+  for (const type of HubEvent.options.map((option) => option.shape.type.value)) {
+    assert.ok(page.includes(`{ id: "${type}", name: `), `no filter for ${type}`);
+    assert.ok(page.includes(`case "${type}":`), `no words for ${type}`);
+  }
+});
+
 describe("the event subscribers", needsDatabase, () => {
   let db: HubDatabase;
   let events: pg.Pool;
@@ -156,7 +164,28 @@ describe("the event subscribers", needsDatabase, () => {
     assert.deepEqual(row, { model: null });
   });
 
-  test("every event is one audit row, and only turn.completed reaches the ledger", async () => {
+  test("a reply that failed or was stopped is a ledger row too, once", async () => {
+    const { data } = completed("ses_abc", "turn_6") as Extract<HubEvent, { type: "turn.stopped" }>;
+    const ends = (["turn.failed", "turn.stopped"] as const).map((type, n) => {
+      const turn = `turn_${6 + n}`;
+      const spent = type === "turn.failed" ? { code: "MODEL_CALL_FAILED", ...data } : data;
+      return HubEvent.parse({
+        ...completed("ses_abc", turn),
+        ...{ id: eventId(type, "ses_abc", turn), type, data: spent },
+      });
+    });
+    for (const event of ends) {
+      for (const subscriber of BOTH)
+        assert.equal(await handle(subscriber, events, event), "written");
+      assert.equal(await handle("usage", events, event), "repeat");
+      const [row] = await db.superuser(
+        `select input_tokens, output_tokens from usage_ledger where event_id = '${event.id}'`,
+      );
+      assert.deepEqual(row, { input_tokens: 2200, output_tokens: 120 });
+    }
+  });
+
+  test("every event is one audit row, and one that says nothing of a turn's use is no ledger row", async () => {
     const all = [
       ...createdEvents({
         orgId: ORG,
@@ -166,6 +195,7 @@ describe("the event subscribers", needsDatabase, () => {
         via: "workos",
         now: new Date(TIME),
       }),
+      // As a hub from before ORY-417 published it.
       failed("ses_abc", "turn_4"),
       changed,
       connection("connection.connected"),

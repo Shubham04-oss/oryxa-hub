@@ -89,7 +89,7 @@ Two simple controls per agent:
 | Usage and audit | Our database, written only by event consumers |
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
 | Secrets | AWS Secrets Manager |
-| A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal |
+| A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal (a wipe that fails is said, and can be tried again) |
 | What a person opens and signs in to in the Mac app's own Browser | That Mac, apart for each person. Never copied up |
 | A person's files, repos and local tools | Their laptop. Never copied up |
 
@@ -302,7 +302,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, agentState }`; `inboxCount` is how many approvals and questions are open | |
+| `GET frame` | `{ displayName, inboxCount, waiting, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -314,8 +314,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId }`, what the chat's own card asks. Decided: `{ id, title, choice, at }` | |
-| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, choice, at }` | |
+| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
 | `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own Claude or Codex what the Mac's agent gets. Only to show; what a message may use never comes from here | |
@@ -344,6 +344,8 @@ files on the Mac; anything else, or nothing, has them on the cloud computer when
 says which conversation it is in, so that it goes to the right agent; one the person does not have answers
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
 and from then on the session says which it is, whatever the header says.
+`x-oryxa-answers: <inbox item id>`, on a message from the Inbox or Today, says that it answers what the
+person's own Claude or Codex asked there; `409 not_asked` when that no longer waits, and nothing is sent.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
@@ -359,6 +361,25 @@ answered; one that eve has ended, or can never go on with after an upgrade, is c
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
 place there cannot be pressed for its first 0.7 seconds.
+
+**Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
+in a brief, where nobody is there to answer. What the person's own Claude or Codex asks is no interaction
+of eve's: the hook copies a `mac_ask` that nothing followed once its turn is over, and the person's next
+message settles it. An answer to it from the Inbox is that message, sent on eve's own session route, since
+the Mac app puts its key on nothing else, so it needs no new Mac app. The hub takes the item before the
+message goes, so two windows send one. The hub never hears of three things: a question that is only words,
+from our cloud or an app too old to send its questions as such; one in the rest of a reply that paused
+while the Mac slept; and the Mac app's own sheet for a command outside the workspace, which that Mac alone
+may allow. The first two would take a reading of the words, the last an event from a new Mac app, and even
+then a yes only on that Mac.
+
+The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
+moment after the open chat asks or is answered (`web/src/notify.ts`). It tells of what came since its
+window opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and
+what a window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so
+that one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
+notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
+told by the web app; the badge and Today show it when one opens.
 
 Not served yet: whether a turn is running (`agentState` is `idle` or
 `paused`, never `working`), an agent's tools, timers and recent activity, export and
@@ -414,6 +435,10 @@ every minute, for a day at most.
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
+- **Downloads.** What the person downloads in the cloud browser goes to `/workspace/Downloads`, where the
+  agent and Files find it: up to 8 MB a file and 32 MB in all, since `/workspace` is saved as one piece
+  held in memory. One that begins while the agent has the computer is not kept, unless the person gave it
+  back in the last 15 seconds.
 - **The files a person sends (ORY-415).** eve keeps each under `/workspace/.eve/attachments` and gives
   pictures and PDFs to the model from there on every call. One may be up to 8 MB, the most the VM stores
   at once: the box and the hub refuse a larger one before it is a message. One the VM could not take, or
@@ -424,7 +449,8 @@ every minute, for a day at most.
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
-  on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+  on its one page, and the Chromium profile is kept across sleeps in encrypted R2 backups. A site that
+  signs the person in only until the browser closes asks again after a sleep or a Stop, and the app says so.
 - **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
   presses, and every step answers with a picture of the screen after it. It is for what the page's text
   can't say, such as a drawing or a map, and for the Files window; Terminal is the person's. The

@@ -9,6 +9,7 @@ import { AgentBrowser } from "./browser-pane.tsx";
 import {
   type ChatList,
   type ChatSummary,
+  chatsChanged,
   importOldChats,
   listChats,
   newChatId,
@@ -28,6 +29,7 @@ import {
 import { onUnsaved, type Profile, saveProfile } from "./data/settings.ts";
 import { listMembers, type TeamMember } from "./data/team.ts";
 import { useMacBrowser } from "./mac-browser.tsx";
+import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
 import { planet, Side } from "./side.tsx";
@@ -144,6 +146,10 @@ function SignedInFrame(props: {
   // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
   const [list, setList] = useState<ChatList>();
   const person = props.person.id;
+  useEffect(() => {
+    // The chat of a brief that has come is on the list too.
+    if (frame.state === "ready" && tellNews(person, frame.data)) chatsChanged();
+  }, [frame, person]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
   useEffect(() => {
     let live = true;
