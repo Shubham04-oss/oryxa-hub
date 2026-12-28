@@ -231,7 +231,7 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
 const STOP_WAIT_MS = 20_000;
 
 /** The last message this page sent: to whom, and as eve took it, once it has. */
-type Sent = { seat: Seat; as?: { deliveryId: string } };
+type Sent = { seat: Seat; message: Message; as?: { deliveryId: string } };
 /** Who is writing, or is about to: eve shows a message's turn only some time after it took it. */
 function writerOf(view: SessionView, sent: Sent | undefined): Seat | undefined {
   const seen = sent?.as && delivery(view, sent.as.deliveryId);
@@ -508,7 +508,7 @@ export function Conversation(props: {
           "x-oryxa-seat": to.seat,
           ...(to.work === "mac" && { "x-oryxa-work": to.work }),
         };
-        const mine: Sent = { seat: to.seat };
+        const mine: Sent = { seat: to.seat, message };
         sent.current = mine;
         // eve refuses words that are empty, so files alone go alone. For our cloud nothing is said.
         const going = agent.send(
@@ -602,6 +602,28 @@ export function Conversation(props: {
       }
     })();
   });
+
+  /** The person's last message, to send once more. eve keeps of a file its name alone. */
+  const lastSaid = (): Message | undefined => {
+    const last = agent.messages.findLast((m) => m.role === "user");
+    if (!last) return;
+    const text = textOf(last);
+    const files = last.parts.flatMap((p) => (p.type === "file" ? [p] : []));
+    const mine = sent.current;
+    if (
+      mine?.as &&
+      mine.message.text === text &&
+      mine.message.files.length === files.length &&
+      delivery(agent.view, mine.as.deliveryId)?.turnId === last.metadata?.turnId
+    )
+      return mine.message;
+    return {
+      text,
+      files: files.map(({ mediaType, filename = mediaType }) => {
+        return { type: "file", data: "", mediaType, filename };
+      }),
+    };
+  };
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
@@ -892,8 +914,11 @@ export function Conversation(props: {
             return sendBox();
           }
           if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
-          const last = textOf(agent.messages.findLast((m) => m.role === "user"));
-          if (last) say({ text: last, files: [] });
+          // Said and done, so that a second press does not send it twice.
+          setSettled(agent.error);
+          const last = lastSaid();
+          if (last?.files.some((f) => !f.data)) return putBack(box, [last]);
+          if (last?.text || last?.files.length) say(last);
         }}
         onStop={() => void stop().catch(() => {})}
         onSignOut={session.signOut}

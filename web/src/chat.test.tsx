@@ -905,6 +905,64 @@ describe("the box", () => {
   });
 });
 
+describe("Try again after a reply that failed", () => {
+  const notes = { type: "file", mediaType: "text/plain", filename: "notes.txt" };
+  /** eve as it is once the turn that answered these parts has failed: of a file only its name is left. */
+  async function failed(parts: object[]) {
+    const { ClientError } = await import("eve/client");
+    return {
+      error: new ClientError(500, "{}"),
+      messages: [{ id: "u", role: "user", metadata: { turnId: "t1", status: "complete" }, parts }],
+      view: { deliveries: { d1: { turnId: "t1", status: "settled" } } },
+    };
+  }
+  const words = (text: string) => ({ type: "text", text });
+  const taken = () => vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" }));
+  const lastSent = () => vi.mocked(eve.now.send as () => void).mock.calls.at(-1);
+
+  it.each([["Read this"], [""]])("sends its files again too, with the words %j", async (text) => {
+    const { at } = await open({ send: taken() });
+    await attach(at, "notes.txt");
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, text);
+    await press("button", "Send", at);
+    const first = lastSent();
+    expect(JSON.stringify(first)).toContain("base64");
+    const now = await failed([...(text ? [words(text)] : []), notes]);
+    await act(async () => {
+      Object.assign(eve.now, now);
+      eve.redraw();
+    });
+    await press("button", "Try again", at);
+    expect(eve.now.send).toHaveBeenCalledTimes(2);
+    expect(lastSent()).toEqual(first);
+    // It is on its way, so there is nothing to press a second time.
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
+  it("asks for a file that this page does not have, and sends nothing without it", async () => {
+    const { at } = await open({ send: taken(), ...(await failed([words("Read this"), notes])) });
+    await press("button", "Try again", at);
+    expect(eve.now.send).not.toHaveBeenCalled();
+    expect(at.querySelector("textarea")?.value).toBe("Read this");
+    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+    expect(named("button", "Try again", at)).toBeUndefined();
+  });
+
+  it("does not take the files of another message for its own", async () => {
+    const { at } = await open({ send: taken() });
+    await attach(at, "other.txt");
+    await press("button", "Send", at);
+    const now = await failed([words("From another window"), notes]);
+    await act(async () => {
+      Object.assign(eve.now, now);
+      eve.redraw();
+    });
+    await press("button", "Try again", at);
+    expect(eve.now.send).toHaveBeenCalledOnce();
+    expect(at.textContent).toContain("Did not keep notes.txt.");
+  });
+});
+
 describe("a conversation with another agent than the main one", () => {
   const scout = { id: "s1", kind: "specialist", name: "Scout", permission: "ask", state: "idle" };
   const puts: unknown[] = [];
