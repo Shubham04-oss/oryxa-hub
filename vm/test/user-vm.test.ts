@@ -1447,6 +1447,141 @@ describe("vm/src/user-vm.ts — Concurrent Boot Serialization & onStop() Safety"
       assert.ok(!harness.daemonHits.some(({ path }) => path === "/browser/close"));
     });
 
+    describe("and after a wipe no machine starts on the files from before it", () => {
+      type Harness = ReturnType<typeof createFakeHarness>;
+      type Bucket = Record<"list" | "delete" | "put", (...args: never[]) => Promise<unknown>>;
+      const wipe = async (vm: InstanceType<typeof UserVm>) =>
+        vm.fetch(await signedRequest("DELETE", "/v1/vm"));
+      const before = async (harness: Harness) => {
+        const key = `vms/${ORG_ID}/${PERSON_ID}/workspace.tar.zst.enc`;
+        const files = new TextEncoder().encode("old");
+        harness.r2Objects.set(key, await encryptSnapshot(files, SECRET, ORG_ID, PERSON_ID, "workspace"));
+      };
+      /** The next call of this kind waits until it is let go. */
+      const hold = (harness: Harness, call: keyof Bucket) => {
+        const bucket = harness.env.VM_STORAGE as unknown as Bucket;
+        const does = bucket[call];
+        let arrived = () => {};
+        let go = () => {};
+        const reached = new Promise<void>((resolve) => (arrived = resolve));
+        const released = new Promise<void>((resolve) => (go = resolve));
+        bucket[call] = async (...args) => {
+          bucket[call] = does;
+          arrived();
+          await released;
+          return does(...args);
+        };
+        return { reached, go };
+      };
+      const restored = ({ daemonHits }: Harness) =>
+        daemonHits.filter(({ path }) => path.startsWith("/backup/restore")).length;
+      /** Long enough for a machine to start and fill itself, if it would. */
+      const nothingStarts = async (harness: Harness) => {
+        const starts = harness.startTokens.length;
+        await delay(60);
+        assert.equal(harness.startTokens.length, starts, "it started before they were gone");
+      };
+
+      test("while they are still being deleted", async () => {
+        const { harness, kept } = withFile();
+        const vm = await newVm(harness);
+        await openPage(vm);
+        await turn(vm, "stop");
+        assert.equal(await kept(), "old");
+        const list = hold(harness, "list");
+        const wiped = wipe(vm);
+        await list.reached;
+        const late = [write(vm), write(vm)];
+        await letIn(harness, 5);
+        await nothingStarts(harness);
+        list.go();
+        assert.equal((await wiped).status, 200);
+        assert.deepEqual(await Promise.all(late), [200, 200]);
+        assert.equal(harness.startTokens.length, 2);
+        assert.equal(restored(harness), 0);
+        assert.equal(harness.r2Objects.size, 0);
+      });
+
+      test("while a save of them is still on its way", async () => {
+        const { harness } = withFile();
+        const vm = await newVm(harness);
+        await openPage(vm);
+        const put = hold(harness, "put");
+        const saving = vm.periodicBackup();
+        await put.reached;
+        const wiped = wipe(vm);
+        await letIn(harness, 2);
+        const late = write(vm);
+        await letIn(harness, 3);
+        await nothingStarts(harness);
+        put.go();
+        await saving;
+        assert.equal((await wiped).status, 200);
+        assert.equal(await late, 200);
+        assert.equal(restored(harness), 0);
+        assert.equal(harness.r2Objects.size, 0);
+      });
+
+      test("when this object was started again before they were deleted", async () => {
+        const { harness } = withFile();
+        await before(harness);
+        for (const [key, value] of [
+          ["org_id", ORG_ID],
+          ["person_id", PERSON_ID],
+          ["wipe_epoch", "1"],
+          ["wiped", "1"],
+        ] as const)
+          harness.sql.meta.set(key, value);
+        // Nor had the machine itself ended.
+        harness.ctx.container.start({ env: { DAEMON_TOKEN: "old" } });
+        const vm = await newVm(harness);
+        assert.deepEqual(await Promise.all([write(vm), write(vm)]), [200, 200]);
+        assert.equal(harness.startTokens.length, 2);
+        assert.equal(restored(harness), 0);
+        assert.equal(harness.r2Objects.size, 0);
+      });
+
+      test("when deleting them failed, until it works", async () => {
+        const { harness } = withFile();
+        await before(harness);
+        const bucket = harness.env.VM_STORAGE as unknown as Bucket;
+        const does = bucket.delete;
+        bucket.delete = async () => {
+          throw new Error("R2 is down");
+        };
+        const vm = await newVm(harness);
+        await assert.rejects(wipe(vm), /R2 is down/);
+        const answer = await vm.fetch(await signedPost("/v1/fs/write", { path: "a", content: "b" }));
+        assert.equal(answer.status, 503);
+        assert.equal(((await answer.json()) as { code: string }).code, "not_wiped");
+        assert.equal(harness.startTokens.length, 0);
+        assert.equal(harness.sql.meta.get("wiped"), "1");
+        bucket.delete = does;
+        assert.equal(await write(vm), 200);
+        assert.equal(restored(harness), 0);
+        assert.equal(harness.r2Objects.size, 0);
+      });
+
+      test("and what waited for that is refused if it is wiped once more", async () => {
+        const { harness } = withFile();
+        const vm = await newVm(harness);
+        await openPage(vm);
+        const list = hold(harness, "list");
+        const first = wipe(vm);
+        await list.reached;
+        const between = write(vm);
+        await letIn(harness, 3);
+        const second = wipe(vm);
+        await letIn(harness, 4);
+        const after = write(vm);
+        await letIn(harness, 5);
+        list.go();
+        assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+        assert.deepEqual([await between, await after], [410, 200]);
+        assert.equal(harness.startTokens.length, 2);
+      });
+    });
+
     test("and an older save that is slow does not land on the one made as the person stopped it", async () => {
       let first = true;
       const { file, harness, kept } = withFile({

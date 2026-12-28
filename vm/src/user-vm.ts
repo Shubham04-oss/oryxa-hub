@@ -70,6 +70,8 @@ export class UserVm extends Container<Env> {
   #restoredInMemory = false;
   #restorePromise: Promise<void> | null = null;
   #stopping: Promise<void> | null = null;
+  /** A wipe that is not over: what was saved may still be in R2. */
+  #purging: Promise<void> | null = null;
   #bootGeneration = 0;
   #inFlightBootGeneration: number | null = null;
   #daemonToken: string | null = null;
@@ -338,6 +340,8 @@ export class UserVm extends Container<Env> {
     // Coalesce concurrent boots FIRST before inspecting container state, rotating DAEMON_TOKEN,
     // or clearing restore state so simultaneous requests share one boot, token, and R2 restore.
     if (this.#restorePromise) return this.#restorePromise;
+    // It would fill itself with what a wipe has yet to delete (`fetch` waits for that).
+    if (this.#getMeta("wiped") === "1") throw new Error("VM has been wiped.");
 
     const running = this.#isContainerRunning();
     const hasToken = Boolean(this.#daemonToken ?? this.#getMeta("daemon_token"));
@@ -732,8 +736,7 @@ export class UserVm extends Container<Env> {
 
   /**
    * Hard wipe: records durable `wiped = 1` tombstone + bumps monotonic `wipe_epoch` (preserving
-   * `used_jti` and `container_schedules`!), closes live sockets with 4003, destroys container
-   * without backup, waits for any in-flight backups to settle, and purges all R2 objects.
+   * `used_jti` and `container_schedules`!), closes live sockets with 4003, and purges the rest.
    */
   async #hardWipe(orgId: string, personId: string): Promise<Response> {
     this.#bumpWipeEpoch();
@@ -761,23 +764,38 @@ export class UserVm extends Container<Env> {
     }
     this.#activeLiveClients.clear();
 
-    await this.destroy().catch(() => {});
-    if (this.#inFlightBackups.size > 0) {
-      await Promise.allSettled([...this.#inFlightBackups.keys()]);
-    }
-
-    const prefix = this.#r2Prefix(orgId, personId);
-    let cursor: string | undefined;
-    for (;;) {
-      const page = await this.env.VM_STORAGE.list({ prefix, cursor });
-      if (page.objects.length > 0) {
-        await this.env.VM_STORAGE.delete(page.objects.map((obj) => obj.key));
-      }
-      if (!page.truncated) break;
-      cursor = page.cursor;
-    }
-
+    await this.#purge(orgId, personId);
     return json(200, { ok: true });
+  }
+
+  /**
+   * Destroys the container without backup, waits for any in-flight backups to settle, and deletes all
+   * R2 objects. One at a time: a late delete would take what the next machine saved.
+   */
+  #purge(orgId: string, personId: string): Promise<void> {
+    const earlier = this.#purging;
+    const purge = (async () => {
+      await earlier?.catch(() => {});
+      await this.destroy().catch(() => {});
+      if (this.#inFlightBackups.size > 0) {
+        await Promise.allSettled([...this.#inFlightBackups.keys()]);
+      }
+
+      const prefix = this.#r2Prefix(orgId, personId);
+      let cursor: string | undefined;
+      for (;;) {
+        const page = await this.env.VM_STORAGE.list({ prefix, cursor });
+        if (page.objects.length > 0) {
+          await this.env.VM_STORAGE.delete(page.objects.map((obj) => obj.key));
+        }
+        if (!page.truncated) break;
+        cursor = page.cursor;
+      }
+    })().finally(() => {
+      if (this.#purging === purge) this.#purging = null;
+    });
+    this.#purging = purge;
+    return purge;
   }
 
   async #handleLiveUpgrade(request: Request, url: URL): Promise<Response> {
@@ -1033,7 +1051,20 @@ export class UserVm extends Container<Env> {
     // Only an authenticated active-work call after a wipe provisions a fresh container (preserving
     // used_jti and container_schedules). The wipe alone counts wipe_epoch up: this is no second wipe
     // to those that came in after it too.
-    if (isWiped) this.#setMeta("wiped", "0");
+    if (isWiped) {
+      const epoch = this.#currentWipeEpoch();
+      try {
+        // With none under way, the last one may have been cut off half way, or failed: once more.
+        await (this.#purging ?? this.#purge(orgId, personId));
+      } catch (error) {
+        console.error(error);
+        return json(503, { ok: false, code: "not_wiped", error: "Its old files are still there." });
+      }
+      if (this.#currentWipeEpoch() !== epoch) {
+        return json(410, { ok: false, code: "vm_wiped", error: "VM has been wiped." });
+      }
+      this.#setMeta("wiped", "0");
+    }
 
     const requestWipeEpoch = this.#currentWipeEpoch();
     this.#lastRequestMs = this.nowMs();
