@@ -19,8 +19,10 @@ export default defineMemory({
           if (person && !(await inTeam(person))) return;
         } catch (error) {
           // Not known is no. The reply itself is done, so it is not failed for this.
-          const name = error instanceof Error ? error.name : typeof error;
-          console.error("reply not kept in memory", { session: ctx.session.id, name });
+          console.error("reply not kept in memory", {
+            session: ctx.session.id,
+            error: error instanceof Error ? error.name : typeof error,
+          });
           return;
         }
         await memory.capture["turn.completed"](ctx);

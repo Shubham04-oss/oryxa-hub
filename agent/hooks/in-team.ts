@@ -10,8 +10,10 @@ async function stopIfRemoved(ctx: HookContext) {
     if (await inTeam(person)) return;
   } catch (error) {
     // Not known is no. Never thrown on: eve lets a tool run whose hook threw (test/mac-turn.test.ts).
-    const name = error instanceof Error ? error.name : typeof error;
-    console.error("not known whether they are in the team", { session: ctx.session.id, name });
+    console.error("not known whether they are in the team", {
+      session: ctx.session.id,
+      error: error instanceof Error ? error.name : typeof error,
+    });
   }
   ctx.cancel("they are no longer in the team");
 }

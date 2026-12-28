@@ -319,14 +319,9 @@ export function teamHandlers(
   ): Promise<Erased[]> {
     const target = { orgId: actor.orgId, personId: targetId };
     const failed: Erased[] = [];
-    const attempt = async (what: Erased, line: string, run: () => Promise<void>) => {
-      try {
-        await run();
-      } catch (reason) {
-        failed.push(what);
-        const error = reason instanceof Error ? reason.name : "Error";
-        console.error(line, { personId: targetId, error });
-      }
+    const failing = (what: Erased, reason: unknown) => {
+      failed.push(what);
+      return { personId: targetId, error: reason instanceof Error ? reason.name : "Error" };
     };
     const about = () => ({
       version: 1 as const,
@@ -337,44 +332,51 @@ export function teamHandlers(
 
     // What is not set up here has nothing of theirs, so it is not a failure.
     if (removed.accounts.length > 0) {
-      await attempt("apps", "composio: accounts not deleted:", async () => {
+      try {
         const active = composioSettings === undefined ? composioFromEnv() : composioSettings;
-        if (!active) return;
-        const api = composio(active);
+        const api = active && composio(active);
         const results = await Promise.allSettled(
-          removed.accounts.map((id) => api.deleteAccount(id)),
+          removed.accounts.map((id) => api?.deleteAccount(id)),
         );
         const refused = results.find((result) => result.status === "rejected");
         if (refused) throw refused.reason;
-      });
+      } catch (reason) {
+        console.error("composio: accounts not deleted:", failing("apps", reason));
+      }
     }
-    await attempt("files", "sandbox: wipe failed:", async () => {
+    try {
       const active = vmFromEnv();
-      if (!active) return;
-      await vmClient(active).wipeVm(target);
-      waitUntil(
-        publish({
-          ...about(),
-          id: eventId("sandbox.wiped", targetId, removed.changedAt),
-          type: "sandbox.wiped",
-          data: { target_person: targetId },
-        }),
-      );
-    });
+      if (active) {
+        await vmClient(active).wipeVm(target);
+        waitUntil(
+          publish({
+            ...about(),
+            id: eventId("sandbox.wiped", targetId, removed.changedAt),
+            type: "sandbox.wiped",
+            data: { target_person: targetId },
+          }),
+        );
+      }
+    } catch (reason) {
+      console.error("sandbox: wipe failed:", failing("files", reason));
+    }
     // Last, so a reply of theirs that was just ending has kept what it would by now.
-    await attempt("memory", "memory: wipe failed:", async () => {
+    try {
       const active = memorySettings === undefined ? memoryFromEnv() : memorySettings;
-      if (!active) return;
-      const { deleted } = await memoryStore(active).clear(target);
-      waitUntil(
-        publish({
-          ...about(),
-          id: eventId("memory.cleared", targetId, removed.changedAt),
-          type: "memory.cleared",
-          data: { deleted, target_person: targetId },
-        }),
-      );
-    });
+      if (active) {
+        const { deleted } = await memoryStore(active).clear(target);
+        waitUntil(
+          publish({
+            ...about(),
+            id: eventId("memory.cleared", targetId, removed.changedAt),
+            type: "memory.cleared",
+            data: { deleted, target_person: targetId },
+          }),
+        );
+      }
+    } catch (reason) {
+      console.error("memory: wipe failed:", failing("memory", reason));
+    }
     return failed;
   }
 
@@ -387,7 +389,7 @@ export function teamHandlers(
       await sendInvitation({ ...email, webOrigin: settings.webOrigin });
       return true;
     } catch (reason) {
-      console.error("an invitation email was not sent:", describeWorkosError(reason));
+      console.error("workos: an invitation email was not sent:", describeWorkosError(reason));
       return false;
     }
   }

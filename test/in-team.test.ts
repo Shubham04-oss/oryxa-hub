@@ -81,7 +81,7 @@ describe("what a removed person's running reply may still do", needsDatabase, ()
     const log = mock.method(console, "error", () => {});
     const [model, tool] = await unknowing(() => stops());
     assert.ok(model && tool);
-    assert.deepEqual(log.mock.calls[0]?.arguments[1], { session: "ses_1", name: "error" });
+    assert.deepEqual(log.mock.calls[0]?.arguments[1], { session: "ses_1", error: "error" });
   });
 
   /** Ends a reply of theirs, and says how much of it their memory was given. */
