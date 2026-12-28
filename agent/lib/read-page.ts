@@ -79,7 +79,7 @@ export const recalledMemory = (text: string) =>
 /**
  * Whether a user-role message actually came from the person. eve gives framework messages (recalled
  * memory, compaction summaries, task results, instructions, continuations) the person's own role,
- * told apart by `kind`, `summary` and `origin`, which its public message types leave out. Any
+ * told apart by `kind`, `summary` and `origin`, not all of them in its public message types. Any
  * `<recalled_memory>` tag also marks the whole message as not theirs, so no text inside can close
  * it early.
  */

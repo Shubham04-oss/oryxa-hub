@@ -1,7 +1,7 @@
 // Chat with one of the person's agents: a new one starts with the box in the middle, an open one is its messages
 // with the box under them. What waits for the person is a card in the conversation.
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
-import { ClientError, SessionFailedError, TurnFailedError } from "eve/client";
+import { Client, ClientError, SessionFailedError, TurnFailedError } from "eve/client";
 import {
   activeTurn,
   call,
@@ -407,8 +407,23 @@ export function Conversation(props: {
   const [settled, setSettled] = useState<unknown>();
   // An answer that nothing waited for any more: its card is gone, and there is nothing to try again.
   const stale = ClientError.is(agent.error) && agent.error.code === "not_asked";
-  const streamFailure =
-    agent.error && agent.error !== settled && !stale ? classify(agent.error) : undefined;
+  // An older version of eve ran this one, so nothing in it goes on, whatever it was in the middle of.
+  const [stranded, setStranded] = useState(false);
+  const failed = agent.error && agent.error !== settled && !stale;
+  const streamFailure = stranded ? "stranded" : failed ? classify(agent.error) : undefined;
+  if (streamFailure === "stranded" && !stranded) setStranded(true);
+  // eve no longer follows it, but still reads it out. One open since before the update is all here.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it turns out to be over.
+  useEffect(() => {
+    const sessionId = agent.session?.sessionId;
+    if (!stranded || !sessionId || agent.events.length) return;
+    const old = new Client({ baseUrl: "" }).sessions.attach(sessionId);
+    // Unread, it is as before: the notice says that it is over.
+    void old
+      .snapshot()
+      .then((whole) => agent.replaceSession(whole))
+      .catch(() => {});
+  }, [stranded]);
   /** Takes away the notice about this, and no other. */
   const settle = (failure: Failure) => {
     setSendFailure((now) => (now === failure ? undefined : now));
@@ -750,7 +765,7 @@ export function Conversation(props: {
   });
 
   const prompts = openInteractions(agent.view).filter(
-    (p) => p.request.kind !== "sign-in" && p.answer === undefined,
+    (p) => !stranded && p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
   // Says that something waits for the person, once, and never for what waited already when this
@@ -835,8 +850,8 @@ export function Conversation(props: {
   const { open } = withAsks(messages, [...pending.map(({ message }) => message), ...held]);
   const waits = prompts.length > 0 || !!open;
 
-  const working = agent.status === "busy";
-  const running = activeTurn(agent.view);
+  const working = !stranded && agent.status === "busy";
+  const running = stranded ? undefined : activeTurn(agent.view);
   const browser = lastBrowser(messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";

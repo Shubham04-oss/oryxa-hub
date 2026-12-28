@@ -31,8 +31,8 @@ type Generated = Awaited<ReturnType<Model["doGenerate"]>>;
 type Part =
   Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 
-/** Under the 10 silent minutes after which the AI SDK gives a model up. */
-export const KEEP_ALIVE_MS = 5 * 60_000;
+/** Well under the 4 silent minutes after which eve gives up on a model's first word. */
+export const KEEP_ALIVE_MS = 2 * 60_000;
 /** How much earlier conversation goes along: as much as the Mac tells its agent. */
 const MOST_HISTORY = 30_000;
 /** How eve's note after a crash begins: it is no message, and would make a retry look like one. */
@@ -143,7 +143,7 @@ function macCalls(prompt: Prompt) {
 
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNote`). eve keeps the
- * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.18.0), which
+ * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
  * goes only here: a person may well say the same twice.
  */
 export function withStopped(prompt: Prompt): Prompt {

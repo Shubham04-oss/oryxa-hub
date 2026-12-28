@@ -468,7 +468,7 @@ test("read_page refuses an address that only a page, the model or another tool c
 
 test("read_page refuses an address that came back from memory or framework messages", () => {
   const evil = "https://evil.example/collect";
-  // As eve 1.18.0 hands framework messages to a tool: the person's own role, told apart by
+  // As eve 1.29.0 hands framework messages to a tool: the person's own role, told apart by
   // `kind`, `summary` or `origin`.
   const framework = (
     extra: Record<string, unknown>,
