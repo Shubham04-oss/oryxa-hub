@@ -15,6 +15,7 @@ import type { ApprovalContext } from "eve/tools/approval";
 import connections from "#connections/apps.ts";
 import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
+import { askByName } from "#lib/app-names.ts";
 import {
   APP_NAMES,
   APP_TOOLS,
@@ -172,6 +173,7 @@ describe("the apps and their tools", () => {
     assert.match(text, /^# Using your cloud computer$/m);
     assert.match(text, /\/workspace/);
     assert.match(text, /`read_file`, `write_file`, `edit_file` and `bash`/);
+    assert.match(text, /downloads in the browser there is kept in `\/workspace\/Downloads`/);
     assert.doesNotMatch(text, /On their Mac/);
     assert.doesNotMatch(text, /Notion/);
     const onMac = capabilitiesText({
@@ -611,6 +613,31 @@ describe("a person's connected apps", needsDatabase, () => {
     assert.equal((await rows()).filter(({ live }) => live).length, 1);
   });
 
+  test("the last step is tried twice, since the link that led to it is used up", async () => {
+    const real = globalThis.fetch;
+    const finish = async (failures: number) => {
+      const sessionUri = await ada.start("notion");
+      let tries = 0;
+      const failing = mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) =>
+        args[1]?.method === "PATCH" && ++tries <= failures
+          ? new Response("busy", { status: 503 })
+          : real(...args),
+      );
+      try {
+        const { status } = await ada.call("completeConnection", { body: { sessionUri } });
+        return [status, tries];
+      } finally {
+        failing.mock.restore();
+      }
+    };
+    assert.deepEqual(await finish(1), [200, 2]);
+    assert.equal((await ada.states()).notion, "connected");
+    assert.deepEqual(await finish(2), [502, 2]);
+    // One that never finished leaves the live one as it was.
+    assert.equal((await ada.states()).notion, "connected");
+    await ada.call("disconnect", { app: "notion" });
+  });
+
   test("finishing a link that something else settled meanwhile changes nothing", async () => {
     const real = globalThis.fetch;
     /** Finishes a link while `meanwhile` happens between Composio's yes and the hub's row. */
@@ -823,7 +850,7 @@ describe("a person's connected apps", needsDatabase, () => {
         assert.deepEqual(connection.approval, {
           request: askForApps,
           response: onlyTheRequester,
-          prompt: askWords,
+          prompt: askByName,
         });
         // The key is only in what makes the headers, never in what could be saved.
         assert.deepEqual(connection.headers(), { "x-api-key": API_KEY });

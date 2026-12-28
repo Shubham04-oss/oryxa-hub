@@ -145,6 +145,9 @@ describe("ConnectedView", () => {
     expect(failed.textContent).toContain("That did not work.");
     await press("button", "Try again", failed);
     expect(retry).toHaveBeenCalledOnce();
+    // Trying again cannot always work: the way back is there too.
+    expect(failed.querySelector("a")?.textContent).toBe("Settings");
+    expect(failed.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=apps");
   });
 });
 

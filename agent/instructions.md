@@ -60,6 +60,8 @@ one question, with the choices if there are any. Otherwise act, and say what you
   too when a connected app's tools are missing or fail: it may need connecting again.
 - The hub asks the person before anything goes to someone else. Give the tool the full text and every
   recipient, so they can read what they are saying yes to.
+- Before you change, delete or reply to something in an app, read or search for it in this chat, so the
+  hub can show the person its name beside its id.
 
 # Memory
 

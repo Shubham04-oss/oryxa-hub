@@ -492,7 +492,7 @@ describe("where the computer is shown", () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(says()).toContain("Asleep");
-    expect(says()).toContain("Your files and sign-ins are kept.");
+    expect(says()).toContain("Your files are kept. Some sites may ask you to sign in again.");
     expect(says()).toContain("It sleeps after 10 minutes without use.");
     // Nothing that would not work.
     for (const name of ["Take over", "Stop the computer", "Expand", "Small window"])
@@ -604,7 +604,9 @@ describe("where the computer is shown", () => {
     await watch();
     await press("button", "Stop the computer");
     const question = () => document.querySelector("[role=alertdialog]");
-    expect(question()?.textContent).toContain("Your files and sign-ins are kept.");
+    expect(question()?.textContent).toContain(
+      "Your files are kept, but some sites may ask you to sign in again.",
+    );
     expect(question()?.textContent).toContain("Your agent can wake it again.");
     await press("button", "Keep it on");
     expect(calls).toEqual(["GET", "GET"]);

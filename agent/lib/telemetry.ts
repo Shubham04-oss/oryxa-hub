@@ -61,6 +61,7 @@ export function traces(key: string | undefined, host = POSTHOG) {
 export const HUB_LINES = new Set([
   "answer not sent",
   "app event not built",
+  "app names not kept",
   "approval event not built",
   "brief not saved",
   "brief turn failed",

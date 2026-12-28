@@ -375,8 +375,14 @@ is told (`502 apps_unavailable`), so the page never says "disconnected" while a 
 It does not withdraw the grant at the app itself: Gmail and Google Calendar can share one, so
 withdrawing one could end the other. The person can remove it in the app's own settings.
 
-Known limits: a card for forwarding an email shows who gets it and any added text, but names the
-forwarded email by its id. An app that stops accepting its token shows as `needs_reconnect` on the
+- **A card shows the name the app gave, beside the id** (the owner's choice, ORY-419). A hook keeps each
+  id and name in what an app's read answered, the newest 200, in the chat's own state
+  (`agent/lib/app-names.ts`). The card says "Google Calendar named ev1 “Team lunch”." above the arguments
+  and still shows every id: the id is what runs. A name never comes from the model, from a change's
+  answer, or from fields another person fills in freely, such as an event's extended properties.
+
+Known limits: a thing the agent has not read in this chat, or one the app gives no name for, is on the
+card by its id only, and a name is as old as that read. An app that stops accepting its token shows as `needs_reconnect` on the
 Settings page, and to `connect_app`; the turn's own instructions still list it as connected.
 
 **The Composio stand-in.** `node test/composio-stand-in.ts` runs one on 127.0.0.1:4200 (`PORT` changes

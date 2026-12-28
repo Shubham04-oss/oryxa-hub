@@ -105,11 +105,14 @@ export const toolsOf = (app: AppName): string[] => Object.keys(APPS[app].tools);
 
 // By eve's name for a connection's tool: the connection, two underscores, the tool. A Map, so a
 // name like `constructor` finds nothing.
-const TOOLS = new Map<string, { kind: Kind; words: string }>(
+const TOOLS = new Map<string, { app: string; kind: Kind; words: string }>(
   APP_NAMES.flatMap((app) =>
     Object.entries(APPS[app].tools).map(
       ([tool, [kind, label]]) =>
-        [`${app}__${tool}`, { kind, words: `${label} with ${APPS[app].name}` }] as const,
+        [
+          `${app}__${tool}`,
+          { app: APPS[app].name, kind, words: `${label} with ${APPS[app].name}` },
+        ] as const,
     ),
   ),
 );
@@ -132,18 +135,25 @@ const valueWords = (value: unknown): string => {
   return JSON.stringify(value) ?? "(empty)";
 };
 
-/** What the approval card asks: the action, then every argument in full, one to a line. */
-export function askWords({
-  toolName,
-  input,
-}: {
-  readonly toolName: string;
-  readonly input?: unknown;
-}): string {
+/**
+ * What the approval card asks: the action, then every argument in full, one to a line. The names the
+ * app gave for what the arguments point at come between the two, and only they end in an empty line.
+ */
+export function askWords(
+  { toolName, input }: { readonly toolName: string; readonly input?: unknown },
+  nameOf: (id: string) => string | undefined = () => undefined,
+): string {
+  const tool = TOOLS.get(toolName);
   const args = typeof input === "object" && input !== null ? Object.entries(input) : [];
   const lines = args.map(([key, value]) => {
-    const name = key.replaceAll("_", " ").trim();
+    // A key is the model's too: one that is no plain word is quoted, so it cannot pass for the hub's.
+    const name = /^[\w.-]+$/.test(key) ? key.replaceAll("_", " ").trim() : JSON.stringify(key);
     return inside(`${name.charAt(0).toUpperCase()}${name.slice(1)}: ${valueWords(value)}`);
   });
-  return [`${TOOLS.get(toolName)?.words ?? `Use ${toolName}`}?`, ...lines].join("\n");
+  const named = [...new Set(args.flatMap(([, value]) => value))].flatMap((id) => {
+    const name = typeof id === "string" ? nameOf(id) : undefined;
+    return name && name !== id ? [`${tool?.app} named ${id} “${name}”.`] : [];
+  });
+  if (named.length > 0) named.push("");
+  return [`${tool?.words ?? `Use ${toolName}`}?`, ...named, ...lines].join("\n");
 }
