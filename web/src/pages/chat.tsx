@@ -368,6 +368,8 @@ export function Conversation(props: {
   // Until the hub has it, or something of it waits here.
   const isNew = useRef(!saved.session && !saved.agent && !heldIn(person, id).length);
   const [box] = useState(() => boxOf(person, id, isNew.current));
+  /** Where what did not go is put back: another new one's, if this one never began. */
+  const home = useRef(box);
   // What waits in this tab from before. When one of these may have reached the hub already, or a file
   // was too big to keep, only the person can say what to send: all of it is in the box again.
   const [kept] = useState(() => {
@@ -507,7 +509,7 @@ export function Conversation(props: {
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
       await touchChat(id, firstLineOf(message), other.id).catch((error) => {
-        if (isNew.current && !heldIn(person, id).length) unbeginBox(person, id, box);
+        if (isNew.current && !heldIn(person, id).length) home.current = unbeginBox(person, id, box);
         throw error;
       });
       isNew.current = false;
@@ -563,7 +565,7 @@ export function Conversation(props: {
     box.put(() => ({ lost: [] }));
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!later) return send(message, to).catch(() => putBack(box, [message]));
+    if (!later) return send(message, to).catch(() => putBack(home.current, [message]));
     const at = new Date().toISOString();
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);

@@ -211,12 +211,21 @@ export function beginBox(person: string, id: string, box: Box): void {
   boxes.set(boxKey(person, id), box);
 }
 
-/** It did not begin after all. */
-export function unbeginBox(person: string, id: string, box: Box): void {
-  // Not one that signing out took away, nor over what was typed in another new one since.
-  if (boxes.get(boxKey(person, id)) !== box || boxes.has(boxKey(person))) return;
+/** It did not begin after all. Gives the box that new ones share, with what this one has in it. */
+export function unbeginBox(person: string, id: string, box: Box): Box {
+  // Signing out took it away.
+  if (boxes.get(boxKey(person, id)) !== box) return box;
   boxes.delete(boxKey(person, id));
-  boxes.set(boxKey(person), box);
+  const next = boxes.get(boxKey(person));
+  if (!next) {
+    boxes.set(boxKey(person), box);
+    return box;
+  }
+  // New chat was pressed since, and nothing leads back to this one.
+  const { draft, files, lost } = box.now();
+  putBack(next, [{ text: draft, files }]);
+  next.put((now) => ({ lost: [...lost, ...now.lost] }));
+  return next;
 }
 
 const wordsIn = (messages: readonly Message[]) =>

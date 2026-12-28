@@ -941,6 +941,30 @@ describe("the box", () => {
     expect(box((await open({}, undefined, {}, "/", "c2")).at).value).toBe("Hello");
   });
 
+  it("the same after New chat was pressed: it is in that one, with what was typed there", async () => {
+    const usual = globalThis.fetch;
+    let refuse = () => {};
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise((_, reject) => {
+            refuse = () => reject(new TypeError("away"));
+          })
+        : usual(url, init),
+    );
+    const { at, leave } = await open();
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "And this");
+    await leave();
+    const next = await open({}, undefined, {}, "/", "c2");
+    await type(box(next.at), "Something else");
+    await act(async () => refuse());
+    expect(box(next.at).value).toBe("Hello\n\nAnd this\n\nSomething else");
+    // Back at the first one's address it is the same box, not a second copy.
+    await next.leave();
+    expect(box((await open()).at).value).toBe("Hello\n\nAnd this\n\nSomething else");
+  });
+
   it("is drawn in the panel's foot while the browser fills the page", async () => {
     const foot = document.createElement("div");
     const { at } = await open({}, <PanelProbe />);
