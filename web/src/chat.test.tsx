@@ -2989,13 +2989,54 @@ describe("beside the panel", () => {
   it("the panel says that the agent works, or waits for the person", async () => {
     const watched = async (now: object) => {
       await open(now, <PanelProbe />);
+      expect(panel.chat).toBe("c1");
       return panel.doing;
     };
-    expect(await watched({})).toBeUndefined();
+    expect(await watched({})).toBe("idle");
     expect(await watched({ status: "busy" })).toBe("working");
     const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
     // Waiting for the person says more than being at work.
     expect(await watched({ status: "busy", view: { prompts: [waits] } })).toBe("waiting");
+    const { TurnFailedError } = await import("eve/client");
+    const broke = new TurnFailedError("t", { code: "MODEL_ERROR", message: "no" } as never);
+    expect(await watched({ error: broke })).toBe("failed");
+    // It has not heard all of it, or hears no more: what the hub says of it holds.
+    expect(await watched({ status: "resuming", view: { prompts: [waits] } })).toBeUndefined();
+    expect(await watched({ error: new TypeError("Failed to fetch") })).toBeUndefined();
+  });
+
+  it("what is said round it is read again once it is left with an answer on its way", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
+    const waits = { interactionId: "i1", request: { kind: "approval", prompt: "Send it?" } };
+    const asked = await open({ view: { prompts: [waits] } });
+    await asked.leave();
+    expect(counted).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(counted).toHaveBeenCalledTimes(1);
+    // One that never waited has nothing to say.
+    await (await open()).leave();
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(counted).toHaveBeenCalledTimes(1);
+  });
+
+  it("the rest of the page looks at once when the hub is lost, and when it is back", async () => {
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
+    await open();
+    const change = (error?: unknown) =>
+      act(async () => {
+        eve.now.error = error;
+        eve.redraw();
+      });
+    await change(new TypeError("Failed to fetch"));
+    expect(counted).toHaveBeenCalledTimes(1);
+    await change();
+    expect(counted).toHaveBeenCalledTimes(2);
   });
 
   it("a page the agent found is asked about with its whole address", async () => {

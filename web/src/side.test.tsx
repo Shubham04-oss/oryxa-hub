@@ -100,15 +100,15 @@ describe("the agents", () => {
   it("are listed by name, the open conversation's marked, with a way to make one last", async () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
     await open();
-    expect(rows()).toEqual(["Your agent", "Scout", "LedgerOff", "New agent"]);
-    expect(pressed()).toBe("Your agent");
+    expect(rows()).toEqual(["Your agent Idle", "Scout Idle", "Ledger Off", "New agent"]);
+    expect(pressed()).toBe("Your agent Idle");
   });
 
   it("tapping one opens a new conversation with it, and the panel is about it", async () => {
     await open();
-    await press("button", "Scout", side());
+    await press("button", "Scout Idle", side());
     expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
-    expect([pressed(), face()]).toEqual(["Scout", "Scout"]);
+    expect([pressed(), face()]).toEqual(["Scout Idle", "Scout"]);
     // Another with the same one.
     expect(document.querySelector(".new-chat")?.getAttribute("href")).toMatch(/\?agent=s1$/);
   });
@@ -129,7 +129,7 @@ describe("the agents", () => {
     expect(face()).toBe("Scout");
     const listed = () => [...document.querySelectorAll(".session-title")].map((e) => e.textContent);
     expect(listed()).toEqual(["A train to Goa"]);
-    await press("button", "Your agent", side());
+    await press("button", "Your agent Idle", side());
     expect(listed()).toEqual(["Plan the offsite", "Whose agent is gone"]);
   });
 
@@ -140,14 +140,14 @@ describe("the agents", () => {
     expect(where).toMatch(/\?agent=s2$/);
     expect(named("button", "Showing Job. Switch")).toBeDefined();
     // The one row is the agent itself: there is no second to make until it has a name.
-    expect(rows()).toEqual(["Your agent", "Scout", "New agent"]);
+    expect(rows()).toEqual(["Your agent Idle", "Scout Idle", "New agent Idle"]);
     const name = document.querySelector("aside form input") as HTMLInputElement;
     expect(document.activeElement).toBe(name);
     expect([name.value, name.placeholder]).toEqual(["", "Name it"]);
     await type(name, "Ledger");
     await act(async () => (name.form as HTMLFormElement).requestSubmit());
     expect(sent.at(-1)).toBe('PATCH s2 {"name":"Ledger"}');
-    expect(rows()).toEqual(["Your agent", "Scout", "Ledger", "New agent"]);
+    expect(rows()).toEqual(["Your agent Idle", "Scout Idle", "Ledger Idle", "New agent"]);
     expect(face()).toBe("Ledger");
   });
 
@@ -204,7 +204,7 @@ describe("the agents", () => {
     expect(await more("Your agent")).toEqual(["Turn off"]);
     await press("menuitem", "Turn off");
     expect(sent).toEqual(['PATCH a1 {"state":"paused"}']);
-    expect(rows()[0]).toBe("Your agentOff");
+    expect(rows()[0]).toBe("Your agent Off");
     expect(await more("Your agent")).toEqual(["Turn on"]);
     refuses = "http_error";
     await press("menuitem", "Turn on");
@@ -224,7 +224,7 @@ describe("the agents", () => {
     await press("menuitem", "Remove");
     await press("button", "Remove");
     expect(sent).toEqual(["DELETE s1 {}"]);
-    expect(rows()).toEqual(["Your agent", "New agent"]);
+    expect(rows()).toEqual(["Your agent Idle", "New agent"]);
     expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
     expect(face()).toBe("Your agent");
   });
@@ -245,7 +245,7 @@ describe("the agents", () => {
     await act(async () => job().focus());
     await type(job(), "Finds trains");
     await act(async () => panel.show("job"));
-    await press("button", "Your agent", side());
+    await press("button", "Your agent Idle", side());
     expect(job().value).toBe("");
     await act(async () => void (await new Promise((done) => setTimeout(done, 900))));
     expect(sent).toEqual(['PATCH s1 {"job":"Finds trains"}']);
@@ -259,11 +259,11 @@ describe("the agents", () => {
     await type(job(), "Finds trains");
     refuses = "http_error";
     await act(async () => job().blur());
-    await press("button", "Your agent", side());
+    await press("button", "Your agent Idle", side());
     const aside = () => document.querySelector("aside")?.textContent;
     expect(aside()).toContain("Could not save what you wrote about Scout.");
     refuses = undefined;
-    await press("button", "Scout", side());
+    await press("button", "Scout Idle", side());
     expect(job().value).toBe("Finds trains");
     expect(aside()).not.toContain("What you wrote about Scout");
     await act(async () => job().focus());
@@ -277,9 +277,102 @@ describe("the agents", () => {
     await act(async () => panel.show("permission"));
     await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[1]?.click());
     expect(document.body.textContent).toContain("Let it do anything?");
-    await act(async () => named("button", "Your agent", side())?.click());
+    await act(async () => named("button", "Your agent Idle", side())?.click());
     expect(document.body.textContent).not.toContain("Let it do anything?");
     expect(sent).toEqual([]);
+  });
+});
+
+describe("what each is doing", () => {
+  const chat = (id: string, agent?: string): ChatSummary => ({
+    ...{ id, title: id, lastActive: new Date().toISOString(), agent },
+  });
+  const asks = (agent: string, conversationId: string | null) =>
+    ({ id: `i-${conversationId}`, kind: "approval", agent, conversationId }) as const;
+  const waiting = (...items: ReturnType<typeof asks>[]) =>
+    ready({ displayName: "Ada", inboxCount: items.length, waiting: items });
+  const says = () => rows().slice(0, -1);
+  const inPanel = () => document.querySelector(".face-state")?.textContent;
+  const drawn = (at: ParentNode | null) =>
+    [...(at?.querySelectorAll(".mascot") ?? [])].map((el) => el.getAttribute("data-state"));
+  const tell = (doing?: Panel["doing"], of = "c1") =>
+    act(async () => panel.setDoing(doing, false, undefined, of));
+
+  it("is on its row in a word, given to its picture, and the panel says the same", async () => {
+    agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    await open({ chats, frame: waiting(asks("Scout", "c2")) });
+    expect(says()).toEqual(["Your agent Idle", "Scout Waiting", "Ledger Off"]);
+    expect(drawn(side())).toEqual(["Idle", "Waiting", "Off"]);
+    for (const [name, state] of [
+      ["Scout", "Waiting"],
+      ["Ledger", "Off"],
+      ["Your agent", "Idle"],
+    ]) {
+      await press("button", `${name} ${state}`, side());
+      expect([face(), inPanel()]).toEqual([name, state]);
+      expect(drawn(document.querySelector("aside"))).toEqual([state]);
+    }
+  });
+
+  it("what waits is its chat's agent's, whatever name the hub had for that one", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "gone")];
+    await open({ chats, frame: waiting(asks("Your agent", "c2")) });
+    expect(says()).toEqual(["Your agent Idle", "Scout Waiting"]);
+    document.body.replaceChildren();
+    // The main one goes on with the chats of one that was removed.
+    await open({ chats, frame: waiting(asks("Scout", "c3")) });
+    expect(says()).toEqual(["Your agent Waiting", "Scout Idle"]);
+  });
+
+  it("goes by the name for a chat the list does not have, unless two could be meant", async () => {
+    await open({ frame: waiting(asks("Scout", "old")) });
+    expect(says()).toEqual(["Your agent Idle", "Scout Waiting"]);
+    document.body.replaceChildren();
+    agents[1].name = "Your agent";
+    await open({ frame: waiting(asks("Your agent", "old")) });
+    expect(says()).toEqual(["Your agent Idle", "Your agent Idle"]);
+    document.body.replaceChildren();
+    // In no chat of the app's, as in Slack: that is the main one.
+    await open({ frame: waiting(asks("Your agent", null)) });
+    expect(says()).toEqual(["Your agent Waiting", "Your agent Idle"]);
+  });
+
+  it("the open chat hears of an answer first, and speaks for itself alone", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "a1")];
+    await open({ chats, frame: waiting(asks("Your agent", "c1")) });
+    // Until it has caught up, what the hub said last holds.
+    expect(says()[0]).toBe("Your agent Waiting");
+    for (const [doing, word] of [
+      ["working", "Working"],
+      ["idle", "Idle"],
+      ["failed", "Did not work"],
+      ["waiting", "Waiting"],
+      [undefined, "Waiting"],
+    ] as const) {
+      await tell(doing);
+      expect([says()[0], inPanel()]).toEqual([`Your agent ${word}`, word]);
+    }
+    document.body.replaceChildren();
+    await open({ chats, frame: waiting(asks("Your agent", "c2")) });
+    await tell("working");
+    expect(says()[0]).toBe("Your agent Waiting");
+  });
+
+  it("what one chat says is never taken for the agent opened next", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    await open({ chats }, "/chat/c2");
+    // The address is there already, and the page is still the one before.
+    await tell("working", "c1");
+    expect(says()).toEqual(["Your agent Working", "Scout Idle"]);
+    expect(inPanel()).toBe("Idle");
+  });
+
+  it("is that none can be reached when the hub does not answer", async () => {
+    agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
+    await open({ reachable: false, frame: waiting(asks("Scout", "old")) });
+    expect(says()).toEqual(["Your agent", "Scout", "Ledger"].map((n) => `${n} Cannot be reached`));
+    expect(inPanel()).toBe("Cannot be reached");
   });
 });
 
@@ -397,7 +490,7 @@ describe("the sidebar itself", () => {
   it("leaves the keyboard on its button when it goes away with it", async () => {
     await open();
     await act(async () => panel.setPage(page));
-    const scout = named("button", "Scout", side()) as HTMLElement;
+    const scout = named("button", "Scout Idle", side()) as HTMLElement;
     await act(async () => scout.focus());
     await act(async () => panel.show("computer"));
     expect(document.activeElement).toBe(named("button", "Sidebar"));
@@ -427,7 +520,7 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(false);
     await press("button", "Sidebar");
     expect(shown()).toBe(true);
-    await press("button", "Scout", side());
+    await press("button", "Scout Idle", side());
     expect(shown()).toBe(false);
     // Nothing of that is kept for a large one.
     expect(JSON.parse(localStorage.getItem("oryxa.panel:ada") ?? "{}").side).not.toBe(false);
@@ -447,7 +540,7 @@ describe("the sidebar itself", () => {
     small();
     const page = await open({ children: <textarea /> });
     for (const at of [
-      () => named("button", "Scout", side()),
+      () => named("button", "Scout Idle", side()),
       () => page.querySelector("textarea"),
       () => null,
     ]) {

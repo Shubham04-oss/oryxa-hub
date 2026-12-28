@@ -142,8 +142,18 @@
   transition: opacity 0.15s ease;
 }
 
+/* Who needs the person is never dimmed, picked or not. */
+.side-planet:is([data-state="Waiting"], [data-state="Did not work"]),
 .side-pick[aria-pressed="true"] > .side-planet {
   opacity: 1;
+}
+
+.side-says[data-state="Waiting"] {
+  color: var(--ink);
+}
+
+.side-says[data-state="Did not work"] {
+  color: var(--status-refused);
 }
 
 /* What can be done with it stands where its state is said, so that makes room. */
@@ -172,6 +182,10 @@
 
   .side-agent:hover > .side-pick {
     padding-right: 32px;
+  }
+
+  .side-agent:hover > .side-pick:not([aria-pressed="true"]) {
+    color: var(--ink-soft);
   }
 
   .side-agent:hover .side-says {
@@ -543,11 +557,11 @@
   background: var(--ink);
 }
 
-.face-state[data-state="Cannot be reached"] {
+.face-state[data-state="Did not work"] {
   color: var(--status-refused);
 }
 
-.face-state[data-state="Cannot be reached"]::before {
+.face-state[data-state="Did not work"]::before {
   background: var(--status-refused);
 }
 

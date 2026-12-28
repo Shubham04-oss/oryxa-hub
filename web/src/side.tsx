@@ -11,13 +11,15 @@ import { Menu } from "./menu.tsx";
 import { initial, memberDisplayName, tones } from "./pages/team.tsx";
 import { usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
-import { Icon, IconButton, Mascot } from "./ui.tsx";
+import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export function Side(props: {
   person: Person;
   /** What the person is called. */
   name: string;
   inboxCount: number;
+  /** What each agent is doing, as the panel says it too. */
+  stateOf: (agent: AgentView) => AgentState;
   /** Everyone, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
   onSignOut: () => void;
@@ -25,14 +27,14 @@ export function Side(props: {
   // Hidden rather than taken away, so what is folded in it stays so.
   return (
     <nav className="app-side" id="side" aria-label="Main" hidden={!usePanel().side}>
-      <Agents />
+      <Agents stateOf={props.stateOf} />
       {props.team && <Teammates team={props.team} person={props.person} />}
       <You {...props} />
     </nav>
   );
 }
 
-function Agents() {
+function Agents({ stateOf }: { stateOf: (agent: AgentView) => AgentState }) {
   const agents = useAgents();
   const panel = usePanel();
   const navigate = useNavigate();
@@ -80,6 +82,7 @@ function Agents() {
           <AgentRow
             key={agent.id ?? "main"}
             agent={agent}
+            state={stateOf(agent)}
             on={agent.id === agents.open.id}
             onPick={() => void chatWith(agent.id)}
             onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
@@ -124,12 +127,13 @@ export const planet = (tint: string) => ({ "--planet": tint }) as CSSProperties;
 
 function AgentRow(props: {
   agent: AgentView;
+  state: AgentState;
   on: boolean;
   onPick: () => void;
   onTurn: () => void;
   onRemove: () => void;
 }) {
-  const { agent } = props;
+  const { agent, state } = props;
   const more = `More for ${agent.name}`;
   return (
     <li
@@ -148,9 +152,12 @@ function AgentRow(props: {
         title={agent.name}
         onClick={props.onPick}
       >
-        <Mascot size={24} className="mascot side-planet" />
-        <span className="side-name trunc">{agent.name}</span>
-        {agent.off && <span className="side-says">Off</span>}
+        <Mascot size={24} className="mascot side-planet" state={state} />
+        {/* The space is for a screen reader, which would say the two as one word. */}
+        <span className="side-name trunc">{agent.name}</span>{" "}
+        <span className="side-says" data-state={state}>
+          {state}
+        </span>
       </button>
       {agent.ready && (
         <Menu

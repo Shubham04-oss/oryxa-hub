@@ -9,13 +9,15 @@ import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary, ReadOlder } from "./data/chats.ts";
+import type { Frame } from "./data/frame.ts";
 import { type Draft, useDraft } from "./draft.ts";
 import { MacBrowser } from "./mac-browser.tsx";
-import { catchFocus, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
+import { catchFocus, type Panel, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { type Day, Sessions } from "./sessions.tsx";
 import { Tools } from "./tools.tsx";
 import {
+  type AgentState,
   Button,
   Icon,
   IconButton,
@@ -37,16 +39,49 @@ const views: Record<PanelView, { name: string; icon: IconName }> = {
   tools: { name: "Tools", icon: "apps" },
 };
 
-/** What the agent is doing, in the words the panel says it with. */
+/** What an agent is doing. When two are true, the one that the person has to know of. */
 export function stateOf(
   agent: AgentView,
+  /** False when the hub did not answer. */
   reachable: boolean,
-  doing: "working" | "waiting" | undefined,
-): "Cannot be reached" | "Off" | "Waiting" | "Working" | "Idle" {
-  if (!reachable || agent.state === "unreachable") return "Cannot be reached";
-  if (agent.state === "paused") return "Off";
+  doing: Panel["doing"],
+): AgentState {
+  if (!reachable) return "Cannot be reached";
+  // Before all else the hub says, as only the person can go on with it: one that is off waits too.
   if (doing === "waiting") return "Waiting";
-  return doing === "working" || agent.state === "working" ? "Working" : "Idle";
+  if (agent.state === "unreachable") return "Cannot be reached";
+  if (agent.state === "paused") return "Off";
+  if (doing === "working" || agent.state === "working") return "Working";
+  return doing === "failed" ? "Did not work" : "Idle";
+}
+
+/** `stateOf` for each of the person's agents, from all that this page knows: the rows and the panel ask it. */
+export function useAgentStates(props: {
+  reachable: boolean;
+  waiting: Frame["waiting"];
+  chats?: readonly ChatSummary[];
+}): (agent: AgentView) => AgentState {
+  const { reachable, waiting = [], chats } = props;
+  const { all, open, of, owner } = useAgents();
+  const { chat, doing, page } = usePanel();
+  const asks = new Set(
+    waiting.flatMap(({ conversationId, agent: name }) => {
+      // The open chat hears of an answer before the hub is asked again.
+      if (doing && conversationId === chat) return [];
+      const listed = chats?.find(({ id }) => id === conversationId);
+      // One in no chat, as from Slack, is the main one's.
+      if (listed || !conversationId) return [owner(listed?.agent)];
+      // An older chat than the list has. The Inbox still counts what two could have asked.
+      const called = all?.filter((agent) => agent.name === name) ?? [];
+      return called.length === 1 ? [called[0].id] : [];
+    }),
+  );
+  const here = chat ? of(chat) : open;
+  return (agent) => {
+    const itself = agent.id === here.id ? doing : undefined;
+    const waits = asks.has(agent.id) || (agent.id === here.id && page?.mine);
+    return stateOf(agent, reachable, waits ? "waiting" : itself);
+  };
 }
 
 /** What the person has typed about each agent. The frame holds it, so it outlives a closed panel. */
@@ -65,8 +100,8 @@ export function useAgentDrafts() {
 
 export function AgentPanel(props: {
   drafts: ReturnType<typeof useAgentDrafts>;
-  /** False when the hub did not answer. */
-  reachable: boolean;
+  /** What the open conversation's agent is doing. */
+  state: AgentState;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
   /** Reads older ones; unset when there are none. */
@@ -82,13 +117,12 @@ export function AgentPanel(props: {
   const isTheirs = (chat: ChatSummary) => !all || owner(chat.agent) === agent.id;
   const panel = usePanel();
   const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
-  const { page, view, watching } = panel;
+  const { view, watching } = panel;
   const onComputer = watching && view === "computer";
   // The computer's own buttons go as it falls asleep.
   const bar = useRef<HTMLDivElement>(null);
   const kept = useFocusKept(() => bar.current?.querySelector("button")?.focus());
   const { name, job, instructions } = props.drafts;
-  const state = stateOf(agent, props.reachable, page?.mine ? "waiting" : panel.doing);
   const unsaved = all?.find(({ id = "" }) =>
     [name, job, instructions].some((draft) => draft.elsewhere.includes(id)),
   )?.name;
@@ -103,7 +137,7 @@ export function AgentPanel(props: {
   );
   return (
     <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
-      {!watching && <Face agent={agent} state={state} name={name} />}
+      {!watching && <Face agent={agent} state={props.state} name={name} />}
       <div className={onComputer ? "panel-bar" : "panel-pick"} ref={bar} {...kept}>
         <Switcher />
         {onComputer && <ComputerBar />}
@@ -142,7 +176,7 @@ export function AgentPanel(props: {
   );
 }
 
-function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name: Draft }) {
+function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
   const { agent, state, name } = props;
   const { justMade } = useAgents();
   const { who } = usePanel();
@@ -160,7 +194,7 @@ function Face(props: { agent: AgentView; state: ReturnType<typeof stateOf>; name
   return (
     <>
       <div className="face" data-off={state === "Off" || undefined}>
-        <Mascot size={68} className={`mascot ${move}`} />
+        <Mascot size={68} className={`mascot ${move}`} state={state} />
         <IconButton
           label="Rename"
           icon="pencil"

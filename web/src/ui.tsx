@@ -196,13 +196,26 @@ export function Unreachable({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** An agent's picture: the planet for the main agent, a moon for a specialist. */
-export function Mascot(props: { kind?: "main" | "specialist"; size: number; className?: string }) {
+/** What an agent is doing, in the words that every place says it with (`stateOf` in agent-panel.tsx). */
+export type AgentState =
+  "Idle" | "Working" | "Waiting" | "Off" | "Cannot be reached" | "Did not work";
+
+/**
+ * An agent's picture: the planet for the main agent, a moon for a specialist. The word for its `state`
+ * is for whoever draws it to say beside it.
+ */
+export function Mascot(props: {
+  kind?: "main" | "specialist";
+  size: number;
+  className?: string;
+  state?: AgentState;
+}) {
   // Its base is "/" on the web, and the page's own folder in the Mac app's local window.
   const src = `${import.meta.env.BASE_URL}agent-${props.kind ?? "main"}.svg`;
   return (
     <img
       className={props.className ?? "mascot"}
+      data-state={props.state}
       src={src}
       alt=""
       width={props.size}
