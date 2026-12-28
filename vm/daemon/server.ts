@@ -244,7 +244,6 @@ export function validateTarListing(listing: string): void {
   }
 }
 
-/** Builds Chromium launch arguments for Playwright's private debugging pipe (ZERO TCP ports). */
 /** The name a site gave a download, made safe to be a file's, and free among those that are `there`. */
 export function downloadName(suggested: string, there: ReadonlySet<string>): string {
   const clean = suggested.replace(/[\p{C}/\\]/gu, "_").replace(/^[.\s-]+/, "").trim() || "download";
@@ -257,6 +256,7 @@ export function downloadName(suggested: string, there: ReadonlySet<string>): str
   return name;
 }
 
+/** Builds Chromium launch arguments for Playwright's private debugging pipe (ZERO TCP ports). */
 export function buildChromiumLaunchArgs(): string[] {
   return [
     "--no-first-run",
@@ -1473,11 +1473,14 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
         "The browser was closed just now, most likely as the person stopped the computer. Say so, and go on only if they ask.",
       ),
     );
+    // The browser drops what it downloaded as it closes, and a stop saves the files right after.
+    if (browserContext && downloading.size > 0) {
+      await Promise.race([Promise.all(downloading), delay(5_000)]);
+    }
     // Wait up to 3s for Chromium to flush its profile cleanly before shutting down Xvnc.
     if (browserContext) {
       const ctx = browserContext;
       browserContext = null;
-      if (downloading.size > 0) await Promise.race([Promise.all(downloading), delay(5_000)]);
       await Promise.race([ctx.close().catch(() => {}), delay(3_000)]);
     }
     activeTabId = undefined;

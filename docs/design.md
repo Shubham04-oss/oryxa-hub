@@ -390,7 +390,8 @@ every minute, for a day at most.
   the full command before running ([auth.md](auth.md), section 3.4).
 - **Downloads.** What the person downloads in the cloud browser goes to `/workspace/Downloads`, where the
   agent and Files find it: up to 8 MB a file and 32 MB in all, since `/workspace` is saved as one piece
-  held in memory. A download that begins while the agent has the computer is not kept.
+  held in memory. One that begins while the agent has the computer is not kept, unless the person gave it
+  back within the last minute.
 - **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
