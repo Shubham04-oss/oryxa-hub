@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
 import { emptySessionView, foldEvents } from "eve/events";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { vmIdFor } from "#lib/vm.ts";
@@ -50,6 +51,8 @@ type Answer = {
   waiting?: Record<string, unknown>[];
   brief?: unknown;
   schedule?: unknown;
+  failed?: unknown;
+  timeZone?: string;
   finished?: Record<string, unknown>[];
   tools?: string[];
 };
@@ -1267,7 +1270,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   test("today: the brief of this day where the person is, and what finished this week", async () => {
     const ada = await newPerson();
     const empty = (await ada.call("GET", "today")).body;
-    assert.deepEqual(empty, { waiting: [], brief: null, schedule: "unavailable", finished: [] });
+    assert.deepEqual(empty, {
+      ...{ waiting: [], brief: null, failed: null, timeZone: "", finished: [] },
+      schedule: "unavailable",
+    });
     // Kiritimati is a day ahead of Pago Pago at every hour, so one of the two briefs is not today's.
     await superuser(
       `update person set time_zone = 'Pacific/Kiritimati' where id = '${ada.person}'`,
@@ -1348,6 +1354,47 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       time: "09:05",
       days: [1, 5],
     });
+    // What it looks at first, and why it would be skipped: both as agent/schedules/brief.ts has them.
+    await superuser(
+      `update schedule set payload = '{"envelope": {"payload": {"focus": "invoices"}}}'
+        where person_id = '${ada.person}'`,
+    );
+    const quiet = (start: string, end: string) =>
+      superuser(
+        `update profile set quiet_start = ${start}, quiet_end = ${end} where person_id = '${ada.person}'`,
+      );
+    const schedule = async () => (await ada.call("GET", "today")).body.schedule;
+    const plain = { time: "09:05", days: [1, 5], focus: "invoices" };
+    assert.deepEqual(await schedule(), plain);
+    await quiet("'22:00'", "'09:30'");
+    assert.deepEqual(await schedule(), { ...plain, skipped: "quiet" });
+    await quiet("null", "null");
+    const main = `where kind = 'main' and person_id = '${ada.person}'`;
+    await superuser(`update agent set paused_at = now() ${main}`);
+    assert.deepEqual(await schedule(), { ...plain, skipped: "off" });
+    await superuser(`update agent set paused_at = null ${main}`);
+
+    // Today's failed: it says so, and leads to its chat once there is one. Yesterday's is over.
+    const failed = async () => (await ada.call("GET", "today")).body.failed;
+    const [{ id: scheduleId }] = (await superuser<{ id: string }>(
+      `select id from schedule where person_id = '${ada.person}'`,
+    )) as [{ id: string }];
+    const ran = (execution: string, days: number, status: string) =>
+      superuser(
+        `insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${scheduleId}', '${execution}', '${ada.org}', '${ada.person}',
+                 now() - interval '${days} days', '${status}')`,
+      );
+    await ran("tick:old", 2, "failed");
+    assert.equal(await failed(), null);
+    await ran("tick:new", 0, "failed");
+    assert.deepEqual(await failed(), { conversationId: null });
+    const chat = briefConversationId(scheduleId, "tick:new");
+    await superuser(
+      `insert into conversation (org_id, person_id, id, session_id, title, kind)
+       values ('${ada.org}', '${ada.person}', '${chat}', 'ses_failed', 'Brief', 'brief')`,
+    );
+    assert.deepEqual(await failed(), { conversationId: chat });
     // A new time is not a new choice of days.
     await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual(asked.pop()?.[1], { action: "set", time: "10:30", days: [1, 5] });
@@ -1356,6 +1403,17 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     output = { status: "refused", reason: "Their time zone is not known." };
     const refused = await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual([refused.status, refused.body.code], [409, "brief_refused"]);
+
+    // Turn on from a computer: its time zone is used only while the person has none.
+    output = { status: "on" };
+    const zone = async () => (await ada.call("GET", "today")).body.timeZone;
+    const mars = await ada.call("PUT", "brief", { time: "09:00", timeZone: "Mars/Olympus" });
+    assert.deepEqual([mars.status, mars.body.code], [400, "invalid_brief"]);
+    assert.equal(await zone(), "");
+    await ada.call("PUT", "brief", { time: "09:00", timeZone: "Asia/Kolkata" });
+    assert.equal(await zone(), "Asia/Kolkata");
+    await ada.call("PUT", "brief", { time: "09:00", timeZone: "Europe/London" });
+    assert.equal(await zone(), "Asia/Kolkata");
   });
 
   test("a request from another site, or with no origin, is refused on every changing route", async () => {

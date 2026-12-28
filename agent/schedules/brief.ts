@@ -2,8 +2,15 @@ import { byPrincipal, defineDynamicSchedules } from "eve/schedules";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
 import { parseRole, personOf } from "#lib/auth-person.ts";
-import { briefConversationId, briefTitle, buildBriefPrompt } from "#lib/brief.ts";
+import {
+  briefConversationId,
+  briefMessage,
+  briefTitle,
+  buildBriefPrompt,
+  waitingText,
+} from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
+import { openItems } from "#lib/inbox.ts";
 import { askFirst } from "#lib/permission.ts";
 import {
   activeDeliveryScope,
@@ -151,11 +158,12 @@ export default defineDynamicSchedules({
     const conversationId = briefConversationId(occurrence.scheduleId, occurrence.executionId);
     const briefDate = localDateInTimeZone(tickTime, state?.time_zone);
     const title = briefTitle(briefDate, occurrence.displayName);
-    const prompt = buildBriefPrompt({
+    const orders = buildBriefPrompt({
       briefDate,
       displayName: occurrence.displayName,
       focus: payload.focus,
     });
+    const waiting = waitingText(await transaction(person, openItems));
     const idempotencyKey = `brief:${occurrence.scheduleId}:${occurrence.executionId}`;
 
     const delivery = await to(hub, {
@@ -164,14 +172,16 @@ export default defineDynamicSchedules({
       conversationId,
       title,
       briefDate,
-    }).send(prompt, { idempotencyKey });
+    }).send(briefMessage(briefDate), { context: [orders, waiting], idempotencyKey });
 
+    // Only if claimed: a turn that failed at once has said so by now.
     await markOccurrenceStatus(
       person,
       occurrence.scheduleId,
       occurrence.executionId,
       "dispatched",
       delivery.sessionId,
+      true,
     );
   },
 });

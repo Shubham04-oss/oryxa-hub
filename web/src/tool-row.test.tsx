@@ -54,6 +54,27 @@ describe("tool row", () => {
     expect(once).toMatchObject({ says: "Searched once", live: false, stack: ["search"] });
   });
 
+  it("shows the words it saved to memory", () => {
+    const save = (state: string) =>
+      call({
+        callId: "m",
+        name: "person__remember",
+        label: state === "completed" ? "Saved to memory" : "Saving to memory",
+        state,
+        input: { text: "Flies from Pune" },
+      });
+    expect(toolRow([save("completed")], false)).toMatchObject({
+      says: "Saved to memory: “Flies from Pune”",
+      changes: [{ label: "Saved", now: "Flies from Pune" }],
+      openable: true,
+    });
+    expect(says([search("a", "x"), save("completed")])).toBe(
+      "Searched once, saved to memory: “Flies from Pune”",
+    );
+    // Nothing is said to be saved that was not.
+    expect(says([save("failed")])).not.toContain("Pune");
+  });
+
   it("speaks the running call's own words while live, and counts the steps", () => {
     const reading = page("c", "https://ovhcloud.com", "running", "Reading ovhcloud.com");
     expect(toolRow([reading], true)).toMatchObject({ says: "Reading ovhcloud.com", live: true });

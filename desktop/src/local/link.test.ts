@@ -333,6 +333,32 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(did, ["claude 1 send Hi"]);
   });
 
+  test("what a hub that restarted refuses is kept, and told whole once it asks by the step alone", async () => {
+    const { begin, emit, did, events, lines, answers } = setUp();
+    await begin();
+    emit({ type: "text", text: "One" });
+    await until(() => events().length === 1);
+    answers.events.push(409);
+    emit({ type: "text", text: "Two" });
+    emit({ type: "end", end: "done" });
+    await until(() => lines.length === 2);
+    assert.equal(events().length, 1);
+    // The new hub has only the turn and its place left (`pickUp` in agent/lib/mac-model.ts).
+    const again = { ...nth, type: "result", call: "none", output: "", isError: true } as const;
+    lines[1]?.down(again);
+    await until(() => events().length >= 4);
+    const told = events().slice(-3);
+    assert.deepEqual(
+      told.map((event) => [event.n, event.type === "text" ? event.text : event.type]),
+      [
+        [1, "One"],
+        [2, "Two"],
+        [3, "end"],
+      ],
+    );
+    assert.deepEqual(did, ["claude 1 send Hi"]);
+  });
+
   test("one agent per chat, told what was said in the cloud since it last answered", async () => {
     const { begin, emit, did, lines } = setUp();
     await begin();

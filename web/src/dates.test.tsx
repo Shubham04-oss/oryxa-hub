@@ -86,7 +86,7 @@ describe("in the person's own time", () => {
   const title = (page: Element) => page.querySelector("[title]")?.getAttribute("title");
 
   it("a memory says when it was saved", async () => {
-    const saved = ready([{ id: "m1", content: "Likes tea", createdAt: at }]);
+    const saved = ready({ memories: [{ id: "m1", content: "Likes tea", createdAt: at }] });
     const page = await draw(
       <MemoryTab load={saved} retry={noop} onUpdate={noop} timeZone={zone} />,
     );
@@ -151,7 +151,14 @@ describe("in the person's own time", () => {
       title(await draw(<InboxView load={inbox} retry={noop} states={{}} onAnswer={noop} />)),
     ).toBe("23 Dec, 09:14");
     const finished = [{ id: "c1", title: "Notes", summary: "Filed.", at }];
-    const today = ready({ waiting: [], brief: null, schedule: "unavailable" as const, finished });
+    const today = ready({
+      waiting: [],
+      brief: null,
+      failed: null,
+      schedule: "unavailable" as const,
+      timeZone: "",
+      finished,
+    });
     expect(
       title(
         await draw(
