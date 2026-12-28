@@ -258,7 +258,10 @@ tests use the same stand-in in-process; no test calls AWS.
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
   the full command before running. Opening and looking in the browser never ask, and `browser_open`
-  keeps `read_page`'s rule for addresses. Clicking and typing (`browser_act`) change something: on
+  keeps `read_page`'s rule for addresses. The person's own Claude and Codex search with a tool of their
+  own, whose results the hub never sees. So for an address that nobody gave they may ask (`ask`): a card
+  shows it whole, as it will be sent, and only a yes opens it, that once, on `do_anything` too (the
+  owner's choice, ORY-420). Clicking and typing (`browser_act`) change something: on
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
   page is on the site the call names: it holds the very thing it checked, so a page that moves on
