@@ -695,8 +695,11 @@ export function TeamView(props: {
                           (props.viewerRole === "admin" && member.role === "member");
                         const subtitleParts = [
                           member.title,
-                          member.email ??
-                            (directory.emailsUnavailable ? "Email unavailable" : null),
+                          // Not again where it stands in for the name.
+                          member.email === name
+                            ? null
+                            : (member.email ??
+                              (directory.emailsUnavailable ? "Email unavailable" : null)),
                           member.timeZone,
                         ].filter(Boolean);
 
@@ -914,7 +917,7 @@ export function TeamView(props: {
                             const name = memberDisplayName(member);
                             const removedDate = formatRemovedDate(member.removedAt);
                             const meta = [
-                              member.email,
+                              member.email === name ? null : member.email,
                               removedDate ? `Removed ${removedDate}` : null,
                             ]
                               .filter(Boolean)

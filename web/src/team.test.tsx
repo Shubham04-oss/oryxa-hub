@@ -133,6 +133,27 @@ describe("TeamView", () => {
     expect(html).not.toContain(">Remove<");
   });
 
+  it("says an email once, as the name of someone who has none", async () => {
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        removedOpen
+        removedLoad={ready([{ ...removedTeammate, displayName: "" }])}
+      />,
+    );
+    const emails = (who: string, email: string) =>
+      (named("group", who, page)?.querySelector(".settings-what")?.textContent ?? "").split(email)
+        .length - 1;
+    expect(emails("dev@example.com", "dev@example.com")).toBe(1);
+    expect(emails("sam@example.com", "sam@example.com")).toBe(1);
+    // Someone with a name keeps it in the line below.
+    expect(emails("Noor", "noor@example.com")).toBe(1);
+    expect(named("group", "Noor", page)?.textContent).toContain("Ops · noor@example.com");
+  });
+
   it("gives each a face with a whole first character, in the colour the sidebar has", async () => {
     const faces = async (displayName: string) => {
       const page = await draw(
