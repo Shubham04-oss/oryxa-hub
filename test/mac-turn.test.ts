@@ -228,10 +228,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
   type Turn = Extract<Down, { type: "turn" }>;
 
   /** A chat whose first message goes to the person's Mac. */
-  async function begin(more = {}) {
+  async function begin(more = {}, message: unknown = "Go on") {
     const work = { "x-oryxa-work": "mac" };
     const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, ...work, ...more };
-    const began = await hub("POST", "session", { message: "Go on" }, seat);
+    const began = await hub("POST", "session", { message }, seat);
     const { sessionId } = (await began.json()) as { sessionId: string };
     return { sessionId, ...follow(sessionId) };
   }
@@ -515,6 +515,39 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.match(JSON.stringify(down.output), /Made from the Mac/);
   });
 
+  test("a file they attached is told once, wherever Claude works, and never as one it has", async () => {
+    const png =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const file = (filename: string, mediaType: string, data: string) => ({
+      ...{ type: "file", filename, mediaType, data },
+    });
+    const message = [
+      { type: "text", text: "Read these" },
+      file("a.png", "image/png", png),
+      file("b.csv", "text/csv", `data:text/csv;base64,${btoa("a,b")}`),
+    ];
+    for (const [work, words] of [
+      [
+        "mac",
+        /^\(They attached "(a\.png|b\.csv)"\. You did not get it: files do not reach you here\.\)$/,
+      ],
+      [
+        "cloud",
+        /^\(They attached "(a\.png|b\.csv)"\. You did not get it with this message\. It is on their cloud computer: \/workspace\/\S+\)$/,
+      ],
+    ] as const) {
+      const { step } = await begin({ "x-oryxa-work": work }, message);
+      const down = await step(1, [{ type: "end", end: "done" }]);
+      const [said, ...files] = down.type === "turn" ? down.text.split("\n\n") : [];
+      assert.equal(said, "Read these");
+      assert.deepEqual(
+        files.map((line) => words.exec(line)?.[1]),
+        ["a.png", "b.csv"],
+        files.join(),
+      );
+    }
+  });
+
   type Item = { id: string; prompt: string; conversationId: string };
   const look = async <Answer>(path: string) =>
     (await (await hub("GET", `hub/${path}`)).json()) as Answer;
@@ -591,6 +624,35 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
     return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
   }
+
+  test("a page that Claude found is opened after a yes to its whole address, on do anything too", async () => {
+    await db.superuser("update agent set permission = 'do_anything'");
+    const url = "https://irctc.example/book?from=DEL&to=BOM";
+    for (const [optionId, opened] of [
+      ["deny", false],
+      ["approve", true],
+    ] as const) {
+      const { sessionId, facts, step } = await begin();
+      const open = (call: string, more = {}) => ({
+        ...{ type: "call", call, tool: "browser_open", input: { url, on: "computer", ...more } },
+      });
+      await step(1, [open("c1")]);
+      const refused = await step(2, [open("c2", { ask: true })]);
+      assert.ok(refused.type === "result" && refused.isError);
+      assert.match(JSON.stringify(refused.output), /ask set to true/);
+      const card = await until("a question", () =>
+        facts.find(({ type }) => type === "interaction.opened"),
+      );
+      const { interactionId, request } = card.data as Asked;
+      assert.equal(request.prompt, `Open this page?\n${url}`);
+      const answers = [{ interactionId, optionId }];
+      assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+      const down = await step(3, [{ type: "end", end: "done" }]);
+      assert.ok(down.type === "result");
+      assert.equal(!down.isError, opened, JSON.stringify(down));
+      await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    }
+  });
 
   test("a chat with another agent has that one's words and permission, on the Mac and in our cloud", async () => {
     const { lawyer, chat, sessionId, facts, step } = await withLawyer("Lawyer");

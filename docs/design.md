@@ -165,6 +165,10 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **A hub that restarts.** eve runs the interrupted step again, and the Mac answers from the same log.
   As with any turn, that waits until eve's store gives up the old process's job, about 6 minutes in our
   test. With `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS=30` (configured in `infra/envs/dev/ecs.tf`), it takes about 30 seconds.
+  One that had paused has no step to run again. The Mac still sends the rest, of a turn the new hub knows
+  nothing about, so the hub looks in that chat: where the last reply is the paused one, it refuses the
+  events, and the Mac dials again and is asked for all of that step. What the chat has of it is left out,
+  and the rest is posted as above.
 - **What it asks** (ORY-392). A question goes up as an `ask`: its choices, and the same in words. The hub
   saves both in the reply, as a call to `mac_ask` and the words after it. The chat draws a card from the
   call in place of the words, and sends the answer as the person's next message, in plain words, so
@@ -209,10 +213,11 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   the line dropped or the app restarted, the agent is told that the action may already have run and to
   check before trying again.
 
-Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them,
-and a hub that restarts while a Mac sleeps forgets the rest it waited for; the steps after a pause are not
-shown, and a call to the hub's tools there is refused, since its turn is over; an attached file is only
-named to the Mac's agent; and what it says unasked, once a reply is over, reaches no chat.
+Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them, a
+paused reply whose Mac app was opened again, with the hub restarted as well, keeps saying that the Mac is
+asleep; the steps after a pause are not shown, and a call to the hub's tools there is refused, since its
+turn is over; the Mac's agent does not get an attached file, and is told so, with where it is when it
+works on the cloud computer; and what it says unasked, once a reply is over, reaches no chat.
 
 The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
 nothing.
@@ -388,7 +393,8 @@ every minute, for a day at most.
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
-- **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
+- **Three browser tools.** `browser_open` opens an address (one that the person's own Claude or Codex found
+  by searching, only after a yes to it: [auth.md](auth.md), section 3.4), `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns

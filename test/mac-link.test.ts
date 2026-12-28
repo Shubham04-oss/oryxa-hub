@@ -778,6 +778,44 @@ describe("what a prompt asks of the Mac", () => {
     );
   });
 
+  test("a file the person attached is told once, and that the agent did not get it", () => {
+    const path = "/workspace/.eve/attachments/6b7fa434f92a8b80/a.png";
+    const label = (at: string, type: string) => ({
+      ...{ type: "text" as const, text: `Attached file ${at} (${type})` },
+    });
+    const file = { type: "file" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
+    // As eve 1.29.0 gives them: a label before each file it can show, and a label alone for the rest.
+    const message = (...content: object[]) => ({ role: "user", content }) as Prompt[number];
+    const prompt = [
+      message(
+        { type: "text", text: "Read these" },
+        ...[label(path, "image/png"), { ...file, filename: path }],
+        label(path.replace("a.png", "b.csv"), "text/csv"),
+      ),
+    ];
+    const told = (cloud?: boolean) => {
+      const asked = askedIn(prompt, undefined, cloud);
+      return "text" in asked ? asked.text.split("\n\n") : [];
+    };
+    const no = (name: string) =>
+      `(They attached "${name}". You did not get it: files do not reach you here.)`;
+    assert.deepEqual(told(), ["Read these", no("a.png"), no("b.csv")]);
+    const there = (name: string) =>
+      `(They attached "${name}". You did not get it with this message. It is on their cloud computer: ` +
+      `${path.replace("a.png", name)})`;
+    assert.deepEqual(told(true), ["Read these", there("a.png"), there("b.csv")]);
+
+    // One that is stored nowhere has no path, and may have no label.
+    for (const content of [[label("c.pdf", "application/pdf")], [{ ...file, filename: "c.pdf" }]])
+      for (const cloud of [false, true]) {
+        const asked = askedIn([message(...content)], undefined, cloud);
+        assert.equal("text" in asked && asked.text, no("c.pdf"));
+      }
+    // The person's own words are left alone.
+    const words = "See: Attached file a.png (image/png), as I said";
+    assert.equal((askedIn([user(words)]) as { text: string }).text, words);
+  });
+
   test("the cloud's model never sees the Mac's steps, which it could not answer for", () => {
     const step = { toolCallId: "s1", toolName: "mac_command" } as const;
     const output = { type: "text", value: "done" } as const;
@@ -871,12 +909,12 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       }),
       { ...context, ...more },
     );
-  async function send(headers: Headers, body: unknown) {
+  async function send(headers: Headers, body: unknown, more?: Partial<typeof context>) {
     const response = await hub.macEvents(
       new Request("http://127.0.0.1:3000/eve/v1/hub/mac/events", {
         ...{ method: "POST", headers, body: JSON.stringify(body) },
       }),
-      context,
+      { ...context, ...more },
     );
     const answer = (await response.json()) as { ok: boolean; code?: string };
     return [response.status, answer.code ?? answer.ok];
@@ -1040,6 +1078,139 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
 
     assert.deepEqual(await send(ok, events), [200, true]);
     assert.deepEqual(heard, [text(1)]);
+  });
+
+  /** What eve 1.29.0 keeps of a chat whose replies said these, each a turn answered on the Mac. */
+  const kept = (...said: string[]) =>
+    said.flatMap((value, n) => {
+      const [turnId, runId, partId] = [`turn_${n}`, `run_${n}`, `run_${n}.0`];
+      const owner = { turnId };
+      return [
+        ["turn.started", { turnId, follows: n ? `turn_${n - 1}` : null }],
+        ["model.requested", { runId, owner, step: 0 }],
+        ["model.started", { runId, attempt: 1, modelId: "mac/claude" }],
+        ["content.completed", { partId, runId, kind: "text", phase: "reply", value }],
+        ["model.settled", { runId, outcome: "completed", finishReason: "stop" }],
+        ["turn.settled", { turnId, outcome: "completed", reply: [partId] }],
+      ].map(([type, data], index) => ({
+        ...{ type, data, scope: { turnId } },
+        meta: {
+          at: "2026-12-28T10:30:49.727Z",
+          position: { line: n * 6 + index, index: 0 },
+          endOfLine: true,
+        },
+      }));
+    });
+
+  /** A Mac back on the line of a hub that has restarted since, and the chat it had paused in. */
+  async function afterRestart(...said: string[]) {
+    const { cookie, person } = await newPerson();
+    const session = `ses_restart_${person.personId}`;
+    const headers = { cookie, origin: WEB, "x-oryxa-mac": KEY };
+    const id = crypto.randomUUID();
+    await transaction(person, (query) =>
+      query(
+        "insert into conversation (org_id, person_id, id, session_id, title) values ($1, $2, $3, $4, 'Hi')",
+        [person.orgId, person.personId, id, session],
+      ),
+    );
+    const rests: string[] = [];
+    const read: string[] = [];
+    const attachSession = (id: string) => {
+      read.push(id);
+      return {
+        async *stream() {
+          yield* kept(...said);
+        },
+        reply: async (text: string) => void rests.push(text),
+      } as never;
+    };
+    const wake = async (key = KEY) =>
+      macOn(
+        (await dial({ ...headers, "x-oryxa-mac": key }, undefined, { attachSession }))
+          .body as never,
+      );
+    const tell = (events: object[], from = 1, at = 1, turn = `${session}.turn_0`) =>
+      send(
+        headers,
+        { events: events.map((event, n) => ({ turn, at, n: from + n, ...event })) },
+        { attachSession },
+      );
+    return { mac: await wake(), wake, tell, session, rests, read };
+  }
+  const ASLEEP = "Your Mac is asleep.";
+  const half = [
+    { type: "step", step: "s1", kind: "command", text: "make" },
+    { type: "text", text: "\n\nI found thr" },
+  ];
+  const others = [
+    { type: "text", text: "ee of them." },
+    { type: "stepped", step: "s1", outcome: "done" },
+    { type: "end", end: "done" },
+  ];
+
+  test("after a restart, the rest of a reply that had paused is asked for again, and posted once", async () => {
+    const { mac, wake, tell, session, rests } = await afterRestart(`I found thr\n\n${ASLEEP}`);
+    // Not taken, so the app keeps it and dials again: any app does that, however old.
+    assert.deepEqual(await tell(others, 3), [409, "mac_not_connected"]);
+    const back = await wake();
+    await settle();
+    const again = { type: "result", turn: `${session}.turn_0`, at: 1 };
+    for (const line of [mac, back]) {
+      const [down] = line.asked();
+      assert.ok(down?.type === "result");
+      assert.deepEqual({ type: down.type, turn: down.turn, at: down.at }, again);
+    }
+    assert.deepEqual(await tell([...half, ...others]), [200, true]);
+    await waitFor(() => rests.length > 0);
+    assert.deepEqual(await tell([...half, ...others]), [200, true]);
+    assert.deepEqual(rests, ["ee of them."]);
+  });
+
+  test("after a restart, what a Mac can't finish is said too, so its notice goes", async () => {
+    // Opened again since, or it no longer knows of the step.
+    const other = await afterRestart(`I found thr\n\n${ASLEEP}`);
+    await other.tell(others, 3);
+    await other.wake(OTHER_KEY);
+    await waitFor(() => other.rests.length > 0);
+    assert.match(other.rests[0] ?? "", /^\n\nYour Mac app was restarted/);
+    // A tool had run, and the Mac had not said a word since.
+    const lost = await afterRestart(`${ASLEEP} ${MAY_HAVE_RUN}`);
+    const failed = { type: "end", end: "failed" };
+    assert.deepEqual(await lost.tell([failed]), [409, "mac_not_connected"]);
+    await lost.tell([failed]);
+    await waitFor(() => lost.rests.length > 0);
+    assert.deepEqual(lost.rests, [`\n\nClaude could not finish this on your Mac. ${MAY_HAVE_RUN}`]);
+  });
+
+  test("after a restart, a later part of the rest is told whole, whatever the chat has", async () => {
+    const { tell, rests } = await afterRestart(`I found thr\n\n${ASLEEP}`);
+    const later = [
+      { type: "text", text: "I " },
+      { type: "text", text: "could not." },
+      { type: "end", end: "done" },
+    ];
+    await tell(later, 1, 2);
+    await tell(later, 1, 2);
+    await waitFor(() => rests.length > 0);
+    assert.deepEqual(rests, ["I could not."]);
+  });
+
+  test("after a restart, a Mac's word on anything but a paused reply goes nowhere", async () => {
+    for (const said of [
+      ["I found three."],
+      // The person went on without it.
+      [`I found thr\n\n${ASLEEP}`, "From our cloud."],
+      [],
+    ]) {
+      const { mac, tell, rests, read } = await afterRestart(...said);
+      for (const from of [3, 4]) assert.deepEqual(await tell(others, from), [200, true]);
+      assert.deepEqual([rests, mac.asked(), read.length], [[], [], 1], "and is looked up once");
+    }
+    // Nor does one on somebody else's chat, which is not even read.
+    const [ada, grace] = [await afterRestart(`Hi\n\n${ASLEEP}`), await afterRestart()];
+    assert.deepEqual(await grace.tell(others, 3, 1, `${ada.session}.turn_0`), [200, true]);
+    assert.deepEqual([grace.read, grace.rests, grace.mac.asked()], [[], [], []]);
   });
 
   /** One message to the agent, as the web app inside the Mac app sends it. */
