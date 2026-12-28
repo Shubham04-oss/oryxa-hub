@@ -16,6 +16,33 @@ const shortcuts = [
   ["Settings", ["⌘", ","]],
   ["Show or hide the panel", ["⌃", "⌘", "S"]],
 ] as const;
+/** Drawn as on the Mac's own keys: the app's font has neither, and the next one's ⌃ may be a tiny "^". */
+const drawn: Record<string, string> = {
+  "⌃": "M5 14.5l7-7 7 7",
+  "⌘": "M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z",
+};
+
+function Key({ name }: { name: string }) {
+  if (!drawn[name]) return <kbd>{name}</kbd>;
+  return (
+    <kbd>
+      <svg
+        width={12}
+        height={12}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d={drawn[name]} />
+      </svg>
+      <span className="sr-only">{name}</span>
+    </kbd>
+  );
+}
 
 export function ThisMacTab({ mac }: { mac: ThisMac }) {
   const [version, setVersion] = useState("");
@@ -66,7 +93,7 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
                   <dt>{what}</dt>
                   <dd>
                     {keys.map((key) => (
-                      <kbd key={key}>{key}</kbd>
+                      <Key key={key} name={key} />
                     ))}
                   </dd>
                 </div>

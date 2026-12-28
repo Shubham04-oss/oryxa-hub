@@ -679,8 +679,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       return [answer.status, ((await answer.json()) as { code?: string }).code];
     };
     assert.equal((await turn.cancel()).status, 202);
-    // Right behind the stop, and once the chat has heard of it.
-    assert.deepEqual(await late(), [409, "not_asked"]);
+    // Right behind the stop it may still be taken, for agent/hooks/late-answer.ts to end what it begins.
+    const [status] = await late();
+    assert.ok(status === 409 || status === 202, `${status}`);
     await until("its end", () => turn.facts.find(({ type }) => type === "turn.settled"));
     assert.deepEqual(await late(), [409, "not_asked"]);
     // The chat goes on as if nobody had answered: nothing came in between.
@@ -688,7 +689,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await until("our cloud's reply", () => paid.at(0));
     await turn.event("turn.completed");
     assert.deepEqual([paid.length, composio.used], [1, []]);
-    assert.equal(turn.facts.filter(({ type }) => type === "turn.started").length, 2);
+    const turns = turn.facts.filter(({ type }) => type === "turn.started").length;
+    assert.ok(turns === 2 || (status === 202 && turns === 3), `${turns} after ${status}`);
   });
 
   /** What our cloud is asked when eve has made a message of an answer. */

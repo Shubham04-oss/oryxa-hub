@@ -365,27 +365,23 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
     if (kind === "text") joins = true;
     emit({ type: `${kind}-delta`, id: open.id, delta });
   }
-  function stepped(toolCallId: string, outcome: Outcome) {
+  function stepped(toolCallId: string, outcome: keyof typeof LAST) {
     const toolName = steps.get(toolCallId);
     // One shown as done, since it went on beside a call to the hub's tool. That it went well after
     // all takes nothing back.
     if (!toolName && outcome !== "done") last = outcome;
     if (!toolName) return;
     steps.delete(toolCallId);
-    const isError = outcome !== "done";
+    const isError = outcome === "failed" || outcome === "refused";
     last = outcome;
     // eve asks for the rest of a reply whose last part is a step's end, so words have to follow this.
     shut();
     empty = true;
     emit({ type: "tool-result", toolCallId, toolName, result: outcome, isError, dynamic: true });
   }
-  // eve would wait for the answer to a step left open. One beside a call to the hub's tool, or on a
-  // Mac that is asleep, did not break off: it goes on there.
-  function endSteps(goesOn: boolean) {
-    for (const id of [...steps.keys()]) {
-      stepped(id, goesOn ? "done" : "failed");
-      if (!goesOn) last = "unfinished";
-    }
+  // eve would wait for the answer to a step left open.
+  function endSteps(as: keyof typeof LAST) {
+    for (const id of [...steps.keys()]) stepped(id, as);
   }
   function finish(unified: "stop" | "tool-calls") {
     shut();
@@ -442,12 +438,14 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
         // eve may rename a call; the Mac knows it by the id it gave.
         providerMetadata: { mac: { call: event.call } },
       });
-      endSteps(true);
+      // One beside it did not break off: it goes on there.
+      endSteps("done");
       finish("tool-calls");
     },
     /** Ends the reply, on these words if it broke off, or paused. */
     close(words: string, paused = false) {
-      endSteps(paused);
+      // It goes on in a Mac that is asleep, and after a whole reply, as a command left running does.
+      endSteps(paused ? "done" : words ? "failed" : "unfinished");
       // eve fails a turn whose reply has nothing in it.
       const none = asks && last === "done" ? "I still need your answer." : LAST[last];
       const end = words || (empty ? none : "");

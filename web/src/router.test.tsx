@@ -5,7 +5,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
-import { router } from "./router.tsx";
+import { forgetChats } from "./data/chats.ts";
+import { openAppPath, router } from "./router.tsx";
 import { asMacApp, key, named, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
@@ -27,19 +28,20 @@ const hub: Record<string, object> = {
   "hub/inbox": { open: [], decided: [] },
   "hub/today": { waiting: [], brief: null, schedule: null, finished: [] },
 };
-beforeEach(() =>
+beforeEach(() => {
+  forgetChats();
   vi.stubGlobal("fetch", async (url: string) => {
     const answer = hub[url.replace("/eve/v1/", "")];
     // A conversation nobody has written in yet.
     return answer
       ? Response.json(answer)
       : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
-  }),
-);
+  });
+});
 afterEach(() => vi.unstubAllGlobals());
 
 /** The app at `path`, for someone who is signed in inside the Mac app. */
-async function open(path: string) {
+async function open(path: string, person = "u1", as: Partial<Session> = {}) {
   asMacApp();
   const app = createRouter({
     routeTree: router.routeTree,
@@ -47,7 +49,8 @@ async function open(path: string) {
   }) as unknown as typeof router;
   const session = {
     status: "signed-in",
-    person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
+    person: { id: person, email: "ada@example.com", organizationName: "Acme", role: "member" },
+    ...as,
   } as unknown as Session;
   const page = document.body.appendChild(document.createElement("div"));
   const root = createRoot(page);
@@ -84,12 +87,66 @@ it("Settings opens over the conversation, which goes on behind it as it was", as
   expect(before.value).toBe("half a thought");
 });
 
-it("another conversation starts with an empty box", async () => {
-  const app = await open("/chat/c1");
-  await type(box() as HTMLTextAreaElement, "half a thought");
-  await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c2" } }));
-  expect(box()?.value).toBe("");
-  expect(title()).toBe("New chat");
+describe("what is typed and not sent", () => {
+  const field = () => box() as HTMLTextAreaElement;
+  const attached = () => document.querySelector("[aria-label=Attached]")?.textContent;
+  async function attach(name: string) {
+    const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [new File(["x"], name)], configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    await vi.waitFor(() => expect(attached()).toContain(name));
+  }
+
+  beforeEach(() => {
+    hub["hub/conversations/c1"] = { conversation: { id: "c1", agent: "a1", session: null } };
+    hub["hub/conversations/c3"] = { conversation: { id: "c3", agent: "a1", session: null } };
+    return () => {
+      delete hub["hub/conversations/c1"];
+      delete hub["hub/conversations/c3"];
+    };
+  });
+
+  it("stays with its own conversation, words and files, wherever the person looks meanwhile", async () => {
+    const app = await open("/chat/c1");
+    await type(field(), "half a thought");
+    await attach("notes.pdf");
+    for (const to of ["/chat/c3", "/"]) {
+      await act(async () => app.navigate({ to }));
+      expect([to, box()?.value, attached()]).toEqual([to, "", undefined]);
+      await act(async () => app.navigate({ to: "/chat/c1" }));
+      expect([box()?.value, attached()]).toEqual(["half a thought", "notes.pdf"]);
+    }
+    for (const to of ["/today", "/inbox", "/settings"]) {
+      await act(async () => app.navigate({ to }));
+      await act(async () => app.navigate({ to: "/chat/c1" }));
+      expect([to, box()?.value, attached()]).toEqual([to, "half a thought", "notes.pdf"]);
+    }
+  });
+
+  it("in a conversation that has not begun, is in the next new one", async () => {
+    const app = await open("/");
+    await type(field(), "A train to Goa");
+    await act(async () => app.navigate({ to: "/chat/c1" }));
+    expect(box()?.value).toBe("");
+    await act(async () => app.navigate({ to: "/today" }));
+    await act(async () => app.navigate({ to: "/" }));
+    expect(box()?.value).toBe("A train to Goa");
+  });
+
+  it("is never the next person's, and signing out leaves none of it", async () => {
+    await open("/chat/c1");
+    await type(field(), "half a thought");
+    document.body.replaceChildren();
+    await open("/chat/c1", "u2");
+    expect(box()?.value).toBe("");
+    document.body.replaceChildren();
+    await open("/chat/c1");
+    expect(box()?.value).toBe("half a thought");
+    forgetChats();
+    document.body.replaceChildren();
+    await open("/chat/c1");
+    expect(box()?.value).toBe("");
+  });
 });
 
 it("Inbox and Today open from the person's menu, and under no conversation's name", async () => {
@@ -105,6 +162,84 @@ it("Inbox and Today open from the person's menu, and under no conversation's nam
     expect(document.querySelector("main")?.textContent).toContain(words);
     expect(title()).toBe("");
   }
+});
+
+describe("after the hub was away", () => {
+  /** The hub as it can be reached or not, and what it was asked. */
+  function outage(down: boolean) {
+    const is = { down, asked: [] as string[] };
+    const usual = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      is.asked.push(url.replace("/eve/v1/", ""));
+      if (is.down) throw new TypeError("Failed to fetch");
+      return usual(url, init);
+    });
+    return is;
+  }
+  const comeBack = () => act(async () => void dispatchEvent(new Event("focus")));
+  const page = () => document.body.textContent ?? "";
+
+  it("the conversation and all round it are there again when the person comes back", async () => {
+    const is = outage(true);
+    await open("/chat/c1");
+    expect(page()).toContain("Cannot reach the hub.");
+    expect(box()).toBeNull();
+    is.down = false;
+    await comeBack();
+    expect(page()).not.toContain("Cannot reach the hub.");
+    expect(box()).not.toBeNull();
+    expect(title()).toBe("Acme renewal");
+  });
+
+  it("a page that was open says so, and stops saying it, by itself", async () => {
+    const is = outage(false);
+    await open("/today");
+    is.down = true;
+    await comeBack();
+    expect(page()).toContain("Cannot reach the hub.");
+    is.down = false;
+    await comeBack();
+    expect(page()).not.toContain("Cannot reach the hub.");
+  });
+
+  it("a conversation that does not open has the panel say so at once too", async () => {
+    const is = outage(false);
+    const app = await open("/today");
+    const state = () => document.querySelector("aside.panel")?.textContent;
+    expect(state()).toContain("Idle");
+    is.down = true;
+    await act(async () => app.navigate({ to: "/chat/c1" }));
+    expect(state()).not.toContain("Idle");
+    expect(state()).toContain("Cannot be reached");
+  });
+
+  it("the start page opens the app, without a flash of Loading for each try", async () => {
+    const is = outage(true);
+    const reload = vi.fn();
+    await open("/", "u1", { status: "unreachable", person: undefined, reload });
+    await comeBack();
+    expect(reload).not.toHaveBeenCalled();
+    is.down = false;
+    await comeBack();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("while all is well, asks after the hub no more than once", async () => {
+    const is = outage(false);
+    await open("/chat/c1");
+    await comeBack();
+    await comeBack();
+    expect(is.asked.filter((url) => url === "health")).toHaveLength(1);
+    expect(is.asked.filter((url) => url === "hub/conversations")).toHaveLength(1);
+  });
+});
+
+it("an address that does not exist says so, and leads to a new chat", async () => {
+  await open("/an/old/link");
+  expect(document.querySelector("main")?.textContent).toContain("This page does not exist.");
+  await press("button", "New chat");
+  expect(title()).toBe("New chat");
+  expect(box()).not.toBeNull();
 });
 
 it("Settings at its own address opens over a new conversation", async () => {
@@ -137,6 +272,48 @@ it("says so when what was set in Settings did not save after it closed, and send
   expect(sent).toEqual(["Ada L", "Ada L"]);
   expect(lost()).toBe(false);
   expect(named("button", "Try again")).toBeUndefined();
+});
+
+describe("what the Mac app asks for", () => {
+  const tab = () => document.querySelector(".settings [role=tab][aria-selected=true]")?.textContent;
+  const ask = (app: typeof router, to: unknown) => act(async () => openAppPath(to, app.history));
+
+  it("Settings again over Settings is one Settings, closed once", async () => {
+    const app = await open("/chat/c1");
+    await ask(app, "/settings");
+    await press("tab", "Team");
+    for (const again of ["/settings", "/settings/", "/settings?tab=account"]) await ask(app, again);
+    await key(document.activeElement ?? document.body, "Escape");
+    expect(settings()).toBeNull();
+    expect(app.history.location.pathname).toBe("/chat/c1");
+    // From any other page it is a step, which Back undoes.
+    await ask(app, "/today");
+    await ask(app, "/settings");
+    await act(async () => app.history.back());
+    expect(app.history.location.pathname).toBe("/today");
+  });
+
+  it("an address with a tab goes to it, the same one twice too, and one without stays", async () => {
+    const app = await open("/chat/c1");
+    await ask(app, "/settings");
+    expect(tab()).toBe("You");
+    await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
+    await ask(app, "/settings?tab=team");
+    expect(tab()).toBe("Team");
+    await press("tab", "Account");
+    await ask(app, "/settings?tab=team");
+    expect(tab()).toBe("Team");
+    await ask(app, "/settings");
+    expect(tab()).toBe("Team");
+    // It is the same window all along: what was typed is still there.
+    expect(document.querySelector<HTMLInputElement>(".day-name")?.value).toBe("Ada L");
+  });
+
+  it("opens nothing that is not a page of this app", async () => {
+    const app = await open("/chat/c1");
+    for (const to of ["//evil.test", "https://evil.test/settings", undefined]) await ask(app, to);
+    expect(app.history.location.pathname).toBe("/chat/c1");
+  });
 });
 
 describe("with more than one agent", () => {
@@ -272,12 +449,12 @@ describe("with more than one agent", () => {
     await type(box() as HTMLTextAreaElement, "A train to Goa");
     await press("button", "Scout");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
-    // Another with the same one starts empty, as it always has.
+    // Also to another with the same one: nothing else would lead back to it.
     await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());
-    expect([hint(), box()?.value]).toEqual(["Message Scout", ""]);
+    expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // The Mac app's New Chat is the same thing.
     await act(async () => app.navigate({ to: "/" }));
-    expect(hint()).toBe("Message Scout");
+    expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
   });
 
   it("the teammates are in the sidebar", async () => {

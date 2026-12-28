@@ -5,16 +5,15 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 import { setTimeout as nap } from "node:timers/promises";
+import { tempFolder } from "../test-kit.ts";
 import { bare, callsOf, codex, config, oldest, programs, reader } from "./codex.ts";
 import { isOld } from "./common.ts";
 import type { Agent, Answers, Choice, HubTool, Question, TurnEvent } from "./driver.ts";
@@ -190,7 +189,7 @@ describe("a conversation with Codex", () => {
 
   /** An installed Codex, which only answers the checks. */
   function install(says = "0.200.0", signedIn = true) {
-    const at = mkdtempSync(join(tmpdir(), "codex-"));
+    const at = tempFolder("codex");
     const shell = join(at, "sh");
     writeFileSync(shell, `#!/bin/sh\necho "ORYXA_PATH=${at}/bin"\n`);
     mkdirSync(join(at, "bin"));

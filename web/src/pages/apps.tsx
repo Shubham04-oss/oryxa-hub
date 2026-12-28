@@ -200,7 +200,7 @@ export function AppsView(props: {
         {load.state === "loading" && <Loading />}
         {load.state === "unreachable" && (
           <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Can't reach your apps right now.
+            Can’t reach your apps right now.
           </Notice>
         )}
         {load.state === "not-available" && <Notice>Not available.</Notice>}
@@ -277,7 +277,7 @@ export function AppsView(props: {
                     : undefined
                 }
               >
-                Can't reach your apps right now.
+                Can’t reach your apps right now.
               </Notice>
             )}
           </>

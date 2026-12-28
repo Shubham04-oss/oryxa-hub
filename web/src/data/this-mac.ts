@@ -1,5 +1,7 @@
 // What the Mac app tells the page, through its bridge (desktop/src/mac-preload.ts), and who the person
 // picked to answer. In a browser, and in an older Mac app, there is no bridge: no tab and no pick.
+import { timeZoneNow } from "./frame.ts";
+import { datesIn } from "./settings.ts";
 
 /** The AI apps the agent can run on, on the person's own plan. */
 export type App = "claude" | "codex";
@@ -114,6 +116,15 @@ export function keptSeat(person: string): Seat {
 }
 export const keptLent = (person: string): Lent | undefined => kept(person).lent;
 
+/** A plan that is used up: whose, and until when, if that is known. */
+export type UsedUp = Lent & { app: App };
+/** The one that our cloud stands in for, if it does. */
+export function keptUsedUp(person: string): UsedUp | undefined {
+  const app = keptSeat(person);
+  const lent = keptLent(person);
+  return lent && app !== "cloud" ? { ...lent, app } : undefined;
+}
+
 /** Whether this time has come. Never for one that is missing, or that we can't read. */
 export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= Date.now();
 
@@ -151,17 +162,33 @@ export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & 
 export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
-type Known = { looks: Looks; asked: Record<App, number>; tell: Set<() => void> };
+type Known = {
+  looks: Looks;
+  /** The newest look at each that is still under way. */
+  asked: Partial<Record<App, symbol>>;
+  usedUp?: UsedUp;
+  tell: Set<() => void>;
+};
 /** Once for the whole page, by the Mac that said so: Settings and every conversation draw from it. */
 const known = new WeakMap<ThisMac, Known>();
 
 function knownOf(mac: ThisMac): Known {
-  const now = known.get(mac) ?? { looks: unknown, asked: { claude: 0, codex: 0 }, tell: new Set() };
+  const now = known.get(mac) ?? { looks: unknown, asked: {}, tell: new Set() };
   known.set(mac, now);
   return now;
 }
 
 export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).looks : unknown);
+
+export const usedUpOf = (mac: ThisMac | undefined) => mac && knownOf(mac).usedUp;
+
+/** What the open chat knows of a used-up plan: the Mac forgets, at once or when it is started again. */
+export function noteUsedUp(mac: ThisMac | undefined, usedUp: UsedUp | undefined): void {
+  if (!mac) return;
+  const now = knownOf(mac);
+  now.usedUp = usedUp;
+  for (const listener of now.tell) listener();
+}
 
 /** Calls back at every change; returns the way to stop listening. */
 export function onLooks(mac: ThisMac | undefined, listener: () => void): () => void {
@@ -180,25 +207,28 @@ function learn(mac: ThisMac, app: App, look: Look): void {
 /** Has the Mac look at one again. `told`: the person asked for it, and is shown that it is under way. */
 export async function check(mac: ThisMac, app: App, told = false): Promise<void> {
   const now = knownOf(mac);
-  now.asked[app] += 1;
-  const mine = now.asked[app];
+  const mine = Symbol();
+  now.asked[app] = mine;
   const before = now.looks[app];
   if (told && before.status !== "signing") learn(mac, app, { ...before, again: true });
   const look = await mac.check(app).catch(() => ({ status: "no_answer" as const }));
   // A slow answer never takes a newer one's place.
   if (mine !== now.asked[app]) return;
+  now.asked[app] = undefined;
   // How a sign-in goes is its own to say, unless it went well some other way.
   if (now.looks[app].status === "signing" && look.status !== "ready") return;
   learn(mac, app, look);
 }
 
 /**
- * Looks at both, but for one that is known to be ready.
+ * Looks at both, but for one that is being looked at already, or is known to be ready. `readyToo`: its
+ * plan may be used up since.
  * ponytail: one that stops being ready says so with its next reply, which has it looked at again.
  */
-export function checkBoth(mac: ThisMac): void {
+export function checkBoth(mac: ThisMac, readyToo = false): void {
+  const { asked, looks } = knownOf(mac);
   for (const app of ["claude", "codex"] as const)
-    if (looksOf(mac)[app].status !== "ready") void check(mac, app);
+    if (!asked[app] && (readyToo || looks[app].status !== "ready")) void check(mac, app);
 }
 
 /** Goes on when Settings or the chat is left, and never starts a second. */
@@ -207,7 +237,7 @@ export async function signIn(mac: ThisMac, app: App): Promise<void> {
   if (now.looks[app].status === "signing") return;
   learn(mac, app, { status: "signing" });
   const look = await mac.signIn(app).catch(() => undefined);
-  now.asked[app] += 1;
+  now.asked[app] = undefined;
   // One that broke says nothing about the app, so look again.
   learn(mac, app, look ?? { status: "checking" });
   if (!look) await check(mac, app);
@@ -234,14 +264,16 @@ export function momentOf(said: string, timeZone?: string): string | undefined {
   }
 }
 
-/** "Tue 18:00", or "29 Dec 18:00" once a day's name could mean today. Null when it isn't a time. */
+/**
+ * "Tue 18:00", or "29 Dec, 18:00" once a day's name could mean today, by the person's own clock
+ * (`useLooks` draws it again when that is known). Null when it isn't a time.
+ */
 export function comesBack(until: string | undefined, now = Date.now()): string | null {
-  const at = new Date(until ?? "");
-  if (Number.isNaN(at.getTime())) return null;
-  const near = at.getTime() - now < 6 * 24 * 3_600_000;
-  const day = at.toLocaleDateString(
-    "en-GB",
-    near ? { weekday: "short" } : { day: "numeric", month: "short" },
-  );
-  return `${day} ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  const at = Date.parse(until ?? "");
+  if (Number.isNaN(at)) return null;
+  const timeZone = timeZoneNow();
+  const { time, when } = datesIn(timeZone, now);
+  // Six days, less the hour that is not there when summer time starts on one of them.
+  if (at - now >= (6 * 24 - 1) * 3_600_000) return when(at);
+  return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
 }

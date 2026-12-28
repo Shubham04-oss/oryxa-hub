@@ -14,7 +14,15 @@ import {
   turns,
 } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
@@ -24,6 +32,8 @@ import { Composer, SeatPicker } from "../composer.tsx";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
+  beginBox,
+  boxOf,
   type FilePart,
   firstLineOf,
   type Held,
@@ -34,11 +44,14 @@ import {
   type Message,
   markGone,
   newChatId,
+  putBack,
+  putBackOnce,
   type SavedChat,
   saveChat,
   type To,
   titleOf,
   touchChat,
+  unbeginBox,
 } from "../data/chats.ts";
 import {
   type AppId,
@@ -49,7 +62,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { frameChanged, loadTimeZone } from "../data/frame.ts";
+import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import {
   type App,
@@ -65,6 +78,7 @@ import {
   type Lent,
   type Look,
   momentOf,
+  noteUsedUp,
   type Seat,
   type ThisMac,
   type Work,
@@ -95,6 +109,7 @@ import {
   Loaded,
   Mascot,
   Notice,
+  useAgain,
   useLoad,
 } from "../ui.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
@@ -126,6 +141,8 @@ export function classify(error: unknown): Failure {
     if (status === 403 && code === "organization_required") return "no-organization";
     if (status === 403 && code === "person_removed") return "removed";
     if (status === 503 && code === "auth_unavailable") return "unreachable";
+    // Not the hub's own words: Cloudflare or the load balancer, while the hub is restarted.
+    if (status >= 502 && code === "http_error") return "unreachable";
     if (code === "session_stranded") return "stranded";
     if (status === 409 && code === "mac_not_connected") return "no-mac";
     if (status === 409 && code === "agent_paused") return "off";
@@ -223,11 +240,20 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
         ? "cloud"
         : undefined;
 
+/** How long after the person left the hub may still take in a message that was on its way. */
+const LATE_MS = 10_000;
+
+/** eve drops a request as its page is left, though the hub may have it. */
+const isDropped = (error: unknown) => error instanceof Error && error.name === "AbortError";
+
+/** How long a plan that is used up "for now" is taken to be so. */
+const UNTIMED_LIMIT_MS = 3_600_000;
+
 /** How long a message waits for the one writing to stop. */
 const STOP_WAIT_MS = 20_000;
 
 /** The last message this page sent: to whom, and as eve took it, once it has. */
-type Sent = { seat: Seat; as?: { deliveryId: string } };
+type Sent = { seat: Seat; message: Message; as?: { deliveryId: string } };
 /** Who is writing, or is about to: eve shows a message's turn only some time after it took it. */
 function writerOf(view: SessionView, sent: Sent | undefined): Seat | undefined {
   const seen = sent?.as && delivery(view, sent.as.deliveryId);
@@ -277,9 +303,6 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return whole;
 }
 
-/** What was in the box of a new conversation as the person left it, and whom it was to. */
-type Unsent = { draft: string; files: FilePart[]; to?: string };
-
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
@@ -288,17 +311,16 @@ export function ChatPage() {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
-  const unsent = useRef<Unsent>(undefined);
   return (
     <>
-      <OpenChat key={open ?? last} id={open ?? last} unsent={unsent} />
+      <OpenChat key={open ?? last} id={open ?? last} />
       <Outlet />
     </>
   );
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undefined> }) {
+function OpenChat({ id }: { id: string }) {
   const { learn } = useAgents();
   const person = useSession().person?.id ?? "";
   const [load, retry] = useLoad(async () => {
@@ -307,8 +329,13 @@ function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undef
     learn(id, saved.agent ?? heldIn(person, id)[0]?.agent);
     return saved;
   });
+  // The panel beside it must not go on saying Idle until its own next look.
+  const away = load.state === "unreachable";
+  useEffect(() => {
+    if (away) frameChanged();
+  }, [away]);
   if (load.state === "ready") {
-    return <Conversation id={id} saved={load.data} unsent={unsent} reopen={retry} />;
+    return <Conversation id={id} saved={load.data} reopen={retry} />;
   }
   return (
     <section className="chat" data-new>
@@ -324,8 +351,6 @@ export function Conversation(props: {
   saved: SavedChat;
   /** Opens it again as the hub has it now. */
   reopen: () => void;
-  /** Left by the one before, and for the one after. */
-  unsent?: RefObject<Unsent | undefined>;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
 }) {
@@ -359,47 +384,46 @@ export function Conversation(props: {
       notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
     },
   });
+  // Until the hub has it, or something of it waits here.
+  const isNew = useRef(!saved.session && !saved.agent && !heldIn(person, id).length);
+  const [box] = useState(() => boxOf(person, id, isNew.current));
+  /** Where what did not go is put back: another new one's, if this one never began. */
+  const home = useRef(box);
   // What waits in this tab from before. When one of these may have reached the hub already, or a file
   // was too big to keep, only the person can say what to send: all of it is in the box again.
   const [kept] = useState(() => {
     const held = heldIn(person, id);
-    const files = held.flatMap((m) => m.files);
-    const lost = files.filter((f) => !f.data).map((f) => f.filename);
-    return lost.length || held.some(hasGone)
-      ? { held: [], draft: wordsIn(held), files: files.filter((f) => f.data), lost }
-      : { held, draft: "", files: [], lost };
+    if (!held.some((m) => hasGone(m) || m.files.some((f) => !f.data))) return held;
+    putBack(box, held);
+    return [];
   });
-  // Typed to another agent and not sent, so picking this one was putting that right.
-  const [moved] = useState(() => {
-    const was = props.unsent?.current;
-    const isNew = !saved.session && !heldIn(person, id).length;
-    return isNew && was && was.to !== other.id ? was : undefined;
-  });
-  const [draft, setDraft] = useState(moved?.draft ?? kept.draft);
-  const [files, setFiles] = useState<FilePart[]>(moved?.files ?? kept.files);
-  const [lost, setLost] = useState(kept.lost);
+  const { draft, files, lost, unsure, maybeSent } = useSyncExternalStore(
+    box.listen,
+    box.now,
+    box.now,
+  );
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
   // An answer that nothing waited for any more: its card is gone, and there is nothing to try again.
   const stale = ClientError.is(agent.error) && agent.error.code === "not_asked";
   // An older version of eve ran this one, so nothing in it goes on, whatever it was in the middle of.
-  const [over, setOver] = useState(false);
+  const [stranded, setStranded] = useState(false);
   const failed = agent.error && agent.error !== settled && !stale;
-  const streamFailure = over ? "stranded" : failed ? classify(agent.error) : undefined;
-  if (streamFailure === "stranded" && !over) setOver(true);
+  const streamFailure = stranded ? "stranded" : failed ? classify(agent.error) : undefined;
+  if (streamFailure === "stranded" && !stranded) setStranded(true);
   // eve no longer follows it, but still reads it out. One open since before the update is all here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it turns out to be over.
   useEffect(() => {
     const sessionId = agent.session?.sessionId;
-    if (!over || !sessionId || agent.events.length) return;
+    if (!stranded || !sessionId || agent.events.length) return;
     const old = new Client({ baseUrl: "" }).sessions.attach(sessionId);
     // Unread, it is as before: the notice says that it is over.
     void old
       .snapshot()
       .then((whole) => agent.replaceSession(whole))
       .catch(() => {});
-  }, [over]);
+  }, [stranded]);
   /** Takes away the notice about this, and no other. */
   const settle = (failure: Failure) => {
     setSendFailure((now) => (now === failure ? undefined : now));
@@ -410,6 +434,9 @@ export function Conversation(props: {
     work: keptWork(person),
     lent: keptLent(person),
   }));
+  // What eve was given and could not send, by its words: all of it is in the box again.
+  const [returned, setReturned] = useState<readonly string[]>([]);
+  const messages = withoutReturned(agent.messages, returned);
   const viewRef = useRef(agent.view);
   viewRef.current = agent.view;
   const sent = useRef<Sent>(undefined);
@@ -447,7 +474,7 @@ export function Conversation(props: {
   // Until the hub has said how the agent is, a message goes, and the hub refuses it if it is off.
   const { off } = other;
   // What was sent while the agent is off, or another one was writing. Nothing of it is at the hub yet.
-  const [held, setHeld] = useState<readonly Held[]>(kept.held);
+  const [held, setHeld] = useState<readonly Held[]>(kept);
   // The one on its way, which the agent shows from then on.
   const [going, setGoing] = useState<string>();
   const [turnOnFailed, setTurnOnFailed] = useState(false);
@@ -509,8 +536,10 @@ export function Conversation(props: {
 
   const lastInLine = useRef<Promise<unknown>>(undefined);
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
-  async function send(message: Message, to: To, leaving = () => {}) {
+  async function send(message: Message & { id?: string }, to: To, leaving = () => {}) {
     const { text, files } = message;
+    // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
+    const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
     // Each goes after the one before, however long the hub takes over either.
     const before = lastInLine.current;
     let next = () => {};
@@ -519,7 +548,12 @@ export function Conversation(props: {
     });
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
-      await touchChat(id, firstLineOf(message), other.id);
+      await touchChat(id, firstLineOf(message), other.id).catch((error) => {
+        if (isNew.current && !heldIn(person, id).length)
+          home.current = unbeginBox(person, id, home.current);
+        throw error;
+      });
+      isNew.current = false;
       await before;
       const taken = await authed(async () => {
         await makeWay(to.seat);
@@ -528,7 +562,7 @@ export function Conversation(props: {
           "x-oryxa-seat": to.seat,
           ...(to.work === "mac" && { "x-oryxa-work": to.work }),
         };
-        const mine: Sent = { seat: to.seat };
+        const mine: Sent = { seat: to.seat, message };
         sent.current = mine;
         // eve refuses words that are empty, so files alone go alone. For our cloud nothing is said.
         const going = agent.send(
@@ -542,6 +576,7 @@ export function Conversation(props: {
           return taken;
         } catch (error) {
           if (sent.current === mine) sent.current = undefined;
+          setReturned((now) => [...now, asUnsent(message)]);
           throw error;
         }
       });
@@ -550,17 +585,16 @@ export function Conversation(props: {
       // Removed on another Mac: read again, so what is tried next is for the one shown.
       if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
+      // Come back to before this, the page has put one that waited in the box: it is there already.
+      if (isDropped(error) && !(message.id && box.given.has(message.id)))
+        box.put(({ unsure }) => ({
+          unsure: [...unsure, { message, seen, left: Date.now() }],
+        }));
       throw error;
     } finally {
       next();
     }
   }
-
-  /** What did not go through is back in the box, before whatever was typed meanwhile. */
-  const giveBack = (unsent: readonly Message[]) => {
-    setDraft((now) => [wordsIn(unsent), now].filter(Boolean).join("\n\n"));
-    setFiles((now) => [...unsent.flatMap((m) => m.files), ...now]);
-  };
 
   /** Whoever is shown as this is asked, a pick made just before included. */
   const picked = (): To => ({
@@ -573,10 +607,14 @@ export function Conversation(props: {
     const who = writing();
     const later = off || held.length || stopping.current || (who && who !== to.seat);
     setSendFailure(undefined);
-    setLost([]);
+    beginBox(person, id, box);
+    box.put(() => ({ lost: [], maybeSent: false }));
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!later) return send(message, to).catch(() => giveBack([message]));
+    if (!later)
+      return send(message, to).catch((error) => {
+        if (!isDropped(error)) putBack(home.current, [message]);
+      });
     const at = new Date().toISOString();
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
@@ -593,7 +631,7 @@ export function Conversation(props: {
     if (!first || sending.current || agent.status === "resuming") return;
     // Its agent is gone, and what was written to one is not for another: it is the person's to send.
     if (other.ready && first.agent && first.agent !== other.id) {
-      giveBack(held);
+      putBack(box, held);
       setHeld([]);
       return held.forEach(markGone);
     }
@@ -620,7 +658,9 @@ export function Conversation(props: {
       } catch (error) {
         sending.current = false;
         setSendFailure(classify(error));
-        giveBack(all.current);
+        // One that was dropped on its way is not for the box until that is sure.
+        if (isDropped(error)) box.given.add(first.id);
+        putBack(box, all.current);
         setHeld([]);
         // Still kept, since leaving the page fails it too. It is the person's to send from now on.
         all.current.forEach(markGone);
@@ -628,10 +668,60 @@ export function Conversation(props: {
     })();
   });
 
+  // What was on its way as the person left: in the chat until the hub shows it or has had the time to.
+  const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
+  const [looked, setLooked] = useState(false);
+  useEffect(() => {
+    // Something that eve has and has not begun with counts as busy too.
+    if (!unsure.length || agent.status !== "idle" || streamFailure === "unreachable") return;
+    if (pending.length && saved.session && !looked) {
+      const wait = Math.max(...pending.map(({ left }) => left)) + LATE_MS - Date.now();
+      const done = () => setLooked(true);
+      const look = setTimeout(() => void agent.resume().then(done, done), Math.max(0, wait));
+      return () => clearTimeout(look);
+    }
+    // The hub has these, so a reload must not bring them back.
+    const came = unsure.flatMap((u) => (pending.includes(u) ? [] : [u.message.id]));
+    const kept = heldIn(person, id);
+    if (kept.some((m) => came.includes(m.id)))
+      keepHeld(
+        person,
+        id,
+        kept.filter((m) => !came.includes(m.id)),
+      );
+    box.put(() => ({ unsure: [], maybeSent: pending.length > 0 }));
+    putBack(
+      box,
+      pending.map(({ message: { text, files } }) => ({ text, files })),
+    );
+  });
+  const here = [...pending.map(({ message }) => message), ...held.filter((m) => m.id !== going)];
+
+  /** The person's last message, to send once more. eve keeps of a file its name alone. */
+  const lastSaid = (): Message | undefined => {
+    const last = messages.findLast((m) => m.role === "user");
+    if (!last) return;
+    const text = textOf(last);
+    const files = last.parts.flatMap((p) => (p.type === "file" ? [p] : []));
+    const mine = sent.current;
+    if (
+      mine?.as &&
+      mine.message.text === text &&
+      mine.message.files.length === files.length &&
+      delivery(agent.view, mine.as.deliveryId)?.turnId === last.metadata?.turnId
+    )
+      return mine.message;
+    return {
+      text,
+      files: files.map(({ mediaType, filename = mediaType }) => {
+        return { type: "file", data: "", mediaType, filename };
+      }),
+    };
+  };
+
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
-    setDraft("");
-    setFiles([]);
+    box.put(() => ({ draft: "", files: [] }));
     say({ text: draft.trim(), files });
   };
 
@@ -658,8 +748,24 @@ export function Conversation(props: {
       .catch(() => {});
   });
 
+  // Asked first, as catching up closes the box meanwhile. What the person sent is theirs to try again.
+  const cutOff = streamFailure === "unreachable" && !sendFailure;
+  const goesBack = useRef(cutOff);
+  // Not once the page is left: that would open the stream of a chat nobody looks at.
+  useEffect(() => {
+    goesBack.current = cutOff;
+    return () => {
+      goesBack.current = false;
+    };
+  }, [cutOff]);
+  useAgain(cutOff, () => {
+    void hubReachable()
+      .then((is) => (is && goesBack.current ? agent.resume() : undefined))
+      .catch(() => {});
+  });
+
   const prompts = openInteractions(agent.view).filter(
-    (p) => !over && p.request.kind !== "sign-in" && p.answer === undefined,
+    (p) => !stranded && p.request.kind !== "sign-in" && p.answer === undefined,
   );
 
   // Says that something waits for the person, once, and never for what waited already when this
@@ -699,7 +805,7 @@ export function Conversation(props: {
 
   const mac = window.thisMac;
   const looks = useLooks(mac);
-  const last = agent.messages.at(-1);
+  const last = messages.at(-1);
   const broke = brokeOff(last);
   // Whether that one can go on may be another matter after a reply, and the Mac knows more than the
   // reply says: until when, or that the app is not there at all.
@@ -720,30 +826,33 @@ export function Conversation(props: {
       .then((name) => setZone({ name }));
   }, [named]);
   const until = named && zone ? momentOf(named, zone.name) : undefined;
-  useHasCome(until);
+  // The Mac may not know it any more, and all that shows how the app stands asks there.
+  const lentFor = pick.lent && pick.seat !== "cloud" ? pick.seat : undefined;
+  // ponytail: one that names no time counts for an hour after its reply, for nobody knows better. An
+  // old chat's word would mark a plan that works again, in Tools and Settings too.
+  const reply = turn(agent.view, last?.metadata?.turnId ?? "");
+  const over = Date.parse(reply?.endedAt ?? "");
+  const isOld = useHasCome(over ? new Date(over + UNTIMED_LIMIT_MS).toISOString() : undefined);
+  const counts = broke?.until ? until : reply && !isOld;
+  const ranOut = broke?.why === "limit" && counts ? broke.app : undefined;
+  const usedUp = lentFor ?? ranOut;
+  const usedUntil = lentFor ? pick.lent?.until : until;
+  useLayoutEffect(() => {
+    noteUsedUp(mac, usedUp && { app: usedUp, until: usedUntil });
+    return () => noteUsedUp(mac, undefined);
+  }, [usedUp, usedUntil]);
   const own =
     mac && pick.seat !== "cloud"
-      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke : undefined, pick.lent, until)
+      ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke.why : undefined, pick.lent)
       : undefined;
 
-  const unsent = props.unsent;
-  const leaves = useRef<Unsent>(undefined);
-  const begun = saved.session || held.length || agent.messages.length;
-  leaves.current = begun ? undefined : { draft, files, to: other.id };
-  useEffect(
-    () => () => {
-      if (unsent) unsent.current = leaves.current;
-    },
-    [unsent],
-  );
-
   // What their own Claude or Codex asked, which their next message answers.
-  const { open } = withAsks(agent.messages, held);
+  const { open } = withAsks(messages, [...pending.map(({ message }) => message), ...held]);
   const waits = prompts.length > 0 || !!open;
 
-  const working = !over && agent.status === "busy";
-  const running = over ? undefined : activeTurn(agent.view);
-  const browser = lastBrowser(agent.messages);
+  const working = !stranded && agent.status === "busy";
+  const running = stranded ? undefined : activeTurn(agent.view);
+  const browser = lastBrowser(messages);
   // A page in the Mac app's own Browser has no picture to send for: the app draws it.
   const onMac = browser?.id === "mac";
   // ponytail: before its first step, a turn begun elsewhere counts as the pick's, a moment's guess.
@@ -752,11 +861,7 @@ export function Conversation(props: {
   const began = useRef({ turn: running?.turnId, work: pick.work });
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
-  const canAnswer =
-    who === "cloud" ||
-    writer !== undefined ||
-    // The Mac may have forgotten that it is used up.
-    (looks[who].status === "ready" && own?.is !== "limit");
+  const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
   useAgentDoing(
     waits ? "waiting" : working ? "working" : undefined,
     onMac,
@@ -766,7 +871,7 @@ export function Conversation(props: {
       : { seat: who, work: canPickWork() ? began.current.work : "mac", answers: canAnswer },
   );
   const macBrowser = window.thisMac?.browser;
-  const heldBrowser = latestHeldBrowser(agent.messages, givenBackCalls);
+  const heldBrowser = latestHeldBrowser(messages, givenBackCalls);
   // Even when a chat has never completed a browser step (e.g. PageHeld in Chat B after Take over
   // in Chat A), "current" resolves to the person's own VM so Give back and Open live view work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
@@ -782,13 +887,13 @@ export function Conversation(props: {
       ? undefined
       : () => panel.show("computer");
   // The mouse is only ever the cloud computer's, wherever the last page was.
-  const atComputer = agent.messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
+  const atComputer = messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
   // Before its first page is there, one that is asked for from this Mac is opened on it.
   const watch = !atComputer && (onMac || (!browser && macBrowser)) ? watchMac : watchComputer;
 
   // Refresh app connection states on mount and whenever this window regains focus while a
   // connect_app card is waiting in the thread, so returning from OAuth switches it to Carry on.
-  const pendingConnectApps = pendingConnectAppIds(agent.messages, dismissedConnects);
+  const pendingConnectApps = pendingConnectAppIds(messages, dismissedConnects);
   const pendingConnectKey = pendingConnectApps.join(",");
   useEffect(() => {
     if (!pendingConnectKey) return;
@@ -819,7 +924,7 @@ export function Conversation(props: {
       <ChatView
         name={other.name}
         to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
-        messages={agent.messages}
+        messages={messages}
         working={working}
         // Waiting only on a card, its buttons are the way to stop.
         canStop={running !== undefined && (working || !prompts.length)}
@@ -870,8 +975,9 @@ export function Conversation(props: {
             )
             .finally(() => setGivingBack(false));
         }}
-        held={held.filter((m) => m.id !== going)}
+        held={here}
         lost={lost}
+        maybeSent={maybeSent}
         off={off}
         turnOnFailed={turnOnFailed}
         onTurnOn={() => {
@@ -915,20 +1021,30 @@ export function Conversation(props: {
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}
         draft={draft}
-        onDraft={setDraft}
+        onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
         files={files}
-        onAttach={(more) => setFiles((now) => [...now, ...more])}
-        onRemove={(index) => setFiles((now) => now.filter((_, n) => n !== index))}
+        onAttach={(more) => box.put(({ files }) => ({ files: [...files, ...more] }))}
+        onRemove={(index) =>
+          box.put((now) => {
+            const files = now.files.filter((_, n) => n !== index);
+            return { files, maybeSent: now.maybeSent && !!(now.draft || files.length) };
+          })
+        }
         onSend={sendBox}
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
-            if (!draft.trim() && !files.length) return setSendFailure(undefined);
-            return sendBox();
+            if (draft.trim() || files.length) return sendBox();
+            settle(sendFailure);
+            // A reply may have been under way as the hub went, which nothing else goes back to now.
+            if (streamFailure !== "unreachable" || !agent.session) return;
           }
           if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
-          const last = textOf(agent.messages.findLast((m) => m.role === "user"));
-          if (last) say({ text: last, files: [] });
+          // Said and done, so that a second press does not send it twice.
+          setSettled(agent.error);
+          const last = lastSaid();
+          if (last?.files.some((f) => !f.data)) return putBackOnce(box, last);
+          if (last?.text || last?.files.length) say(last);
         }}
         onStop={() => void stop().catch(() => {})}
         onSignOut={session.signOut}
@@ -985,26 +1101,22 @@ type OwnLine = {
 /** What there is to say of the app they picked: that it can't answer, or who does for it. */
 function ownLine(
   look: Look,
-  broke: ReturnType<typeof brokeOff>,
+  /** Why the last reply broke off, if it did. */
+  broke: NonNullable<ReturnType<typeof brokeOff>>["why"] | undefined,
   lent: Lent | undefined,
-  /** The time that `broke` gave. */
-  until: string | undefined,
 ): OwnLine | undefined {
   if (lent && !hasCome(lent.until)) return { is: "lent", look, until: lent.until };
-  const usedUp = broke?.why === "limit";
-  if (look.status === "limit") return { is: "limit", look, until: look.until, said: usedUp };
-  const said = broke?.why === "signed_out";
+  const said = broke === "signed_out";
   switch (look.status) {
+    case "limit":
+      return { is: "limit", look, until: look.until, said: broke === "limit" };
     case "signed_out":
     case "signing":
     case "not_installed":
     case "too_old":
       return { is: "needs", look, said };
     case "ready":
-      if (said) return { is: "back", look, said };
-      // The Mac forgets it, at once or when it is started again, and the reply alone knows.
-      if (usedUp && (broke.until ? until && !hasCome(until) : true))
-        return { is: "limit", look: { status: "limit", until }, until, said: true };
+      return said ? { is: "back", look, said } : undefined;
   }
 }
 
@@ -1053,14 +1165,33 @@ function OwnNotice(props: {
   }
 }
 
-const wordsIn = (messages: readonly Message[]) =>
-  messages
-    .map((m) => m.text)
-    .filter(Boolean)
-    .join("\n\n");
-
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+
+/** The words eve shows of a message that it has not sent, with its files among them. */
+const asUnsent = ({ text, files }: Message) =>
+  [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
+
+/** How often the person has said this, as eve shows it. */
+const timesIn = (messages: readonly EveMessage[], message: Message) =>
+  messages.filter(({ role, parts, metadata }) => {
+    if (role !== "user" || metadata?.status === "failed") return false;
+    const said = parts.flatMap((p) => {
+      if (p.type === "text") return p.text || [];
+      return p.type === "file" ? `[file: ${p.filename}]` : [];
+    });
+    return said.join("\n") === asUnsent(message);
+  }).length;
+
+/** Without those that are in the box again: eve goes on showing them, one for every try. */
+function withoutReturned(messages: readonly EveMessage[], returned: readonly string[]) {
+  const left = [...returned];
+  return messages.filter((message) => {
+    const at = message.metadata?.status === "failed" ? left.indexOf(textOf(message)) : -1;
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
 export function wordsOf({ request: { title, prompt }, call }: Asked): {
@@ -1489,6 +1620,8 @@ export function ChatView(props: {
   held: readonly Message[];
   /** The files too big to keep in this tab, which the person has to attach again. */
   lost?: readonly string[];
+  /** What is in the box may have been sent already. */
+  maybeSent?: boolean;
   off: boolean;
   turnOnFailed?: boolean;
   onTurnOn: () => void;
@@ -1640,12 +1773,11 @@ export function ChatView(props: {
     return (
       <section className="chat" data-new>
         <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
-          Not available.
+          You are no longer in this team.
         </Notice>
       </section>
     );
-  const blocked =
-    props.resuming || props.failure === "stranded" || props.failure === "no-organization";
+  const blocked = props.failure === "stranded" || props.failure === "no-organization";
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the card, replace "Working".
   const thinking = props.working && !inline.length && !lines.some(({ row }) => row?.live);
@@ -1675,6 +1807,11 @@ export function ChatView(props: {
           again.
         </Notice>
       )}
+      {props.maybeSent && (
+        <Notice role="alert">
+          This may have been sent. If you send it again, it may run twice.
+        </Notice>
+      )}
       <Composer
         box={box}
         to={props.to ?? "your agent"}
@@ -1688,7 +1825,8 @@ export function ChatView(props: {
         onStop={props.onStop}
         seat={props.seat}
         blocked={blocked}
-        waits={waits}
+        // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
+        waits={waits || props.resuming}
         waiting={
           awayCard && {
             says: awayCard.says,
@@ -1875,7 +2013,7 @@ function FailureNotice(props: {
     case "no-mac":
       return (
         <Notice role="alert" loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
-          Your Mac app isn't connected right now.
+          This Mac is not connected to the hub right now.
         </Notice>
       );
     // Never by itself: our cloud costs money, and the rest comes when the Mac wakes.

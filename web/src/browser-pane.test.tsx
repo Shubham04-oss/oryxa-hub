@@ -194,7 +194,7 @@ describe("where the computer is shown", () => {
   async function show(
     answer: Answer = live,
     given = vi.fn(),
-    { used = true, turned = (): Response => Response.json({ ok: true }) } = {},
+    { used = true, turned = (): Response | Promise<Response> => Response.json({ ok: true }) } = {},
   ) {
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -436,7 +436,44 @@ describe("where the computer is shown", () => {
     expect(document.activeElement).toBe(named("button", "Small window"));
   });
 
+  it("the keyboard is on the computer itself once it wakes, whoever woke it", async () => {
+    let asleep = true;
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()));
+    for (const wakes of [() => press("button", "Wake it"), () => act(async () => use("call_2"))]) {
+      asleep = true;
+      await watch();
+      await act(async () => named("button", "Wake it")?.focus());
+      asleep = false;
+      await wakes();
+      expect(where()).toBe("panel");
+      const here = document.activeElement;
+      expect(here?.getAttribute("aria-label")).toBe("Your cloud computer");
+      expect(here?.contains(document.querySelector("#live"))).toBe(true);
+      // Nothing is pressed by Space or Return there, and the page's `inert` would let go of it.
+      expect(here?.closest("button, [inert]")).toBeNull();
+      await press("button", "Stop the computer");
+      await press("button", "Stop");
+    }
+  });
+
   const says = () => document.querySelector("aside")?.textContent;
+
+  it("says that it is waking up for as long as that takes, and asks again if it did not", async () => {
+    let answer: (hub: Response) => void = noop;
+    const turned = () => new Promise<Response>((done) => (answer = done));
+    await show(() => refused(404, "browser_not_found"), vi.fn(), { turned });
+    await watch();
+    await act(async () => named("button", "Wake it")?.focus());
+    await press("button", "Wake it");
+    expect(says()).toContain("Waking up");
+    expect(says()).not.toContain("Asleep");
+    expect(named("button", "Wake it")).toBeUndefined();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Your cloud computer");
+    await act(async () => answer(refused(503, "browser_unavailable")));
+    expect(says()).toContain("Asleep");
+    expect(says()).toContain("That did not work. Try again.");
+    expect(named("button", "Wake it")).toBeDefined();
+  });
 
   it("says that it is in the small window, or asleep", async () => {
     vi.useFakeTimers();
@@ -463,6 +500,25 @@ describe("where the computer is shown", () => {
     expect(where()).toBe("nowhere");
   });
 
+  it("is called live in the small window only while its picture is", async () => {
+    let answer: Answer = live;
+    await show(() => answer());
+    await watch();
+    await press("button", "Small window");
+    await act(async () => panel.pick("computer"));
+    expect(says()).toContain("Your computer is still live there.");
+    answer = () => refused(502, "browser_unavailable");
+    vi.useFakeTimers();
+    await act(async () => picture.lose());
+    expect(says()).toContain("It is in the small window.");
+    expect(says()).not.toContain("live");
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(document.querySelector(".small-window")?.textContent).toContain(
+      "Cannot show the computer.",
+    );
+    expect(says()).toContain("It is in the small window.");
+  });
+
   it("asleep while in the small window, it says so there, and wakes there", async () => {
     vi.useFakeTimers();
     let asleep = false;
@@ -485,6 +541,43 @@ describe("where the computer is shown", () => {
     await press("button", "Wake it", small);
     expect(calls).toContain('PUT {"on":true}');
     expect(where()).toBe("small window");
+  });
+
+  it("waking in the small window, it says so and keeps the keyboard, also when it did not", async () => {
+    let asleep = true;
+    let answer: (hub: Response) => void = noop;
+    const turned = () => new Promise<Response>((done) => (answer = done));
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()), vi.fn(), { turned });
+    await watch();
+    await act(async () => panel.setPip(true));
+    const small = document.querySelector(".small-window") as HTMLElement;
+    const said = () => small.querySelector("[role=status]")?.textContent;
+    expect(said()).toBe("Asleep");
+    await act(async () => named("button", "Wake it")?.focus());
+    await press("button", "Wake it", small);
+    const box = small.querySelector(".asleep");
+    expect(said()).toBe("Waking up");
+    expect(document.activeElement).toBe(box);
+    await act(async () => answer(refused(503, "browser_unavailable")));
+    expect(said()).toBe("Asleep");
+    expect(document.activeElement).toBe(box);
+    await press("button", "Wake it", small);
+    asleep = false;
+    await act(async () => answer(Response.json({ ok: true })));
+    expect(where()).toBe("small window");
+    expect(document.activeElement).toBe(named("button", "Move the small window"));
+  });
+
+  it("waking in the small window takes the keyboard from nowhere else", async () => {
+    const turned = () => new Promise<Response>(noop);
+    await show(() => refused(404, "browser_not_found"), vi.fn(), { turned });
+    await watch();
+    await act(async () => panel.setPip(true));
+    const back = named("button", "Back to the panel");
+    await act(async () => back?.focus());
+    await press("button", "Wake it");
+    expect(document.querySelector(".small-window")?.textContent).toContain("Waking up");
+    expect(document.activeElement).toBe(back);
   });
 
   it("an old conversation's computer is known to be asleep before anyone looks", async () => {

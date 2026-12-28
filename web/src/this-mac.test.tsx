@@ -3,6 +3,7 @@
 // change only there. The rest of the tab is tested in settings.test.tsx.
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { type Session, SessionProvider } from "./auth.tsx";
 import {
   type Check,
   check,
@@ -47,7 +48,13 @@ function bridge() {
     }),
   } satisfies ThisMac;
 }
-const show = (mac: ThisMac) => draw(<ThisMacTab mac={mac} />);
+const session = { person: { id: "p1" } } as unknown as Session;
+const show = (mac: ThisMac) =>
+  draw(
+    <SessionProvider value={session}>
+      <ThisMacTab mac={mac} />
+    </SessionProvider>,
+  );
 const alerts = (page: HTMLElement) =>
   [...page.querySelectorAll("[role=alert]")].map((el) => el.textContent);
 

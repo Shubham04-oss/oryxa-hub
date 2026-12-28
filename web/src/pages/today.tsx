@@ -2,7 +2,9 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { isCode } from "../data/auth.ts";
+import { useTimeZone } from "../data/frame.ts";
 import type { OpenItem } from "../data/inbox.ts";
+import { datesIn } from "../data/settings.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
 import {
   type Answer,
@@ -38,6 +40,7 @@ export function TodayView(props: {
   states: Record<string, AnswerState>;
   onAnswer: (id: string, answer: Answer) => void;
 }) {
+  const dates = datesIn(useTimeZone());
   return (
     <div className="page">
       <h1>Today</h1>
@@ -46,7 +49,7 @@ export function TodayView(props: {
           <>
             <Waiting items={waiting} states={props.states} onAnswer={props.onAnswer} />
             <section className="section" aria-labelledby="brief-heading">
-              <h2 id="brief-heading">Today's brief</h2>
+              <h2 id="brief-heading">Today’s brief</h2>
               {brief ? (
                 <>
                   <ul className="card rows">
@@ -81,7 +84,7 @@ export function TodayView(props: {
                         </Link>
                         <span className="caption finished-words">{chat.summary}</span>
                       </span>
-                      <span className="caption" title={new Date(chat.at).toLocaleString()}>
+                      <span className="caption" title={dates.when(Date.parse(chat.at))}>
                         {waited(chat.at)} ago
                       </span>
                     </li>
@@ -157,11 +160,13 @@ function Waiting(props: {
   onAnswer: (id: string, answer: Answer) => void;
 }) {
   const { items } = props;
-  const [item, show] = useShown(items);
+  const [item, show] = useShown(items, props.states);
   const total = items.length;
+  // -1 for one answered elsewhere: it is shown, and no longer one of them.
   const at = item ? items.indexOf(item) : 0;
+  const others = at < 0 ? total : total - 1;
   const [place, kept] = useKeyboardKept();
-  const step = (by: number) => show(items[(at + by + total) % total]?.id);
+  const step = (by: number) => show(items[(Math.max(at, by < 0 ? 0 : -1) + by + total) % total]);
   return (
     <section
       className="section"
@@ -174,11 +179,13 @@ function Waiting(props: {
         <h2 id="waiting-heading">
           Waiting on you {total > 0 && <span className="needs-count">{total}</span>}
         </h2>
-        {total > 1 && (
+        {others > 0 && (
           <span className="deck-nav">
-            <span className="caption" aria-live="polite">
-              {at + 1} of {total}
-            </span>
+            {at >= 0 && (
+              <span className="caption" aria-live="polite">
+                {at + 1} of {total}
+              </span>
+            )}
             <IconButton label="Previous" icon="back" onClick={() => step(-1)} />
             <IconButton label="Next" icon="forward" onClick={() => step(1)} />
           </span>
@@ -189,7 +196,9 @@ function Waiting(props: {
           <OpenItemCard
             key={item.id}
             item={item}
-            behind={total - 1}
+            behind={others}
+            // Previous and Next are higher than the heading they stand beside.
+            moved={others > 0}
             state={props.states[item.id]}
             onAnswer={(given) => props.onAnswer(item.id, given)}
           />

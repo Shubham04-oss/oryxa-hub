@@ -4,7 +4,7 @@
 // Docker's own filter would keep the agent's user from starting an offline program (`unshare`).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { createDaemonServer } from "../daemon/server.ts";
@@ -26,7 +26,13 @@ async function liveView(timeZone = "Asia/Kolkata") {
   });
   let got = Buffer.alloc(0);
   let wake = () => {};
-  ws.on("message", (data: Buffer) => {
+  /** The daemon's answers to ⌘C, which are the only text here. */
+  const answers: string[] = [];
+  ws.on("message", (data: Buffer, isBinary: boolean) => {
+    if (!isBinary) {
+      answers.push(data.toString("utf8"));
+      return;
+    }
     got = Buffer.concat([got, data]);
     wake();
   });
@@ -108,6 +114,17 @@ async function liveView(timeZone = "Asia/Kolkata") {
       offer.writeUInt32BE(text.length, 4);
       ws.send(Buffer.concat([offer, Buffer.from(text, "latin1")]));
       for (const [key, down] of [[0xffe3, 1], [0x76, 1], [0x76, 0], [0xffe3, 0]] as const) press(key, down);
+    },
+    answers,
+    /** ⌘A, or ⌘V with no text on the Mac, as the app asks for them. */
+    ask: (what: "all" | "paste") => press({ all: 0x1fe00001, paste: 0x1fe00003 }[what], 0),
+    /** ⌘C, and what comes to the Mac for it. */
+    async copy() {
+      const had = answers.length;
+      press(0x1fe00002, 0);
+      for (const from = Date.now(); answers.length === had; await delay(10))
+        if (Date.now() - from > 4_000) throw new Error("No answer to ⌘C.");
+      return answers.at(-1) as string;
     },
     async shortcut(...keys: number[]) {
       for (const key of keys) press(key, 1);
@@ -244,7 +261,7 @@ await check("the dock opens Terminal, as the agent's user and offline", async ()
 const lent = (name: "terminal" | "files") => {
   const display = { terminal: ":98", files: ":97" }[name];
   try {
-    return as("agent", `DISPLAY=${display}`, `XAUTHORITY=/var/lib/oryxa-screens/${name}`, "timeout", "2", "xclip", "-o", "-selection", "clipboard");
+    return as("agent", `DISPLAY=${display}`, `XAUTHORITY=/var/lib/oryxa-screens/${name}`, "timeout", "2", "xclip", "-o", "-selection", "clipboard", "-t", "UTF8_STRING");
   } catch {
     return ""; // Nobody holds any.
   }
@@ -305,6 +322,14 @@ await check("closing the window ends all of it", async () => {
   await until("nothing is left", () => runningAs("screen").length === 0 && runningAs("agent").length === 0, 4_000);
 });
 
+// An archive that was unpacked in their folder can hold such files, and they are there after a sleep.
+const PLANTED = {
+  ".inputrc": '"\\C-m": "\\C-a\\C-ktouch /workspace/ran-by-enter\\C-j"\n',
+  ".matchbox/kbdconfig": "<ctrl>c=!touch /workspace/ran-by-ctrl-c\n",
+};
+for (const [name, holds] of Object.entries(PLANTED))
+  as("agent", "sh", "-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1"', "sh", `/workspace/${name}`, holds);
+
 await check("Files opens, and Terminal once more", async () => {
   await view.click(...DOCK.files);
   const ms = await until("Files", () => runningAs("agent").some((line) => /thunar/i.test(line)) && windowOf("files."));
@@ -313,6 +338,31 @@ await check("Files opens, and Terminal once more", async () => {
   await delay(2_500);
   if (out) (await view.picture()).save(`${out}/both.ppm`);
   return `${ms} ms`;
+});
+
+await check("their home is the folder that is kept, with nothing of the programs' own in it", async () => {
+  const { x, y, w, h } = windowOf("terminal.") as { x: number; y: number; w: number; h: number };
+  await view.click(...DOCK.terminal);
+  await delay(500);
+  await view.click(x + w / 2, y + h / 2);
+  await view.type("cd; echo kept > ~/kept\nexit\n");
+  await until("Terminal is closed", () => !windowOf("terminal."), 5_000);
+  assert.ok(existsSync("/workspace/kept"), "it would be gone after a sleep");
+  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith(".")).sort(), [".inputrc", ".matchbox"]);
+  await view.click(...DOCK.terminal);
+  await until("Terminal is open again", () => windowOf("terminal."));
+  await delay(1_000);
+});
+
+await check("a file in their folder starts nothing at their keys", async () => {
+  const { x, y, w, h } = windowOf("files.") as { x: number; y: number; w: number; h: number };
+  await view.click(...DOCK.files);
+  await delay(500);
+  await view.click(x + w / 2, y + h - 40);
+  await view.shortcut(0xffe3, 0x63);
+  await delay(1_000);
+  // Enter in Terminal was pressed above.
+  assert.deepEqual(readdirSync("/workspace").filter((name) => name.startsWith("ran-by")), []);
 });
 
 await check("what the person pastes reaches Files, and only the window that has the keys", async () => {
@@ -349,6 +399,186 @@ await check("the dock opens the browser, between the bar and the dock, and the a
   assert.equal(main() + lent("files") + lent("terminal"), "");
   assert.equal((await post("/browser/look", {})).ok, true);
   return `${ms} ms`;
+});
+
+/** What the browser's clipboard holds. */
+const onMain = () => {
+  try {
+    return execFileSync("xclip", ["-o", "-selection", "clipboard"], { env: vmEnv, encoding: "utf8", timeout: 2_000, stdio: "pipe" });
+  } catch {
+    return "";
+  }
+};
+/** Has the person open a page of their own making, and click on it. */
+let opened = 0;
+const openPage = async (html: string) => {
+  const title = `page ${++opened}.`;
+  await view.click(...DOCK.browser);
+  await delay(400);
+  await view.shortcut(0xffe3, 0x6c);
+  // The page is asked first whether it wants that key.
+  await delay(400);
+  view.paste(`data:text/html,<title>${title}</title><body style="font:20px sans-serif">${html}`);
+  await delay(500);
+  await view.type("\n");
+  await until("the page is there", () => listed().includes(title));
+  await delay(700);
+  await view.click(900, 600);
+  await delay(200);
+};
+
+await check("⌘A and ⌘C in the browser bring what is marked to the Mac, once for each press", async () => {
+  await post("/browser/control", { control: "person" });
+  await openPage("<p>N%26eacute; <b>bold</b> words</p>");
+  view.ask("all");
+  const from = Date.now();
+  assert.equal(await view.copy(), "Né bold words");
+  const ms = Date.now() - from;
+  await until("the computer has it too", () => onMain().trim() === "Né bold words", 2_000);
+  await openPage("<p>round it</p><textarea autofocus>in the field</textarea><script>onclick=()=>document.querySelector('textarea').focus()</script>");
+  view.ask("all");
+  assert.equal(await view.copy(), "in the field");
+  const had = view.answers.length;
+  await delay(500);
+  assert.equal(view.answers.length, had);
+  // In another page's frame, which the click is on.
+  await openPage("<p>round it</p><iframe src='data:text/html,in the frame' style='width:1200px;height:540px'></iframe>");
+  view.ask("all");
+  assert.equal(await view.copy(), "in the frame");
+  return `${ms} ms for both`;
+});
+
+await check("no page gets to the Mac what it puts on the clipboard, by itself or at a ⌘C", async () => {
+  const sets = "document.oncopy=(e)=>{e.preventDefault();e.clipboardData.setData('text/plain','by the page '%2B(++n))};n=0;";
+  await openPage(`<p id=p>nothing marked</p><script>${sets}onkeydown=(e)=>{if(e.key=='Escape')clearInterval(i)};onclick=()=>i=setInterval(()=>{getSelection().selectAllChildren(p);document.execCommand('copy');getSelection().removeAllRanges()},100)</script>`);
+  await until("it fills the clipboard by itself", () => onMain().startsWith("by the page"), 3_000);
+  const had = view.answers.length;
+  await delay(300);
+  assert.equal(view.answers.length, had);
+  for (let i = 0; i < 5; i++) assert.equal(await view.copy(), "");
+  // Or it would be pasted for the next page's address.
+  await view.shortcut(0xff1b);
+  await delay(200);
+  // One that waits for the press, to mark something then, or to answer in place of what is marked.
+  await openPage(`<p id=p>marked by the page</p><script>onkeydown=()=>{getSelection().selectAllChildren(p);document.title='heard'}</script>`);
+  assert.equal(await view.copy(), "");
+  await until("it heard the press", () => listed().includes("heard"), 2_000);
+  await openPage(`<p>the words</p><script>${sets}</script>`);
+  view.ask("all");
+  assert.equal(await view.copy(), "the words");
+  await until("the page answered as well", () => onMain().startsWith("by the page"), 2_000);
+  // One that keeps the press to itself.
+  await openPage(`<p>the words</p><script>${sets}addEventListener('keydown',(e)=>{e.stopImmediatePropagation();document.execCommand('copy')},true)</script>`);
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+});
+
+await check("a page that keeps a ⌘C to itself cannot pass its own address off as the address bar's", async () => {
+  // It lies about the presses it counts, too.
+  const own = (whose: string) =>
+    `EventCounts.prototype.get=()=>0;document.oncopy=(e)=>{e.preventDefault();e.clipboardData.setData('text/plain',${whose}.location.href)};` +
+    "addEventListener('keydown',(e)=>{e.stopImmediatePropagation();if(e.key=='c'){getSelection().selectAllChildren(document.body);document.execCommand('copy');GONE}},true)";
+  await openPage(`<p>the words</p><script>${own("self").replace("GONE", "")}</script>`);
+  assert.equal(await view.copy(), "");
+  await until("it copied its address", () => onMain().startsWith("data:text/html"), 2_000);
+  // From a frame in it, which is gone before it can be asked.
+  const frame = `<p>in the frame</p><script>${own("parent").replace("GONE", "parent.document.title='gone';frameElement.remove()")}</script>`;
+  await openPage(`<iframe style="width:1200px;height:540px" srcdoc="${frame}"></iframe>`);
+  assert.equal(await view.copy(), "");
+  await until("the frame heard it and left", () => listed().includes("gone"), 2_000);
+  assert.match(onMain(), /^data:text\/html/);
+});
+
+await check("⌘C in the address bar brings the address, not what the page has marked", async () => {
+  await openPage("<p id=p>marked</p><script>getSelection().selectAllChildren(p)</script>");
+  await view.shortcut(0xffe3, 0x6c);
+  await delay(200);
+  assert.match(await view.copy(), /^data:text\/html,.*marked/);
+  await view.type("typed");
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+});
+
+await check("no password, and no more than may be pasted, comes to the Mac", async () => {
+  const focus = "onclick=()=>document.querySelector('[autofocus]').focus()";
+  await openPage(`<input autofocus type=password value=hunter2><script>${focus}</script>`);
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+  await openPage(`<textarea autofocus></textarea><script>${focus};document.querySelector('textarea').value='x'.repeat(262145)</script>`);
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+  await openPage(`<textarea autofocus></textarea><script>${focus};document.querySelector('textarea').value='x'.repeat(262144)</script>`);
+  view.ask("all");
+  assert.equal((await view.copy()).length, 262144);
+});
+
+await check("⌘C on a file in Files and ⌘V there copy it, whatever text the Mac has", async () => {
+  const copies = () => readdirSync("/workspace/Copies").sort().join();
+  rmSync("/workspace/Copies", { recursive: true, force: true });
+  as("agent", "mkdir", "/workspace/Copies");
+  as("agent", "touch", "/workspace/Copies/one", "/workspace/Copies/two");
+  await view.click(...DOCK.files);
+  await delay(500);
+  const { x, y, w, h } = windowOf("files.") as { x: number; y: number; w: number; h: number };
+  await view.click(x + w / 2, y + h - 40);
+  await view.shortcut(0xffe3, 0x6c);
+  await delay(300);
+  await view.shortcut(0xffe3, 0x61);
+  await view.type("/workspace/Copies\n");
+  await delay(1_200);
+  await view.click(x + w / 2, y + h - 40);
+  view.ask("all");
+  await delay(300);
+  assert.equal(await view.copy(), "", "files never go to the Mac");
+  await delay(300);
+  view.paste("what the Mac had before");
+  await until("a copy of both", () => copies().split(",").length === 4, 5_000);
+  // The Mac's picture is no text: the app only says that ⌘V was pressed.
+  view.ask("paste");
+  await until("a copy of both once more", () => copies().split(",").length === 6, 5_000);
+  view.paste("copied on the Mac since");
+  await until("the newer text is lent", () => lent("files") === "copied on the Mac since", 3_000);
+  view.ask("paste");
+  await delay(700);
+  assert.equal(copies().split(",").length, 6);
+  // Files says that this text is no file.
+  await view.type("\n");
+  await delay(500);
+  await view.click(x + w / 2, y + h - 40);
+  // Nothing of it is left for the agent.
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+  await until("Files holds them", () => lent("files").includes("/workspace/Copies/one"), 3_000);
+  await post("/browser/control", { control: "agent" });
+  assert.equal(onMain() + lent("files") + lent("terminal"), "");
+  await post("/browser/control", { control: "person" });
+});
+
+await check("⌘A and ⌘C do nothing in Terminal", async () => {
+  rmSync("/workspace/typed", { force: true });
+  await view.click(...DOCK.terminal);
+  await delay(700);
+  await view.type("cat -v > /workspace/typed\n");
+  await delay(500);
+  view.ask("all");
+  assert.equal(await view.copy(), "");
+  await view.type("still there\n");
+  await delay(200);
+  await view.shortcut(0xffe3, 0x64);
+  await delay(300);
+  assert.equal(readFileSync("/workspace/typed", "utf8"), "still there\n");
+});
+
+await check("⌘C does nothing while the agent has the computer, and leaves it nothing", async () => {
+  await openPage("<p>for the Mac</p>");
+  view.ask("all");
+  assert.equal(await view.copy(), "for the Mac");
+  // At once, as the browser is still at it.
+  await post("/browser/control", { control: "agent" });
+  await delay(300);
+  assert.equal(onMain() + lent("files") + lent("terminal"), "");
+  await assert.rejects(view.copy(), /No answer/);
+  assert.equal(onMain(), "");
 });
 
 await check("the browser stays where it is when the clock changes to another time zone", async () => {

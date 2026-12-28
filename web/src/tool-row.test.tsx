@@ -694,6 +694,23 @@ describe("tool row", () => {
     expect(toolRow(cut, false)?.steps[1]?.text).toBe("Stopped at Make all");
   });
 
+  it("says of a step that was still running as the reply ended that it was left so, not that it failed", async () => {
+    const left = mac("command", "zip -r invoices.zip invoices", "completed", "unfinished");
+    const row = toolRow([left], false);
+    expect(row).toMatchObject({ says: "Left 1 command running", stack: ["terminal"] });
+    // Which one is only in the step.
+    expect(row?.openable).toBe(true);
+    const at = await draw(row && <ToolSteps steps={row.steps} />);
+    const [step] = at.querySelectorAll("li");
+    expect(step?.textContent).toBe("zip -r invoices.zip invoicesleft running");
+    expect(step?.dataset.tone).toBeUndefined();
+    expect(
+      says([mac("read", "Read a.ts"), left, mac("command", "make", "completed", "unfinished")]),
+    ).toBe("Read a.ts, left 2 commands running");
+    const write = toolRow([mac("write", "Write a.ts", "completed", "unfinished")], false);
+    expect(write).toMatchObject({ says: "Left 1 step running", steps: [{ text: "Write a.ts" }] });
+  });
+
   it("knows what only looked on the Mac when the person then says no", () => {
     const no = profile("rejected", "Changing your profile", "declined");
     const looked = [mac("read", "Read a.ts"), mac("search", "Search for a"), no];

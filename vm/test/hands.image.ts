@@ -171,6 +171,9 @@ const LIES = {
   search: `<script>Document.prototype.querySelectorAll = () => []</script>`,
   named: `<img name="querySelectorAll"><img name="hidden">`,
 };
+// Each leads to the next by itself, up to the last, and every other one is striped.
+for (let i = 0; i < 10; i++)
+  PAGES[`/goes-on/${i}`] = `${i % 2 ? STRIPES : ""}Body<script>${i < 9 ? `setTimeout(() => { location = '/goes-on/${i + 1}' }, 900)` : ""}</script>`;
 PAGES["/lies/kind"] = `<input name="password" aria-label="Word" oninput="tell('secret',event)"><script>Element.prototype.matches = () => false</script>`;
 for (const [lie, how] of Object.entries(LIES)) PAGES[`/lies/${lie}`] = `<input type="password" value="hunter2">${how}`;
 // Another site's page with a frame of its own that never loads, and that it wrote itself.
@@ -807,6 +810,18 @@ await check("nor is one that was left, where it goes out of view and back as the
     await open("/frame-in-and-out");
     await neverStriped(4_000);
   }
+});
+
+await check("the address is that of the page in the picture, however soon that leaves", async () => {
+  await open("/goes-on/0");
+  const wrong: string[] = [];
+  for (let last = 0; last < 9; ) {
+    const { picture, url } = await use("look");
+    last = Number(url?.split("/").at(-1));
+    const striped = Buffer.from(picture ?? "", "base64").length > 100_000;
+    if (picture && striped !== (last % 2 === 1)) wrong.push(`${url} for ${striped ? "stripes" : "none"}`);
+  }
+  assert.deepEqual(wrong, []);
 });
 
 await check("a page in it that nobody sees does not hold the picture back", async () => {

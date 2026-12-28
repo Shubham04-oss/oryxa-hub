@@ -507,7 +507,7 @@ function MacCodeFlow(props: CodeFlow) {
             <span className="wordmark" aria-hidden="true">
               oryxa
             </span>
-            <p className="caption">Your own AI agent, linked to your team's.</p>
+            <p className="caption">Your own AI agent, linked to your team’s.</p>
           </header>
 
           {flow.step === "email" && (

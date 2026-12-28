@@ -1288,8 +1288,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       { type: "text-start", id: "2" },
       { type: "text-delta", id: "2", delta: "Built." },
       { type: "text-end", id: "2" },
-      // eve would wait for a step left open, and ask again after one that ends the reply.
-      { type: "tool-result", ...wrote, result: "failed", isError: true, dynamic: true },
+      // eve would wait for a step left open, and ask again after one that ends the reply. It did not fail.
+      { type: "tool-result", ...wrote, result: "unfinished", isError: false, dynamic: true },
       { type: "text-start", id: "3" },
       { type: "text-delta", id: "3", delta: "\n\nThe last step is still running." },
       { type: "text-end", id: "3" },
@@ -1705,6 +1705,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       "connect_app",
     ])
       assert.deepEqual(await calling("eve__tool", { name }), ran("eve__tool"), name);
+  });
+
+  test("a step that a reply broke off in did fail", async () => {
+    const { model, say } = await onTheirMac();
+    const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+    say({ type: "step", step: "s1", kind: "command", text: "make" });
+    say({ type: "end", end: "stopped" });
+    const step = (await reply).find(({ type }) => type === "tool-result");
+    assert.equal(step?.type === "tool-result" && step.result, "failed");
   });
 
   test("a command still running beside a call to the hub's tool did not fail", async () => {

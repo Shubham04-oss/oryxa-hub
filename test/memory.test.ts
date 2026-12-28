@@ -368,7 +368,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     const evs = published();
     assert.equal(evs.length, 1);
     assert.equal(evs[0]?.type, "memory.saved");
-    assert.equal(JSON.stringify(evs[0]).includes("08:30"), false);
+    assert.doesNotMatch(JSON.stringify(evs[0]), /concise|briefs/);
   });
 
   test("strictly isolates two people in the same org across recall, list, forget, and poisoned responses", async () => {

@@ -6,6 +6,7 @@ import {
   Navigate,
   Outlet,
   useLocation,
+  useNavigate,
 } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAgent } from "./agents.tsx";
@@ -20,6 +21,7 @@ import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { TodayPage } from "./pages/today.tsx";
+import { Notice } from "./ui.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -35,7 +37,15 @@ function Root() {
 }
 
 function NotFound() {
-  return isMacApp() ? <p>Not available.</p> : <MacOnlyPage />;
+  const navigate = useNavigate();
+  if (!isMacApp()) return <MacOnlyPage />;
+  return (
+    <main className="bare">
+      <Notice loud={{ label: "New chat", onPick: () => void navigate({ to: "/" }) }}>
+        This page does not exist.
+      </Notice>
+    </main>
+  );
 }
 
 const root = createRootRoute({
@@ -138,6 +148,19 @@ export const router = createRouter({
 /** A page of this app that the Mac app's menu may open: a path on this site, nothing else. */
 export const isAppPath = (to: unknown): to is string =>
   typeof to === "string" && /^\/(?![/\\])/.test(to);
+
+const inSettings = (path: string) =>
+  normalizePath(new URL(path, "http://app").pathname) === "/settings";
+
+/**
+ * Opens one through the router's own history, so Back, and closing Settings, return to the page the
+ * person was on. Settings over Settings takes its place: one is there, and it closes once.
+ */
+export function openAppPath(to: unknown, history = router.history) {
+  if (!isAppPath(to)) return;
+  if (inSettings(to) && inSettings(history.location.pathname)) history.replace(to);
+  else history.push(to);
+}
 
 declare module "@tanstack/react-router" {
   interface Register {

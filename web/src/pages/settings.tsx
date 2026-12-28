@@ -3,7 +3,7 @@
 // /settings opens it, and closing it goes back to where the person was.
 import { Dialog } from "@base-ui/react/dialog";
 import { Tabs } from "@base-ui/react/tabs";
-import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole } from "../data/auth.ts";
@@ -36,14 +36,16 @@ import { ActivityTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
 import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
-import { TeamTab } from "./team.tsx";
+import { initial, TeamTab } from "./team.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
   const session = useSession();
   const router = useRouter();
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { tab?: SettingsTab };
+  // Both of one address: the page's own search follows its address a moment later.
+  const { search, state } = useLocation();
+  const { tab } = search as { tab?: unknown };
   const [load, retry] = useLoad(loadSettings);
   const [apps, retryApps, updateApps] = useConnections();
   const [memories, retryMemories, updateMemories] = useMemories();
@@ -63,7 +65,8 @@ export function SettingsPage() {
         onUpdateMemories={updateMemories}
         person={session.person}
         deleting={deleting}
-        tab={isSettingsTab(search.tab) ? search.tab : undefined}
+        tab={isSettingsTab(tab) ? tab : undefined}
+        visit={state.__TSR_key}
         onReloadSession={session.reload}
         onSignOut={session.signOut}
         onExport={() =>
@@ -140,6 +143,8 @@ export function SettingsView(props: {
   onDelete: () => void;
   /** The tab it opens on. */
   tab?: SettingsTab;
+  /** Changes each time it is opened, though it is open already: `tab` is then asked for again. */
+  visit?: string;
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
   const isAdmin = isAdminRole(props.person?.role);
@@ -181,6 +186,11 @@ export function SettingsView(props: {
   const [active, setActive] = useState<SettingsTab>(() =>
     props.tab && canShowTab(props.tab) ? props.tab : "you",
   );
+  const [visit, setVisit] = useState(props.visit);
+  if (visit !== props.visit) {
+    setVisit(props.visit);
+    if (props.tab) setActive(props.tab);
+  }
   const current = canShowTab(active) ? active : "you";
   const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
   return (
@@ -372,8 +382,8 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
         </div>
         {refused && (
           <p className="settings-note" role="alert" ref={inView}>
-            Your browser doesn’t allow notifications here. Allow them in its settings, then turn
-            this on.
+            Your Mac does not allow notifications from Oryxa Hub. Allow them in System Settings,
+            then turn this on.
           </p>
         )}
       </div>
@@ -394,7 +404,7 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
       <div className="settings-scroll">
         <div className="settings-box settings-row settings-card">
           <span className="settings-face" aria-hidden="true">
-            {(name || email).slice(0, 1).toUpperCase()}
+            {initial(name || email)}
           </span>
           <span className="settings-what">
             {name && <strong>{name}</strong>}
