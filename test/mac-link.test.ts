@@ -46,7 +46,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { STOPPED } from "#lib/session-view.ts";
+import { STOPPED, UNREAD } from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -673,6 +673,22 @@ describe("what a prompt asks of the Mac", () => {
       );
     // And a person may say the same twice.
     assert.deepEqual(withStopped([user("One"), user("One")]), [user("One"), user("One")]);
+  });
+
+  test("what the person took back unread is told to nobody, and the rest as if it was never said", () => {
+    const listing =
+      "Your connections have more tools than are loaded here. Before saying you have no tool for a task, look for one with eve__search, which searches your own catalog, not the web.";
+    const stopped = user(`${STOPPED}\n\nI fou`);
+    const back = [user("Not that"), user(listing), user("Nor that"), user(`${UNREAD} 2`)];
+    assert.deepEqual(withStopped([user("One"), user("One"), ...back, stopped, user("Two")]), [
+      ...[user("One"), user(listing), agentSaid("I fou"), user("Two")],
+    ]);
+    // The tools of the reply that was stopped are still told of.
+    const used = [user("One"), call("c1", "c1"), answer("c1", { type: "text", value: "Done" })];
+    assert.deepEqual(
+      askedIn([...used, user("Not that"), user(`${UNREAD} 1`), stopped, user("Two")]),
+      askedIn([...used, stopped, user("Two")]),
+    );
   });
 
   type Output = Extract<

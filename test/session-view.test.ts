@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
-import { isLateAnswer, STOPPED, stoppedNote, viewOf } from "#lib/session-view.ts";
+import {
+  isBehindStop,
+  isLateAnswer,
+  STOPPED,
+  stoppedNotes,
+  TAKEN_BACK,
+  UNREAD,
+  viewOf,
+} from "#lib/session-view.ts";
 
 test("a session read only in part is an error, not a session where nothing waits", async () => {
   const cut = new AbortController();
@@ -19,6 +27,13 @@ test("a session read only in part is an error, not a session where nothing waits
 const numbered = (facts: [string, object][]) =>
   facts.map(([type, data], line) => ({
     ...{ type, data },
+    // What a hook saves is its turn's, the one that began last.
+    ...(type === "data.emitted" && {
+      scope: facts
+        .slice(0, line)
+        .filter(([was]) => was === "turn.started")
+        .at(-1)?.[1],
+    }),
     meta: { at: "2026-12-27T20:03:48.555Z", endOfLine: true, position: { line, index: 0 } },
   }));
 
@@ -60,7 +75,8 @@ test("a turn is dropped only when it began with nothing but late answers", () =>
 
 /**
  * A session with these turns, each by its outcome, and how often it was read from its start. A "late"
- * one began with an answer that nothing waited for, and was dropped (agent/hooks/late-answer.ts).
+ * one began with an answer that nothing waited for, and was dropped (agent/hooks/late-answer.ts), and a
+ * "back" one with what the person had sent before the stop (agent/hooks/taken-back.ts).
  */
 function sessionOf(...outcomes: (string | undefined)[]) {
   let read = 0;
@@ -69,6 +85,12 @@ function sessionOf(...outcomes: (string | undefined)[]) {
     if (outcome === "late")
       return [
         ...beginning(turnId, { [deliveryId]: [] }),
+        ["turn.settled", { turnId, outcome: "cancelled" }],
+      ];
+    if (outcome === "back")
+      return [
+        ...beginning(turnId, { [deliveryId]: [{ kind: "text", text: "And this" }] }),
+        ["data.emitted", { kind: TAKEN_BACK, value: true }],
         ["turn.settled", { turnId, outcome: "cancelled" }],
       ];
     const run = (runId: string, ended: string | undefined, ...said: [string, string][]) =>
@@ -103,17 +125,73 @@ function sessionOf(...outcomes: (string | undefined)[]) {
 
 test("a message after a stopped reply tells the words that eve does not keep, and no others", async () => {
   const { session } = sessionOf("completed", "cancelled");
-  assert.equal(await stoppedNote(session), `${STOPPED}\n\nFound 1.\n\nWhich on`);
+  const words = `${STOPPED}\n\nFound 1.\n\nWhich on`;
+  assert.deepEqual(await stoppedNotes(session), [words]);
   // An answer to its card that came too late stands in between, and was never a reply.
   const after = sessionOf("completed", "cancelled", "late").session;
-  assert.equal(await stoppedNote(after), await stoppedNote(session));
-  assert.equal(await stoppedNote(sessionOf("completed", "late").session), undefined);
+  assert.deepEqual(await stoppedNotes(after), [words]);
+  assert.deepEqual(await stoppedNotes(sessionOf("completed", "late").session), []);
+  // Nor were messages that the stop gave back, which nobody is to act on.
+  const back = sessionOf("completed", "cancelled", "back", "late", "back").session;
+  assert.deepEqual(await stoppedNotes(back), [`${UNREAD} 2`, words]);
   // Not of one before, nor to one that joins a reply still being written.
   for (const outcomes of [["cancelled", "completed"], ["cancelled", undefined], [undefined], []])
-    assert.equal(await stoppedNote(sessionOf(...outcomes).session), undefined, `${outcomes}`);
+    assert.deepEqual(await stoppedNotes(sessionOf(...outcomes).session), [], `${outcomes}`);
 });
 
 test("after a whole reply only the end of the session is read", async () => {
   const { session, read } = sessionOf(...Array(20).fill("completed"));
-  assert.deepEqual([await stoppedNote(session), read()], [undefined, 0]);
+  assert.deepEqual([await stoppedNotes(session), read()], [[], 0]);
+});
+
+test("only what was sent before a stop, all of it, is taken back as its turn begins", () => {
+  const at = (second: number) => `2026-12-27T20:00:${String(second).padStart(2, "0")}.000Z`;
+  const words = [{ kind: "text", text: "Hello" }];
+  type Turn = { outcome: string; brought?: object[]; reply?: true; back?: true };
+  /** A turn from second 10 to 20, and then one of messages sent at these. */
+  const behind = (sent: (number | undefined)[], turn: Turn = { outcome: "cancelled" }) => {
+    const { outcome, brought = words, reply, back } = turn;
+    const taken = { kind: TAKEN_BACK, value: true };
+    const saved: [number, string, object, object] = [
+      ...([10, "data.emitted", taken, { turnId: "turn_0" }] as const),
+    ];
+    const facts: [number, string, object, object?][] = [
+      ...beginning("turn_0", { d: brought }, reply && { reply }).map(
+        ([type, data]): [number, string, object] => [10, type, data],
+      ),
+      ...(back ? [saved] : []),
+      [20, "turn.settled", { turnId: "turn_0", outcome }],
+      ...sent.map((second, n): [number, string, object] => [
+        21,
+        "delivery.admitted",
+        {
+          ...{ deliveryId: `s${n}`, principal: { id: "p1", type: "user" }, source: {} },
+          ...(second !== undefined && { metadata: { sent: at(second) } }),
+        },
+      ]),
+      [21, "turn.started", { turnId: "turn_1", cause: { deliveryId: "s0" }, follows: "turn_0" }],
+      ...sent.map((_, n): [number, string, object] => [
+        21,
+        "delivery.consumed",
+        { deliveryId: `s${n}`, turnId: "turn_1", parts: words },
+      ]),
+    ];
+    const events = facts.map(([second, type, data, scope], line) => ({
+      ...{ type, data, ...(scope && { scope }) },
+      meta: { at: at(second), endOfLine: true, position: { line, index: 0 } },
+    })) as unknown as ReceivedEvent[];
+    return isBehindStop(foldEvents(emptySessionView(), events), "turn_1", "turn_0");
+  };
+  assert.equal(behind([15]), true);
+  assert.equal(behind([15, 16]), true);
+  assert.equal(behind([21]), false, "sent after the stop");
+  assert.equal(behind([15, 21]), false, "with one sent after it");
+  assert.equal(behind([undefined]), false, "from Slack, or a schedule");
+  assert.equal(behind([15], { outcome: "completed" }), false);
+  // A turn that the hub dropped is no stop of the person's.
+  assert.equal(behind([15], { outcome: "cancelled", brought: [] }), false, "a late answer");
+  assert.equal(behind([15], { outcome: "cancelled", brought: [], reply: true }), false);
+  // Behind another one that was taken back, by the same stop.
+  assert.equal(behind([9], { outcome: "cancelled", back: true }), true);
+  assert.equal(behind([15], { outcome: "cancelled", back: true }), false);
 });

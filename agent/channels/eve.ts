@@ -10,7 +10,7 @@ import {
 import type { Session } from "eve/sessions";
 import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
-import { personOf } from "#lib/auth-person.ts";
+import { type Person, personOf } from "#lib/auth-person.ts";
 import {
   chatOf,
   refuseUnknownChat,
@@ -18,8 +18,9 @@ import {
   refuseWithoutMac,
   saveSession,
   seated,
+  sessionOf,
 } from "#lib/hub-routes.ts";
-import { awaited, stoppedNote, viewOf } from "#lib/session-view.ts";
+import { awaited, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
@@ -77,6 +78,27 @@ const NOT_ASKED = {
   error: "Nothing waits for this answer any more.",
 };
 
+/** To a first message for a chat that has begun: sent again, it would begin a second one. */
+const BEGUN = {
+  ok: false,
+  code: "session_recorded",
+  error: "This conversation already has its session.",
+};
+
+// ponytail: in memory, which is enough while one hub serves everyone; a second would need a lock in the
+// database.
+const running = new Map<string, Promise<unknown>>();
+/** Runs `next` once what runs under the same key is over. */
+async function oneAtATime<T>(key: string, next: () => Promise<T>): Promise<T> {
+  const mine = (running.get(key) ?? Promise.resolve()).then(next, next);
+  running.set(key, mine);
+  try {
+    return await mine;
+  } finally {
+    if (running.get(key) === mine) running.delete(key);
+  }
+}
+
 /** Peeks a JSON object body without consuming the original Request stream. */
 async function peekJsonObject(request: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -118,15 +140,13 @@ function isHttpRoute(route: RouteDefinition): route is HttpRouteDefinition {
  * on the row says which agent any message is for, even from a page that never told us the session.
  */
 async function keepSession(
-  request: Request,
   response: Response,
-  caller: EveAuthResult,
+  person: Person,
+  chat: string,
   waitUntil: RouteHandlerArgs["waitUntil"],
 ) {
-  const person = personOf(caller);
-  const { chat } = chatOf(request);
   const session = response.headers.get("x-eve-session-id");
-  if (!person || !chat || !session) return;
+  if (!session) return;
   try {
     await saveSession(person, chat, session, waitUntil);
   } catch (error) {
@@ -137,7 +157,7 @@ async function keepSession(
 }
 
 /**
- * Keeps the session of each new chat, puts `/compact` (which runs model summarization) under
+ * Keeps the session of each new chat and begins no second one in it, puts `/compact` (which runs model summarization) under
  * `onMessage`'s refusals (`refuseMessage`), and always refuses stale `answers`: with no interaction
  * awaiting them eve turns them into a new user message, which our cloud answers for money. A message
  * after a stopped reply takes a note on that reply along. Auth and Origin checks still run first, and
@@ -155,9 +175,15 @@ export function guardEveRoutes(
         async handler(request, args) {
           const caller = await routeAuth(request, auth);
           if (caller instanceof Response) return caller;
-          const response = await route.handler(request, args);
-          await keepSession(request, response, caller, args.waitUntil);
-          return response;
+          const person = personOf(caller);
+          const { chat } = chatOf(request);
+          if (!person || !chat) return route.handler(request, args);
+          return oneAtATime(`${person.personId} ${chat}`, async () => {
+            if (await sessionOf(person, chat)) return Response.json(BEGUN, { status: 409 });
+            const response = await route.handler(request, args);
+            await keepSession(response, person, chat, args.waitUntil);
+            return response;
+          });
         },
       };
     }
@@ -177,6 +203,7 @@ export function guardEveRoutes(
       return {
         ...route,
         async handler(request, args) {
+          const sent = new Date().toISOString();
           const caller = await routeAuth(request, auth);
           if (caller instanceof Response) return caller;
           const no = await refusal(request, caller);
@@ -194,10 +221,14 @@ export function guardEveRoutes(
               get(target, prop) {
                 if (prop === "send") {
                   const send: Session["send"] = async (message, options) => {
-                    // Without its note the message goes all the same.
-                    const note = await stoppedNote(target, request.signal).catch(() => undefined);
-                    const context = [...(options.context ?? []), ...(note ? [note] : [])];
-                    return target.send(message, note ? { ...options, context } : options);
+                    // Without its notes the message goes all the same.
+                    const notes = await stoppedNotes(target, request.signal).catch(() => []);
+                    return target.send(message, {
+                      ...options,
+                      ...(notes.length && { context: [...(options.context ?? []), ...notes] }),
+                      // For `isBehindStop`: a stop pressed later takes it back while it waits.
+                      metadata: { ...options.metadata, sent },
+                    });
                   };
                   return send;
                 }

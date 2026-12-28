@@ -860,6 +860,52 @@ describe("a turn on their own Mac", needsDatabase, () => {
     );
   });
 
+  test("a stop gives back what was sent before it: nobody hears that, then or later", async () => {
+    const { sessionId, facts, step } = await begin();
+    await step(1, [{ type: "text", text: "I found thr" }]);
+    await until("its words", () => facts.find(({ type }) => type === "content.delta"));
+    const claude = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const say = (message: string, seat = {}) =>
+      hub("POST", `session/${sessionId}`, { message }, seat);
+    const over = (n: number) =>
+      until(`end ${n}`, () => {
+        const ends = facts.filter(({ type }) => type === "turn.settled");
+        return ends.length === n ? ends.map(({ data }) => data.outcome) : undefined;
+      });
+    for (const words of ["Not that folder", "Nor that one"])
+      assert.equal((await say(words, claude)).status, 202);
+    assert.equal((await hub("POST", `session/${sessionId}/cancel`, {})).status, 202);
+    assert.deepEqual(await over(2), ["cancelled", "cancelled"]);
+    // The page goes by this, also after a reload.
+    const back = facts.filter(({ type }) => type === "data.emitted");
+    assert.deepEqual(
+      back.map(({ data, scope }) => [data.kind, scope?.turnId]),
+      [["taken-back", "turn_1"]],
+    );
+    assert.deepEqual([downs.filter(({ type }) => type === "turn").length, paid.length], [1, 0]);
+
+    // The next one is heard as if they had never been sent, by the Mac and by our cloud.
+    await say("The other folder", claude);
+    const next = await until("the next turn", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "The other folder"),
+    );
+    assert.deepEqual(next.history, [
+      { at: 1, who: "person", text: "Go on" },
+      { at: 1, who: "agent", text: "I found thr" },
+    ]);
+    assert.doesNotMatch(JSON.stringify(next), /Not that folder|Nor that one|unread/);
+    await step(next.at, [
+      { type: "text", text: "Done." },
+      { type: "end", end: "done" },
+    ]);
+    await over(3);
+    await say("Sure?");
+    const asked = await until("our cloud", () => paid.at(0));
+    assert.match(asked, /The other folder/);
+    assert.doesNotMatch(asked, /Not that folder|Nor that one|unread/);
+    assert.equal((await over(4)).at(-1), "completed");
+  });
+
   test("a question left open by a stop is told once, and so is what the answer to it has run", async () => {
     const { sessionId, facts, step } = await begin({ "x-oryxa-seat": "codex" });
     const questions = [{ question: "Who for?", options: [], many: false }];

@@ -1,5 +1,6 @@
 import {
   activeTurn,
+  data,
   deliveries,
   emptySessionView,
   foldEvents,
@@ -8,6 +9,7 @@ import {
   type ReceivedEvent,
   runs,
   type SessionView,
+  turn,
   turns,
 } from "eve/events";
 import type { Session } from "eve/sessions";
@@ -51,34 +53,61 @@ export function isLateAnswer(view: SessionView, turnId: string): boolean {
   return began.length > 0 && began.every(({ parts, reply }) => !reply && parts?.length === 0);
 }
 
+/** What the hub saves of a turn that it dropped as the person had pressed Stop (web/src/pages/chat.tsx). */
+export const TAKEN_BACK = "taken-back";
+const isTakenBack = (view: SessionView, turnId: string) =>
+  data(view, { kind: TAKEN_BACK, turnId }).length > 0;
+
+/**
+ * Whether all that a turn begins with was sent before the person stopped the reply it comes after. eve
+ * keeps what waits behind a stop and begins it next, though the person has stopped that too. When a
+ * message was sent is `sent` in its metadata (agent/channels/eve.ts); one without that is never dropped.
+ */
+export function isBehindStop(view: SessionView, turnId: string, follows: string | null): boolean {
+  const before = follows ? turn(view, follows) : undefined;
+  if (before?.outcome !== "cancelled") return false;
+  // Only the person stops a reply to words: the hub's own hooks drop what holds none, and this.
+  const behind = isTakenBack(view, before.turnId);
+  if (!deliveries(view, before).some(({ parts }) => parts?.length)) return false;
+  const stopped = Date.parse((behind ? before.startedAt : before.endedAt) ?? "");
+  const began = deliveries(view, { turnId });
+  return (
+    began.length > 0 && began.every(({ metadata }) => Date.parse(String(metadata?.sent)) < stopped)
+  );
+}
+
+/** How the note on messages that were taken back unread begins; how many follows. */
+export const UNREAD =
+  "The person took back the last messages before this one, unread. Do not act on them. How many:";
+
 /** How the note on a stopped reply begins. Models get it as that reply (`withStopped`, mac-model.ts). */
 export const STOPPED =
   "The person stopped the reply before this message. What it had said by then, if anything:";
 
 /**
- * A note for the message that comes after a stopped reply, with the words that eve does not keep:
- * those of the model call that was cut short. Undefined when the last reply was not stopped.
+ * The notes for the message that comes after a stopped reply: how many behind it were taken back, and
+ * the words that eve does not keep, those of the model call that was cut short. None when the last
+ * reply was not stopped.
  */
-export async function stoppedNote(
+export async function stoppedNotes(
   session: Pick<Session, "stream">,
   signal?: AbortSignal,
-): Promise<string | undefined> {
+): Promise<string[]> {
   // Most messages come after a whole reply: its end, in the last lines, spares reading all of it.
   const tail = session.stream({ follow: false, startIndex: -20, ...(signal && { signal }) });
   let stopped = false;
   for await (const event of tail)
     if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
-  if (!stopped) return undefined;
+  if (!stopped) return [];
   const view = await viewOf(session, signal);
   // A late answer's turn is dropped as it begins, so it is no reply, and it was not the person's stop.
-  const last = turns(view)
-    .filter(({ turnId }) => !isLateAnswer(view, turnId))
-    .at(-1);
-  // ponytail: a message sent before the stop began a turn of its own, without a note on the one before.
-  if (last?.outcome !== "cancelled") return undefined;
+  const said = turns(view).filter(({ turnId }) => !isLateAnswer(view, turnId));
+  const last = said.filter(({ turnId }) => !isTakenBack(view, turnId)).at(-1);
+  if (last?.outcome !== "cancelled") return [];
+  const unread = said.length - 1 - said.indexOf(last);
   const cut = runs(view, last).filter(({ outcome }) => outcome === "interrupted");
   const words = cut.flatMap(({ runId }) =>
     parts(view, { runId, kind: "text" }).map(({ value }) => String(value ?? "")),
   );
-  return [STOPPED, ...words].join("\n\n");
+  return [...(unread ? [`${UNREAD} ${unread}`] : []), [STOPPED, ...words].join("\n\n")];
 }

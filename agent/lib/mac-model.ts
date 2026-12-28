@@ -21,7 +21,7 @@ import {
   type Up,
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
-import { STOPPED } from "#lib/session-view.ts";
+import { STOPPED, UNREAD } from "#lib/session-view.ts";
 import { BY_NAME, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
@@ -93,7 +93,8 @@ function sinceAsked(prompt: Prompt) {
  * ended: an agent that goes on from there would do it all again. Names only: what a tool answered is
  * not the hub's word.
  */
-function usedIn(prompt: Prompt) {
+function usedIn(whole: Prompt) {
+  const prompt = withoutUnread(whole);
   const names = new Map<string, string>();
   const used: string[] = [];
   const note = prompt.map(isNote).lastIndexOf(true);
@@ -141,6 +142,24 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
+/** A prompt without the messages that the person took back unread, and the notes that count them. */
+function withoutUnread(prompt: Prompt): Prompt {
+  const told: Prompt = [];
+  for (const message of prompt) {
+    const text = message.role === "user" ? textIn(message.content) : "";
+    if (!text.startsWith(UNREAD)) {
+      told.push(message);
+      continue;
+    }
+    for (let left = Number(text.slice(UNREAD.length)); left > 0; left--) {
+      const said = told.map((m) => m.role === "user" && !isCatalog(textIn(m.content)));
+      const at = said.lastIndexOf(true);
+      if (at >= 0) told.splice(at, 1);
+    }
+  }
+  return told;
+}
+
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNote`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
@@ -148,7 +167,7 @@ function macCalls(prompt: Prompt) {
  */
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
-  for (const message of prompt) {
+  for (const message of withoutUnread(prompt)) {
     if (message.role !== "user" || !isNote(message)) {
       told.push(message);
       continue;

@@ -108,8 +108,19 @@ const CONVERSATION_COLUMNS = `id, title, last_active_at, session_id,
   coalesce(agent_id, ${MAIN}) as agent`;
 // eve's session ids (`ses_…`): word characters and dashes only, as the table's check holds them.
 const EVE_ID = /^[\w-]{1,128}$/;
-// ponytail: the newest 100 only; page through older ones once someone has more.
+/** How many the list has at a time. */
 const LISTED = 100;
+// Where a page of the list ended: when that row was last active, to the microsecond, and its id.
+const LISTED_AT = `to_char(last_active_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+const PAGE_END = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z)_([0-9a-f-]{36})$/;
+function pageEndIn(request: Request): [at: string, id: string] | undefined {
+  const before = new URL(request.url).searchParams.get("before");
+  if (before === null) return undefined;
+  const [, at = "", id = ""] = PAGE_END.exec(before) ?? [];
+  if (Number.isNaN(Date.parse(at)) || !UUID.test(id))
+    throw refuse(400, "invalid_page", "That is not a page of the list.");
+  return [at, id];
+}
 const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
 
@@ -257,6 +268,17 @@ export function refuseUnknownChat(request: Request, caller: SessionAuthContext |
   if (request.headers.has(CHAT_HEADER) && personOf(caller) && !agentIn(caller)) {
     throw conversationNotFound();
   }
+}
+
+/** The eve session of a conversation of theirs, once it has begun. */
+export async function sessionOf(person: Person, id: string): Promise<string | null> {
+  const [row] = await transaction(person, (query) =>
+    query<Pick<ConversationRow, "session_id">>(
+      "select session_id from conversation where id = $1",
+      [id],
+    ),
+  );
+  return row?.session_id ?? null;
 }
 
 /** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
@@ -780,15 +802,23 @@ export function hubHandlers(
       return answer(200, { ok: true });
     }),
 
-    conversations: route(async (_request, person) => {
+    conversations: route(async (request, person) => {
+      const end = pageEndIn(request);
       // Row-level security shows only this person's conversations.
       const rows = await transaction(person, (query) =>
-        query<ConversationRow>(
-          `select ${CONVERSATION_COLUMNS} from conversation
-           order by last_active_at desc, id limit ${LISTED}`,
+        query<ConversationRow & { at: string }>(
+          `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at from conversation
+           ${end ? "where last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
+           order by last_active_at desc, id limit ${LISTED + 1}`,
+          end ?? [],
         ),
       );
-      return answer(200, { conversations: rows.map(conversationOut) });
+      const page = rows.slice(0, LISTED);
+      const last = rows.length > LISTED ? page.at(-1) : undefined;
+      return answer(200, {
+        conversations: page.map(conversationOut),
+        ...(last && { next: `${last.at}_${last.id}` }),
+      });
     }),
 
     conversation: route(async (_request, person, { params }) => {
