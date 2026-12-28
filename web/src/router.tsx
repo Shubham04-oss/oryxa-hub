@@ -139,6 +139,19 @@ export const router = createRouter({
 export const isAppPath = (to: unknown): to is string =>
   typeof to === "string" && /^\/(?![/\\])/.test(to);
 
+const inSettings = (path: string) =>
+  normalizePath(new URL(path, "http://app").pathname) === "/settings";
+
+/**
+ * Opens one through the router's own history, so Back, and closing Settings, return to the page the
+ * person was on. Settings over Settings takes its place: one is there, and it closes once.
+ */
+export function openAppPath(to: unknown, history = router.history) {
+  if (!isAppPath(to)) return;
+  if (inSettings(to) && inSettings(history.location.pathname)) history.replace(to);
+  else history.push(to);
+}
+
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
