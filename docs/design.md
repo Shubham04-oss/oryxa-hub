@@ -392,7 +392,8 @@ every minute, for a day at most.
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
-  on its one page, and the Chromium profile stays signed in across sleeps via encrypted R2 backups.
+  on its one page, and the Chromium profile is kept across sleeps in encrypted R2 backups. A site that
+  signs the person in only until the browser closes asks again after a sleep or a Stop, and the app says so.
 - **The mouse and the keys.** `computer` looks at the whole screen, clicks, drags, scrolls, types and
   presses, and every step answers with a picture of the screen after it. It is for what the page's text
   can't say, such as a drawing or a map, and for the Files window; Terminal is the person's. The

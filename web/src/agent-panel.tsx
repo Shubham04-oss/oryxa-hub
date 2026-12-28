@@ -308,7 +308,7 @@ function ComputerBar() {
       {asking && (
         <Question
           title="Stop the computer?"
-          line="Whatever runs on it ends. Your files and sign-ins are kept. Your agent can wake it again."
+          line="Whatever runs on it ends. Your files are kept, but some sites may ask you to sign in again. Your agent can wake it again."
           no="Keep it on"
           yes="Stop"
           onNo={() => setAsking(false)}
