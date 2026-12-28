@@ -233,12 +233,27 @@ export function AppsView(props: {
                           </span>
                         )}
                       </span>
-                      {item.state === "connected" ? (
-                        <span className="settings-actions">
+                      <span className="settings-actions">
+                        {item.state === "connected" ? (
                           <span className="settings-ok">
                             <Icon name="check" />
                             Connected
                           </span>
+                        ) : (
+                          <Button
+                            small
+                            kind="do"
+                            waiting={props.connecting !== undefined}
+                            onClick={() => props.onConnect(item.app)}
+                          >
+                            {opening
+                              ? "Opening…"
+                              : item.state === "needs_reconnect"
+                                ? "Reconnect"
+                                : "Connect"}
+                          </Button>
+                        )}
+                        {item.state !== "not_connected" && (
                           <Button
                             small
                             waiting={props.disconnecting === item.app}
@@ -246,21 +261,8 @@ export function AppsView(props: {
                           >
                             Disconnect
                           </Button>
-                        </span>
-                      ) : (
-                        <Button
-                          small
-                          kind="do"
-                          waiting={props.connecting !== undefined}
-                          onClick={() => props.onConnect(item.app)}
-                        >
-                          {opening
-                            ? "Opening…"
-                            : item.state === "needs_reconnect"
-                              ? "Reconnect"
-                              : "Connect"}
-                        </Button>
-                      )}
+                        )}
+                      </span>
                     </div>
                   );
                 })}
@@ -286,7 +288,7 @@ export function AppsView(props: {
           <Question
             title={`Disconnect ${confirming.name}?`}
             line={`Your agent will stop using ${confirming.name} until you connect it again.`}
-            no="Keep connected"
+            no={confirming.state === "connected" ? "Keep connected" : "Keep it"}
             yes="Disconnect"
             danger
             onNo={() => setConfirming(undefined)}

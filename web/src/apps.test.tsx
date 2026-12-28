@@ -139,6 +139,13 @@ describe("AppsView", () => {
     expect(slack.textContent).toContain("Sign in again to keep using Slack.");
     await press("button", "Reconnect", slack);
     expect(onConnect).toHaveBeenCalledWith("slack");
+    // An app whose sign-in ran out can also be let go.
+    await press("button", "Disconnect", slack);
+    const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+    expect(dialog.textContent).toContain("Disconnect Slack?");
+    expect(dialog.textContent).not.toContain("Keep connected");
+    await press("button", "Disconnect", dialog);
+    expect(onDisconnect).toHaveBeenCalledExactlyOnceWith("slack");
   });
 
   it("shows Opening… on a waiting button while starting OAuth", async () => {
