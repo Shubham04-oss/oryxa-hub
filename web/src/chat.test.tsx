@@ -1052,6 +1052,59 @@ describe("the box", () => {
       const { at } = await open({}, undefined, { agent: "a1" });
       expect([mine(at), box(at).value]).toEqual([[], "Order it"]);
     });
+
+    const may = "This may have been sent. Look in your chats before you send it again.";
+    it.each([
+      ["typed in", (at: ParentNode) => type(box(at), "Order it now")],
+      ["emptied", (at: ParentNode) => type(box(at), "")],
+      ["sent", (at: ParentNode) => key(box(at), "Enter")],
+    ])(
+      "the first of a chat says that it may be out already, until the box is %s",
+      async (_, act) => {
+        await dropped({});
+        const { at } = await open({}, undefined, { agent: "a1" });
+        expect([...at.querySelectorAll("[role=alert]")].map((e) => e.textContent)).toEqual([may]);
+        await act(at);
+        expect(at.textContent).not.toContain(may);
+      },
+    );
+
+    it("a file alone says so too, until it is taken out", async () => {
+      const send = async () => Promise.reject(new DOMException("aborted", "AbortError"));
+      const { at, leave } = await open({ send });
+      await attach(at, "notes.txt");
+      await press("button", "Send", at);
+      await leave();
+      const { at: back } = await open({}, undefined, { agent: "a1" });
+      expect(back.textContent).toContain(may);
+      await press("button", "Remove notes.txt", back);
+      expect(back.textContent).not.toContain(may);
+    });
+
+    it.each([
+      ["a dead connection", new TypeError("Failed to fetch")],
+      ["a refusal", Object.assign(new Error("no"), { status: 500, code: "no" })],
+      ["Cloudflare", Object.assign(new Error("no"), { status: 502, code: "http_error" })],
+    ])("the first of a chat that failed for sure does not: %s", async (_, error) => {
+      const { at, leave } = await open({ send: async () => Promise.reject(error) });
+      await type(box(at), "Order it");
+      await key(box(at), "Enter");
+      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", false]);
+      await leave();
+      const { at: back } = await open({}, undefined, { agent: "a1" });
+      expect([box(back).value, back.textContent?.includes(may)]).toEqual(["Order it", false]);
+    });
+
+    it("nor one of a chat that the hub shows, as it is sure by then", async () => {
+      await dropped();
+      const { at } = await open(
+        { messages: [user("Order it")], resume: vi.fn(async () => {}) },
+        undefined,
+        saved,
+      );
+      await pass(60_000);
+      expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", false]);
+    });
   });
 
   it("is drawn in the panel's foot while the browser fills the page", async () => {

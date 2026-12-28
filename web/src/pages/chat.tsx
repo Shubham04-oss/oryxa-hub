@@ -397,7 +397,11 @@ export function Conversation(props: {
     putBack(box, held);
     return [];
   });
-  const { draft, files, lost, unsure } = useSyncExternalStore(box.listen, box.now, box.now);
+  const { draft, files, lost, unsure, maybeSent } = useSyncExternalStore(
+    box.listen,
+    box.now,
+    box.now,
+  );
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
@@ -586,7 +590,7 @@ export function Conversation(props: {
     const later = off || held.length || stopping.current || (who && who !== to.seat);
     setSendFailure(undefined);
     beginBox(person, id, box);
-    box.put(() => ({ lost: [] }));
+    box.put(() => ({ lost: [], maybeSent: false }));
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
     if (!later)
@@ -667,7 +671,7 @@ export function Conversation(props: {
         id,
         kept.filter((m) => !came.includes(m.id)),
       );
-    box.put(() => ({ unsure: [] }));
+    box.put(() => ({ unsure: [], maybeSent: pending.length > 0 && !saved.session }));
     putBack(
       box,
       pending.map(({ message: { text, files } }) => ({ text, files })),
@@ -955,6 +959,7 @@ export function Conversation(props: {
         }}
         held={here}
         lost={lost}
+        maybeSent={maybeSent}
         off={off}
         turnOnFailed={turnOnFailed}
         onTurnOn={() => {
@@ -998,11 +1003,14 @@ export function Conversation(props: {
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}
         draft={draft}
-        onDraft={(draft) => box.put(() => ({ draft }))}
+        onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
         files={files}
         onAttach={(more) => box.put(({ files }) => ({ files: [...files, ...more] }))}
         onRemove={(index) =>
-          box.put(({ files }) => ({ files: files.filter((_, n) => n !== index) }))
+          box.put((now) => {
+            const files = now.files.filter((_, n) => n !== index);
+            return { files, maybeSent: now.maybeSent && !!(now.draft || files.length) };
+          })
         }
         onSend={sendBox}
         onRetry={() => {
@@ -1594,6 +1602,8 @@ export function ChatView(props: {
   held: readonly Message[];
   /** The files too big to keep in this tab, which the person has to attach again. */
   lost?: readonly string[];
+  /** What is in the box may have been sent already. */
+  maybeSent?: boolean;
   off: boolean;
   turnOnFailed?: boolean;
   onTurnOn: () => void;
@@ -1777,6 +1787,11 @@ export function ChatView(props: {
         <Notice role="alert">
           Did not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
           again.
+        </Notice>
+      )}
+      {props.maybeSent && (
+        <Notice role="alert">
+          This may have been sent. Look in your chats before you send it again.
         </Notice>
       )}
       <Composer

@@ -172,6 +172,8 @@ export type InBox = {
   files: readonly FilePart[];
   lost: readonly string[];
   unsure: readonly Unsure[];
+  /** What is in it was put back though the hub may have it, and no chat can show whether it does. */
+  maybeSent: boolean;
 };
 /** The box of one conversation, which outlives the page it is drawn on. */
 export type Box = {
@@ -194,7 +196,7 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
   const key = boxKey(person, isNew ? undefined : id);
   const kept = boxes.get(boxKey(person, id)) ?? boxes.get(key);
   if (kept) return kept;
-  let now: InBox = { draft: "", files: [], lost: [], unsure: [] };
+  let now: InBox = { draft: "", files: [], lost: [], unsure: [], maybeSent: false };
   const listening = new Set<() => void>();
   const box: Box = {
     now: () => now,
