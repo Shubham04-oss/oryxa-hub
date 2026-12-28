@@ -96,7 +96,7 @@ export function SmallWindow(props: {
           )}
         </div>
         <div className="small-window-bar">
-          <Mascot size={24} className={`mascot ${props.working ? "nod" : "bob"}`} />
+          <Mascot size={24} className={`mascot ${props.working ? "nod" : ""}`} />
           <span className="small-window-site trunc">Computer</span>
           <IconButton label="Back to the panel" icon="side" onClick={props.onBack} />
           {props.onExpand && <IconButton label="Expand" icon="expand" onClick={props.onExpand} />}

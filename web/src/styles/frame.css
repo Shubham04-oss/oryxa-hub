@@ -1216,14 +1216,26 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .nod {
+  /* By its picture too: a page can still think that it works when the hub can't be reached. */
+  .nod[data-state="Working"] {
     animation: nod 1.8s ease-in-out infinite;
+  }
+
+  .side-mascot.nod {
+    animation-name: side-nod;
   }
 
   @keyframes nod {
     50% {
       translate: 0 -4px;
       rotate: -6deg;
+    }
+  }
+
+  @keyframes side-nod {
+    50% {
+      translate: 0 -1.5px;
+      rotate: -3deg;
     }
   }
 }

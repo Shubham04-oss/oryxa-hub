@@ -394,7 +394,7 @@ export function BrowserView(props: {
       {(props.state === "live" || props.state === "closed" || turned || props.composer) && (
         <div className="browser-foot" data-wide={props.composer ? true : undefined}>
           <p role="status" className="browser-now">
-            <Mascot size={26} className={`mascot ${now === "using" ? "nod" : "bob"}`} />
+            <Mascot size={26} className={`mascot ${now === "using" ? "nod" : ""}`} />
             {props.state === "closed" && (
               <span className="trunc">It sleeps after 10 minutes without use.</span>
             )}

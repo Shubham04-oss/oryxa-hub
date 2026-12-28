@@ -2,6 +2,7 @@
 // the design canvas draws it (ToolRow).
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
+import type { ReactNode } from "react";
 import { type AppId, appName, isAppId } from "./data/connections.ts";
 import { safeUrl } from "./markdown.tsx";
 import { appIcon } from "./pages/apps.tsx";
@@ -712,7 +713,7 @@ function hasUnsuccessfulFlag(value: unknown, depth = 0): boolean {
 }
 
 const UNFINISHED = new Set(["streaming", "requested", "running", "blocked"]);
-const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
+export const unfinished = (call: EveToolPart) => UNFINISHED.has(call.state);
 /** A step in the browser, or with the mouse and the keys of the computer round it (agent/tools/). */
 export const isOnScreen = (part: Part): part is EveToolPart =>
   part.type === "tool" && (part.name === "computer" || part.name.startsWith("browser_"));
@@ -1054,7 +1055,13 @@ const Ring = ({ size, of, d }: { size: number; of: number; d: string }) => (
   </svg>
 );
 
-export function ToolRow({ row, onWatch }: { row: Row; onWatch?: () => void }) {
+export function ToolRow(props: {
+  row: Row;
+  onWatch?: () => void;
+  /** Last on the line, so that nothing moves as it grows. */
+  time?: ReactNode;
+}) {
+  const { row, onWatch } = props;
   const inner = (
     <>
       <span className="tool-stack" aria-hidden="true">
@@ -1087,6 +1094,7 @@ export function ToolRow({ row, onWatch }: { row: Row; onWatch?: () => void }) {
             Watch
           </Button>
         )}
+        {props.time}
       </div>
       {row.openable && (
         <Collapsible.Panel>

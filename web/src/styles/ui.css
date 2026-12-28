@@ -541,7 +541,7 @@
     animation: shimmer 2s linear infinite;
   }
 
-  .bob:not([data-state="Off"]) {
+  .bob {
     animation: bob 4.8s ease-in-out infinite;
   }
 

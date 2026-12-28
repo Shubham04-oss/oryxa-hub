@@ -50,6 +50,10 @@ export class HubError extends Error {
 
 const json = (response: Response) => response.json().catch(() => ({}));
 
+let ahead = 0;
+/** The hub's time, by its last answer: this computer's clock can be wrong. */
+export const hubNow = () => Date.now() + ahead;
+
 /** One request to the hub, on this origin, answered in JSON unless `read` says; an error status throws its HubError. */
 export async function hubFetch<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
@@ -65,6 +69,8 @@ export async function hubFetch<T>(
     headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const date = Date.parse(response.headers.get("date") ?? "");
+  if (date) ahead = date - Date.now();
   if (!response.ok) {
     const data = (await json(response)) as Record<string, unknown>;
     throw new HubError(

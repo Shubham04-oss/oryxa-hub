@@ -203,7 +203,7 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
           character={agent.character}
           state={state}
           size={84}
-          className={`mascot ${state === "Working" ? "nod" : "bob"}`}
+          className={`mascot ${state === "Working" ? "nod" : ""}`}
         />
         <IconButton
           label="Rename"
