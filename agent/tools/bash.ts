@@ -90,8 +90,6 @@ export default defineTool({
         if (!settings) throw new SandboxUnavailable();
 
         const cwd = input.cwd ? resolveWorkspacePath(input.cwd) : WORKSPACE_ROOT;
-        // For networked commands, let the daemon enforce COMMAND_TIMEOUT_MS while vmClient's fetch
-        // timeout sits 10s higher so partial stdout/stderr + timedOut: true return cleanly.
         const runOffline = async () => {
           const sandbox = await ctx.getSandbox();
           // Counted from here, so waking the computer takes nothing from the command's time.
@@ -105,6 +103,8 @@ export default defineTool({
           const timedOut = limit.aborted && !ctx.abortSignal.aborted && result.exitCode !== 0;
           return { ...result, timedOut };
         };
+        // For networked commands, let the daemon enforce COMMAND_TIMEOUT_MS while vmClient's fetch
+        // timeout sits 10s higher so partial stdout/stderr + timedOut: true return cleanly.
         const raw: {
           exitCode: number;
           stdout: string;

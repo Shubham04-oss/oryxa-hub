@@ -61,7 +61,7 @@ const FS_WORKER_TIMEOUT_MS = 60_000;
 // `/workspace` is saved as one piece, held in memory (src/user-vm.ts): too much in it, and none is.
 const DOWNLOADS_MAX_BYTES = 32 * 1024 * 1024;
 /** How long after the person gave the computer back a download may still be one they asked for. */
-const LATE_DOWNLOAD_MS = 60_000;
+const LATE_DOWNLOAD_MS = 15_000;
 const OPENBOX_CONFIG = fileURLToPath(new URL("../desktop/openbox.xml", import.meta.url).href);
 const FS_HELPER_SCRIPT_PATH = fileURLToPath(new URL("./fs-helper.ts", import.meta.url).href);
 
