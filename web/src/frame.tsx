@@ -16,6 +16,7 @@ import {
 import {
   dockBadge,
   type Frame,
+  forgetTimeZone,
   frameChanges,
   hubReachable,
   loadFrame,
@@ -101,6 +102,7 @@ function SignedInFrame(props: {
       refreshFrame();
       readZone();
     };
+    forgetTimeZone();
     readZone();
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);

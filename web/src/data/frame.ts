@@ -24,12 +24,18 @@ export const loadFrame = () => hub<Frame>("GET", "frame");
 
 let zone: string | undefined;
 const zones = new EventTarget();
+const keep = (next?: string) => {
+  zone = next;
+  zones.dispatchEvent(new Event("change"));
+};
+
+/** For someone who has just signed in: what is kept can be the last person's. */
+export const forgetTimeZone = () => keep();
 
 /** The person's own time zone, or unset: none given yet, or one this browser does not know. */
 export async function loadTimeZone(): Promise<string | undefined> {
   const { profile } = await hub<{ profile: { timeZone: string } }>("GET", "profile");
-  zone = known(profile.timeZone);
-  zones.dispatchEvent(new Event("change"));
+  keep(known(profile.timeZone));
   return zone;
 }
 

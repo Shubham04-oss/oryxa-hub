@@ -2,8 +2,10 @@
 // Every date and time the app writes: one form, by the clock of the time zone in the person's profile.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadTimeZone } from "./data/frame.ts";
+import { type Session, SessionProvider } from "./auth.tsx";
+import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
 import { datesIn } from "./data/settings.ts";
+import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
 import { ActivityView } from "./pages/activity.tsx";
 import { InboxView } from "./pages/inbox.tsx";
@@ -21,6 +23,8 @@ const live = (timeZone: string) => {
   vi.stubGlobal("fetch", async () => Response.json({ profile: { timeZone } }));
   return act(async () => void (await loadTimeZone()));
 };
+
+const session = { status: "signed-in", person: { id: "p1" } } as unknown as Session;
 
 function Limit({ until }: { until: string }) {
   useLooks(undefined);
@@ -134,9 +138,27 @@ describe("in the person's own time", () => {
     ).toBe("23 Dec, 09:14");
   });
 
+  it("is not that of whoever was signed in before", async () => {
+    await live(zone);
+    expect(timeZoneNow()).toBe(zone);
+    // The next person's cannot be read.
+    vi.stubGlobal("fetch", async () => Response.json({ ok: false }, { status: 500 }));
+    await draw(
+      <SessionProvider value={session}>
+        <AppFrame />
+      </SessionProvider>,
+      "/today",
+    );
+    expect(timeZoneNow()).toBeUndefined();
+  });
+
   it("a used-up plan says when it comes back, though the zone is known only later", async () => {
     const line = async (until: string) => {
-      const page = await draw(<Limit until={until} />);
+      const page = await draw(
+        <SessionProvider value={session}>
+          <Limit until={until} />
+        </SessionProvider>,
+      );
       await live(zone);
       return page.textContent;
     };
