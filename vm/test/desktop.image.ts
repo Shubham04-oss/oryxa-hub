@@ -440,6 +440,22 @@ await check("no page gets to the Mac what it puts on the clipboard, by itself or
   assert.equal(await view.copy(), "");
 });
 
+await check("a page that keeps a ⌘C to itself cannot pass its own address off as the address bar's", async () => {
+  // It lies about the presses it counts, too.
+  const own = (whose: string) =>
+    `EventCounts.prototype.get=()=>0;document.oncopy=(e)=>{e.preventDefault();e.clipboardData.setData('text/plain',${whose}.location.href)};` +
+    "addEventListener('keydown',(e)=>{e.stopImmediatePropagation();if(e.key=='c'){getSelection().selectAllChildren(document.body);document.execCommand('copy');GONE}},true)";
+  await openPage(`<p>the words</p><script>${own("self").replace("GONE", "")}</script>`);
+  assert.equal(await view.copy(), "");
+  await until("it copied its address", () => onMain().startsWith("data:text/html"), 2_000);
+  // From a frame in it, which is gone before it can be asked.
+  const frame = `<p>in the frame</p><script>${own("parent").replace("GONE", "parent.document.title='gone';frameElement.remove()")}</script>`;
+  await openPage(`<iframe style="width:1200px;height:540px" srcdoc="${frame}"></iframe>`);
+  assert.equal(await view.copy(), "");
+  await until("the frame heard it and left", () => listed().includes("gone"), 2_000);
+  assert.match(onMain(), /^data:text\/html/);
+});
+
 await check("⌘C in the address bar brings the address, not what the page has marked", async () => {
   await openPage("<p id=p>marked</p><script>getSelection().selectAllChildren(p)</script>");
   await view.shortcut(0xffe3, 0x6c);

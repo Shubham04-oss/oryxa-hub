@@ -49,8 +49,10 @@ and headful Chromium browser with live RFB display streaming over `/live/:vmId`.
   where there is nothing for the Mac, and the app takes one answer to each press, within 5 seconds.
   The answer is never what the clipboard holds, since any page can fill that: it is what was marked, noted
   apart from the page's own scripts before the key goes out, on the page that a real Ctrl+C then came to
-  (`copied` in `daemon/hands.ts`). Never a password, never more than 256 KB, and only plain text. Where the
-  key came to no page, the address bar had it, and only the whole address of a tab in front is taken.
+  (`copied` in `daemon/hands.ts`). Never a password field, never more than 256 KB, and only plain
+  text. A password that the page itself shows as plain text, and a one-time code, are copied at the person's
+  own ⌘C. Where every page says that no key came to it, the address bar had it, and only the whole address of
+  a tab in front is taken.
   Nothing from Files goes to the Mac. What was copied there is pasted there, before the text the Mac had.
 
   Known limits: only a US keyboard's characters can be typed in Terminal and Files (any can be pasted),
