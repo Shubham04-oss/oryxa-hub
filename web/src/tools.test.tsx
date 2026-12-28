@@ -4,7 +4,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
-import type { Check, ThisMac } from "./data/this-mac.ts";
+import {
+  type Check,
+  checkBoth,
+  comesBack,
+  noteUsedUp,
+  type Seat,
+  type ThisMac,
+  type Work,
+} from "./data/this-mac.ts";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, named, noop, press } from "./test-kit.tsx";
 import { Tools } from "./tools.tsx";
@@ -201,38 +209,104 @@ describe("connected apps", () => {
 });
 
 describe("this Mac", () => {
+  const answers = (seat: Seat, work: Work) =>
+    act(async () => panel.setDoing(undefined, false, { seat, work, answers: true }));
+
   it("is its folder, and how Claude and Codex are", async () => {
     onMac({}, { codex: { status: "signed_out" } });
-    expect((await show()).groups()["This Mac"]).toEqual([
+    const { groups } = await show();
+    await answers("claude", "mac");
+    expect(groups()["This Mac"]).toEqual([
       "Workspace: ~/Projects/site",
       "Claude: Connected",
       "Codex: You’re signed out.",
     ]);
   });
 
-  it("copes with an older app, and with one that will not say", async () => {
-    onMac({ workspace: undefined, check: () => Promise.reject(new Error("no")) });
-    expect((await show()).groups()["This Mac"]).toEqual([
-      "Workspace: ~/Oryxa/Workspace",
-      "Claude: Couldn’t check.",
-      "Codex: Couldn’t check.",
+  it("says what the one who answers can't use of it", async () => {
+    onMac(withBrowser);
+    const { groups } = await show();
+    const ours = [
+      "Workspace: ~/Projects/site · Not in use",
+      "Claude: Not in use",
+      "Codex: Not in use",
+    ];
+    // Our cloud, until they pick.
+    expect(groups()["This Mac"]).toEqual(ours);
+    await answers("claude", "cloud");
+    expect(groups()["This Mac"]).toEqual([ours[0], "Claude: Connected", ours[2]]);
+    await answers("codex", "mac");
+    expect(groups()["This Mac"]).toEqual([
+      "Workspace: ~/Projects/site",
+      ours[1],
+      "Codex: Connected",
     ]);
+    await answers("cloud", "mac");
+    expect(groups()["This Mac"]).toEqual(ours);
   });
 
-  it("is asked once as it opens, and a slow older answer never takes a newer one's place", async () => {
+  it("says a plan is used up where the Mac forgot it, for as long as the chat does", async () => {
+    onMac();
+    const { groups } = await show();
+    await answers("claude", "cloud");
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const claude = () => groups()["This Mac"]?.[1];
+    await act(async () => noteUsedUp(window.thisMac, { app: "claude", until }));
+    expect(claude()).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    await act(async () => noteUsedUp(window.thisMac, { app: "claude" }));
+    expect(claude()).toBe("Claude: Used up.");
+    await act(async () => noteUsedUp(window.thisMac, undefined));
+    expect(claude()).toBe("Claude: Connected");
+  });
+
+  it("says so with no chat open too, while our cloud stands in for it", async () => {
+    onMac();
+    onTestFinished(() => localStorage.clear());
+    const lent = async (until: string) => {
+      const kept = { person: "p1", seat: "claude", lent: { until } };
+      localStorage.setItem("oryxa.seat", JSON.stringify(kept));
+      return (await show()).groups()["This Mac"]?.[1];
+    };
+    const until = "2999-01-01T00:00:00Z";
+    expect(await lent(until)).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    expect(await lent("2020-01-01T00:00:00Z")).toBe("Claude: Connected");
+  });
+
+  it("copes with an older app, and with one that will not say", async () => {
+    onMac({ workspace: undefined, check: () => Promise.reject(new Error("no")) });
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
+    onTestFinished(() => localStorage.clear());
+    const rest = ["Claude: Couldn’t check.", "Codex: Couldn’t check."];
+    // It works nowhere but on its Mac.
+    expect((await show()).groups()["This Mac"]).toEqual(["Workspace: ~/Oryxa/Workspace", ...rest]);
+    onMac({ workspace: () => Promise.reject(new Error("no")), check: () => Promise.reject() });
+    expect((await show()).groups()["This Mac"]).toEqual(["Workspace: Couldn’t check.", ...rest]);
+  });
+
+  it("is asked once as it opens, though the window comes to the front with it, and again later", async () => {
     const waiting: ((check: Check) => void)[] = [];
     const check = vi.fn(() => new Promise<Check>((answer) => waiting.push(answer)));
     onMac({ check });
+    // The click that opens the view is the one that brings the window back (own-app.tsx).
+    checkBoth(window.thisMac as ThisMac);
     const { groups } = await show();
     expect(check).toHaveBeenCalledTimes(2);
-    await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(check).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      for (const answer of waiting) answer({ status: "signed_out" });
+    });
+    expect(groups()["This Mac"]).toContain("Claude: You’re signed out.");
     // Settings, where one can be signed in to, has closed.
     await act(async () => void (await go({ href: "/settings" })));
+    expect(check).toHaveBeenCalledTimes(2);
     await act(async () => void (await go({ href: "/" })));
     expect(check).toHaveBeenCalledTimes(4);
-    await act(async () => waiting[2]?.({ status: "ready" }));
-    await act(async () => waiting[0]?.({ status: "signed_out" }));
-    expect(groups()["This Mac"]).toContain("Claude: Connected");
+  });
+
+  it("asks again about one that was ready, whose plan may be used up since", async () => {
+    const check = vi.fn(async (): Promise<Check> => ({ status: "ready" }));
+    onMac({ check });
+    await show();
+    await show();
+    expect(check).toHaveBeenCalledTimes(4);
   });
 });

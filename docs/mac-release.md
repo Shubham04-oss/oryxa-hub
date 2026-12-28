@@ -10,7 +10,8 @@ A tag `desktop-v<version>` runs `.github/workflows/desktop-release.yml` on a mac
 version must match `desktop/package.json`. The workflow:
 
 1. checks the app (lint, types and the rules' tests);
-2. builds it for Apple silicon and Intel in one app, pointed at `https://hub.oryxa.in`;
+2. builds it for Apple silicon, pointed at `https://hub.oryxa.in`. Intel Macs are left out: macOS 27 no
+   longer runs on them, and without them the download is about half the size;
 3. with the Developer ID set (below), signs it under the hardened runtime, notarises and staples the
    app, then the `.dmg`. The only entitlement is `com.apple.security.cs.allow-jit`
    (`desktop/build/entitlements.mac.plist`);
@@ -18,8 +19,8 @@ version must match `desktop/package.json`. The workflow:
 
 | File | What |
 | --- | --- |
-| `Oryxa-Hub-<version>-universal.dmg` | What you install |
-| `Oryxa-Hub-<version>-universal.zip` | What an installed app downloads to update itself (signed releases only) |
+| `Oryxa-Hub-<version>-arm64.dmg` | What you install |
+| `Oryxa-Hub-<version>-arm64.zip` | What an installed app downloads to update itself (signed releases only) |
 | `releases.json` | The feed an installed app reads to find the `.zip` (signed releases only) |
 
 Until the Developer ID is set, the release holds the `.dmg` only. That app is ad-hoc signed,
@@ -122,7 +123,7 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
 
 ## Install
 
-1. From the release, download `Oryxa-Hub-<version>-universal.dmg`, open it, and drag **Oryxa Hub**
+1. From the release, download `Oryxa-Hub-<version>-arm64.dmg`, open it, and drag **Oryxa Hub**
    to **Applications**. Then open it from Applications.
 2. An unsigned release: macOS refuses it the first time. Open **System Settings → Privacy &
    Security**, choose **Open Anyway** beside Oryxa Hub, and confirm.

@@ -1,6 +1,7 @@
 // The person's own Claude and Codex as the page draws them, in Settings, the message box and the chat:
 // the logo, what the Mac says of each in words, and the button that helps.
 import { useCallback, useEffect, useReducer, useSyncExternalStore } from "react";
+import { useSession } from "./auth.tsx";
 import { useTimeZone } from "./data/frame.ts";
 import {
   type App,
@@ -8,6 +9,7 @@ import {
   checkBoth,
   comesBack,
   hasCome,
+  keptUsedUp,
   type Look,
   type Looks,
   looksOf,
@@ -15,6 +17,7 @@ import {
   type Seat,
   signIn,
   type ThisMac,
+  usedUpOf,
 } from "./data/this-mac.ts";
 import { Button, Icon } from "./ui.tsx";
 
@@ -77,13 +80,26 @@ export function useHasCome(time: string | undefined): boolean {
   return come;
 }
 
-/** What the Mac says of both. A plan whose time has come is not used up any more. */
+/**
+ * What the Mac says of both, and what it has forgotten: a plan can be used up all the same. One whose
+ * time has come is not used up any more.
+ */
 export function useLooks(mac: ThisMac | undefined): Looks {
   // For `comesBack`, which says it in their time.
   useTimeZone();
+  const person = useSession().person?.id ?? "";
   const now = () => looksOf(mac);
+  const noted = () => usedUpOf(mac);
   const listen = useCallback((tell: () => void) => onLooks(mac, tell), [mac]);
-  const { claude, codex } = useSyncExternalStore(listen, now, now);
+  const looks = useSyncExternalStore(listen, now, now);
+  // Without a chat open, what is kept.
+  const usedUp = useSyncExternalStore(listen, noted, noted) ?? keptUsedUp(person);
+  const known = (app: App): Look =>
+    looks[app].status === "ready" && usedUp?.app === app
+      ? { ...looks[app], status: "limit", until: usedUp.until }
+      : looks[app];
+  const claude = known("claude");
+  const codex = known("codex");
   const until = (look: Look) => (look.status === "limit" ? look.until : undefined);
   const back = { claude: useHasCome(until(claude)), codex: useHasCome(until(codex)) };
   return {
