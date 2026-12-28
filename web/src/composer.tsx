@@ -5,7 +5,7 @@ import type { FilePart } from "./data/chats.ts";
 import { canPickWork, type Look, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
 import { AppLogo, useLooks } from "./own-app.tsx";
-import { Button, Icon, Notice } from "./ui.tsx";
+import { Icon, Notice } from "./ui.tsx";
 
 /** The most the cloud computer stores of one, as the hub has it (agent/lib/vm.ts). */
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -29,12 +29,12 @@ export function Composer(props: {
   blocked: boolean;
   /** Not yet, as the one they picked can't answer or the chat catches up: they may write meanwhile. */
   waits?: boolean;
-  /** A card in the conversation waits for the person, out of view. */
-  waiting?: { says: string; onShow(): void };
+  /** The question that waits for the person: the top of the box, which then keeps to one line. */
+  ask?: ReactNode;
 }) {
   const boxId = useId();
   const picker = useRef<HTMLInputElement>(null);
-  const { box, files, waiting } = props;
+  const { box, files } = props;
   // Those just picked that are too large, by name.
   const [refused, setRefused] = useState<readonly string[]>([]);
   const attach = (picked: readonly File[]) => {
@@ -50,20 +50,12 @@ export function Composer(props: {
   };
   const form = (
     <form
-      className="composer"
       aria-label="Message"
       onSubmit={(event) => {
         event.preventDefault();
         send();
       }}
     >
-      {waiting && (
-        <div className="composer-waiting" role="status">
-          <span className="dot" aria-hidden="true" />
-          <span className="trunc">{waiting.says}</span>
-          <Button onClick={waiting.onShow}>Show</Button>
-        </div>
-      )}
       {files.length > 0 && (
         <ul className="composer-files" aria-label="Attached">
           {files.map((file, index) => (
@@ -163,7 +155,11 @@ export function Composer(props: {
           Could not attach {refused.join(", ")}. A file can be up to 8 MB.
         </Notice>
       )}
-      {form}
+      {/* Not in the form: what is typed or pressed in the question is no message. */}
+      <div className="composer">
+        {props.ask}
+        {form}
+      </div>
     </>
   );
 }

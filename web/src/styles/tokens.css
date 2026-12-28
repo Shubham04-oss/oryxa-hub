@@ -82,9 +82,18 @@
   --header-height: 40px;
   --side-width: 252px;
   --column: 720px;
+  /* The most that a question on the message box shows of itself before it scrolls. */
+  --question-most: 151px;
   /* Room for the Mac window's buttons when its title bar is hidden. */
   --mac-buttons: 86px;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* A low window. */
+@media (max-height: 640px) {
+  :root {
+    --question-most: 88px;
+  }
 }
 
 /* For who asked their Mac for less of it. */

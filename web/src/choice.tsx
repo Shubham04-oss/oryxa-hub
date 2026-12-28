@@ -7,7 +7,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import type { EveMessage } from "eve/react";
 import { useId, useState } from "react";
 import { field, plural, type Row, YOU_DECIDE } from "./tool-row.tsx";
-import { type Answer, type AnswerState, Button, Closed, Icon } from "./ui.tsx";
+import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon } from "./ui.tsx";
 
 type Ask = {
   question: string;
@@ -19,7 +19,9 @@ type Ask = {
 };
 const keyOf = ({ question, options, many }: Ask) => JSON.stringify([question, options, many]);
 /** What the person says to one question: the options picked, by their place, and their own words. */
-type Said = { picked: readonly number[]; own: string };
+export type Said = { picked: readonly number[]; own: string };
+/** For one on the message box, which can move to another place on the page: what they said so far. */
+export type OnBox = { said?: readonly Said[]; onSaid(said: readonly Said[]): void };
 const NOTHING: Said = { picked: [], own: "" };
 
 /** Several questions, answered together. Nothing said means that the agent decides. */
@@ -31,17 +33,98 @@ export function Questions(props: {
   strict?: boolean;
   /** Whoever is to hear the answer can't yet, and a line above the box says why. */
   waits?: boolean;
+  onBox?: OnBox;
   state?: AnswerState;
   onAnswer(said?: readonly Said[]): void;
 }) {
   const { asks, strict } = props;
-  const [given, setGiven] = useState(props.initial ?? []);
+  const [given, setGiven] = useState(props.onBox?.said ?? props.initial ?? []);
   const said = asks.map((_, n) => given[n] ?? NOTHING);
-  const put = (n: number, now: Said) => setGiven(said.with(n, now));
+  const put = (n: number, now: Said) => {
+    const next = said.with(n, now);
+    setGiven(next);
+    props.onBox?.onSaid(next);
+  };
   const formId = useId();
   const busy = props.state === "sending";
   const held = busy || props.waits;
   const whole = !held && said.every(({ picked, own }) => picked.length > 0 || own.trim());
+  const all = asks.map((ask, n) => {
+    const { question, line, options, many } = ask;
+    const { picked, own } = said[n];
+    const titleId = `${formId}${n}`;
+    const rows = options.map((option, at) => {
+      return (
+        // biome-ignore lint/a11y/noLabelWithoutControl: the mark is the control.
+        // biome-ignore lint/suspicious/noArrayIndexKey: two options can have one label.
+        <label key={at} className="pick-row">
+          <span className="pick-words">
+            <span>{nameOf(option, at)}</span>
+            {option.description && <span>{option.description}</span>}
+          </span>
+          {many ? (
+            <Checkbox.Root
+              className="pick-mark"
+              checked={picked.includes(at)}
+              onCheckedChange={(on) => {
+                const rest = picked.filter((other) => other !== at);
+                put(n, { picked: on ? [...rest, at].sort((a, b) => a - b) : rest, own });
+              }}
+            >
+              <Icon name="check" size={11} />
+            </Checkbox.Root>
+          ) : (
+            <Radio.Root value={at} className="pick-mark">
+              <Icon name="check" size={11} />
+            </Radio.Root>
+          )}
+        </label>
+      );
+    });
+    return (
+      <fieldset
+        key={keyOf(ask)}
+        className="pick-question"
+        aria-labelledby={many ? `${titleId} ${titleId}-any` : titleId}
+      >
+        <div className="pick-head">
+          <div className="ask-words">
+            <h2 id={titleId}>{question}</h2>
+            {line && <p>{line}</p>}
+          </div>
+          {many && (
+            <span id={`${titleId}-any`} className="pick-any">
+              Pick any
+            </span>
+          )}
+        </div>
+        <div className="pick-list">
+          {options.length > 0 &&
+            (many ? (
+              <div>{rows}</div>
+            ) : (
+              <RadioGroup
+                aria-labelledby={titleId}
+                value={picked[0] ?? null}
+                // One answer: picking one replaces the person's own words, and the other way round.
+                onValueChange={(at) => at !== null && put(n, { picked: [at], own: "" })}
+              >
+                {rows}
+              </RadioGroup>
+            ))}
+          {!strict && (
+            <input
+              className="pick-own"
+              aria-label={`Your own answer to: ${question}`}
+              placeholder={options.length ? "Or say it in your own words" : "Your answer"}
+              value={own}
+              onChange={(event) => put(n, { picked: many ? picked : [], own: event.target.value })}
+            />
+          )}
+        </div>
+      </fieldset>
+    );
+  });
   return (
     <form
       className="ask pick"
@@ -52,84 +135,7 @@ export function Questions(props: {
         if (whole) props.onAnswer(said);
       }}
     >
-      {asks.map((ask, n) => {
-        const { question, line, options, many } = ask;
-        const { picked, own } = said[n];
-        const titleId = `${formId}${n}`;
-        const rows = options.map((option, at) => {
-          return (
-            // biome-ignore lint/a11y/noLabelWithoutControl: the mark is the control.
-            // biome-ignore lint/suspicious/noArrayIndexKey: two options can have one label.
-            <label key={at} className="pick-row">
-              <span className="pick-words">
-                <span>{nameOf(option, at)}</span>
-                {option.description && <span>{option.description}</span>}
-              </span>
-              {many ? (
-                <Checkbox.Root
-                  className="pick-mark"
-                  checked={picked.includes(at)}
-                  onCheckedChange={(on) => {
-                    const rest = picked.filter((other) => other !== at);
-                    put(n, { picked: on ? [...rest, at].sort((a, b) => a - b) : rest, own });
-                  }}
-                >
-                  <Icon name="check" size={11} />
-                </Checkbox.Root>
-              ) : (
-                <Radio.Root value={at} className="pick-mark">
-                  <Icon name="check" size={11} />
-                </Radio.Root>
-              )}
-            </label>
-          );
-        });
-        return (
-          <fieldset
-            key={keyOf(ask)}
-            className="pick-question"
-            aria-labelledby={many ? `${titleId} ${titleId}-any` : titleId}
-          >
-            <div className="pick-head">
-              <div className="ask-words">
-                <h2 id={titleId}>{question}</h2>
-                {line && <p>{line}</p>}
-              </div>
-              {many && (
-                <span id={`${titleId}-any`} className="pick-any">
-                  Pick any
-                </span>
-              )}
-            </div>
-            <div className="pick-list">
-              {options.length > 0 &&
-                (many ? (
-                  <div>{rows}</div>
-                ) : (
-                  <RadioGroup
-                    aria-labelledby={titleId}
-                    value={picked[0] ?? null}
-                    // One answer: picking one replaces the person's own words, and the other way round.
-                    onValueChange={(at) => at !== null && put(n, { picked: [at], own: "" })}
-                  >
-                    {rows}
-                  </RadioGroup>
-                ))}
-              {!strict && (
-                <input
-                  className="pick-own"
-                  aria-label={`Your own answer to: ${question}`}
-                  placeholder={options.length ? "Or say it in your own words" : "Your answer"}
-                  value={own}
-                  onChange={(event) =>
-                    put(n, { picked: many ? picked : [], own: event.target.value })
-                  }
-                />
-              )}
-            </div>
-          </fieldset>
-        );
-      })}
+      {props.onBox ? <AskScroll>{all}</AskScroll> : all}
       {props.state === "sent" || props.state === "already" ? (
         <Closed state={props.state} />
       ) : (
@@ -166,6 +172,7 @@ export function Choice(props: {
   /** The option picked for the person until they pick. */
   initial?: string;
   freeform: boolean;
+  onBox?: OnBox;
   state?: AnswerState;
   onAnswer(answer: Answer): void;
 }) {
@@ -176,6 +183,7 @@ export function Choice(props: {
       asks={[{ question: title, line, options }]}
       initial={initial < 0 ? undefined : [{ picked: [initial], own: "" }]}
       strict={!props.freeform}
+      onBox={props.onBox}
       state={props.state}
       onAnswer={(said) => {
         if (!said) return props.onAnswer({ text: YOU_DECIDE });
@@ -246,7 +254,7 @@ function asksIn(message: EveMessage): Asking[] {
   });
 }
 
-/** A reply's parts without the words of what it asked, for a card or a row says those; but `kept`'s. */
+/** A reply's parts without the words of what it asked, for the box or a row says those; but `kept`'s. */
 function withoutWords(message: EveMessage, kept: readonly Asking[]) {
   let words = "";
   return message.parts.map((part) => {
@@ -267,9 +275,8 @@ function withoutWords(message: EveMessage, kept: readonly Asking[]) {
 type Mine = { text: string; files: readonly unknown[] };
 
 /**
- * The conversation with what the person's own Claude or Codex asked as a card. `open` is the one that
- * waits, in the message `at`; `rows` are the messages that answered one, those still `held` here
- * included. A question that anything else followed stays in words, where the person answered it.
+ * The conversation without the words of what the person's own Claude or Codex asked. `open` is the one
+ * that waits; `rows` are the messages that answered one, those still `held` here included. A question that anything else followed stays in words, where the person answered it.
  */
 export function withAsks(messages: readonly EveMessage[], held: readonly Mine[] = []) {
   const shown = [...messages];
@@ -314,7 +321,6 @@ export function withAsks(messages: readonly EveMessage[], held: readonly Mine[] 
   const asks = asking.flatMap(({ asks }) => asks);
   const open = waits && {
     id: asking[0].id,
-    at: waits.at,
     asks,
     /** The answer as the message to send. */
     words: (said?: readonly Said[]) => inWords(asks, said),

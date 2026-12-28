@@ -66,7 +66,7 @@ and the top-level `code` of the JSON body.
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
-| `409 not_asked` | Nothing: the answer came after its card had closed, and the card goes as the page hears of that |
+| `409 not_asked` | Nothing: the answer came after its question had closed, which says so and goes as the page hears of that |
 | `409 agent_paused` | "Your agent is off.", or its name, with "Turn on"; the message stays in the box |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
@@ -118,7 +118,7 @@ later one may lean on an earlier one:
 | `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
 | `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
 | `frame.css` | The header, the sidebar, the page, the panel beside it, the cloud computer and its small window |
-| `chat.css` | The thread, the tool row, a question's choices and the message box |
+| `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | Today and Inbox |
@@ -187,7 +187,7 @@ they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Brows
 A line above the box says when the one they picked can't go on, with the button that helps:
 
 - **Signed out, not installed or too old:** Sign in, Get it or Check again. What they write waits in the
-  box until then, and the card of a question it asked takes no answer.
+  box until then, and a question it asked takes no answer.
 - **Its plan is used up:** "Use our cloud", the only thing that has our cloud stand in, since that costs
   us. It then does until the plan is back, or until Stop or another pick. An app that was started again
   has forgotten until when, so the page reads it from the reply that ran into the limit.
