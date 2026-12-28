@@ -75,7 +75,13 @@ export const WEB_TOOLS = [
   "computer",
 ] as const;
 /** The tools that run inside the person's isolated cloud VM, as `tool.used` names them. */
-export const SANDBOX_TOOLS = ["bash", "read_file", "write_file", "edit_file"] as const;
+export const SANDBOX_TOOLS = [
+  "bash",
+  "read_file",
+  "write_file",
+  "edit_file",
+  "share_file",
+] as const;
 /** How a call ended: done, refused (an address it may not reach), failed, or not set up here. */
 const OUTCOMES = ["ok", "refused", "failed", "unavailable"] as const;
 /** What a turn used, however it ended. */

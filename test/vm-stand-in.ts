@@ -295,7 +295,10 @@ export async function startVmStandIn(
       });
     }
     // Walk every path component with lstat to reject both live and dangling symlinks escaping base.
-    const realBase = await realpath(base);
+    // As in the machine itself, a link may lead from either of its two folders into the other.
+    const realRoots = [await realpath(vm.workspaceDir), await realpath(vm.tmpDir)];
+    const isInside = (real: string) =>
+      realRoots.some((root) => real === root || real.startsWith(`${root}/`));
     const segments = rel ? rel.split("/") : [];
     let current = base;
     for (const seg of segments) {
@@ -307,7 +310,7 @@ export async function startVmStandIn(
       if (info.isSymbolicLink()) {
         const real = await realpath(current).catch(() => null);
         const target = real ?? resolve(dirname(current), await readlink(current));
-        if (target !== realBase && !target.startsWith(`${realBase}/`)) {
+        if (!isInside(target)) {
           throw Object.assign(new Error("Symlink escapes sandbox root."), {
             code: "path_outside_sandbox",
           });
@@ -322,7 +325,7 @@ export async function startVmStandIn(
     }
     if (existsSync(probe)) {
       const realProbe = await realpath(probe);
-      if (realProbe !== realBase && !realProbe.startsWith(`${realBase}/`)) {
+      if (!isInside(realProbe)) {
         throw Object.assign(new Error("Symlink escapes sandbox root."), {
           code: "path_outside_sandbox",
         });

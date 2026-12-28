@@ -1,0 +1,89 @@
+// A file the agent made, as a card in its reply: its name, its size and Download.
+import type { EveMessage } from "eve/react";
+import { useId, useState } from "react";
+import { HubError } from "./data/auth.ts";
+import { turnComputer } from "./data/browser.ts";
+import { downloadFile, type GivenFile } from "./data/files.ts";
+import { field, plural } from "./tool-row.tsx";
+import { Button, Icon } from "./ui.tsx";
+
+/** The files a reply gave the person, each as it was last: one given again has changed. */
+export function filesIn(parts: EveMessage["parts"]): GivenFile[] {
+  const files = new Map<unknown, GivenFile>();
+  for (const part of parts) {
+    if (part.type !== "tool" || part.name !== "share_file" || part.state !== "completed") continue;
+    const [path, name, size, sha256] = ["path", "name", "size", "sha256"].map((key) =>
+      field(part.output, key),
+    );
+    if (typeof path !== "string" || typeof name !== "string") continue;
+    if (typeof size !== "number" || typeof sha256 !== "string") continue;
+    files.set(path, { path, name, size, sha256 });
+  }
+  return [...files.values()];
+}
+
+function sizeOf(bytes: number) {
+  if (bytes < 1024) return plural(bytes, "byte");
+  const kb = Math.round(bytes / 1024);
+  return kb < 1024 ? `${kb} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const ASLEEP = "computer_asleep";
+const NO_COMPUTER = "Cannot reach the cloud computer. Try again.";
+const CHANGED = "This file has changed since. Ask your agent for it again.";
+const GONE = "This file is no longer on the cloud computer. Ask your agent for it again.";
+/** Why there is no download, by the hub's code (agent/lib/hub-routes.ts). */
+const SAYS: Record<string, string> = {
+  [ASLEEP]: "The cloud computer is asleep.",
+  computer_unreachable: NO_COMPUTER,
+  // As it says that it could not be woken.
+  browser_unavailable: NO_COMPUTER,
+  file_changed: CHANGED,
+  // A folder or a link stands there now.
+  file_refused: CHANGED,
+  file_gone: GONE,
+  computer_not_found: GONE,
+  file_too_large: "This file is over 8 MB now, too large to download.",
+};
+
+export function FileCard({ file }: { file: GivenFile }) {
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [no, setNo] = useState<string>();
+  const asleep = no === ASLEEP;
+  const get = async () => {
+    setBusy(true);
+    try {
+      if (asleep) await turnComputer(true);
+      await downloadFile(file);
+      setNo(undefined);
+    } catch (error) {
+      setNo(error instanceof HubError ? error.code : "failed");
+    }
+    setBusy(false);
+  };
+  const now = asleep ? "Waking the computer…" : "Getting it…";
+  return (
+    <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
+      <div className="ask-head">
+        <span className="ask-icon">
+          <Icon name="page" size={15} />
+        </span>
+        <div className="ask-words">
+          <h2 id={titleId}>{file.name}</h2>
+          <p>{sizeOf(file.size)}</p>
+        </div>
+      </div>
+      <div className="ask-buttons">
+        <Button waiting={busy} onClick={get}>
+          {busy ? now : asleep ? "Wake it and download" : "Download"}
+        </Button>
+      </div>
+      {no && !busy && (
+        <p className={asleep ? "caption" : "error"} role={asleep ? "status" : "alert"}>
+          {(Object.hasOwn(SAYS, no) && SAYS[no]) || "Could not download it. Try again."}
+        </p>
+      )}
+    </section>
+  );
+}

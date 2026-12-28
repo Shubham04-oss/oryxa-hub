@@ -916,6 +916,41 @@ await check("a page with nothing on it shows too, and so does a new tab", async 
   await delay(500);
 });
 
+await check("makes and reads Excel, Word, PDF, pictures and archives, offline", async () => {
+  const python = `import docx, openpyxl
+from PIL import Image
+book = openpyxl.Workbook()
+book.active.append(["Train to Goa", 500, "=B1*2"])
+book.save("a.xlsx")
+print([cell.value for cell in openpyxl.load_workbook("a.xlsx").active[1]])
+paper = docx.Document()
+paper.add_heading("Fares", 1)
+paper.add_paragraph("₹ 500")
+paper.save("a.docx")
+print([part.text for part in docx.Document("a.docx").paragraphs])
+Image.new("RGB", (40, 20), "red").save("a.png")
+print(Image.open("a.png").size)
+`;
+  // The line that prints is the one the agent is told: agent/lib/about.ts.
+  const command = `mkdir -p /workspace/office && cd /workspace/office && cat > make.py <<'END' && python3 make.py
+${python}END
+echo '<meta charset="utf-8"><h1>Fares</h1><p>₹ 500 नमस्ते</p>' > in.html
+/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --no-pdf-header-footer --print-to-pdf=out.pdf in.html 2>/dev/null
+pdftotext out.pdf - | xargs
+pdftoppm -png -r 20 out.pdf out && ls out-1.png
+unzip -l a.xlsx | grep -o xl/workbook.xml`;
+  const { stdout } = await post("/exec", { command, network: "offline" });
+  assert.deepEqual(stdout?.trim().split("\n"), [
+    "['Train to Goa', 500, '=B1*2']",
+    "['Fares', '₹ 500']",
+    "(40, 20)",
+    "Fares ₹ 500 नमस्ते",
+    "out-1.png",
+    "xl/workbook.xml",
+  ]);
+  await post("/exec", { command: "rm -rf /workspace/office", network: "offline" });
+});
+
 await check("says what is wrong with a step", async () => {
   refused(await use("click", { x: 1280, y: 10 }), /1280 wide/);
   refused(await use("press", { keys: "super+r" }), /no such key/);

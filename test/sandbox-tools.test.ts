@@ -2,6 +2,7 @@
 // offline-first bash auto-allowed on ask/do_anything, networked bash gated by askFirst + onlyTheRequester,
 // file tools strictly confined to /workspace, clean SandboxUnavailable fallback, and content-free audit events.
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
@@ -24,11 +25,13 @@ import {
 } from "#lib/cf-sandbox.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
+import type { SharedFile } from "#lib/shared-file.ts";
 import { VM_MAX_READ_FILE_BYTES, VmPathError, vmClient } from "#lib/vm.ts";
 import { environment as hubSandboxEnv } from "#sandbox.ts";
 import bashTool, { type BashOutput } from "#tools/bash.ts";
 import editFileTool from "#tools/edit_file.ts";
 import readFileTool from "#tools/read_file.ts";
+import shareFileTool from "#tools/share_file.ts";
 import writeFileTool from "#tools/write_file.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
@@ -610,7 +613,84 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
     assert.deepEqual(toolsSeen, new Set(["read_file", "write_file", "edit_file"]));
   });
 
-  test("when HUB_SANDBOX_URL is unset, all 4 tools throw SandboxUnavailable and log outcome=unavailable", async () => {
+  const share = async (path: string, callId: string, who: Person | null = ada) =>
+    (shareFileTool.execute as (i: { path: string }, c: ToolContext) => Promise<SharedFile>)(
+      { path },
+      await toolCtx(who, callId),
+    );
+
+  test("share_file hands over a file of the person's own, by its name, size and hash", async () => {
+    const vm = vmClient(standIn.settings);
+    // More than the image live on 28 December 2026 reads at once, and what a newer one does.
+    const large = randomBytes(3 * 1024 * 1024);
+    await vm.writeFile(ada, "/workspace/out/trains.xlsx", large);
+    const file = {
+      path: "/workspace/out/trains.xlsx",
+      name: "trains.xlsx",
+      size: large.byteLength,
+      sha256: createHash("sha256").update(large).digest("hex"),
+    };
+    assert.equal(standIn.state.maxReadBytes, 2 * 1024 * 1024);
+    assert.deepEqual(await share("out/trains.xlsx", "s_old"), file);
+    standIn.state.maxReadBytes = VM_MAX_READ_FILE_BYTES;
+    assert.deepEqual(await share("/workspace/out/../out/trains.xlsx", "s_new"), file);
+    standIn.state.maxReadBytes = 2 * 1024 * 1024;
+
+    assert.equal(shareFileTool.approval, undefined);
+    const told = shareFileTool.toModelOutput?.(file, {} as never) as { value: string };
+    assert.match(told.value, /card.*Download/);
+    assert.ok(!told.value.includes(file.sha256));
+    // Nobody signed in, as from Slack, has no computer to hand over from.
+    await assert.rejects(share("out/trains.xlsx", "s_nobody", null), /signed-in person/);
+
+    assert.ok(!readFileSync(LOCAL_LOG, "utf8").includes("trains"));
+    assert.deepEqual(
+      logged().map((e) => e.type === "tool.used" && [e.data.tool, e.data.outcome]),
+      [
+        ["share_file", "ok"],
+        ["share_file", "ok"],
+        ["share_file", "failed"],
+      ],
+    );
+  });
+
+  test("share_file refuses what is no file of its own in /workspace, and says why without its name", async () => {
+    const vm = vmClient(standIn.settings);
+    await vm.writeFile(ada, "/workspace/private/plan.txt", "x");
+    await vm.writeFile(ada, "/tmp/.eve/private.txt", "x");
+    await vm.writeFile(ada, "/workspace/private/huge.bin", new Uint8Array(VM_MAX_READ_FILE_BYTES));
+    const made = await vm.exec(ada, {
+      command:
+        "printf x >> private/huge.bin; ln -s /etc/hostname private-out; ln -s plan.txt private/in;" +
+        "ln -s ../../tmp-eve private/tmp; ln -s private private-dir; mkfifo private/pipe",
+    });
+    assert.equal(made.exitCode, 0, made.stderr);
+    for (const [path, why] of [
+      ["../private.txt", /inside \/workspace/],
+      ["/tmp/.eve/private.txt", /inside \/workspace/],
+      ["/etc/passwd", /inside \/workspace/],
+      ["private-out", /outside/],
+      ["private/in", /link/],
+      ["private/tmp/private.txt", /link/],
+      ["private-dir/plan.txt", /link/],
+      ["private/pipe", /not a file/],
+      ["private", /folder/],
+      ["/workspace", /folder/],
+      ["private/none.txt", /no such file/],
+      ["private/huge.bin", /8 MB/],
+    ] as const) {
+      await assert.rejects(share(path, `no_${path}`), (error: Error) => {
+        assert.match(error.message, why, path);
+        assert.ok(!error.message.includes("private"), error.message);
+        return true;
+      });
+    }
+    for (const event of logged())
+      assert.ok(event.type === "tool.used" && event.data.outcome === "refused");
+    assert.ok(!readFileSync(LOCAL_LOG, "utf8").includes("private"));
+  });
+
+  test("when HUB_SANDBOX_URL is unset, all 5 tools throw SandboxUnavailable and log outcome=unavailable", async () => {
     delete process.env.HUB_SANDBOX_URL;
     delete process.env.HUB_SANDBOX_SECRET;
 
@@ -642,6 +722,7 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
       ),
       SandboxUnavailable,
     );
+    await assert.rejects(share("a.txt", "u_share"), SandboxUnavailable);
 
     assert.deepEqual(
       logged().map((e) => e.type === "tool.used" && [e.data.tool, e.data.outcome]),
@@ -650,6 +731,7 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
         ["read_file", "unavailable"],
         ["write_file", "unavailable"],
         ["edit_file", "unavailable"],
+        ["share_file", "unavailable"],
       ],
     );
   });

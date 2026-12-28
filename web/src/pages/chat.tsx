@@ -95,6 +95,7 @@ import {
   type ThisMac,
   type Work,
 } from "../data/this-mac.ts";
+import { FileCard, filesIn } from "../file-card.tsx";
 import { AgentText } from "../markdown.tsx";
 import { notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
@@ -2050,8 +2051,9 @@ export function ChatView(props: {
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const asked = open?.at === msgIndex ? open : undefined;
     const missed = missedFiles(message, props.name);
+    const given = filesIn(message.parts);
     // Nothing to show yet, or only what its card said.
-    const hasCard = asked || cards.length || connectCards.length || heldBrowserCard;
+    const hasCard = asked || cards.length || connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some(isOnScreen);
@@ -2066,6 +2068,7 @@ export function ChatView(props: {
         connectCards,
         heldBrowserCard,
         missed,
+        given,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
@@ -2166,8 +2169,9 @@ export function ChatView(props: {
         <div className="thread" role="log" ref={thread}>
           <div className="thread-lines">
             {lines.map((line, index) => {
-              const { message, row, cards, asked, connectCards, heldBrowserCard, missed, onWatch } =
+              const { message, row, cards, asked, connectCards, heldBrowserCard, missed, given } =
                 line;
+              const { onWatch } = line;
               return message.role === "user" ? (
                 <Mine
                   key={message.id}
@@ -2191,6 +2195,7 @@ export function ChatView(props: {
                     index === lines.length - 1 && !thinking && !held.length ? planet : undefined
                   }
                   cards={[
+                    ...given.map((file) => <FileCard key={file.path} file={file} />),
                     ...cards.map((p) => (
                       <div key={p.interactionId} data-interaction={p.interactionId}>
                         {card(p)}

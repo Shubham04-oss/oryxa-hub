@@ -99,8 +99,8 @@ describe("built in", () => {
       (file) => file.split("/").at(-1)?.slice(0, -3) ?? "",
     );
     expect(files).toContain("bash");
-    // These four come together, and bash is what the row says of them.
-    const left = ["connect_app", "read_file", "write_file", "edit_file"];
+    // These come together, and bash is what the row says of them.
+    const left = ["connect_app", "read_file", "write_file", "edit_file", "share_file"];
     // They go on with a page that browser_open opened.
     left.push("browser_look", "browser_act");
     for (const file of files.filter((name) => !left.includes(name)))

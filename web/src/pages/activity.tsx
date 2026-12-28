@@ -81,6 +81,7 @@ const TOOLS: Record<string, readonly [did: string, to: string]> = {
   read_file: ["Read a file", "read a file"],
   write_file: ["Wrote a file", "write a file"],
   edit_file: ["Edited a file", "edit a file"],
+  share_file: ["Gave a file to download", "give a file to download"],
   change_profile: ["Changed the profile", "change the profile"],
   connect_app: ["Checked an app", "connect an app"],
   morning_brief: ["Changed the morning brief", "change the morning brief"],

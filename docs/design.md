@@ -331,6 +331,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET browser/:id` | `{ url, protocol, control }`: the live WebSocket address, a 60-second single-use `Sec-WebSocket-Protocol` ticket, and who has the page (`agent` or `person`). `404 browser_not_found` when it is not theirs or the VM is asleep, `503 browser_unavailable` when the VM is unreachable | |
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
+| `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
 | `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
@@ -431,7 +432,7 @@ every minute, for a day at most.
 - **Its desktop.** The live view shows a desktop with Browser, Terminal and Files in a dock (ORY-412).
   Terminal and Files run as the user the agent's commands run as, offline too, on small screens of
   their own: on the browser's screen they could read its titles and its clipboard (`vm/README.md`).
-- **Cloud sandbox tools.** `bash`, `read_file`, `write_file` and `edit_file` run inside the
+- **Cloud sandbox tools.** `bash`, `read_file`, `write_file`, `edit_file` and `share_file` run inside the
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
@@ -444,6 +445,11 @@ every minute, for a day at most.
   at once: the box and the hub refuse a larger one before it is a message. One the VM could not take, or
   a PDF too long for the model, does not end the chat: the model and the page are told which, and where
   it is (`agent/lib/files.ts`).
+- **The files the agent gives (ORY-423).** `share_file` hands over one file in `/workspace`, up to 8 MB. Its
+  result is its path, name, size and hash, so its card with Download is part of the chat and still there when that
+  is opened again. The hub keeps no copy: Download reads the file at that moment, and says so when it has gone or
+  changed since, or the computer is asleep (`agent/lib/shared-file.ts`). The image has what the agent makes
+  Excel, Word and PDF files with, and `agent/lib/about.ts` tells it how.
 - **Three browser tools.** `browser_open` opens an address (one that the person's own Claude or Codex found
   by searching, only after a yes to it: [auth.md](auth.md), section 3.4), `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own

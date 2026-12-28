@@ -103,6 +103,31 @@ it("can still be read, says that it is over, and shows nothing as under way", as
   expect(asked).toEqual(["live", "history"]);
 });
 
+it("still has the file its agent gave, to download", async () => {
+  const ofRun = { turnId: "turn_0", runId: "run_0" };
+  const file = { path: "/workspace/fares.xlsx", name: "fares.xlsx", size: 4096, sha256: "a" };
+  const capability = { kind: "tool", name: "share_file", label: "Getting fares.xlsx ready" };
+  const input = { path: file.path };
+  const settled = { outcome: "completed", output: file, label: "Gave you fares.xlsx" };
+  const facts: [string, object][] = [
+    ["call.requested", { owner: { runId: "run_0" }, capability, input }],
+    ["call.started", {}],
+    ["call.settled", settled],
+  ];
+  const call = facts.map(([type, data]) => ({
+    type,
+    data: { callId: "c1", ...data },
+    scope: ofRun,
+  }));
+  const history = turn(0, "The fares?", "Here they are.").toSpliced(5, 0, ...call);
+  const { at } = await openOld(() => streamOf(history));
+  await vi.waitFor(() => expect(at.textContent).toContain("Here they are."));
+  expect(at.textContent).toContain("Gave you fares.xlsx");
+  expect(at.querySelector(".message-cards h2")?.textContent).toBe("fares.xlsx");
+  expect(at.querySelector(".message-cards")?.textContent).toContain("4 KB");
+  expect(named("button", "Download", at)).toBeDefined();
+});
+
 it("says that it is over when its history can't be read either, and asks once", async () => {
   const { at, asked } = await openOld(() => Response.json({ ok: false }, { status: 404 }));
   await vi.waitFor(() => expect(asked).toEqual(["live", "history"]));

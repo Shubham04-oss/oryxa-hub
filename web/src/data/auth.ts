@@ -48,12 +48,15 @@ export class HubError extends Error {
   }
 }
 
-/** One JSON request to the hub, on this origin; an error status throws its HubError. */
+const json = (response: Response) => response.json().catch(() => ({}));
+
+/** One request to the hub, on this origin, answered in JSON unless `read` says; an error status throws its HubError. */
 export async function hubFetch<T>(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   url: string,
   body?: unknown,
   headers?: Record<string, string>,
+  read: (response: Response) => Promise<T> = json,
 ): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -62,15 +65,15 @@ export async function hubFetch<T>(
     headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
+    const data = (await json(response)) as Record<string, unknown>;
     throw new HubError(
       response.status,
       typeof data.code === "string" ? data.code : "http_error",
       data,
     );
   }
-  return data as T;
+  return read(response);
 }
 
 const call = <T>(method: "GET" | "POST", path: string, body?: unknown) =>

@@ -88,6 +88,7 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     GET("/eve/v1/hub/browser/:id", hub.browser),
     PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
     PUT("/eve/v1/hub/computer", hub.turnComputer),
+    POST("/eve/v1/hub/files", hub.downloadFile),
     GET("/eve/v1/hub/inbox", hub.inbox),
     POST("/eve/v1/hub/inbox/:id", hub.answerItem),
     GET("/eve/v1/hub/today", hub.today),

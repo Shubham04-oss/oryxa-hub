@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/au
 import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
-import { vmIdFor } from "#lib/vm.ts";
+import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -78,6 +78,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PATCH conversations/:id": "recordSession",
     "GET browser/:id": "browser",
     "PUT computer": "turnComputer",
+    "POST files": "downloadFile",
     "PUT browser/:id": "handBrowser",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
@@ -177,7 +178,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     await Promise.all(background);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    return { status: response.status, body: (await response.json()) as Answer };
+    const { status, headers: sent } = response;
+    // Anything but words of ours is a file.
+    const isFile = sent.get("content-type") !== "application/json";
+    const bytes = isFile ? Buffer.from(await response.arrayBuffer()) : undefined;
+    return { status, sent, bytes, body: (isFile ? {} : await response.json()) as Answer };
   }
 
   const superuser = <Row extends Record<string, unknown>>(sql: string) => db.superuser<Row>(sql);
@@ -1622,6 +1627,161 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual([answer.status, answer.body.code], [404, "computer_not_found"]);
   });
 
+  /** A person with a cloud computer, and a file on it as the card in their chat has it. */
+  async function withFile(t: TestContext, path: string, content: string | Uint8Array) {
+    const ada = await newPerson();
+    const computers = await cloudComputers(t);
+    const vm = vmClient(computers.settings);
+    const her = { orgId: ada.org, personId: ada.person };
+    await vm.writeFile(her, path, content);
+    published();
+    const card = { path, sha256: createHash("sha256").update(content).digest("hex") };
+    const write = (now: string | Uint8Array) => vm.writeFile(her, path, now);
+    const run = (command: string) => vm.exec(her, { command });
+    return { ada, computers, card, write, run };
+  }
+
+  test("a file the agent handed over comes as a download, whatever is in it", async (t) => {
+    const page = "<script>alert(document.cookie)</script>";
+    const names = {
+      "trains.html": `filename="trains.html"; filename*=UTF-8''trains.html`,
+      'a"b\\c;.xlsx': `filename="a_b_c_.xlsx"; filename*=UTF-8''a%22b%5Cc%3B.xlsx`,
+      "it's (1)*.csv": `filename="it_s (1)_.csv"; filename*=UTF-8''it%27s%20%281%29%2A.csv`,
+      "रेल ₹.pdf": `filename="___ _.pdf"; filename*=UTF-8''%E0%A4%B0%E0%A5%87%E0%A4%B2%20%E2%82%B9.pdf`,
+      "x\r\nset-cookie: a=b": `filename="x__set-cookie_ a_b"; filename*=UTF-8''x__set-cookie%3A%20a%3Db`,
+      "bill\u202excod.exe": `filename="bill_xcod.exe"; filename*=UTF-8''bill_xcod.exe`,
+    };
+    const { ada, card } = await withFile(t, "/workspace/trains.html", page);
+    const vm = vmClient({
+      url: process.env.HUB_SANDBOX_URL ?? "",
+      secret: process.env.HUB_SANDBOX_SECRET ?? "",
+    });
+    for (const [name, says] of Object.entries(names)) {
+      const path = `/workspace/out/${name}`;
+      await vm.writeFile({ orgId: ada.org, personId: ada.person }, path, page);
+      const { status, sent, bytes } = await ada.call("POST", "files", { ...card, path });
+      assert.equal(status, 200, name);
+      assert.equal(bytes?.toString(), page);
+      assert.equal(sent.get("content-type"), "application/octet-stream");
+      assert.equal(sent.get("x-content-type-options"), "nosniff");
+      assert.equal(sent.get("set-cookie"), null);
+      const disposition = sent.get("content-disposition") ?? "";
+      assert.ok(disposition.startsWith("attachment; "), disposition);
+      assert.ok(disposition.includes(says), disposition);
+    }
+    assert.deepEqual(published(), []);
+  });
+
+  test("as large as the computer hands over, also from an older one that reads less at once", async (t) => {
+    const large = Buffer.alloc(VM_MAX_READ_FILE_BYTES, "0123456789");
+    const { ada, computers, card, run } = await withFile(t, "/workspace/large.bin", large);
+    for (const most of [2 * 1024 * 1024, VM_MAX_READ_FILE_BYTES]) {
+      computers.state.maxReadBytes = most;
+      const { status, bytes } = await ada.call("POST", "files", card);
+      assert.equal(status, 200);
+      assert.ok(bytes?.equals(large));
+    }
+    await run("printf x >> large.bin");
+    const { status, body } = await ada.call("POST", "files", card);
+    assert.deepEqual([status, body.code], [413, "file_too_large"]);
+  });
+
+  test("nobody gets a file of someone else's, or without signing in", async (t) => {
+    const { ada, card } = await withFile(t, "/workspace/plan.txt", "hers");
+    const grace = await newPerson();
+    const code = async (asked: ReturnType<typeof ada.call>) => {
+      const { status, body, bytes } = await asked;
+      assert.equal(bytes, undefined);
+      return `${status} ${body.code}`;
+    };
+    // The same organization's, too: whose computer it is, only the session says.
+    const mate = await newPerson(ada.workosOrg);
+    for (const who of [grace, mate])
+      assert.equal(await code(who.call("POST", "files", card)), "404 file_gone");
+    for (const more of [
+      { person: ada.person },
+      { org: ada.org },
+      { vmId: vmIdFor({ orgId: ada.org, personId: ada.person }) },
+    ])
+      assert.equal(
+        await code(grace.call("POST", "files", { ...card, ...more })),
+        "400 invalid_file",
+      );
+    assert.equal(await code(request("", "POST", "files", card)), "401 sign_in_required");
+    for (const origin of ["https://evil.test", null])
+      assert.equal(await code(ada.call("POST", "files", card, origin)), "403 cross_site_request");
+    assert.equal((await ada.call("POST", "files", card)).bytes?.toString(), "hers");
+  });
+
+  test("only a file in /workspace, by its own path", async (t) => {
+    const { ada, card, run } = await withFile(t, "/workspace/plan.txt", "x");
+    const made = await run(
+      "ln -s /etc/hostname out; ln -s ../tmp-eve tmp; printf x > ../tmp-eve/a.txt;" +
+        "ln -s plan.txt in; mkdir folder",
+    );
+    assert.equal(made.exitCode, 0, made.stderr);
+    for (const [path, says] of [
+      ["/etc/hostname", "403 file_refused"],
+      ["/workspace/../etc/hostname", "403 file_refused"],
+      ["../../etc/hostname", "403 file_refused"],
+      ["/tmp/.eve/a.txt", "403 file_refused"],
+      ["/workspace/out", "403 file_refused"],
+      ["/workspace/tmp/a.txt", "409 file_changed"],
+      ["/workspace/in", "409 file_changed"],
+      ["/workspace/folder", "409 file_changed"],
+      ["/workspace", "409 file_changed"],
+      ["", "403 file_refused"],
+      ["/workspace/a\0b", "403 file_refused"],
+      ["x".repeat(1025), "400 invalid_file"],
+      [7, "400 invalid_file"],
+    ] as const) {
+      const { status, body, bytes } = await ada.call("POST", "files", { ...card, path });
+      assert.equal(`${status} ${body.code}`, says, String(path).slice(0, 40));
+      assert.equal(bytes, undefined);
+    }
+    for (const sha256 of [undefined, "", "0".repeat(63), [card.sha256]]) {
+      const { body } = await ada.call("POST", "files", { path: card.path, sha256 });
+      assert.equal(body.code, "invalid_file");
+    }
+  });
+
+  test("a file that changed or went, and a computer that is not there, each say so", async (t) => {
+    const { ada, computers, card, write, run } = await withFile(t, "/workspace/secret.txt", "one");
+    const lines: string[] = [];
+    t.mock.method(console, "error", (...line: unknown[]) => lines.push(JSON.stringify(line)));
+    const says = async () => {
+      const { status, body, bytes } = await ada.call("POST", "files", card);
+      return bytes ? bytes.toString() : `${status} ${body.code}`;
+    };
+    await write("two");
+    assert.equal(await says(), "409 file_changed");
+    await write("one");
+    assert.equal(await says(), "one");
+    await run("rm secret.txt");
+    assert.equal(await says(), "404 file_gone");
+    await write("one");
+
+    // By itself or by the person's Stop: a download does not wake it, and they can.
+    await ada.call("PUT", "computer", { on: false });
+    published();
+    const before = computers.calls.length;
+    assert.equal(await says(), "409 computer_asleep");
+    assert.deepEqual(
+      computers.calls.slice(before).map(({ path }) => path),
+      ["/v1/browser/status"],
+    );
+    await ada.call("PUT", "computer", { on: true });
+    assert.equal(await says(), "one");
+
+    computers.state.down = true;
+    assert.equal(await says(), "503 computer_unreachable");
+    delete process.env.HUB_SANDBOX_URL;
+    delete process.env.HUB_SANDBOX_SECRET;
+    assert.equal(await says(), "404 computer_not_found");
+    // Neither its name nor what is in it is written down anywhere.
+    assert.ok(!JSON.stringify([published(), lines]).includes("secret"));
+  });
+
   test("a browser's live picture and its handover are for the person whose browser it is", async (t) => {
     const ada = await newPerson();
     const grace = await newPerson();
@@ -2158,7 +2318,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.equal(status, 200);
       return new Set<string>(body.tools);
     };
-    const sandbox = ["bash", "read_file", "write_file", "edit_file"];
+    const sandbox = ["bash", "read_file", "write_file", "edit_file", "share_file"];
     const has = (all: Set<string>, names: string[]) => names.filter((name) => all.has(name));
 
     test("every file in agent/tools is one it knows of, and works with all settings there", async () => {
