@@ -1,4 +1,5 @@
 import {
+  calls,
   deliveries,
   type Interaction,
   interaction,
@@ -10,12 +11,11 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
-import { choiceOf } from "#lib/inbox.ts";
+import { answerAsk, choiceOf, kept, keptJson, MAC_ASK, type MacQuestion } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
+import { isLateAnswer } from "#lib/session-view.ts";
 
 const TOOL = /^[\w.-]{1,128}$/;
-// Postgres keeps no NUL and no half of a character, and the person should see that one was there.
-const kept = (text: string) => Buffer.from(text).toString().replaceAll("\0", "\uFFFD");
 
 async function keep(ctx: HookContext, work: (person: Person) => Promise<unknown>) {
   try {
@@ -47,6 +47,27 @@ const settle = (person: Person, session: string, asked: Interaction, outcome: st
   );
 };
 
+/**
+ * What the person's own Claude or Codex asked in a turn that is over, unless they wrote since: it is
+ * no interaction of eve's, and their next message answers it (web/src/choice.tsx).
+ */
+// ponytail: of two asked one after the other, an answer to the first alone counts for both here; the
+// chat still shows the second.
+function askedOnMac(view: HookContext["view"], turnId: string) {
+  const wrote = deliveries(view, { turnId }).at(-1)?.startedAt ?? "";
+  const asks = calls(view, { turnId, name: MAC_ASK })
+    .filter(({ startedAt = "" }) => startedAt > wrote)
+    .map(({ input }) => input as { text: string; questions: MacQuestion[] });
+  // One asked twice wants one answer.
+  const questions = new Map(
+    asks.flatMap((ask) => ask.questions.map((one) => [JSON.stringify(one), one])),
+  );
+  return {
+    prompt: [...new Set(asks.map(({ text }) => text.trim()))].join("\n\n"),
+    questions: [...questions.values()],
+  };
+}
+
 // Our copy of what the person's conversations ask and end with, for the Inbox and Today. eve owns it.
 export default defineHook({
   events: {
@@ -75,9 +96,7 @@ export default defineHook({
               kept(head),
               kept(prompt),
               call && TOOL.test(call.name) ? call.name : null,
-              JSON.stringify(options, (_key, value) =>
-                typeof value === "string" ? kept(value) : value,
-              ),
+              keptJson(options),
               allowFreeform,
             ],
           ),
@@ -93,12 +112,37 @@ export default defineHook({
         for (const asked of openInteractions(ctx.view))
           if (asked.answer) await settle(person, ctx.session.id, asked, "answered");
       }),
+    // Their next message answers what the Mac asked; the rest of a paused reply, or a late answer, none.
+    "turn.started": (event, ctx) =>
+      keep(ctx, async (person) => {
+        const { turnId } = event.data;
+        const said = deliveries(ctx.view, { turnId });
+        if (isLateAnswer(ctx.view, turnId) || said.some(({ reply }) => reply)) return;
+        const words = said.flatMap(({ parts = [] }) =>
+          parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])),
+        );
+        await answerAsk(person, ctx.session.id, words.join("\n"));
+      }),
     "turn.settled": (event, ctx) =>
       keep(ctx, async (person) => {
         const { turnId } = event.data;
         // The rest of a reply that paused begins in the middle of what it said.
         const rest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
         if (turn(ctx.view, turnId)?.outcome !== "completed") return;
+        const { prompt, questions } = askedOnMac(ctx.view, turnId);
+        if (questions.length)
+          await transaction(person, (query) =>
+            query(
+              `insert into inbox_item (org_id, person_id, session_id, turn_id, interaction_id, kind,
+                                       prompt, tool_name, tool_input, allow_freeform)
+               values ($1, $2, $3, $4, $4, 'question', $5, $6, $7::jsonb, true)
+               on conflict (person_id, session_id, interaction_id) do nothing`,
+              [
+                ...[person.orgId, person.personId, ctx.session.id, turnId],
+                ...[kept(prompt), MAC_ASK, keptJson({ questions })],
+              ],
+            ),
+          );
         const said = reply(ctx.view, turnId);
         const summary = chatSummary(said, rest);
         // One that paused as their Mac fell asleep is not over.

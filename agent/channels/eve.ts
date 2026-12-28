@@ -19,6 +19,7 @@ import {
   saveSession,
   seated,
 } from "#lib/hub-routes.ts";
+import { answerAsk, putBack } from "#lib/inbox.ts";
 import { awaited, stoppedNote, viewOf } from "#lib/session-view.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
@@ -68,6 +69,12 @@ async function refusal(request: Request, caller: EveAuthResult): Promise<Respons
     throw error;
   }
 }
+
+/**
+ * On a message from the Inbox: the item it answers, which the Mac's agent asked. It comes this way since
+ * the Mac app puts its key on a message alone, and that one item is answered once.
+ */
+const ANSWERS_HEADER = "x-oryxa-answers";
 
 /** To an answer that nothing waits for, say to a card that a stop has just closed. */
 const NOT_ASKED = {
@@ -196,7 +203,21 @@ export function guardEveRoutes(
                     // Without its note the message goes all the same.
                     const note = await stoppedNote(target, request.signal).catch(() => undefined);
                     const context = [...(options.context ?? []), ...(note ? [note] : [])];
-                    return target.send(message, note ? { ...options, context } : options);
+                    const go = () => target.send(message, note ? { ...options, context } : options);
+                    const item = request.headers.get(ANSWERS_HEADER);
+                    if (item === null) return go();
+                    const person = personOf(caller);
+                    const words = typeof message === "string" ? message : "";
+                    if (!person || !(await answerAsk(person, sessionId, words, item))) {
+                      refused = Response.json(NOT_ASKED, { status: 409 });
+                      return { sessionId, deliveryId: "" } as never;
+                    }
+                    try {
+                      return await go();
+                    } catch (error) {
+                      await putBack(person, item, error);
+                      throw error;
+                    }
                   };
                   return send;
                 }

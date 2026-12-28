@@ -50,6 +50,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   read_file: hasVm,
   write_file: hasVm,
   edit_file: hasVm,
+  ask_question: always,
   change_profile: always,
   connect_app: () => composioFromEnv() !== null,
   morning_brief: () => schedulerFromEnv() !== null,
