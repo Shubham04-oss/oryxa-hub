@@ -492,6 +492,9 @@ describe("this Mac", () => {
     await thisMac(bridge());
     const keys = [...page.querySelectorAll("dl.shortcuts > div")].map((row) => row.textContent);
     expect(keys).toEqual(["New chat⌘N", "Settings⌘,", "Show or hide the panel⌃⌘S"]);
+    // Drawn, as the font that has them is another on every computer; their names stay to be read out.
+    const drawn = [...page.querySelectorAll("kbd")].filter((key) => key.querySelector("svg path"));
+    expect(drawn.map((key) => key.textContent)).toEqual(["⌘", "⌘", "⌃", "⌘"]);
   });
 });
 
