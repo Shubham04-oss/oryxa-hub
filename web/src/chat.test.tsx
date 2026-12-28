@@ -1688,8 +1688,14 @@ describe("who answers", () => {
     mac.ready.push("claude");
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(panel.who?.answers).toBe(true);
-    const ended = (id: string, words: string) => ({
-      messages: [{ id, role: "assistant", parts: [{ type: "text", text: words, state: "done" }] }],
+    const ended = (turnId: string, words: string) => ({
+      messages: [
+        {
+          ...{ id: turnId, role: "assistant", metadata: { turnId } },
+          parts: [{ type: "text", text: words, state: "done" }],
+        },
+      ],
+      view: { turns: [{ turnId, endedAt: new Date().toISOString() }] },
     });
     // The Mac forgets one with no time to it, and says it is ready.
     const used = "Half of it.\n\nYour Claude plan is used up for now.";
@@ -1732,7 +1738,11 @@ describe("who answers", () => {
     expect(panel.who?.answers).toBe(true);
     // Signed out since, outside the app.
     mac.ready.length = 0;
-    const settings = await draw(<ThisMacTab mac={window.thisMac as ThisMac} />);
+    const settings = await draw(
+      <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
+        <ThisMacTab mac={window.thisMac as ThisMac} />
+      </SessionProvider>,
+    );
     expect(settings.textContent).toContain("You’re signed out.");
     expect(panel.who?.answers).toBe(false);
     await press("button", "Sign in", named("group", "Claude", settings) as HTMLElement);
@@ -2186,25 +2196,55 @@ describe("when their own Claude or Codex can't go on", () => {
     const back = comesBack(time.toISOString());
     expect(line(at)).toEqual([`Your Claude plan is used up. It resets ${back}.Use our cloud`]);
     expect(words(at)).toBe("Two");
+    // Wherever else its state shows, it is the same: the menu here, Tools and Settings beside it.
+    await press("button", "Who answers: Claude", at);
+    expect(named("menuitemradio", "ClaudeUsed up")).toBeDefined();
+    await press("menuitemradio", "ClaudeUsed up");
     await press("button", "Use our cloud", at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
     expect(line(at)).toEqual([`Used up. On our cloud until ${back}.Stop`]);
     await press("button", "Stop", at);
     await act(async () => void vi.advanceTimersByTime(time.getTime() - Date.now()));
     expect(line(at)).toEqual([]);
+    await press("button", "Who answers: Claude", at);
+    expect(named("menuitemradio", "Claude")).toBeDefined();
     expect(words(at)).toContain("used up until 22 Dec 2026, 18:00.");
+  });
+
+  it("a limit without a time counts for an hour after its reply, and in an old chat for nothing", async () => {
+    at9();
+    onMac({ status: "ready" });
+    const ends = "Your Claude plan is used up for now.";
+    const messages = [asked, said("assistant", ends)];
+    const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+    const over = (n: number) => ({ turns: [{ turnId: "assistant", endedAt: minutesAgo(n) }] });
+    const old = await open({ messages, view: over(61) });
+    expect(line(old.at)).toEqual([]);
+    expect(words(old.at)).toBe(ends);
+    await press("button", "Who answers: Claude", old.at);
+    expect(named("menuitemradio", "ClaudeUsed up")).toBeUndefined();
+    expect(named("menuitemradio", "Claude")).toBeDefined();
+    const { at } = await open({ messages, view: over(50) });
+    expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
+    await act(async () => void vi.advanceTimersByTime(10 * 60_000));
+    expect(line(at)).toEqual([]);
+    expect(words(at)).toBe(ends);
   });
 
   it("a limit without a time is known from the reply alone, until something else is said", async () => {
     onMac({ status: "ready" });
     const broke = said("assistant", "Your Claude plan is used up for now.");
-    const { at } = await open({ messages: [asked, broke] });
+    const view = { turns: [{ turnId: "assistant", endedAt: new Date().toISOString() }] };
+    const { at } = await open({ messages: [asked, broke], view });
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
+    await press("button", "Who answers: Claude", at);
+    expect(named("menuitemradio", "ClaudeUsed up")).toBeDefined();
     await act(async () => {
       eve.now.messages = [asked, broke, said("user", "And now?", "u2")];
       eve.redraw();
     });
     expect(line(at)).toEqual([]);
+    expect(named("menuitemradio", "Claude")).toBeDefined();
     expect(words(at)).toBe("Your Claude plan is used up for now.");
   });
 

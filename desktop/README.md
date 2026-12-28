@@ -303,8 +303,8 @@ pnpm --filter @oryxa-hub/desktop dist:mac                                     # 
 HUB_WEB_ORIGIN=http://localhost:5173 pnpm --filter @oryxa-hub/desktop dist:mac  # onto the local web app
 ```
 
-This builds `desktop/release/Oryxa-Hub-<version>-universal.dmg` and `.zip`, for Apple silicon and
-Intel. The origin is written into the built app's `package.json` as `hubWebOrigin`.
+This builds `desktop/release/Oryxa-Hub-<version>-arm64.dmg` and `.zip`, for Apple silicon only. The
+origin is written into the built app's `package.json` as `hubWebOrigin`.
 
 A local build is ad-hoc signed, so macOS refuses to open it the first time. Open it from System
 Settings → Privacy & Security → Open Anyway.

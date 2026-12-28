@@ -4,7 +4,8 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "./auth.tsx";
 import {
   answering,
-  check,
+  canPickWork,
+  checkBoth,
   keptLent,
   keptSeat,
   keptWork,
@@ -117,13 +118,21 @@ const Row = ({ name, icon, line }: Tool) => (
   </li>
 );
 
-/** What the one who answers has: the hub gives the person's own Claude or Codex other tools. */
-function BuiltIn() {
+/** Who answers, and where one of their own works. Without a conversation open, the next message's. */
+function useWho(): { seat: Seat; work: Work } {
   const { who } = usePanel();
   const person = useSession().person?.id ?? "";
-  // Without a conversation open, the one the next message goes to.
-  const seat = who?.seat ?? answering({ seat: keptSeat(person), lent: keptLent(person) });
-  const work = who?.work ?? keptWork(person);
+  return (
+    who ?? {
+      seat: answering({ seat: keptSeat(person), lent: keptLent(person) }),
+      work: canPickWork() ? keptWork(person) : "mac",
+    }
+  );
+}
+
+/** What the one who answers has: the hub gives the person's own Claude or Codex other tools. */
+function BuiltIn() {
+  const { seat, work } = useWho();
   return <ToolsOf key={`${seat} ${work}`} seat={seat} work={work} />;
 }
 
@@ -201,18 +210,19 @@ function ConnectedApps({ again }: { again: boolean }) {
 
 function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
   // An older app cannot say, and always uses the first one.
-  const [folder, setFolder] = useState(mac.workspace ? "" : firstWorkspace);
+  const [folder, setFolder] = useState<string | undefined>(mac.workspace ? "" : firstWorkspace);
   const looks = useLooks(mac);
+  const { seat, work } = useWho();
+  const inFolder = seat !== "cloud" && work === "mac";
   // As the view opens, and as Settings, where any of it can change, closes.
   useEffect(() => {
     if (inSettings) return;
     let live = true;
     mac.workspace?.().then(
       (path) => live && setFolder(path),
-      () => live && setFolder("Couldn’t check."),
+      () => live && setFolder(undefined),
     );
-    // Also one that was ready: its plan may be used up since.
-    for (const app of ["claude", "codex"] as const) void check(mac, app);
+    checkBoth(mac, true);
     return () => {
       live = false;
     };
@@ -220,10 +230,15 @@ function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
   return (
     <Group title="This Mac" tab="mac">
       <ul>
-        <Row name="Workspace" icon="mac" line={folder} />
+        <Row
+          name="Workspace"
+          icon="mac"
+          line={folder && !inFolder ? `${folder} · Not in use` : (folder ?? "Couldn’t check.")}
+        />
         {(["claude", "codex"] as const).map((app) => {
           const look = looks[app];
-          const line = look.status === "ready" ? "Connected" : lineOf(app, look);
+          const ready = look.status === "ready";
+          const line = !ready ? lineOf(app, look) : app === seat ? "Connected" : "Not in use";
           return <Row key={app} name={ownApps[app].name} icon="terminal" line={line} />;
         })}
       </ul>
