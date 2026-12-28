@@ -388,6 +388,11 @@ every minute, for a day at most.
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
+- **The files a person sends (ORY-415).** eve keeps each under `/workspace/.eve/attachments` and gives
+  pictures and PDFs to the model from there on every call. One may be up to 8 MB, the most the VM stores
+  at once: the box and the hub refuse a larger one before it is a message. One the VM could not take, or
+  a PDF too long for the model, does not end the chat: the model and the page are told which, and where
+  it is (`agent/lib/files.ts`).
 - **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers

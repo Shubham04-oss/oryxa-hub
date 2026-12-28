@@ -1018,7 +1018,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
         const over = ({ type }: Fact) => type === "turn.settled" || type === "session.ended";
         const end = await until(`turn ${turns + 1}`, () => facts.filter(over)[turns], 60_000);
         turns += 1;
-        const missed = facts.splice(0).filter(({ type }) => type === "data.emitted");
+        // The page shows what belongs to a turn in the reply of that turn.
+        const isMissed = ({ type, scope }: Fact) => type === "data.emitted" && scope?.turnId;
+        const missed = facts.splice(0).filter(isMissed);
         facts.push(...Array.from({ length: turns }, () => end));
         const asked = paid.splice(0).at(-1) ?? "";
         return {
@@ -1102,6 +1104,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
     test("one over 8 MB is refused before it is a message, and the chat goes on", async () => {
       const { sessionId, more } = await chat("Hello");
+      const largest = await more("Keep it.", "whole.csv", "a".repeat(8 * 1024 * 1024));
+      assert.match(largest.asked, /Attached file \S+\/whole\.csv/);
       const refused = await send(
         `session/${sessionId}`,
         "Read it.",
