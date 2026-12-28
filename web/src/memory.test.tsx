@@ -89,7 +89,7 @@ describe("MemoryTab states and rendering", () => {
 
     const retry = vi.fn();
     const down = await draw(<MemoryTab load={unreachable} retry={retry} onUpdate={noop} />);
-    expect(down.textContent).toContain("Can't reach your memory right now.");
+    expect(down.textContent).toContain("Can’t reach your memory right now.");
     await press("button", "Try again", down);
     expect(retry).toHaveBeenCalledOnce();
 
@@ -619,7 +619,7 @@ describe("Settings → Memory tab integration", () => {
     await vi.waitFor(() => expect(named("tab", "Memory")).toBeDefined());
     await press("tab", "Memory");
     expect(named("tab", "Memory")?.getAttribute("aria-selected")).toBe("true");
-    expect(dialog().textContent).toContain("Can't reach your memory right now.");
+    expect(dialog().textContent).toContain("Can’t reach your memory right now.");
 
     await press("button", "Try again", dialog());
     expect(named("tab", "Memory")).toBeDefined();

@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
-import { router } from "./router.tsx";
+import { openAppPath, router } from "./router.tsx";
 import { asMacApp, key, named, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
@@ -272,6 +272,48 @@ it("says so when what was set in Settings did not save after it closed, and send
   expect(sent).toEqual(["Ada L", "Ada L"]);
   expect(lost()).toBe(false);
   expect(named("button", "Try again")).toBeUndefined();
+});
+
+describe("what the Mac app asks for", () => {
+  const tab = () => document.querySelector(".settings [role=tab][aria-selected=true]")?.textContent;
+  const ask = (app: typeof router, to: unknown) => act(async () => openAppPath(to, app.history));
+
+  it("Settings again over Settings is one Settings, closed once", async () => {
+    const app = await open("/chat/c1");
+    await ask(app, "/settings");
+    await press("tab", "Team");
+    for (const again of ["/settings", "/settings/", "/settings?tab=account"]) await ask(app, again);
+    await key(document.activeElement ?? document.body, "Escape");
+    expect(settings()).toBeNull();
+    expect(app.history.location.pathname).toBe("/chat/c1");
+    // From any other page it is a step, which Back undoes.
+    await ask(app, "/today");
+    await ask(app, "/settings");
+    await act(async () => app.history.back());
+    expect(app.history.location.pathname).toBe("/today");
+  });
+
+  it("an address with a tab goes to it, the same one twice too, and one without stays", async () => {
+    const app = await open("/chat/c1");
+    await ask(app, "/settings");
+    expect(tab()).toBe("You");
+    await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
+    await ask(app, "/settings?tab=team");
+    expect(tab()).toBe("Team");
+    await press("tab", "Account");
+    await ask(app, "/settings?tab=team");
+    expect(tab()).toBe("Team");
+    await ask(app, "/settings");
+    expect(tab()).toBe("Team");
+    // It is the same window all along: what was typed is still there.
+    expect(document.querySelector<HTMLInputElement>(".day-name")?.value).toBe("Ada L");
+  });
+
+  it("opens nothing that is not a page of this app", async () => {
+    const app = await open("/chat/c1");
+    for (const to of ["//evil.test", "https://evil.test/settings", undefined]) await ask(app, to);
+    expect(app.history.location.pathname).toBe("/chat/c1");
+  });
 });
 
 describe("with more than one agent", () => {

@@ -16,6 +16,7 @@ import {
   saveMemory,
   updateMemory,
 } from "../data/memory.ts";
+import { datesIn } from "../data/settings.ts";
 import { Question } from "../question.tsx";
 import {
   Button,
@@ -29,23 +30,6 @@ import {
 } from "../ui.tsx";
 
 const MAX_MEMORY_LENGTH = 1000;
-
-function formatSavedAt(iso: string, timeZone?: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: timeZone || undefined,
-    }).format(ms);
-  } catch {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(ms);
-  }
-}
 
 /** Loads memories on mount and refreshes whenever the window regains focus. */
 export function useMemories(): [
@@ -108,6 +92,7 @@ export function MemoryTab(props: {
   onUpdate: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   timeZone?: string;
 }) {
+  const dates = datesIn(props.timeZone);
   const [editingId, setEditingId] = useState<string>();
   const [draft, setDraft] = useState("");
   const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -338,7 +323,7 @@ export function MemoryTab(props: {
         {load.state === "loading" && <Loading />}
         {load.state === "unreachable" && (
           <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Can't reach your memory right now.
+            Can’t reach your memory right now.
           </Notice>
         )}
         {load.state === "not-available" && <Notice>Not available.</Notice>}
@@ -378,7 +363,7 @@ export function MemoryTab(props: {
                     const busy = saving || deleting || clearing;
                     const trimmed = draft.trim();
                     const saveDisabled = busy || !trimmed || trimmed.length > MAX_MEMORY_LENGTH;
-                    const when = formatSavedAt(item.createdAt, props.timeZone);
+                    const when = dates.when(Date.parse(item.createdAt));
                     return (
                       <li key={item.id} className="settings-box memory-row">
                         {editing ? (

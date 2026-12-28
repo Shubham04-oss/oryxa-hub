@@ -454,7 +454,7 @@ describe("this Mac", () => {
     await thisMac(
       mac("claude", { status: "limit", until: new Date(2026, 11, 29, 9, 0).toISOString() }),
     );
-    expect(text()).toContain("Used up. It resets 29 Dec 09:00.");
+    expect(text()).toContain("Used up. It resets 29 Dec, 09:00.");
   });
 
   it("opens the workspace folder", async () => {

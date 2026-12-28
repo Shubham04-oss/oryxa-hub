@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { appName } from "../data/connections.ts";
 import { type AuditEvent, type AuditPage, getAudit, getUsage, type OrgUsage } from "../data/org.ts";
+import { datesIn } from "../data/settings.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
 import { SearchMenu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
@@ -159,34 +160,6 @@ export function formatAuditEvent(
   }
 }
 
-function formatDay(day: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!match) return day;
-  const ms = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(ms);
-}
-
-function formatTimestamp(iso: string, timeZone?: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: timeZone || undefined,
-    }).format(ms);
-  } catch {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(ms);
-  }
-}
-
 export function ActivityPage() {
   return <ActivityTab />;
 }
@@ -325,6 +298,9 @@ export function ActivityView(props: {
   onPersonFilterChange: (personId: string) => void;
   onLoadMore: () => void;
 }) {
+  const dates = datesIn(props.timeZone);
+  // The hub counts usage by days of its own.
+  const days = datesIn("UTC");
   const auditHeadingRef = useRef<HTMLHeadingElement>(null);
   const auditListRef = useRef<HTMLUListElement>(null);
   const loadMoreBtnRef = useRef<HTMLButtonElement>(null);
@@ -475,7 +451,7 @@ export function ActivityView(props: {
                             <tr key={row.day}>
                               <td>
                                 <time dateTime={row.day} title={row.day}>
-                                  {formatDay(row.day)}
+                                  {days.day(Date.parse(row.day))}
                                 </time>
                               </td>
                               <td className="activity-bar-cell">
@@ -632,7 +608,7 @@ export function ActivityView(props: {
                         <span className="settings-what">
                           <span>{formatAuditEvent(event, memberMap)}</span>
                           <span className="caption">
-                            {actorName} · {formatTimestamp(event.occurredAt, props.timeZone)}
+                            {actorName} · {dates.when(Date.parse(event.occurredAt))}
                           </span>
                         </span>
                       </li>

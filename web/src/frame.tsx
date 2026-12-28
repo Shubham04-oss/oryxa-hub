@@ -16,6 +16,7 @@ import {
 import {
   dockBadge,
   type Frame,
+  forgetTimeZone,
   frameChanges,
   hubReachable,
   loadFrame,
@@ -132,6 +133,7 @@ function SignedInFrame(props: {
       refreshFrame();
       readZone();
     };
+    forgetTimeZone();
     readZone();
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
@@ -260,6 +262,22 @@ export function FrameView(props: {
     const side = document.getElementById("side");
     if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
   }, [panel.side]);
+  const lies = panel.side && !panel.sideWidth;
+  const putAway = useCallback(() => {
+    now.current.tuckSide();
+    sideButton.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!lies) return;
+    const listen = (event: KeyboardEvent) => {
+      // An open menu or question has taken it by now; what is typed in the panel has its own use for it.
+      const typing = ".app-panel :is(input, textarea, [role=tablist])";
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (!(event.target as Element).closest?.(typing)) putAway();
+    };
+    addEventListener("keydown", listen);
+    return () => removeEventListener("keydown", listen);
+  }, [lies, putAway]);
   // Settings opens over the conversation, which stays the page.
   const page = onChat ? chatId : pathname;
   const last = useRef({ page, chatId });
@@ -336,6 +354,11 @@ export function FrameView(props: {
         team={props.team}
         onSignOut={props.onSignOut}
       />
+      {/* Takes the press beside it, so that closing it presses nothing on the page. */}
+      {lies && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: for the pointer; the keyboard has Escape and the button.
+        <div role="presentation" className="side-beside" onClick={putAway} />
+      )}
       <Group
         className="app-body"
         disabled={wide}

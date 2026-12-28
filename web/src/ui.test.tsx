@@ -89,6 +89,9 @@ describe("waited", () => {
   it("uses the largest whole unit", () => {
     const now = Date.parse("2026-12-18T12:00:00Z");
     expect(waited("2026-12-18T11:55:00Z", now)).toBe("5 min");
+    // Never "0 min", which every sentence it is in would say oddly; a hub's clock may run ahead too.
+    for (const since of ["2026-12-18T11:59:01Z", "2026-12-18T12:00:00Z", "2026-12-18T12:00:09Z"])
+      expect(waited(since, now), since).toBe("1 min");
     expect(waited("2026-12-18T09:00:00Z", now)).toBe("3 h");
     expect(waited("2026-12-17T11:00:00Z", now)).toBe("1 day");
     expect(waited("2026-12-15T12:00:00Z", now)).toBe("3 days");

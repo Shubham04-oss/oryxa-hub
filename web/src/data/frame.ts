@@ -1,4 +1,5 @@
 // What the app frame shows around every page.
+import { useSyncExternalStore } from "react";
 import { hub } from "./hub.ts";
 
 /** Fires after a saved change the frame shows (an agent paused, a name chosen), so it reloads. */
@@ -21,16 +22,40 @@ export function dockBadge(count: unknown): number | undefined {
 
 export const loadFrame = () => hub<Frame>("GET", "frame");
 
+let zone: string | undefined;
+const zones = new EventTarget();
+const keep = (next?: string) => {
+  zone = next;
+  zones.dispatchEvent(new Event("change"));
+};
+
+/** For someone who has just signed in: what is kept can be the last person's. */
+export const forgetTimeZone = () => keep();
+
 /** The person's own time zone, or unset: none given yet, or one this browser does not know. */
 export async function loadTimeZone(): Promise<string | undefined> {
   const { profile } = await hub<{ profile: { timeZone: string } }>("GET", "profile");
-  if (!profile.timeZone) return undefined;
+  keep(known(profile.timeZone));
+  return zone;
+}
+
+function known(name: string): string | undefined {
+  if (!name) return undefined;
   try {
-    return new Intl.DateTimeFormat("en", { timeZone: profile.timeZone }).resolvedOptions().timeZone;
+    return new Intl.DateTimeFormat("en", { timeZone: name }).resolvedOptions().timeZone;
   } catch {
     return undefined;
   }
 }
+
+/** What it was when it was last read: the frame reads it, and again after every change. */
+export const timeZoneNow = () => zone;
+
+const listen = (tell: () => void) => {
+  zones.addEventListener("change", tell);
+  return () => zones.removeEventListener("change", tell);
+};
+export const useTimeZone = () => useSyncExternalStore(listen, timeZoneNow, timeZoneNow);
 
 /** Real: the agent's own health route, through the same origin as every other agent call. */
 export async function hubReachable(): Promise<boolean> {
