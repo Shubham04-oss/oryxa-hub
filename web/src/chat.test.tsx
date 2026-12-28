@@ -965,6 +965,72 @@ describe("the box", () => {
     expect(box((await open()).at).value).toBe("Hello\n\nAnd this\n\nSomething else");
   });
 
+  describe("left before the hub has answered, which has eve drop the request", () => {
+    const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    /** Sends "Order it" where the hub has said the same before, and leaves. */
+    async function dropped(now: object = saved) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => void vi.useRealTimers());
+      let drop = () => {};
+      const send = () =>
+        new Promise((_, reject) => {
+          drop = () => reject(new DOMException("aborted", "AbortError"));
+        });
+      const { at, leave } = await open({ send, messages: [user("Order it")] }, undefined, now);
+      await type(box(at), "Order it");
+      await key(box(at), "Enter");
+      await leave();
+      await act(async () => drop());
+    }
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+    it("a message that the hub has is in the chat alone", async () => {
+      await dropped();
+      const messages = [user("Order it"), user("Order it")];
+      const { at } = await open({ messages, resume: vi.fn(async () => {}) }, undefined, saved);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await pass(60_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      expect(eve.now.resume).not.toHaveBeenCalled();
+    });
+
+    it("one that it does not have is shown until that is sure, and then in the box", async () => {
+      await dropped();
+      const resume = vi.fn(async () => {});
+      const { at } = await open({ messages: [user("Order it")], resume }, undefined, saved);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await pass(60_000);
+      expect(resume).toHaveBeenCalledOnce();
+      expect([mine(at), box(at).value]).toEqual([["Order it"], "Order it"]);
+    });
+
+    it("one that comes late is not in the box, nor while the hub is away or a turn goes on", async () => {
+      await dropped();
+      const resume = vi.fn(async () => {});
+      const old = [user("Order it")];
+      const { at } = await open({ messages: old, status: "busy", resume }, undefined, saved);
+      const change = (now: object) =>
+        act(async () => {
+          Object.assign(eve.now, now);
+          eve.redraw();
+        });
+      await pass(60_000);
+      await change({ status: "idle", error: new TypeError("away") });
+      await pass(20_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+      await change({ error: undefined, messages: [...old, user("Order it")] });
+      await pass(60_000);
+      expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
+    });
+
+    it("the first of a chat is in the box, as the hub has no conversation to show it in", async () => {
+      await dropped({});
+      const { at } = await open({}, undefined, { agent: "a1" });
+      expect([mine(at), box(at).value]).toEqual([[], "Order it"]);
+    });
+  });
+
   it("is drawn in the panel's foot while the browser fills the page", async () => {
     const foot = document.createElement("div");
     const { at } = await open({}, <PanelProbe />);

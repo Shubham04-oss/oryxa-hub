@@ -164,8 +164,15 @@ export type Held = Message & Partial<To> & { id: string; at: string; agent?: str
 /** The line a message gives its conversation's title. */
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";
 
+/** Sent as the person left, so nobody knows whether the hub has it: how many like it there were, and when. */
+export type Unsure = { message: Message & { id?: string }; seen: number; left: number };
 /** What is in a conversation's box; `lost` names the files that have to be attached again. */
-export type InBox = { draft: string; files: readonly FilePart[]; lost: readonly string[] };
+export type InBox = {
+  draft: string;
+  files: readonly FilePart[];
+  lost: readonly string[];
+  unsure: readonly Unsure[];
+};
 /** The box of one conversation, which outlives the page it is drawn on. */
 export type Box = {
   now(): InBox;
@@ -187,7 +194,7 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
   const key = boxKey(person, isNew ? undefined : id);
   const kept = boxes.get(boxKey(person, id)) ?? boxes.get(key);
   if (kept) return kept;
-  let now: InBox = { draft: "", files: [], lost: [] };
+  let now: InBox = { draft: "", files: [], lost: [], unsure: [] };
   const listening = new Set<() => void>();
   const box: Box = {
     now: () => now,

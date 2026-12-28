@@ -231,6 +231,12 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
         ? "cloud"
         : undefined;
 
+/** How long after the person left the hub may still take in a message that was on its way. */
+const LATE_MS = 10_000;
+
+/** eve drops a request as its page is left, though the hub may have it. */
+const isDropped = (error: unknown) => error instanceof Error && error.name === "AbortError";
+
 /** How long a message waits for the one writing to stop. */
 const STOP_WAIT_MS = 20_000;
 
@@ -379,7 +385,7 @@ export function Conversation(props: {
     putBack(box, held);
     return [];
   });
-  const { draft, files, lost } = useSyncExternalStore(box.listen, box.now, box.now);
+  const { draft, files, lost, unsure } = useSyncExternalStore(box.listen, box.now, box.now);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
@@ -501,6 +507,7 @@ export function Conversation(props: {
   /** Sends one message; `leaving` is called as it goes to the agent, which shows it from then on. */
   async function send(message: Message, to: To, leaving = () => {}) {
     const { text, files } = message;
+    const seen = timesIn(messages, message);
     // Each goes after the one before, however long the hub takes over either.
     const before = lastInLine.current;
     let next = () => {};
@@ -545,6 +552,10 @@ export function Conversation(props: {
       // Removed on another Mac: read again, so what is tried next is for the one shown.
       if (isCode(error, "agent_not_found")) frameChanged();
       setSendFailure(classify(error));
+      if (isDropped(error))
+        box.put(({ unsure }) => ({
+          unsure: [...unsure, { message, seen, left: Date.now() }],
+        }));
       throw error;
     } finally {
       next();
@@ -566,7 +577,10 @@ export function Conversation(props: {
     box.put(() => ({ lost: [] }));
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!later) return send(message, to).catch(() => putBack(home.current, [message]));
+    if (!later)
+      return send(message, to).catch((error) => {
+        if (!isDropped(error)) putBack(home.current, [message]);
+      });
     const at = new Date().toISOString();
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
@@ -610,6 +624,8 @@ export function Conversation(props: {
       } catch (error) {
         sending.current = false;
         setSendFailure(classify(error));
+        // One that was dropped on its way is not for the box until that is sure.
+        if (isDropped(error)) box.given.add(first.id);
         putBack(box, all.current);
         setHeld([]);
         // Still kept, since leaving the page fails it too. It is the person's to send from now on.
@@ -617,6 +633,35 @@ export function Conversation(props: {
       }
     })();
   });
+
+  // What was on its way as the person left: in the chat until the hub shows it or is sure not to have it.
+  const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
+  const [looked, setLooked] = useState(false);
+  useEffect(() => {
+    // Something that eve has and has not begun with counts as busy too.
+    if (!unsure.length || agent.status !== "idle" || streamFailure === "unreachable") return;
+    if (pending.length && saved.session && !looked) {
+      const wait = Math.max(...pending.map(({ left }) => left)) + LATE_MS - Date.now();
+      const done = () => setLooked(true);
+      const look = setTimeout(() => void agent.resume().then(done, done), Math.max(0, wait));
+      return () => clearTimeout(look);
+    }
+    // The hub has these, so a reload must not bring them back.
+    const came = unsure.flatMap((u) => (pending.includes(u) ? [] : [u.message.id]));
+    const kept = heldIn(person, id);
+    if (kept.some((m) => came.includes(m.id)))
+      keepHeld(
+        person,
+        id,
+        kept.filter((m) => !came.includes(m.id)),
+      );
+    box.put(() => ({ unsure: [] }));
+    putBack(
+      box,
+      pending.map(({ message: { text, files } }) => ({ text, files })),
+    );
+  });
+  const here = [...pending.map(({ message }) => message), ...held.filter((m) => m.id !== going)];
 
   /** The person's last message, to send once more. eve keeps of a file its name alone. */
   const lastSaid = (): Message | undefined => {
@@ -754,7 +799,7 @@ export function Conversation(props: {
       : undefined;
 
   // What their own Claude or Codex asked, which their next message answers.
-  const { open } = withAsks(messages, held);
+  const { open } = withAsks(messages, [...pending.map(({ message }) => message), ...held]);
   const waits = prompts.length > 0 || !!open;
 
   const working = agent.status === "busy";
@@ -886,7 +931,7 @@ export function Conversation(props: {
             )
             .finally(() => setGivingBack(false));
         }}
-        held={held.filter((m) => m.id !== going)}
+        held={here}
         lost={lost}
         off={off}
         turnOnFailed={turnOnFailed}
@@ -1082,6 +1127,17 @@ const textOf = (message?: EveMessage) =>
 /** The words eve shows of a message that it has not sent, with its files among them. */
 const asUnsent = ({ text, files }: Message) =>
   [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
+
+/** How often the person has said this, as eve shows it. */
+const timesIn = (messages: readonly EveMessage[], message: Message) =>
+  messages.filter(({ role, parts, metadata }) => {
+    if (role !== "user" || metadata?.status === "failed") return false;
+    const said = parts.flatMap((p) => {
+      if (p.type === "text") return p.text || [];
+      return p.type === "file" ? `[file: ${p.filename}]` : [];
+    });
+    return said.join("\n") === asUnsent(message);
+  }).length;
 
 /** Without those that are in the box again: eve goes on showing them, one for every try. */
 function withoutReturned(messages: readonly EveMessage[], returned: readonly string[]) {
