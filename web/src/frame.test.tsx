@@ -97,23 +97,21 @@ describe("app frame", () => {
     expect(page).toContain("page");
   });
 
-  it("marks the open chat in the list, and none on Today and in the Inbox", async () => {
+  it("marks the open chat in the list, and none in the Inbox", async () => {
     const chats = [{ id: "c1", title: "Acme renewal", lastActive: new Date().toISOString() }];
     const page = await draw(frame({ chats, children: <Seen /> }), "/chat/c1");
     const marked = () => page.querySelector(".session[aria-current]")?.textContent;
     expect(marked()).toContain("Acme renewal");
-    for (const to of ["/today", "/inbox"]) {
-      await act(async () => go(to));
-      expect(page.textContent).toContain("Acme renewal");
-      expect(marked()).toBeUndefined();
-    }
+    await act(async () => go("/inbox"));
+    expect(page.textContent).toContain("Acme renewal");
+    expect(marked()).toBeUndefined();
   });
 
-  it("shows the person's computer on the pages without a conversation too", async () => {
+  it("shows the person's computer on the page without a conversation too", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "browser_not_found", error: "No." }, { status: 404 }),
     );
-    const page = await draw(frame({ chats: [] }), "/today");
+    const page = await draw(frame({ chats: [] }), "/inbox");
     await press("button", "Showing Chats. Switch");
     await press("tab", "Computer");
     expect(page.querySelector("aside")?.textContent).toContain("Asleep");
@@ -121,7 +119,7 @@ describe("app frame", () => {
   });
 
   it("following a link takes the expanded computer off the next page, and keeps the small window", async () => {
-    await draw(frame({ chats: [], children: <Seen /> }), "/today");
+    await draw(frame({ chats: [], children: <Seen /> }), "/chat/c1");
     const follow = (to: string) => act(async () => go(to));
     await act(async () => panel.setWide(true));
     await follow("/inbox");
@@ -130,7 +128,7 @@ describe("app frame", () => {
     await follow("/chat/c1");
     expect(panel.wide).toBe(false);
     await act(async () => panel.setPip(true));
-    await follow("/today");
+    await follow("/inbox");
     expect(panel.pip).toBe(true);
     await follow("/chat/c1");
     await follow("/settings");

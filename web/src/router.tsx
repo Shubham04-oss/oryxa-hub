@@ -20,7 +20,7 @@ import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
-import { TodayPage } from "./pages/today.tsx";
+import { YourDay } from "./pages/today.tsx";
 import { Notice } from "./ui.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -104,11 +104,14 @@ const chatSearch = (search: Record<string, unknown>): { agent?: string } => ({
 
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
+/** Put together here: the day draws the chat's own cards, so the chat can't import it. */
+const Chat = () => <ChatPage day={<YourDay />} />;
+
 // Said here and not on /chat/$id itself: there, the router's types lose the other pages' searches.
 const chat = createRoute({
   getParentRoute: () => app,
   id: "chat",
-  component: ChatPage,
+  component: Chat,
   validateSearch: chatSearch,
 });
 
@@ -124,9 +127,10 @@ function NewChat() {
 
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),
-  createRoute({ getParentRoute: () => app, path: "/today", component: TodayPage }),
   createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
-  // The panel shows the agent now (agent-panel.tsx). An older Mac app's menu still opens the first.
+  // A new chat shows the day, and the panel the agent (agent-panel.tsx). Older links, and an older Mac
+  // app's menu, still open the first two.
+  createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/agents", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/agents/$id", component: NewChat }),
   // The conversation stays on the page while Settings is open over it.

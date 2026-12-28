@@ -12,7 +12,7 @@ import { ActivityView } from "./pages/activity.tsx";
 import { InboxView } from "./pages/inbox.tsx";
 import { MemoryTab } from "./pages/memory.tsx";
 import { TeamView } from "./pages/team.tsx";
-import { TodayView } from "./pages/today.tsx";
+import { YourDayView } from "./pages/today.tsx";
 import { draw, noop, ready } from "./test-kit.tsx";
 
 // The morning of the 23rd where the person lives, and still the 22nd for whoever runs this.
@@ -143,7 +143,7 @@ describe("in the person's own time", () => {
     expect(page.textContent).toContain("Removed 23 Dec");
   });
 
-  it("Inbox and Today say when, over how long ago it was", async () => {
+  it("the Inbox and the day say when, over how long ago it was", async () => {
     await live(zone);
     const decided = [{ id: "d1", title: "Send it?", choice: "Approve", at }];
     const inbox = ready({ open: [], decided });
@@ -162,10 +162,31 @@ describe("in the person's own time", () => {
     expect(
       title(
         await draw(
-          <TodayView load={today} retry={noop} refresh={noop} states={{}} onAnswer={noop} />,
+          <YourDayView load={today} retry={noop} refresh={noop} states={{}} onAnswer={noop} />,
         ),
       ),
     ).toBe("23 Dec, 09:14");
+  });
+
+  it("the day says Yesterday by the person's own days", async () => {
+    await live(zone);
+    // Half an hour before midnight there, and half an hour after it.
+    const finished = [
+      { id: "c1", title: "Notes", summary: "", at: "2026-12-22T10:30:00Z" },
+      { id: "c2", title: "Trains", summary: "", at: "2026-12-22T11:30:00Z" },
+    ];
+    const today = { waiting: [], brief: null, failed: null, schedule: null, timeZone: zone };
+    const page = await draw(
+      <YourDayView
+        load={ready({ ...today, finished })}
+        retry={noop}
+        refresh={noop}
+        states={{}}
+        onAnswer={noop}
+      />,
+    );
+    const said = [...page.querySelectorAll("li > .caption")].map((el) => el.textContent);
+    expect(said).toEqual(["Yesterday", "9 h ago"]);
   });
 
   it("is not that of whoever was signed in before", async () => {
