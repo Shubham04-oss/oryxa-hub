@@ -232,6 +232,9 @@ const seatOf = (modelId: string | undefined): Seat | undefined =>
         ? "cloud"
         : undefined;
 
+/** How long a plan that is used up "for now" is taken to be so. */
+const UNTIMED_LIMIT_MS = 3_600_000;
+
 /** How long a message waits for the one writing to stop. */
 const STOP_WAIT_MS = 20_000;
 
@@ -716,7 +719,13 @@ export function Conversation(props: {
   const until = named && zone ? momentOf(named, zone.name) : undefined;
   // The Mac may not know it any more, and all that shows how the app stands asks there.
   const lentFor = pick.lent && pick.seat !== "cloud" ? pick.seat : undefined;
-  const ranOut = broke?.why === "limit" && (until || !broke.until) ? broke.app : undefined;
+  // ponytail: one that names no time counts for an hour after its reply, for nobody knows better. An
+  // old chat's word would mark a plan that works again, in Tools and Settings too.
+  const reply = turn(agent.view, last?.metadata?.turnId ?? "");
+  const over = Date.parse(reply?.endedAt ?? "");
+  const isOld = useHasCome(over ? new Date(over + UNTIMED_LIMIT_MS).toISOString() : undefined);
+  const counts = broke?.until ? until : reply && !isOld;
+  const ranOut = broke?.why === "limit" && counts ? broke.app : undefined;
   const usedUp = lentFor ?? ranOut;
   const usedUntil = lentFor ? pick.lent?.until : until;
   useLayoutEffect(() => {

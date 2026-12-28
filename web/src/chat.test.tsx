@@ -1328,8 +1328,14 @@ describe("who answers", () => {
     mac.ready.push("claude");
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(panel.who?.answers).toBe(true);
-    const ended = (id: string, words: string) => ({
-      messages: [{ id, role: "assistant", parts: [{ type: "text", text: words, state: "done" }] }],
+    const ended = (turnId: string, words: string) => ({
+      messages: [
+        {
+          ...{ id: turnId, role: "assistant", metadata: { turnId } },
+          parts: [{ type: "text", text: words, state: "done" }],
+        },
+      ],
+      view: { turns: [{ turnId, endedAt: new Date().toISOString() }] },
     });
     // The Mac forgets one with no time to it, and says it is ready.
     const used = "Half of it.\n\nYour Claude plan is used up for now.";
@@ -1845,10 +1851,31 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(words(at)).toContain("used up until 22 Dec 2026, 18:00.");
   });
 
+  it("a limit without a time counts for an hour after its reply, and in an old chat for nothing", async () => {
+    at9();
+    onMac({ status: "ready" });
+    const ends = "Your Claude plan is used up for now.";
+    const messages = [asked, said("assistant", ends)];
+    const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+    const over = (n: number) => ({ turns: [{ turnId: "assistant", endedAt: minutesAgo(n) }] });
+    const old = await open({ messages, view: over(61) });
+    expect(line(old.at)).toEqual([]);
+    expect(words(old.at)).toBe(ends);
+    await press("button", "Who answers: Claude", old.at);
+    expect(named("menuitemradio", "ClaudeUsed up")).toBeUndefined();
+    expect(named("menuitemradio", "Claude")).toBeDefined();
+    const { at } = await open({ messages, view: over(50) });
+    expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
+    await act(async () => void vi.advanceTimersByTime(10 * 60_000));
+    expect(line(at)).toEqual([]);
+    expect(words(at)).toBe(ends);
+  });
+
   it("a limit without a time is known from the reply alone, until something else is said", async () => {
     onMac({ status: "ready" });
     const broke = said("assistant", "Your Claude plan is used up for now.");
-    const { at } = await open({ messages: [asked, broke] });
+    const view = { turns: [{ turnId: "assistant", endedAt: new Date().toISOString() }] };
+    const { at } = await open({ messages: [asked, broke], view });
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
     await press("button", "Who answers: Claude", at);
     expect(named("menuitemradio", "ClaudeUsed up")).toBeDefined();
