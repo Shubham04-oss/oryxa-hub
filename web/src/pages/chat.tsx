@@ -1243,6 +1243,7 @@ export function wordsOf({ request: { title, prompt }, call }: Asked): {
 const icons: Record<string, IconName> = {
   bash: "terminal",
   browser_act: "globe",
+  browser_open: "globe",
   computer: "screen",
   change_profile: "person",
 };

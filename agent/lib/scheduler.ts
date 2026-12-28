@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SchedulerClient } from "@aws-sdk/client-scheduler";
 import type { SQSClient } from "@aws-sdk/client-sqs";
@@ -370,6 +370,13 @@ export function isInQuietHours(
   const current = hour * 60 + minute;
   return start < end ? current >= start && current < end : current >= start || current < end;
 }
+
+/** Whether a time of day, `HH:MM`, is in quiet hours: every tick there is skipped. */
+export const isQuietAt = (
+  time: string,
+  quietStart: string | null | undefined,
+  quietEnd: string | null | undefined,
+) => isInQuietHours(new Date(`2026-01-01T${time}:00Z`), "UTC", quietStart, quietEnd);
 
 /** Calendar date (`YYYY-MM-DD`) of `now` in the given IANA time zone (default UTC). */
 export function localDateInTimeZone(now: Date, timeZone: string | null | undefined): string {
@@ -1228,6 +1235,33 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
 export const hubScheduleProvider = new EventBridgeScheduleProvider({
   deliver: onProcess[SHARED].deliver,
 });
+
+/**
+ * Moves the person's brief to their time zone, at the hour it had. After every save of a profile, not
+ * only a new zone, so a move that failed is made up by saving again.
+ */
+export async function moveBriefToTimeZone(person: Person): Promise<void> {
+  const rows = await transaction(person, (query) =>
+    query<ScheduleDbRow & { zone: string }>(
+      `select s.*, p.time_zone as zone from schedule s join person p on p.id = s.person_id
+        where s.collection = 'brief' and s.removed_at is null and p.time_zone is not null`,
+    ),
+  );
+  // One place can have two names: eve writes Asia/Calcutta for the profile's Asia/Kolkata.
+  const place = (timeZone: string) =>
+    new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
+  for (const { zone, collection, namespace, name, expression_json, time_zone } of rows) {
+    if (place(zone) === place(time_zone)) continue;
+    const context: ScheduleProviderContext = {
+      ...{ collection, namespace, operationId: randomUUID(), target: { key: "oryxa-hub" } },
+      abortSignal: AbortSignal.timeout(10_000),
+    };
+    const expression = { ...expression_json, timezone: zone };
+    await withVerifiedUiAction(person, () =>
+      hubScheduleProvider.update(context, name, { expression }),
+    );
+  }
+}
 
 /**
  * Best-effort disables a removed member's AWS EventBridge Scheduler clocks post-commit.

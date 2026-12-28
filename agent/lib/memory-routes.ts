@@ -56,10 +56,10 @@ const now = () => new Date().toISOString();
 export function memoryHandlers(
   settings: WorkosSettings | null,
   memorySettings: MemorySettings | null = null,
-  options: { client?: MemorySdkClient } = {},
+  options: { client?: MemorySdkClient; eventDeleteMs?: number } = {},
 ) {
   const hub = settings && sessions(settings);
-  const store = memorySettings ? memoryStore(memorySettings, { client: options.client }) : null;
+  const store = memorySettings ? memoryStore(memorySettings, options) : null;
 
   const route =
     (
@@ -96,8 +96,7 @@ export function memoryHandlers(
   return {
     /** GET /eve/v1/hub/memories */
     list: route(async (_request, person, _context, activeStore) => {
-      const memories = await activeStore.list(person);
-      return answer(200, { memories });
+      return answer(200, await activeStore.listed(person));
     }),
 
     /** POST /eve/v1/hub/memories (used by Settings Undo after delete) */
@@ -160,7 +159,7 @@ export function memoryHandlers(
 
     /** DELETE /eve/v1/hub/memories */
     clear: route(async (_request, person, { waitUntil }, activeStore) => {
-      const { deleted } = await activeStore.clear(person);
+      const { deleted } = await activeStore.clear(person, waitUntil);
       const time = now();
       waitUntil(
         publish({
