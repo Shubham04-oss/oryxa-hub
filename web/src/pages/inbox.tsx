@@ -1,6 +1,7 @@
 // Everything waiting for the person's yes, no or answer, then what they already decided.
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { frameChanged } from "../data/frame.ts";
 import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
 import { useFocusKept } from "../panel.tsx";
@@ -8,6 +9,7 @@ import {
   type Answer,
   type AnswerState,
   Empty,
+  inView,
   type Load,
   Loaded,
   useFresh,
@@ -122,6 +124,12 @@ function Items(props: {
   const { open, decided } = props.inbox;
   const [item, show] = useShown(open, props.states);
   const [place, kept] = useKeyboardKept();
+  const detail = useRef<HTMLDivElement>(null);
+  // In a small window it is under the list, which may be longer than the page is high.
+  const pick = (one: OpenItem) => {
+    flushSync(() => show(one));
+    inView(detail.current);
+  };
   return (
     <div className="split" {...kept}>
       <div className="split-list">
@@ -139,7 +147,7 @@ function Items(props: {
                     type="button"
                     className="list-row"
                     aria-pressed={one.id === item?.id}
-                    onClick={() => show(one)}
+                    onClick={() => pick(one)}
                   >
                     <span className="dot" aria-hidden="true" />
                     <span className="list-row-text">
@@ -180,7 +188,7 @@ function Items(props: {
         </section>
       </div>
       {item && (
-        <div className="split-detail">
+        <div className="split-detail" ref={detail}>
           <OpenItemCard
             key={item.id}
             item={item}

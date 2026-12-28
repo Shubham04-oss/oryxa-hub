@@ -307,6 +307,23 @@ describe("inbox", () => {
     }
   });
 
+  it("brings the one that is picked into view, whole", async () => {
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(noop);
+    onTestFinished(() => inView.mockRestore());
+    const next = { ...item, id: "i3", prompt: "Delete everything?" };
+    fakeHub({ "GET inbox": { open: [item, next], decided: [] } });
+    const page = await draw(<InboxPage />);
+    expect(inView).not.toHaveBeenCalled();
+    let shown: string | null | undefined;
+    inView.mockImplementation(function (this: Element) {
+      shown = this.querySelector(".ask h2")?.textContent;
+    });
+    await press("button", "Delete everything?2 h", page);
+    // The new one, not the one that was there when it was pressed.
+    expect(shown).toBe("Delete everything?");
+    expect((inView.mock.contexts[0] as Element).textContent).toContain("Waiting 2 h.");
+  });
+
   it("from one that is gone, Next is the first that waits and Previous the last", async () => {
     const others = ["i3", "i4", "i5"].map((id) => ({ ...item, id, prompt: `Do ${id}?` }));
     for (const [way, to] of [
