@@ -1322,8 +1322,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { open, decided } = (await ada.call("GET", "inbox")).body;
       assert.deepEqual(open, []);
       assert.deepEqual(
-        decided?.map(({ title, choice }) => [title, choice]),
-        [["Send an email with Gmail?", "Approve"]],
+        decided?.map(({ title, tool, choice }) => [title, tool, choice]),
+        [["Send an email with Gmail?", "gmail__GMAIL_SEND_EMAIL", "Approve"]],
       );
     }
   });

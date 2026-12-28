@@ -640,6 +640,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     id: string;
     kind: string;
     prompt: string;
+    tool: string;
     conversationId: string;
     options: { id: string }[];
     ask?: object;
@@ -677,8 +678,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await turn.event("turn.completed");
     assert.equal(paid.length, 0, `the turn keeps its own Claude: ${paid}`);
     assert.deepEqual(await (await answer("deny")).json(), { ok: true, status: "already" });
-    const { decided } = await look<{ decided: { title: string; choice: string }[] }>("inbox");
-    assert.deepEqual(decided[0]?.choice, "Approve");
+    const { decided } = await look<{ decided: { tool: string; choice: string }[] }>("inbox");
+    assert.deepEqual([decided[0]?.choice, decided[0]?.tool], ["Approve", DRAFT]);
     const { finished } = await said<{ finished: object[] }>("its end", "today", (today) =>
       Boolean(today.finished.length),
     );
@@ -688,6 +689,39 @@ describe("a turn on their own Mac", needsDatabase, () => {
         ...{ id: chat, title: "Write to Bob", summary: "All done.", at: "" },
       },
     );
+  });
+
+  test("a message in place of a yes takes the request back: nothing runs, and it is read next", async () => {
+    // The box says so while an approval waits there (web/src/pages/chat.tsx).
+    const instead = "Save it as a draft";
+    const withdrawn = (facts: Fact[]) =>
+      until("the request taken back", () =>
+        facts.find(
+          ({ type, data }) => type === "interaction.settled" && data.outcome === "withdrawn",
+        ),
+      );
+    const began = await hub("POST", "session", { message: MAIL });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    // The tool that will run, by which the web app names the buttons.
+    assert.equal(open[0]?.tool, SEND);
+    await hub("POST", `session/${sessionId}`, { message: instead });
+    await withdrawn(facts);
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    assert.match(paid.at(-1) ?? "", new RegExp(instead));
+    await said("none", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 0);
+
+    const turn = await using(SEND, email, "ask");
+    await turn.asked();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${turn.sessionId}`, { message: instead }, seat);
+    await withdrawn(turn.facts);
+    await until("the message", () =>
+      downs.find((one) => one.type === "turn" && one.text === instead),
+    );
+    await turn.cancel();
+    assert.deepEqual(composio.used, []);
   });
 
   test("our cloud asks with choices, and an answer from the Inbox goes to it", async () => {

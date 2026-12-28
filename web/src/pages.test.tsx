@@ -324,11 +324,11 @@ describe("inbox", () => {
     expect(html).toContain("Nothing decided yet.");
   });
 
-  it("asks what the chat asks, in full before Approve, with how long it waited", async () => {
+  it("asks what the chat asks, in full before its buttons, with how long it waited", async () => {
     const html = await render(view(ready({ open: [item], decided: [] })));
     for (const words of ["To: grace@example.com", "Subject: Hi"]) {
       expect(html).toContain(words);
-      expect(html.lastIndexOf(words)).toBeLessThan(html.indexOf("Approve"));
+      expect(html.lastIndexOf(words)).toBeLessThan(html.indexOf(">Send<"));
     }
     expect(html).toContain("Waiting 2 h");
     expect(html).toContain('href="/chat/c1"');
@@ -442,7 +442,7 @@ describe("inbox", () => {
       ] as const) {
         const html = await at(state);
         expect(html).toContain(says);
-        expect(html).not.toContain("Approve");
+        expect(html).not.toContain(">Send<");
         expect(html).not.toContain(">Answer<");
       }
       expect(await at("failed")).toContain("Could not send your answer.");
@@ -450,8 +450,19 @@ describe("inbox", () => {
   });
 
   it("renders a decided item", async () => {
-    const decided = [{ id: "d", title: "Send it?", choice: "Approve", at: item.since }];
-    expect(await render(view(ready({ open: [], decided })))).toContain("You chose: Approve");
+    const chose = async (choice: string, tool?: string | null) => {
+      const decided = [{ id: "d", title: "Send it?", tool, choice, at: item.since }];
+      return /You chose: ([^<]*)/.exec(await render(view(ready({ open: [], decided }))))?.[1];
+    };
+    // As the button said it, and as the hub has it where the button did too.
+    expect(await chose("Approve", item.tool)).toBe("Send");
+    expect(await chose("Deny", item.tool)).toBe("Don’t send");
+    expect(await chose("Approve", "computer")).toBe("Yes");
+    expect(await chose("The hub", "ask_question")).toBe("The hub");
+    // A choice that a question came with keeps its words, whatever they are.
+    expect(await chose("Approve", "ask_question")).toBe("Approve");
+    // A hub older than this page does not say which tool.
+    expect(await chose("Approve")).toBe("Yes");
   });
 
   it("an answer goes to the hub, and the list and the count follow without a blank page", async () => {
@@ -464,13 +475,16 @@ describe("inbox", () => {
     routes["GET inbox"] = {
       open: [],
       decided: [
-        { id: "i1", title: "Send an email with Gmail?", choice: "Approve", at: item.since },
+        {
+          ...{ id: "i1", title: "Send an email with Gmail?", tool: item.tool },
+          ...{ choice: "Approve", at: item.since },
+        },
       ],
     } satisfies Inbox;
-    await press("button", "Approve");
+    await press("button", "Send");
     expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
     expect(page.textContent).toContain("Nothing is waiting.");
-    expect(page.textContent).toContain("You chose: Approve");
+    expect(page.textContent).toContain("You chose: Send");
     expect(counted).toBe(1);
   });
 
@@ -483,7 +497,7 @@ describe("inbox", () => {
       routes[route] = data([{ ...item, id: "i3", prompt: "Delete everything?" }, item]);
       await act(async () => void dispatchEvent(new Event("focus")));
       expect(page.querySelector(".ask h2")?.textContent).toBe("Send an email with Gmail?");
-      await press("button", "Approve", page);
+      await press("button", "Send", page);
       expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
     }
   });
@@ -495,9 +509,9 @@ describe("inbox", () => {
       fakeHub(routes);
       const page = await draw(<Page />);
       routes[route] = undefined;
-      await press("button", "Approve", page);
+      await press("button", "Send", page);
       expect(page.textContent).toContain("Answered.");
-      expect(named("button", "Approve", page)).toBeUndefined();
+      expect(named("button", "Send", page)).toBeUndefined();
     }
   });
 
@@ -516,8 +530,8 @@ describe("inbox", () => {
       await look();
       expect(count()).toBe("3");
       routes[route] = data([next, last]);
-      await act(async () => named("button", "Approve", page)?.focus());
-      await press("button", "Approve", page);
+      await act(async () => named("button", "Send", page)?.focus());
+      await press("button", "Send", page);
       expect(count()).toBe("2");
       // Its card says so for as long as the person looks at it, whatever is read again meanwhile.
       await look();
@@ -525,7 +539,7 @@ describe("inbox", () => {
       expect(front()).toBe("Send an email with Gmail?");
       expect(page.textContent).toContain("This is no longer waiting.");
       expect(page.textContent).not.toContain("Waiting 2 h");
-      expect(named("button", "Approve", page)).toBeUndefined();
+      expect(named("button", "Send", page)).toBeUndefined();
       // The buttons went from under the keyboard, which has a place all the same.
       expect(document.activeElement?.matches("section[aria-labelledby]")).toBe(true);
       // One left is still a step away.
@@ -569,7 +583,7 @@ describe("inbox", () => {
       fakeHub(routes);
       const page = await draw(<YourDay />);
       routes["GET today"] = { ...quiet, waiting: others };
-      await press("button", "Approve", page);
+      await press("button", "Send", page);
       await press("button", way, page);
       expect(page.querySelector(".ask h2")?.textContent).toBe(to);
     }
@@ -651,8 +665,8 @@ describe("inbox", () => {
       const page = await draw(<Page />);
       routes[route] = data([]);
       await look();
-      await act(async () => named("button", "Approve", page)?.focus());
-      await press("button", "Approve", page);
+      await act(async () => named("button", "Send", page)?.focus());
+      await press("button", "Send", page);
       expect(document.activeElement?.textContent).toMatch(/Nothing (is waiting|needs you)\./);
       expect(document.activeElement?.matches("section[aria-labelledby]")).toBe(true);
     }
@@ -681,6 +695,6 @@ describe("inbox", () => {
     // One that fails leaves what is there.
     routes["GET inbox"] = undefined;
     await act(async () => void dispatchEvent(new Event("focus")));
-    expect(named("button", "Approve")).toBeDefined();
+    expect(named("button", "Send")).toBeDefined();
   });
 });

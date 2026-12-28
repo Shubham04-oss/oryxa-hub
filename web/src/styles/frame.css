@@ -143,12 +143,12 @@
 }
 
 /* Who needs the person is never dimmed, picked or not. */
-.side-mascot:is([data-state="Waiting"], [data-state="Did not work"]),
+.side-mascot:is([data-state="Needs you"], [data-state="Did not work"]),
 .side-pick[aria-pressed="true"] > .side-mascot {
   opacity: 1;
 }
 
-.side-says[data-state="Waiting"] {
+.side-says[data-state="Needs you"] {
   color: var(--ink);
 }
 

@@ -243,7 +243,7 @@ describe("an agent's picture", () => {
     const states: [AgentState, string][] = [
       ["Idle", "idle"],
       ["Working", "working"],
-      ["Waiting", "waiting"],
+      ["Needs you", "waiting"],
       ["Off", "off"],
       ["Cannot be reached", "gone"],
       ["Did not work", "bad"],
@@ -266,7 +266,7 @@ describe("an agent's picture", () => {
   });
 
   it("is the open agent's wherever none is named", async () => {
-    const open = { character: 2, state: "Waiting" } as const;
+    const open = { character: 2, state: "Needs you" } as const;
     const at = (node: ReactNode) => src(<OpenAgent value={open}>{node}</OpenAgent>);
     expect(await at(<Mascot size={30} />)).toContain("/2-waiting-small.webp");
     expect(await at(<Mascot size={30} character={1} state="Idle" />)).toContain("/1-idle-small");

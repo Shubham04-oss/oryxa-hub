@@ -4,9 +4,10 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { inWords, Questions } from "../choice.tsx";
 import { frameChanged, useTimeZone } from "../data/frame.ts";
-import { answer, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { answer, type DecidedItem, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
 import { datesIn } from "../data/settings.ts";
 import { useFocusKept } from "../panel.tsx";
+import { actLabel } from "../tool-row.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -66,6 +67,10 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
   request: { kind, title: title || undefined, prompt, options, allowFreeform: freeform },
   call: tool ? { callId: id, name: tool } : undefined,
 });
+
+/** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
+const chosen = ({ choice, tool }: DecidedItem) =>
+  tool === "ask_question" ? choice : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
@@ -194,7 +199,9 @@ function Items(props: {
                         {waited(done.at)} ago
                       </span>
                     </span>
-                    {done.choice && <span className="caption trunc">You chose: {done.choice}</span>}
+                    {done.choice && (
+                      <span className="caption trunc">You chose: {chosen(done)}</span>
+                    )}
                   </span>
                 </li>
               ))}

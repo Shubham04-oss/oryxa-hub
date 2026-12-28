@@ -133,8 +133,10 @@
     scale 0.12s ease;
 }
 
+/* Those of a question that has just come wait too (`useHeld`): a press on them does nothing yet. */
 .btn:is(.waiting, :disabled),
-.icon-button:is(:disabled, [aria-disabled="true"]) {
+.icon-button:is(:disabled, [aria-disabled="true"]),
+.composer-ask[inert] .btn {
   color: var(--ink-muted);
   background: var(--wash-hover);
   box-shadow: none;
@@ -498,6 +500,12 @@
 /* Until the word is typed the button keeps its own weight, so nothing moves when it lights up. */
 .question-buttons .btn.waiting {
   font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-ask .btn {
+    transition: none;
+  }
 }
 
 /* Motion, only for those who have not asked for less. */
