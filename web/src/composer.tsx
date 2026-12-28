@@ -24,7 +24,7 @@ export function Composer(props: {
   seat?: ReactNode;
   /** Nothing can be sent now. */
   blocked: boolean;
-  /** The one they picked can't answer: they may write, and send it once that is put right. */
+  /** Not yet, as the one they picked can't answer or the chat catches up: they may write meanwhile. */
   waits?: boolean;
   /** A card in the conversation waits for the person, out of view. */
   waiting?: { says: string; onShow(): void };

@@ -753,8 +753,18 @@ describe("chat", () => {
     expect(html).not.toContain("Sign out");
   });
 
-  it("disables sending while it catches up after a reload", async () => {
-    expect(await chat({ resuming: true })).toMatch(/<textarea[^>]*disabled/);
+  it("takes words but sends nothing while it catches up, and keeps the keyboard", async () => {
+    const onSend = vi.fn();
+    const props = { onSend, draft: "Hello" };
+    const at = await draw(
+      <Switches first={view(props)} then={view({ ...props, resuming: true })} />,
+    );
+    const box = at.querySelector("textarea") as HTMLTextAreaElement;
+    box.focus();
+    await act(async () => switchOver());
+    expect([box.disabled, document.activeElement === box]).toEqual([false, true]);
+    await key(box, "Enter");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("classifies failures", async () => {

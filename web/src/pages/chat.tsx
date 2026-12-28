@@ -1661,8 +1661,7 @@ export function ChatView(props: {
         </Notice>
       </section>
     );
-  const blocked =
-    props.resuming || props.failure === "stranded" || props.failure === "no-organization";
+  const blocked = props.failure === "stranded" || props.failure === "no-organization";
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the card, replace "Working".
   const thinking = props.working && !inline.length && !lines.some(({ row }) => row?.live);
@@ -1705,7 +1704,8 @@ export function ChatView(props: {
         onStop={props.onStop}
         seat={props.seat}
         blocked={blocked}
-        waits={waits}
+        // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
+        waits={waits || props.resuming}
         waiting={
           awayCard && {
             says: awayCard.says,
