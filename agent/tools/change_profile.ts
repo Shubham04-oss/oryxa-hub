@@ -6,6 +6,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { publish } from "#lib/events.ts";
 import { profileIn, saveProfile } from "#lib/hub-routes.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
+import { moveBriefToTimeZone } from "#lib/scheduler.ts";
 
 const BLANK: Profile = { name: "", timeZone: "", workStart: "", workEnd: "" };
 const LABELS: Record<keyof Profile, string> = {
@@ -60,6 +61,7 @@ export default defineTool({
     // The same code and the same event as the Settings page.
     const event = await saveProfile(person, (current) => ({ ...current, ...change }));
     if (event) await publish(event);
+    await moveBriefToTimeZone(person);
     return { changed: event?.data.fields ?? [] };
   },
 });
