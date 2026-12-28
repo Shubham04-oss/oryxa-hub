@@ -702,6 +702,10 @@ const appCallFailed = (call: EveToolPart) =>
   hasUnsuccessfulFlag(call.output);
 const broke = (call: EveToolPart) =>
   (call.state === "failed" && !held(call)) || appCallFailed(call);
+/** Still running on the Mac as its reply ended (agent/lib/mac-model.ts): neither done nor failed. */
+const isLeft = (call: EveToolPart) =>
+  call.state === "completed" && !!onMac(call.name) && call.output === "unfinished";
+const LEFT = "left running";
 const declined = (call: EveToolPart) => call.interaction?.outcome === "declined";
 /** It waits for the person: its card says what for, so the row does not say it again. */
 const waits = (call: EveToolPart) =>
@@ -793,6 +797,7 @@ function step(call: EveToolPart, live: boolean): Step {
           text: `Stopped ${onMac(call.name) ? "at" : "while"} ${SAID.has(call.name) ? doing(call) : lower(doing(call))}`,
           tone: "bad",
         };
+  if (isLeft(call)) return { ...plain, text: doing(call), meta: LEFT };
   if (held(call)) return { ...plain, meta: "waited for you" };
   if (call.state === "rejected")
     return {
@@ -860,7 +865,7 @@ const iconOf = (call: EveToolPart): IconName => {
 
 /** What finished, as one sentence: counts for what repeats, its own words for the rest. */
 function sentence(calls: readonly EveToolPart[]): string {
-  const done = calls.filter((c) => c.state === "completed" && !broke(c));
+  const done = calls.filter((c) => c.state === "completed" && !broke(c) && !isLeft(c));
   const named = (name: string) => done.filter((c) => c.name === name);
   const out: string[] = [];
   const searches = named("web_search").length;
@@ -903,6 +908,11 @@ function sentence(calls: readonly EveToolPart[]): string {
   out.push(...new Set(others.map((c) => lower(labelOf(c)))));
   if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
     out.push("with your yes");
+  const left = calls.filter(isLeft);
+  if (left.length) {
+    const what = left.every((c) => c.name === "mac_command") ? "command" : "step";
+    out.push(`left ${plural(left.length, what)} running`);
+  }
   const failed = calls.filter(broke);
   if (failed.length)
     out.push(
@@ -912,10 +922,12 @@ function sentence(calls: readonly EveToolPart[]): string {
   return upper(out.join(", "));
 }
 
-/** Whether one step, opened, says more than its row: the page it read, or the person's answer. */
+/** Whether one step, opened, says more than its row: the page it read, the person's answer, or what still ran. */
 const saysMore = (step: Step, row: string) =>
   step.text !== row &&
-  (step.href !== undefined || (step.icon === "chat" && step.meta !== YOU_DECIDE));
+  (step.href !== undefined ||
+    step.meta === LEFT ||
+    (step.icon === "chat" && step.meta !== YOU_DECIDE));
 
 const clock = (at: string) =>
   new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
