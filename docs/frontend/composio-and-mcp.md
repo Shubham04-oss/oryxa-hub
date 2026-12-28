@@ -134,7 +134,7 @@ classification. Any tool not listed is hidden via `tools: { allow }` and denied 
 | Connecting | `"Opening Google…"` | Button `waiting` (`aria-disabled`) |
 | Connected | `"Connected"` | **Disconnect** → `<Question danger>` confirm → `DELETE connections/:app` |
 | Needs reconnect | `"Sign in again to keep using Gmail."` | **Reconnect** → same as Connect |
-| Error (`502`) | `"Can't reach your apps right now."` | **Try again** |
+| Error (`502`) | `"Can’t reach your apps right now."` | **Try again** |
 
 ### B. OAuth Return Page (`/connected`)
 - Standalone lightweight route (no chat panel needed).

@@ -338,7 +338,7 @@ export function MemoryTab(props: {
         {load.state === "loading" && <Loading />}
         {load.state === "unreachable" && (
           <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Can't reach your memory right now.
+            Can’t reach your memory right now.
           </Notice>
         )}
         {load.state === "not-available" && <Notice>Not available.</Notice>}

@@ -46,7 +46,7 @@ export function TodayView(props: {
           <>
             <Waiting items={waiting} states={props.states} onAnswer={props.onAnswer} />
             <section className="section" aria-labelledby="brief-heading">
-              <h2 id="brief-heading">Today's brief</h2>
+              <h2 id="brief-heading">Today’s brief</h2>
               {brief ? (
                 <>
                   <ul className="card rows">
