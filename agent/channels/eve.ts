@@ -11,6 +11,7 @@ import type { Session } from "eve/sessions";
 import { withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
+import { uploadPolicy } from "#lib/files.ts";
 import {
   chatOf,
   refuseUnknownChat,
@@ -230,6 +231,7 @@ export function guardEveRoutes(
 const auth: readonly EveAuthFn[] = [oncePerRequest(withTurn(workosAuth())), localDev()];
 const base = eveChannel({
   auth,
+  uploadPolicy,
   // Every new message comes through here. Reading a conversation, stopping a turn and answering
   // a genuinely open interaction on a running turn still work while the agent is off or the Mac away.
   async onMessage(ctx) {

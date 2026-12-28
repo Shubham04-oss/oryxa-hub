@@ -26,6 +26,8 @@ const SEND = "gmail__GMAIL_SEND_EMAIL";
 const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
+/** And on these it runs a command, after which eve reads a chat's files again. */
+const RUN = "Run a command";
 /** And on these it takes one more look for as long as it has tools. */
 const LOOP = "Never stop looking";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -134,10 +136,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
       const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
-      if (words.includes(LOOK) || words.includes(MAIL) || loops) {
+      const runs = words.includes(RUN);
+      if (words.includes(LOOK) || words.includes(MAIL) || runs || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
-        const run = words.includes(MAIL) ? mail : look;
+        const bash = { name: "bash", arguments: '{"command":"ls"}' };
+        const run = runs ? bash : words.includes(MAIL) ? mail : look;
         const id = loops ? `call_${paid.length}` : "call_0";
         const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
@@ -988,5 +992,125 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("POST", `session/${waits.sessionId}`, { message: "Which three?" });
     await until("our cloud's answer", () => turns(waits).at(2));
     assert.ok(paid.at(0)?.includes("ee of them."), paid.at(0));
+  });
+
+  describe("a file they send", () => {
+    /** A PDF of so many pages, `bytes` long and a little more. */
+    const pdf = (pages: number, bytes: number) => {
+      const page = (_: unknown, n: number) => `${n + 1} 0 obj <</Type /Page /N ${n}>> endobj\n`;
+      const all = `%PDF-1.4\n${Array.from({ length: pages }, page).join("")}`;
+      return `${all}${" ".repeat(bytes)}\n%%EOF\n`;
+    };
+    const send = (session: string, text: string, name?: string, content = "a,b") => {
+      const mediaType = name?.endsWith(".pdf") ? "application/pdf" : "text/csv";
+      const data = `data:${mediaType};base64,${Buffer.from(content).toString("base64")}`;
+      const file = name ? [{ type: "file", filename: name, mediaType, data }] : [];
+      return hub("POST", session, { message: [{ type: "text", text }, ...file] });
+    };
+    /** A chat that begins with a file, and a way to go on with it. */
+    async function chat(...first: [text: string, name?: string, content?: string]) {
+      const began = await send("session", ...first);
+      const { sessionId } = (await began.json()) as { sessionId: string };
+      const { facts } = follow(sessionId);
+      let turns = 0;
+      /** How the next turn ended, what the page was told in it, and what the model was asked last. */
+      const answered = async () => {
+        const over = ({ type }: Fact) => type === "turn.settled" || type === "session.ended";
+        const end = await until(`turn ${turns + 1}`, () => facts.filter(over)[turns], 60_000);
+        turns += 1;
+        const missed = facts.splice(0).filter(({ type }) => type === "data.emitted");
+        facts.push(...Array.from({ length: turns }, () => end));
+        const asked = paid.splice(0).at(-1) ?? "";
+        return {
+          outcome: end.data.outcome,
+          missed: missed.map(({ data }) => data.value),
+          // A file's bytes as how many characters they are.
+          asked: asked.replace(/base64,([\w+/=]+)/g, (_, bytes: string) => `${bytes.length} long`),
+        };
+      };
+      const more = async (...next: [text: string, name?: string, content?: string]) => {
+        assert.equal((await send(`session/${sessionId}`, ...next)).status, 202);
+        return answered();
+      };
+      return { sessionId, first: await answered(), more };
+    }
+    after(() => {
+      vm.state.down = false;
+      vm.state.maxReadBytes = 2 * 1024 * 1024;
+    });
+
+    test("one the cloud computer cannot take is missed in words, and the chat goes on", async () => {
+      vm.state.down = true;
+      const { first, more } = await chat("What does it say?", "prices.csv");
+      assert.equal(first.outcome, "completed");
+      assert.match(first.asked, /What does it say\?/);
+      assert.match(first.asked, /prices\.csv did not reach your cloud computer/);
+      assert.doesNotMatch(first.asked, /Attached file/);
+      assert.deepEqual(first.missed, [{ name: "prices.csv", why: "not_stored" }]);
+
+      const second = await more("And now?");
+      assert.equal(second.outcome, "completed");
+      assert.match(second.asked, /did not reach your cloud computer/);
+      assert.deepEqual(second.missed, [], "the person was told already");
+
+      vm.state.down = false;
+      const again = await more("Here it is again.", "prices.csv");
+      assert.match(again.asked, /Attached file \/workspace\/\.eve\/attachments\/\w+\/prices\.csv/);
+      assert.doesNotMatch(again.asked, /did not reach/);
+      assert.deepEqual(again.missed, []);
+    });
+
+    for (const mib of [2, 8]) {
+      test(`one over 2 MB is read again after a command, by a computer that hands over ${mib}`, async () => {
+        vm.state.maxReadBytes = mib * 1024 * 1024;
+        const content = pdf(5, 3_000_000);
+        const whole = `${Buffer.from(content).toString("base64").length} long`;
+        const { first, more } = await chat("Read this.", "five.pdf", content);
+        assert.ok(first.asked.includes(whole), "the model has all of it");
+        const second = await more(RUN);
+        assert.equal(second.outcome, "completed");
+        assert.ok(second.asked.includes(whole), "and after a command still");
+
+        // Its computer away when the file is read again: named, and the chat goes on.
+        vm.state.down = true;
+        const third = await more(RUN);
+        vm.state.down = false;
+        assert.equal(third.outcome, "completed");
+        assert.match(third.asked, /five\.pdf \(application\/pdf\) It cannot be opened just now\./);
+        assert.ok(!third.asked.includes(whole));
+        assert.ok((await more(RUN)).asked.includes(whole), "back once the computer is");
+      });
+    }
+
+    test("a PDF too long for the model is named with its place, and the person is told", async () => {
+      const { first } = await chat("Sum it up.", "long.pdf", pdf(60, 700_000));
+      assert.equal(first.outcome, "completed");
+      assert.match(first.asked, /Sum it up\./);
+      assert.match(
+        first.asked,
+        /The file \/workspace\/\.eve\/attachments\/\w+\/long\.pdf is too long to be given to you whole/,
+      );
+      assert.deepEqual(first.missed, [{ name: "long.pdf", why: "not_read" }]);
+
+      // Nor is it there to be read in parts.
+      vm.state.down = true;
+      const lost = await chat("Sum it up.", "lost.pdf", pdf(60, 700_000));
+      vm.state.down = false;
+      assert.match(lost.first.asked, /lost\.pdf did not reach your cloud computer/);
+      assert.deepEqual(lost.first.missed, [{ name: "lost.pdf", why: "not_stored" }]);
+    });
+
+    test("one over 8 MB is refused before it is a message, and the chat goes on", async () => {
+      const { sessionId, more } = await chat("Hello");
+      const refused = await send(
+        `session/${sessionId}`,
+        "Read it.",
+        "big.csv",
+        "a".repeat(9_000_000),
+      );
+      assert.equal(refused.status, 413);
+      assert.match(((await refused.json()) as { error: string }).error, /big\.csv/);
+      assert.equal((await more("Still there?")).outcome, "completed");
+    });
   });
 });

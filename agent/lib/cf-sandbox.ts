@@ -11,6 +11,7 @@ import {
   type SandboxSessionContext,
 } from "eve/sandbox/provider";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { fileStored, isSentFile } from "#lib/files.ts";
 import { PageRefused } from "#lib/read-page.ts";
 import {
   type VmClient,
@@ -131,6 +132,7 @@ function createConnection(
   client: VmClient,
   person: Person,
   network: "offline" | "online",
+  session: string,
 ): SandboxConnection {
   // Tracks local in-flight controllers so close() releases local handles without destroying the VM.
   const localHandles = new Set<AbortController>();
@@ -214,8 +216,21 @@ function createConnection(
 
     async writeFiles({ files, signal }) {
       const { combined, release } = trackSignal(signal);
+      const areSent = files.every(({ path }) => isSentFile(path));
+      const stored = (isStored: boolean) => {
+        if (areSent) for (const { path } of files) fileStored(session, path, isStored);
+      };
       try {
-        await client.writeFiles(person, files, { signal: combined });
+        // A computer that sleeps fetches its files first, as when it is turned on (agent/lib/vm.ts).
+        const timeoutMs = areSent ? 90_000 : undefined;
+        await client.writeFiles(person, files, { signal: combined, timeoutMs });
+        stored(true);
+      } catch (error) {
+        // eve ends the chat for good on an error here: the model and the person are told instead.
+        if (!areSent || combined.aborted) throw error;
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error("file not stored", { session, error: name });
+        stored(false);
       } finally {
         release();
       }
@@ -267,7 +282,7 @@ export function cloudflareSandboxImplementation(options: CloudflareSandboxEnviro
       const vmId = vmIdFor(person);
       const network = open?.network ?? "offline";
       return {
-        connection: createConnection(client, person, network),
+        connection: createConnection(client, person, network, ctx.session.id),
         state: { orgId: person.orgId, personId: person.personId, vmId, network },
       };
     },
@@ -286,7 +301,7 @@ export function cloudflareSandboxImplementation(options: CloudflareSandboxEnviro
       }
       const settings = resolveSettings(options);
       const client = vmClient(settings);
-      return createConnection(client, person, state.network);
+      return createConnection(client, person, state.network, ctx.session.id);
     },
 
     async onSessionEnd(
