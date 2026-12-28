@@ -1035,10 +1035,10 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     const hostileServer = createServer((req, res) => {
       if (req.url === "/v1/fs/read") {
         res.writeHead(200, { "content-type": "application/json" });
-        // Stream 6 MiB JSON (exceeds 4 MiB RPC ceiling).
+        // Stream 16 MiB JSON (exceeds 12 MiB RPC ceiling).
         res.write('{"contentBase64":"');
         const chunk = "A".repeat(256 * 1024);
-        for (let i = 0; i < 24; i++) res.write(chunk);
+        for (let i = 0; i < 64; i++) res.write(chunk);
         res.end('","size":1}');
         return;
       }
@@ -1081,7 +1081,7 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
       await new Promise<void>((resolve) => hostileServer.close(() => resolve()));
     }
 
-    // 3. Oversized file (> 2 MiB) on real stand-in maps 413 file_too_large -> VmPathError.
+    // 3. Oversized file (> 8 MiB) on real stand-in maps 413 file_too_large -> VmPathError.
     const client = vmClient(standIn.settings);
     await client.exec(ada, {
       command: `python3 -c 'open("big.bin","wb").write(b"x"*(${VM_MAX_READ_FILE_BYTES}+1024))'`,
@@ -1101,5 +1101,28 @@ describe("agent/lib/vm.ts & agent/lib/cf-sandbox.ts against stand-in", () => {
     assert.equal(timed.stdout, "partial-ok");
 
     await client.wipeVm(ada);
+  });
+
+  test("reads back every file the computer took, whatever it hands over at once", async () => {
+    const client = vmClient(standIn.settings);
+    // Every byte value, and no two parts alike: a part lost, doubled or out of order shows.
+    const content = Buffer.alloc(8 * 1024 * 1024);
+    for (let at = 0; at < content.length; at += 4) content.writeUInt32LE((at * 40503) >>> 0, at);
+    const odd = content.subarray(0, 2 * 1024 * 1024 + 1);
+    const folder = "/workspace/.eve/attachments/0a1b";
+    await client.writeFile(ada, `${folder}/whole.bin`, content);
+    await client.writeFile(ada, `${folder}/-odd $(id) 'name'.bin`, odd);
+    try {
+      for (const mib of [2, 8]) {
+        standIn.state.maxReadBytes = mib * 1024 * 1024;
+        const whole = await client.readFile(ada, `${folder}/whole.bin`);
+        assert.ok(whole && content.equals(whole), `8 MiB from a computer that hands over ${mib}`);
+        const named = await client.readFile(ada, `${folder}/-odd $(id) 'name'.bin`);
+        assert.ok(named && odd.equals(named), `2 MiB and a byte from one that hands over ${mib}`);
+      }
+    } finally {
+      standIn.state.maxReadBytes = 2 * 1024 * 1024;
+      await client.wipeVm(ada);
+    }
   });
 });

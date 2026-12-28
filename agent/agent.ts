@@ -1,8 +1,9 @@
 import { defineAgent } from "eve";
-import { createMaxStepsHarness } from "eve/experimental/harness";
+import { createMaxStepsHarness, defineHarness } from "eve/experimental/harness";
 import { defineDynamic } from "eve/models";
 import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
+import { filesHarness } from "#lib/files.ts";
 import { macModel, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { gatewayModel } from "#lib/model.ts";
 
@@ -26,7 +27,7 @@ export default defineAgent({
   experimental: {
     // eve has no limit of its own, so a reply stuck in a loop would go on spending. After these steps
     // it gets no more tools and is asked for its answer.
-    harness: createMaxStepsHarness(200, { onExceed: "wrapUp" }),
+    harness: defineHarness([filesHarness, createMaxStepsHarness(200, { onExceed: "wrapUp" })]),
     workflow: {
       world: "@workflow/world-postgres",
       // Kept, so a fresh session can read the conversation it replaces after an eve upgrade.

@@ -1085,8 +1085,37 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.match(wsSetsid.stdout, /before/);
   });
 
-  test("refuses oversized /fs/read (> 2 MiB), non-regular files (FIFO), and oversized /fs/write (> 8 MiB) with 413/400", async () => {
-    const hugePath = join(workspaceDir, "huge-3mib.bin");
+  test("hands back the largest file it takes, through the worker it runs in production", async () => {
+    const workerDaemon = await createDaemonServer({
+      port: 0,
+      host: "127.0.0.1",
+      daemonToken: DAEMON_TOKEN,
+      workspaceRoot: workspaceDir,
+      tempRoot: tempDir,
+      browserProfileDir: profileDir,
+      execUser: "",
+      fsWorkerMode: "worker",
+    });
+    try {
+      const path = join(workspaceDir, "largest.bin");
+      const contentBase64 = Buffer.alloc(8 * 1024 * 1024, "a file ").toString("base64");
+      const post = (route: string, body: Record<string, unknown>) =>
+        fetch(`${workerDaemon.url}${route}`, {
+          method: "POST",
+          headers: authHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify(body),
+        });
+      assert.equal((await post("/fs/write", { path, contentBase64 })).status, 200);
+      const read = await post("/fs/read", { path });
+      assert.equal(read.status, 200);
+      assert.ok(((await read.json()) as { contentBase64: string }).contentBase64 === contentBase64);
+    } finally {
+      await workerDaemon.close();
+    }
+  });
+
+  test("refuses oversized /fs/read and /fs/write (> 8 MiB) and non-regular files (FIFO) with 413/400", async () => {
+    const hugePath = join(workspaceDir, "huge.bin");
     writeFileSync(hugePath, Buffer.alloc(FS_MAX_READ_BYTES + 1024, 0x61));
 
     const hugeRead = await fetch(`${daemon.url}/fs/read`, {

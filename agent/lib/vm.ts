@@ -1,6 +1,7 @@
 // Hub client for per-person Cloudflare Sandbox VMs: HMAC-SHA256 control-plane RPCs and
 // 60-second single-use HKDF-SHA256 live-view tickets. Zero new npm dependencies.
 import { createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import * as z from "zod";
 import { urlSetting } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -12,8 +13,11 @@ export const LIVE_PROTOCOL_PREFIX = "oryxa-live.";
 const EXEC_MAX_TIMEOUT_MS = 30 * 60 * 1000;
 export const EXEC_FETCH_TIMEOUT_MARGIN_MS = 10_000;
 export const VM_MAX_STREAM_BYTES = 512 * 1024;
-export const VM_MAX_READ_FILE_BYTES = 2 * 1024 * 1024;
-const RPC_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** The most the computer stores in one write, and so the largest file a person can send. */
+export const VM_MAX_WRITE_BYTES = 8 * 1024 * 1024;
+export const VM_MAX_READ_FILE_BYTES = VM_MAX_WRITE_BYTES;
+// Such a file in base64, and the JSON around it.
+const RPC_MAX_RESPONSE_BYTES = 12 * 1024 * 1024;
 const ERROR_MAX_RESPONSE_BYTES = 64 * 1024;
 const STREAM_MAX_WIRE_BYTES = 2 * 1024 * 1024;
 const STREAM_MAX_LINE_BYTES = 1 * 1024 * 1024;
@@ -444,7 +448,7 @@ function safeRefusalMessage(code: string | undefined, bodyText = ""): string {
     case "not_a_file":
       return "Path is not a regular file.";
     case "file_too_large":
-      return "File is too large to read (limit is 2 MiB). Use bash with head, tail, or sed to read part of it.";
+      return "File is too large (limit is 8 MiB). Use bash with head, tail, or sed to read part of it.";
     default:
       return "The sandbox refused the request.";
   }
@@ -1016,7 +1020,12 @@ export function vmClient(settings: VmSettings) {
         signal: options?.signal,
         accept404: true,
         parse: (data) => readFileSchema.parse(data),
+      }).catch((error) => {
+        // An older image hands over 2 MiB at once, yet stores 8: the rest is read in parts.
+        if (!(error instanceof VmPathError) || error.code !== "file_too_large") throw error;
+        return this.readInParts(person, path, options);
       });
+      if (result instanceof Uint8Array) return result;
       if (result === null) return null;
       if (result.size > VM_MAX_READ_FILE_BYTES) {
         throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large"));
@@ -1026,6 +1035,38 @@ export function vmClient(settings: VmSettings) {
         throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large"));
       }
       return bytes;
+    },
+
+    /** A file of up to `VM_MAX_READ_FILE_BYTES`, each part by a command, whose output has a limit. */
+    async readInParts(
+      person: Pick<Person, "orgId" | "personId">,
+      path: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<Uint8Array> {
+      const { isFile, size } = await this.stat(person, path, options);
+      if (!isFile || size > VM_MAX_READ_FILE_BYTES) {
+        throw new VmPathError("file_too_large", safeRefusalMessage("file_too_large"));
+      }
+      const parts = Array.from(
+        { length: Math.ceil(size / VM_MAX_STREAM_BYTES) },
+        async (_, part) => {
+          const command = await this.execStream(person, {
+            command: `tail -c +${part * VM_MAX_STREAM_BYTES + 1} -- "./$FILE" | head -c ${VM_MAX_STREAM_BYTES}`,
+            cwd: posix.dirname(path),
+            env: { FILE: posix.basename(path) },
+            timeoutMs: 30_000,
+            signal: options?.signal,
+          });
+          const [bytes] = await Promise.all([
+            new Response(command.stdout).arrayBuffer(),
+            command.wait(),
+          ]);
+          return Buffer.from(bytes);
+        },
+      );
+      const whole = Buffer.concat(await Promise.all(parts));
+      if (whole.byteLength !== size) throw new VmUnavailable("The file was not read whole.");
+      return new Uint8Array(whole);
     },
 
     async writeFile(
@@ -1049,7 +1090,7 @@ export function vmClient(settings: VmSettings) {
     async writeFiles(
       person: Pick<Person, "orgId" | "personId">,
       files: readonly { readonly path: string; readonly content: Uint8Array }[],
-      options?: { signal?: AbortSignal },
+      options?: { signal?: AbortSignal; timeoutMs?: number },
     ): Promise<void> {
       if (files.length === 0) return;
       await rpc({
@@ -1062,6 +1103,7 @@ export function vmClient(settings: VmSettings) {
             contentBase64: Buffer.from(file.content).toString("base64"),
           })),
         },
+        timeoutMs: options?.timeoutMs,
         signal: options?.signal,
         parse: () => undefined,
       });

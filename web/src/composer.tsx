@@ -1,11 +1,14 @@
 // The box you type in, as the design canvas draws it (Composer): files above the words, Stop while
 // your agent answers, and Send once there is something to send.
-import { type ReactNode, type RefObject, useId, useRef } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import type { FilePart } from "./data/chats.ts";
 import { canPickWork, type Look, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
 import { AppLogo, useLooks } from "./own-app.tsx";
-import { Button, Icon } from "./ui.tsx";
+import { Button, Icon, Notice } from "./ui.tsx";
+
+/** The most the cloud computer stores of one, as the hub has it (agent/lib/vm.ts). */
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
@@ -32,11 +35,20 @@ export function Composer(props: {
   const boxId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const { box, files, waiting } = props;
+  // Those just picked that are too large, by name.
+  const [refused, setRefused] = useState<readonly string[]>([]);
+  const attach = (picked: readonly File[]) => {
+    const fits = picked.filter(({ size }) => size <= MAX_FILE_BYTES);
+    setRefused(picked.filter((file) => !fits.includes(file)).map(({ name }) => name));
+    void Promise.all(fits.map(readFile)).then(props.onAttach, () => undefined);
+  };
   const ready = !props.blocked && !props.waits && (props.draft.trim() !== "" || files.length > 0);
   const send = () => {
-    if (ready) props.onSend();
+    if (!ready) return;
+    setRefused([]);
+    props.onSend();
   };
-  return (
+  const form = (
     <form
       className="composer"
       aria-label="Message"
@@ -85,7 +97,7 @@ export function Composer(props: {
             const picked = [...(event.target.files ?? [])];
             // Cleared, so the same file can be picked again after it was removed.
             event.target.value = "";
-            void Promise.all(picked.map(readFile)).then(props.onAttach, () => undefined);
+            attach(picked);
           }}
         />
         <button
@@ -143,6 +155,16 @@ export function Composer(props: {
         </div>
       </div>
     </form>
+  );
+  return (
+    <>
+      {refused.length > 0 && (
+        <Notice role="alert">
+          Could not attach {refused.join(", ")}. A file can be up to 8 MB.
+        </Notice>
+      )}
+      {form}
+    </>
   );
 }
 
