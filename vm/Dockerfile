@@ -59,6 +59,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xserver-xephyr \
     && rm -rf /var/lib/apt/lists/*
 
+# What the agent makes and reads files with, offline: Excel, Word and pictures from Python, and
+# reading PDFs and archives. A PDF is made by Chromium above (agent/lib/about.ts says how).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    poppler-utils \
+    python3-docx \
+    python3-openpyxl \
+    python3-pil \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY src/auth.ts /opt/oryxa-daemon/src/auth.ts
 COPY daemon/rfb.ts /opt/oryxa-daemon/daemon/rfb.ts
 COPY daemon/fs-helper.ts /opt/oryxa-daemon/daemon/fs-helper.ts

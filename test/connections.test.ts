@@ -167,6 +167,9 @@ describe("the apps and their tools", () => {
     assert.match(text, /\/workspace/);
     assert.match(text, /`read_file`, `write_file`, `edit_file` and `bash`/);
     assert.match(text, /downloads in the browser there is kept in `\/workspace\/Downloads`/);
+    assert.match(text, /hand it over with `share_file`, and again after you change it/);
+    assert.match(text, /`openpyxl`.*`docx`.*`PIL`.*`pdftotext`.*`unzip`.*Only `\/workspace` lasts/);
+    assert.match(text, /To make a PDF, .*--print-to-pdf=out\.pdf in\.html/);
     assert.doesNotMatch(text, /On their Mac/);
     assert.doesNotMatch(text, /Notion/);
     const onMac = capabilitiesText({
@@ -175,7 +178,10 @@ describe("the apps and their tools", () => {
       onMac: true,
     });
     assert.match(onMac, /On their Mac, where you are running:/);
-    assert.doesNotMatch(onMac, /Using your cloud computer|\/workspace|\bbash\b|read_file/);
+    assert.doesNotMatch(
+      onMac,
+      /Using your cloud computer|\/workspace|\bbash\b|read_file|share_file/,
+    );
     const none = capabilitiesText({ connected: [], connectable: [] });
     assert.match(none, /They have connected no apps\./);
     assert.doesNotMatch(none, /could connect/);

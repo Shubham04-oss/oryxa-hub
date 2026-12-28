@@ -40,6 +40,10 @@ export const MAY_HAVE_RUN = "This action may already have run — check before t
 
 type AppLine = { name: string; description: string };
 
+/** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
+const PRINT_PDF =
+  "/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --no-pdf-header-footer --print-to-pdf=out.pdf in.html";
+
 /** What the agent can use this turn, as the model reads it, so it never claims anything else. */
 export function capabilitiesText(apps: {
   connected: readonly AppLine[];
@@ -73,6 +77,9 @@ export function capabilitiesText(apps: {
           "- Your cloud computer has its own persistent `/workspace` folder for this person. Use `read_file`, `write_file`, `edit_file` and `bash` for code, files, scripts and data analysis there.",
           "- `bash` runs offline by default. Set `network: true` only when a command needs the internet, and keep the command clear and exact so the person can read what they are approving.",
           "- What the person downloads in the browser there is kept in `/workspace/Downloads`, up to 8 MB a file. If it is not there, tell them it was not kept.",
+          "- They cannot open `/workspace` themselves. When you have made a file for them, hand it over with `share_file`, and again after you change it. Never give them only its path.",
+          "- For files offline, Python has `openpyxl` (Excel), `docx` (Word) and `PIL` (pictures); `pdftotext` and `pdftoppm` read a PDF, and `unzip` opens an archive. An older computer lacks these, so check before you promise a file. Only `/workspace` lasts.",
+          `- To make a PDF, write it as HTML and print that: \`${PRINT_PDF}\`.`,
         ]),
   ]
     .filter((line): line is string => typeof line === "string")
