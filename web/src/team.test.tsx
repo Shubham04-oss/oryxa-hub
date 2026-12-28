@@ -174,6 +174,34 @@ describe("TeamView", () => {
     ).toBeUndefined();
   });
 
+  it("ticks the picked role in both role menus as every other menu does", async () => {
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        inviteRole="admin"
+      />,
+    );
+    for (const [button, roles] of [
+      ["Role for Noor: Admin", ["Owner", "Admin", "Member"]],
+      ["Admin", ["Member", "Admin"]],
+    ] as const) {
+      await press("button", button, page);
+      await settle();
+      const rows = [...document.querySelectorAll("[role=menuitemradio]")];
+      expect(rows.map((row) => row.textContent)).toEqual(roles);
+      const ticked = rows.filter((row) => row.getAttribute("aria-checked") === "true");
+      expect(ticked.map((row) => row.textContent)).toEqual(["Admin"]);
+      // After the name, so no row's name is pushed aside.
+      expect(ticked[0]?.lastElementChild?.matches("svg")).toBe(true);
+      expect(ticked[0]?.firstElementChild?.matches("svg")).toBe(false);
+      await press("menuitemradio", "Admin");
+      await settle();
+    }
+  });
+
   it("shows exact member removal effects inside the danger confirmation dialog", async () => {
     const onRemove = vi.fn();
     const page = await draw(
@@ -326,14 +354,14 @@ describe("TeamTab interactions", () => {
 
     await press("button", "Role for Noor: Admin", page);
     await settle();
-    await press("menuitem", "Member", document);
+    await press("menuitemradio", "Member", document);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("An organization must keep at least one owner."),
     );
 
     await press("button", "Role for Noor: Admin", page);
     await settle();
-    await press("menuitem", "Member", document);
+    await press("menuitemradio", "Member", document);
     await vi.waitFor(() => expect(named("button", "Role for Noor: Member", page)).toBeDefined());
   });
 

@@ -584,11 +584,13 @@ export function TeamView(props: {
                               {
                                 id: "member",
                                 name: "Member",
+                                picked: props.inviteRole !== "admin",
                                 onPick: () => props.onInviteRoleChange?.("member"),
                               },
                               {
                                 id: "admin",
                                 name: "Admin",
+                                picked: props.inviteRole === "admin",
                                 onPick: () => props.onInviteRoleChange?.("admin"),
                               },
                             ]}
@@ -734,7 +736,7 @@ export function TeamView(props: {
                                     items={(["owner", "admin", "member"] as const).map((role) => ({
                                       id: role,
                                       name: roleLabel(role),
-                                      icon: member.role === role ? "check" : undefined,
+                                      picked: member.role === role,
                                       onPick: () => {
                                         if (role !== member.role)
                                           props.onChangeRole?.(member.id, role);
