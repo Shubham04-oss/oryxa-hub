@@ -62,7 +62,7 @@ and the top-level `code` of the JSON body.
 | --- | --- |
 | `401 invalid_token` | Calls `refresh` once and retries; refused again, goes to Sign in and comes back |
 | `403 organization_required` | "Your account is not part of an organization yet. Ask your admin to add you." |
-| `403 person_removed` | "Not available." and only Sign out; no retry |
+| `403 person_removed` | "You are no longer in this team." and only Sign out; no retry |
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |

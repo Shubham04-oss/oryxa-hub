@@ -86,7 +86,7 @@ export function Removed({ onSignOut }: { onSignOut: () => void }) {
   return (
     <main className="bare">
       <Notice role="alert" quiet={{ label: "Sign out", onPick: onSignOut }}>
-        Not available.
+        You are no longer in this team.
       </Notice>
     </main>
   );

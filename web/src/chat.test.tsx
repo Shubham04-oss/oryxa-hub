@@ -736,9 +736,9 @@ describe("chat", () => {
     expect(html).toMatch(/<textarea[^>]*disabled/);
   });
 
-  it("403 person_removed: Not available, and only Sign out", async () => {
+  it("403 person_removed: says so, and only Sign out", async () => {
     const html = await chat({ failure: "removed", messages: [sent] });
-    expect(html).toContain("Not available.");
+    expect(html).toContain("You are no longer in this team.");
     expect(html).toContain("Sign out");
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain("Try again");

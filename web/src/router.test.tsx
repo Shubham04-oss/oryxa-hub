@@ -234,6 +234,14 @@ describe("after the hub was away", () => {
   });
 });
 
+it("an address that does not exist says so, and leads to a new chat", async () => {
+  await open("/an/old/link");
+  expect(document.querySelector("main")?.textContent).toContain("This page does not exist.");
+  await press("button", "New chat");
+  expect(title()).toBe("New chat");
+  expect(box()).not.toBeNull();
+});
+
 it("Settings at its own address opens over a new conversation", async () => {
   await open("/settings");
   expect(settings()).not.toBeNull();

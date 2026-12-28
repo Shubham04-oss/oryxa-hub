@@ -1655,7 +1655,7 @@ export function ChatView(props: {
     return (
       <section className="chat" data-new>
         <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
-          Not available.
+          You are no longer in this team.
         </Notice>
       </section>
     );
