@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { ConnectedApp } from "./data/connections.ts";
-import { APP_PRIVACY_NOTE, AppsTab, AppsView } from "./pages/apps.tsx";
+import { APP_PRIVACY_NOTE, AppsTab, AppsView, useConnections } from "./pages/apps.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import { router } from "./router.tsx";
 import {
@@ -334,6 +334,63 @@ describe("AppsTab interactions", () => {
     await settle();
     expect(current.find((a) => a.app === "googlecalendar")?.state).toBe("not_connected");
     expect(at.querySelector("[role=alert]")).toBeNull();
+  });
+});
+
+type Update = ReturnType<typeof useConnections>[2];
+function AppsHere({ seen }: { seen: (update: Update) => void }) {
+  const [load, retry, onUpdate] = useConnections();
+  seen(onUpdate);
+  return <AppsTab person="u1" load={load} retry={retry} onUpdate={onUpdate} />;
+}
+
+describe("the list of apps, read again meanwhile", () => {
+  /** The page, where each read of the list answers only when it is told to. */
+  async function page() {
+    const reads: ((apps: readonly ConnectedApp[]) => Promise<void>)[] = [];
+    vi.stubGlobal("fetch", (_: string, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? Promise.resolve(Response.json({ ok: true }))
+        : new Promise((answer) => {
+            reads.push((apps) => act(async () => answer(Response.json({ apps }))));
+          }),
+    );
+    let update: Update = noop;
+    const at = await draw(
+      <AppsHere
+        seen={(given) => {
+          update = given;
+        }}
+      />,
+    );
+    return { at, reads, update: () => act(async () => update((all) => all)) };
+  }
+
+  it("does not bring back an app just disconnected from a list asked for before", async () => {
+    const { at, reads } = await page();
+    await reads[0]?.(sampleApps);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    const slack = () => named("group", "Slack", at) as HTMLElement;
+    await press("button", "Disconnect", slack());
+    await press(
+      "button",
+      "Disconnect",
+      document.querySelector("[role=alertdialog]") as HTMLElement,
+    );
+    await vi.waitFor(() => expect(named("button", "Connect", slack())).toBeDefined());
+    await reads[1]?.(sampleApps);
+    expect(named("button", "Connect", slack())).toBeDefined();
+    // One asked for after it is believed again.
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await reads[2]?.(sampleApps);
+    expect(named("button", "Reconnect", slack())).toBeDefined();
+  });
+
+  it("still takes the list it is waiting for, when it has none to show", async () => {
+    const { at, reads, update } = await page();
+    await update();
+    await reads[0]?.(sampleApps);
+    expect(named("group", "Slack", at)).toBeDefined();
   });
 });
 
