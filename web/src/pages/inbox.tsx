@@ -1,6 +1,6 @@
 // Everything waiting for the person's yes, no or answer, then what they already decided.
 import { Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { inWords, Questions } from "../choice.tsx";
 import { frameChanged, useTimeZone } from "../data/frame.ts";
@@ -15,6 +15,7 @@ import {
   type Load,
   Loaded,
   useFresh,
+  useHeld,
   waited,
 } from "../ui.tsx";
 import { type Asked, PromptCard, wordsOf } from "./chat.tsx";
@@ -63,9 +64,6 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
   call: tool ? { callId: id, name: tool } : undefined,
 });
 
-// Long enough to see that the card is another one, or moved, short enough not to be in the way.
-const SEEN_MS = 700;
-
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
   item: OpenItem;
@@ -77,26 +75,10 @@ export function OpenItemCard(props: {
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
-  const [held, setHeld] = useState<"new" | "moved" | undefined>("new");
-  const [moved, setMoved] = useState(props.moved);
-  if (moved !== props.moved) {
-    setMoved(props.moved);
-    setHeld(held ?? "moved");
-  }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: starts again with every move.
-  useEffect(() => {
-    const soon = setTimeout(() => setHeld(undefined), SEEN_MS);
-    return () => clearTimeout(soon);
-  }, [props.moved]);
+  const held = useHeld(props.moved);
   return (
     <div className="section">
-      <div
-        className="deck"
-        data-more={Math.min(props.behind ?? 0, 2)}
-        // Not when it moved: that would take the keyboard from words being typed in it.
-        inert={held === "new"}
-        style={{ pointerEvents: held && "none" }}
-      >
+      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} {...held}>
         {item.ask ? (
           <Questions
             asks={item.ask.questions}

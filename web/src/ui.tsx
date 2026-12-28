@@ -437,6 +437,46 @@ export function Notice(props: {
   );
 }
 
+// Long enough to see that the question is another one, or moved, short enough not to be in the way.
+const SEEN_MS = 700;
+
+/**
+ * For what holds a question, keyed by it: one that takes another's place, or comes under the pointer,
+ * takes no click or key meant for what was there. `moved` changes with whatever moves it on the page.
+ */
+export function useHeld(moved?: string | boolean) {
+  const [held, setHeld] = useState<"new" | "moved" | undefined>("new");
+  const [was, setWas] = useState(moved);
+  if (was !== moved) {
+    setWas(moved);
+    setHeld(held ?? "moved");
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: starts again with every move.
+  useEffect(() => {
+    const soon = setTimeout(() => setHeld(undefined), SEEN_MS);
+    return () => clearTimeout(soon);
+  }, [moved]);
+  return {
+    // Not when it moved: that would take the keyboard from words being typed in it.
+    inert: held === "new",
+    style: { pointerEvents: held && ("none" as const) },
+  };
+}
+
+/** All that a question on the message box asks, which scrolls there, by the keyboard too. */
+export function AskScroll({ children }: { children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset is for fields, and this may hold none.
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys scroll what has the keyboard.
+    <div className="ask-scroll" role="group" aria-label="All that is asked" tabIndex={0}>
+      {children}
+    </div>
+  );
+}
+
+/** A title longer than this may be more than the box shows of one, so the keyboard can scroll it. */
+const LONG_TITLE = 100;
+
 export type AnswerState = "idle" | "sending" | "failed" | "sent" | "already";
 export type Answer = { optionId: string } | { text: string };
 export type Option = { readonly id: string; readonly label: string };
@@ -452,6 +492,8 @@ export function AskCard(props: {
   /** The first is the one that does it. */
   options: readonly Option[];
   freeform?: boolean;
+  /** It is the top of the message box, where all but its title and buttons scrolls. */
+  onBox?: boolean;
   state?: AnswerState;
   onAnswer(answer: Answer): void;
 }) {
@@ -459,19 +501,29 @@ export function AskCard(props: {
   const titleId = useId();
   const state = props.state ?? "idle";
   const busy = state === "sending";
+  const line = props.line && <p>{props.line}</p>;
+  const all = (
+    <>
+      {props.onBox && line}
+      {props.detail}
+      {props.code && <pre className="ask-code">{props.code}</pre>}
+    </>
+  );
   return (
     <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
       <div className="ask-head">
         <span className="ask-icon">
           <Icon name={props.icon} size={15} />
         </span>
-        <div className="ask-words">
+        <div
+          className="ask-words"
+          tabIndex={props.onBox && props.title.length > LONG_TITLE ? 0 : undefined}
+        >
           <h2 id={titleId}>{props.title}</h2>
-          {props.line && <p>{props.line}</p>}
+          {!props.onBox && line}
         </div>
       </div>
-      {props.detail}
-      {props.code && <pre className="ask-code">{props.code}</pre>}
+      {props.onBox && (line || props.detail || props.code) ? <AskScroll>{all}</AskScroll> : all}
       {state === "sent" || state === "already" ? (
         <Closed state={state} />
       ) : (

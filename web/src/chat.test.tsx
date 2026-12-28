@@ -78,6 +78,14 @@ function Switches(props: { first: ReactNode; then: ReactNode }) {
   return over ? props.then : props.first;
 }
 
+let changeTo: (next: object) => void = noop;
+/** Draws `view` of what it was given first, and of each change since. */
+function Changes<T extends object>(props: { first: T; view: (now: T) => ReactNode }) {
+  const [now, change] = useReducer((was: T, next: object) => ({ ...was, ...next }), props.first);
+  changeTo = change;
+  return props.view(now);
+}
+
 let where = "";
 function Where() {
   where = useLocation().href;
@@ -398,66 +406,185 @@ describe("chat", () => {
     expect(await chat({ messages: [sent, reading, steer] })).toContain("Stopped");
   });
 
-  it("places an approval card in the conversation, under the row of the call it is about", async () => {
-    const html = await chat({ messages: [sent, asking], prompts: [profilePrompt], working: true });
-    const card = html.indexOf("Change your profile?");
-    expect(card).toBeGreaterThan(html.indexOf("Hello"));
-    expect(card).toBeLessThan(html.indexOf('class="chat-foot"'));
-    // What the card does not know how to draw is said in the agent's own words.
-    expect(html).toContain("Name: Shubham.");
-    expect(html).not.toContain("Working");
-    // Marked, so the thread can tell when it scrolls out of view.
-    expect(html).toContain('data-interaction="q4"');
+  const yesNo = [
+    { id: "approve", label: "Yes" },
+    { id: "deny", label: "No" },
+  ];
+  /** A yes that is waited for, about no call. */
+  const wants = (id: string, prompt: string, more: object = {}) =>
+    ({
+      ...{ interactionId: id, turnId: "t1", stepIndex: 0, status: "open" },
+      request: { kind: "approval", prompt, options: yesNo },
+      ...more,
+    }) as unknown as Props["prompts"][number];
+  const asked = (at: ParentNode) => at.querySelector(".composer-ask h2")?.textContent;
+  const told = (at: ParentNode) => at.querySelector(".chat-foot > [role=status]")?.textContent;
+  /** The page with these props, and a way to change them. */
+  const changing = async (first: Partial<Props>) => {
+    const at = await draw(<Changes first={first} view={view} />);
+    return { at, change: (next: Partial<Props>) => act(async () => changeTo(next)) };
+  };
+  const holdTime = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    return () => act(async () => void vi.advanceTimersByTime(700));
+  };
+
+  it("an open question is the top of the message box, never in the conversation", async () => {
+    const at = await draw(
+      view({ messages: [sent, asking], prompts: [profilePrompt], working: true }),
+    );
+    expect(asked(at)).toBe("Change your profile?");
+    expect(at.querySelector(".thread .ask")).toBeNull();
+    expect(at.querySelector(".composer .ask")).not.toBeNull();
+    // What the page does not know how to draw is said in the agent's own words.
+    expect(at.querySelector(".composer-ask")?.textContent).toContain("Name: Shubham.");
+    expect(at.querySelector(".thread")?.textContent).not.toContain("Working");
+    // Its buttons and fields are no part of the message.
+    expect(at.querySelector("form[aria-label=Message] .ask, form form")).toBeNull();
   });
 
-  it("says a card waits out of view in one quiet line in the box, with Show", async () => {
-    const asks = (kind: string, prompt: string) =>
-      waitingFor({ request: { kind, prompt } } as unknown as Props["prompts"][number]);
-    expect(asks("approval", "Change your profile? Name: Shubham.")).toBe(
-      "Waiting for your yes: change your profile",
+  it("goes with the box to where the browser fills the page, with what was picked", async () => {
+    const slot = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => slot.remove());
+    const options = [
+      { id: "1", label: "Goa" },
+      { id: "2", label: "Coorg" },
+    ];
+    const request = { kind: "question", prompt: "Where?", options, allowFreeform: true };
+    const { at, change } = await changing({ prompts: [wants("q", "", { request })] });
+    await act(async () => at.querySelectorAll<HTMLElement>("[role=radio]")[1]?.click());
+    await change({ slot });
+    expect(at.querySelector(".ask")).toBeNull();
+    expect(asked(slot)).toBe("Where?");
+    expect(slot.querySelector<HTMLElement>(".composer-ask")?.inert).toBe(true);
+    const picked = [...slot.querySelectorAll("[role=radio]")].map((r) =>
+      r.getAttribute("aria-checked"),
     );
-    expect(asks("question", "Who is it for?")).toBe("Waiting for your answer: Who is it for?");
-
-    let seen: IntersectionObserverCallback = noop;
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          seen = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    onTestFinished(() => void vi.unstubAllGlobals());
-    const at = await draw(view({ messages: [sent, asking], prompts: [profilePrompt] }));
-    const line = () => at.querySelector(".composer [role=status]")?.textContent;
-    expect(line()).toBeUndefined();
-    const card = at.querySelector("[data-interaction]");
-    const away = (isIntersecting: boolean) =>
-      act(async () => seen([{ target: card, isIntersecting }] as never, {} as never));
-    await away(false);
-    expect(line()).toBe("Waiting for your yes: change your profileShow");
-    const scrolled = vi.spyOn(card as Element, "scrollIntoView").mockImplementation(noop);
-    await press("button", "Show", at);
-    await vi.waitFor(() => expect(scrolled).toHaveBeenCalledOnce());
-    await away(true);
-    expect(line()).toBeUndefined();
+    expect(picked).toEqual(["false", "true"]);
   });
 
-  it("says so too while the browser fills the page, which covers every card", async () => {
-    const slot = document.createElement("div");
-    const back = vi.fn();
-    const covered = { messages: [sent, asking], prompts: [profilePrompt], slot, onLeaveSlot: back };
-    await draw(view(covered));
-    expect(slot.querySelector(".composer [role=status]")?.textContent).toBe(
-      "Waiting for your yes: change your profileShow",
-    );
-    await press("button", "Show", slot);
-    expect(back).toHaveBeenCalledOnce();
+  it("shows one question at a time, the oldest first, and says how many more there are", async () => {
+    const onAnswer = vi.fn();
+    const [one, two] = [wants("i1", "Send the first?"), wants("i2", "Send the second?")];
+    const { at, change } = await changing({ prompts: [one, two], onAnswer });
+    expect(at.querySelectorAll(".ask")).toHaveLength(1);
+    expect(asked(at)).toBe("Send the first?");
+    expect(at.querySelector(".composer-more")?.textContent).toBe("1 more");
+    // One that turns out to be older does not take its place under a click.
+    await change({ prompts: [wants("i0", "Send another?"), one, two] });
+    expect(asked(at)).toBe("Send the first?");
+    expect(at.querySelector(".composer-more")?.textContent).toBe("2 more");
+    await press("button", "Yes", at);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "approve" });
+    await change({ prompts: [two] });
+    expect(asked(at)).toBe("Send the second?");
+    expect(at.querySelector(".composer-more")).toBeNull();
   });
 
-  it("shows an approval as a card with its buttons, and keeps the box usable", async () => {
+  it("puts what their own app asks among the rest by when it was asked", async () => {
+    const own = asksYear("t1");
+    const call = (callId: string) => ({ ...asking.parts[0], callId });
+    const about = (callId: string) =>
+      wants("i", "Send it?", { call: { callId, name: "x", input: {} } });
+    const first = async (...parts: object[]) =>
+      asked(await draw(view({ messages: [{ ...own, parts } as never], prompts: [about("c9")] })));
+    expect(await first(call("c9"), ...own.parts)).toBe("Send it?");
+    expect(await first(...own.parts, call("c9"))).toBe("Which year?");
+  });
+
+  it("one that comes or takes another's place takes no click or key meant for something else", async () => {
+    const look = holdTime();
+    const { at, change } = await changing({ messages: [sent] });
+    const ask = () => at.querySelector<HTMLElement>(".composer-ask");
+    const held = () => [ask()?.inert, ask()?.style.pointerEvents];
+    await change({ prompts: [wants("i1", "Send the first?"), wants("i2", "Send the second?")] });
+    expect(held()).toEqual([true, "none"]);
+    await look();
+    expect(held()).toEqual([false, ""]);
+    await change({ prompts: [wants("i2", "Send the second?")] });
+    expect(held()).toEqual([true, "none"]);
+    await look();
+    // A file above the line moves it up: no press then, but the keyboard keeps its place.
+    await change({ files: [{ type: "file", data: "", mediaType: "x", filename: "a.txt" }] });
+    expect(held()).toEqual([false, "none"]);
+    await look();
+    expect(held()).toEqual([false, ""]);
+  });
+
+  it("Enter in the box sends the message, and answers nothing", async () => {
+    const look = holdTime();
+    const [onAnswer, onSend] = [vi.fn(), vi.fn()];
+    const at = await draw(
+      view({ prompts: [wants("i1", "Send it?")], draft: "And Asha?", onAnswer, onSend }),
+    );
+    await look();
+    await key(at.querySelector("textarea") as HTMLElement, "Enter");
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(onAnswer).not.toHaveBeenCalled();
+    // Nor does an answer send what is typed.
+    await press("button", "Yes", at);
+    expect(onAnswer).toHaveBeenCalledOnce();
+    expect(onSend).toHaveBeenCalledOnce();
+  });
+
+  it("an answer in their own words does not send what is in the box", async () => {
+    const [onAnswer, onSend] = [vi.fn(), vi.fn()];
+    const request = { kind: "question", prompt: "Which year?", allowFreeform: true };
+    const at = await draw(
+      view({ prompts: [wants("q", "", { request })], draft: "Later", onAnswer, onSend }),
+    );
+    await type(ownAnswer(at), "2026");
+    await act(async () => at.querySelector<HTMLFormElement>("form.pick")?.requestSubmit());
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("q", { text: "2026" });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("leaves the keyboard in the box as a question comes, and brings it back once answered", async () => {
+    const look = holdTime();
+    const { at, change } = await changing({ messages: [sent] });
+    const box = at.querySelector("textarea");
+    box?.focus();
+    await change({ prompts: [wants("i1", "Send it?")] });
+    expect(at.querySelector("textarea")).toBe(box);
+    expect(document.activeElement).toBe(box);
+    await look();
+    await act(async () => named("button", "Yes", at)?.focus());
+    await change({ answers: { i1: "sending" } });
+    expect(document.activeElement?.textContent).toBe("Yes");
+    await change({ prompts: [wants("i2", "And this?")] });
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("tells a screen reader that a question came, and another that asks the same", async () => {
+    const { at, change } = await changing({ messages: [sent] });
+    const place = at.querySelector(".chat-foot > [role=status]");
+    expect(told(at)).toBe("");
+    await change({ prompts: [wants("i1", "Change your profile? Name: Shubham.")] });
+    expect(at.querySelector(".chat-foot > [role=status]")).toBe(place);
+    expect(told(at)).toBe("Waiting for your yes: change your profile");
+    const words = place?.firstChild;
+    await change({ prompts: [wants("i2", "Change your profile? Name: Shubham.")] });
+    expect(place?.firstChild).not.toBe(words);
+    await change({ prompts: [wants("i2", "Send it?"), wants("i3", "Send it?")] });
+    expect(told(at)).toBe("Waiting for your yes: send it. 1 more");
+    const question = { request: { kind: "question", prompt: "Who is it for?" } };
+    expect(waitingFor(wants("q", "", question))).toBe("Waiting for your answer: Who is it for?");
+  });
+
+  it("all of a question can be scrolled with the keyboard, a long title too", async () => {
+    const long = `Send ${"a very long title ".repeat(10)}?`;
+    const at = await draw(view({ prompts: [wants("i1", `${long}\nAll of it.`)] }));
+    const scrolls = at.querySelector<HTMLElement>(".ask-scroll");
+    expect(scrolls?.tabIndex).toBe(0);
+    expect(scrolls?.textContent).toBe("All of it.");
+    expect(scrolls?.querySelector("button")).toBeNull();
+    expect(at.querySelector(".ask-words")?.getAttribute("tabindex")).toBe("0");
+    const short = await draw(view({ prompts: [wants("i1", "Send it?")] }));
+    expect(short.querySelector("[tabindex]")).toBeNull();
+  });
+
+  it("shows an approval with its buttons, and keeps the box usable", async () => {
     const prompt = {
       interactionId: "q1",
       turnId: "t1",
@@ -474,7 +601,6 @@ describe("chat", () => {
     } as const;
     const html = await chat({ prompts: [prompt] });
     expect(html).toContain("Post the update to #team");
-    // About no call in the conversation, so it waits above the typing box, as before.
     expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
       html.indexOf('class="chat-foot"'),
     );
@@ -622,7 +748,7 @@ describe("chat", () => {
     const words = at.querySelector(".ask-words") as HTMLElement;
     expect(words.querySelector("h2")?.textContent).toBe("Send an email with Gmail?");
     // Structured <dl class="ask-args"> already shows every argument, so no duplicate <p> line is rendered.
-    expect(words.querySelector("p")).toBeNull();
+    expect(at.querySelector(".ask p")).toBeNull();
     const args = at.querySelector("dl.ask-args") as HTMLElement;
     expect(args).not.toBeNull();
     expect(at.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
@@ -644,7 +770,7 @@ describe("chat", () => {
     } as const;
     const titledAt = await draw(view({ prompts: [withTitle] }));
     expect(titledAt.querySelector(".ask-words h2")?.textContent).toBe("Send an email with Gmail?");
-    expect(titledAt.querySelector(".ask-words p")).toBeNull();
+    expect(titledAt.querySelector(".ask-scroll p")).toBeNull();
     expect(titledAt.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
 
     // If no structured input was provided, the prompt's remaining lines still appear so nobody approves blind.
@@ -655,7 +781,7 @@ describe("chat", () => {
     } as const;
     const fallbackAt = await draw(view({ prompts: [noInput] }));
     expect(fallbackAt.querySelector("dl.ask-args")).toBeNull();
-    expect(fallbackAt.querySelector(".ask-words p")?.textContent).toContain(
+    expect(fallbackAt.querySelector(".ask-scroll p")?.textContent).toContain(
       "Recipient email: ada@example.com",
     );
   });
@@ -676,12 +802,12 @@ describe("chat", () => {
     const ask = "Delete an event with Google Calendar?";
     const at = await draw(view({ prompts: [asked(`${ask}\n${named}\n\n${args}`)] }));
     expect(at.querySelector(".ask-words h2")?.textContent).toBe(ask);
-    expect(at.querySelector(".ask-words p")?.textContent).toBe(named);
+    expect(at.querySelector(".ask-scroll p")?.textContent).toBe(named);
     expect(at.querySelector("dl.ask-args")?.textContent).toContain("Event IDev1");
 
     // A line break inside an argument is indented by the hub, so it never ends in an empty line.
     const written = await draw(view({ prompts: [asked(`${ask}\nText: ${named}\n  \n  ${args}`)] }));
-    expect(written.querySelector(".ask-words p")).toBeNull();
+    expect(written.querySelector(".ask-scroll p")).toBeNull();
   });
 
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
@@ -2237,7 +2363,8 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
     expect(ownAnswer(at)).not.toBeNull();
     expect(at.textContent?.match(/used up/g)).toHaveLength(1);
-    expect(at.textContent?.match(/Which year\?/g)).toHaveLength(1);
+    expect(at.querySelector(".thread")?.textContent).not.toContain("Which year?");
+    expect(at.querySelector(".composer")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
   });
 
   it("sees what was put right outside the window once the person is back", async () => {
@@ -2837,6 +2964,52 @@ describe("who wrote what", () => {
     await say(at, "And now?");
     expect(chat.did.slice(1)).toEqual(["And now? to claude"]);
     expect(keptLent("p1")).toBeUndefined();
+  });
+
+  it("one answered elsewhere meanwhile says so, with nothing to try again", async () => {
+    const { ClientError } = await import("eve/client");
+    const prompt = {
+      interactionId: "i1",
+      request: { kind: "approval", prompt: "Send it?", options: [{ id: "a", label: "Yes" }] },
+    };
+    const refuse = (error: Error) => vi.fn(() => Promise.reject(error));
+    const stale = new ClientError(409, JSON.stringify({ code: "not_asked" }));
+    const { at } = await open({ view: { prompts: [prompt] }, respond: refuse(stale) });
+    await press("button", "Yes", at);
+    expect(at.querySelector(".composer-ask")?.textContent).toContain("This is no longer waiting.");
+    expect(named("button", "Yes", at)).toBeUndefined();
+    const other = await open({ view: { prompts: [prompt] }, respond: refuse(new TypeError("x")) });
+    await press("button", "Yes", other.at);
+    expect(other.at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(named("button", "Yes", other.at)).toBeDefined();
+  });
+
+  // "Try again" sends the last message, so beside a question it would have the work done twice.
+  it("an answer that did not go is tried again on its question alone", async () => {
+    const { ClientError } = await import("eve/client");
+    const prompt = {
+      interactionId: "i1",
+      request: { kind: "approval", prompt: "Send it?", options: [{ id: "a", label: "Yes" }] },
+    };
+    const error = new ClientError(500, "{}");
+    const { at } = await open({
+      messages: [text("t0", "user")],
+      view: { prompts: [prompt] },
+      respond: vi.fn(() => Promise.reject(error)),
+    });
+    // As eve keeps what it refused with.
+    const change = (now: object) =>
+      act(async () => {
+        Object.assign(eve.now, now);
+        eve.redraw();
+      });
+    await press("button", "Yes", at);
+    await change({ error });
+    expect(at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(at.querySelectorAll(".notice-line")).toHaveLength(0);
+    // Away from the hub, going back to it is what helps.
+    await change({ error: new TypeError("away") });
+    expect(at.querySelector(".notice-line")?.textContent).toContain("Cannot reach your agent.");
   });
 
   it("an answer that nobody waits for any more is no failure to talk about", async () => {
