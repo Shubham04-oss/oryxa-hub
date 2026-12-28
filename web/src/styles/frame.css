@@ -277,27 +277,27 @@
   border-radius: 50%;
 }
 
-.side-face[data-tone] {
+:is(.side-face, .settings-face)[data-tone] {
   color: #141414;
 }
 
-.side-face[data-tone="0"] {
+:is(.side-face, .settings-face)[data-tone="0"] {
   background: var(--tone-coral);
 }
 
-.side-face[data-tone="1"] {
+:is(.side-face, .settings-face)[data-tone="1"] {
   background: var(--tone-mint);
 }
 
-.side-face[data-tone="2"] {
+:is(.side-face, .settings-face)[data-tone="2"] {
   background: var(--tone-lilac);
 }
 
-.side-face[data-tone="3"] {
+:is(.side-face, .settings-face)[data-tone="3"] {
   background: var(--tone-rose);
 }
 
-.side-face[data-tone="4"] {
+:is(.side-face, .settings-face)[data-tone="4"] {
   background: var(--tone-green);
 }
 

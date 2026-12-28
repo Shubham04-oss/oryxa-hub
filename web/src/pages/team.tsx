@@ -48,6 +48,18 @@ export const roleLabel = (role: Role | string): string =>
 export const memberDisplayName = (member: Pick<TeamMember, "displayName" | "email">): string =>
   member.displayName.trim() || member.email || "Unnamed";
 
+/** What stands in someone's face: the first of their name, whole where that is an emoji. */
+export const initial = (name: string) =>
+  [...new Intl.Segmenter().segment(name)][0]?.segment.toUpperCase();
+
+/** Each one's colour, by when they joined, so everyone sees one person in one colour everywhere. */
+export const tones = (team: readonly TeamMember[]) =>
+  new Map(
+    team
+      .toSorted((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+      .map(({ id }, index) => [id, index % 5]),
+  );
+
 /** Relative time until an invitation expires: "Expires in 5 days", "Expires in 3 hours", "Expires soon". */
 export function expiresIn(iso: string, now = Date.now()): string {
   const diffMs = Date.parse(iso) - now;
@@ -543,6 +555,7 @@ export function TeamView(props: {
       <div className="settings-scroll">
         <Loaded load={props.membersLoad} retry={props.retryMembers}>
           {(directory) => {
+            const tone = tones(directory.members);
             const ownerCount = directory.members.filter((m) => m.role === "owner").length;
             return (
               <>
@@ -695,8 +708,12 @@ export function TeamView(props: {
                             role="group"
                             aria-label={name}
                           >
-                            <span className="settings-face team-face" aria-hidden="true">
-                              {name.slice(0, 1).toUpperCase()}
+                            <span
+                              className="settings-face team-face"
+                              data-tone={tone.get(member.id)}
+                              aria-hidden="true"
+                            >
+                              {initial(name)}
                             </span>
                             <span className="settings-what">
                               <span className="team-name-line">
@@ -911,7 +928,7 @@ export function TeamView(props: {
                                 aria-label={name}
                               >
                                 <span className="settings-face team-face" aria-hidden="true">
-                                  {name.slice(0, 1).toUpperCase()}
+                                  {initial(name)}
                                 </span>
                                 <span className="settings-what">
                                   <strong className="trunc">{name}</strong>

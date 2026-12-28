@@ -8,7 +8,7 @@ import { isAdminRole, isCode } from "./data/auth.ts";
 import { newChatId } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
 import { Menu } from "./menu.tsx";
-import { memberDisplayName } from "./pages/team.tsx";
+import { initial, memberDisplayName, tones } from "./pages/team.tsx";
 import { usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { Icon, IconButton, Mascot } from "./ui.tsx";
@@ -194,10 +194,11 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
   const [open, setOpen] = useState(true);
   const [everyone, setEveryone] = useState(false);
   const toTeam = () => void navigate({ to: "/settings", search: { tab: "team" } });
+  // The person included, who has a colour for the others.
+  const tone = tones(team);
   const mates = team
     .toSorted((a, b) => a.joinedAt.localeCompare(b.joinedAt))
-    // By when they joined, the person included, so everyone sees one person in one colour.
-    .map((mate, index) => ({ ...mate, name: memberDisplayName(mate), tone: index % 5 }))
+    .map((mate) => ({ ...mate, name: memberDisplayName(mate) }))
     .filter(({ id }) => id !== person.id);
   const canInvite = isAdminRole(person.role);
   const many = mates.length > MOST;
@@ -232,8 +233,8 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
                 title={mate.title || undefined}
                 onClick={toTeam}
               >
-                <span className="side-face" data-tone={mate.tone} aria-hidden="true">
-                  {[...mate.name][0]?.toUpperCase()}
+                <span className="side-face" data-tone={tone.get(mate.id)} aria-hidden="true">
+                  {initial(mate.name)}
                 </span>
                 <span className="side-name trunc">{mate.name}</span>
               </button>
@@ -285,7 +286,7 @@ function You(props: { person: Person; name: string; inboxCount: number; onSignOu
         trigger={
           <button type="button" className="side-row">
             <span className="side-face" aria-hidden="true">
-              {[...props.name][0]?.toUpperCase()}
+              {initial(props.name)}
             </span>
             <span className="side-name">
               <span className="trunc">{props.name}</span>

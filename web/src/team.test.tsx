@@ -133,6 +133,29 @@ describe("TeamView", () => {
     expect(html).not.toContain(">Remove<");
   });
 
+  it("gives each a face with a whole first character, in the colour the sidebar has", async () => {
+    const faces = async (displayName: string) => {
+      const page = await draw(
+        <TeamView
+          viewerId="p1"
+          viewerRole="member"
+          // The list's own order says nothing: the colour goes by who joined first.
+          membersLoad={ready({
+            members: [{ ...regularMember, displayName }, adminMember, ownerMember],
+            emailsUnavailable: false,
+          })}
+          retryMembers={noop}
+        />,
+      );
+      return [...page.querySelectorAll<HTMLElement>(".team-face")].map(
+        (face) => `${face.textContent}${face.dataset.tone}`,
+      );
+    };
+    expect(await faces("zoë")).toEqual(["Z2", "N1", "A0"]);
+    for (const face of ["🦊", "🇮🇳", "👩‍💻"])
+      expect((await faces(`${face} Dev`))[0], face).toBe(`${face}2`);
+  });
+
   it("scopes role menu and Remove permissions correctly for owner vs admin", async () => {
     const ownerPage = await draw(
       <TeamView

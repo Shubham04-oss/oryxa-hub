@@ -36,7 +36,7 @@ import { ActivityTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
 import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
-import { TeamTab } from "./team.tsx";
+import { initial, TeamTab } from "./team.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
@@ -394,7 +394,7 @@ function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
       <div className="settings-scroll">
         <div className="settings-box settings-row settings-card">
           <span className="settings-face" aria-hidden="true">
-            {(name || email).slice(0, 1).toUpperCase()}
+            {initial(name || email)}
           </span>
           <span className="settings-what">
             {name && <strong>{name}</strong>}
