@@ -166,6 +166,7 @@ describe("the apps and their tools", () => {
     assert.match(text, /^# Using your cloud computer$/m);
     assert.match(text, /\/workspace/);
     assert.match(text, /`read_file`, `write_file`, `edit_file` and `bash`/);
+    assert.match(text, /downloads in the browser there is kept in `\/workspace\/Downloads`/);
     assert.doesNotMatch(text, /On their Mac/);
     assert.doesNotMatch(text, /Notion/);
     const onMac = capabilitiesText({

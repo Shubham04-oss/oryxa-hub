@@ -388,6 +388,9 @@ every minute, for a day at most.
   person's VM `/workspace`. File tools and offline `bash` (`network: false`, the default, enforced
   via `unshare -rn`) run without asking; `bash` with `network: true` follows `askFirst` and shows
   the full command before running ([auth.md](auth.md), section 3.4).
+- **Downloads.** What the person downloads in the cloud browser goes to `/workspace/Downloads`, where the
+  agent and Files find it: up to 8 MB a file and 32 MB in all, since `/workspace` is saved as one piece
+  held in memory. A download that begins while the agent has the computer is not kept.
 - **Three browser tools.** `browser_open` opens an address, `browser_look` looks again,
   `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
   Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers

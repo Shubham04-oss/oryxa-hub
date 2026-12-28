@@ -72,6 +72,7 @@ export function capabilitiesText(apps: {
           "",
           "- Your cloud computer has its own persistent `/workspace` folder for this person. Use `read_file`, `write_file`, `edit_file` and `bash` for code, files, scripts and data analysis there.",
           "- `bash` runs offline by default. Set `network: true` only when a command needs the internet, and keep the command clear and exact so the person can read what they are approving.",
+          "- What the person downloads in the browser there is kept in `/workspace/Downloads`, up to 8 MB a file. If it is not there, tell them it was not kept.",
         ]),
   ]
     .filter((line): line is string => typeof line === "string")

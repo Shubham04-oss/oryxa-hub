@@ -20,6 +20,7 @@ import {
   buildXvncArgs,
   createDaemonServer,
   type DaemonInstance,
+  downloadName,
   EXEC_MAX_STREAM_BYTES,
   encodeXauthority,
   validateTarListing,
@@ -34,6 +35,26 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
     ...extra,
   };
 }
+
+test("a download gets a file name of its own that is only a name, and never one that is there", () => {
+  const free = (name: string, ...there: string[]) => downloadName(name, new Set(there));
+  assert.equal(free("Invoice 7.pdf"), "Invoice 7.pdf");
+  assert.equal(free("Invoice 7.pdf", "Invoice 7.pdf"), "Invoice 7 (2).pdf");
+  assert.equal(free("a.tar.gz", "a.tar.gz", "a.tar (2).gz"), "a.tar (3).gz");
+  assert.equal(free("README", "README"), "README (2)");
+  // Not a way out of the folder, hidden, an option of a command's, or written backwards.
+  assert.equal(free("../../etc/passwd"), "_.._etc_passwd");
+  assert.equal(free("..\\x.pdf"), "_x.pdf");
+  assert.equal(free(".bashrc"), "bashrc");
+  assert.equal(free("--rf.txt"), "rf.txt");
+  assert.equal(free("a\n\u202efdp.exe"), "a__fdp.exe");
+  for (const none of ["", "..", " . ", "-"]) assert.equal(free(none), "download");
+  // As long as a disk takes, in any writing, and still what kind of file it is.
+  for (const letter of ["x", "च", "😀"]) {
+    const long = free(`${letter.repeat(400)}.pdf`, "x");
+    assert.ok(Buffer.byteLength(long) <= 240 && long.endsWith(".pdf") && !long.includes("\ufffd"));
+  }
+});
 
 describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-Closed & Streaming", () => {
   let rootDir: string;
