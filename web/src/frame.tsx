@@ -32,7 +32,7 @@ import { useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
-import { planet, Side } from "./side.tsx";
+import { Side } from "./side.tsx";
 import {
   Icon,
   IconButton,
@@ -41,6 +41,7 @@ import {
   NotAvailable,
   Notice,
   narrow,
+  OpenAgent,
   Unreachable,
   useAgain,
   useFresh,
@@ -340,14 +341,13 @@ export function FrameView(props: {
   /** What the page and the panel share: the window, without the sidebar where that is beside them. */
   const room = () => (globalThis.innerWidth || 1280) - panel.sideWidth;
   const share = (100 * panel.widths[kind]) / room();
-  return (
+  const state = stateOf(agent);
+  const app = (
     <div
       className="app"
       data-panel={open ? "open" : "closed"}
       data-side={panel.side || undefined}
       data-wide={wide || undefined}
-      // Every planet in the frame is the open agent's; the sidebar gives each its own.
-      style={planet(agent.tint)}
     >
       <header className="app-header">
         <IconButton
@@ -452,7 +452,7 @@ export function FrameView(props: {
           >
             <AgentPanel
               drafts={drafts}
-              state={stateOf(agent)}
+              state={state}
               chats={props.chats}
               onOlder={props.onOlder}
               chatId={onChat ? chatId : undefined}
@@ -463,4 +463,5 @@ export function FrameView(props: {
       </Group>
     </div>
   );
+  return <OpenAgent value={{ character: agent.character, state }}>{app}</OpenAgent>;
 }

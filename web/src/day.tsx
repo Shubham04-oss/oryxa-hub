@@ -12,7 +12,7 @@ import {
 } from "react";
 import { type Profile, saveProfile, timeIn } from "./data/settings.ts";
 import { SearchMenu } from "./menu.tsx";
-import { Icon, inView, Mascot, Notice, useSave } from "./ui.tsx";
+import { drop, Icon, inView, Mascot, Notice, useSave } from "./ui.tsx";
 
 type Edge = "workStart" | "workEnd" | "quietStart" | "quietEnd";
 
@@ -261,7 +261,7 @@ export function Day(props: {
     </button>
   );
   const clock = timeIn(shown.timeZone, now);
-  const moon = place(hourOf(clock));
+  const spot = place(hourOf(clock));
   const city = shown.timeZone && cityOf(shown.timeZone);
   return (
     <div className="day">
@@ -298,15 +298,15 @@ export function Day(props: {
               {hour}
             </span>
           ))}
-          <Mascot size={124} className="day-planet" />
+          <Mascot character={0} state="Idle" size={124} className="day-mascot" />
           {(["quietStart", "quietEnd", "workStart", "workEnd"] as const).map(handle)}
           <img
-            className="day-moon"
-            src="/agent-specialist.svg"
+            className="day-now"
+            src={drop}
             alt={`Now, ${clock}`}
             width="28"
             height="28"
-            style={{ left: moon.x - 14, top: moon.y - 14 }}
+            style={{ left: spot.x - 14, top: spot.y - 14 }}
           />
         </div>
       </div>

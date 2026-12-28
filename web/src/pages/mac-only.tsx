@@ -1,6 +1,6 @@
 // Landing screen shown outside the Oryxa Hub Mac app: regular browsers can download or open the app.
 import { MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
-import { Mascot } from "../ui.tsx";
+import { drop, Mascot } from "../ui.tsx";
 
 export function MacOnlyPage() {
   return (
@@ -13,7 +13,7 @@ export function MacOnlyPage() {
         <div className="sign-in-column">
           <div className="sign-in-art" aria-hidden="true">
             <span className="sign-in-orbit">
-              <Mascot kind="specialist" size={26} />
+              <img src={drop} alt="" width="26" height="26" />
             </span>
             <Mascot size={100} className="mascot bob" />
           </div>

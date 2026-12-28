@@ -7,7 +7,7 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { authApi, HubError, isCode, type Organization } from "../data/auth.ts";
 import { isMacApp, MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
-import { Button, Icon, Loading, Mascot } from "../ui.tsx";
+import { Button, drop, Icon, Loading, Mascot } from "../ui.tsx";
 import { normalizeCode, oneAtATime } from "./sign-in.tsx";
 
 const CODE_LENGTH = 6;
@@ -544,7 +544,7 @@ export function InviteView(props: {
         <div className="sign-in-column">
           <div className="sign-in-art" aria-hidden="true">
             <span className="sign-in-orbit">
-              <Mascot kind="specialist" size={26} />
+              <img src={drop} alt="" width="26" height="26" />
             </span>
             <Mascot size={100} className="mascot bob" />
           </div>

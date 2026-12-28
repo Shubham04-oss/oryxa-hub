@@ -317,7 +317,7 @@ describe("chat", () => {
     expect(html).toContain("What do you need?");
     expect(html).toMatch(/<textarea(?![^>]*disabled)/);
     expect(html).not.toContain("<img");
-    expect(await chat({ planet: true })).toContain("/agent-main.svg");
+    expect(await chat({ planet: true })).toContain("/hero.webp");
     // Catching up on one that is there already is not a new one.
     expect(await chat({ resuming: true })).not.toContain("What do you need?");
   });

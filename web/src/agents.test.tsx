@@ -269,7 +269,7 @@ describe("more than one agent", () => {
     expect(seen().all?.map(({ off }) => off)).toEqual([false, true]);
   });
 
-  it("a new one is made without a name of its own, and one without a name is grey", async () => {
+  it("a new one is made without a name of its own", async () => {
     keeps({ ...row }, { ...scout });
     const seen = await at("/", []);
     let id = "";
@@ -282,9 +282,64 @@ describe("more than one agent", () => {
       ["Scout", true],
       ["New agent", false],
     ]);
-    const tints = seen().all?.map(({ tint }) => tint) ?? [];
-    expect(tints[2]).toBe("grayscale(1)");
-    expect(new Set(tints).size).toBe(3);
+  });
+
+  describe("each has its own character", () => {
+    const main = { ...row, id: "zz" };
+    /** By name, for the main one and those with these ids, the oldest first as the hub lists them. */
+    const characters = async (...ids: string[]) => {
+      keeps(main, ...ids.map((id) => ({ ...scout, id, name: id })));
+      const seen = await at("/", []);
+      return () => Object.fromEntries(seen().all?.map((a) => [a.name, a.character]) ?? []);
+    };
+
+    it("the main one the first, whatever its id, and the others theirs by their id", async () => {
+      const both = (await characters("a", "b"))();
+      expect(both["Your agent"]).toBe(0);
+      expect(new Set(Object.values(both)).size).toBe(3);
+      // The same for the same id, in any place of the list.
+      expect((await characters("b", "a"))()).toEqual(both);
+      expect((await characters("b"))().b).toBe(both.b);
+    });
+
+    it("a new one has it at once, with no name yet, and keeps it when it is named", async () => {
+      keeps({ ...row }, { ...scout });
+      const seen = await at("/", []);
+      let id = "";
+      await act(async () => {
+        id = await seen().add();
+      });
+      const made = () => seen().all?.find((agent) => agent.id === id);
+      const own = made()?.character;
+      expect(new Set(seen().all?.map(({ character }) => character)).size).toBe(3);
+      await act(async () => made()?.change({ name: "Ledger" }));
+      expect(made()).toMatchObject({ name: "Ledger", character: own });
+    });
+
+    it("of two that ask for the same, the older keeps it and the newer takes the next free", async () => {
+      // "a" and "f" ask for the same one, and "b" for the one after it.
+      const { a, b } = (await characters("a", "b"))();
+      expect((await characters("a", "f"))()).toMatchObject({ a, f: b });
+      const three = (await characters("a", "b", "f"))();
+      expect(three).toMatchObject({ a, b });
+      expect(new Set(Object.values(three)).size).toBe(4);
+    });
+
+    it("removing one leaves the others theirs", async () => {
+      keeps(main, ...["a", "b", "c"].map((id) => ({ ...scout, id, name: id })));
+      const seen = await at("/", []);
+      const was = seen().all?.map(({ id, character }) => [id, character]);
+      await act(async () => seen().remove("a"));
+      expect(seen().all?.map(({ id, character }) => [id, character])).toEqual(
+        was?.filter(([id]) => id !== "a"),
+      );
+    });
+
+    it("with more than there are, some look alike, and none like the main one", async () => {
+      const all = (await characters("a", "b", "c", "d", "e", "f", "g"))();
+      expect(new Set(Object.values(all)).size).toBe(6);
+      expect(all).toMatchObject({ "Your agent": 0, f: all.a, g: all.b });
+    });
   });
 
   it("one that is removed leaves the list, and the conversations are read again", async () => {

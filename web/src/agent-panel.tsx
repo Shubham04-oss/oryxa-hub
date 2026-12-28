@@ -182,7 +182,6 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
   const { who } = usePanel();
   const pencil = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const move = state === "Off" ? "" : state === "Working" ? "nod" : "bob";
   // A new one has no name to show, so it asks for one.
   const naming = name.held || (agent.ready && !agent.main && !agent.named);
   // The keyboard goes there when the person asked: with the pencil, or by making a new one.
@@ -193,8 +192,13 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
   }, [name.held, agent.id, justMade]);
   return (
     <>
-      <div className="face" data-off={state === "Off" || undefined}>
-        <Mascot size={68} className={`mascot ${move}`} state={state} />
+      <div className="face">
+        <Mascot
+          character={agent.character}
+          state={state}
+          size={84}
+          className={`mascot ${state === "Working" ? "nod" : "bob"}`}
+        />
         <IconButton
           label="Rename"
           icon="pencil"

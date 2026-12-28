@@ -10,6 +10,7 @@ import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
+import { Mascot } from "./ui.tsx";
 
 const row = {
   id: "a1",
@@ -58,7 +59,7 @@ afterEach(() => {
 function Probe() {
   where = useLocation().href;
   panel = usePanel();
-  return null;
+  return <Mascot size={30} className="in-page" />;
 }
 
 type Props = Parameters<typeof FrameView>[0];
@@ -313,6 +314,23 @@ describe("what each is doing", () => {
       expect([face(), inPanel()]).toEqual([name, state]);
       expect(drawn(document.querySelector("aside"))).toEqual([state]);
     }
+  });
+
+  it("each agent looks its own way, and the page and the panel show the open one", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    await open({ chats, frame: waiting(asks("Scout", "c2")) });
+    const looks = (at: ParentNode | null | undefined) =>
+      [...(at?.querySelectorAll("img") ?? [])].map((el) => /(\d-\w+)/.exec(el.src)?.[1]);
+    const [main, theirs] = looks(side());
+    expect([main, theirs?.slice(1)]).toEqual(["0-idle", "-waiting"]);
+    expect(theirs).not.toContain("0-");
+    const shown = () => [
+      looks(document.querySelector("aside")),
+      looks(document.querySelector("main")),
+    ];
+    expect(shown()).toEqual([[main], [main]]);
+    await press("button", "Scout Waiting", side());
+    expect(shown()).toEqual([[theirs], [theirs]]);
   });
 
   it("what waits is its chat's agent's, whatever name the hub had for that one", async () => {

@@ -1,15 +1,20 @@
 // @vitest-environment happy-dom
 // The shared pieces, as a person uses them: buttons, a notice and the card that asks.
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { draw, named, press, type } from "./test-kit.tsx";
+import { draw, named, press, render, type } from "./test-kit.tsx";
 import {
+  type AgentState,
   AskCard,
   Button,
+  drop,
   IconButton,
   Loaded,
+  Mascot,
   NotAvailable,
   Notice,
+  OpenAgent,
+  preload,
   useFresh,
   useLoad,
   waited,
@@ -228,5 +233,64 @@ describe("the card that asks", () => {
       expect(over.querySelector("[role=status]")?.textContent).toBe(says);
       expect(over.querySelector("button")).toBeNull();
     }
+  });
+});
+
+describe("an agent's picture", () => {
+  const src = async (node: ReactNode) => (await render(node)).match(/ src="([^"]*)"/)?.[1];
+
+  it("is its character's for what it is doing, with a larger face where it is small", async () => {
+    const states: [AgentState, string][] = [
+      ["Idle", "idle"],
+      ["Working", "working"],
+      ["Waiting", "waiting"],
+      ["Off", "off"],
+      ["Cannot be reached", "gone"],
+      ["Did not work", "bad"],
+    ];
+    for (const [state, name] of states) {
+      const at = (size: number) => src(<Mascot character={3} state={state} size={size} />);
+      expect(await at(26)).toContain(`/3-${name}-small.webp`);
+      expect(await at(34)).toContain(`/3-${name}-small.webp`);
+      expect(await at(84)).toContain(`/3-${name}.webp`);
+    }
+  });
+
+  it("is the first one, at ease, where there is no agent, and has a finer one where it is large", async () => {
+    expect(await src(<Mascot size={26} />)).toContain("/0-idle-small.webp");
+    expect(await src(<Mascot size={84} />)).toContain("/0-idle.webp");
+    expect(await src(<Mascot size={100} />)).toContain("/hero.webp");
+    expect(await src(<Mascot size={112} state="Working" />)).toContain("/0-working.webp");
+    expect(await src(<Mascot size={112} character={1} />)).toContain("/1-idle.webp");
+    expect(drop).toContain("/drop.webp");
+  });
+
+  it("is the open agent's wherever none is named", async () => {
+    const open = { character: 2, state: "Waiting" } as const;
+    const at = (node: ReactNode) => src(<OpenAgent value={open}>{node}</OpenAgent>);
+    expect(await at(<Mascot size={30} />)).toContain("/2-waiting-small.webp");
+    expect(await at(<Mascot size={30} character={1} state="Idle" />)).toContain("/1-idle-small");
+  });
+
+  it("is said by the words beside it, and not a second time", async () => {
+    expect(await render(<Mascot size={26} state="Working" />)).toContain('alt=""');
+  });
+
+  it("is there before its state is: an agent's own twelve are asked for, once", () => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "Image",
+      class {
+        set src(url: string) {
+          asked.push(url);
+        }
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    preload(4);
+    preload(4);
+    expect(asked).toHaveLength(12);
+    expect(new Set(asked).size).toBe(12);
+    expect(asked.every((url) => url.includes("/4-"))).toBe(true);
   });
 });
