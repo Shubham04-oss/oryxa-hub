@@ -324,7 +324,9 @@ describe("inbox", () => {
       const late = await answerIt(no("not_asked"));
       await vi.waitFor(() => expect(late.page.textContent).toContain("no longer waiting"));
       const away = await answerIt(no("mac_not_connected"));
-      await vi.waitFor(() => expect(away.page.textContent).toContain("did not go through"));
+      await vi.waitFor(() =>
+        expect(away.page.textContent).toContain("Could not send your answer."),
+      );
       expect(named("button", "Answer", away.page)).toBeDefined();
     });
   });

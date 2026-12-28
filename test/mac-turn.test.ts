@@ -225,7 +225,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
     gateway?.close();
     await db?.drop();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // What a test left unanswered goes on waiting in the Inbox.
+    await db.superuser("delete from inbox_item");
     events.length = 0;
     downs.length = 0;
     composio.used.length = 0;
