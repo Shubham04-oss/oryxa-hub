@@ -436,6 +436,26 @@ describe("where the computer is shown", () => {
     expect(document.activeElement).toBe(named("button", "Small window"));
   });
 
+  it("the keyboard is on the computer itself once it wakes, whoever woke it", async () => {
+    let asleep = true;
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()));
+    for (const wakes of [() => press("button", "Wake it"), () => act(async () => use("call_2"))]) {
+      asleep = true;
+      await watch();
+      await act(async () => named("button", "Wake it")?.focus());
+      asleep = false;
+      await wakes();
+      expect(where()).toBe("panel");
+      const here = document.activeElement;
+      expect(here?.getAttribute("aria-label")).toBe("Your cloud computer");
+      expect(here?.contains(document.querySelector("#live"))).toBe(true);
+      // Nothing is pressed by Space or Return there, and the page's `inert` would let go of it.
+      expect(here?.closest("button, [inert]")).toBeNull();
+      await press("button", "Stop the computer");
+      await press("button", "Stop");
+    }
+  });
+
   const says = () => document.querySelector("aside")?.textContent;
 
   it("says that it is in the small window, or asleep", async () => {

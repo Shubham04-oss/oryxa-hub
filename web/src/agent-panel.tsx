@@ -326,7 +326,10 @@ function ComputerBar() {
 function PageSlot() {
   const { setSlot } = usePanel();
   const slot = useCallback((el: HTMLElement | null) => setSlot("browser", el), [setSlot]);
-  return <div className="page-slot" ref={slot} />;
+  // It can hold the keyboard itself, where a key presses nothing.
+  return (
+    <section className="page-slot" aria-label="Your cloud computer" tabIndex={-1} ref={slot} />
+  );
 }
 
 function InSmallWindow() {

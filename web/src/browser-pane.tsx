@@ -2,12 +2,21 @@
 // ORY-408, ORY-412). The panel holds it, or it fills the page, or a small window over the chat does; the
 // picture is one, and moves between them.
 import type { EveMessage } from "eve/react";
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser, turnComputer } from "./data/browser.ts";
 import type { LiveViewProps } from "./live-view.tsx";
-import { type AgentPage, usePanel } from "./panel.tsx";
+import { type AgentPage, catchFocus, usePanel } from "./panel.tsx";
 import { SmallWindow } from "./small-window.tsx";
 import { field, isOnScreen } from "./tool-row.tsx";
 import { Button, Icon, Loading, Mascot, Notice } from "./ui.tsx";
@@ -206,6 +215,14 @@ export function AgentBrowser(props: {
 
   // The panel draws round it, and its bar has the button that stops it.
   const { state } = view;
+  // "Wake it" goes as it wakes. The bar's buttons come only after this, and would take the keyboard.
+  const asleep = state === "closed";
+  const slept = useRef(asleep);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
+  useLayoutEffect(() => {
+    if (slept.current && !asleep) catchFocus(panel.browserSlot);
+    slept.current = asleep;
+  }, [asleep]);
   const mine = state !== "closed" && control === "person";
   const waits = mine && used;
   const canStop = state !== "closed" && !busy;
