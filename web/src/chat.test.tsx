@@ -1024,6 +1024,29 @@ describe("the box", () => {
       expect([mine(at), box(at).value]).toEqual([["Order it", "Order it"], ""]);
     });
 
+    it("one that waited for the agent is in the chat too, and what waited behind it in the box", async () => {
+      hub.state = "paused";
+      let drop = () => {};
+      const send = vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            drop = () => reject(new DOMException("aborted", "AbortError"));
+          }),
+      );
+      const { at, leave } = await open({ send }, undefined, saved);
+      for (const words of ["And in euros?", "And in yen?"]) {
+        await type(box(at), words);
+        await key(box(at), "Enter");
+      }
+      hub.state = "idle";
+      await act(async () => void frameChanges.dispatchEvent(new Event("change")));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await leave();
+      await act(async () => drop());
+      const { at: back } = await open({ resume: vi.fn(async () => {}) }, undefined, saved);
+      expect([mine(back), box(back).value]).toEqual([["And in euros?"], "And in yen?"]);
+    });
+
     it("the first of a chat is in the box, as the hub has no conversation to show it in", async () => {
       await dropped({});
       const { at } = await open({}, undefined, { agent: "a1" });
