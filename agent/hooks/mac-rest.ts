@@ -3,10 +3,11 @@ import { defineHook } from "eve/hooks";
 import { personOf } from "#lib/auth-person.ts";
 import { wentOn } from "#lib/mac-link.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
+import { isLateAnswer } from "#lib/session-view.ts";
 
 /**
- * For each rest that was dropped, the paused reply it came after, whose own rest may still come: eve
- * counts the dropped one as a turn, and shows a hook no turn before the last.
+ * For each rest or late answer that was dropped, the paused reply it came after, whose own rest may
+ * still come: eve counts the dropped one as a turn, and shows a hook no turn before the last.
  */
 // ponytail: in memory, one short entry for each dropped until the hub restarts, which forgets the
 // rests it waits for as well (agent/lib/mac-link.ts).
@@ -19,13 +20,19 @@ export default defineHook({
     "turn.started"({ data: { turnId, follows } }, ctx) {
       const { id, auth } = ctx.session;
       const isRest = deliveries(ctx.view, { turnId }).some((one) => one.reply);
-      if (!isRest) {
+      // Dropped by late-answer.ts, so nobody said anything.
+      const isLate = isLateAnswer(ctx.view, turnId);
+      if (!isRest && !isLate) {
         const person = personOf(auth.current);
         if (person) wentOn(person, id);
         return;
       }
       const isPaused = follows && saysAsleep(reply(ctx.view, follows).at(-1)?.value);
       const paused = isPaused ? follows : pausedBefore.get(`${id}.${follows}`);
+      if (isLate) {
+        if (paused) pausedBefore.set(`${id}.${turnId}`, paused);
+        return;
+      }
       // The Mac had told all of it by the time the person wrote, but their message came first. The
       // answer to that may have paused too, so its words alone don't say whose rest this is.
       if (paused && paused === auth.current?.attributes.mac_rest_for) return;
