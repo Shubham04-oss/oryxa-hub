@@ -441,9 +441,9 @@ export const Closed = ({ state }: { state: "sent" | "already" }) => (
   </p>
 );
 
-/** How long something has waited, in the largest whole unit: "5 min", "3 h", "2 days". */
+/** How long something has waited, in the largest whole unit: "5 min", "3 h", "2 days". From 1 min. */
 export function waited(since: string, now = Date.now()): string {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
+  const minutes = Math.max(1, Math.floor((now - Date.parse(since)) / 60_000));
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h`;
   const days = Math.floor(minutes / (60 * 24));

@@ -133,6 +133,50 @@ describe("TeamView", () => {
     expect(html).not.toContain(">Remove<");
   });
 
+  it("says an email once, as the name of someone who has none", async () => {
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        removedOpen
+        removedLoad={ready([{ ...removedTeammate, displayName: "" }])}
+      />,
+    );
+    const emails = (who: string, email: string) =>
+      (named("group", who, page)?.querySelector(".settings-what")?.textContent ?? "").split(email)
+        .length - 1;
+    expect(emails("dev@example.com", "dev@example.com")).toBe(1);
+    expect(emails("sam@example.com", "sam@example.com")).toBe(1);
+    // Someone with a name keeps it in the line below.
+    expect(emails("Noor", "noor@example.com")).toBe(1);
+    expect(named("group", "Noor", page)?.textContent).toContain("Ops · noor@example.com");
+  });
+
+  it("gives each a face with a whole first character, in the colour the sidebar has", async () => {
+    const faces = async (displayName: string) => {
+      const page = await draw(
+        <TeamView
+          viewerId="p1"
+          viewerRole="member"
+          // The list's own order says nothing: the colour goes by who joined first.
+          membersLoad={ready({
+            members: [{ ...regularMember, displayName }, adminMember, ownerMember],
+            emailsUnavailable: false,
+          })}
+          retryMembers={noop}
+        />,
+      );
+      return [...page.querySelectorAll<HTMLElement>(".team-face")].map(
+        (face) => `${face.textContent}${face.dataset.tone}`,
+      );
+    };
+    expect(await faces("zoë")).toEqual(["Z2", "N1", "A0"]);
+    for (const face of ["🦊", "🇮🇳", "👩‍💻"])
+      expect((await faces(`${face} Dev`))[0], face).toBe(`${face}2`);
+  });
+
   it("scopes role menu and Remove permissions correctly for owner vs admin", async () => {
     const ownerPage = await draw(
       <TeamView
@@ -172,6 +216,74 @@ describe("TeamView", () => {
     expect(
       named("button", "Revoke", named("group", "lead@example.com", adminPage)),
     ).toBeUndefined();
+  });
+
+  it("asks before it makes someone an Owner, says what that lets them do, and takes no for one", async () => {
+    const onChangeRole = vi.fn();
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        onChangeRole={onChangeRole}
+      />,
+    );
+    const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
+    const pick = async (role: string) => {
+      await press("button", "Role for Noor: Admin", page);
+      await settle();
+      await press("menuitemradio", role);
+      await settle();
+    };
+    await pick("Owner");
+    expect(dialog().textContent).toContain("Make Noor an Owner?");
+    expect(dialog().textContent).toContain(
+      "An Owner can change anyone’s role and remove anyone from the team, you included.",
+    );
+    expect(onChangeRole).not.toHaveBeenCalled();
+    await press("button", "Cancel", dialog());
+    await settle();
+    expect(onChangeRole).not.toHaveBeenCalled();
+    await pick("Owner");
+    await press("button", "Make Owner", dialog());
+    await settle();
+    expect(onChangeRole.mock.calls).toEqual([["p2", "owner"]]);
+    // Every other role goes at once, as it did.
+    await pick("Member");
+    expect(dialog()).toBeNull();
+    expect(onChangeRole.mock.calls).toEqual([
+      ["p2", "owner"],
+      ["p2", "member"],
+    ]);
+  });
+
+  it("ticks the picked role in both role menus as every other menu does", async () => {
+    const page = await draw(
+      <TeamView
+        viewerId="p1"
+        viewerRole="owner"
+        membersLoad={ready(directory)}
+        retryMembers={noop}
+        inviteRole="admin"
+      />,
+    );
+    for (const [button, roles] of [
+      ["Role for Noor: Admin", ["Owner", "Admin", "Member"]],
+      ["Admin", ["Member", "Admin"]],
+    ] as const) {
+      await press("button", button, page);
+      await settle();
+      const rows = [...document.querySelectorAll("[role=menuitemradio]")];
+      expect(rows.map((row) => row.textContent)).toEqual(roles);
+      const ticked = rows.filter((row) => row.getAttribute("aria-checked") === "true");
+      expect(ticked.map((row) => row.textContent)).toEqual(["Admin"]);
+      // After the name, so no row's name is pushed aside.
+      expect(ticked[0]?.lastElementChild?.matches("svg")).toBe(true);
+      expect(ticked[0]?.firstElementChild?.matches("svg")).toBe(false);
+      await press("menuitemradio", "Admin");
+      await settle();
+    }
   });
 
   it("shows exact member removal effects inside the danger confirmation dialog", async () => {
@@ -326,14 +438,14 @@ describe("TeamTab interactions", () => {
 
     await press("button", "Role for Noor: Admin", page);
     await settle();
-    await press("menuitem", "Member", document);
+    await press("menuitemradio", "Member", document);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("An organization must keep at least one owner."),
     );
 
     await press("button", "Role for Noor: Admin", page);
     await settle();
-    await press("menuitem", "Member", document);
+    await press("menuitemradio", "Member", document);
     await vi.waitFor(() => expect(named("button", "Role for Noor: Member", page)).toBeDefined());
   });
 

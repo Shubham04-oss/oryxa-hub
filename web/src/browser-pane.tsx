@@ -2,12 +2,22 @@
 // ORY-408, ORY-412). The panel holds it, or it fills the page, or a small window over the chat does; the
 // picture is one, and moves between them.
 import type { EveMessage } from "eve/react";
-import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  type Ref,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser, turnComputer } from "./data/browser.ts";
 import type { LiveViewProps } from "./live-view.tsx";
-import { type AgentPage, usePanel } from "./panel.tsx";
+import { type AgentPage, catchFocus, usePanel } from "./panel.tsx";
 import { SmallWindow } from "./small-window.tsx";
 import { field, isOnScreen } from "./tool-row.tsx";
 import { Button, Icon, Loading, Mascot, Notice } from "./ui.tsx";
@@ -206,6 +216,16 @@ export function AgentBrowser(props: {
 
   // The panel draws round it, and its bar has the button that stops it.
   const { state } = view;
+  // "Wake it" goes as it wakes. The bar's buttons come only after this, and would take the keyboard.
+  const asleep = state === "closed" && busy !== "wake";
+  const slept = useRef(asleep);
+  const smallAsleep = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
+  useLayoutEffect(() => {
+    // The small window has no panel around it, only what says that it wakes.
+    if (slept.current && !asleep) catchFocus(panel.browserSlot ?? smallAsleep.current);
+    slept.current = asleep;
+  }, [asleep]);
   const mine = state !== "closed" && control === "person";
   const waits = mine && used;
   const canStop = state !== "closed" && !busy;
@@ -235,7 +255,16 @@ export function AgentBrowser(props: {
     if (state === "closed") retry();
   }, [step]);
   const using = props.using && used;
-  const away = <Away state={state} waking={!!busy} failed={failed} onRetry={retry} onWake={wake} />;
+  const away = (ref?: Ref<HTMLDivElement>) => (
+    <Away
+      state={state}
+      waking={busy === "wake"}
+      failed={failed}
+      onRetry={retry}
+      onWake={wake}
+      ref={ref}
+    />
+  );
   return (
     <>
       {view.state === "live" &&
@@ -259,7 +288,7 @@ export function AgentBrowser(props: {
           onBack={() => panel.setPip(false)}
           onExpand={state === "closed" ? undefined : () => panel.setWide(true)}
         >
-          {state === "live" ? <div className="browser-place" ref={place} /> : away}
+          {state === "live" ? <div className="browser-place" ref={place} /> : away(smallAsleep)}
         </SmallWindow>
       )}
       {panel.browserSlot &&
@@ -272,7 +301,7 @@ export function AgentBrowser(props: {
             busy={busy}
             failed={failed}
             onHand={hand}
-            away={away}
+            away={away()}
             composer={panel.wide ? <div className="browser-composer" ref={composer} /> : undefined}
           >
             <div className="browser-place" ref={place} />
@@ -295,17 +324,23 @@ export function Away(props: {
   failed: boolean;
   onRetry: () => void;
   onWake: () => void;
+  /** Its box while the computer is asleep, which can take the keyboard. */
+  ref?: Ref<HTMLDivElement>;
 }) {
   if (props.state === "loading") return <Loading />;
   if (props.state === "closed")
     return (
-      <div className="asleep">
+      <div className="asleep" ref={props.ref} tabIndex={-1}>
         <Icon name="moon" size={22} />
-        <h3>Asleep</h3>
+        <h3>
+          <span role="status">{props.waking ? "Waking up" : "Asleep"}</span>
+        </h3>
         <p>Your files and sign-ins are kept. It wakes when your agent needs it.</p>
-        <Button small waiting={props.waking} onClick={props.onWake}>
-          Wake it
-        </Button>
+        {!props.waking && (
+          <Button small onClick={props.onWake}>
+            Wake it
+          </Button>
+        )}
         {props.failed && (
           <p className="error" role="alert">
             {NO}

@@ -267,6 +267,80 @@ describe("inbox", () => {
     }
   });
 
+  it("one answered elsewhere leaves the list and the count at once, and stays to be read", async () => {
+    const look = holdTime();
+    for (const [route, Page, data] of pages) {
+      const next = { ...item, id: "i3", prompt: "Delete everything?" };
+      const last = { ...item, id: "i4", prompt: "Pay the bill?" };
+      const routes: Record<string, unknown> = { [route]: data([item, next, last]) };
+      routes["POST inbox/i1"] = { ok: true, status: "already" };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      const count = () => page.querySelector(".needs-count")?.textContent;
+      const front = () => page.querySelector(".ask h2")?.textContent;
+      const again = () => act(async () => void dispatchEvent(new Event("focus")));
+      await look();
+      expect(count()).toBe("3");
+      routes[route] = data([next, last]);
+      await act(async () => named("button", "Approve", page)?.focus());
+      await press("button", "Approve", page);
+      expect(count()).toBe("2");
+      // Its card says so for as long as the person looks at it, whatever is read again meanwhile.
+      await look();
+      await again();
+      expect(front()).toBe("Send an email with Gmail?");
+      expect(page.textContent).toContain("This is no longer waiting.");
+      expect(page.textContent).not.toContain("Waiting 2 h");
+      expect(named("button", "Approve", page)).toBeUndefined();
+      // The buttons went from under the keyboard, which has a place all the same.
+      expect(document.activeElement?.matches("section[aria-labelledby]")).toBe(true);
+      // One left is still a step away.
+      routes[route] = data([next]);
+      await again();
+      if (Page === TodayPage) {
+        expect(page.textContent).not.toMatch(/\d of \d/);
+        await press("button", "Next", page);
+      } else await press("button", "Delete everything?2 h", page);
+      expect(front()).toBe("Delete everything?");
+      expect(page.textContent).not.toContain("This is no longer waiting.");
+      await look();
+    }
+  });
+
+  it("brings the one that is picked into view, whole", async () => {
+    const inView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(noop);
+    onTestFinished(() => inView.mockRestore());
+    const next = { ...item, id: "i3", prompt: "Delete everything?" };
+    fakeHub({ "GET inbox": { open: [item, next], decided: [] } });
+    const page = await draw(<InboxPage />);
+    expect(inView).not.toHaveBeenCalled();
+    let shown: string | null | undefined;
+    inView.mockImplementation(function (this: Element) {
+      shown = this.querySelector(".ask h2")?.textContent;
+    });
+    await press("button", "Delete everything?2 h", page);
+    // The new one, not the one that was there when it was pressed.
+    expect(shown).toBe("Delete everything?");
+    expect((inView.mock.contexts[0] as Element).textContent).toContain("Waiting 2 h.");
+  });
+
+  it("from one that is gone, Next is the first that waits and Previous the last", async () => {
+    const others = ["i3", "i4", "i5"].map((id) => ({ ...item, id, prompt: `Do ${id}?` }));
+    for (const [way, to] of [
+      ["Next", "Do i3?"],
+      ["Previous", "Do i5?"],
+    ] as const) {
+      const routes: Record<string, unknown> = { "GET today": { ...quiet, waiting: [item] } };
+      routes["POST inbox/i1"] = { ok: true, status: "already" };
+      fakeHub(routes);
+      const page = await draw(<TodayPage />);
+      routes["GET today"] = { ...quiet, waiting: others };
+      await press("button", "Approve", page);
+      await press("button", way, page);
+      expect(page.querySelector(".ask h2")?.textContent).toBe(to);
+    }
+  });
+
   it("one that takes another's place cannot be pressed until the person can have seen it", async () => {
     const look = holdTime();
     for (const [route, Page, data] of pages) {
@@ -283,6 +357,54 @@ describe("inbox", () => {
       expect(held()).toBe(true);
       await look();
       expect(held()).toBe(false);
+    }
+  });
+
+  it("one that moved takes no press meant for what was there, and keeps what is typed in it", async () => {
+    const look = holdTime();
+    const [first, last] = [item, { ...item, id: "i3", prompt: "Delete everything?" }];
+    const open = [first, question, last];
+    for (const [route, Page, data] of pages) {
+      const routes: Record<string, unknown> = { [route]: data(open) };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      const deck = () => page.querySelector<HTMLElement>(".deck");
+      const held = () => deck()?.style.pointerEvents === "none";
+      const field = () => page.querySelector(".deck :is(textarea, input:not([type=radio]))");
+      const read = async (items: OpenItem[]) => {
+        routes[route] = data(items);
+        await act(async () => void dispatchEvent(new Event("focus")));
+      };
+      const pick =
+        Page === TodayPage
+          ? () => press("button", "Next", page)
+          : () => press("button", "Which project first?2 h", page);
+      await look();
+      await pick();
+      expect(held()).toBe(true);
+      await look();
+      expect(held()).toBe(false);
+      const words = field() as HTMLInputElement;
+      await act(async () => words.focus());
+      await type(words, "The hub");
+      // Its row again, which brings it into view: the second press of two is over the card by then.
+      if (Page === InboxPage) {
+        await pick();
+        expect(held()).toBe(true);
+        await look();
+      }
+      // Another is answered elsewhere, or comes: a row above it, or Previous and Next, with it.
+      for (const items of [open.slice(1), [question], open]) {
+        expect(held()).toBe(false);
+        await read(items);
+        expect(page.querySelector(".ask h2")?.textContent).toBe("Which project first?");
+        expect(held()).toBe(Page === InboxPage || items.length !== 2);
+        // The keyboard is not where the pointer is, and may be in it.
+        expect(deck()?.inert).toBeFalsy();
+        await look();
+      }
+      expect(field()).toBe(words);
+      expect(words.value).toBe("The hub");
     }
   });
 

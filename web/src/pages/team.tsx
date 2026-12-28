@@ -4,6 +4,8 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole, isCode, type Role } from "../data/auth.ts";
+import { useTimeZone } from "../data/frame.ts";
+import { datesIn } from "../data/settings.ts";
 import {
   changeMemberRole,
   errorId,
@@ -48,6 +50,18 @@ export const roleLabel = (role: Role | string): string =>
 export const memberDisplayName = (member: Pick<TeamMember, "displayName" | "email">): string =>
   member.displayName.trim() || member.email || "Unnamed";
 
+/** What stands in someone's face: the first of their name, whole where that is an emoji. */
+export const initial = (name: string) =>
+  [...new Intl.Segmenter().segment(name)][0]?.segment.toUpperCase();
+
+/** Each one's colour, by when they joined, so everyone sees one person in one colour everywhere. */
+export const tones = (team: readonly TeamMember[]) =>
+  new Map(
+    team
+      .toSorted((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+      .map(({ id }, index) => [id, index % 5]),
+  );
+
 /** Relative time until an invitation expires: "Expires in 5 days", "Expires in 3 hours", "Expires soon". */
 export function expiresIn(iso: string, now = Date.now()): string {
   const diffMs = Date.parse(iso) - now;
@@ -57,13 +71,6 @@ export function expiresIn(iso: string, now = Date.now()): string {
   if (hours < 24) return hours === 1 ? "Expires in 1 hour" : `Expires in ${hours} hours`;
   const days = Math.ceil(hours / 24);
   return days === 1 ? "Expires in 1 day" : `Expires in ${days} days`;
-}
-
-function formatRemovedDate(iso: string | null): string {
-  if (!iso) return "";
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(ms);
 }
 
 export type InviteFeedback =
@@ -459,6 +466,8 @@ export function TeamView(props: {
   onRevoke?: (id: string) => void;
   onReactivate?: (id: string, fromConflict?: boolean) => void;
 }) {
+  const dates = datesIn(useTimeZone());
+  const [confirmOwner, setConfirmOwner] = useState<TeamMember>();
   const [confirmRemove, setConfirmRemove] = useState<TeamMember>();
   const [confirmRevoke, setConfirmRevoke] = useState<TeamInvitation>();
   const [confirmReactivate, setConfirmReactivate] = useState<TeamMember>();
@@ -542,6 +551,7 @@ export function TeamView(props: {
       <div className="settings-scroll">
         <Loaded load={props.membersLoad} retry={props.retryMembers}>
           {(directory) => {
+            const tone = tones(directory.members);
             const ownerCount = directory.members.filter((m) => m.role === "owner").length;
             return (
               <>
@@ -584,11 +594,13 @@ export function TeamView(props: {
                               {
                                 id: "member",
                                 name: "Member",
+                                picked: props.inviteRole !== "admin",
                                 onPick: () => props.onInviteRoleChange?.("member"),
                               },
                               {
                                 id: "admin",
                                 name: "Admin",
+                                picked: props.inviteRole === "admin",
                                 onPick: () => props.onInviteRoleChange?.("admin"),
                               },
                             ]}
@@ -679,8 +691,11 @@ export function TeamView(props: {
                           (props.viewerRole === "admin" && member.role === "member");
                         const subtitleParts = [
                           member.title,
-                          member.email ??
-                            (directory.emailsUnavailable ? "Email unavailable" : null),
+                          // Not again where it stands in for the name.
+                          member.email === name
+                            ? null
+                            : (member.email ??
+                              (directory.emailsUnavailable ? "Email unavailable" : null)),
                           member.timeZone,
                         ].filter(Boolean);
 
@@ -692,8 +707,12 @@ export function TeamView(props: {
                             role="group"
                             aria-label={name}
                           >
-                            <span className="settings-face team-face" aria-hidden="true">
-                              {name.slice(0, 1).toUpperCase()}
+                            <span
+                              className="settings-face team-face"
+                              data-tone={tone.get(member.id)}
+                              aria-hidden="true"
+                            >
+                              {initial(name)}
                             </span>
                             <span className="settings-what">
                               <span className="team-name-line">
@@ -734,10 +753,11 @@ export function TeamView(props: {
                                     items={(["owner", "admin", "member"] as const).map((role) => ({
                                       id: role,
                                       name: roleLabel(role),
-                                      icon: member.role === role ? "check" : undefined,
+                                      picked: member.role === role,
                                       onPick: () => {
-                                        if (role !== member.role)
-                                          props.onChangeRole?.(member.id, role);
+                                        if (role === member.role) return;
+                                        if (role === "owner") setConfirmOwner(member);
+                                        else props.onChangeRole?.(member.id, role);
                                       },
                                     }))}
                                   />
@@ -891,9 +911,9 @@ export function TeamView(props: {
                         <div className="settings-box">
                           {props.removedLoad.data.map((member) => {
                             const name = memberDisplayName(member);
-                            const removedDate = formatRemovedDate(member.removedAt);
+                            const removedDate = dates.day(Date.parse(member.removedAt ?? ""));
                             const meta = [
-                              member.email,
+                              member.email === name ? null : member.email,
                               removedDate ? `Removed ${removedDate}` : null,
                             ]
                               .filter(Boolean)
@@ -907,7 +927,7 @@ export function TeamView(props: {
                                 aria-label={name}
                               >
                                 <span className="settings-face team-face" aria-hidden="true">
-                                  {name.slice(0, 1).toUpperCase()}
+                                  {initial(name)}
                                 </span>
                                 <span className="settings-what">
                                   <strong className="trunc">{name}</strong>
@@ -950,6 +970,21 @@ export function TeamView(props: {
             );
           }}
         </Loaded>
+
+        {confirmOwner && (
+          <Question
+            title={`Make ${memberDisplayName(confirmOwner)} an Owner?`}
+            line="An Owner can change anyone’s role and remove anyone from the team, you included. You stay an Owner too."
+            no="Cancel"
+            yes="Make Owner"
+            onNo={() => setConfirmOwner(undefined)}
+            onYes={() => {
+              const target = confirmOwner;
+              setConfirmOwner(undefined);
+              props.onChangeRole?.(target.id, "owner");
+            }}
+          />
+        )}
 
         {confirmRemove && (
           <Question

@@ -5,7 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { endSession } from "./auth.tsx";
+import { endSession, type Session, SessionProvider } from "./auth.tsx";
 import type { Settings } from "./data/settings.ts";
 import type { App, Check, ThisMac } from "./data/this-mac.ts";
 import { turnedOn } from "./notify.ts";
@@ -83,15 +83,17 @@ const type = (label: string, value: string) =>
 const show = (load: Load<Settings> = { state: "ready", data: settings }) =>
   act(async () => {
     root.render(
-      <SettingsView
-        load={load}
-        retry={noop}
-        person={person}
-        deleting="idle"
-        onSignOut={noop}
-        onExport={noop}
-        onDelete={noop}
-      />,
+      <SessionProvider value={{ person } as unknown as Session}>
+        <SettingsView
+          load={load}
+          retry={noop}
+          person={person}
+          deleting="idle"
+          onSignOut={noop}
+          onExport={noop}
+          onDelete={noop}
+        />
+      </SessionProvider>,
     );
   });
 /** Settings → This Mac, with the bridge in place. */
@@ -452,7 +454,7 @@ describe("this Mac", () => {
     await thisMac(
       mac("claude", { status: "limit", until: new Date(2026, 11, 29, 9, 0).toISOString() }),
     );
-    expect(text()).toContain("Used up. It resets 29 Dec 09:00.");
+    expect(text()).toContain("Used up. It resets 29 Dec, 09:00.");
   });
 
   it("opens the workspace folder", async () => {
@@ -490,6 +492,9 @@ describe("this Mac", () => {
     await thisMac(bridge());
     const keys = [...page.querySelectorAll("dl.shortcuts > div")].map((row) => row.textContent);
     expect(keys).toEqual(["New chat⌘N", "Settings⌘,", "Show or hide the panel⌃⌘S"]);
+    // Drawn, as the font that has them is another on every computer; their names stay to be read out.
+    const drawn = [...page.querySelectorAll("kbd")].filter((key) => key.querySelector("svg path"));
+    expect(drawn.map((key) => key.textContent)).toEqual(["⌘", "⌘", "⌃", "⌘"]);
   });
 });
 

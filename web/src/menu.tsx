@@ -49,7 +49,15 @@ export function Menu(props: {
     </Fragment>
   );
   return (
-    <BaseMenu.Root modal={false}>
+    <BaseMenu.Root
+      modal={false}
+      // Opened by a key, one that picks starts on what is picked, as the long list does: a second
+      // Enter then changes nothing.
+      onItemHighlighted={(row, { reason }) => {
+        if (reason !== "none") return;
+        row?.closest("[role=menu]")?.querySelector<HTMLElement>("[aria-checked=true]")?.focus();
+      }}
+    >
       <BaseMenu.Trigger render={props.trigger} />
       <BaseMenu.Portal>
         <BaseMenu.Positioner

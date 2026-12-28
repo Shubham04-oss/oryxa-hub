@@ -52,6 +52,56 @@ describe("a menu", () => {
   });
 });
 
+describe("a menu that picks one", () => {
+  const show = async () => {
+    const picked = vi.fn();
+    const row = (name: string) => ({
+      id: name,
+      name,
+      picked: name === "Member",
+      onPick: () => picked(name),
+    });
+    await draw(
+      <Menu
+        label="Role"
+        width={140}
+        trigger={<button type="button">Member now</button>}
+        items={["Owner", "Admin", "Member"].map(row)}
+      />,
+    );
+    return picked;
+  };
+  /** As the keyboard does it: the key, then the press the browser makes of it. */
+  const openByKey = async (name: string) => {
+    const button = named("button", "Member now") as HTMLElement;
+    button.focus();
+    await key(button, name);
+    if (name === "Enter") await press("button", "Member now");
+    await settle();
+  };
+
+  it("opens by keyboard on the one it has, so Enter twice changes nothing", async () => {
+    await show();
+    await openByKey("Enter");
+    expect(document.activeElement?.textContent).toBe("Member");
+    await key(document.activeElement as Element, "ArrowUp");
+    expect(document.activeElement?.textContent).toBe("Admin");
+  });
+
+  it("does so whichever key opens it, and lets the pointer go where it likes", async () => {
+    await show();
+    await openByKey("ArrowDown");
+    expect(document.activeElement?.textContent).toBe("Member");
+    const owner = named("menuitemradio", "Owner") as HTMLElement;
+    for (const kind of ["mouseover", "mousemove"])
+      await act(
+        async () => void owner.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 })),
+      );
+    await settle();
+    expect(document.activeElement).toBe(owner);
+  });
+});
+
 describe("a menu to search", () => {
   const show = async (value = "Asia/Kolkata") => {
     const picked = vi.fn();

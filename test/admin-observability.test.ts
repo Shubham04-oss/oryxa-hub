@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import pg from "pg";
+import type pg from "pg";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { eventId, type HubEvent } from "#lib/events.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import { handle } from "../scripts/subscribers.ts";
-import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { eventsPool, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
@@ -56,7 +56,7 @@ describe("admin usage and audit log observability routes", needsDatabase, () => 
 
   before(async () => {
     db = await freshHubDatabase();
-    eventsDb = new pg.Pool({ connectionString: db.url("hub_events"), max: 2 });
+    eventsDb = eventsPool(db);
     standIn = await startWorkosStandIn({ quiet: true });
     settings = {
       clientId: CLIENT_ID,
