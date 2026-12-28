@@ -606,10 +606,6 @@ header > .settings-line {
   color: #c4c4c4;
 }
 
-.notify-body {
-  color: var(--ink-soft);
-}
-
 /* Team, Organization, and Usage & Audit tabs. */
 .team-invite {
   display: flex;

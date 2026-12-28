@@ -1,7 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type Interaction, interaction } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
-import { withAgent } from "#lib/agents.ts";
+import { MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -14,6 +14,13 @@ const OPEN_LISTED = 100;
 const DECIDED_LISTED = 20;
 
 type Option = { id: string; label: string; description?: string };
+/** What the person's own Claude or Codex asks (`ask`, mac-link.ts), kept under this tool's name. */
+export const MAC_ASK = "mac_ask";
+export type MacQuestion = {
+  question: string;
+  options: { label: string; description: string }[];
+  many: boolean;
+};
 type OpenRow = {
   id: string;
   kind: "approval" | "question";
@@ -23,6 +30,8 @@ type OpenRow = {
   options: Option[];
   allow_freeform: boolean;
   opened_at: Date;
+  session_id: string;
+  questions: MacQuestion[] | null;
   conversation_id: string | null;
 };
 
@@ -31,6 +40,7 @@ export async function openItems(query: Query) {
   // By its session: the web app records a conversation's a moment after its first turn begins.
   const rows = await query<OpenRow>(
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
+            session_id, tool_input->'questions' as questions,
             (select c.id from conversation c where c.session_id = i.session_id limit 1)
               as conversation_id
        from inbox_item i where status = 'open' order by opened_at desc, id desc limit $1`,
@@ -46,8 +56,25 @@ export async function openItems(query: Query) {
     freeform: row.allow_freeform,
     since: row.opened_at.toISOString(),
     conversationId: row.conversation_id,
+    // Answered by a message in that session, which can reach the Mac that asked (`answerAsk`).
+    ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
   }));
 }
+
+/**
+ * What to say of the newest things that wait, when they are news: whose they are and what kind, never
+ * a word of what they ask, since anyone near the screen can read a notification.
+ */
+export const newsOf = (query: Query) =>
+  query<{ id: string; kind: OpenRow["kind"]; agent: string; conversationId: string | null }>(
+    `select i.id, i.kind, c.id as "conversationId",
+            coalesce((select nullif(name, 'Main') from agent
+                       where id = coalesce(c.agent_id, ${MAIN})), 'Your agent') as agent
+       from inbox_item i left join lateral
+            (select id, agent_id from conversation where session_id = i.session_id limit 1) c on true
+      where i.status = 'open' order by i.opened_at desc, i.id desc limit $1`,
+    [OPEN_LISTED],
+  );
 
 /** What waits for the person, and what they last said yes, no or something else to. */
 export const inboxOf = (person: Person) =>
@@ -67,6 +94,53 @@ export const inboxOf = (person: Person) =>
 export function choiceOf({ request, answer }: Interaction): string | null {
   const picked = request.options?.find(({ id }) => id === answer?.optionId)?.label;
   return (picked ?? answer?.text)?.slice(0, 200) ?? null;
+}
+
+/** Postgres keeps no NUL and no half of a character, and the person should see that one was there. */
+export const kept = (text: string) => Buffer.from(text).toString().replaceAll("\0", "\uFFFD");
+/** The same for every text in what is kept as JSON. */
+export const keptJson = (value: unknown) =>
+  JSON.stringify(value, (_key, one) => (typeof one === "string" ? kept(one) : one));
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * Takes what the Mac's agent asked in this session as answered by these words of the person's: the
+ * card's, which have each question on a line before its answer (web/src/choice.tsx), or any other.
+ * `id` is the one item they answer. False when nothing of it waits any more.
+ */
+export const answerAsk = (person: Person, session: string, words: string, id?: string) =>
+  transaction(person, async (query) => {
+    const asked = await query<{ id: string; questions: MacQuestion[] }>(
+      `select id, tool_input->'questions' as questions from inbox_item
+        where session_id = $1 and tool_name = $2 and status = 'open' and ($3::text is null or id::text = $3)
+        for update`,
+      [session, MAC_ASK, id ?? null],
+    );
+    for (const { id, questions } of asked) {
+      const known = new Set(questions.map(({ question }) => oneLine(question)));
+      const said = words.split("\n").filter((line) => line.trim() && !known.has(line));
+      await query(
+        `update inbox_item set status = 'settled', outcome = 'answered', choice_label = $2,
+           settled_at = now(), updated_at = now() where id = $1`,
+        [id, kept(said.join(", ").slice(0, 200)) || null],
+      );
+    }
+    return asked.length > 0;
+  });
+
+/** Puts back one whose answer did not reach eve, or closes it where nothing can. Says whether it is over. */
+export async function putBack(person: Person, id: string, error: unknown): Promise<boolean> {
+  const over = isOver(error);
+  // ponytail: a hub that dies right here leaves it open in its chat only.
+  await transaction(person, (query) =>
+    query(
+      `update inbox_item set status = $2, outcome = $3, choice_label = null, updated_at = now()
+       where id = $1 and outcome = 'answered'`,
+      [id, ...(over ? ["settled", "abandoned"] : ["open", null])],
+    ),
+  );
+  return over;
 }
 
 export type Given = { optionId: string } | { text: string };
@@ -93,14 +167,18 @@ export async function answerItem(
       options: Option[];
       allow_freeform: boolean;
       status: "open" | "settled";
+      tool_name: string | null;
     }>(
-      `select session_id, interaction_id, options, allow_freeform, status
+      `select session_id, interaction_id, options, allow_freeform, status, tool_name
          from inbox_item where id = $1`,
       [id],
     ),
   );
   if (!item) throw refuse(404, "inbox_item_not_found", "Nothing like that waits for you.");
   if (item.status === "settled") return "already";
+  // eve waits for no answer to this one, and only a message can come from the Mac that asked.
+  if (item.tool_name === MAC_ASK)
+    throw refuse(409, "answer_in_chat", "Reload this page, or answer in the chat.");
   const choice =
     "text" in given
       ? item.allow_freeform && given.text
@@ -140,16 +218,7 @@ export async function answerItem(
         idempotencyKey: eventId("inbox.answer", id, "text" in given ? given.text : given.optionId),
       });
     } catch (error) {
-      const over = isOver(error);
-      // ponytail: a hub that dies right here leaves it open in its chat only.
-      await transaction(person, (query) =>
-        query(
-          `update inbox_item set status = $2, outcome = $3, choice_label = null, updated_at = now()
-           where id = $1 and outcome = 'answered'`,
-          [id, ...(over ? ["settled", "abandoned"] : ["open", null])],
-        ),
-      );
-      if (over) return "already";
+      if (await putBack(person, id, error)) return "already";
       throw error;
     }
     return "ok";

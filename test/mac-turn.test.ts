@@ -27,6 +27,8 @@ const SEND = "gmail__GMAIL_SEND_EMAIL";
 const email = { recipient_email: "bob@example.com", subject: "Hi", body: "Hello" };
 /** And on these it sends an email, which waits for a yes. */
 const MAIL = "Send the email";
+/** And on these it asks which of two. */
+const ASK = "Ask me which";
 /** And on these it runs a command, after which eve reads a chat's files again. */
 const RUN = "Run a command";
 /** And on these it takes one more look for as long as it has tools. */
@@ -81,6 +83,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
   const downs: Down[] = [];
   /** What our cloud's model, which costs money, was asked. */
   const paid: string[] = [];
+  /** Run as our cloud's model is asked for the nth time, before it answers. */
+  let asAsked: ((n: number) => Promise<unknown>) | undefined;
   const over = new AbortController();
   let line = new AbortController();
 
@@ -131,24 +135,38 @@ describe("a turn on their own Mac", needsDatabase, () => {
       // The hub knows the gateway only by this path: whatever else finds the port is not the hub.
       const asked = Buffer.concat(chunks).toString("utf8");
       if (request.url?.startsWith("/compat/")) paid.push(asked);
+      await asAsked?.(paid.length);
       response.writeHead(200, { "content-type": "text/event-stream" });
-      const say = (choice: object) =>
+      const say = (choice: object, usage?: object) =>
         response.write(
-          `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
+          `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }], usage })}\n\n`,
         );
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
       const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
-      const runs = words.includes(RUN);
-      if (words.includes(LOOK) || words.includes(MAIL) || runs || loops) {
+      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
+        const which = {
+          name: "ask_question",
+          arguments: JSON.stringify({
+            question: "Which one?",
+            options: ["The hub", "The site"].map((label) => ({ label, description: "It." })),
+          }),
+        };
         const bash = { name: "bash", arguments: '{"command":"ls"}' };
-        const run = runs ? bash : words.includes(MAIL) ? mail : look;
+        const run = words.includes(RUN)
+          ? bash
+          : words.includes(MAIL)
+            ? mail
+            : words.includes(ASK)
+              ? which
+              : look;
         const id = loops ? `call_${paid.length}` : "call_0";
         const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
-        say({ delta: {}, finish_reason: "tool_calls" });
+        const usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 };
+        say({ delta: {}, finish_reason: "tool_calls" }, usage);
       } else {
         say({ delta: { role: "assistant", content: "From our cloud." } });
         say({ delta: {}, finish_reason: "stop" });
@@ -226,11 +244,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
     gateway?.close();
     await db?.drop();
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // What a test left unanswered goes on waiting in the Inbox.
+    await db.superuser("delete from inbox_item");
     events.length = 0;
     downs.length = 0;
     composio.used.length = 0;
     paid.length = 0;
+    asAsked = undefined;
   });
 
   type Fact = { type: string; data: Record<string, unknown>; scope?: { turnId?: string } };
@@ -525,6 +546,33 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.match(JSON.stringify(facts), /From our cloud\./);
   });
 
+  test("a reply whose person is removed meanwhile stops before its next step", async () => {
+    const used = () => vm.calls.filter(({ path }) => path.startsWith("/v1/")).length;
+    let before = 0;
+    // As our cloud's model decides on its third look.
+    asAsked = async (n) => {
+      if (n !== 3) return;
+      before = used();
+      await db.superuser("update person set removed_at = now()");
+    };
+    try {
+      const began = await hub("POST", "session", { message: LOOP });
+      const { sessionId } = (await began.json()) as { sessionId: string };
+      // What the hub says of it, as someone removed may no longer read the chat.
+      const end = await until("its end", () =>
+        events.find(({ type, session }) => type.startsWith("turn.") && session === sessionId),
+      );
+      assert.equal(end.type, "turn.stopped");
+      // Its three looks cost money, though it never finished.
+      assert.equal(end.type === "turn.stopped" && end.data.input_tokens, 300);
+      assert.ok(before > 0);
+      assert.equal(used(), before);
+      assert.equal(paid.length, 3);
+    } finally {
+      await db.superuser("update person set removed_at = null");
+    }
+  });
+
   test("their own Claude on the Mac gets it with the tool's answer", async () => {
     const { step } = await begin();
     await step(1, [{ type: "call", call: "c1", tool: "computer", input: { action: "look" } }]);
@@ -588,7 +636,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
     }
   });
 
-  type Item = { id: string; prompt: string; conversationId: string };
+  type Item = {
+    id: string;
+    kind: string;
+    prompt: string;
+    conversationId: string;
+    options: { id: string }[];
+    ask?: object;
+  };
   const look = async <Answer>(path: string) =>
     (await (await hub("GET", `hub/${path}`)).json()) as Answer;
   /** Asks the hub until it says so: its hooks run a moment after the chat has heard. */
@@ -632,6 +687,111 @@ describe("a turn on their own Mac", needsDatabase, () => {
       {
         ...{ id: chat, title: "Write to Bob", summary: "All done.", at: "" },
       },
+    );
+  });
+
+  test("our cloud asks with choices, and an answer from the Inbox goes to it", async () => {
+    const began = await hub("POST", "session", { message: ASK });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const [item] = open as [Item];
+    assert.deepEqual([open.length, item.kind, item.prompt], [1, "question", "Which one?"]);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    const [, site] = item.options;
+    const given = await hub("POST", `hub/inbox/${item.id}`, { optionId: site?.id });
+    assert.deepEqual(await given.json(), { ok: true, status: "ok" });
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    assert.match(paid.at(-1) ?? "", /The site/);
+    assert.match(paid.at(-1) ?? "", /"name":"ask_question"/);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 0);
+  });
+
+  test("what their own Claude asks waits in the Inbox, and one answer from there goes to it", async () => {
+    const { sessionId, facts, step } = await begin();
+    const questions = [
+      { question: "Who for?", many: false, options: [{ label: "Investors", description: "" }] },
+      { question: "What in it?", many: true, options: [] },
+    ];
+    const text = "Who for?\n- Investors\n\nWhat in it?";
+    await step(1, [
+      { type: "ask", ask: "q1", text, questions },
+      { type: "end", end: "done" },
+    ]);
+    const { open } = await said<{ open: Item[] }>("an item", "inbox", ({ open }) => !!open.length);
+    const [item] = open as [Item];
+    assert.deepEqual(
+      [open.length, item.kind, item.prompt, item.ask],
+      [1, "question", text, { session: sessionId, questions }],
+    );
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    // A page from before this one knows no such question: its answer is refused, and nothing is lost.
+    const older = await hub("POST", `hub/inbox/${item.id}`, { text: "Investors" });
+    assert.equal(older.status, 409);
+
+    const answer = "Who for?\nInvestors\n\nWhat in it?\nThe price";
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const respond = (more = {}, message = answer) =>
+      hub(
+        "POST",
+        `session/${sessionId}`,
+        { message },
+        { ...seat, "x-oryxa-answers": item.id, ...more },
+      );
+    // Their Mac is not there: refused, and it goes on waiting.
+    assert.equal((await respond({ "x-oryxa-mac": "b2".repeat(32) })).status, 409);
+    assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
+    // Two windows at once: one answer, and never a second message.
+    const both = await Promise.all([respond(), respond()]);
+    assert.deepEqual(both.map(({ status }) => status).sort(), [202, 409]);
+    const madeUp = await respond({ "x-oryxa-answers": "not-an-id" });
+    assert.deepEqual(((await madeUp.json()) as { code: string }).code, "not_asked");
+    const down = await until("the answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === answer),
+    );
+    assert.equal((await respond({}, "Again")).status, 409);
+    await step(down.at, [
+      { type: "text", text: "Written." },
+      { type: "end", end: "done" },
+    ]);
+    await until("its end", () => facts.filter(({ type }) => type === "turn.settled")[1]);
+    assert.equal(downs.filter(({ type }) => type === "turn").length, 2);
+    assert.equal(paid.length, 0);
+    const { decided } = await look<{ decided: { title: string; choice: string }[] }>("inbox");
+    assert.deepEqual([decided[0]?.title, decided[0]?.choice], ["Who for?", "Investors, The price"]);
+  });
+
+  test("a message in the chat answers what the Mac asked, one sent before its reply is over too", async () => {
+    const { sessionId, facts, step } = await begin();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const ask = (id: string) => ({
+      ...{ type: "ask", ask: id, text: "Who for?" },
+      questions: [{ question: "Who for?", options: [], many: false }],
+    });
+    await step(1, [ask("q1"), { type: "end", end: "done" }]);
+    await said("one", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 1);
+    await hub("POST", `session/${sessionId}`, { message: "Investors" }, seat);
+    await said("none", "frame", ({ inboxCount }: { inboxCount: number }) => inboxCount === 0);
+    const next = await until("the answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "Investors"),
+    );
+    await step(next.at, [ask("q2")]);
+    await until("the question", () => JSON.stringify(facts).includes("q2") || undefined, 5000);
+    await hub("POST", `session/${sessionId}`, { message: "Customers" }, seat);
+    await step(next.at, [{ type: "end", end: "done" }], 1);
+    const last = await until("the second answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "Customers"),
+    );
+    await step(last.at, [
+      { type: "text", text: "Done." },
+      { type: "end", end: "done" },
+    ]);
+    await until("its end", () => facts.filter(({ type }) => type === "turn.settled")[2]);
+    const { open, decided } = await look<{ open: Item[]; decided: { choice: string }[] }>("inbox");
+    assert.deepEqual(open, []);
+    assert.deepEqual(
+      decided.slice(0, 2).map(({ choice }) => choice),
+      ["Customers", "Investors"],
     );
   });
 
@@ -1007,6 +1167,52 @@ describe("a turn on their own Mac", needsDatabase, () => {
         .map(({ parts }) => parts.flatMap((part) => (part.type === "text" ? [part.text] : []))),
       [["Go on"], ["And you?"], ["Sure?"], ["You, then"]],
     );
+  });
+
+  test("a stop gives back what was sent before it: nobody hears that, then or later", async () => {
+    const { sessionId, facts, step } = await begin();
+    await step(1, [{ type: "text", text: "I found thr" }]);
+    await until("its words", () => facts.find(({ type }) => type === "content.delta"));
+    const claude = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const say = (message: string, seat = {}) =>
+      hub("POST", `session/${sessionId}`, { message }, seat);
+    const over = (n: number) =>
+      until(`end ${n}`, () => {
+        const ends = facts.filter(({ type }) => type === "turn.settled");
+        return ends.length === n ? ends.map(({ data }) => data.outcome) : undefined;
+      });
+    for (const words of ["Not that folder", "Nor that one"])
+      assert.equal((await say(words, claude)).status, 202);
+    assert.equal((await hub("POST", `session/${sessionId}/cancel`, {})).status, 202);
+    assert.deepEqual(await over(2), ["cancelled", "cancelled"]);
+    // The page goes by this, also after a reload.
+    const back = facts.filter(({ type }) => type === "data.emitted");
+    assert.deepEqual(
+      back.map(({ data, scope }) => [data.kind, scope?.turnId]),
+      [["taken-back", "turn_1"]],
+    );
+    assert.deepEqual([downs.filter(({ type }) => type === "turn").length, paid.length], [1, 0]);
+
+    // The next one is heard as if they had never been sent, by the Mac and by our cloud.
+    await say("The other folder", claude);
+    const next = await until("the next turn", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === "The other folder"),
+    );
+    assert.deepEqual(next.history, [
+      { at: 1, who: "person", text: "Go on" },
+      { at: 1, who: "agent", text: "I found thr" },
+    ]);
+    assert.doesNotMatch(JSON.stringify(next), /Not that folder|Nor that one|unread/);
+    await step(next.at, [
+      { type: "text", text: "Done." },
+      { type: "end", end: "done" },
+    ]);
+    await over(3);
+    await say("Sure?");
+    const asked = await until("our cloud", () => paid.at(0));
+    assert.match(asked, /The other folder/);
+    assert.doesNotMatch(asked, /Not that folder|Nor that one|unread/);
+    assert.equal((await over(4)).at(-1), "completed");
   });
 
   test("a question left open by a stop is told once, and so is what the answer to it has run", async () => {

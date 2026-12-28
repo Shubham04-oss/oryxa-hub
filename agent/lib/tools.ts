@@ -50,6 +50,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   write_file: hasVm,
   edit_file: hasVm,
   share_file: hasVm,
+  ask_question: always,
   change_profile: always,
   // The key alone, as composioFromEnv goes by: a wrong address costs a turn its apps, not the turn.
   connect_app: () => Boolean(process.env.COMPOSIO_API_KEY),

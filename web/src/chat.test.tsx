@@ -65,6 +65,7 @@ vi.mock("eve/events", () => ({
   // What eve saves of who wrote what, by the turn alone: who-wrote.test.tsx has eve's own.
   runs: (view: { runs?: { turnId: string }[] }, of?: { turnId: string }) =>
     (view.runs ?? []).filter(({ turnId }) => !of || turnId === of.turnId),
+  data: (view: { data?: unknown[] }) => view.data ?? [],
   part: () => undefined,
   call: () => undefined,
 }));
@@ -122,7 +123,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
     messages: [],
     status: "idle",
     view: {},
-    send: vi.fn(async () => ({ sessionId: "s1" })),
+    send: vi.fn(async () => ({ sessionId: "s1", deliveryId: "d1" })),
     cancel: vi.fn(async () => ({ result: async () => {} })),
     ...as,
   };
@@ -171,7 +172,7 @@ function slowly() {
       new Promise((resolve, reject) => {
         sent.push(message);
         answers.push({
-          take: () => act(async () => resolve({ sessionId: "s1" })),
+          take: () => act(async () => resolve({ sessionId: "s1", deliveryId: "d1" })),
           refuse: () => act(async () => reject(new TypeError("aborted"))),
         });
       }),
@@ -3124,22 +3125,6 @@ describe("telling the person", () => {
       eve.redraw();
     });
 
-  it("says once that a yes waits, and nothing of what waited when the page opened", async () => {
-    await open({ status: "resuming" }, undefined, { session: { sessionId: "s", streamIndex: 0 } });
-    await change({ view: { prompts: [prompt("old")] } });
-    await change({ status: "idle" });
-    expect(notify).not.toHaveBeenCalled();
-    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
-    await change({ view: { prompts: [prompt("old"), prompt("new")] } });
-    expect(notify).toHaveBeenCalledExactlyOnceWith({
-      kind: "needs-yes",
-      title: "Your agent needs your yes",
-      body: "Change your profile?",
-      chatId: "c1",
-      id: "new",
-    });
-  });
-
   it("has the frame count again a moment after what waits has changed, and not before", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
@@ -3172,9 +3157,8 @@ describe("telling the person", () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith({
       kind: "finished",
       title: "Your agent is done",
-      body: "Compare",
-      chatId: "c1",
-      id: "t",
+      path: "/chat/c1",
+      id: "c1 t",
     });
   });
 });
@@ -3412,21 +3396,29 @@ describe("what their own Claude or Codex asks", () => {
     expect(eve.now.send).not.toHaveBeenCalled();
   });
 
-  it("counts as waiting, and says so instead of being done", async () => {
+  it("counts as waiting once its reply is over, and is not called done", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const counted = vi.fn();
+    frameChanges.addEventListener("change", counted);
+    onTestFinished(() => frameChanges.removeEventListener("change", counted));
     const messages = [user("Write it"), asking(YEAR)];
-    await open({ messages }, <PanelProbe />);
+    await open({ messages: [], status: "busy" }, <PanelProbe />);
+    const change = (now: object) =>
+      act(async () => {
+        Object.assign(eve.now, now);
+        eve.redraw();
+      });
+    await change({ messages });
     expect(panel.doing).toBe("waiting");
-    eve.options.onFinish?.({
-      view: { turns: [{ turnId: "t", outcome: "completed" }] },
-      messages,
-    });
-    expect(notify).toHaveBeenCalledExactlyOnceWith({
-      kind: "needs-yes",
-      title: "Your agent has a question",
-      body: "Which year?",
-      chatId: "c1",
-      id: "q1",
-    });
+    await act(async () => vi.advanceTimersByTime(5000));
+    // The hub has no note of it yet.
+    expect(counted).not.toHaveBeenCalled();
+    await change({ status: "idle" });
+    eve.options.onFinish?.({ view: { turns: [{ turnId: "t", outcome: "completed" }] }, messages });
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(counted).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
   });
 });
 

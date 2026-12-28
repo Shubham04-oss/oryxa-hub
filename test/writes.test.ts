@@ -11,6 +11,7 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/hooks/inbox.ts: insert into inbox_item",
     "none: a copy of eve's; approval.requested says so",
   ],
+  ["agent/hooks/inbox.ts: insert into inbox_item", "none: what the Mac asked, no approval"],
   ["agent/hooks/inbox.ts: update conversation", "none: the turn's own turn.completed says so"],
   ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],
@@ -67,6 +68,7 @@ const WRITES: [write: string, publishes: string][] = [
     "none: taken for one answer, which eve settles; approval.decided says so",
   ],
   ["agent/lib/inbox.ts: update inbox_item", "none: given back when the answer did not reach eve"],
+  ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",
@@ -94,17 +96,23 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
-  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
+  [
+    "agent/lib/team-routes.ts: update agent",
+    "part of member.removed: turns the removed member's agents off",
+  ],
   [
     "agent/lib/team-routes.ts: update schedule",
     "part of member.removed: disables the removed member's schedules",
   ],
   [
     "agent/lib/team-routes.ts: update connection",
-    "connection.disconnected for live connections; pending ones publish nothing",
+    "part of member.removed: disconnects the removed member's apps",
+  ],
+  [
+    "agent/lib/team-routes.ts: update agent",
+    "part of member.reactivated: turns on again those that were on",
   ],
   ["agent/lib/team-routes.ts: update person", "member.reactivated"],
-  ["agent/lib/team-routes.ts: update agent", "agent.changed"],
   ["agent/lib/team-routes.ts: insert into org_invitation", "invitation.created"],
   ["agent/lib/team-routes.ts: update org_invitation", "invitation.resent"],
   ["agent/lib/team-routes.ts: update org_invitation", "invitation.revoked"],

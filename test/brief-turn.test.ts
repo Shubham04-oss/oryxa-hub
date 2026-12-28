@@ -299,6 +299,8 @@ describe("a morning brief", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
     assert.match(briefAsked, /Requested focus: invoices/);
     assert.match(briefAsked, /Pay invoice 42\?/);
+    // Nobody is there to answer one, and a brief that waits is never sent.
+    assert.doesNotMatch(briefAsked, /"name":"ask_question"/);
     await db.superuser("delete from inbox_item");
     // Its chat, as the web app draws it: the hub's orders are nobody's message.
     const facts = [];

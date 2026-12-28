@@ -237,7 +237,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const ada = await newPerson();
     const frame = await ada.call("GET", "frame");
     assert.equal(frame.status, 200);
-    assert.deepEqual(frame.body, { displayName: null, inboxCount: 0, agentState: "idle" });
+    assert.deepEqual(frame.body, {
+      ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
+    });
   });
 
   test("the roster: the main agent first, then specialists; a removed one is gone", async () => {
@@ -686,6 +688,45 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(events), /offsite|designer|venue/);
   });
 
+  test("conversations: the older ones come a page at a time, each once, whatever changes meanwhile", async () => {
+    const ada = await newPerson();
+    const grace = await newPerson(ada.workosOrg);
+    await grace.call("PUT", `conversations/${randomUUID()}`, { title: "Hers" });
+    // Some at the very same moment, and some a millionth of a second apart.
+    await db.superuser(
+      `insert into conversation (org_id, person_id, id, title, last_active_at)
+       select '${ada.org}', '${ada.person}', gen_random_uuid(), 'Chat ' || n,
+              timestamptz '2026-12-01 10:00:00.000001Z' + (n / 3) * interval '1 microsecond'
+       from generate_series(1, 230) n`,
+    );
+    type Page = { conversations: Conversation[]; next?: string };
+    const read = async (before?: string) => {
+      const query = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
+      return (await ada.call("GET", `conversations${query}`)).body as unknown as Page;
+    };
+    const first = await read();
+    assert.equal(first.conversations.length, 100);
+    // One of the older ones is written in, and a new one begins.
+    const second = await read(first.next);
+    const moved = second.conversations[7]?.id ?? "";
+    await ada.call("PUT", `conversations/${moved}`, { title: "Again" });
+    await ada.call("PUT", `conversations/${randomUUID()}`, { title: "New" });
+    const third = await read(second.next);
+    assert.deepEqual([second.conversations.length, third.conversations.length], [100, 30]);
+    assert.equal(third.next, undefined);
+    const ids = [first, second, third].flatMap(({ conversations }) => conversations);
+    assert.equal(new Set(ids.map(({ id }) => id)).size, 230);
+    assert.ok(ids.every(({ title }) => title.startsWith("Chat ")));
+    const noDay = `2026-99-99T00:00:00.000000Z_${moved}`;
+    for (const bad of ["", "x", noDay, `${first.next}'`, "' or 1=1 --"]) {
+      const { status, body } = await ada.call(
+        "GET",
+        `conversations?before=${encodeURIComponent(bad)}`,
+      );
+      assert.deepEqual([status, body.code], [400, "invalid_page"], bad);
+    }
+  });
+
   test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {
     const ada = await newPerson();
     const lawyer = await specialist(ada, "Lawyer");
@@ -1008,6 +1049,77 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(after.open, []);
     assert.equal(after.decided?.[0]?.title, "Send an email with Gmail?");
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 0);
+  });
+
+  test("the frame says what waits by its kind and its agent's name, and never a word of it", async () => {
+    const ada = await newPerson();
+    const chat = randomUUID();
+    const agent = await specialist(ada, "Lawyer");
+    await ada.call("PUT", `conversations/${chat}`, { title: "Secret plan", agent });
+    await ada.call("PATCH", `conversations/${chat}`, { session: "ses_law" });
+    await hears(ada, "ses_law", turnOf(...asks("int_1", SEND)));
+    // In no chat the hub lists, so the main one's, which has no name yet.
+    await hears(ada, "ses_new", turnOf(...asks("int_2", { kind: "question", prompt: "Which?" })));
+    const { waiting, brief } = (await ada.call("GET", "frame")).body;
+    const [{ id: second } = {}, { id: first } = {}] = waiting ?? [];
+    assert.deepEqual(waiting, [
+      { id: second, kind: "question", agent: "Your agent", conversationId: null },
+      { id: first, kind: "approval", agent: "Lawyer", conversationId: chat },
+    ]);
+    assert.equal(brief, null);
+  });
+
+  test("a question of the Mac's that the person wrote after, in the same turn, does not wait", async () => {
+    const ada = await newPerson();
+    const questions = [{ question: "Who for?", many: false, options: [] }];
+    let line = 0;
+    const at = (second: number, type: string, data: object) =>
+      ({
+        ...{ type, data },
+        meta: {
+          position: { line: line++, index: 0 },
+          endOfLine: true,
+          at: `2026-12-26T00:00:0${second}.000Z`,
+        },
+      }) as unknown as Fact;
+    const says = (second: number, deliveryId: string, text: string) => [
+      at(second, "delivery.admitted", { deliveryId }),
+      at(second, "delivery.consumed", {
+        ...{ deliveryId, turnId: "turn_1" },
+        parts: [{ kind: "text", text }],
+      }),
+    ];
+    const asked = (second: number, callId: string) => [
+      at(second, "call.requested", {
+        ...{ callId, capability: { name: "mac_ask", kind: "tool" }, owner: { runId: "run_1" } },
+        input: { text: "Who for?", questions },
+      }),
+    ];
+    const turn = (facts: () => Fact[]) => [
+      at(0, "session.started", {}),
+      at(1, "turn.started", { turnId: "turn_1", cause: { deliveryId: "d1" }, follows: null }),
+      ...says(1, "d1", "Write it"),
+      at(2, "model.requested", { runId: "run_1", owner: { turnId: "turn_1" } }),
+      ...facts(),
+      at(9, "turn.settled", { turnId: "turn_1", outcome: "completed" }),
+    ];
+    await hears(
+      ada,
+      "ses_said",
+      turn(() => [...asked(3, "q1"), ...says(4, "d2", "Investors")]),
+    );
+    assert.deepEqual((await ada.call("GET", "inbox")).body.open, []);
+    // Asked again after what they wrote, twice the same: it waits, once.
+    const again = () => [
+      ...[...asked(3, "q1"), ...says(4, "d2", "Hm")],
+      ...[...asked(5, "q2"), ...asked(6, "q3")],
+    ];
+    await hears(ada, "ses_asks", turn(again));
+    const { open } = (await ada.call("GET", "inbox")).body;
+    assert.deepEqual(
+      open?.map(({ prompt, ask }) => [prompt, ask]),
+      [["Who for?", { session: "ses_asks", questions }]],
+    );
   });
 
   test("one that ended without the person's answer is not listed as decided", async () => {
@@ -1833,9 +1945,57 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
       await turn(lawyer, "idle");
       await turn(ada.main, "paused");
+      // Theirs has begun, so its first message goes to another one of the same agent.
+      chats[lawyer] = randomUUID();
+      await ada.call("PUT", `conversations/${chats[lawyer]}`, { title: "Plans", agent: lawyer });
       assert.match((await first(lawyer)).body.error, LET_THROUGH);
       assert.notEqual((await next()).body.code, "agent_paused");
       assert.deepEqual(await first(ada.main), PAUSED);
+    });
+
+    test("a first message sent again begins no second session, however slow the first", async () => {
+      const ada = await newPerson();
+      const [mine, other] = [randomUUID(), randomUUID()];
+      for (const id of [mine, other])
+        await ada.call("PUT", `conversations/${id}`, { title: "Plans" });
+      let began = 0;
+      let isDown = true;
+      const { workosAuth } = await import("#lib/auth.ts");
+      const [guarded] = guardEveRoutes(
+        [
+          {
+            method: "POST",
+            path: "/eve/v1/session",
+            async handler() {
+              if (isDown) return Response.json({ ok: false }, { status: 500 });
+              const session = `ses_${++began}`;
+              await new Promise((resolve) => setTimeout(resolve, 50));
+              const headers = { "x-eve-session-id": session };
+              return Response.json({ ok: true }, { status: 202, headers });
+            },
+          } as never,
+        ],
+        [workosAuth(settings)],
+      );
+      const first = async (chat: string) => {
+        const headers = { cookie: ada.cookie, origin: WEB, "x-oryxa-chat": chat };
+        const request = new Request("http://127.0.0.1:3000/eve/v1/session", {
+          ...{ method: "POST", headers, body: JSON.stringify({ message: "Hi" }) },
+        });
+        const { handler } = guarded as unknown as {
+          handler: (...args: unknown[]) => Promise<Response>;
+        };
+        const response = await handler(request, { waitUntil: () => {} });
+        return [response.status, ((await response.json()) as { code?: string }).code];
+      };
+      // One that began nothing leaves the way free.
+      assert.deepEqual(await first(mine), [500, undefined]);
+      isDown = false;
+      const again = [409, "session_recorded"];
+      const both = Promise.all([first(mine), first(mine)]);
+      assert.deepEqual(await first(other), [202, undefined]);
+      assert.deepEqual((await both).sort(), [[202, undefined], again]);
+      assert.deepEqual([await first(mine), began], [again, 2]);
     });
 
     test("a message for a chat that is not the person's goes to no agent", async () => {
@@ -2170,7 +2330,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("only those whose settings are there", async () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
-      assert.deepEqual([...(await tools())], ["read_page", "change_profile"]);
+      assert.deepEqual([...(await tools())], ["read_page", "ask_question", "change_profile"]);
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));
     });

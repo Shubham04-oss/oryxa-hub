@@ -4,7 +4,16 @@ import { endSession } from "../auth.tsx";
 import { NotAvailable } from "../ui.tsx";
 import { loadRoster, saveAgent } from "./agents.ts";
 import { authApi, HubError } from "./auth.ts";
-import { keepHeld, listChats, loadChat, onChatsChange, saveChat, touchChat } from "./chats.ts";
+import {
+  type ChatSummary,
+  keepHeld,
+  listChats,
+  loadChat,
+  onChatsChange,
+  saveChat,
+  touchChat,
+  withPage,
+} from "./chats.ts";
 import {
   appName,
   completeConnection,
@@ -22,6 +31,7 @@ import { getAudit, getOrg, getUsage, renameOrg, transferOwnership } from "./org.
 import { loadSettings, saveProfile } from "./settings.ts";
 import {
   changeMemberRole,
+  eraseMember,
   errorId,
   listInvitations,
   listMembers,
@@ -235,19 +245,52 @@ describe("the hub's data routes", () => {
     wait("c1", 9, "Draft the update\nfor the board");
     wait("c2", 11, "More of the same");
     const own = { id: "c1", title: "Draft the update", lastActive: at(9) };
-    expect(await listChats("p1")).toEqual([listed, own]);
+    expect(withPage("p1", undefined, await listChats()).chats).toEqual([listed, own]);
     wait("c1", 12, "Draft the update\nfor the board");
-    expect(await listChats("p1")).toEqual([{ ...own, lastActive: at(12) }, listed]);
-    expect(await listChats("p")).toEqual([listed]);
+    expect(withPage("p1", undefined, await listChats()).chats).toEqual([
+      { ...own, lastActive: at(12) },
+      listed,
+    ]);
+    expect(withPage("p", undefined, await listChats()).chats).toEqual([listed]);
     keepHeld("p1", "c1", []);
     keepHeld("p1", "c2", []);
+  });
+
+  it("conversations: older ones come after, and each stands where it was last used", async () => {
+    const chat = (id: string, minute: number, title = id): ChatSummary => ({
+      ...{ id, title, lastActive: new Date(Date.UTC(2026, 11, 22, 9, minute)).toISOString() },
+    });
+    const ids = (list: { chats: readonly ChatSummary[] }) => list.chats.map(({ id }) => id).join();
+    const calls = fakeHub({
+      "/eve/v1/hub/conversations?before=2%3A00_c": [[200, { conversations: [] }]],
+    });
+    await listChats("2:00_c");
+    expect(calls).toHaveLength(1);
+    const first = { conversations: [chat("d", 40), chat("c", 30)], next: "c" };
+    const short = withPage("p1", undefined, first);
+    expect([ids(short), short.next]).toEqual(["d,c", "c"]);
+    // Until older ones are asked for, the list is the hub's newest page alone.
+    const pushed = { conversations: [chat("e", 50), chat("d", 40)], next: "d" };
+    expect(withPage("p1", short, pushed)).toMatchObject({ next: "d", read: { length: 2 } });
+
+    const older = { conversations: [chat("b", 20), chat("a", 10)], next: "a" };
+    const long = withPage("p1", short, older, true);
+    expect([ids(long), long.next]).toEqual(["d,c,b,a", "a"]);
+    // A new one begins and an old one is written in: none is lost, none is there twice.
+    const later = { conversations: [chat("b", 59, "Now"), chat("e", 50)], next: "e" };
+    const moved = withPage("p1", long, later);
+    expect([ids(moved), moved.next, moved.chats[0]?.title]).toEqual(["b,e,d,c,a", "a", "Now"]);
+    // A page that was asked for before that comes after it.
+    expect(ids(withPage("p1", moved, older, true))).toBe("b,e,d,c,a");
+    expect(withPage("p1", moved, { conversations: [] }, true).next).toBeUndefined();
+    expect(ids(withPage("p2", moved, first))).toBe("d,c");
   });
 
   it("conversations: one that waits is still with the agent it was written to", async () => {
     fakeHub({ "/eve/v1/hub/conversations": [[200, { conversations: [] }]] });
     const at = new Date(0).toISOString();
     keepHeld("p1", "c1", [{ id: "h1", at, text: "Find a train", files: [], agent: "s1" }]);
-    expect(await listChats("p1")).toEqual([
+    expect(withPage("p1", undefined, await listChats()).chats).toEqual([
       { id: "c1", title: "Find a train", lastActive: at, agent: "s1" },
     ]);
     keepHeld("p1", "c1", []);
@@ -274,7 +317,7 @@ describe("the hub's data routes", () => {
         [200, { conversation: { ...conversation, session: "ses_2" } }],
       ],
     });
-    expect(await listChats("p1")).toEqual(list);
+    expect(withPage("p1", undefined, await listChats()).chats).toEqual(list);
     // Not in this person's list, or not started yet: it opens empty.
     expect(await loadChat("c1")).toEqual({});
     expect(await loadChat("c2")).toEqual({});
@@ -536,19 +579,20 @@ describe("the hub's data routes", () => {
       "/eve/v1/hub/team/members/m1": [
         [200, { ok: true, member: { id: "m1", role: "admin" } }],
         [409, { ok: false, code: "last_owner", error: "Keep one owner." }],
-        [200, { ok: true }],
+        [200, { ok: true, failed: ["memory"] }],
       ],
+      "/eve/v1/hub/team/members/m1/erase": [[200, { ok: true, failed: [] }]],
       "/eve/v1/hub/team/members/m1/reactivate": [
         [200, { ok: true, member: { id: "m1", role: "member", status: "active" } }],
       ],
       "/eve/v1/hub/team/invitations": [
         [200, { invitations: [invitation] }],
         [403, { ok: false, code: "forbidden", error: "No." }],
-        [201, { ok: true, invitation }],
+        [201, { ok: true, emailed: false, invitation }],
         [409, { ok: false, code: "member_removed", error: "Removed.", personId: "m9" }],
         [409, { ok: false, code: "invitation_exists", error: "Pending.", invitationId: "inv9" }],
       ],
-      "/eve/v1/hub/team/invitations/inv1/resend": [[200, { ok: true, invitation }]],
+      "/eve/v1/hub/team/invitations/inv1/resend": [[200, { ok: true, emailed: true, invitation }]],
       "/eve/v1/hub/team/invitations/inv1": [[200, { ok: true }]],
     });
 
@@ -559,12 +603,16 @@ describe("the hub's data routes", () => {
       status: 409,
       code: "last_owner",
     });
-    await removeMember("m1");
+    expect(await removeMember("m1")).toEqual(["memory"]);
+    expect(await eraseMember("m1")).toEqual([]);
     expect(await reactivateMember("m1")).toEqual({ id: "m1", role: "member", status: "active" });
 
     expect(await listInvitations()).toEqual([invitation]);
     await expect(listInvitations()).rejects.toBeInstanceOf(NotAvailable);
-    expect(await sendInvitation("noor@example.com", "admin")).toEqual(invitation);
+    expect(await sendInvitation("noor@example.com", "admin")).toEqual({
+      invitation,
+      emailed: false,
+    });
 
     const removedErr = await sendInvitation("old@example.com").catch((e) => e);
     expect(removedErr).toMatchObject({ status: 409, code: "member_removed" });
@@ -574,7 +622,7 @@ describe("the hub's data routes", () => {
     expect(existsErr).toMatchObject({ status: 409, code: "invitation_exists" });
     expect(errorId(existsErr, "invitationId")).toBe("inv9");
 
-    expect(await resendInvitation("inv1")).toEqual(invitation);
+    expect(await resendInvitation("inv1")).toEqual({ invitation, emailed: true });
     await revokeInvitation("inv1");
 
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
@@ -583,6 +631,7 @@ describe("the hub's data routes", () => {
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "admin" }],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "member" }],
       ["DELETE", "/eve/v1/hub/team/members/m1", undefined],
+      ["POST", "/eve/v1/hub/team/members/m1/erase", undefined],
       ["POST", "/eve/v1/hub/team/members/m1/reactivate", {}],
       ["GET", "/eve/v1/hub/team/invitations", undefined],
       ["GET", "/eve/v1/hub/team/invitations", undefined],

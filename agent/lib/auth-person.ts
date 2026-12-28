@@ -26,6 +26,17 @@ export function personOf(auth: SessionAuthContext | null | undefined): Person | 
   return { orgId: org_id, personId: person_id, role: parseRole(role) };
 }
 
+/**
+ * Whether a verified person is still in the team. A turn keeps the caller its message came with, so
+ * what it does later asks again.
+ */
+export async function inTeam(person: Person): Promise<boolean> {
+  const rows = await transaction(person, (query) =>
+    query("select 1 from person where id = $1 and removed_at is null", [person.personId]),
+  );
+  return rows.length > 0;
+}
+
 /** Another request created the same organization or person first; this one rolls back and retries. */
 class LostRace extends Error {}
 

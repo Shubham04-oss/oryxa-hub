@@ -8,7 +8,7 @@ import { flushSync } from "react-dom";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
-import type { ChatSummary } from "./data/chats.ts";
+import type { ChatSummary, ReadOlder } from "./data/chats.ts";
 import { type Draft, useDraft } from "./draft.ts";
 import { MacBrowser } from "./mac-browser.tsx";
 import { catchFocus, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
@@ -69,6 +69,8 @@ export function AgentPanel(props: {
   reachable: boolean;
   /** The person's conversations, newest first; unset until the hub answers. */
   chats?: readonly ChatSummary[];
+  /** Reads older ones; unset when there are none. */
+  onOlder?: ReadOlder;
   /** The conversation that is open. */
   chatId?: string;
   /** The person's own; this browser's until they give one. */
@@ -76,6 +78,8 @@ export function AgentPanel(props: {
 }) {
   const agent = useAgent();
   const { all, owner } = useAgents();
+  const { onOlder } = props;
+  const isTheirs = (chat: ChatSummary) => !all || owner(chat.agent) === agent.id;
   const panel = usePanel();
   const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
   const { page, view, watching } = panel;
@@ -112,9 +116,9 @@ export function AgentPanel(props: {
       <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
         {view === "sessions" && (
           <Sessions
-            chats={
-              all ? props.chats?.filter((chat) => owner(chat.agent) === agent.id) : props.chats
-            }
+            key={agent.id}
+            chats={props.chats?.filter(isTheirs)}
+            onOlder={onOlder && (() => onOlder(isTheirs))}
             chatId={props.chatId}
             timeZone={props.timeZone}
             folded={folded}

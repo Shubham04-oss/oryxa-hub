@@ -47,6 +47,11 @@ const rows: { name: string; icon: IconName; line: (has: Has) => string | false }
   },
   { name: "Cloud computer", icon: "screen", line: onComputer },
   {
+    name: "Questions",
+    icon: "chat",
+    line: (has) => has("ask_question") && "Asks you when it needs your choice.",
+  },
+  {
     name: "Your profile",
     icon: "person",
     line: (has) =>

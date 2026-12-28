@@ -233,8 +233,10 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   `[{ text, href }]` items (up to 10).
 - **`inbox_item`** (`unique (person_id, session_id, interaction_id)`): open and settled approvals
   and questions across a person's sessions: a copy of eve's, kept by `agent/hooks/inbox.ts` for the
-  Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it.
-  `tool_input`, `agent_name` and `conversation_id` stay unset: the prompt says every argument, and the
+  Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it. What the person's
+  own Claude or Codex asked is here as `tool_name` `mac_ask`, with its turn's id as `interaction_id` and
+  its questions in `tool_input`; their next message answers it.
+  Otherwise `tool_input`, and always `agent_name` and `conversation_id`, stay unset: the prompt says every argument, and the
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
 
@@ -453,7 +455,8 @@ name, nothing more.
 
 Where events come from:
 
-- **Turns:** a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`).
+- **Turns:** a hook on eve's `turn.settled` (`agent/hooks/turn-events.ts`): one event for each turn,
+  except one stopped before it called a model.
 - **Approvals:** a hook on eve's `interaction.opened` and `interaction.settled`
   (`agent/hooks/approval-events.ts`), for approvals only.
 - **The agent's tools:** `change_profile` saves through the same code as `PUT profile`, and
@@ -471,11 +474,16 @@ Where events come from:
   web app picks the conversation's id. `browser.handed` follows a Take over or Give back accepted by
   the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row, as the
   VM's Durable Object holds who has the page and whether it runs.
-  `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal.
+  `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal, and
+  `memory.cleared` the erasing of their memory. Both name the admin who removed them, with the
+  person it was about in `target_person`. A wipe that failed publishes nothing until it is tried again.
   `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
   row's.
+- **The team pages:** `agent/lib/team-routes.ts` publishes one event per act of an admin, and it names the
+  admin. Removing or reactivating someone also changes their agents, schedules and apps; those rows
+  publish nothing of their own, as `member.removed` and `member.reactivated` say it.
 - **Memory:** `person__remember`, `person__forget`, the `/eve/v1/hub/memories` routes
-  (`agent/lib/memory-routes.ts`) and `member.removed` cleanup publish `memory.saved`,
+  (`agent/lib/memory-routes.ts`) and removing a member publish `memory.saved`,
   `memory.changed`, `memory.deleted` and `memory.cleared` with record ids and deleted counts only,
   never memory content or queries.
 - **Rows:** `personFor` (`agent/lib/auth-person.ts`), the one place rows are created. A first
@@ -509,7 +517,8 @@ whose write is gone fails it too.
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `connection.connected`, `connection.disconnected` | `connection`: our row's id, `app` | audit | Yes |
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
-| `turn.failed` | `code` | audit | Yes |
+| `turn.failed` | `code`, and the same as `turn.completed` | usage, audit | Yes |
+| `turn.stopped` | the same as `turn.completed` | usage, audit | Yes |
 | `approval.requested` | `tool` | audit | Yes |
 | `approval.decided` | `tool`, `decision` | audit | Yes |
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
@@ -526,7 +535,7 @@ whose write is gone fails it too.
 | `org.changed` | `fields`: `["name"]` | audit | Yes |
 | `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
 | `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
-| `memory.cleared` | `deleted`: count of deleted records | audit | Yes |
+| `memory.cleared` | `deleted`: count of deleted records; `target_person`: the removed member's id, when an admin's removal erased it | audit | Yes |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `schedule`: our row's id, `collection` | audit | Yes |
 | `brief.sent` | `items`: extracted bullet count | audit | Yes |
 
@@ -542,9 +551,14 @@ whose write is gone fails it too.
 - `duration_ms` is wall time from the turn's start to its end, including any wait for the person.
 - A reply that paused while the Mac slept publishes one, as it pauses. Its rest publishes none.
 
-`turn.failed` is published when a turn fails, and when a failing session ends its turn. A turn the
-person cancels publishes nothing. Its `code` is eve's (such as `MODEL_CALL_FAILED`), never the
-message, which can quote the request.
+`turn.failed` is published when a turn fails, and when a failing session ends its turn. Its `code` is
+eve's (such as `MODEL_CALL_FAILED`), never the message, which can quote the request.
+
+`turn.stopped` is published when a turn is cancelled after it called a model: by the person, or by the
+hub because they were removed from the team. One stopped before that cost nothing and publishes nothing.
+
+Both carry the tokens of the model calls that finished, since those are paid for whatever came after. A
+call cut off midway reports none, so its tokens are missing.
 
 The row events name their rows by id, never by name: an organization's name is the customer's.
 
@@ -600,7 +614,7 @@ own build and deploy.
 
 | Subscriber | Receives | Writes | Queue | Dead-letter queue |
 | --- | --- | --- | --- | --- |
-| `usage` | `turn.completed` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
+| `usage` | `turn.completed`, `turn.failed`, `turn.stopped` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
 | `audit` | Every type above | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
 
 The audit rule in `infra/envs/dev/events.tf` lists every type, and `test/subscribers.test.ts` fails on one
@@ -780,7 +794,7 @@ Made for the list of conversations (2026-12-21, ORY-377), not yet confirmed by t
     Another person's copy in the same browser is never read; sign-out clears it.
 27. A conversation's key is the person and the web app's id together.
 28. A conversation is one eve session for life, and its title is its first line, for good.
-29. The list shows the newest 100; there is no paging yet.
+29. The list shows the newest 100, and "Show older" the next 100 each time (ORY-421).
 
 Made for connected apps (2026-12-23, ORY-403). The owner approved the table, the tools and their kinds;
 these are not yet confirmed:

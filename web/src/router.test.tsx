@@ -5,7 +5,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
-import { forgetChats } from "./data/chats.ts";
+import { chatsChanged, forgetChats } from "./data/chats.ts";
+import { forgetNotifications } from "./notify.ts";
 import { openAppPath, router } from "./router.tsx";
 import { asMacApp, key, named, press, type } from "./test-kit.tsx";
 
@@ -78,6 +79,97 @@ const box = () => document.querySelector<HTMLTextAreaElement>(".composer textare
 const settings = () => document.querySelector(".settings");
 const title = () => document.querySelector(".app-title")?.textContent;
 
+describe("the chats past the newest page", () => {
+  const chat = (id: string, day: number) => ({
+    ...{ id, title: `Chat ${id}`, agent: "a1", lastActive: `2026-12-0${day}T10:00:00Z` },
+  });
+  const listed = () => [...document.querySelectorAll(".session-title")].map((e) => e.textContent);
+  /** The hub's list, each page once it is let through. */
+  function pages(answers: Record<string, () => object | Promise<object>>) {
+    const usual = globalThis.fetch;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = url.replace("/eve/v1/hub/", "");
+      const answer = answers[path];
+      if (!answer) return usual(url, init);
+      asked.push(path);
+      const body = await answer();
+      return Response.json(body, { status: "code" in body ? 503 : 200 });
+    });
+    return asked;
+  }
+
+  it("come with Show older, which is gone after the last, and leaves the keyboard on the list", async () => {
+    let down = true;
+    const asked = pages({
+      conversations: () => ({ conversations: [chat("c3", 3)], next: "c3" }),
+      "conversations?before=c3": () =>
+        down ? { code: "unexpected" } : { conversations: [chat("c2", 2)], next: "c2" },
+      "conversations?before=c2": () => ({ conversations: [chat("c1", 1)] }),
+    });
+    await open("/today");
+    expect([listed(), asked]).toEqual([["Chat c3"], ["conversations"]]);
+    await press("button", "Show older");
+    expect(document.body.textContent).toContain("Could not load older chats. Try again.");
+    down = false;
+    await press("button", "Show older");
+    expect(document.body.textContent).not.toContain("Could not load older chats.");
+    expect(listed()).toEqual(["Chat c3", "Chat c2"]);
+    const button = named("button", "Show older");
+    vi.spyOn(button as HTMLElement, "matches").mockReturnValue(true);
+    await act(async () => button?.focus());
+    await press("button", "Show older");
+    expect(listed()).toEqual(["Chat c3", "Chat c2", "Chat c1"]);
+    expect(named("button", "Show older")).toBeUndefined();
+    expect(document.activeElement?.textContent).toContain("Chat c1");
+  });
+
+  it("are read on until there is one of the agent that is shown, and nothing says there are none", async () => {
+    const other = (id: string, day: number) => ({ ...chat(id, day), agent: "s1" });
+    const scout = { ...agent, id: "s1", kind: "specialist", name: "Scout" };
+    hub["hub/agents"] = { agents: [agent, scout] };
+    onTestFinished(() => {
+      hub["hub/agents"] = { agents: [agent] };
+    });
+    const asked = pages({
+      conversations: () => ({ conversations: [other("c4", 4)], next: "c4" }),
+      "conversations?before=c4": () => ({ conversations: [other("c3", 3)], next: "c3" }),
+      "conversations?before=c3": () => ({ conversations: [chat("c2", 2)], next: "c2" }),
+    });
+    await open("/today");
+    expect(listed()).toEqual([]);
+    expect(document.body.textContent).not.toContain("No chats yet.");
+    await press("button", "Show older");
+    expect([listed(), asked.length]).toEqual([["Chat c2"], 3]);
+    expect(named("button", "Show older")).toBeDefined();
+  });
+
+  it("an answer that comes late does not put the order of before back", async () => {
+    const waits: ((body: object) => void)[] = [];
+    pages({ conversations: () => new Promise((done) => waits.push(done)) });
+    await open("/today");
+    await act(async () => chatsChanged());
+    await act(async () => waits[1]?.({ conversations: [chat("c1", 5), chat("c2", 4)] }));
+    await act(async () => waits[0]?.({ conversations: [chat("c2", 4), chat("c1", 3)] }));
+    expect(listed()).toEqual(["Chat c1", "Chat c2"]);
+  });
+});
+
+it("someone removed from the team reads so in a chat they open, with the way out", async () => {
+  const signOut = vi.fn();
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith("/health")
+      ? Response.json({ ok: true })
+      : Response.json({ ok: false, code: "person_removed" }, { status: 403 }),
+  );
+  await open("/chat/c1", "u1", { signOut });
+  expect(document.querySelector(".chat")?.textContent).toBe(
+    "You are no longer in this team.Sign out",
+  );
+  await press("button", "Sign out", document.querySelector(".chat") as Element);
+  expect(signOut).toHaveBeenCalledOnce();
+});
+
 it("Settings opens over the conversation, which goes on behind it as it was", async () => {
   const app = await open("/chat/c1");
   const before = box();
@@ -92,6 +184,42 @@ it("Settings opens over the conversation, which goes on behind it as it was", as
   expect(settings()).toBeNull();
   expect(box()).toBe(before);
   expect(before.value).toBe("half a thought");
+});
+
+it("a brief that comes while the app is open is told of once, and its chat is on the list", async () => {
+  const told: string[] = [];
+  class Shown {
+    static permission = "granted";
+    constructor(title: string) {
+      told.push(title);
+    }
+  }
+  vi.stubGlobal("Notification", Shown);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const was = { ...hub };
+  onTestFinished(() => {
+    Object.assign(hub, was);
+    delete hub["auth/me"];
+    vi.restoreAllMocks();
+    forgetNotifications();
+  });
+  // A window that has just opened: the tests before this one ran in it too.
+  forgetNotifications();
+  localStorage.setItem("oryxa.notifications", '{"person":"u1","kinds":["brief","needs-yes"]}');
+  hub["auth/me"] = { person: "u1", email: null, organization: { name: "" }, role: "member" };
+  const waits = { id: "i1", kind: "approval", agent: "Scout", conversationId: "c1" };
+  hub["hub/frame"] = { displayName: "Ada", inboxCount: 1, waiting: [waits], brief: null };
+  await open("/today");
+  hub["hub/frame"] = { ...hub["hub/frame"], brief: "b1" };
+  const brief = {
+    id: "b1",
+    title: "Morning brief · 2026-12-28",
+    lastActive: "2026-12-28T03:30:00Z",
+  };
+  hub["hub/conversations"] = { conversations: [brief, ...list] };
+  for (let n = 0; n < 2; n++) await act(async () => void dispatchEvent(new Event("focus")));
+  await vi.waitFor(() => expect(told).toEqual(["Your brief is here"]));
+  await vi.waitFor(() => expect(document.body.textContent).toContain(brief.title));
 });
 
 describe("what is typed and not sent", () => {

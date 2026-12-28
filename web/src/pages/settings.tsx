@@ -303,21 +303,24 @@ const kinds: {
   name: string;
   line: string;
   title: string;
-  body: string;
 }[] = [
   {
     kind: "needs-yes",
     name: "Needs your yes",
-    line: "It can’t go on without you.",
+    line: "Or your answer. It can’t go on without you.",
     title: "Your agent needs your yes",
-    body: "Change your profile?",
+  },
+  {
+    kind: "brief",
+    name: "Morning brief",
+    line: "When it is in.",
+    title: "Your brief is here",
   },
   {
     kind: "finished",
     name: "Finished a task",
     line: "Only when you’re looking elsewhere.",
     title: "Your agent is done",
-    body: "Compare hosting for the hub",
   },
 ];
 
@@ -337,7 +340,7 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
       </header>
       <div className="settings-scroll">
         <div className="notify-look" role="img" aria-label="How a notification looks">
-          {kinds.map(({ kind, title, body }) => (
+          {kinds.map(({ kind, title }) => (
             <div key={kind} className="notify-one" data-off={!on.includes(kind) || undefined}>
               <Mascot size={30} />
               <span className="notify-words">
@@ -345,7 +348,6 @@ function Notifications({ person, profile }: { person: string; profile?: Profile 
                   <strong className="trunc">{title}</strong>
                   <span className="notify-when">now</span>
                 </span>
-                <span className="notify-body trunc">{body}</span>
               </span>
             </div>
           ))}

@@ -99,6 +99,7 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     GET("/eve/v1/hub/team/members", team.members),
     PATCH("/eve/v1/hub/team/members/:id", team.changeMemberRole),
     DELETE("/eve/v1/hub/team/members/:id", team.removeMember),
+    POST("/eve/v1/hub/team/members/:id/erase", team.eraseMember),
     POST("/eve/v1/hub/team/members/:id/reactivate", team.reactivateMember),
     GET("/eve/v1/hub/team/invitations", team.invitations),
     POST("/eve/v1/hub/team/invitations", team.createInvitation),
