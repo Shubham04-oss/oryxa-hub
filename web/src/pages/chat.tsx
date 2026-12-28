@@ -929,8 +929,10 @@ export function Conversation(props: {
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
-            if (!draft.trim() && !files.length) return settle(sendFailure);
-            return sendBox();
+            if (draft.trim() || files.length) return sendBox();
+            settle(sendFailure);
+            // A reply may have been under way as the hub went, which nothing else goes back to now.
+            if (streamFailure !== "unreachable" || !agent.session) return;
           }
           if (streamFailure === "unreachable") return void agent.resume().catch(() => {});
           // Said and done, so that a second press does not send it twice.

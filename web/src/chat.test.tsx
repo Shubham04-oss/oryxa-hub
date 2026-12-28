@@ -1014,6 +1014,22 @@ describe("a reply that lost the hub", () => {
     expect(classify(new ClientError(502, JSON.stringify({ code: "model_failed" })))).toBe("failed");
   });
 
+  it("goes on once the person has emptied the box of what did not go", async () => {
+    const send = vi.fn(async () => {
+      eve.now.error = new TypeError("away");
+      throw eve.now.error;
+    });
+    const session = { sessionId: "s1", streamIndex: 4 };
+    const { at } = await open({ ...lost(), error: undefined, session, send });
+    const field = at.querySelector("textarea") as HTMLTextAreaElement;
+    await type(field, "Hello");
+    await press("button", "Send", at);
+    await type(field, "");
+    await press("button", "Try again", at);
+    expect(eve.now.resume).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("a message that did not go waits for the person", async () => {
     const send = vi.fn(async () => {
       eve.now.error = new TypeError("away");
