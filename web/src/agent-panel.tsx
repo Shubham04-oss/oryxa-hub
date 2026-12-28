@@ -240,7 +240,7 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
         </h2>
       )}
       <p className="face-state" data-state={state}>
-        {state}
+        <span>{state}</span>
         {/* Only the Mac app has the person's own plan to tell our cloud from. */}
         {window.thisMac && who?.answers && state !== "Cannot be reached" && (
           <>

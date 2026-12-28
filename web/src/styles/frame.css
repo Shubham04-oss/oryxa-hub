@@ -557,7 +557,7 @@
   background: var(--ink);
 }
 
-.face-state[data-state="Did not work"] {
+.face-state[data-state="Did not work"] > :first-child {
   color: var(--status-refused);
 }
 
