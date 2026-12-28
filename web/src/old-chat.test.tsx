@@ -65,7 +65,7 @@ async function openOld(history: () => Response) {
   return { at, asked };
 }
 
-const OVER = "This conversation can’t continue after an update.";
+const OVER = "This chat can’t continue after an update.";
 
 it("can still be read, says that it is over, and shows nothing as under way", async () => {
   const facts = [...turn(0, "A train to Goa?", "The 07:10."), ...turn(1, "Book it.")];

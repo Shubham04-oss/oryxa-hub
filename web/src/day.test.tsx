@@ -210,7 +210,7 @@ describe("saving by itself", () => {
     const alert = () => page.querySelector("[role=alert]")?.textContent;
     // It stands under the hours, which a short window has no room for.
     expect(inView.mock.contexts).toEqual([page.querySelector("[role=alert]")]);
-    expect(alert()).toBe("Did not save.Try again");
+    expect(alert()).toBe("Could not save.Try again");
     expect(name().value).toBe("Noor");
     expect(onSaved).not.toHaveBeenCalled();
     await press("button", "Try again", page);

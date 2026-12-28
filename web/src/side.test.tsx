@@ -88,6 +88,14 @@ const rows = () =>
 const pressed = () => side().querySelector("[aria-pressed=true]")?.textContent;
 const face = () => document.querySelector("aside h2")?.textContent;
 
+it.each([
+  [2, "AAdaAcme2 waiting"],
+  [0, "AAdaAcme"],
+])("with %i things that wait, the person's name says %s", async (inboxCount, says) => {
+  await open({ frame: ready({ displayName: "Ada", inboxCount }) });
+  expect(side().querySelector(".side-you button")?.textContent).toBe(says);
+});
+
 describe("the agents", () => {
   it("are listed by name, the open conversation's marked, with a way to make one last", async () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
@@ -165,7 +173,7 @@ describe("the agents", () => {
     expect(side().textContent).toContain("That is as many agents as you can have.");
     refuses = "http_error";
     await press("button", "New agent", side());
-    expect(side().textContent).toContain("Did not add it. Try again.");
+    expect(side().textContent).toContain("Could not add it. Try again.");
     expect(where).toBe("/chat/c1");
   });
 
@@ -200,7 +208,7 @@ describe("the agents", () => {
     expect(await more("Your agent")).toEqual(["Turn on"]);
     refuses = "http_error";
     await press("menuitem", "Turn on");
-    expect(side().textContent).toContain("Did not save. Try again.");
+    expect(side().textContent).toContain("Could not save. Try again.");
   });
 
   it("removing asks first, says what stays, and leaves its conversation for a new one", async () => {
@@ -253,7 +261,7 @@ describe("the agents", () => {
     await act(async () => job().blur());
     await press("button", "Your agent", side());
     const aside = () => document.querySelector("aside")?.textContent;
-    expect(aside()).toContain("What you wrote about Scout did not save.");
+    expect(aside()).toContain("Could not save what you wrote about Scout.");
     refuses = undefined;
     await press("button", "Scout", side());
     expect(job().value).toBe("Finds trains");
@@ -261,7 +269,7 @@ describe("the agents", () => {
     await act(async () => job().focus());
     await act(async () => job().blur());
     expect(sent.at(-1)).toBe('PATCH s1 {"job":"Finds trains"}');
-    expect(aside()).not.toContain("did not save");
+    expect(aside()).not.toContain("Could not save");
   });
 
   it("a question about one is not answered for another", async () => {
@@ -347,7 +355,7 @@ describe("the person", () => {
     const signOut = vi.fn();
     await open({ onSignOut: signOut, frame: ready({ displayName: "Ada", inboxCount: 3 }) });
     expect(document.querySelector("header")?.textContent).not.toContain("Ada");
-    await press("button", "AAdaAcme", side());
+    await press("button", "AAdaAcme3 waiting", side());
     const items = [...document.querySelectorAll("[role=menuitem]")].map((el) => el.textContent);
     expect(items).toEqual(["Inbox3", "Today", "Settings", "Sign out"]);
     await press("menuitem", "Sign out");

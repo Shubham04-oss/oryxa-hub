@@ -260,7 +260,7 @@ it("says so when what was set in Settings did not save after it closed, and send
       ? Response.json({ ok: true })
       : Response.json({ ok: false, code: "unexpected" }, { status: 503 });
   });
-  const lost = () => document.body.textContent?.includes("Your settings did not save.");
+  const lost = () => document.body.textContent?.includes("Could not save your settings.");
   const app = await open("/settings");
   await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
   expect(lost()).toBe(false);

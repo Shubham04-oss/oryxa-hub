@@ -153,7 +153,7 @@ export function useSave(): [boolean, (write: () => Promise<unknown>) => Promise<
 export function NotSaved() {
   return (
     <span className="error" role="alert">
-      Did not save. Try again.
+      Could not save. Try again.
     </span>
   );
 }
@@ -456,7 +456,7 @@ export function AskCard(props: {
           )}
           {state === "failed" && (
             <p className="error" role="alert">
-              Your answer did not go through. Try again.
+              Could not send your answer. Try again.
             </p>
           )}
         </>

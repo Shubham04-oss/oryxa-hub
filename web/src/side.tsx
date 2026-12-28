@@ -44,7 +44,7 @@ function Agents() {
     navigate({ to: "/chat/$id", params: { id: newChatId() }, search: { agent } });
   const run = (act: Promise<unknown>) => {
     setFailed(undefined);
-    act.catch(() => setFailed("Did not save. Try again."));
+    act.catch(() => setFailed("Could not save. Try again."));
   };
   const add = () => {
     setAdding(true);
@@ -61,7 +61,7 @@ function Agents() {
           setFailed(
             isCode(error, "too_many_agents")
               ? "That is as many agents as you can have."
-              : "Did not add it. Try again.",
+              : "Could not add it. Try again.",
           ),
       )
       .finally(() => setAdding(false));
@@ -292,6 +292,12 @@ function You(props: { person: Person; name: string; inboxCount: number; onSignOu
               <span className="trunc">{props.name}</span>
               <span className="side-org trunc">{props.person.organizationName}</span>
             </span>
+            {props.inboxCount > 0 && (
+              <span className="side-says">
+                {props.inboxCount}
+                <span className="sr-only"> waiting</span>
+              </span>
+            )}
             <Icon name="up-down" />
           </button>
         }

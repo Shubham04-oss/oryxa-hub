@@ -211,7 +211,7 @@ describe("inbox", () => {
         expect(html).not.toContain("Approve");
         expect(html).not.toContain(">Answer<");
       }
-      expect(await at("failed")).toContain("Your answer did not go through.");
+      expect(await at("failed")).toContain("Could not send your answer.");
     }
   });
 

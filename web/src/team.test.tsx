@@ -122,12 +122,12 @@ describe("TeamView", () => {
     );
     expect(html).toContain("Asha");
     expect(html).toContain("Founder");
-    expect(html).toContain("Asia/Kolkata");
+    expect(html).toContain(" · Kolkata");
     expect(html).toContain("dev@example.com");
     expect(html).toContain("Unnamed");
     expect(html).toContain("You");
     expect(html).toContain("Email unavailable");
-    expect(html).not.toContain("Invite teammate");
+    expect(html).not.toContain("Invite someone");
     expect(html).not.toContain("Pending invitations");
     expect(html).not.toContain("Removed members");
     expect(html).not.toContain(">Remove<");
@@ -210,7 +210,7 @@ describe("TeamView", () => {
     expect(named("button", "Remove", named("group", "Asha", adminPage))).toBeUndefined();
     expect(named("button", "Remove", named("group", "Noor", adminPage))).toBeUndefined();
     expect(named("button", "Remove", named("group", "dev@example.com", adminPage))).toBeDefined();
-    expect(adminPage.textContent).not.toContain("Invite role");
+    expect(adminPage.textContent).not.toContain("Invitation role");
     // Admin can manage member invite but not admin invite.
     expect(named("button", "Revoke", named("group", "new@example.com", adminPage))).toBeDefined();
     expect(
@@ -242,7 +242,7 @@ describe("TeamView", () => {
       "An Owner can change anyone’s role and remove anyone from the team, you included.",
     );
     expect(onChangeRole).not.toHaveBeenCalled();
-    await press("button", "Cancel", dialog());
+    await press("button", "Keep as Admin", dialog());
     await settle();
     expect(onChangeRole).not.toHaveBeenCalled();
     await pick("Owner");
@@ -372,12 +372,12 @@ describe("TeamTab interactions", () => {
 
     // 1. already_member
     await type(emailInput(), "noor@example.com");
-    await press("button", "Send invite", page);
+    await press("button", "Send invitation", page);
     await vi.waitFor(() => expect(page.textContent).toContain("Already on the team."));
 
     // 2. member_removed + inline Reactivate using returned personId
     await type(emailInput(), "sam@example.com");
-    await press("button", "Send invite", page);
+    await press("button", "Send invitation", page);
     await vi.waitFor(() => expect(page.textContent).toContain("This person was removed."));
     await press("button", "Reactivate", page);
     await vi.waitFor(() =>
@@ -390,9 +390,9 @@ describe("TeamTab interactions", () => {
 
     // 3. invitation_exists + inline Resend using returned invitationId
     await type(emailInput(), "new@example.com");
-    await press("button", "Send invite", page);
+    await press("button", "Send invitation", page);
     await vi.waitFor(() =>
-      expect(page.textContent).toContain("An invite is already pending for this email."),
+      expect(page.textContent).toContain("An invitation is already pending for this email."),
     );
     await press("button", "Resend", page);
     await vi.waitFor(() =>
@@ -405,14 +405,14 @@ describe("TeamTab interactions", () => {
 
     // 4. slow_down
     await type(emailInput(), "rate@example.com");
-    await press("button", "Send invite", page);
+    await press("button", "Send invitation", page);
     await vi.waitFor(() =>
-      expect(page.textContent).toContain("Too many invites sent. Try again later."),
+      expect(page.textContent).toContain("Too many invitations sent. Try again later."),
     );
 
     // 5. happy path invite creation
     await type(emailInput(), "fresh@example.com");
-    await press("button", "Send invite", page);
+    await press("button", "Send invitation", page);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("Invitation sent to fresh@example.com."),
     );
@@ -483,7 +483,10 @@ describe("TeamTab interactions", () => {
     await act(async () => revokeBtn.focus());
     await press("button", "Revoke", named("group", "new@example.com", page));
     await settle();
-    await press("button", "Revoke", document.querySelector("[role=alertdialog]") as HTMLElement);
+    const revoke = document.querySelector("[role=alertdialog]") as HTMLElement;
+    // They can be invited again, so it is not red. Remove, which erases for good, is.
+    expect(named("button", "Revoke", revoke)?.className).not.toContain("danger");
+    await press("button", "Revoke", revoke);
     await settle();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
     expect(page.textContent).toContain("Revoked invitation.");
