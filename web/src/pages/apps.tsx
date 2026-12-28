@@ -207,7 +207,7 @@ export function AppsView(props: {
         {load.state === "loading" && <Loading />}
         {load.state === "unreachable" && (
           <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Can’t reach your apps right now.
+            Cannot reach your apps.
           </Notice>
         )}
         {load.state === "not-available" && <Notice>Not available.</Notice>}
@@ -286,7 +286,7 @@ export function AppsView(props: {
                     : undefined
                 }
               >
-                Can’t reach your apps right now.
+                Cannot reach your apps.
               </Notice>
             )}
           </>
@@ -297,7 +297,6 @@ export function AppsView(props: {
             line={`Your agent will stop using ${confirming.name} until you connect it again.`}
             no={confirming.state === "connected" ? "Keep connected" : "Keep it"}
             yes="Disconnect"
-            danger
             onNo={() => setConfirming(undefined)}
             onYes={() => {
               const target = confirming;

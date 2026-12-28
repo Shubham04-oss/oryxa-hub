@@ -68,7 +68,7 @@ const inviteErrorLines: Record<InviteError, string> = {
   slow_down: "Too many tries. Wait a minute, then try again.",
   unsupported: "This account needs a sign-in step we do not support yet.",
   invalid_organization: "Choose one of these organizations.",
-  sign_out_failed: "Sign-out did not reach the hub. Try again.",
+  sign_out_failed: "Could not sign out. Try again.",
   unreachable: "Cannot reach the hub.",
 };
 

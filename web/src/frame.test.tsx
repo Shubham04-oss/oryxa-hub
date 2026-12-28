@@ -76,7 +76,7 @@ describe("app frame", () => {
     expect(await html()).not.toContain("Stand-in person");
     const standIn = await html({ person: { ...person, standIn: true }, signOutFailed: true });
     expect(standIn).toContain("Stand-in person");
-    expect(standIn).toContain("Sign-out did not reach the hub.");
+    expect(standIn).toContain("Could not sign out. Try again.");
     expect(await html({ person: { ...person, email: null, standIn: true } })).toContain(
       "Stand-in person",
     );
@@ -97,12 +97,24 @@ describe("app frame", () => {
     expect(page).toContain("page");
   });
 
+  it("marks the open chat in the list, and none on Today and in the Inbox", async () => {
+    const chats = [{ id: "c1", title: "Acme renewal", lastActive: new Date().toISOString() }];
+    const page = await draw(frame({ chats, children: <Seen /> }), "/chat/c1");
+    const marked = () => page.querySelector(".session[aria-current]")?.textContent;
+    expect(marked()).toContain("Acme renewal");
+    for (const to of ["/today", "/inbox"]) {
+      await act(async () => go(to));
+      expect(page.textContent).toContain("Acme renewal");
+      expect(marked()).toBeUndefined();
+    }
+  });
+
   it("shows the person's computer on the pages without a conversation too", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "browser_not_found", error: "No." }, { status: 404 }),
     );
     const page = await draw(frame({ chats: [] }), "/today");
-    await press("button", "Showing Sessions. Switch");
+    await press("button", "Showing Chats. Switch");
     await press("tab", "Computer");
     expect(page.querySelector("aside")?.textContent).toContain("Asleep");
     expect(named("button", "Wake it")).toBeDefined();
@@ -134,8 +146,8 @@ describe("app frame", () => {
 
   it("lists the person's conversations by day, newest first, or says there are none", async () => {
     // Nothing until the hub answers, rather than "none" for someone who has some.
-    expect(await html()).not.toContain("No conversations yet.");
-    expect(await html({ chats: [] })).toContain("No conversations yet.");
+    expect(await html()).not.toContain("No chats yet.");
+    expect(await html({ chats: [] })).toContain("No chats yet.");
     const chats = [
       { id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() },
       { id: "c1", title: "Board update", lastActive: new Date(0).toISOString() },
@@ -147,7 +159,7 @@ describe("app frame", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order).not.toContain(-1);
     expect(page).not.toContain("Yesterday");
-    expect(page).not.toContain("No conversations yet.");
+    expect(page).not.toContain("No chats yet.");
   });
 
   it("a day folds away and comes back", async () => {
@@ -175,7 +187,7 @@ describe("app frame", () => {
     await hide();
     expect(document.activeElement).toBe(document.body);
     await hide();
-    await act(async () => named("button", "Showing Sessions. Switch")?.focus());
+    await act(async () => named("button", "Showing Chats. Switch")?.focus());
     await hide();
     expect(document.activeElement).toBe(named("button", "Your agent"));
   });

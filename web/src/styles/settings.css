@@ -619,9 +619,11 @@ header > .settings-line {
 }
 
 .settings .field {
-  height: 32px;
+  height: 30px;
   padding: 0 11px;
+  background: var(--wash);
   border-radius: var(--radius-field);
+  box-shadow: none;
 }
 
 .team-invite-row {
@@ -633,6 +635,10 @@ header > .settings-line {
 .team-invite-row .field {
   flex: 1;
   min-width: 0;
+}
+
+.settings .field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
 }
 
 .team-feedback {

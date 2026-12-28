@@ -518,7 +518,7 @@ describe("chat", () => {
     const other = { ...prompt, call: { ...prompt.call, name: "send_email" } };
     expect(await chat({ prompts: [other] })).toContain("Action: send_email");
     const failed = await chat({ prompts: [prompt], answers: { q2: "failed" } });
-    expect(failed).toContain("Your answer did not go through. Try again.");
+    expect(failed).toContain("Could not send your answer. Try again.");
     // The buttons stay, so the person can answer again.
     expect(failed).toContain("Approve");
   });
@@ -747,7 +747,7 @@ describe("chat", () => {
   it("renders each failure", async () => {
     expect(await chat({ failure: "failed" })).toContain("Try again");
     expect(await chat({ failure: "stranded" })).toContain(
-      "This conversation can’t continue after an update.",
+      "This chat can’t continue after an update.",
     );
     const down = await chat({ failure: "unreachable", draft: "kept" });
     expect(down).toContain("Cannot reach your agent.");
@@ -1327,7 +1327,7 @@ describe("Try again after a reply that failed", () => {
     await press("button", "Try again", at);
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(at.querySelector("textarea")?.value).toBe("Read this");
-    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+    expect(at.textContent).toContain("Could not keep notes.txt. Attach it again.");
     expect(named("button", "Try again", at)).toBeUndefined();
   });
 
@@ -1340,7 +1340,7 @@ describe("Try again after a reply that failed", () => {
     const { at } = await open({ send: taken(), ...now });
     await press("button", "Try again", at);
     expect(at.querySelector("textarea")?.value).toBe("Read this");
-    expect(at.textContent).toContain("Did not keep notes.txt. Attach it again.");
+    expect(at.textContent).toContain("Could not keep notes.txt. Attach it again.");
   });
 
   it("does not take the files of another message for its own", async () => {
@@ -1354,7 +1354,7 @@ describe("Try again after a reply that failed", () => {
     });
     await press("button", "Try again", at);
     expect(eve.now.send).toHaveBeenCalledOnce();
-    expect(at.textContent).toContain("Did not keep notes.txt.");
+    expect(at.textContent).toContain("Could not keep notes.txt.");
   });
 });
 
@@ -1394,7 +1394,7 @@ describe("a conversation with another agent than the main one", () => {
     const { ClientError } = await import("eve/client");
     const stranded = new ClientError(409, JSON.stringify({ code: "session_stranded" }));
     const { at } = await open({ error: stranded }, <Where />, {}, "/chat/c1?agent=s1");
-    await press("button", "New conversation", at);
+    await press("button", "New chat", at);
     expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
   });
 
@@ -1466,7 +1466,7 @@ describe("while your agent is off", () => {
     await say(at);
     hub.down = true;
     await press("button", "Turn on", at);
-    expect(at.textContent).toContain("Did not turn on. Try again.");
+    expect(at.textContent).toContain("Could not turn it on. Try again.");
     expect(at.textContent).toContain(text);
     expect(eve.now.send).not.toHaveBeenCalled();
     hub.down = false;
@@ -1636,7 +1636,7 @@ describe("while your agent is off", () => {
     await turnOn();
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(words(again.at)).toBe(text);
-    expect(again.at.textContent).toContain("Did not keep contract.pdf. Attach it again.");
+    expect(again.at.textContent).toContain("Could not keep contract.pdf. Attach it again.");
   });
 
   it("does not say it did not turn on before anyone has tried again", async () => {
@@ -1651,7 +1651,7 @@ describe("while your agent is off", () => {
     await look();
     await say(at, "Second");
     expect(at.textContent).toContain("Your agent is off.");
-    expect(at.textContent).not.toContain("Did not turn on.");
+    expect(at.textContent).not.toContain("Could not turn it on.");
   });
 });
 
@@ -1742,7 +1742,7 @@ describe("who answers", () => {
     await press("button", "Who answers: Our cloud", at);
     expect(rows()[0]).toEqual(["ClaudeChecking", "false"]);
     await act(async () => answer());
-    expect(rows()[0]).toEqual(["ClaudeCouldn’t check", "false"]);
+    expect(rows()[0]).toEqual(["ClaudeCould not check", "false"]);
   });
 
   it("our cloud answers until the person picks, and each message says who they picked", async () => {
@@ -2996,7 +2996,7 @@ describe("beside the panel", () => {
       await act(async () => panel.show("computer"));
       await press("button", "Give back", slot);
       expect(send).toHaveBeenCalledTimes(said);
-      if (said) expect(send).toHaveBeenCalledWith("The page is yours again.");
+      if (said) expect(send).toHaveBeenCalledWith("The computer is yours again.");
       at.remove();
       slot.remove();
     }
@@ -3154,7 +3154,7 @@ describe("a question with choices", () => {
     await press("button", "Answer", sending.at);
     expect(sending.onAnswer).not.toHaveBeenCalled();
     const failed = await ask({ initial: "1", state: "failed" });
-    expect(failed.at.textContent).toContain("Your answer did not go through. Try again.");
+    expect(failed.at.textContent).toContain("Could not send your answer. Try again.");
     await press("button", "Answer", failed.at);
     expect(failed.onAnswer).toHaveBeenCalledWith({ optionId: "1" });
   });
@@ -3570,7 +3570,7 @@ describe("in-chat connect_app flow", () => {
 
     const { at } = await open({ messages: [connectReply] });
     await press("button", "Connect", at);
-    await vi.waitFor(() => expect(at.textContent).toContain("Can't reach your apps right now."));
+    await vi.waitFor(() => expect(at.textContent).toContain("Cannot reach your apps."));
     await press("button", "Not now", at);
     expect(at.textContent).not.toContain("Connect Gmail to do this");
   });
@@ -3600,7 +3600,7 @@ describe("in-chat PageHeld browser recovery", () => {
     ],
   };
 
-  it("offers Give back and Open live view in a chat with PageHeld even without a prior browser step", async () => {
+  it("offers Give back and Open the computer in a chat with PageHeld even without a prior browser step", async () => {
     const handCalls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const path = url.replace("/eve/v1/", "");
@@ -3623,26 +3623,26 @@ describe("in-chat PageHeld browser recovery", () => {
     const send = vi.fn(async () => ({ sessionId: "s1" }));
     const { at } = await open({ messages: [heldReply], send }, <PanelProbe />);
 
-    expect(at.textContent).toContain("You have the browser right now");
+    expect(at.textContent).toContain("You have the computer right now");
     expect(named("button", "Give back", at)).toBeTruthy();
-    expect(named("button", "Open live view", at)).toBeTruthy();
+    expect(named("button", "Open the computer", at)).toBeTruthy();
 
-    // Open live view switches the panel straight to the browser view via browser/current.
-    await press("button", "Open live view", at);
+    // Open the computer switches the panel straight to the browser view via browser/current.
+    await press("button", "Open the computer", at);
     expect(panel.view).toBe("computer");
     expect(panel.open).toBe(true);
 
     // Give back hands control to the agent via PUT hub/browser/current and tells the agent to carry on.
     await press("button", "Give back", at);
     await vi.waitFor(() => expect(handCalls).toEqual(['{"control":"agent"}']));
-    expect(send).toHaveBeenCalledExactlyOnceWith("The page is yours again.");
-    expect(at.textContent).not.toContain("You have the browser right now");
+    expect(send).toHaveBeenCalledExactlyOnceWith("The computer is yours again.");
+    expect(at.textContent).not.toContain("You have the computer right now");
   });
 
   it("hides PageHeld recovery once a later user message is sent or a later browser step succeeds", async () => {
     const laterUser = { id: "m-u2", role: "user", parts: [{ type: "text", text: "Continue" }] };
     const { at } = await open({ messages: [heldReply, laterUser] });
-    expect(at.textContent).not.toContain("You have the browser right now");
+    expect(at.textContent).not.toContain("You have the computer right now");
   });
 
   it("works cleanly beside SeatPicker and FailureNotice, preserving focus and Mac seat fallback", async () => {
@@ -3696,19 +3696,19 @@ describe("in-chat PageHeld browser recovery", () => {
     await act(async () => giveBackBtn.focus());
     await press("button", "Give back", at);
     await vi.waitFor(() => expect(handCalls).toEqual(['{"control":"agent"}']));
-    expect(send).toHaveBeenCalledWith("The page is yours again.", {
+    expect(send).toHaveBeenCalledWith("The computer is yours again.", {
       headers: { "x-oryxa-seat": "claude" },
     });
-    expect(at.textContent).not.toContain("You have the browser right now");
+    expect(at.textContent).not.toContain("You have the computer right now");
     expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
-    expect(at.querySelector("textarea")?.value).toBe("The page is yours again.");
+    expect(at.querySelector("textarea")?.value).toBe("The computer is yours again.");
     // Focus safely returns to the composer when PageHeldCard unmounts.
     expect(document.activeElement).toBe(at.querySelector("textarea"));
 
     // Carrying on in our cloud clears the notice and sends without x-oryxa-seat.
     eve.now.error = undefined;
     await press("button", "Carry on in our cloud", at);
-    expect(send).toHaveBeenLastCalledWith("The page is yours again.");
+    expect(send).toHaveBeenLastCalledWith("The computer is yours again.");
     expect(at.querySelector(".composer-seat")?.textContent).toBe("Our cloud");
     expect(at.textContent).not.toContain("is not connected");
   });
