@@ -99,6 +99,7 @@ const hub = { person: "p1", state: "idle", down: false, calls: [] as string[] };
 
 beforeEach(() => {
   Object.assign(hub, { person: "p1", state: "idle", down: false, calls: [] });
+  forgetChats();
   sessionStorage.clear();
   localStorage.clear();
   vi.mocked(notify).mockClear();
@@ -115,7 +116,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The open conversation c1 of the person signed in, with eve as `as` says. */
-async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string) {
+async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string, id = "c1") {
   eve.now = {
     messages: [],
     status: "idle",
@@ -138,7 +139,7 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
         <PanelProvider>
           <Looks />
           <Switches
-            first={<Conversation id="c1" saved={saved} reopen={reopen} />}
+            first={<Conversation id={id} saved={saved} reopen={reopen} />}
             then={undefined}
           />
           {beside}
@@ -820,6 +821,41 @@ describe("the box", () => {
     await act(async () => refuse(new TypeError("Failed to fetch")));
     expect(box(at).value).toBe("First\n\nSecond");
     expect(at.textContent).toContain("Cannot reach your agent.");
+  });
+
+  it("sending empties it for good, and the next new conversation starts with an empty one", async () => {
+    const { at, leave } = await open();
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    await type(box(at), "And one more thing");
+    await leave();
+    expect(box((await open({}, undefined, {}, "/", "c2")).at).value).toBe("");
+    expect(box((await open()).at).value).toBe("And one more thing");
+  });
+
+  it("has what did not go through, also when the person had left by then", async () => {
+    const { send, answers } = slowly();
+    const { at, leave } = await open({ send });
+    await attach(at, "a.pdf");
+    await type(box(at), "First");
+    await key(box(at), "Enter");
+    await leave();
+    const again = await open();
+    expect(box(again.at).value).toBe("");
+    await type(box(again.at), "Second");
+    await answers[0]?.refuse();
+    expect(box(again.at).value).toBe("First\n\nSecond");
+    expect(again.at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+  });
+
+  it("a first message the hub never heard of is in the next new conversation", async () => {
+    const { at, leave } = await open();
+    hub.down = true;
+    await type(box(at), "Hello");
+    await key(box(at), "Enter");
+    expect(box(at).value).toBe("Hello");
+    await leave();
+    expect(box((await open({}, undefined, {}, "/", "c2")).at).value).toBe("Hello");
   });
 
   it("is drawn in the panel's foot while the browser fills the page", async () => {

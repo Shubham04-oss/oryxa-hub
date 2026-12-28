@@ -14,7 +14,7 @@ import {
   turns,
 } from "eve/events";
 import { type EveMessage, useEveAgent } from "eve/react";
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
@@ -24,6 +24,8 @@ import { Composer, SeatPicker } from "../composer.tsx";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
+  beginBox,
+  boxOf,
   type FilePart,
   firstLineOf,
   type Held,
@@ -34,11 +36,13 @@ import {
   type Message,
   markGone,
   newChatId,
+  putBack,
   type SavedChat,
   saveChat,
   type To,
   titleOf,
   touchChat,
+  unbeginBox,
 } from "../data/chats.ts";
 import {
   type AppId,
@@ -277,9 +281,6 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return whole;
 }
 
-/** What was in the box of a new conversation as the person left it, and whom it was to. */
-type Unsent = { draft: string; files: FilePart[]; to?: string };
-
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
@@ -288,17 +289,16 @@ export function ChatPage() {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
-  const unsent = useRef<Unsent>(undefined);
   return (
     <>
-      <OpenChat key={open ?? last} id={open ?? last} unsent={unsent} />
+      <OpenChat key={open ?? last} id={open ?? last} />
       <Outlet />
     </>
   );
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undefined> }) {
+function OpenChat({ id }: { id: string }) {
   const { learn } = useAgents();
   const person = useSession().person?.id ?? "";
   const [load, retry] = useLoad(async () => {
@@ -308,7 +308,7 @@ function OpenChat({ id, unsent }: { id: string; unsent: RefObject<Unsent | undef
     return saved;
   });
   if (load.state === "ready") {
-    return <Conversation id={id} saved={load.data} unsent={unsent} reopen={retry} />;
+    return <Conversation id={id} saved={load.data} reopen={retry} />;
   }
   return (
     <section className="chat" data-new>
@@ -324,8 +324,6 @@ export function Conversation(props: {
   saved: SavedChat;
   /** Opens it again as the hub has it now. */
   reopen: () => void;
-  /** Left by the one before, and for the one after. */
-  unsent?: RefObject<Unsent | undefined>;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
 }) {
@@ -359,25 +357,18 @@ export function Conversation(props: {
       notify({ kind: "finished", title, body, chatId: id, id: last.turnId });
     },
   });
+  // Until the hub has it, or something of it waits here.
+  const isNew = useRef(!saved.session && !saved.agent && !heldIn(person, id).length);
+  const [box] = useState(() => boxOf(person, id, isNew.current));
   // What waits in this tab from before. When one of these may have reached the hub already, or a file
   // was too big to keep, only the person can say what to send: all of it is in the box again.
   const [kept] = useState(() => {
     const held = heldIn(person, id);
-    const files = held.flatMap((m) => m.files);
-    const lost = files.filter((f) => !f.data).map((f) => f.filename);
-    return lost.length || held.some(hasGone)
-      ? { held: [], draft: wordsIn(held), files: files.filter((f) => f.data), lost }
-      : { held, draft: "", files: [], lost };
+    if (!held.some((m) => hasGone(m) || m.files.some((f) => !f.data))) return held;
+    putBack(box, held);
+    return [];
   });
-  // Typed to another agent and not sent, so picking this one was putting that right.
-  const [moved] = useState(() => {
-    const was = props.unsent?.current;
-    const isNew = !saved.session && !heldIn(person, id).length;
-    return isNew && was && was.to !== other.id ? was : undefined;
-  });
-  const [draft, setDraft] = useState(moved?.draft ?? kept.draft);
-  const [files, setFiles] = useState<FilePart[]>(moved?.files ?? kept.files);
-  const [lost, setLost] = useState(kept.lost);
+  const { draft, files, lost } = useSyncExternalStore(box.listen, box.now, box.now);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
@@ -432,7 +423,7 @@ export function Conversation(props: {
   // Until the hub has said how the agent is, a message goes, and the hub refuses it if it is off.
   const { off } = other;
   // What was sent while the agent is off, or another one was writing. Nothing of it is at the hub yet.
-  const [held, setHeld] = useState<readonly Held[]>(kept.held);
+  const [held, setHeld] = useState<readonly Held[]>(kept);
   // The one on its way, which the agent shows from then on.
   const [going, setGoing] = useState<string>();
   const [turnOnFailed, setTurnOnFailed] = useState(false);
@@ -504,7 +495,11 @@ export function Conversation(props: {
     });
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
-      await touchChat(id, firstLineOf(message), other.id);
+      await touchChat(id, firstLineOf(message), other.id).catch((error) => {
+        if (isNew.current && !heldIn(person, id).length) unbeginBox(person, id, box);
+        throw error;
+      });
+      isNew.current = false;
       await before;
       const taken = await authed(async () => {
         await makeWay(to.seat);
@@ -541,12 +536,6 @@ export function Conversation(props: {
     }
   }
 
-  /** What did not go through is back in the box, before whatever was typed meanwhile. */
-  const giveBack = (unsent: readonly Message[]) => {
-    setDraft((now) => [wordsIn(unsent), now].filter(Boolean).join("\n\n"));
-    setFiles((now) => [...unsent.flatMap((m) => m.files), ...now]);
-  };
-
   /** Whoever is shown as this is asked, a pick made just before included. */
   const picked = (): To => ({
     seat: answering(pickRef.current, writing()),
@@ -558,10 +547,11 @@ export function Conversation(props: {
     const who = writing();
     const later = off || held.length || stopping.current || (who && who !== to.seat);
     setSendFailure(undefined);
-    setLost([]);
+    beginBox(person, id, box);
+    box.put(() => ({ lost: [] }));
     // Nothing waits, so what is still kept was put back in the box: it is this message now.
     if (!held.length && heldIn(person, id).length) keepHeld(person, id, []);
-    if (!later) return send(message, to).catch(() => giveBack([message]));
+    if (!later) return send(message, to).catch(() => putBack(box, [message]));
     const at = new Date().toISOString();
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
@@ -578,7 +568,7 @@ export function Conversation(props: {
     if (!first || sending.current || agent.status === "resuming") return;
     // Its agent is gone, and what was written to one is not for another: it is the person's to send.
     if (other.ready && first.agent && first.agent !== other.id) {
-      giveBack(held);
+      putBack(box, held);
       setHeld([]);
       return held.forEach(markGone);
     }
@@ -605,7 +595,7 @@ export function Conversation(props: {
       } catch (error) {
         sending.current = false;
         setSendFailure(classify(error));
-        giveBack(all.current);
+        putBack(box, all.current);
         setHeld([]);
         // Still kept, since leaving the page fails it too. It is the person's to send from now on.
         all.current.forEach(markGone);
@@ -615,8 +605,7 @@ export function Conversation(props: {
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
-    setDraft("");
-    setFiles([]);
+    box.put(() => ({ draft: "", files: [] }));
     say({ text: draft.trim(), files });
   };
 
@@ -710,17 +699,6 @@ export function Conversation(props: {
     mac && pick.seat !== "cloud"
       ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke : undefined, pick.lent, until)
       : undefined;
-
-  const unsent = props.unsent;
-  const leaves = useRef<Unsent>(undefined);
-  const begun = saved.session || held.length || agent.messages.length;
-  leaves.current = begun ? undefined : { draft, files, to: other.id };
-  useEffect(
-    () => () => {
-      if (unsent) unsent.current = leaves.current;
-    },
-    [unsent],
-  );
 
   // What their own Claude or Codex asked, which their next message answers.
   const { open } = withAsks(agent.messages, held);
@@ -900,10 +878,12 @@ export function Conversation(props: {
         slot={panel.composerSlot}
         onLeaveSlot={() => panel.setWide(false)}
         draft={draft}
-        onDraft={setDraft}
+        onDraft={(draft) => box.put(() => ({ draft }))}
         files={files}
-        onAttach={(more) => setFiles((now) => [...now, ...more])}
-        onRemove={(index) => setFiles((now) => now.filter((_, n) => n !== index))}
+        onAttach={(more) => box.put(({ files }) => ({ files: [...files, ...more] }))}
+        onRemove={(index) =>
+          box.put(({ files }) => ({ files: files.filter((_, n) => n !== index) }))
+        }
         onSend={sendBox}
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
@@ -1037,12 +1017,6 @@ function OwnNotice(props: {
       );
   }
 }
-
-const wordsIn = (messages: readonly Message[]) =>
-  messages
-    .map((m) => m.text)
-    .filter(Boolean)
-    .join("\n\n");
 
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");

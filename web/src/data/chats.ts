@@ -155,7 +155,7 @@ export function importOldChats(person: string): Promise<void> {
 
 export type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 /** What the person wrote, as it goes to the agent. */
-export type Message = { text: string; files: FilePart[] };
+export type Message = { text: string; files: readonly FilePart[] };
 /** Who answers a message, and where that one works, as picked when Send was pressed. */
 export type To = { seat: Seat; work: Work };
 /** One sent while its agent was off, and when. One kept by an earlier version has no `To`. */
@@ -163,6 +163,80 @@ export type Held = Message & Partial<To> & { id: string; at: string; agent?: str
 
 /** The line a message gives its conversation's title. */
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";
+
+/** What is in a conversation's box; `lost` names the files that have to be attached again. */
+export type InBox = { draft: string; files: readonly FilePart[]; lost: readonly string[] };
+/** The box of one conversation, which outlives the page it is drawn on. */
+export type Box = {
+  now(): InBox;
+  put(change: (now: InBox) => Partial<InBox>): void;
+  /** Calls back whenever it changes; returns the way to stop listening. */
+  listen(listener: () => void): () => void;
+  /** The held messages that were put in it, so none is put there twice. */
+  given: Set<string>;
+};
+
+// ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was
+// sent and waits is kept through one, below.
+const boxes = new Map<string, Box>();
+// Under whose it is, as the held messages are. Those that have not begun share one, under no id: they
+// are on no list, so the next new one is the only way back to what was typed.
+const boxKey = (person: string, id = "") => `${encodeURIComponent(person)}:${id}`;
+
+export function boxOf(person: string, id: string, isNew: boolean): Box {
+  const key = boxKey(person, isNew ? undefined : id);
+  const kept = boxes.get(boxKey(person, id)) ?? boxes.get(key);
+  if (kept) return kept;
+  let now: InBox = { draft: "", files: [], lost: [] };
+  const listening = new Set<() => void>();
+  const box: Box = {
+    now: () => now,
+    put(change) {
+      now = { ...now, ...change(now) };
+      for (const listener of listening) listener();
+    },
+    listen(listener) {
+      listening.add(listener);
+      return () => listening.delete(listener);
+    },
+    given: new Set(),
+  };
+  boxes.set(key, box);
+  return box;
+}
+
+/** The conversation begins, so its box is its own and the next new one gets another. */
+export function beginBox(person: string, id: string, box: Box): void {
+  if (boxes.get(boxKey(person)) === box) boxes.delete(boxKey(person));
+  boxes.set(boxKey(person, id), box);
+}
+
+/** It did not begin after all. */
+export function unbeginBox(person: string, id: string, box: Box): void {
+  // Not one that signing out took away, nor over what was typed in another new one since.
+  if (boxes.get(boxKey(person, id)) !== box || boxes.has(boxKey(person))) return;
+  boxes.delete(boxKey(person, id));
+  boxes.set(boxKey(person), box);
+}
+
+const wordsIn = (messages: readonly Message[]) =>
+  messages
+    .map((m) => m.text)
+    .filter(Boolean)
+    .join("\n\n");
+
+/** Puts messages back in the box, before what is there. A file without its data is only named. */
+export function putBack(box: Box, messages: readonly (Message & { id?: string })[]): void {
+  const back = messages.filter(({ id }) => !id || !box.given.has(id));
+  if (!back.length) return;
+  for (const { id } of back) if (id) box.given.add(id);
+  const files = back.flatMap((m) => m.files);
+  box.put((now) => ({
+    draft: [wordsIn(back), now.draft].filter(Boolean).join("\n\n"),
+    files: [...files.filter((f) => f.data), ...now.files],
+    lost: [...now.lost, ...files.filter((f) => !f.data).map((f) => f.filename)],
+  }));
+}
 
 // Held messages wait in this tab alone, so a reload keeps them and closing the tab leaves nothing.
 // Each under whose it is: the next person to sign in in this tab is not who wrote it.
@@ -229,11 +303,13 @@ export const markGone = ({ id }: Held) =>
   localStorage.setItem(GONE, JSON.stringify([...gone(), id].slice(-50)));
 
 /**
- * Called on sign-out. Removes what waits to be sent, and the copy of the list and its conversations
+ * Called on sign-out. Removes what is typed and what waits to be sent, and the copy of the list and its conversations
  * that earlier versions of this app kept in the browser, for every person, so none outlives a
  * sign-out.
  */
 export function forgetChats(): void {
+  // A page still open keeps only its own hold of one, which nothing finds again.
+  boxes.clear();
   const all = [() => removeOld(OLD), () => removeOld(GONE), () => removeOld(HELD, sessionStorage)];
   // Each on its own: a browser that will not remove one must not stop the rest, or the sign-out.
   for (const forget of all)
