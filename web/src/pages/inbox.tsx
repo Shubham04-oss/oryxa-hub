@@ -61,7 +61,7 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
   call: tool ? { callId: id, name: tool } : undefined,
 });
 
-// Long enough to see that the card is another one, short enough not to be in the way.
+// Long enough to see that the card is another one, or moved, short enough not to be in the way.
 const SEEN_MS = 700;
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
@@ -69,18 +69,32 @@ export function OpenItemCard(props: {
   item: OpenItem;
   /** How many wait behind it, for the edges of the next two. */
   behind?: number;
+  /** Changes with whatever moves the card on the page: a press meant for what was there is not for it. */
+  moved?: string | boolean;
   state?: AnswerState;
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
-  const [seen, setSeen] = useState(false);
+  const [held, setHeld] = useState<"new" | "moved" | undefined>("new");
+  const [moved, setMoved] = useState(props.moved);
+  if (moved !== props.moved) {
+    setMoved(props.moved);
+    setHeld(held ?? "moved");
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: starts again with every move.
   useEffect(() => {
-    const soon = setTimeout(() => setSeen(true), SEEN_MS);
+    const soon = setTimeout(() => setHeld(undefined), SEEN_MS);
     return () => clearTimeout(soon);
-  }, []);
+  }, [props.moved]);
   return (
     <div className="section">
-      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} inert={!seen}>
+      <div
+        className="deck"
+        data-more={Math.min(props.behind ?? 0, 2)}
+        // Not when it moved: that would take the keyboard from words being typed in it.
+        inert={held === "new"}
+        style={{ pointerEvents: held && "none" }}
+      >
         <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
@@ -127,9 +141,13 @@ function Items(props: {
   const [item, show] = useShown(open, props.states);
   const [place, kept] = useKeyboardKept();
   const detail = useRef<HTMLDivElement>(null);
+  const [picks, setPicks] = useState(0);
   // In a small window it is under the list, which may be longer than the page is high.
   const pick = (one: OpenItem) => {
-    flushSync(() => show(one));
+    flushSync(() => {
+      show(one);
+      setPicks(picks + 1);
+    });
     inView(detail.current);
   };
   return (
@@ -194,6 +212,8 @@ function Items(props: {
           <OpenItemCard
             key={item.id}
             item={item}
+            // Into view, or with the list above it.
+            moved={`${picks} ${open.length}`}
             state={props.states[item.id]}
             onAnswer={(given) => props.onAnswer(item.id, given)}
           />

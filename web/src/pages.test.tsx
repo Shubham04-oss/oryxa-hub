@@ -360,6 +360,54 @@ describe("inbox", () => {
     }
   });
 
+  it("one that moved takes no press meant for what was there, and keeps what is typed in it", async () => {
+    const look = holdTime();
+    const [first, last] = [item, { ...item, id: "i3", prompt: "Delete everything?" }];
+    const open = [first, question, last];
+    for (const [route, Page, data] of pages) {
+      const routes: Record<string, unknown> = { [route]: data(open) };
+      fakeHub(routes);
+      const page = await draw(<Page />);
+      const deck = () => page.querySelector<HTMLElement>(".deck");
+      const held = () => deck()?.style.pointerEvents === "none";
+      const field = () => page.querySelector(".deck :is(textarea, input:not([type=radio]))");
+      const read = async (items: OpenItem[]) => {
+        routes[route] = data(items);
+        await act(async () => void dispatchEvent(new Event("focus")));
+      };
+      const pick =
+        Page === TodayPage
+          ? () => press("button", "Next", page)
+          : () => press("button", "Which project first?2 h", page);
+      await look();
+      await pick();
+      expect(held()).toBe(true);
+      await look();
+      expect(held()).toBe(false);
+      const words = field() as HTMLInputElement;
+      await act(async () => words.focus());
+      await type(words, "The hub");
+      // Its row again, which brings it into view: the second press of two is over the card by then.
+      if (Page === InboxPage) {
+        await pick();
+        expect(held()).toBe(true);
+        await look();
+      }
+      // Another is answered elsewhere, or comes: a row above it, or Previous and Next, with it.
+      for (const items of [open.slice(1), [question], open]) {
+        expect(held()).toBe(false);
+        await read(items);
+        expect(page.querySelector(".ask h2")?.textContent).toBe("Which project first?");
+        expect(held()).toBe(Page === InboxPage || items.length !== 2);
+        // The keyboard is not where the pointer is, and may be in it.
+        expect(deck()?.inert).toBeFalsy();
+        await look();
+      }
+      expect(field()).toBe(words);
+      expect(words.value).toBe("The hub");
+    }
+  });
+
   it("keeps the keyboard's place when what it answered goes", async () => {
     const look = holdTime();
     for (const [route, Page, data] of pages) {

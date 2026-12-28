@@ -197,6 +197,8 @@ function Waiting(props: {
             key={item.id}
             item={item}
             behind={others}
+            // Previous and Next are higher than the heading they stand beside.
+            moved={others > 0}
             state={props.states[item.id]}
             onAnswer={(given) => props.onAnswer(item.id, given)}
           />
