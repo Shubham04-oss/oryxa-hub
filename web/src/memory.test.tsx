@@ -7,7 +7,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { MemoryItem } from "./data/memory.ts";
-import { MemoryTab } from "./pages/memory.tsx";
+import { MemoryPage, MemoryTab } from "./pages/memory.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import { router } from "./router.tsx";
 import {
@@ -61,7 +61,7 @@ function StatefulMemoryTab({ initial = sampleMemories }: { initial?: readonly Me
   const [items, setItems] = useState<readonly MemoryItem[]>(initial);
   return (
     <MemoryTab
-      load={ready(items)}
+      load={ready({ memories: items })}
       retry={noop}
       onUpdate={(change) => setItems((prev) => change(prev))}
       timeZone="Asia/Kolkata"
@@ -97,7 +97,9 @@ describe("MemoryTab states and rendering", () => {
       "Not available.",
     );
 
-    const empty = await draw(<MemoryTab load={ready([])} retry={noop} onUpdate={noop} />);
+    const empty = await draw(
+      <MemoryTab load={ready({ memories: [] })} retry={noop} onUpdate={noop} />,
+    );
     expect(empty.textContent).toContain("Nothing yet. It saves what matters as you talk.");
     expect(named("button", "Forget everything", empty)).toBeUndefined();
   });
@@ -482,6 +484,62 @@ describe("MemoryTab interactions and focus retention", () => {
     );
     expect(methods).toEqual(["DELETE /eve/v1/hub/memories"]);
     expect(document.activeElement).toBe(at.querySelector("h2"));
+  });
+});
+
+describe("the list, as the hub has it", () => {
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+
+  it("says when there are more than it shows, and not otherwise", async () => {
+    let more = true;
+    vi.stubGlobal("fetch", async () => Response.json({ memories: sampleMemories, more }));
+    const at = await draw(<MemoryPage />);
+    await settle();
+    expect(at.textContent).toContain("There are more than these.");
+    more = false;
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await settle();
+    expect(at.textContent).not.toContain("There are more than these.");
+  });
+
+  it("does not bring back a deleted memory from a list asked for before", async () => {
+    const lists: ((response: Response) => void)[] = [];
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) =>
+      init?.method === "DELETE"
+        ? Promise.resolve(Response.json({ ok: true }))
+        : new Promise<Response>((done) => lists.push(done)),
+    );
+    const answer = (n: number) =>
+      act(async () => lists[n]?.(Response.json({ memories: sampleMemories })));
+    const at = await draw(<MemoryPage />);
+    await answer(0);
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await press("button", "Delete memory", at);
+    await settle();
+    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
+    await answer(1);
+    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
+  });
+
+  it("shows what is left when Forget everything fails half way", async () => {
+    let left: readonly MemoryItem[] = sampleMemories;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "DELETE") return Response.json({ memories: left });
+      left = [sampleMemories[1]];
+      return Response.json({ ok: false, code: "memory_unavailable" }, { status: 502 });
+    });
+    const at = await draw(<MemoryPage />);
+    await settle();
+    await press("button", "Forget everything", at);
+    await settle();
+    await press(
+      "button",
+      "Forget everything",
+      document.querySelector("[role=alertdialog]") as Element,
+    );
+    await settle();
+    expect(at.textContent).toContain("Could not forget everything right now. Try again.");
+    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
   });
 });
 

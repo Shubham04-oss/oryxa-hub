@@ -8,7 +8,7 @@ import { type ReactNode, useState } from "react";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole } from "../data/auth.ts";
 import type { ConnectedApp } from "../data/connections.ts";
-import type { MemoryItem } from "../data/memory.ts";
+import type { Memories, MemoryItem } from "../data/memory.ts";
 import {
   deleteData,
   exportData,
@@ -131,7 +131,7 @@ export function SettingsView(props: {
   apps?: Load<readonly ConnectedApp[]>;
   retryApps?: () => void;
   onUpdateApps?: (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => void;
-  memories?: Load<readonly MemoryItem[]>;
+  memories?: Load<Memories>;
   retryMemories?: () => void;
   onUpdateMemories?: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   openUrl?: (url: string) => void;

@@ -226,8 +226,8 @@ forwarded.
   cannot be resolved or `HUB_MEMORY_ID` is unset, memory turns off cleanly and never falls back to a
   shared scope. `"Forget everything"` and removing a team member delete every memory record under
   the person's prefix **and** purge all raw conversational events (`ListSessions` → `ListEvents` →
-  `DeleteEvent`); stored records and source events are removed immediately, though already-queued
-  AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
+  `DeleteEvent`); the records are gone before the answer, the events in the minutes after it, and
+  already-queued AWS extraction jobs can take ~1 minute to settle. AgentCore Memory is provisioned in Mumbai
   (`ap-south-1`), with the AWS caveat that built-in extraction strategies may process memory text
   via Asia-Pacific cross-region Bedrock inference profiles.
 
@@ -486,7 +486,7 @@ The operator public key is configuration, not a secret.
   extracted `/facts/` and `/preferences/` records (unwrapping preference JSON and preserving
   sub-namespaces on edit), `person__forget` never bulk-deletes query results and deletes only
   explicit IDs, `seenAddress()` ignores URLs inside recalled memory, capture filters injected/tool
-  content, skips forget turns and turns with no new user message (including Mac sleep-resume
+  content and all the agent said, skips briefs, remember and forget turns, and turns with no new user message (including Mac sleep-resume
   `reply()` turns) and deduplicates by `operationId`, `HUB_MEMORY_ENDPOINT` rejects non-loopback
   hosts, recall/capture fail open without logging content, and `"Forget everything"` /
   `member.removed` delete both stored records and paginated raw events (`test/memory.test.ts`).
