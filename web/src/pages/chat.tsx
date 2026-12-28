@@ -533,7 +533,8 @@ export function Conversation(props: {
     try {
       // The list entry exists before send(), so a reload right after still finds this conversation.
       await touchChat(id, firstLineOf(message), other.id).catch((error) => {
-        if (isNew.current && !heldIn(person, id).length) home.current = unbeginBox(person, id, box);
+        if (isNew.current && !heldIn(person, id).length)
+          home.current = unbeginBox(person, id, home.current);
         throw error;
       });
       isNew.current = false;

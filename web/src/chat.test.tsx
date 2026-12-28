@@ -965,6 +965,27 @@ describe("the box", () => {
     expect(box((await open()).at).value).toBe("Hello\n\nAnd this\n\nSomething else");
   });
 
+  it("two first messages that fail once New chat was pressed are both in the next new one", async () => {
+    const usual = globalThis.fetch;
+    const refuse: (() => void)[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Promise((_, reject) => refuse.push(() => reject(new TypeError("away"))))
+        : usual(url, init),
+    );
+    const { at, leave } = await open();
+    for (const words of ["First", "Second"]) {
+      await type(box(at), words);
+      await key(box(at), "Enter");
+    }
+    await leave();
+    const next = await open({}, undefined, {}, "/", "c2");
+    await act(async () => {
+      for (const no of refuse) no();
+    });
+    expect(box(next.at).value.split("\n\n").sort()).toEqual(["First", "Second"]);
+  });
+
   describe("left before the hub has answered, which has eve drop the request", () => {
     const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
     const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
