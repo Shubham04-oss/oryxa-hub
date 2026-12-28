@@ -332,12 +332,27 @@ export function ChatPage() {
   );
 }
 
+/** For someone who was removed from the team: only the way out is offered. */
+function NotInTeam(props: { onSignOut: () => void }) {
+  return (
+    <section className="chat" data-new>
+      <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
+        You are no longer in this team.
+      </Notice>
+    </section>
+  );
+}
+
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
 function OpenChat({ id }: { id: string }) {
   const { learn } = useAgents();
-  const person = useSession().person?.id ?? "";
+  const { person: { id: person = "" } = {}, signOut } = useSession();
   const [load, retry] = useLoad(async () => {
-    const saved = await loadChat(id);
+    const saved = await loadChat(id).catch((error) => {
+      if (isCode(error, "person_removed")) return undefined;
+      throw error;
+    });
+    if (!saved) return;
     // The hub has not heard of one whose first message still waits here.
     learn(id, saved.agent ?? heldIn(person, id)[0]?.agent);
     return saved;
@@ -348,6 +363,7 @@ function OpenChat({ id }: { id: string }) {
     if (away) frameChanged();
   }, [away]);
   if (load.state === "ready") {
+    if (!load.data) return <NotInTeam onSignOut={signOut} />;
     return <Conversation id={id} saved={load.data} reopen={retry} />;
   }
   return (
@@ -1790,14 +1806,7 @@ export function ChatView(props: {
     return by === lines[index - 1]?.by ? undefined : by;
   };
   // Removed from the organization: nothing here works any more, and retrying will not help.
-  if (props.failure === "removed")
-    return (
-      <section className="chat" data-new>
-        <Notice role="alert" quiet={{ label: "Sign out", onPick: props.onSignOut }}>
-          You are no longer in this team.
-        </Notice>
-      </section>
-    );
+  if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
   // The row's own words, or the card, replace "Working".

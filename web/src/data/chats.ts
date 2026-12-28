@@ -43,15 +43,52 @@ const unlisted =
     throw error;
   };
 
-/** Newest first: the hub's, and the new ones it has not heard of, whose first message waits in this tab. */
-export async function listChats(person: string): Promise<ChatSummary[]> {
-  const { conversations } = await hub<{ conversations: ChatSummary[] }>("GET", "conversations");
-  const listed = new Set(conversations.map(({ id }) => id));
+/** The chats of one person as far as they are read. */
+export type ChatList = {
+  person: string;
+  /** Newest first: the hub's, and the new ones it has not heard of, whose first message waits in this tab. */
+  chats: readonly ChatSummary[];
+  /** The hub's alone. */
+  read: readonly ChatSummary[];
+  /** Where the older ones go on; unset when these are all. */
+  next?: string;
+  /** Some older ones are read, so what falls off the hub's newest page stays. */
+  isLong?: boolean;
+};
+export type ChatPage = { conversations: readonly ChatSummary[]; next?: string };
+
+/** Reads older chats until there is one that `counts`. */
+export type ReadOlder = (counts: (chat: ChatSummary) => boolean) => Promise<void>;
+
+/** The hub's newest, or those that come after `before`. */
+export const listChats = (before?: string) =>
+  hub<ChatPage>("GET", `conversations${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+
+const activeAt = ({ lastActive }: ChatSummary) => Date.parse(lastActive);
+// Two of the same moment stay as they came, which is the hub's order.
+const newestFirst = (chats: readonly ChatSummary[]) =>
+  [...chats].sort((a, b) => activeAt(b) - activeAt(a));
+
+/** `list` with a page more: the newest ones again, or some `older` ones. */
+export function withPage(
+  person: string,
+  list: ChatList | undefined,
+  page: ChatPage,
+  older = false,
+): ChatList {
+  // Another person's is never carried over.
+  const now = list?.person === person ? list : undefined;
+  const isLong = older || !!now?.isLong;
+  const had = isLong ? (now?.read ?? []) : [];
+  // One that was written in since is in both: the newest page has it as it is now.
+  const [first, then] = older ? [had, page.conversations] : [page.conversations, had];
+  const ids = new Set(first.map(({ id }) => id));
+  const read = newestFirst([...first, ...then.filter(({ id }) => !ids.has(id))]);
+  const next = older || !isLong ? page.next : now?.next;
+  const listed = new Set(read.map(({ id }) => id));
   const waiting = heldChats(person).filter(({ id }) => !listed.has(id));
-  if (!waiting.length) return conversations;
-  return [...waiting, ...conversations].sort(
-    (a, b) => Date.parse(b.lastActive) - Date.parse(a.lastActive),
-  );
+  const chats = waiting.length ? newestFirst([...waiting, ...read]) : read;
+  return { person, chats, read, next, isLong };
 }
 
 export function newChatId(): string {
