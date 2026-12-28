@@ -600,6 +600,31 @@ describe("a person's connected apps", needsDatabase, () => {
     assert.equal((await rows()).filter(({ live }) => live).length, 1);
   });
 
+  test("the last step is tried twice, since the link that led to it is used up", async () => {
+    const real = globalThis.fetch;
+    const finish = async (failures: number) => {
+      const sessionUri = await ada.start("notion");
+      let tries = 0;
+      const failing = mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) =>
+        args[1]?.method === "PATCH" && ++tries <= failures
+          ? new Response("busy", { status: 503 })
+          : real(...args),
+      );
+      try {
+        const { status } = await ada.call("completeConnection", { body: { sessionUri } });
+        return [status, tries];
+      } finally {
+        failing.mock.restore();
+      }
+    };
+    assert.deepEqual(await finish(1), [200, 2]);
+    assert.equal((await ada.states()).notion, "connected");
+    assert.deepEqual(await finish(2), [502, 2]);
+    // One that never finished leaves the live one as it was.
+    assert.equal((await ada.states()).notion, "connected");
+    await ada.call("disconnect", { app: "notion" });
+  });
+
   test("finishing a link that something else settled meanwhile changes nothing", async () => {
     const real = globalThis.fetch;
     /** Finishes a link while `meanwhile` happens between Composio's yes and the hub's row. */
