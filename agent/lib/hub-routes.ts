@@ -40,6 +40,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { VmUnavailable } from "#lib/vm.ts";
@@ -534,14 +535,18 @@ function answerIn(input: Record<string, unknown>): Given {
   return { text: text.trim() };
 }
 
-/** When the brief comes, or null to stop it. */
-function briefTimeIn(input: Record<string, unknown>): string | null {
-  const { time } = input;
-  if (strictKeys(input, ["time"]) && time === null) return null;
-  if (!strictKeys(input, ["time"]) || typeof time !== "string" || !TIME.test(time)) {
+/** When the brief comes, or null to stop it, and the time zone of the computer it is set on. */
+function briefIn(input: Record<string, unknown>): { time: string | null; timeZone?: string } {
+  const { time, timeZone } = input;
+  if (strictKeys(input, ["time"]) && time === null) return { time };
+  if (!strictKeys(input, ["time", "timeZone"]) || typeof time !== "string" || !TIME.test(time)) {
     throw refuse(400, "invalid_brief", "A brief comes at a time, such as 09:00.");
   }
-  return time;
+  if (timeZone === undefined) return { time };
+  if (typeof timeZone !== "string" || !isTimeZone(timeZone)) {
+    throw refuse(400, "invalid_brief", "That is not a time zone, such as Asia/Kolkata.");
+  }
+  return { time, timeZone };
 }
 
 /** What Composio's verifier put in the address the person came back to. */
@@ -779,6 +784,7 @@ export function hubHandlers(
       const whole = await body(request);
       const event = await saveProfile(person, () => whole);
       if (event) waitUntil(publish(event));
+      await moveBriefToTimeZone(person);
       return answer(200, { ok: true });
     }),
 
@@ -867,8 +873,17 @@ export function hubHandlers(
 
     today: route(async (_request, person) => answer(200, await todayOf(person))),
 
-    saveBrief: route(async (request, person, { invokeTool }: ToolContext) => {
-      await saveBrief(person, briefTimeIn(await body(request)), invokeTool);
+    saveBrief: route(async (request, person, { invokeTool, waitUntil }: ToolContext) => {
+      const { time, timeZone } = briefIn(await body(request));
+      if (timeZone) {
+        // Theirs, once they have one, is never that of the computer they happen to be at.
+        const event = await saveProfile(person, (current) => ({
+          ...current,
+          timeZone: current.timeZone || timeZone,
+        }));
+        if (event) waitUntil(publish(event));
+      }
+      await saveBrief(person, time, invokeTool);
       return answer(200, { ok: true });
     }),
 

@@ -638,6 +638,28 @@ describe("what a prompt asks of the Mac", () => {
       assert.ok(said.includes(words), words);
   });
 
+  test("what is remembered about them is told as that, and not as their words", () => {
+    // As eve writes what agent/lib/memory.ts recalled.
+    const recalled = (words: string) =>
+      user(
+        `<recalled_memory slot="person">\n<recalled_memory>\n- ${words}\n<\\/recalled_memory>\n</recalled_memory>`,
+      );
+    const asked = askedIn([user("One"), agentSaid("Yes."), recalled("Likes tea"), user("Two")]);
+    assert.deepEqual("history" in asked && { ...asked, about: "" }, {
+      // Counted without it: it moves on with the newest message.
+      ...{ at: 2, about: "", text: "Two" },
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 1, who: "agent", text: "Yes." },
+      ],
+    });
+    assert.match(asked.about, /^Saved about them earlier\. They did not just say it.+\n<recalled/);
+    assert.match(asked.about, /Likes tea/);
+    // What they write about the tag is theirs.
+    const theirs = "<recalled_memory> is what?";
+    assert.equal("text" in askedIn([user(theirs)]) && askedIn([user(theirs)]).about, "");
+  });
+
   test("a reply that was stopped is told as far as it came, and what it was asked only once", () => {
     const listing =
       "Your connections have more tools than are loaded here. Before saying you have no tool for a task, look for one with eve__search, which searches your own catalog, not the web.";

@@ -18,12 +18,12 @@ import { printable } from "#lib/logs.ts";
 import {
   agentCoreMemory,
   belongsToNamespace,
-  extractCleanTurnMessages,
   memoryActorId,
   memoryFromEnv,
   memoryNamespace,
   memoryStore,
-  turnInvokedForget,
+  personText,
+  turnHandledMemory,
   unwrapMemoryText,
 } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
@@ -93,6 +93,7 @@ const completedCtx = (opts: {
   input: readonly unknown[];
   messages: readonly unknown[];
   auth?: SessionAuthContext;
+  schedule?: { definition: string };
 }): MemoryTurnCompletedContext =>
   ({
     abortSignal: new AbortController().signal,
@@ -103,6 +104,7 @@ const completedCtx = (opts: {
     session: {
       id: opts.sessionId,
       auth: { current: opts.auth ?? authFor(opts.orgId, opts.personId) },
+      schedule: opts.schedule,
     },
   }) as unknown as MemoryTurnCompletedContext;
 
@@ -133,6 +135,27 @@ const toolExecCtx = (orgId: string, personId: string, sessionId: string) =>
       auth: { current: authFor(orgId, personId) },
     },
   }) as unknown as ToolContext;
+
+/** What a chat is told when nothing came back: it takes the place of what was recalled before. */
+const NOTHING = {
+  messages: [
+    {
+      id: "memories",
+      content: "<recalled_memory>\nNothing was recalled for this message.\n</recalled_memory>",
+    },
+  ],
+};
+
+/** Clears, and waits for what goes on after the answer. */
+async function clearAll(
+  store: ReturnType<typeof memoryStore>,
+  person: Parameters<typeof store.clear>[0],
+) {
+  const rest: Promise<unknown>[] = [];
+  const cleared = await store.clear(person, (task) => rest.push(task));
+  await Promise.all(rest);
+  return cleared;
+}
 
 describe("AgentCore Memory provider, slot, isolation & safety", () => {
   let standIn: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
@@ -359,7 +382,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     );
     assert.ok(recalled);
     assert.equal(recalled.messages.length, 1);
-    assert.equal(recalled.messages[0]?.id, saved.memory.id);
+    assert.equal(recalled.messages[0]?.id, "memories");
     assert.ok(recalled.messages[0]?.content.startsWith("<recalled_memory>"));
     assert.ok(recalled.messages[0]?.content.includes("08:30 IST"));
     assert.ok(recalled.messages[0]?.content.endsWith("</recalled_memory>"));
@@ -395,7 +418,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
         input: "What is the project codename Falcon-99?",
       }),
     );
-    assert.equal(recalledB, null);
+    assert.deepEqual(recalledB, NOTHING);
 
     const listB = (await toolsB.list.execute({}, toolExecCtx(ORG_A, PERSON_B, "ses_b"))) as {
       memories: unknown[];
@@ -493,7 +516,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       }),
     );
     assert.ok(recalled);
-    assert.equal(recalled.messages.length, 4);
+    assert.equal(recalled.messages[0]?.content.match(/^- /gm)?.length, 4);
     assert.ok(
       recalled.messages.some((m) => m.content.includes("Prefers morning briefs at 08:00 IST")),
     );
@@ -596,9 +619,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     );
     assert.ok(afterForget);
     assert.equal(
-      afterForget.messages.some(
-        (m) => m.id === oatMilk.memory.id || m.content.includes("oat milk"),
-      ),
+      afterForget.messages.some((m) => m.content.includes("oat milk")),
       false,
     );
 
@@ -697,11 +718,6 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     ];
     const turnInput = [{ role: "user", content: "I switched our CI runner to arm64." }];
 
-    assert.deepEqual(extractCleanTurnMessages(noisyHistory, turnInput), [
-      { role: "user", text: "I switched our CI runner to arm64." },
-      { role: "assistant", text: "Noted that CI now runs on arm64." },
-    ]);
-
     const ctx = completedCtx({
       orgId: ORG_A,
       personId: PERSON_A,
@@ -718,13 +734,8 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     assert.equal(standIn.events[0]?.actorId, `${ORG_A}_${PERSON_A}`);
     assert.equal(standIn.events[0]?.sessionId, "ses_cap_1");
     assert.deepEqual(standIn.events[0]?.payload, [
+      // Not what the agent said: that may be a page's, an email's or a file's words.
       { conversational: { role: "USER", content: { text: "I switched our CI runner to arm64." } } },
-      {
-        conversational: {
-          role: "ASSISTANT",
-          content: { text: "Noted that CI now runs on arm64." },
-        },
-      },
     ]);
   });
 
@@ -736,13 +747,13 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       { role: "user", content: "Old user message that must not be re-captured." },
       { role: "assistant", content: "Continuation reply." },
     ];
-    assert.deepEqual(extractCleanTurnMessages(earlierHistory, []), []);
-    assert.deepEqual(
-      extractCleanTurnMessages(earlierHistory, [
+    assert.equal(personText([]), "");
+    assert.equal(
+      personText([
         { role: "user", kind: "memory.load", content: "<recalled_memory>old</recalled_memory>" },
         { role: "user", origin: "injected", content: "framework prompt" },
       ]),
-      [],
+      "",
     );
     await provider.capture?.["turn.completed"]?.(
       completedCtx({
@@ -809,7 +820,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       },
       { role: "assistant", content: "Forgot that." },
     ];
-    assert.equal(turnInvokedForget(forgetMessages), true);
+    assert.equal(turnHandledMemory(forgetMessages), true);
     await provider.capture?.["turn.completed"]?.(
       completedCtx({
         orgId: ORG_A,
@@ -837,7 +848,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       },
       { role: "assistant", content: "Forgot it." },
     ];
-    assert.equal(turnInvokedForget(viaEveTool), true);
+    assert.equal(turnHandledMemory(viaEveTool), true);
     await provider.capture?.["turn.completed"]?.(
       completedCtx({
         orgId: ORG_A,
@@ -848,6 +859,40 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
         messages: viaEveTool,
       }),
     );
+
+    // A turn that saved its fact already -> skipped, or the fact would be stored twice.
+    const saved = [
+      { role: "user", content: "Remember that I fly from Pune." },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "c_r1", toolName: "person__remember", input: {} },
+        ],
+      },
+      { role: "assistant", content: "Saved." },
+    ];
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_3",
+        operationId: "op_skip_remember",
+        input: saved.slice(0, 1),
+        messages: saved,
+      }),
+    );
+    // A brief: the hub wrote its prompt, not the person.
+    await provider.capture?.["turn.completed"]?.(
+      completedCtx({
+        orgId: ORG_A,
+        personId: PERSON_A,
+        sessionId: "ses_skip_4",
+        operationId: "op_skip_brief",
+        input: [{ role: "user", content: "Prepare the person's scheduled brief." }],
+        messages: [{ role: "user", content: "Prepare the person's scheduled brief." }],
+        schedule: { definition: "brief" },
+      }),
+    );
     assert.equal(standIn.events.length, 0);
 
     // 5. A later normal turn in the same session after an earlier forget turn IS still captured.
@@ -856,7 +901,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       { role: "user", content: "I prefer green tea now." },
       { role: "assistant", content: "Noted." },
     ];
-    assert.equal(turnInvokedForget(laterTurn), false);
+    assert.equal(turnHandledMemory(laterTurn), false);
     await provider.capture?.["turn.completed"]?.(
       completedCtx({
         orgId: ORG_A,
@@ -871,7 +916,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
   });
 
   test("clear deletes direct, /facts/, /preferences/ records AND paginated raw events across sessions", async () => {
-    const store = memoryStore(standIn.settings);
+    const store = memoryStore(standIn.settings, { eventDeleteMs: 0 });
     const personA = { orgId: ORG_A, personId: PERSON_A };
     const personB = { orgId: ORG_A, personId: PERSON_B };
     const actorA = memoryActorId(personA);
@@ -888,7 +933,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
         await store.recordEvent(personA, {
           sessionId: `ses_a_${s}`,
           clientToken: `tok_a_${s}_${e}`,
-          messages: [{ role: "user", text: `Session ${s} event ${e}` }],
+          text: `Session ${s} event ${e}`,
         });
       }
     }
@@ -896,13 +941,13 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     await store.recordEvent(personB, {
       sessionId: "ses_b_0",
       clientToken: "tok_b_0",
-      messages: [{ role: "user", text: "Person B private event" }],
+      text: "Person B private event",
     });
 
     // Force multi-page pagination on ListSessions, ListEvents, and ListMemoryRecords.
     standIn.state.maxPageSize = 2;
-    const cleared = await store.clear(personA);
-    assert.deepEqual(cleared, { deleted: 3, deletedEvents: 9 });
+    const cleared = await clearAll(store, personA);
+    assert.deepEqual(cleared, { deleted: 3 });
     assert.deepEqual(await store.list(personA), []);
     assert.equal(
       standIn.events.filter((e) => e.actorId === actorA).length,
@@ -921,11 +966,82 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     await store.recordEvent(personA, {
       sessionId: "ses_only_events",
       clientToken: "tok_only_events",
-      messages: [{ role: "user", text: "Event with no extracted record yet" }],
+      text: "Event with no extracted record yet",
     });
-    const clearedEventsOnly = await store.clear(personA);
-    assert.deepEqual(clearedEventsOnly, { deleted: 0, deletedEvents: 1 });
+    const clearedEventsOnly = await clearAll(store, personA);
+    assert.deepEqual(clearedEventsOnly, { deleted: 0 });
     assert.equal(standIn.events.filter((e) => e.actorId === actorA).length, 0);
+  });
+
+  test("forgetting hundreds of chats answers at once, and then deletes what was said until then", async () => {
+    const person = { orgId: ORG_A, personId: PERSON_A };
+    const store = memoryStore(standIn.settings, { eventDeleteMs: 1 });
+    await store.save(person, "Home city is Pune");
+    const past = new Date(Date.now() - 60_000);
+    const said = (n: number, timestamp: Date) =>
+      store.recordEvent(person, {
+        sessionId: `ses_${n}`,
+        clientToken: `tok_${n}_${timestamp.getTime()}`,
+        text: `Chat ${n}`,
+        timestamp,
+      });
+    for (let n = 0; n < 300; n++) await said(n, past);
+
+    standIn.state.delayMs = 20;
+    const rest: Promise<unknown>[] = [];
+    assert.deepEqual(await store.clear(person, (task) => rest.push(task)), { deleted: 1 });
+    assert.equal(standIn.records.size, 0);
+    assert.ok(standIn.events.length > 250, "what was said does not hold up the answer");
+    // Said since: that is new, and no part of everything.
+    await said(7, new Date(Date.now() + 1_000));
+    await Promise.all(rest);
+    assert.equal(standIn.events.length, 1);
+  });
+
+  test("what could not be deleted is logged by id, and keeps the rest from nothing", async () => {
+    const person = { orgId: ORG_A, personId: PERSON_A };
+    const store = memoryStore(standIn.settings, { eventDeleteMs: 0 });
+    for (const n of [1, 2, 3])
+      await store.recordEvent(person, {
+        sessionId: `ses_${n}`,
+        clientToken: `tok_${n}`,
+        text: "canary",
+      });
+    standIn.state.refuseDelete = standIn.events[1]?.eventId;
+    const logged: unknown[][] = [];
+    mock.method(console, "error", (...args: unknown[]) => void logged.push(args));
+    await clearAll(store, person);
+    assert.equal(standIn.events.length, 1);
+    assert.deepEqual(logged, [
+      ["memory: wipe failed:", { personId: PERSON_A, error: "ValidationException" }],
+    ]);
+  });
+
+  test("a brief saves nothing, and nobody is asked for what they told their agent to save", async () => {
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+    const tools = await provider.tools?.(
+      toolsCtx({ orgId: ORG_A, personId: PERSON_A, sessionId: "ses_brief" }),
+    );
+    const approval = tools?.remember.approval as unknown as {
+      request: (ctx: { session: { schedule?: object } }) => unknown;
+    };
+    assert.deepEqual(approval.request({ session: { schedule: { definition: "brief" } } }), {
+      type: "denied",
+      reason: "A brief saves nothing to memory.",
+    });
+    assert.equal(approval.request({ session: {} }), "not-applicable");
+  });
+
+  test("a list says when there is more than it shows", async () => {
+    const person = { orgId: ORG_A, personId: PERSON_A };
+    const actor = memoryActorId(person);
+    for (let n = 0; n < 200; n++) standIn.addExtractedFact(actor, `Fact ${n}`);
+    const store = memoryStore(standIn.settings);
+    const full = await store.listed(person);
+    assert.deepEqual([full.memories.length, full.more], [200, false]);
+    standIn.addExtractedFact(actor, "One more");
+    const over = await store.listed(person);
+    assert.deepEqual([over.memories.length, over.more], [200, true]);
   });
 
   test("recall and capture fail open on 503 or timeout and never log content, queries, or emails", async () => {
@@ -939,9 +1055,9 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     });
     const secretQuery = "canary-secret-query-9988 privacy-canary@example.test";
 
-    // 503 ServiceUnavailableException -> recall returns null, capture resolves cleanly.
+    // 503 ServiceUnavailableException -> recall says nothing came back, capture resolves cleanly.
     standIn.state.down = true;
-    assert.equal(
+    assert.deepEqual(
       await provider.recall["turn.started"](
         startedCtx({
           orgId: ORG_A,
@@ -950,7 +1066,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
           input: secretQuery,
         }),
       ),
-      null,
+      NOTHING,
     );
     await provider.capture?.["turn.completed"]?.(
       completedCtx({
@@ -970,7 +1086,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     standIn.state.down = false;
     standIn.state.delayMs = 200;
     const startedAt = performance.now();
-    assert.equal(
+    assert.deepEqual(
       await provider.recall["turn.started"](
         startedCtx({
           orgId: ORG_A,
@@ -979,7 +1095,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
           input: secretQuery,
         }),
       ),
-      null,
+      NOTHING,
     );
     const elapsedMs = performance.now() - startedAt;
     assert.ok(elapsedMs < 180, `expected recall timeout to fail open quickly, took ${elapsedMs}ms`);
@@ -1048,7 +1164,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     for (let i = 0; i < 60; i++) {
       await store.save({ orgId: ORG_A, personId: PERSON_B }, `Batch fact ${i}`);
     }
-    const cleared = await store.clear({ orgId: ORG_A, personId: PERSON_B });
+    const cleared = await clearAll(store, { orgId: ORG_A, personId: PERSON_B });
     assert.equal(cleared.deleted, 60);
     assert.deepEqual(await store.list({ orgId: ORG_A, personId: PERSON_B }), []);
   });
@@ -1277,7 +1393,7 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
     await memoryStore(memStandIn.settings).recordEvent(alice.person, {
       sessionId: "ses_alice_http",
       clientToken: "tok_alice_http_1",
-      messages: [{ role: "user", text: "Alice raw event" }],
+      text: "Alice raw event",
     });
     const listBeforeClear = await callMemory(routes, alice.cookie, "GET", "memories");
     assert.ok(
@@ -1339,7 +1455,7 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
     await store.recordEvent(owner.person, {
       sessionId: "ses_owner",
       clientToken: "tok_owner_1",
-      messages: [{ role: "user", text: "Owner event must survive" }],
+      text: "Owner event must survive",
     });
     await store.save(member1.person, "Removed member note 1");
     memStandIn.addExtractedFact(memoryActorId(member1.person), "Removed member extracted fact");
@@ -1349,7 +1465,7 @@ describe("Hub /eve/v1/hub/memories routes & member.removed memory cleanup", need
     await store.recordEvent(member1.person, {
       sessionId: "ses_m1",
       clientToken: "tok_m1_1",
-      messages: [{ role: "user", text: "Removed member raw event" }],
+      text: "Removed member raw event",
     });
     await store.save(member2.person, "Second member note");
     published();
