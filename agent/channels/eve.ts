@@ -65,13 +65,17 @@ async function refuseMessage(request: Request, caller: EveAuthResult | null): Pr
 
 /**
  * A message of this caller's, and with it what was said since in the shared chat that its conversation
- * is for. How far that goes is on the turn's caller, for agent/hooks/shared-chat.ts.
+ * is for. From where to where that goes is on the turn's caller, for agent/hooks/shared-chat.ts.
  */
 async function withNews(caller: EveAuthResult | null) {
   const [person, chat] = [personOf(caller), sharedIn(caller)];
   const news = person && chat && (await newsFor(person, chat));
   if (!caller || !news) return { auth: caller };
-  const attributes = { ...caller.attributes, shared_chat_to: String(news.to) };
+  const attributes = {
+    ...caller.attributes,
+    shared_chat_from: String(news.from),
+    shared_chat_to: String(news.to),
+  };
   return { auth: { ...caller, attributes }, context: [news.text] };
 }
 

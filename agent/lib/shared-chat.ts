@@ -265,7 +265,7 @@ const HOW = `${FROM_CHAT} Below is what was said there since you were last told,
 
 /**
  * What was said in the chat since this person's agent last heard of it, to go beside their message, and
- * the number of its newest message. Null when there is nothing. Who said it comes from the hub's rows.
+ * the numbers it goes from and to. Null when there is nothing. Who said it comes from the hub's rows.
  */
 export const newsFor = (person: Person, chat: string) =>
   transaction(person, async (query) => {
@@ -310,15 +310,28 @@ export const newsFor = (person: Person, chat: string) =>
     }
     const older = newest.n - newest.heard > lines.length;
     const how = older ? `${HOW} Older ones were left out, as there were too many.` : HOW;
-    return { to: newest.n, text: `${how}\n\n${lines.join("\n")}` };
+    return { from: newest.heard, to: newest.n, text: `${how}\n\n${lines.join("\n")}` };
   });
 
-/** Their agent has heard the chat up to the message numbered `to`. */
-export const heard = (person: Person, chat: string, to: number) =>
+/**
+ * Their agent has heard the chat after the message numbered `from`, up to the one numbered `to`. Not where
+ * something before those was put back since: that is told again first.
+ */
+export const heard = (person: Person, chat: string, from: number, to: number) =>
   transaction(person, (query) =>
-    query("update shared_chat_agent set read_to = $2 where chat_id = $1 and read_to < $2", [
+    query(
+      `update shared_chat_agent set read_to = $3
+        where chat_id = $1 and read_to >= $2 and read_to < $3`,
+      [chat, from, to],
+    ),
+  );
+
+/** It has lost what came after the message numbered `from`, which is so told again. */
+export const unheard = (person: Person, chat: string, from: number) =>
+  transaction(person, (query) =>
+    query("update shared_chat_agent set read_to = $2 where chat_id = $1 and read_to > $2", [
       chat,
-      to,
+      from,
     ]),
   );
 
