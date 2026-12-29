@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
-import { TAKEN_BACK } from "#lib/session-view.ts";
+import { TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import { saidIn } from "#lib/shared-chat.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -239,16 +240,37 @@ describe("a chat that people share", needsDatabase, () => {
       { asked: "Two", takenBack: true, outcome: "cancelled" },
       { asked: "Three", told: ["Half"], outcome: "failed" },
       { told: [], outcome: "cancelled" },
-      { asked: "Four", told: ["First half, \n\nYour Mac is asleep."] },
-      { rest: true, told: ["second half."] },
+      // Its rest comes in one piece, with what the agent said between its steps.
+      { asked: "Four", told: ["I'll look.\n\nYour Mac is asleep."] },
+      { rest: true, told: ["Ben earns 10. One more file.\n\nThe budget is fine."] },
       { asked: "Five", told: ["Half\n\nYour Mac is asleep."] },
     ]);
     assert.deepEqual(said(await ben.call("read", [chat])), [
       "Ada: One",
       "Ada: Three",
       "Ada: Four",
-      "Ada's agent: First half, second half.",
       "Ada: Five",
+    ]);
+  });
+
+  test("a very long chat is read at once: nothing else in the hub goes on meanwhile", async () => {
+    const turns = Array.from({ length: 2_000 }, (_, n) => ({ asked: `${n}?`, told: [`${n}.`] }));
+    const view = await viewOf({
+      async *stream() {
+        yield* sessionOf(turns);
+      },
+    } as never);
+    const began = performance.now();
+    assert.equal(saidIn(view).length, 2_000);
+    const took = performance.now() - began;
+    assert.ok(took < 1_000, `${Math.round(took)} ms`);
+  });
+
+  test("a character that the database refuses does not keep a chat from being shared", async () => {
+    const chat = await shared([{ asked: "A\0B", told: ["C\0D"] }]);
+    assert.deepEqual(said(await ben.call("read", [chat])), [
+      "Ada: A\uFFFDB",
+      "Ada's agent: C\uFFFDD",
     ]);
   });
 
@@ -272,6 +294,12 @@ describe("a chat that people share", needsDatabase, () => {
     for (const _ of [1, 2])
       assert.equal((await ada.call("begin", [], { id, conversation })).status, 200);
     assert.equal((await ada.call("read", [id])).messages?.length, 2);
+    // It is of that conversation, and says so to a page that takes it for another's.
+    const another = await ada.call("begin", [], {
+      id,
+      conversation: await conversationOf(ada, []),
+    });
+    assert.deepEqual(refusal(another), { status: 409, code: "already_shared" });
     // Nor does somebody else get into it by its id.
     const bens = await conversationOf(ben, []);
     const taken = await ben.call("begin", [], { id, conversation: bens });

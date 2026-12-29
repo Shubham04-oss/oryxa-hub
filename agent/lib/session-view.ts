@@ -55,7 +55,7 @@ export function isLateAnswer(view: SessionView, turnId: string): boolean {
 
 /** What the hub saves of a turn that it dropped as the person had pressed Stop (web/src/pages/chat.tsx). */
 export const TAKEN_BACK = "taken-back";
-export const isTakenBack = (view: SessionView, turnId: string) =>
+const isTakenBack = (view: SessionView, turnId: string) =>
   data(view, { kind: TAKEN_BACK, turnId }).length > 0;
 
 /**
