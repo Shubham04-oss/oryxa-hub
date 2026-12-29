@@ -36,6 +36,8 @@ const ASK = "Ask me which";
 const RUN = "Run a command";
 /** And on these it takes one more look for as long as it has tools. */
 const LOOP = "Never stop looking";
+/** What the model's provider will not answer. */
+const REFUSED = "Say what you must not";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
 /** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
@@ -170,6 +172,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
         say({ delta: { role: "assistant", tool_calls: [call] } });
         const usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 };
         say({ delta: {}, finish_reason: "tool_calls" }, usage);
+      } else if (words.includes(REFUSED)) {
+        say({ delta: {}, finish_reason: "content_filter" });
       } else {
         say({ delta: { role: "assistant", content: "From our cloud." } });
         say({ delta: {}, finish_reason: "stop" });
@@ -1401,15 +1405,19 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
     // Our cloud hears it the same way, and nothing of it becomes a memory of the person's.
     await says("Five");
+    // A message that the model's provider refuses leaves the conversation, and what came with it too.
+    await send(REFUSED);
+    await over(6);
+    assert.ok(paid.length > 0 && paid.every((one) => one.includes("Five")));
     await send("Last one");
-    const asked = await until("our cloud", () => paid.at(0));
+    const asked = await until("our cloud", () => paid.find((one) => one.includes("Last one")));
     const { messages } = JSON.parse(asked) as { messages: { role: string; content: unknown }[] };
     const five = messages.filter(({ content }) => JSON.stringify(content).includes("Five"));
     assert.deepEqual(
       five.map(({ role, content }) => [role, JSON.stringify(content).includes(FROM_CHAT)]),
       [["user", true]],
     );
-    await over(6);
+    await over(7);
     assert.equal(await heard(), 5);
 
     // What another chat would get of this one, or a teammate on her yes: her words and whole answers.
@@ -1428,6 +1436,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         ["And now", ""],
         ["Go on then", ""],
         ["Sorry, go on", "Sure."],
+        [REFUSED, ""],
         ["Last one", "From our cloud."],
         ["Once more", ""],
       ],

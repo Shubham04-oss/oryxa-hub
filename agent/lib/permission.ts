@@ -73,11 +73,13 @@ const yesTo = (auth: Parameters<typeof personOf>[0], address: unknown) => {
 /**
  * `askFirst` for acting in the browser: a person's yes covers a site for the rest of the
  * conversation. The tool acts only on the site it names here, so naming an approved one cannot
- * reach another.
+ * reach another. Not in one that is for a shared chat: a yes from before a teammate's words does not
+ * cover what the agent does after them.
  */
 export const askOncePerSite: ApprovalPolicy<{ site: string }> = async (ctx) => {
   const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
-  const yes = yesTo(ctx.session.auth.current, ctx.toolInput?.site);
+  const { current } = ctx.session.auth;
+  const yes = !sharedIn(current) && yesTo(current, ctx.toolInput?.site);
   return answer === "user-approval" && yes && browserState.get().yes.includes(yes)
     ? "approved"
     : answer;

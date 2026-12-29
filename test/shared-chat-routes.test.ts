@@ -198,7 +198,7 @@ describe("a chat that people share", needsDatabase, () => {
         await ada.call("letIn", [chat, cy.id]),
         await ada.call("takeOut", [chat, ben.id]),
         await ada.call("work", [chat], { conversation }),
-        await ada.call("send", [chat], { turn: "turn_0" }),
+        await ada.call("send", [chat], { conversation: chat, turn: "turn_0" }),
         await say(ada, chat, "Hello"),
       ])
         assert.deepEqual(refusal(answer), { status: 404, code: "not_configured" });
@@ -519,8 +519,9 @@ describe("a chat that people share", needsDatabase, () => {
       { asked: "Stop", told: ["Half an ans"], outcome: "cancelled" },
       { asked: "Still?", told: ["Yes"], outcome: null },
     ]);
+    const adas = (await ada.call("read", [chat])).chat?.agent;
     const send = (who: Person, turn: unknown, more = {}) =>
-      who.call("send", [chat], { turn, ...more });
+      who.call("send", [chat], { conversation: who === ada ? adas : bens, turn, ...more });
     const none = { status: 409, code: "no_whole_answer" };
     assert.deepEqual(refusal(await send(ben, "turn_0")), none, "his agent has no part in it yet");
     await ben.call("work", [chat], { conversation: bens });
@@ -532,6 +533,9 @@ describe("a chat that people share", needsDatabase, () => {
     // Not one that broke off, was stopped or goes on, nor one that never was.
     for (const turn of ["turn_1", "turn_2", "turn_3", "turn_9"])
       assert.deepEqual(refusal(await send(ben, turn)), none, turn);
+    // eve counts the turns of every conversation alike, and he may have another one open.
+    const other = await conversationOf(ben, [{ asked: "Mine", told: ["Private."] }]);
+    assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: other })), none);
     // What she shared when it began is there already.
     assert.deepEqual(await send(ada, "turn_0"), { status: 200, ok: true, n: 2 });
     // The words come from the reply: the page cannot say what they are.
@@ -539,10 +543,20 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(refusal(await send(ben, "turn_0", { text: "Forged" })), invalid);
     for (const turn of [undefined, 1, "", "x".repeat(201)])
       assert.deepEqual(refusal(await send(ben, turn)), invalid);
+    assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: "his" })), invalid);
     assert.deepEqual(refusal(await send(cy, "turn_0")), NOT_FOUND);
     await ada.call("takeOut", [chat, ben.id]);
     assert.deepEqual(refusal(await send(ben, "turn_0")), NOT_FOUND);
     assert.equal((await ada.call("read", [chat])).chat?.last, 3);
+  });
+
+  test("what is told is one line for each message, whatever breaks are in it", async () => {
+    const chat = await shared();
+    // JSON leaves these as they are.
+    const words = "One\u2028\u2029\u0085Two";
+    await say(ben, chat, words);
+    assert.doesNotMatch((await newsFor(person(ada), chat))?.text ?? "", /[\u0085\u2028\u2029]/);
+    assert.equal((await told(ada, chat))?.said.at(-1)?.text, words);
   });
 
   test("a long chat is told from its end, whole messages, and little enough to arrive whole", async () => {

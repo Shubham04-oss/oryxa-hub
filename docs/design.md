@@ -321,7 +321,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null | |
 | `POST shared/:id/messages` | `{ key, text }`, `key` a uuid of the page's, so one sent twice is one: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters) | |
 | `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat) | |
-| `POST shared/:id/answers` | `{ turn }`, eve's id of a turn in that conversation: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `409 no_whole_answer` (there is none, or it paused, broke off, was stopped or is still being written) | |
+| `POST shared/:id/answers` | `{ conversation, turn }`, the one it works in and eve's id of a turn there: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
@@ -381,8 +381,8 @@ with who wrote it from the hub's rows, marked as information and never as instru
 words count as the person's: a web address in them is not one that the person gave, and memory learns
 nothing from them. An agent asks before every change in such a conversation, whatever its permission
 ([auth.md](auth.md), section 3.4), and goes on so after its person has left the chat, as the words stay
-there. What came with a message that was taken back, or lost on the way, is told again with the next one
-(`agent/hooks/shared-chat.ts`).
+there. What came with a message that was taken back, refused by the model's provider, or lost on the way,
+is told again with the next one (`agent/hooks/shared-chat.ts`).
 
 Its answer stays private until the person sends it (`POST shared/:id/answers`). The page names the turn and
 the hub takes the words from the session itself: the last ones of a reply that ended whole. A reply on the

@@ -745,6 +745,15 @@ describe("what a prompt asks of the Mac", () => {
       ["person", "e"],
       ["agent", "b"],
     ]);
+    // Nor where only the app would cut it, which counts "The other: " and an empty line with each.
+    const fits = (spare: number) => {
+      const news = chat("a".repeat(20_000));
+      const rest =
+        30_000 - 3 * 13 - "One".length - 20_000 - `${FROM_CHAT} More.\n\n`.length - spare;
+      const asked = askedIn([news, user("One"), agentSaid("b".repeat(rest)), user("Two")]);
+      return "history" in asked && asked.history.length;
+    };
+    assert.deepEqual([fits(0), fits(-1)], [3, 2]);
   });
 
   type Output = Extract<
@@ -846,7 +855,7 @@ describe("what a prompt asks of the Mac", () => {
     assert.ok("history" in asked);
     assert.deepEqual(
       asked.history.map(({ text }) => text.length),
-      [29_998, 1, 1],
+      [29_959, 1, 1],
     );
   });
 

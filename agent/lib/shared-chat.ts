@@ -160,6 +160,7 @@ export async function begin(
         conversation,
       ]),
     );
+    // ponytail: this also tells an outsider who has a chat's id that it exists. It is a random uuid.
     if (begun.length === 0) throw alreadyShared();
   }
 }
@@ -206,32 +207,33 @@ export const say = (person: Person, chat: string, words: Words) =>
 
 /**
  * Says what this person's agent answered in that turn of its private chat, on the person's own press and
- * once, and gives its number. The words are the reply's own, never the page's.
+ * once, and gives its number. The words are the reply's own, never the page's. The page names the chat too:
+ * eve counts the turns of each alike, so one from another chat would be some other answer.
  */
 export async function sendAnswer(
   person: Person,
   chat: string,
-  turnId: string,
+  { conversation, turn }: { conversation: string; turn: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<number> {
   const [there] = await transaction(person, (query) =>
-    query<{ conversation: string | null; session: string | null }>(
-      `select v.id as conversation, v.session_id as session
+    query<{ session: string | null }>(
+      `select v.session_id as session
          from shared_chat c
-         left join shared_chat_agent a on a.chat_id = c.id
+         left join shared_chat_agent a on a.chat_id = c.id and a.conversation_id = $2
          left join conversation v on v.id = a.conversation_id
         where c.id = $1`,
-      [chat],
+      [chat, conversation],
     ),
   );
   if (!there) throw notFound();
-  const { conversation, session } = there;
-  const text = session && answersIn(await viewOf(attachSession(session), signal)).get(turnId);
-  if (!conversation || !text) {
+  const { session } = there;
+  const text = session && answersIn(await viewOf(attachSession(session), signal)).get(turn);
+  if (!text) {
     throw refuse(409, "no_whole_answer", "Your agent has no finished answer there to send.");
   }
-  return say(person, chat, { key: answerKey(conversation, turnId), text, byAgent: true });
+  return say(person, chat, { key: answerKey(conversation, turn), text, byAgent: true });
 }
 
 /**
@@ -293,7 +295,12 @@ export const newsFor = (person: Person, chat: string) =>
           ? "you"
           : "you work for them"
         : `a teammate${byAgent ? "'s agent" : ""}`;
-      const lineOf = (text: string) => JSON.stringify({ who, name, text });
+      // JSON leaves these line breaks as they are, and each message is to be one line.
+      const lineOf = (text: string) =>
+        JSON.stringify({ who, name, text }).replace(
+          /[\u0085\u2028\u2029]/g,
+          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        );
       let line = lineOf(text);
       if (line.length > room && lines.length > 0) break;
       for (let part = text; part && line.length > room; line = lineOf(`${part}…`))

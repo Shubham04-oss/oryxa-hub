@@ -56,12 +56,18 @@ function conversationIn(input: Record<string, unknown>) {
   return conversation;
 }
 
-function turnIn(input: Record<string, unknown>) {
-  const { turn } = input;
-  if (!hasOnly(input, ["turn"]) || typeof turn !== "string" || !turn || turn.length > 200) {
+function answerIn(input: Record<string, unknown>) {
+  const { conversation, turn } = input;
+  if (
+    !hasOnly(input, ["conversation", "turn"]) ||
+    !isUuid(conversation) ||
+    typeof turn !== "string" ||
+    !turn ||
+    turn.length > 200
+  ) {
     throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
   }
-  return turn;
+  return { conversation, turn };
 }
 
 function messageIn(input: Record<string, unknown>) {
@@ -145,9 +151,9 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
     /** The person's own press on what their agent answered them in private. */
     send: route(async (request, person, context) => {
-      const turn = turnIn(await body(request));
+      const which = answerIn(await body(request));
       const { attachSession } = context;
-      const n = await sendAnswer(person, chatId(context), turn, attachSession, request.signal);
+      const n = await sendAnswer(person, chatId(context), which, attachSession, request.signal);
       return answer(200, { ok: true, n });
     }),
 
