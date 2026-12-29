@@ -365,7 +365,8 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 **Chats that people share (ORY-430).** A person can let a teammate into a chat of theirs. The hub then
 begins a shared chat (`agent/lib/shared-chat.ts`) with what was said in the private one: the questions and
 the finished answers. What an agent said on its way to an answer may tell what it read, so that stays
-private, with its steps and any file. The person's agent goes on working in the private chat, an eve session
+private, with its steps and any file. So does an answer that paused while the Mac slept: its rest comes in
+one piece, with such words in it. The person's agent goes on working in the private chat, an eve session
 of theirs alone. Who is in a shared chat, and who sees it, is the database's to decide
 ([schema.md](schema.md), section 4), and who said something is what the hub saved, never what the words claim.
 Only organizations named in `HUB_SHARED_CHAT_ORGS` have these routes; to everyone else they answer

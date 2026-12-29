@@ -1,11 +1,6 @@
 -- One chat that several people of an organization share, each with their own agent (ORY-430;
 -- docs/schema.md, `shared_chat`). Who may see one is decided here, by the policies below.
 
--- For `app_chats` below. First, as it takes the strongest lock on a table that the running hub uses:
--- after the keys into `person`, it could deadlock with a request.
-create policy person_self on person for select to hub_migrate
-  using (org_id = app_org() and id = app_person());
-
 create table shared_chat (
   org_id     uuid not null references org (id),
   id         uuid primary key,
@@ -81,7 +76,7 @@ create function app_began(chat uuid) returns boolean language sql stable securit
 revoke execute on function app_chats(), app_began(uuid) from public;
 grant execute on function app_chats(), app_began(uuid) to hub_app;
 
--- Forced row security holds for the owner too. With `person_self` it reads only what the two ask for.
+-- Forced row security holds for the owner too. With `person_self` (0013) it reads only what the two ask for.
 create policy shared_chat_began on shared_chat for select to hub_migrate
   using (org_id = app_org() and started_by = app_person());
 create policy shared_chat_member_self on shared_chat_member for select to hub_migrate

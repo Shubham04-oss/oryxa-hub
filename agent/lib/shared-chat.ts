@@ -1,11 +1,12 @@
-import { activeTurn, deliveries, reply, type SessionView, turns } from "eve/events";
+import { activeTurn, data, deliveries, reply, type SessionView, turns } from "eve/events";
 import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId } from "#lib/events.ts";
+import { kept } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
-import { FROM_CHAT, isLateAnswer, isTakenBack, viewOf } from "#lib/session-view.ts";
+import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 
 // A chat that people of one organization share (docs/schema.md, `shared_chat`). Who may see it is the
 // database's to decide: every query here runs as the person who asks, and finds nothing of a chat that
@@ -29,31 +30,31 @@ const memberNotFound = () => refuse(404, "member_not_found", "No such team membe
 /**
  * What a private chat says, a turn at a time: what the person asked, and the answer once it is whole.
  * Not what the agent said on its way there, which may tell what it read; that, like its steps and any
- * file, stays private.
+ * file, stays private. So nothing of an answer that paused with the Mac: its rest comes in one piece,
+ * with what was said between the steps.
  */
 export function saidIn(view: SessionView): { turnId: string; asked: string; answer: string }[] {
-  let before = "";
-  return turns(view)
-    .filter(({ turnId }) => !isLateAnswer(view, turnId) && !isTakenBack(view, turnId))
-    .map(({ turnId, outcome }) => {
-      const brought = deliveries(view, { turnId });
-      // ponytail: a reply that broke off on the Mac still ends as a whole one, on words of the hub's.
-      // It needs a mark of its own before an agent can answer here (ORY-430).
-      const last = outcome === "completed" ? String(reply(view, turnId).at(-1)?.value ?? "") : "";
-      // The rest of a reply that had paused begins where that one broke off.
-      const isRest = brought.some((delivery) => delivery.reply);
-      const had =
-        isRest && saysAsleep(before) ? before.split("\n\n").slice(0, -1).join("\n\n") : "";
-      before = last;
-      const asked = brought.flatMap(({ parts = [] }) =>
-        parts.flatMap((part) => (part.kind === "text" ? part.text : [])),
-      );
-      return {
-        turnId,
-        asked: isRest ? "" : asked.join("\n\n").trim(),
-        answer: saysAsleep(last) ? "" : `${had}${last}`.trim(),
-      };
-    });
+  // Gathered once: asked for one turn, each of eve's selectors goes through the whole chat.
+  const brought = new Map<string, string[]>();
+  for (const { turnId, reply, parts = [] } of deliveries(view)) {
+    // Nobody said anything in the rest of a paused reply, nor in an answer that came too late.
+    if (!turnId || reply || parts.length === 0) continue;
+    const words = parts.flatMap((part) => (part.kind === "text" ? part.text : []));
+    brought.set(turnId, [...(brought.get(turnId) ?? []), ...words]);
+  }
+  for (const { turnId } of data(view, { kind: TAKEN_BACK })) brought.delete(turnId ?? "");
+  return turns(view).flatMap(({ turnId, outcome }) => {
+    const asked = brought.get(turnId);
+    if (!asked) return [];
+    // ponytail: a reply that broke off on the Mac still ends as a whole one, on words of the hub's.
+    // It needs a mark of its own before an agent can answer here (ORY-430).
+    const last = outcome === "completed" ? String(reply(view, turnId).at(-1)?.value ?? "") : "";
+    return {
+      turnId,
+      asked: kept(asked.join("\n\n")).trim(),
+      answer: saysAsleep(last) ? "" : kept(last).trim(),
+    };
+  });
 }
 
 /** An answer goes to the chat once. Hashed, as the other members may read a message's key. */
@@ -138,7 +139,10 @@ export async function begin(
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "23505") throw error;
     const begun = await transaction(person, (query) =>
-      query("select 1 from shared_chat where id = $1 and started_by = $2", [id, person.personId]),
+      query("select 1 from shared_chat_agent where chat_id = $1 and conversation_id = $2", [
+        id,
+        conversation,
+      ]),
     );
     if (begun.length === 0) throw alreadyShared();
   }
