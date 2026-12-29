@@ -501,6 +501,15 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal(await told(ben, chat), null);
   });
 
+  test("what is told is one line for each message, whatever breaks are in it", async () => {
+    const chat = await shared();
+    // JSON leaves these as they are.
+    const words = "One\u2028\u2029\u0085Two";
+    await say(ben, chat, words);
+    assert.doesNotMatch((await newsFor(person(ada), chat))?.text ?? "", /[\u0085\u2028\u2029]/);
+    assert.equal((await told(ada, chat))?.said.at(-1)?.text, words);
+  });
+
   test("a long chat is told from its end, whole messages, and little enough to arrive whole", async () => {
     const chat = await shared();
     for (const letter of ["a", "b", "c", "d"]) await say(ben, chat, letter.repeat(9_000));

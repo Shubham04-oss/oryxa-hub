@@ -70,14 +70,21 @@ export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
 const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
-/** What was said in a chat with teammates, which comes among the person's messages (shared-chat.ts). */
+/**
+ * What was said in a chat with teammates, which comes among the person's messages (shared-chat.ts). A person
+ * who begins with these very words is not read as themselves; the other way round would be the harm.
+ */
 const isFromChat = (text: string) => text.startsWith(FROM_CHAT);
+
+/** What the Mac app puts with each line: "The other: ", and an empty line between two. */
+const APP_PUTS = 13;
 
 /** The newest of what was said, up to a limit. */
 function newest(said: readonly Said[]): Said[] {
   let room = MOST_HISTORY;
   const kept: Said[] = [];
   for (const line of [...said].reverse()) {
+    room -= APP_PUTS;
     // Cut short, what teammates wrote would no longer say that they did.
     if (room <= 0 || (line.text.length > room && isFromChat(line.text))) break;
     kept.unshift({ ...line, text: line.text.slice(-room) });

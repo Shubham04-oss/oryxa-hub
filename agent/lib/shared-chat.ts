@@ -144,6 +144,7 @@ export async function begin(
         conversation,
       ]),
     );
+    // ponytail: this also tells an outsider who has a chat's id that it exists. It is a random uuid.
     if (begun.length === 0) throw alreadyShared();
   }
 }
@@ -247,7 +248,12 @@ export const newsFor = (person: Person, chat: string) =>
           ? "you"
           : "you work for them"
         : `a teammate${byAgent ? "'s agent" : ""}`;
-      const lineOf = (text: string) => JSON.stringify({ who, name, text });
+      // JSON leaves these line breaks as they are, and each message is to be one line.
+      const lineOf = (text: string) =>
+        JSON.stringify({ who, name, text }).replace(
+          /[\u0085\u2028\u2029]/g,
+          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        );
       let line = lineOf(text);
       if (line.length > room && lines.length > 0) break;
       for (let part = text; part && line.length > room; line = lineOf(`${part}…`))

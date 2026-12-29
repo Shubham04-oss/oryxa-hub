@@ -258,6 +258,13 @@ test("a yes to browser_act is remembered for its person and site; any other tool
   assert.deepEqual(state.yes, [`${ada.personId} hetzner.com`]);
 });
 
+test("where teammates had a hand in what the agent reads, no yes to a site covers the next step", async () => {
+  state = { yes: [`${ada.personId} hetzner.com`] };
+  const { request } = browserAct.approval as { request: (ctx: object) => Promise<unknown> };
+  const { session } = ctx("", undefined, ada, { shared_chat: "chat" });
+  assert.equal(await request({ session, toolInput: { site: "hetzner.com" } }), "user-approval");
+});
+
 test("only an accepted card is remembered, and only one that asked to approve", async () => {
   const { default: hook } = await import("#hooks/browser-sites.ts");
   const answer = async (outcome: "accepted" | "declined", kind: "approval" | "question") => {

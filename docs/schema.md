@@ -890,4 +890,5 @@ Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
 32. Only the person who began a shared chat lets others in and takes them out.
 33. When they leave, the chat goes on for the others, and nobody is let in or taken out any more.
 34. Someone removed from the team and brought back is in their shared chats again.
-35. In the private conversation for a shared chat, saving a memory and deleting one ask the person first.
+35. In the private conversation for a shared chat, saving a memory and deleting one ask the person first,
+    and so does every step on a website, also on one they said yes to before.
