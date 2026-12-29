@@ -1023,13 +1023,32 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       toolsCtx({ orgId: ORG_A, personId: PERSON_A, sessionId: "ses_brief" }),
     );
     const approval = tools?.remember.approval as unknown as {
-      request: (ctx: { session: { schedule?: object } }) => unknown;
+      request: (ctx: { session: object }) => unknown;
     };
     assert.deepEqual(approval.request({ session: { schedule: { definition: "brief" } } }), {
       type: "denied",
       reason: "A brief saves nothing to memory.",
     });
-    assert.equal(approval.request({ session: {} }), "not-applicable");
+    assert.equal(approval.request({ session: { auth: { current: null } } }), "not-applicable");
+  });
+
+  test("where teammates had a hand in what it reads, saving and deleting ask first", async () => {
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+    const tools = await provider.tools?.(
+      toolsCtx({ orgId: ORG_A, personId: PERSON_A, sessionId: "ses_shared" }),
+    );
+    assert.ok(tools);
+    const asks = (tool: "remember" | "forget", toolInput: object, attributes: object) =>
+      (tools[tool].approval as unknown as { request: (ctx: object) => unknown }).request({
+        session: { auth: { current: { attributes } } },
+        toolInput,
+      });
+    const shared = { shared_chat: "chat" };
+    assert.equal(asks("remember", { text: "Likes tea" }, shared), "user-approval");
+    assert.equal(asks("forget", { id: "mem_1" }, shared), "user-approval");
+    assert.equal(asks("forget", { query: "tea" }, shared), "not-applicable");
+    assert.equal(asks("remember", { text: "Likes tea" }, {}), "not-applicable");
+    assert.equal(asks("forget", { id: "mem_1" }, {}), "not-applicable");
   });
 
   test("a list says when there is more than it shows", async () => {

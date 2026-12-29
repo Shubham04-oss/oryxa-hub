@@ -4,9 +4,11 @@ import type { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore";
 import { defineMemoryProvider, type MemoryScope } from "eve/memory";
 import { defineTool } from "eve/tools";
 import * as z from "zod";
+import { sharedIn } from "#lib/agents.ts";
 import { urlSetting } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { onlyTheRequester } from "#lib/permission.ts";
 import { recalledMemory } from "#lib/read-page.ts";
 
 /** AgentCore Memory settings (docs/design.md, section 4). Null when HUB_MEMORY_ID is unset. */
@@ -938,7 +940,12 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
             request: ({ session }) =>
               session.schedule
                 ? { type: "denied", reason: "A brief saves nothing to memory." }
-                : "not-applicable",
+                : // Teammates had a hand in what it reads there, and what it saves goes to every chat.
+                  sharedIn(session.auth.current)
+                  ? "user-approval"
+                  : "not-applicable",
+            response: onlyTheRequester,
+            prompt: ({ input }) => `Save this to memory?\n${input.text}`,
           },
           async execute({ text }, toolCtx) {
             const person = samePerson(toolCtx.session.auth.current);
@@ -999,6 +1006,14 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
           label: {
             start: () => "Forgetting memory",
             complete: () => "Updated memory",
+          },
+          approval: {
+            // Looking for one deletes nothing.
+            request: ({ session, toolInput }) =>
+              sharedIn(session.auth.current) && toolInput?.id ? "user-approval" : "not-applicable",
+            response: onlyTheRequester,
+            // ponytail: not which one, since a card's words cannot be looked up. The agent has to say it.
+            prompt: () => "Forget a saved memory? It is deleted for good.",
           },
           async execute({ id, query }, toolCtx) {
             const person = samePerson(toolCtx.session.auth.current);

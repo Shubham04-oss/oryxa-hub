@@ -1335,12 +1335,16 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const refused = await step(first.at + 1, [again]);
     assert.ok(refused.type === "result" && refused.isError);
     assert.match(JSON.stringify(refused.output), /did not give this address/);
+    /** The person's no to what it asks, the first time or a later one. */
+    const no = async (nth: number) => {
+      const { data } = await until("a question", () =>
+        facts.filter(({ type }) => type === "interaction.opened").at(nth),
+      );
+      const answers = [{ interactionId: data.interactionId, optionId: "deny" }];
+      assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    };
     // Alone, on do anything, it would make the draft unasked.
-    const { data } = await until("a question", () =>
-      facts.find(({ type }) => type === "interaction.opened"),
-    );
-    const answers = [{ interactionId: data.interactionId, optionId: "deny" }];
-    assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    await no(0);
     await step(first.at + 2, [
       { type: "text", text: "Done." },
       { type: "end", end: "done" },
@@ -1379,10 +1383,20 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.deepEqual(toldIn(fourth), [
       ...[...stopped, "agent chat: Three,Four", "person: Go on then"],
     ]);
-    await step(fourth.at, [
+    // What it remembers goes to every chat of theirs, so here it asks for that too.
+    const tea = {
+      type: "call",
+      call: "c3",
+      tool: "person__remember",
+      input: { text: "Likes tea" },
+    };
+    await step(fourth.at, [tea]);
+    await no(1);
+    const denied = await step(fourth.at + 1, [
       { type: "text", text: "Sure." },
       { type: "end", end: "done" },
     ]);
+    assert.ok(denied.type === "result" && denied.isError);
     await over(5);
 
     // Our cloud hears it the same way, and nothing of it becomes a memory of the person's.
