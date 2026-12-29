@@ -1,5 +1,11 @@
 -- One chat that several people of an organization share, each with their own agent (ORY-430;
 -- docs/schema.md, `shared_chat`). Who may see one is decided here, by the policies below.
+
+-- For `app_chats` below. First, as it takes the strongest lock on a table that the running hub uses:
+-- after the keys into `person`, it could deadlock with a request.
+create policy person_self on person for select to hub_migrate
+  using (org_id = app_org() and id = app_person());
+
 create table shared_chat (
   org_id     uuid not null references org (id),
   id         uuid primary key,
@@ -42,11 +48,12 @@ create table shared_chat_agent (
 create table shared_chat_message (
   org_id    uuid not null,
   chat_id   uuid not null,
-  n         integer not null,
+  n         integer not null check (n > 0),
+  -- Never made of another id, such as a private conversation's: the other members may read it.
   key       text not null check (char_length(key) between 1 and 200),
   person_id uuid not null,
   by_agent  boolean not null,
-  text      text not null check (char_length(text) between 1 and 40000),
+  text      text not null check (text <> ''),
   sent_at   timestamptz not null default now(),
   primary key (chat_id, n),
   -- With the person, so nobody can take or probe another's key.
@@ -74,9 +81,7 @@ create function app_began(chat uuid) returns boolean language sql stable securit
 revoke execute on function app_chats(), app_began(uuid) from public;
 grant execute on function app_chats(), app_began(uuid) to hub_app;
 
--- Forced row security holds for the owner too. It reads no more than the two functions ask for.
-create policy person_self on person for select to hub_migrate
-  using (org_id = app_org() and id = app_person());
+-- Forced row security holds for the owner too. With `person_self` it reads only what the two ask for.
 create policy shared_chat_began on shared_chat for select to hub_migrate
   using (org_id = app_org() and started_by = app_person());
 create policy shared_chat_member_self on shared_chat_member for select to hub_migrate
@@ -98,7 +103,10 @@ create policy shared_chat_member_add on shared_chat_member for insert to hub_app
 -- They take others out and back in, and anyone takes themselves out. Out, nobody has a row to change.
 create policy shared_chat_member_change on shared_chat_member for update to hub_app
   using (org_id = app_org() and chat_id in (select app_chats())
-         and (person_id = app_person() or app_began(chat_id)));
+         and (person_id = app_person() or app_began(chat_id)))
+  -- Said again of the new row: while a change waits for the one that takes them out, they still count as in.
+  with check (org_id = app_org()
+              and (app_began(chat_id) or (person_id = app_person() and left_at is not null)));
 
 create policy shared_chat_agent_own on shared_chat_agent to hub_app
   using (org_id = app_org() and person_id = app_person() and chat_id in (select app_chats()));
@@ -109,8 +117,9 @@ create policy shared_chat_message_say on shared_chat_message for insert to hub_a
   with check (org_id = app_org() and person_id = app_person() and chat_id in (select app_chats()));
 
 -- What was said never changes, nor who said it.
-grant select, insert on shared_chat, shared_chat_member, shared_chat_agent, shared_chat_message
-  to hub_app;
+grant select, insert on shared_chat, shared_chat_member, shared_chat_agent to hub_app;
+grant select, insert (org_id, chat_id, n, key, person_id, by_agent, text)
+  on shared_chat_message to hub_app;
 grant update (last_n) on shared_chat to hub_app;
 grant update (left_at) on shared_chat_member to hub_app;
 grant update (read_to) on shared_chat_agent to hub_app;

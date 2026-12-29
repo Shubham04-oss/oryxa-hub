@@ -326,7 +326,7 @@ create table shared_chat_message (
   key       text not null,                       -- the writer's own, so one sent twice is one
   person_id uuid not null,                       -- who wrote it, or whose agent did
   by_agent  boolean not null,
-  text      text not null,                       -- 1 to 40,000 characters
+  text      text not null,
   sent_at   timestamptz not null default now(),
   primary key (chat_id, n),
   unique (chat_id, person_id, key)
@@ -341,7 +341,9 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
 - **Only its members see it.** The database decides that (section 4). Someone who left, was taken out, or
   was removed from the team sees none of it, old messages included.
 - **Whoever began it lets others in and takes them out;** anyone can leave **(call)**. If the one who began
-  it leaves, it goes on for the others, and nobody new can come in **(call)**.
+  it leaves, it goes on for the others, and from then on nobody is let in or taken out **(call)**.
+- **Whoever comes back to the team is back in its chats,** with what was said while they were gone, as they
+  are back with their agents **(call)**.
 - **Where an agent works is its owner's to know,** so that is a table of its own and not a column of the
   member's row. A conversation serves one chat, so an agent carries nothing from one to another.
 - **Who said it is columns,** never something the text says, and what was said never changes.
@@ -884,4 +886,5 @@ these are not yet confirmed:
 Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
 
 32. Only the person who began a shared chat lets others in and takes them out.
-33. When they leave, the chat goes on for the others.
+33. When they leave, the chat goes on for the others, and nobody is let in or taken out any more.
+34. Someone removed from the team and brought back is in their shared chats again.

@@ -79,6 +79,15 @@ describe("who may see a shared chat", needsDatabase, () => {
       messages: await count("shared_chat_message"),
     };
   };
+  /** Until a statement in this database waits for another transaction. */
+  const waiting = async () => {
+    const sql = `select 1 from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'`;
+    for (let tries = 0; (await db.superuser(sql)).length === 0; tries++) {
+      assert.ok(tries < 100, "nothing waits");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
   const NOTHING = { chats: 0, members: 0, agents: 0, messages: 0 };
   const refused = (work: Promise<unknown>) => assert.rejects(work, /row-level security/);
   const denied = (work: Promise<unknown>) => assert.rejects(work, /permission denied/);
@@ -142,6 +151,7 @@ describe("who may see a shared chat", needsDatabase, () => {
 
   test("nobody speaks as another, and what was said stays as it was", async () => {
     await refused(say(ben, 2, ada));
+    await assert.rejects(say(ben, 0), /check constraint/, "nor ahead of the first message");
     for (const change of [
       "update shared_chat_message set text = 'Changed'",
       "delete from shared_chat_message",
@@ -149,6 +159,8 @@ describe("who may see a shared chat", needsDatabase, () => {
       "delete from shared_chat_agent",
       "delete from shared_chat",
       "update shared_chat set started_by = app_person()",
+      // Nor is it said to be from another day.
+      "insert into shared_chat_message (sent_at) values ('2020-01-01')",
       "update shared_chat_member set person_id = app_person()",
       "update shared_chat_agent set conversation_id = uuidv7()",
       // One that stands in for the list of members.
@@ -164,11 +176,29 @@ describe("who may see a shared chat", needsDatabase, () => {
     await refused(say(ben, 2));
     assert.equal(await left(ben, ben, "null"), 0);
     // Reading no row, it meets only the rule on changing one.
-    await by(ben, "update shared_chat_member set left_at = null");
+    await refused(by(ben, "update shared_chat_member set left_at = null"));
     assert.deepEqual(await sees(ben), NOTHING);
     await refused(letIn(ben, ben));
     assert.equal(await left(ada, ben, "null"), 1, "who began it lets them back in");
     assert.equal((await sees(ben)).messages, 1);
+  });
+
+  test("nobody undoes being taken out at the moment that it happens", async () => {
+    let undone: Promise<unknown> | undefined;
+    await transaction({ orgId: org, personId: ada }, async (query) => {
+      await query(
+        "update shared_chat_member set left_at = now() where chat_id = $1 and person_id = $2",
+        [chat, ben],
+      );
+      // Begun while Ben is still in it. Were it let through, it would wait for Ada's change here and
+      // then go on from it.
+      undone = refused(
+        by(ben, "update shared_chat_member set left_at = null where chat_id = $1", [chat]),
+      );
+      await Promise.race([undone, waiting()]);
+    });
+    await undone;
+    assert.deepEqual(await sees(ben), NOTHING);
   });
 
   test("whoever began it and left is out like anyone", async () => {
