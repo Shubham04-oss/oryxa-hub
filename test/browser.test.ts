@@ -643,11 +643,17 @@ describe("in the app on the person's Mac", () => {
     answers = [{ error: { why: "slow" } }];
     await assert.rejects(async () => act({ ...FIRST }, later), /took too long/);
     await look({ go: "down" }, later);
+    await act({ ...FIRST, more: [] }, later);
+    // The app may have read the page and its answer got lost on the way.
+    answers = [{ error: { why: "slow" } }];
+    await assert.rejects(async () => act({ ...FIRST }, later), /took too long/);
     await act({ ...FIRST }, later);
     assert.deepEqual(steps(), [
       { do: "act", act: FIRST },
       { do: "scroll" },
       { do: "act", act: FIRST, changes: true },
+      { do: "act", act: FIRST, changes: true },
+      { do: "act", act: FIRST },
     ]);
   });
 

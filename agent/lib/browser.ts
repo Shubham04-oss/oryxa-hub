@@ -11,6 +11,7 @@ import {
   browsesAt,
   type PageStep,
   partly,
+  placeOf,
   takesSteps,
 } from "#lib/mac-link.ts";
 import { MAX_CHARS, PageRefused } from "#lib/read-page.ts";
@@ -197,7 +198,11 @@ async function onMac(person: Person, call: Call, step: PageStep): Promise<Seen |
   if ("error" in answer) {
     const { error } = answer;
     if (error.why === "refused") throw new PageRefused(error.words);
-    if (error.why === "slow") throw new DOMException("", "TimeoutError");
+    if (error.why === "slow") {
+      // It may have read the page all the same: what is new since then is not new since the model's.
+      browserState.update(({ turn: _, ...state }) => state);
+      throw new DOMException("", "TimeoutError");
+    }
     throw new Error(error.words);
   }
   const turn = call.session.turn.id;
@@ -208,6 +213,7 @@ async function onMac(person: Person, call: Call, step: PageStep): Promise<Seen |
 /**
  * Asks for only what is new, of an app that can tell. Not at the first step of a turn: by then another
  * model may answer, or one that has forgotten the page.
+ * ponytail: eve may shorten a long reply's older pages meanwhile. The model is told how to get all of it.
  */
 const onlyNews = (person: Person, { session }: Call) =>
   takesSteps(person) && browserState.get().turn === session.turn.id
@@ -319,13 +325,12 @@ async function oneByOne(
 ): Promise<Seen> {
   const [only, second] = acts;
   if (only && !second) return doOne(only);
-  const place = ({ url }: Seen) => url.replace(/[?#].*$/s, "");
   let seen = await look(person, call);
   for (const [done, act] of acts.entries())
     try {
       const next = await doOne(act);
       const undone = acts.length - done - 1;
-      if (undone > 0 && place(next) !== place(seen)) return { ...next, undone };
+      if (undone > 0 && placeOf(next.url) !== placeOf(seen.url)) return { ...next, undone };
       seen = next;
     } catch (error) {
       if (done === 0) throw error;

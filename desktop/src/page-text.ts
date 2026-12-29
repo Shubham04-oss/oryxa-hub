@@ -112,15 +112,16 @@ export const cut = (text: string) => ({
 
 /** A page this short is given whole each time. */
 const SHORT = 2_000;
-/** How many pairs of lines are compared at most, which takes some hundredths of a second. */
-const MOST_PAIRS = 4_000_000;
+/** How much is compared at most, in pairs of lines and in letters: the whole app waits while it is. */
+const MOST_PAIRS = 1_000_000;
+const MOST_LETTERS = 400_000;
 
 /**
  * What is new and what is gone since the page read as `before`, each with the line above it and what it
  * is in: nothing at all when nothing is, and undefined when the whole page says it better.
  */
 export function changes(before: string, after: string): string | undefined {
-  if (after.length < SHORT) return undefined;
+  if (after.length < SHORT || before.length + after.length > MOST_LETTERS) return undefined;
   const [was, is] = [before.split("\n"), after.split("\n")];
   let top = 0;
   while (top < was.length && top < is.length && was[top] === is[top]) top++;

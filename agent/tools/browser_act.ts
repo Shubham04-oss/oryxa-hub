@@ -43,6 +43,9 @@ const step = {
   enter: z.boolean().optional().describe("Press Enter after typing."),
 };
 
+/** Slack's card shows 3,000 letters of what was asked for, the names of its parts too, and cuts the rest. */
+const MOST_ON_CARD = 2_800;
+
 type Steps = NextAct & { more?: NextAct[] };
 const label = ({ action, name, more = [] }: Steps, tense: 0 | 1) =>
   `${WORDS[action][tense]} “${name}”` +
@@ -55,23 +58,27 @@ export default defineTool({
     "call, such as a whole form: the first step here, the others in more. Never a password or a code, " +
     "and never the last step of paying, sending or posting: ask the person to do those on the page " +
     "themselves.",
-  inputSchema: z.strictObject({
-    site: z
-      .string()
-      .trim()
-      .max(255)
-      .refine((named) => site(named) !== "", "Name the site the page is on: example.com.")
-      .describe("The site the page is on now: example.com."),
-    ...step,
-    more: z
-      .array(z.strictObject(step))
-      .min(1)
-      .max(19)
-      .optional()
-      .describe(
-        "The steps after this one on the same page, in order. They end if another page comes.",
-      ),
-  }),
+  inputSchema: z
+    .strictObject({
+      site: z
+        .string()
+        .trim()
+        .max(255)
+        .refine((named) => site(named) !== "", "Name the site the page is on: example.com.")
+        .describe("The site the page is on now: example.com."),
+      ...step,
+      more: z
+        .array(z.strictObject(step))
+        .max(19)
+        .optional()
+        .describe(
+          "The steps after this one on the same page, in order. They end if another page comes.",
+        ),
+    })
+    .refine(
+      (input) => !input.more?.length || JSON.stringify(input).length <= MOST_ON_CARD,
+      "That is more than the person can be shown at once. Do it in two calls, or more.",
+    ),
   label: {
     start: (input) => label(input, 0),
     complete: (input) => label(input, 1),

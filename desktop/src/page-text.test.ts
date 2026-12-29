@@ -169,4 +169,11 @@ test("a small page, or one that is mostly new, is given whole", () => {
   const began = Date.now();
   assert.equal(changes(many("text: a").join("\n"), turned.join("\n")), undefined);
   assert.ok(Date.now() - began < 200);
+  // Nor by few lines that are long, and differ only at their ends.
+  const long = (end: string) =>
+    Array.from(
+      { length: 50 },
+      (_, n) => `- text: ${"a".repeat(10_000)} ${n} ${n === 7 ? end : ""}`,
+    );
+  assert.equal(changes(long("x").join("\n"), long("y").join("\n")), undefined);
 });

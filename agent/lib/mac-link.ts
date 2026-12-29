@@ -57,6 +57,8 @@ export type PageStep =
   | { do: "back" }
   | { do: "scroll"; changes?: true }
   | { do: "act"; act: Act; more?: Act[]; changes?: true };
+/** Which page an address is of, for steps asked for the one that was there: not where or how it is looked at. */
+export const placeOf = (url: string) => url.replace(/\?[^#]*|#(?![/!]).*$/gs, "");
 /** What the agent is told when one of several steps did not work. */
 export const partly = (done: number, words: string) =>
   `The first ${done === 1 ? "step is" : `${done} steps are`} done. Then: ${words}`;

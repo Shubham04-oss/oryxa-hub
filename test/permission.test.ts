@@ -448,4 +448,19 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       /First: type “a@b\.c” in “Email”, then choose “Large” in “Size”, then click “Next”\. It can/,
     );
   });
+
+  test("a list of steps longer than Slack's card shows is refused, and an empty one is none", () => {
+    const schema = browserAct.inputSchema as unknown as {
+      safeParse: (input: unknown) => { success: boolean; error?: Error };
+    };
+    const first = { site: "x.com", action: "type", role: "textbox", name: "Why", text: "I" };
+    const last = { action: "click", role: "button", name: "Delete my account" };
+    const { site: _, ...next } = { ...first, text: "w".repeat(900) };
+    assert.equal(schema.safeParse({ ...first, more: [next, next, last] }).success, true);
+    const long = schema.safeParse({ ...first, more: [next, next, next, last] });
+    assert.match(long.error?.message ?? "", /in two calls/);
+    // One step alone is its own to show.
+    assert.equal(schema.safeParse({ ...first, text: "w".repeat(4_000) }).success, true);
+    assert.equal(schema.safeParse({ ...first, more: [] }).success, true);
+  });
 });

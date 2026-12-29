@@ -532,13 +532,16 @@ or the one on the Mac. The agent has a page of its own there, beside the person'
 A page opened on the Mac stays there: once the app is away, or for a message from elsewhere, the agent is
 told to open it again, and only that opens one in the VM. How it works and what it may open: [desktop/README.md](../desktop/README.md).
 
-**Made quick (ORY-425).** A step on the Mac ends as soon as something new shows on the page and it has
-fetched nothing for a tenth of a second; with nothing new to see, after half a second. An app that says
-`steps` also takes the rest of a form in the same step (`more`), goes back, scrolls to what loads further
-down, and tells only what is new since the page before, which the hub asks for within one turn, while the
-model still has that page. To an older app, and on the cloud computer, the hub sends a list one step at a
-time, and each answers with the whole page. Everywhere the list ends where another page comes, or at the
-first step that is refused, and the agent is told how far it got.
+**Made quick (ORY-425).** On the Mac, a page that comes is read once it has fetched nothing for a tenth of a
+second, or, with only a few words on it, after half a second: it may be about to go on. What is done on a
+page always gets half a second to lead to something, since a clock or "Saving" can show first. What a page
+asks for and never gets is waited for once, for 3 seconds. An app that says `steps` also takes the rest of a
+form in the same step (`more`), goes back, scrolls to what loads further down, and tells only what is new
+since the page before, which the hub asks for within one turn, while the model still has that page. To an
+older app, and on the cloud computer, the hub sends a list one step at a time, and each answers with the
+whole page. Everywhere the list ends where another page comes, or at the first step that goes wrong, and the
+agent is told how far it got. A chat that opens its first page there gets a new one, so nothing of another
+chat's is left to read or go back to.
 
 Known limits: what sits in a cross-origin iframe within a page is not read as text, and on the Mac nothing
 in any frame is. There, a page of tens of thousands of lines holds the app up for some seconds as it is read.

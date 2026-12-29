@@ -27,9 +27,9 @@ const APPEARS_MS = 2_000;
 const COMES_MS = 20_000;
 const FILLS_MS = 3_000;
 /** It has nothing more to fetch once it asked for nothing this long, or this long between two steps of a list. */
-export const QUIET_MS = 100;
+const QUIET_MS = 100;
 export const BETWEEN_MS = 50;
-/** How long what was done may take to lead to something, while nothing on the page is new. */
+/** How long what was done on a page may take to lead to something. */
 export const LEADS_MS = 500;
 /** One that takes this long to say a word was at work, and may be about to ask for more. */
 const BUSY_MS = 50;
@@ -104,12 +104,11 @@ export async function read(send: Send): Promise<string> {
   return pageText(nodes);
 }
 
-/** The one thing the agent named, and the page it is on. */
-async function named(send: Send, { role, name, nth }: Act): Promise<[AxNode, AxNode[]]> {
-  let [found, nodes]: AxNode[][] = [[], []];
+/** The one thing the agent named. */
+async function named(send: Send, { role, name, nth }: Act): Promise<AxNode> {
+  let found: AxNode[] = [];
   for (const end = Date.now() + APPEARS_MS; ; await wait(100)) {
-    nodes = await tree(send);
-    found = things(nodes, role, name);
+    found = things(await tree(send), role, name);
     if (found.length > 0 || Date.now() > end) break;
   }
   if (found.length === 0)
@@ -118,7 +117,7 @@ async function named(send: Send, { role, name, nth }: Act): Promise<[AxNode, AxN
     throw new Refused(`There are ${found.length} of them. Say which with nth: 1 is the first.`);
   const one = found[(nth ?? 1) - 1];
   if (!one) throw new Refused(`There are only ${found.length} of them.`);
-  return [one, nodes];
+  return one;
 }
 
 // Each of these runs in the page, in the world apart, with the thing as `this`.
@@ -240,15 +239,15 @@ type What = Record<"list" | "file" | "secret" | "writes" | "picks" | "off", bool
 };
 
 /**
- * Clicks, types or chooses, only while the page is on the site the person said yes to: looked at again on
- * the thing itself, since the page may have moved on. Returns the page as it was before, or nothing after
- * typing alone: the words are there at once, and what the page makes of them comes a little later.
+ * Clicks, types or chooses, only while the page is on the site the person said yes to, and `stays` the one it
+ * was asked for: looked at again on the thing itself, since the page may have moved on.
  */
 export async function act(
   send: Send,
   wanted: Act,
   address: () => string,
-): Promise<string | undefined> {
+  stays: (here: string) => boolean,
+) {
   const same = (here: string) => {
     if (!site(here)) throw new Refused("The browser is not on a web page. Open one first.");
     if (site(here) !== site(wanted.site))
@@ -257,7 +256,7 @@ export async function act(
       );
   };
   same(address());
-  const [{ backendDOMNodeId: backendNodeId }, nodes] = await named(send, wanted);
+  const { backendDOMNodeId: backendNodeId } = await named(send, wanted);
   const { object } = await send<{ object: { objectId?: string } }>("DOM.resolveNode", {
     backendNodeId,
     executionContextId: await apart(send),
@@ -271,11 +270,12 @@ export async function act(
       returnByValue: true,
       awaitPromise: true,
     });
-    if (exceptionDetails) throw new Refused("The page moved on. Look at it again.");
+    if (exceptionDetails) throw new Refused(MOVED);
     return result.value as Value;
   };
   const what = await on<What>(WHAT);
   same(what.address);
+  if (!stays(what.address)) throw new Refused(MOVED);
   if (what.off) throw new Refused("It can’t be used now: it is off on the page.");
 
   const text = wanted.text ?? "";
@@ -303,7 +303,6 @@ export async function act(
     if (what.file) throw new Refused("Files are the person’s to add. Ask them to do that part.");
     await click(send, backendNodeId, on);
   }
-  return wanted.action === "type" && !wanted.enter ? undefined : pageText(nodes);
 }
 
 /** A page that made way for the next one before it could say so was clicked all the same. */
@@ -312,6 +311,7 @@ const left = (error: Error) => {
   return true;
 };
 
+const MOVED = "The page moved on. Look at it again.";
 const TOOK = "The page took the keys away from it. Look at the page again.";
 
 async function click(
@@ -363,9 +363,9 @@ const UPLOAD = "It asks for a file, which is the person’s to add. Ask them to 
 export const GONE = "Your page in the app’s Browser has closed since. Open it again.";
 
 /**
- * Holds a page for one step of the agent's: `work` gets the way to speak to it, and `settled`, which
- * waits for the page to come and to fill in, and says whether another one came since this began. `goes` sends
- * it somewhere first, once all is listened to.
+ * Holds a page for one step of the agent's: `work` gets the way to speak to it; `settled`, which waits for
+ * the page to come and to fill in, or just long enough `between` two steps, and says when another one came since
+ * this began, or 0; and `leaves`, which says whether one came or is on its way. `goes` sends it somewhere first, once all is listened to.
  * Stopped, all of it ends at once. The page is let go of after, so nothing of this is left on it when the
  * person uses it.
  */
@@ -373,14 +373,19 @@ export async function onPage<Got>(
   page: WebContents,
   stopped: AbortSignal,
   goes: (() => Promise<unknown>) | undefined,
-  work: (send: Send, settled: (quiet?: number) => Promise<boolean>) => Promise<Got>,
+  work: (
+    send: Send,
+    settled: (between?: number) => Promise<number>,
+    leaves: () => boolean,
+  ) => Promise<Got>,
 ): Promise<Got> {
   const { debugger: wire } = page;
   const fetching = new Set<unknown>();
   let lastFetch = 0;
   /** Another page was asked for, and has not come yet. */
   let left = !!goes;
-  let another = false;
+  /** When another page last came. */
+  let another = 0;
   let failed: Error | undefined;
   type Heard = { requestId?: string; type?: string };
   const hear = (_event: unknown, method: string, { requestId, type = "" }: Heard) => {
@@ -398,11 +403,11 @@ export async function onPage<Got>(
     if (frame === page.mainFrame && message.startsWith("File chooser dialog can only be shown"))
       failed ??= new Refused(UPLOAD);
   };
-  const leaves = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+  const starts = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) left = true;
   };
   const comes = () => {
-    [left, another] = [false, true];
+    [left, another] = [false, Date.now()];
   };
   const fails = (_event: unknown, code: number, words: string, _url: string, isMain: boolean) => {
     // -3: another page took its place, or it became a download.
@@ -422,9 +427,12 @@ export async function onPage<Got>(
     stopped.throwIfAborted();
     return Promise.race([wire.sendCommand(method, params), over]);
   }) as Send;
-  const settled = async (quiet = QUIET_MS) => {
+  const settled = async (between?: number) => {
+    const quiet = between ?? QUIET_MS;
     const pause = () => Promise.race([wait(25), over]);
     const late = Date.now() + COMES_MS;
+    // What shows first on a page that stays may be no more than a clock, a hint or "Saving".
+    const leads = between === undefined ? Date.now() + LEADS_MS : 0;
     lastFetch = Date.now();
     let full = lastFetch + FILLS_MS;
     let wasBusy = false;
@@ -439,8 +447,15 @@ export async function onPage<Got>(
       if (left) {
         if (Date.now() > late) throw new DOMException("", "TimeoutError");
         full = Date.now() + FILLS_MS;
-      } else if (Date.now() > full) return another;
-      else if (fetching.size === 0 && Date.now() - lastFetch >= quiet) {
+      } else if (Date.now() > full) {
+        // What has not come by now holds up no later step either.
+        fetching.clear();
+        return another;
+      } else if (
+        fetching.size === 0 &&
+        Date.now() - lastFetch >= quiet &&
+        (another > 0 || Date.now() >= leads)
+      ) {
         const asked = Date.now();
         // One that is on its way to another page has no answer, and is waited for above.
         const said = await send("Runtime.evaluate", { expression: "0" }).catch(() => undefined);
@@ -454,7 +469,7 @@ export async function onPage<Got>(
   stopped.throwIfAborted();
   wire.attach("1.3");
   wire.on("message", hear);
-  page.on("did-start-navigation", leaves);
+  page.on("did-start-navigation", starts);
   page.on("dom-ready", comes);
   page.on("did-fail-load", fails);
   page.on("render-process-gone", gone);
@@ -476,11 +491,11 @@ export async function onPage<Got>(
       await Promise.race([ready.catch(() => undefined), wait(ANSWERS_MS), over]);
       void goes();
     } else await ready;
-    return await work(send, settled);
+    return await work(send, settled, () => left || another > 0);
   } finally {
     stopped.removeEventListener("abort", stop);
     if (!page.isDestroyed()) {
-      page.off("did-start-navigation", leaves);
+      page.off("did-start-navigation", starts);
       page.off("dom-ready", comes);
       page.off("did-fail-load", fails);
       page.off("render-process-gone", gone);
