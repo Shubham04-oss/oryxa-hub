@@ -84,6 +84,7 @@ Two simple controls per agent:
 | A conversation | eve's session, in eve's own database |
 | What the agent remembers about a person | AgentCore Memory, scoped to that person |
 | Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
+| What was said in a chat that people share, and who is in it | Our database |
 | Which apps a person connected | Our database; the apps' tokens, and whether they still work, Composio |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
 | Usage and audit | Our database, written only by event consumers |
@@ -315,6 +316,12 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
+| `GET shared` | `{ chats: [{ id, title, lastActive }] }`: the shared chats this person is in, the newest message first, at most 100 | |
+| `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 already_shared` | |
+| `GET shared/:id` | `{ chat: { id, title, startedBy, last }, people: [{ id, name }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's | |
+| `POST shared/:id/messages` | `{ key, text }`, `key` a uuid of the page's, so one sent twice is one: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters) | |
+| `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
+| `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
@@ -353,6 +360,15 @@ Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 perso
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
 `404 not_configured` without WorkOS; the `connections` routes also without Composio's key, the
 `memories` routes without `HUB_MEMORY_ID`, and `PUT brief` without the scheduler.
+
+**Chats that people share (ORY-430).** A person can let a teammate into a chat of theirs. The hub then
+begins a shared chat (`agent/lib/shared-chat.ts`) with what was said in the private one: the questions and
+the finished answers. What an agent said on its way to an answer may tell what it read, so that stays
+private, with its steps and any file. The person's agent goes on working in the private chat, an eve session
+of theirs alone. Who is in a shared chat, and who sees it, is the database's to decide
+([schema.md](schema.md), section 4), and who said something is what the hub saved, never what the words claim.
+Only organizations named in `HUB_SHARED_CHAT_ORGS` have these routes; to everyone else they answer
+`404 not_configured`. Anyone not in a chat gets `404 shared_chat_not_found`, whether or not it exists.
 
 **Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
