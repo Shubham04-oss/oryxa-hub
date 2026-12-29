@@ -386,8 +386,9 @@ there. What came with a message that was taken back, or lost on the way, is told
 
 Its answer stays private until the person sends it (`POST shared/:id/answers`). The page names the turn and
 the hub takes the words from the session itself: the last ones of a reply that ended whole. A reply on the
-Mac that broke off or paused ends on words of the hub's, so it ends for the reason `other`, not `stop`
-(`agent/lib/mac-model.ts`), and is never sent, nor taken along when a chat is shared.
+Mac that broke off, paused, or said nothing after its last step ends on words of the hub's, so it ends for
+the reason `other`, not `stop` (`agent/lib/mac-model.ts`), and is never sent, nor taken along when a chat is
+shared.
 
 **Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a

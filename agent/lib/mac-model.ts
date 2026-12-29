@@ -522,8 +522,8 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
       const none = asks && last === "done" ? "I still need your answer." : LAST[last];
       const end = words || (empty ? none : "");
       write("text", end && `\n\n${end}`);
-      // How the hub tells a whole reply from one that is not. For eve both end the turn.
-      finish(words ? "other" : "stop");
+      // How the hub knows an answer: whole, and in the agent's own last words. For eve both end the turn.
+      finish(end ? "other" : "stop");
     },
   };
 }

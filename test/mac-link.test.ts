@@ -1537,7 +1537,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       { type: "text-start", id: "3" },
       { type: "text-delta", id: "3", delta: "\n\nThe last step is still running." },
       { type: "text-end", id: "3" },
-      { type: "finish", usage, finishReason: { unified: "stop", raw: undefined } },
+      // Those last words are the hub's, not the agent's.
+      { type: "finish", usage, finishReason: { unified: "other", raw: undefined } },
     ]);
   });
 
@@ -1754,7 +1755,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       await waitFor(() => mac.asked().length > 0);
       say({ type: "end", ...end });
       const { content, finishReason } = await reply;
-      assert.equal(finishReason.unified, end.end === "done" ? "stop" : "other");
+      assert.equal(finishReason.unified, "other");
       const [part] = content;
       assert.match(part?.type === "text" ? part.text : "", words);
     }
