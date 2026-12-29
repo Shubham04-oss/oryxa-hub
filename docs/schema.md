@@ -345,7 +345,9 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
 - **Whoever comes back to the team is back in its chats,** with what was said while they were gone, as they
   are back with their agents **(call)**.
 - **Where an agent works is its owner's to know,** so that is a table of its own and not a column of the
-  member's row. A conversation serves one chat, so an agent carries nothing from one to another.
+  member's row. A conversation serves one chat, so an agent carries nothing from one to another. They still
+  see it once they are out of the chat, as teammates' words are in that conversation for good: their agent
+  goes on asking there before it changes anything.
 - **Who said it is columns,** never something the text says, and what was said never changes.
 - **A message takes its number under a lock on the chat's row,** so a reader that asks for what comes
   after a number never misses one that was written at the same time.
@@ -450,7 +452,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
 | `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves |
-| `shared_chat_agent` | the same, and its person is `app.person_id` |
+| `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and either `person_id = app.person_id` or `app.person_id` is an active `owner` or `admin` in `app.org_id` |

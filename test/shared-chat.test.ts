@@ -203,11 +203,22 @@ describe("who may see a shared chat", needsDatabase, () => {
 
   test("whoever began it and left is out like anyone", async () => {
     assert.equal(await left(ada, ada, "now()"), 1);
-    assert.deepEqual(await sees(ada), NOTHING);
+    assert.deepEqual({ ...(await sees(ada)), agents: 0 }, NOTHING);
     assert.equal(await left(ada, ada, "null"), 0);
     await assert.rejects(letIn(ada, ada), /duplicate key/);
     await refused(letIn(ada, cy));
     assert.equal((await sees(ben)).messages, 1, "it goes on for the others");
+  });
+
+  test("out of it, a person still knows which private chat was for it, and that is all", async () => {
+    const bens = await converse(ben);
+    await answerIn(ben, bens);
+    await left(ada, ben, "now()");
+    // What teammates said is in that chat for good, so their agent goes on asking there.
+    assert.deepEqual(await sees(ben), { ...NOTHING, agents: 1 });
+    assert.deepEqual(await by(ben, "update shared_chat_agent set read_to = 9 returning 1"), []);
+    await refused(answerIn(cy, await converse(cy)));
+    assert.equal((await sees(ada)).agents, 1, "and nobody learns of another's");
   });
 
   test("whoever is removed from the team is out of its chats", async () => {
