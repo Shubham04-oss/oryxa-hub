@@ -108,7 +108,13 @@ create policy shared_chat_member_change on shared_chat_member for update to hub_
   with check (org_id = app_org()
               and (app_began(chat_id) or (person_id = app_person() and left_at is not null)));
 
-create policy shared_chat_agent_own on shared_chat_agent to hub_app
+-- Theirs to see after they are out of it too: what teammates said stays in that private conversation, so
+-- their agent goes on asking there before it changes anything.
+create policy shared_chat_agent_own on shared_chat_agent for select to hub_app
+  using (org_id = app_org() and person_id = app_person());
+create policy shared_chat_agent_put on shared_chat_agent for insert to hub_app
+  with check (org_id = app_org() and person_id = app_person() and chat_id in (select app_chats()));
+create policy shared_chat_agent_told on shared_chat_agent for update to hub_app
   using (org_id = app_org() and person_id = app_person() and chat_id in (select app_chats()));
 
 create policy shared_chat_message_read on shared_chat_message for select to hub_app
