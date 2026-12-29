@@ -281,6 +281,7 @@ code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 code "$HUB/eve/v1/health"                   # 200: the hub
 code "$HUB/"                                # 200: the web app
 code "$HUB/agents"                          # 200: the web app's page, from its index.html
+code "$HUB/assets/none.js"                  # 404: a missing file is not a page
 code "$HUB/eve/v1/auth/me"                  # 401: not signed in
 code -X POST "$HUB/eve/v1/session"          # 401: no session
 code "$HUB/eve/v1/info"                     # 404: never forwarded
