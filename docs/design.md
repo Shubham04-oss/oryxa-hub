@@ -539,9 +539,9 @@ asks for and never gets is waited for once, for 3 seconds. An app that says `ste
 form in the same step (`more`), goes back, scrolls to what loads further down, and tells only what is new
 since the page before, which the hub asks for within one turn, while the model still has that page. To an
 older app, and on the cloud computer, the hub sends a list one step at a time, and each answers with the
-whole page. Everywhere the list ends where another page comes, or at the first step that goes wrong, and the
-agent is told how far it got. A chat that opens its first page there gets a new one, so nothing of another
-chat's is left to read or go back to.
+whole page. Everywhere the list ends where another page comes, or an address with another path, or at the
+first step that goes wrong, and the agent is told how far it got. A chat that opens its first page there
+gets a new one, so nothing of another chat's is left to read or go back to.
 
 Known limits: what sits in a cross-origin iframe within a page is not read as text, and on the Mac nothing
 in any frame is. There, a page of tens of thousands of lines holds the app up for some seconds as it is read.

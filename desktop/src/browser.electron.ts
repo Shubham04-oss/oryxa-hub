@@ -251,11 +251,14 @@ async function run() {
   };
   let win = await newWindow();
   let last: PageNow | null = null;
+  /** How often the panel was told that no page is open. */
+  let empty = 0;
   const browser = macBrowser({
     hub: `http://hub.test:${port}`,
     window: () => (win.isDestroyed() ? undefined : win),
     onChange: (now) => {
       last = now;
+      if (!now) empty++;
     },
     net,
     stepMs: 12_000,
@@ -855,21 +858,28 @@ async function run() {
   });
 
   await check("another chat gets nothing of the page before its own", async () => {
-    browser.show("agent");
+    await start("/mine");
     await said(open(`${stranger}/shop`));
     await click("link", "Next");
+    browser.show("agent");
+    // The person is at work in another app, which stays in front.
+    win.blur();
+    await until(() => !win.isFocused(), "blurred");
+    empty = 0;
     // One that never comes, and one that is a file.
     for (const path of ["/none", "/file"]) {
       const other = (what: PageStep) => said(step(what, `ses_${path}`));
       const answers = [await other({ do: "open", url: stranger + path })];
       answers.push(await other({ do: "look" }));
-      await other({ do: "open", url: `${stranger}/form` });
-      answers.push(await other({ do: "back" }));
       assert.doesNotMatch(answers.join("\n"), /Shop|two|field/);
+      await other({ do: "open", url: `${stranger}/form` });
+      assert.match(await other({ do: "back" }), /^refused: There is no page before/, path);
       assert.equal(now()?.whose, "agent");
       await said(open(`${stranger}/shop`));
       await click("link", "Next");
     }
+    assert.deepEqual([win.isFocused(), empty], [false, 0]);
+    win.focus();
   });
 
   part = "guards";

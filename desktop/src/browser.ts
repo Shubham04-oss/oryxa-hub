@@ -314,7 +314,8 @@ export function macBrowser({
     if (view && win && !win.isDestroyed()) {
       win.contentView.removeChildView(view);
       const focused = webContents.getFocusedWebContents();
-      if (!focused || focused === view.webContents) win.webContents.focus();
+      // Not while the person is in another app: this one would come to the front.
+      if (win.isFocused() && (!focused || focused === view.webContents)) win.webContents.focus();
     }
     if (whose === "agent") {
       clearTimeout(idle);
@@ -374,14 +375,18 @@ export function macBrowser({
     if (tabs.agent.view) return go;
     // One that never held a page can't be told how to treat its first: a blank one goes before.
     tabs.agent.view = create(own, "agent");
+    // At once, so that the panel does not blink where it takes another chat's place.
+    tabs.agent.url = to;
+    draw();
     const { webContents: page } = tabs.agent.view;
     await page.loadURL("about:blank").catch(() => undefined);
     if (whose !== person) throw new Refused(NOBODY);
-    return async () => {
-      await go();
-      if (!page.isDestroyed()) page.navigationHistory.clear();
+    // There is no way back to the blank one, once another has come.
+    page.once("did-navigate", () => {
+      page.navigationHistory.clear();
       changed();
-    };
+    });
+    return go;
   }
 
   /** How many of several steps asked for at once were done, for the agent to hear if the rest goes wrong. */
