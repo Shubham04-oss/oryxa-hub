@@ -1988,6 +1988,10 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
     }
   });
 
+  // Only the Worker closes a quiet connection (after 5 s). Node counts from when it sent, so after a
+  // big answer it closed first, and a command on its way just then was lost with a 500.
+  server.keepAliveTimeout = 0;
+
   server.on("upgrade", async (req, socket, head) => {
     const reject = (status: number, reason: string) => {
       socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\n\r\n`);

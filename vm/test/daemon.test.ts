@@ -92,6 +92,12 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     rmSync(rootDir, { recursive: true, force: true });
   });
 
+  test("leaves it to the Worker to close a quiet connection, as it may be sending a command on it", async () => {
+    const answer = await fetch(`${daemon.url}/health`);
+    // Node says here after how many seconds it closes one, and says nothing when it does not.
+    assert.equal(answer.headers.get("keep-alive"), null);
+  });
+
   test("enforces x-daemon-token on every route except /health and blocks text/plain CSRF POSTs", async () => {
     const health = await fetch(`${daemon.url}/health`);
     assert.equal(health.status, 200);

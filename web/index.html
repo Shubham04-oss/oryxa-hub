@@ -7,6 +7,18 @@
     <meta name="theme-color" content="#030308" />
     <link rel="icon" type="image/svg+xml" href="/comet.svg" />
     <title>Oryxa Hub</title>
+    <script>
+      // Just after a publish this page and its files can be of two versions, and the app stays blank.
+      addEventListener(
+        "error",
+        ({ target }) => {
+          if (!target.matches?.('[src^="/assets/"], [href^="/assets/"]')) return;
+          if (document.getElementById("root")?.hasChildNodes()) return;
+          setTimeout(() => location.reload(), 2000);
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -53,12 +53,13 @@ resource "cloudflare_dns_record" "hub" {
 }
 
 # The web app (web/, built to web/dist before plan): Cloudflare serves its files. A path that is not
-# a file is one of the app's own pages, so it gets index.html and the app's router takes over.
+# a file is one of the app's own pages, so it gets index.html and the app's router takes over. Not under
+# /assets/: a file missing there, as in the seconds after a publish, must not come back as a page.
 resource "cloudflare_workers_script" "web" {
   account_id         = var.cloudflare_account_id
   script_name        = "${local.name}-web"
   main_module        = "web.js"
-  content            = "export default { fetch: (request, env) => env.ASSETS.fetch(new URL(\"/\", request.url)) };"
+  content            = "export default { fetch: (request, env) => new URL(request.url).pathname.startsWith(\"/assets/\") ? new Response(null, { status: 404 }) : env.ASSETS.fetch(new URL(\"/\", request.url)) };"
   compatibility_date = "2026-12-01"
   bindings           = [{ type = "assets", name = "ASSETS" }]
   assets = {
