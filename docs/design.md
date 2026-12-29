@@ -333,7 +333,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
@@ -480,8 +480,8 @@ every minute, for a day at most.
   Excel, Word and PDF files with, and `agent/lib/about.ts` tells it how.
 - **Three browser tools.** `browser_open` opens an address (one that the person's own Claude or Codex found
   by searching, only after a yes to it: [auth.md](auth.md), section 3.4), `browser_look` looks again,
-  `browser_act` clicks, types or chooses. When the message came from the Mac app, that is the app's own
-  Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
+  `browser_act` clicks, types or chooses, up to 20 things on one page in one call. When the message came
+  from the Mac app, that is the app's own Browser, below; otherwise it is headful Chromium inside the person's VM. Each answers
   with the page as text: every thing on it by its role and name. A conversation's steps take turns
   on its one page, and the Chromium profile is kept across sleeps in encrypted R2 backups. A site that
   signs the person in only until the browser closes asks again after a sleep or a Stop, and the app says so.
@@ -531,6 +531,14 @@ the tools, their yes and their telemetry are the same ones, whoever answers the 
 or the one on the Mac. The agent has a page of its own there, beside the person's, with the same sign-ins.
 A page opened on the Mac stays there: once the app is away, or for a message from elsewhere, the agent is
 told to open it again, and only that opens one in the VM. How it works and what it may open: [desktop/README.md](../desktop/README.md).
+
+**Made quick (ORY-425).** A step on the Mac ends as soon as something new shows on the page and it has
+fetched nothing for a tenth of a second; with nothing new to see, after half a second. An app that says
+`steps` also takes the rest of a form in the same step (`more`), goes back, scrolls to what loads further
+down, and tells only what is new since the page before, which the hub asks for within one turn, while the
+model still has that page. To an older app, and on the cloud computer, the hub sends a list one step at a
+time, and each answers with the whole page. Everywhere the list ends where another page comes, or at the
+first step that is refused, and the agent is told how far it got.
 
 Known limits: what sits in a cross-origin iframe within a page is not read as text, and on the Mac nothing
 in any frame is. There, a page of tens of thousands of lines holds the app up for some seconds as it is read.

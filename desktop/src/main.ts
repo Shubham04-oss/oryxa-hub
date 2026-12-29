@@ -351,6 +351,8 @@ const link = macLink({
         [macHeader]: macKey,
         // Else the hub sends the agent's pages to the cloud computer, as it does for an older app.
         "x-oryxa-can": "browse",
+        // Else it sends them one step at a time, and none that goes back or scrolls.
+        "x-oryxa-browse": "steps",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",

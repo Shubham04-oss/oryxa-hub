@@ -12,8 +12,21 @@ import {
   WebContentsView,
   webContents,
 } from "electron";
-import type { BrowseAnswer, PageStep } from "../../agent/lib/mac-link.ts";
-import { act as actOn, answers, DOWNLOAD, GONE, onPage, Refused, read } from "./agent-page.ts";
+import { type BrowseAnswer, type PageStep, partly } from "../../agent/lib/mac-link.ts";
+import {
+  act as actOn,
+  answers,
+  BETWEEN_MS,
+  DOWNLOAD,
+  GONE,
+  LEADS_MS,
+  onPage,
+  QUIET_MS,
+  Refused,
+  read,
+  type Send,
+  scrollDown,
+} from "./agent-page.ts";
 import {
   isPublic,
   isTheirs,
@@ -25,6 +38,7 @@ import {
   webPage,
 } from "./browsing.ts";
 import { openGate } from "./gate.ts";
+import { changes, cut } from "./page-text.ts";
 import { isRect, type Rect } from "./rules.ts";
 
 /** Whose page it is: the person's own, or their agent's. */
@@ -53,6 +67,10 @@ const IDLE_MS = 30 * 60_000;
 /** One step of the agent's, whatever the page does. Under what the hub waits (agent/lib/mac-link.ts). */
 const STEP_MS = 40_000;
 const NOBODY = "Nobody is signed in to the app on the Mac now.";
+
+/** A page as it was read. */
+type Read = { url: string; title: string; text: string };
+const whole = ({ url, title, text }: Read) => [url, title, text].join("\n");
 
 /** One of the two pages. */
 type Tab = { view?: WebContentsView; url: string; failed: boolean };
@@ -297,7 +315,7 @@ export function macBrowser({
     }
     if (whose === "agent") {
       clearTimeout(idle);
-      chat = undefined;
+      chat = given = undefined;
       aside?.destroy();
       aside = undefined;
     }
@@ -320,6 +338,8 @@ export function macBrowser({
 
   /** The hub's chat whose page it is: no other one reads it, or acts on it. */
   let chat: string | undefined;
+  /** What that chat last got of it to read, whole. */
+  let given: Read | undefined;
   let idle: NodeJS.Timeout | undefined;
   /** A step under way there, and whether it began a download, which none of its steps may. */
   let atWork: { download: boolean } | undefined;
@@ -337,6 +357,7 @@ export function macBrowser({
       throw new Refused(
         "Only the person opens that address: it is the hub’s own, or on their Mac or its network.",
       );
+    if (chat !== session) given = undefined;
     chat = session;
     // Nothing of theirs is taken away: their own page goes on showing.
     if (!tabs.person.view) shown = "agent";
@@ -355,30 +376,84 @@ export function macBrowser({
     };
   }
 
+  /**
+   * Does what is asked of the page, one thing after the other. `undone` of them another page came before, and
+   * `before` is the page as the last one found it.
+   */
+  async function doAll(
+    { act, more = [] }: Extract<PageStep, { do: "act" }>,
+    page: Electron.WebContents,
+    send: Send,
+    settled: (quiet: number) => Promise<boolean>,
+  ): Promise<{ undone: number; before?: string }> {
+    const acts = [act, ...more];
+    let before: string | undefined;
+    for (const [done, one] of acts.entries())
+      try {
+        if (done > 0 && (await settled(BETWEEN_MS)))
+          return { undone: acts.length - done, before: "" };
+        if (atWork?.download) throw new Refused(DOWNLOAD);
+        const [url, title] = [page.getURL(), page.getTitle()];
+        const text = await actOn(send, one, () => page.getURL());
+        before = text === undefined ? undefined : whole({ url, title, text });
+      } catch (error) {
+        if (done > 0 && error instanceof Refused) throw new Refused(partly(done, error.message));
+        throw error;
+      }
+    return { undone: 0, before };
+  }
+
   async function doStep(step: PageStep, session: string, stopped: AbortSignal) {
     stopped.throwIfAborted();
-    const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
+    let goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
     const page = tabs.agent.view?.webContents;
     if (!page || chat !== session || (!goes && page.isCrashed())) throw new Refused(GONE);
+    if (step.do === "back") {
+      const { navigationHistory: past } = page;
+      if (!past.canGoToOffset(-1)) throw new Refused("There is no page before this one.");
+      goes = async () => past.goToOffset(-1);
+    }
     clearTimeout(idle);
     const mine = { download: false };
     atWork = mine;
     try {
       return await onPage(page, stopped, goes, async (send, settled) => {
-        if (step.do === "act") await actOn(send, step.act, () => page.getURL());
-        for (let tries = 1; ; tries++) {
+        // Of one that comes, anything at all is new.
+        let { undone, before }: { undone: number; before?: string } = {
+          undone: 0,
+          before: goes || !given ? "" : whole(given),
+        };
+        if (step.do === "act") ({ undone, before } = await doAll(step, page, send, settled));
+        if (step.do === "scroll") await scrollDown(send);
+        let since = 0;
+        for (let tries = 1; ; ) {
           await settled();
+          since ||= Date.now();
           if (mine.download) throw new Refused(DOWNLOAD);
+          let seen: Read;
           try {
-            const { text, truncated } = await read(send);
-            // As much as the hub takes of each.
-            const url = page.getURL().slice(0, 20_000);
-            const title = page.getTitle().slice(0, 1_000);
-            return { url, title, text, truncated };
+            const text = await read(send);
+            seen = { url: page.getURL(), title: page.getTitle(), text };
           } catch (error) {
             // It went on to another page just then.
-            if (stopped.aborted || tries === 3) throw error;
+            if (stopped.aborted || tries++ === 3) throw error;
+            continue;
           }
+          before ??= whole(seen);
+          // ponytail: a page that shows something at once, and what matters a moment later without fetching
+          // it, is read too early. The agent looks again.
+          const isNew = seen.text !== "" && whole(seen) !== before;
+          if (!isNew && Date.now() - since < LEADS_MS - QUIET_MS) continue;
+          const news = "changes" in step && given ? changes(given.text, seen.text) : undefined;
+          given = seen;
+          return {
+            // As much as the hub takes of each.
+            url: seen.url.slice(0, 20_000),
+            title: seen.title.slice(0, 1_000),
+            ...cut(news ?? seen.text),
+            ...(news !== undefined && { changes: true as const }),
+            ...(undone > 0 && { undone }),
+          };
         }
       });
     } finally {

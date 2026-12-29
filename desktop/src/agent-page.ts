@@ -26,8 +26,13 @@ const APPEARS_MS = 2_000;
 /** How long a page may take to come, and then to fetch the rest of itself. */
 const COMES_MS = 20_000;
 const FILLS_MS = 3_000;
-/** It has nothing more to fetch once it asked for nothing this long. */
-const QUIET_MS = 500;
+/** It has nothing more to fetch once it asked for nothing this long, or this long between two steps of a list. */
+export const QUIET_MS = 100;
+export const BETWEEN_MS = 50;
+/** How long what was done may take to lead to something, while nothing on the page is new. */
+export const LEADS_MS = 500;
+/** One that takes this long to say a word was at work, and may be about to ask for more. */
+const BUSY_MS = 50;
 /** How long a page that is not stuck may take for the smallest thing. */
 const ANSWERS_MS = 1_000;
 const WORDS = /^(Script|Stylesheet|XHR|Fetch)$/;
@@ -89,23 +94,22 @@ async function isSecret(send: Send, node: AxNode): Promise<boolean> {
   );
 }
 
-export async function read(send: Send): Promise<{ text: string; truncated: boolean }> {
+/** All of the page as the agent reads it, or why it may not. */
+export async function read(send: Send): Promise<string> {
   const nodes = await tree(send);
   // One that is gone by now throws, and the page is read again.
   const secrets = await Promise.all(filledIn(nodes).map((node) => isSecret(send, node)));
   if (secrets.includes(true))
-    return {
-      text: "(not read: a password, code or card is filled in. Ask the person to finish that part themselves.)",
-      truncated: false,
-    };
+    return "(not read: a password, code or card is filled in. Ask the person to finish that part themselves.)";
   return pageText(nodes);
 }
 
-/** The one thing the agent named. */
-async function named(send: Send, { role, name, nth }: Act): Promise<AxNode> {
-  let found: AxNode[] = [];
+/** The one thing the agent named, and the page it is on. */
+async function named(send: Send, { role, name, nth }: Act): Promise<[AxNode, AxNode[]]> {
+  let [found, nodes]: AxNode[][] = [[], []];
   for (const end = Date.now() + APPEARS_MS; ; await wait(100)) {
-    found = things(await tree(send), role, name);
+    nodes = await tree(send);
+    found = things(nodes, role, name);
     if (found.length > 0 || Date.now() > end) break;
   }
   if (found.length === 0)
@@ -114,7 +118,7 @@ async function named(send: Send, { role, name, nth }: Act): Promise<AxNode> {
     throw new Refused(`There are ${found.length} of them. Say which with nth: 1 is the first.`);
   const one = found[(nth ?? 1) - 1];
   if (!one) throw new Refused(`There are only ${found.length} of them.`);
-  return one;
+  return [one, nodes];
 }
 
 // Each of these runs in the page, in the world apart, with the thing as `this`.
@@ -237,9 +241,14 @@ type What = Record<"list" | "file" | "secret" | "writes" | "picks" | "off", bool
 
 /**
  * Clicks, types or chooses, only while the page is on the site the person said yes to: looked at again on
- * the thing itself, since the page may have moved on.
+ * the thing itself, since the page may have moved on. Returns the page as it was before, or nothing after
+ * typing alone: the words are there at once, and what the page makes of them comes a little later.
  */
-export async function act(send: Send, wanted: Act, address: () => string): Promise<void> {
+export async function act(
+  send: Send,
+  wanted: Act,
+  address: () => string,
+): Promise<string | undefined> {
   const same = (here: string) => {
     if (!site(here)) throw new Refused("The browser is not on a web page. Open one first.");
     if (site(here) !== site(wanted.site))
@@ -248,7 +257,7 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
       );
   };
   same(address());
-  const { backendDOMNodeId: backendNodeId } = await named(send, wanted);
+  const [{ backendDOMNodeId: backendNodeId }, nodes] = await named(send, wanted);
   const { object } = await send<{ object: { objectId?: string } }>("DOM.resolveNode", {
     backendNodeId,
     executionContextId: await apart(send),
@@ -294,6 +303,7 @@ export async function act(send: Send, wanted: Act, address: () => string): Promi
     if (what.file) throw new Refused("Files are the person’s to add. Ask them to do that part.");
     await click(send, backendNodeId, on);
   }
+  return wanted.action === "type" && !wanted.enter ? undefined : pageText(nodes);
 }
 
 /** A page that made way for the next one before it could say so was clicked all the same. */
@@ -322,6 +332,21 @@ async function click(
   throw new Refused("It is hidden, or something lies over it. Look at the page again.");
 }
 
+/**
+ * To the end of what is there, which is when a page fetches more: of the page itself, or of the box in the
+ * middle of it that rolls.
+ */
+const DOWN = `(() => {
+  const page = document.scrollingElement;
+  const ends = (one) => one.scrollTop + one.clientHeight >= one.scrollHeight - 1;
+  const rolls = (one) => /auto|scroll/.test(getComputedStyle(one).overflowY) && one.scrollHeight > one.clientHeight;
+  let box = !page || ends(page) ? document.elementFromPoint(innerWidth / 2, innerHeight / 2) : page;
+  while (box && box !== page && !rolls(box)) box = box.parentElement;
+  box?.scrollTo({ top: box.scrollHeight, behavior: "instant" });
+})()`;
+export const scrollDown = async (send: Send) =>
+  send("Runtime.evaluate", { expression: DOWN, contextId: await apart(send) });
+
 /** Whether the page still answers: one that is busy with itself holds up every step after. */
 export const answers = (page: WebContents): Promise<boolean> =>
   Promise.race([
@@ -339,7 +364,8 @@ export const GONE = "Your page in the app’s Browser has closed since. Open it 
 
 /**
  * Holds a page for one step of the agent's: `work` gets the way to speak to it, and `settled`, which
- * waits for the page to come and to fill in. `goes` sends it somewhere first, once all is listened to.
+ * waits for the page to come and to fill in, and says whether another one came since this began. `goes` sends
+ * it somewhere first, once all is listened to.
  * Stopped, all of it ends at once. The page is let go of after, so nothing of this is left on it when the
  * person uses it.
  */
@@ -347,13 +373,14 @@ export async function onPage<Got>(
   page: WebContents,
   stopped: AbortSignal,
   goes: (() => Promise<unknown>) | undefined,
-  work: (send: Send, settled: () => Promise<void>) => Promise<Got>,
+  work: (send: Send, settled: (quiet?: number) => Promise<boolean>) => Promise<Got>,
 ): Promise<Got> {
   const { debugger: wire } = page;
   const fetching = new Set<unknown>();
   let lastFetch = 0;
   /** Another page was asked for, and has not come yet. */
   let left = !!goes;
+  let another = false;
   let failed: Error | undefined;
   type Heard = { requestId?: string; type?: string };
   const hear = (_event: unknown, method: string, { requestId, type = "" }: Heard) => {
@@ -375,7 +402,7 @@ export async function onPage<Got>(
     if (details.isMainFrame && !details.isSameDocument) left = true;
   };
   const comes = () => {
-    left = false;
+    [left, another] = [false, true];
   };
   const fails = (_event: unknown, code: number, words: string, _url: string, isMain: boolean) => {
     // -3: another page took its place, or it became a download.
@@ -395,23 +422,32 @@ export async function onPage<Got>(
     stopped.throwIfAborted();
     return Promise.race([wire.sendCommand(method, params), over]);
   }) as Send;
-  const settled = async () => {
-    const pause = () => Promise.race([wait(50), over]);
+  const settled = async (quiet = QUIET_MS) => {
+    const pause = () => Promise.race([wait(25), over]);
     const late = Date.now() + COMES_MS;
     lastFetch = Date.now();
     let full = lastFetch + FILLS_MS;
+    let wasBusy = false;
     // What was clicked needs a moment to lead somewhere, and what came may lead on.
     await pause();
     for (; ; await pause()) {
       if (failed) throw failed;
       // Nothing came: it is another place on the same page, or a download, which takes a moment to say so.
-      if (left && !page.isLoadingMainFrame()) [left, lastFetch] = [false, Date.now()];
+      if (left && !page.isLoadingMainFrame())
+        [left, lastFetch] = [false, Date.now() + LEADS_MS - quiet];
       if (!left && page.isCrashed()) throw new Refused(GONE);
       if (left) {
         if (Date.now() > late) throw new DOMException("", "TimeoutError");
         full = Date.now() + FILLS_MS;
-      } else if (Date.now() > full || (fetching.size === 0 && Date.now() - lastFetch >= QUIET_MS))
-        return;
+      } else if (Date.now() > full) return another;
+      else if (fetching.size === 0 && Date.now() - lastFetch >= quiet) {
+        const asked = Date.now();
+        // One that is on its way to another page has no answer, and is waited for above.
+        const said = await send("Runtime.evaluate", { expression: "0" }).catch(() => undefined);
+        // Once: some are never done.
+        if (!wasBusy && Date.now() - asked > BUSY_MS) [wasBusy, lastFetch] = [true, Date.now()];
+        else if (said && !left && !failed) return another;
+      }
     }
   };
 

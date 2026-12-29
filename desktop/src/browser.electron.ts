@@ -107,6 +107,21 @@ const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
 const NOISY = `<title>Noisy</title><p>Some news</p><script>const ad = document.createElement("iframe");
   ad.src = "http://other.test:" + location.port + "/ad"; document.body.append(ad)</script>`;
 const AD = `<script>setInterval(() => console.warn("File chooser dialog can only be shown with a user activation."), 20)</script>`;
+/** A form whose second list fills in once the first is chosen, on a page that never stops asking for news. */
+const FORM = `<title>Form</title><form onsubmit="document.title = ['sent', who.value, city.value].join(' '); return false">
+  <label>Name <input id=who></label><label>Land <select onchange="fetch('/slow').then(() => { city.innerHTML = '<option>Goa<option>Pune' })">
+  <option>None<option>India</select></label><label>City <select id=city><option>None</select></label>
+  <button>Send</button></form><a href="/form?2">On</a><button type=button onclick="document.title = 'picked'">Pick</button>
+  <button type=button onclick="setTimeout(() => { document.title = 'late' }, 300)">Late</button>
+  <label>Find <input oninput="setTimeout(() => { hits.textContent = 'Two hits' }, 300)"></label><p id=hits></p>
+  <script>setInterval(() => fetch("/ping"), 250)</script>`;
+/** A list in a box of its own that gets longer as its end comes in sight. */
+const FEED = `<title>Feed</title><style>body { margin: 0 }</style><button onclick="document.title = 'picked'; this.textContent = 'Picked'">Pick</button>
+  <div style="height:90vh;overflow:auto"><ul id=feed></ul><p id=end>.</p></div><script>
+  const add = (from, to) => { for (let n = from; n <= to; n++) feed.append(Object.assign(document.createElement("li"), { textContent: "Story number " + n })) };
+  add(1, 240);
+  new IntersectionObserver(async ([one]) => { if (!one.isIntersecting || feed.children.length > 240) return;
+    await fetch("/slow"); add(241, 320) }).observe(end)</script>`;
 const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word name=user_password></label>`;
 
 /** What reached this Mac, and what reached the web. */
@@ -138,6 +153,9 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   if (pathname === "/editor") return out.end(EDITOR);
   if (pathname === "/once") return out.end(ONCE);
   if (pathname === "/noisy") return out.end(NOISY);
+  if (pathname === "/form") return out.end(FORM);
+  if (pathname === "/feed") return out.end(FEED);
+  if (pathname === "/ping") return out.end("x");
   if (pathname === "/ad") return out.end(AD);
   if (pathname === "/spin")
     return out.end(`<title>Spin</title><script>onload = () => { for (;;); }</script>`);
@@ -151,8 +169,8 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   out.end(`<title>${pathname}</title><input id=field>`);
 }
 
-/** `PART=person`, `PART=agent` or `PART=guards` runs one part of the checks, so all three can run at once. */
-let part: "person" | "agent" | "guards" = "person";
+/** `PART=person`, `agent`, `steps` or `guards` runs one part of the checks, so all four can run at once. */
+let part: "person" | "agent" | "steps" | "guards" = "person";
 const failures: string[] = [];
 async function check(what: string, holds: () => Promise<void>) {
   if ((process.env.PART ?? part) !== part) return;
@@ -640,6 +658,117 @@ async function run() {
     assert.equal(now()?.forward, true);
     browser.act("forward");
     await until(() => now()?.url === `${stranger}/two`, "forward");
+  });
+
+  part = "steps";
+  /** The quickest of a few, as the machine may be busy with something else. */
+  const quickest = async (what: () => Promise<unknown>) => {
+    const took: number[] = [];
+    for (let tries = 0; tries < 4; tries++) {
+      const since = Date.now();
+      await what();
+      took.push(Date.now() - since);
+    }
+    return Math.min(...took);
+  };
+  /** Several steps at once, the first of them on its own as an older hub has it. */
+  const all = (acts: Omit<Act, "site">[], changes?: true) => {
+    const [act, ...more] = acts.map((act) => ({ site: `stranger.test:${port}`, ...act }));
+    return step({
+      ...{ do: "act", act: act as Act },
+      ...(more.length > 0 && { more }),
+      ...(changes && { changes }),
+    });
+  };
+  const FILL: Omit<Act, "site">[] = [
+    { action: "type", role: "textbox", name: "Name", text: "Ada" },
+    { action: "select", role: "combobox", name: "Land", text: "India" },
+    { action: "select", role: "combobox", name: "City", text: "Pune" },
+    { action: "click", role: "button", name: "Send" },
+  ];
+
+  await check(
+    "a step ends once the page is ready, also on one that never stops asking",
+    async () => {
+      await said(open(`${stranger}/shop`));
+      await click("button", "Pick", 1);
+      assert.ok(
+        (await quickest(() => click("button", "Pick", 1))) >= 500,
+        "nothing new came of it",
+      );
+      let nth = 1;
+      const quick = await quickest(() => {
+        nth = 3 - nth;
+        return click("button", "Pick", nth);
+      });
+      assert.ok(quick < 400, `a click took ${quick} ms`);
+      const opened = await quickest(() => said(open(`${stranger}/form`)));
+      assert.ok(opened < 1_000, `a page that polls took ${opened} ms`);
+      // What comes of it a little later is waited for, as long as there is nothing new to see.
+      assert.match(await click("button", "Late"), /^late\n/);
+      // Its own words in the box are no news.
+      assert.match(await type("Find", "crm"), /Two hits/);
+    },
+  );
+
+  await check("it does several steps in one go, each with the rules of a single one", async () => {
+    await said(open(`${stranger}/form`));
+    assert.match(await said(all(FILL)), /^sent Ada Pune\n/);
+    assert.match(
+      await said(
+        all([...FILL.slice(0, 1), { ...FILL[3], name: "Nothing" } as Act, ...FILL.slice(1)]),
+      ),
+      /^refused: The first step is done\. Then: The page has nothing with that role and name/,
+    );
+    const secret = { action: "type", role: "textbox", name: "Password", text: "hunter2" } as const;
+    await said(open(`${stranger}/sign-in`));
+    assert.match(await said(all([secret, secret])), /^refused: Never type a password/);
+    // What was asked for was asked for that page, and not for the one that takes its place.
+    await said(open(`${stranger}/form`));
+    const pick = { action: "click", role: "button", name: "Pick" } as const;
+    const left = await all([{ action: "click", role: "link", name: "On" }, pick, pick]);
+    assert.ok("page" in left);
+    assert.deepEqual([left.page.title, left.page.undone], ["Form", 2]);
+    const done = await all([pick, pick]);
+    assert.ok("page" in done);
+    assert.deepEqual([done.page.title, done.page.undone], ["picked", undefined]);
+  });
+
+  await check("it is told only what is new, once it has seen the page", async () => {
+    await said(open(`${stranger}/feed`));
+    const pick = { action: "click", role: "button", name: "Pick" } as const;
+    const first = await all([pick], true);
+    assert.ok("page" in first);
+    assert.equal(first.page.text, 'GONE - button "Pick"\nNEW  - button "Picked"');
+    assert.deepEqual([first.page.changes, first.page.title], [true, "picked"]);
+    assert.match(await said(step({ do: "look" })), /Story number 1\n[\s\S]*Story number 240/);
+    // Another chat has not seen any of it.
+    await said(step({ do: "open", url: `${stranger}/shop` }, "ses_b"));
+    const site = `stranger.test:${port}`;
+    const other = await step({ do: "act", act: { ...pick, site, nth: 1 }, changes: true }, "ses_b");
+    assert.ok("page" in other);
+    assert.doesNotMatch(other.page.text, /Story|GONE/);
+  });
+
+  await check("it scrolls to what loads further down, and goes back, in sight or not", async () => {
+    for (const where of [room, undefined]) {
+      browser.place(where);
+      await said(open(`${stranger}/shop`));
+      await click("link", "Next");
+      await said(open(`${stranger}/feed`));
+      const more = await step({ do: "scroll", changes: true });
+      assert.ok("page" in more);
+      assert.equal(more.page.changes, true);
+      assert.match(more.page.text, /^NEW .*Story number 320$/m);
+      assert.doesNotMatch(more.page.text, /Story number 7\n/);
+      assert.match(await said(step({ do: "back" })), /^\/two\n/);
+      assert.match(await said(step({ do: "back" })), /^Shop\n/);
+    }
+    browser.place(room);
+    browser.setPerson("grace");
+    await said(open(`${stranger}/shop`));
+    assert.match(await said(step({ do: "back" })), /^refused: There is no page before this one/);
+    browser.setPerson("ada");
   });
 
   part = "guards";
