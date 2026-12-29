@@ -333,7 +333,7 @@ create table shared_chat_message (
 );
 ```
 
-A chat that a teammate is let into (ORY-430, `0013_shared_chats.sql`). Nothing uses these tables yet. The
+A chat that a teammate is let into (ORY-430, `0014_shared_chats.sql`). Nothing uses these tables yet. The
 chat holds only what was said. Each member's agent works in a private conversation of its owner's, an
 ordinary eve session, and only its finished answer is copied here. So a member sees every word of the chat
 and nothing that an agent read (the owner's decisions, 2026-12-29).
