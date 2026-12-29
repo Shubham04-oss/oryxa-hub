@@ -10,7 +10,17 @@ import {
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body, refuse } from "#lib/auth-routes.ts";
-import { begin, letIn, list, notFound, read, say, takeOut, workIn } from "#lib/shared-chat.ts";
+import {
+  begin,
+  letIn,
+  list,
+  notFound,
+  read,
+  say,
+  sendAnswer,
+  takeOut,
+  workIn,
+} from "#lib/shared-chat.ts";
 
 type Context = Pick<RouteHandlerArgs, "params" | "attachSession">;
 
@@ -44,6 +54,14 @@ function conversationIn(input: Record<string, unknown>) {
     throw refuse(400, "invalid_conversation", "That is none of your chats.");
   }
   return conversation;
+}
+
+function turnIn(input: Record<string, unknown>) {
+  const { turn } = input;
+  if (!hasOnly(input, ["turn"]) || typeof turn !== "string" || !turn || turn.length > 200) {
+    throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
+  }
+  return turn;
 }
 
 function messageIn(input: Record<string, unknown>) {
@@ -121,7 +139,15 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
     say: route(async (request, person, context) => {
       const { key, text } = messageIn(await body(request));
-      const n = await say(person, chatId(context), key, text);
+      const n = await say(person, chatId(context), { key, text, byAgent: false });
+      return answer(200, { ok: true, n });
+    }),
+
+    /** The person's own press on what their agent answered them in private. */
+    send: route(async (request, person, context) => {
+      const turn = turnIn(await body(request));
+      const { attachSession } = context;
+      const n = await sendAnswer(person, chatId(context), turn, attachSession, request.signal);
       return answer(200, { ok: true, n });
     }),
 

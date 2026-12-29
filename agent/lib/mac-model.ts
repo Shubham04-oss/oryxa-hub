@@ -455,7 +455,7 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
   function endSteps(as: keyof typeof LAST) {
     for (const id of [...steps.keys()]) stepped(id, as);
   }
-  function finish(unified: "stop" | "tool-calls") {
+  function finish(unified: "stop" | "tool-calls" | "other") {
     shut();
     emit({ type: "finish", usage: USAGE, finishReason: { unified, raw: undefined } });
   }
@@ -522,7 +522,8 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
       const none = asks && last === "done" ? "I still need your answer." : LAST[last];
       const end = words || (empty ? none : "");
       write("text", end && `\n\n${end}`);
-      finish("stop");
+      // How the hub tells a whole reply from one that is not. For eve both end the turn.
+      finish(words ? "other" : "stop");
     },
   };
 }

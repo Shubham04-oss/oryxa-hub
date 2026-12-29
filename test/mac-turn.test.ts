@@ -9,11 +9,13 @@ import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
+import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
 import { FROM_CHAT } from "#lib/session-view.ts";
+import { saidIn } from "#lib/shared-chat.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -1395,6 +1397,27 @@ describe("a turn on their own Mac", needsDatabase, () => {
     );
     await over(6);
     assert.equal(await heard(), 5);
+
+    // What another chat would get of this one, or a teammate on her yes: her words and whole answers.
+    await send("Once more", claude);
+    const broken = await down("Once more");
+    await step(broken.at, [
+      { type: "text", text: "Half an ans" },
+      { type: "end", end: "failed" },
+    ]);
+    await over(7);
+    const view = foldEvents(emptySessionView(), facts as unknown as ReceivedEvent[]);
+    assert.deepEqual(
+      saidIn(view).map(({ asked, answer }) => [asked, answer]),
+      [
+        ["Answer Ben", "Done."],
+        ["And now", ""],
+        ["Go on then", ""],
+        ["Sorry, go on", "Sure."],
+        ["Last one", "From our cloud."],
+        ["Once more", ""],
+      ],
+    );
     await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
     assert.doesNotMatch(
       JSON.stringify(memory.events),

@@ -1541,6 +1541,18 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ]);
   });
 
+  test("a reply that did not end by itself is marked, whatever words it ends on", async () => {
+    const ends = { done: "stop", failed: "other", limit: "other", stopped: "other" };
+    for (const [end, reason] of Object.entries(ends)) {
+      const { model, say } = await onTheirMac();
+      const reply = partsOf(await model.doStream({ prompt: [user("Go")] }));
+      say({ type: "text", text: "On the 14th." });
+      say({ type: "end", end });
+      const last = (await reply).at(-1);
+      assert.equal(last?.type === "finish" && last.finishReason.unified, reason, end);
+    }
+  });
+
   test("what it asks the person is kept in words, and as the choices for a card", async () => {
     const { model, say } = await onTheirMac();
     const reply = partsOf(await model.doStream({ prompt: [user("Write it")] }));
@@ -1585,7 +1597,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     // eve always gives a signal.
     const { signal: abortSignal } = new AbortController();
     const { finishReason } = await model.doGenerate({ prompt, abortSignal });
-    assert.equal(finishReason.unified, "stop");
+    // What it closes on are not the agent's own words.
+    assert.equal(finishReason.unified, "other");
     await settle();
     assert.deepEqual(mac.asked(), []);
   });
@@ -1741,7 +1754,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       await waitFor(() => mac.asked().length > 0);
       say({ type: "end", ...end });
       const { content, finishReason } = await reply;
-      assert.equal(finishReason.unified, "stop");
+      assert.equal(finishReason.unified, end.end === "done" ? "stop" : "other");
       const [part] = content;
       assert.match(part?.type === "text" ? part.text : "", words);
     }
@@ -1924,7 +1937,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   }
   const BROKE = "Claude could not finish this on your Mac.";
   const refused = [BROKE, `${BROKE} ${MAY_HAVE_RUN}`].map((said) => ({
-    ...{ called: [], said, finish: ["stop"], stopped: true },
+    ...{ called: [], said, finish: ["other"], stopped: true },
   }));
 
   test("a call to any other tool of the hub's runs nothing, and stops the Mac's agent", async () => {
@@ -2041,7 +2054,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const step = parts.find(({ type }) => type === "tool-result");
     assert.equal(step?.type === "tool-result" && step.result, "done");
     const finish = parts.at(-1);
-    assert.equal(finish?.type === "finish" && finish.finishReason.unified, "stop");
+    assert.equal(finish?.type === "finish" && finish.finishReason.unified, "other");
     assert.deepEqual(rests, []);
   });
 
