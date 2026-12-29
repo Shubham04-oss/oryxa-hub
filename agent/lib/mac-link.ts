@@ -194,7 +194,7 @@ type Waiting = {
   /** Its reply has paused, and its turn is over: what comes now is the rest. */
   asleep?: true;
   hear: (event: Heard) => void;
-  /** The number of the next event it has not had. */
+  /** The number of the next event it has not had, or 0 after the end. */
   next: number;
   /** The Mac it was sent to: no other one can carry it on. */
   macKey?: string;
@@ -363,8 +363,12 @@ export function deliver(person: Owner, macKey: string | null, events: readonly U
   const { waiting } = linkOf(person);
   for (const event of events) {
     const turn = waiting.get(event.turn);
-    if (turn?.step.at !== event.at || turn.next !== event.n) continue;
-    turn.next++;
+    if (turn?.step.at !== event.at) continue;
+    // An app that lost what it told, as when its person signed out, says only that the step is over.
+    const lostLog = event.type === "end" && event.n < turn.next;
+    if (turn.next !== event.n && !lostLog) continue;
+    // Nothing comes after an end.
+    turn.next = event.type === "end" ? 0 : turn.next + 1;
     turn.hear(event);
   }
   return true;

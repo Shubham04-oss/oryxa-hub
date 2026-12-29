@@ -307,6 +307,29 @@ describe("the line to a person's Mac", () => {
     assert.deepEqual(heard, [1, 2, 3]);
   });
 
+  test("a Mac back without what it had told ends the reply, once", async () => {
+    const ada = someone();
+    const first = macOn(openLink(ada, KEY));
+    const heard: unknown[] = [];
+    askMac(ada, turnStep(), (event) => heard.push("n" in event ? [event.n, event.type] : event));
+    deliver(ada, KEY, [text(1), text(2)]);
+    await first.leave();
+    macOn(openLink(ada, KEY));
+    // Signed out and in again there, the app says only that the step is over, as its first word.
+    const end: Up = { turn: "ses_a.turn_1", at: 1, n: 1, type: "end", end: "failed" };
+    deliver(ada, KEY, [
+      { ...end, at: 2 },
+      { ...end, turn: "ses_b.turn_1" },
+    ]);
+    assert.equal(heard.length, 2, "another step's end is not this one's");
+    deliver(ada, KEY, [end, end, text(3), { ...end, n: 4 }]);
+    assert.deepEqual(heard, [
+      [1, "text"],
+      [2, "text"],
+      [1, "end"],
+    ]);
+  });
+
   test("a Mac away for longer is asleep, and goes on where it was once it wakes", async () => {
     mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
     const ada = someone();
