@@ -103,6 +103,7 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     POST("/eve/v1/hub/shared", shared.begin),
     GET("/eve/v1/hub/shared/:id", shared.read),
     POST("/eve/v1/hub/shared/:id/messages", shared.say),
+    PUT("/eve/v1/hub/shared/:id/agent", shared.work),
     PUT("/eve/v1/hub/shared/:id/people/:person", shared.letIn),
     DELETE("/eve/v1/hub/shared/:id/people/:person", shared.takeOut),
     GET("/eve/v1/hub/team/members", team.members),

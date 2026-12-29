@@ -25,7 +25,7 @@ import {
   type Up,
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
-import { STOPPED, UNREAD, viewOf } from "#lib/session-view.ts";
+import { FROM_CHAT, STOPPED, UNREAD, viewOf } from "#lib/session-view.ts";
 import { BY_NAME, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
@@ -70,12 +70,16 @@ export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
 const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
+/** What was said in a chat with teammates, which comes among the person's messages (shared-chat.ts). */
+const isFromChat = (text: string) => text.startsWith(FROM_CHAT);
+
 /** The newest of what was said, up to a limit. */
 function newest(said: readonly Said[]): Said[] {
   let room = MOST_HISTORY;
   const kept: Said[] = [];
   for (const line of [...said].reverse()) {
-    if (room <= 0) break;
+    // Cut short, what teammates wrote would no longer say that they did.
+    if (room <= 0 || (line.text.length > room && isFromChat(line.text))) break;
     kept.unshift({ ...line, text: line.text.slice(-room) });
     room -= line.text.length;
   }
@@ -150,6 +154,9 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
+/** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
+const isTheirs = (text: string) => !isCatalog(text) && !isFromChat(text);
+
 /** A prompt without the messages that the person took back unread, and the notes that count them. */
 function withoutUnread(prompt: Prompt): Prompt {
   const told: Prompt = [];
@@ -160,7 +167,7 @@ function withoutUnread(prompt: Prompt): Prompt {
       continue;
     }
     for (let left = Number(text.slice(UNREAD.length)); left > 0; left--) {
-      const said = told.map((m) => m.role === "user" && !isCatalog(textIn(m.content)));
+      const said = told.map((m) => m.role === "user" && isTheirs(textIn(m.content)));
       const at = said.lastIndexOf(true);
       if (at >= 0) told.splice(at, 1);
     }
@@ -181,7 +188,7 @@ export function withStopped(prompt: Prompt): Prompt {
       continue;
     }
     const [last, before] = told
-      .filter(({ role, content }) => role !== "user" || !isCatalog(textIn(content)))
+      .filter(({ role, content }) => role !== "user" || isTheirs(textIn(content)))
       .slice(-2)
       .reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
@@ -268,6 +275,13 @@ export function askedIn(
       }
       at++;
       if (latest) said.push(latest);
+      latest = undefined;
+      if (isFromChat(text)) {
+        // Never as the person's own message, whose web addresses the Mac opens unasked, nor in `about`,
+        // which is instructions. "agent" is the one other that the Mac app knows.
+        said.push({ at, who: "agent", text });
+        continue;
+      }
       latest = { at, who: "person", text: wordsOf(message.content, cloud) };
     }
     if (message.role === "tool") {
@@ -517,6 +531,8 @@ type Sitting = {
   person: Person;
   /** Which of theirs; null is the main one. */
   agent: string | null;
+  /** The shared chat its conversation is for (`sharedIn`). */
+  sharedChat: string | null;
   app: Seat;
   session: string;
   turn: string;
@@ -672,7 +688,7 @@ export function macModel(seat: Sitting) {
       if (answer.isError) before = ran ? "failed" : "refused";
       step = { type: "result", turn, at, ...answer };
     } else {
-      const permission = await permissionOf(person, seat.agent);
+      const permission = await permissionOf(person, seat.agent, seat.sharedChat);
       const work = seat.cloud && { work: "cloud" as const };
       const set = { about, permission, tools: offered, ...work };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };

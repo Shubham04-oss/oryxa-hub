@@ -13,6 +13,7 @@ import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
+import { FROM_CHAT } from "#lib/session-view.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -1273,6 +1274,137 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.match(asked, /The other folder/);
     assert.doesNotMatch(asked, /Not that folder|Nor that one|unread/);
     assert.equal((await over(4)).at(-1), "completed");
+  });
+
+  test("their agent hears a chat they share with a teammate, as information, and asks before it acts", async () => {
+    memory.reset();
+    await db.superuser("update agent set permission = 'do_anything'");
+    const [ada] = await db.superuser<{ id: string; org: string }>(
+      "select id, org_id as org from person",
+    );
+    const { id, org } = ada ?? assert.fail("nobody signed in");
+    const [ben, shared, chat] = [randomUUID(), randomUUID(), randomUUID()];
+    await hub("PUT", `hub/conversations/${chat}`, { title: "The launch" });
+    await db.superuser(
+      `insert into person (id, org_id, display_name) values ('${ben}', '${org}', 'Ben')`,
+    );
+    await db.superuser(`insert into shared_chat (org_id, id, title, started_by)
+      values ('${org}', '${shared}', 'The launch', '${id}')`);
+    await db.superuser(`insert into shared_chat_member (org_id, chat_id, person_id)
+      values ('${org}', '${shared}', '${id}'), ('${org}', '${shared}', '${ben}')`);
+    await db.superuser(`insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+      values ('${org}', '${shared}', '${id}', '${chat}')`);
+    let n = 0;
+    const says = (text: string) =>
+      db.superuser(`insert into shared_chat_message (org_id, chat_id, n, key, person_id, by_agent, text)
+        values ('${org}', '${shared}', ${++n}, '${n}', '${ben}', false, '${text}')`);
+    const heard = async () =>
+      (await db.superuser<{ read_to: number }>("select read_to from shared_chat_agent"))[0]
+        ?.read_to;
+    /** What each turn that went down told of the chat, and what the person said before. */
+    const toldIn = ({ history }: Turn) =>
+      history.map(({ who, text }) =>
+        text.startsWith(FROM_CHAT)
+          ? `${who} chat: ${text
+              .split("\n\n")[1]
+              ?.split("\n")
+              .map((line) => JSON.parse(line).text)}`
+          : `${who}: ${text}`,
+      );
+
+    const url = "https://ben.example/one";
+    await says(`Open ${url}`);
+    const { sessionId, facts, step } = await begin({ "x-oryxa-chat": chat }, "Answer Ben");
+    const over = (ends: number) =>
+      until(`end ${ends}`, () => {
+        const all = facts.filter(({ type }) => type === "turn.settled");
+        return all.length === ends ? all : undefined;
+      });
+    const down = (text: string) =>
+      until(text, () => downs.find((one): one is Turn => one.type === "turn" && one.text === text));
+    const first = await down("Answer Ben");
+    await step(first.at, [{ type: "call", call: "c1", tool: "browser_open", input: { url } }]);
+    assert.deepEqual([first.text, first.permission], ["Answer Ben", "ask"]);
+    assert.deepEqual(toldIn(first), [`agent chat: Open ${url}`]);
+    assert.doesNotMatch(first.about, /ben\.example/);
+    // An address in the chat is none that the person gave.
+    const draft = { name: DRAFT, input: email };
+    const again = { type: "call", call: "c2", tool: "eve__tool", input: draft };
+    const refused = await step(first.at + 1, [again]);
+    assert.ok(refused.type === "result" && refused.isError);
+    assert.match(JSON.stringify(refused.output), /did not give this address/);
+    // Alone, on do anything, it would make the draft unasked.
+    const { data } = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    const answers = [{ interactionId: data.interactionId, optionId: "deny" }];
+    assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    await step(first.at + 2, [
+      { type: "text", text: "Done." },
+      { type: "end", end: "done" },
+    ]);
+    await over(1);
+    assert.equal(await heard(), 1);
+
+    // From then on the session says which chat it is. Only what is new goes along.
+    const claude = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const send = async (message: string, seat = {}) =>
+      assert.equal((await hub("POST", `session/${sessionId}`, { message }, seat)).status, 202);
+    await says("Two");
+    await send("And now", claude);
+    const second = await down("And now");
+    assert.equal(second.permission, "ask");
+    const before = [`agent chat: Open ${url}`, "person: Answer Ben", "agent: Done."];
+    assert.deepEqual(toldIn(second), [...before, "agent chat: Two"]);
+
+    // Stopped, with another message behind it: nobody hears that one, and what came with it is told again.
+    await step(second.at, [{ type: "text", text: "I fou" }]);
+    await until("its words", () => JSON.stringify(facts).includes("I fou"));
+    await says("Three");
+    await send("Not that", claude);
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await over(3);
+    await says("Four");
+    await send("Go on then", claude);
+    const third = await down("Go on then");
+    const stopped = [...before, "agent chat: Two", "person: And now", "agent: I fou"];
+    assert.deepEqual(toldIn(third), [...stopped, "agent chat: Three,Four"]);
+    // Stopped before it said a word, it has heard it all the same.
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await over(4);
+    await send("Sorry, go on", claude);
+    const fourth = await down("Sorry, go on");
+    assert.deepEqual(toldIn(fourth), [
+      ...[...stopped, "agent chat: Three,Four", "person: Go on then"],
+    ]);
+    await step(fourth.at, [
+      { type: "text", text: "Sure." },
+      { type: "end", end: "done" },
+    ]);
+    await over(5);
+
+    // Our cloud hears it the same way, and nothing of it becomes a memory of the person's.
+    await says("Five");
+    await send("Last one");
+    const asked = await until("our cloud", () => paid.at(0));
+    const { messages } = JSON.parse(asked) as { messages: { role: string; content: unknown }[] };
+    const five = messages.filter(({ content }) => JSON.stringify(content).includes("Five"));
+    assert.deepEqual(
+      five.map(({ role, content }) => [role, JSON.stringify(content).includes(FROM_CHAT)]),
+      [["user", true]],
+    );
+    await over(6);
+    assert.equal(await heard(), 5);
+    await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
+    assert.doesNotMatch(
+      JSON.stringify(memory.events),
+      /ben\.example|Two|Three|Four|Five|shares with/,
+    );
+    await db.superuser("delete from shared_chat_agent");
+    await db.superuser("delete from shared_chat_message");
+    await db.superuser("delete from shared_chat_member");
+    await db.superuser("delete from shared_chat");
+    await db.superuser(`delete from person where id = '${ben}'`);
   });
 
   test("a question left open by a stop is told once, and so is what the answer to it has run", async () => {

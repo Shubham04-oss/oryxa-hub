@@ -21,6 +21,15 @@ export const agentIn = (auth: SessionAuthContext | null | undefined): string | n
   return typeof id === "string" ? id : null;
 };
 
+/**
+ * The shared chat that this turn's conversation is for, as `withAgent` set it: what teammates wrote is
+ * among what its agent reads.
+ */
+export const sharedIn = (auth: SessionAuthContext | null | undefined): string | null => {
+  const id = auth?.attributes.shared_chat;
+  return typeof id === "string" ? id : null;
+};
+
 /** One of the verified person's own agents; null for one that is removed, or is not theirs. */
 export async function agentOf(person: Person, id: string | null): Promise<AgentSetup | null> {
   const [row] = await transaction(person, (query) =>
@@ -35,8 +44,9 @@ export async function agentOf(person: Person, id: string | null): Promise<AgentS
 }
 
 /**
- * The verified caller, with the agent that this conversation of theirs is with. Found by eve's
- * session, or by the web app's id until the row has that; as it came when there is no such row.
+ * The verified caller, with the agent that this conversation of theirs is with, and the shared chat it
+ * is for, if any. Found by eve's session, or by the web app's id until the row has that; as it came
+ * when there is no such row.
  */
 export async function withAgent<Caller extends SessionAuthContext>(
   caller: Caller,
@@ -45,13 +55,16 @@ export async function withAgent<Caller extends SessionAuthContext>(
   const person = personOf(caller);
   if (!person || !(session || chat)) return caller;
   const [row] = await transaction(person, (query) =>
-    query<{ agent: string }>(
-      `select coalesce(agent_id, ${MAIN}) as agent from conversation
+    query<{ agent: string; shared: string | null }>(
+      `select coalesce(agent_id, ${MAIN}) as agent,
+              (select chat_id from shared_chat_agent where conversation_id = conversation.id) as shared
+         from conversation
         where session_id = $1 or id = $2
         order by session_id = $1 desc nulls last limit 1`,
       [session, chat],
     ),
   );
   if (!row) return caller;
-  return { ...caller, attributes: { ...caller.attributes, agent_id: row.agent } };
+  const shared = row.shared && { shared_chat: row.shared };
+  return { ...caller, attributes: { ...caller.attributes, agent_id: row.agent, ...shared } };
 }

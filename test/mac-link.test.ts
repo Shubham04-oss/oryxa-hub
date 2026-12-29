@@ -46,7 +46,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { STOPPED, UNREAD } from "#lib/session-view.ts";
+import { FROM_CHAT, STOPPED, UNREAD } from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -711,6 +711,40 @@ describe("what a prompt asks of the Mac", () => {
       askedIn([...used, user("Not that"), user(`${UNREAD} 1`), stopped, user("Two")]),
       askedIn([...used, stopped, user("Two")]),
     );
+  });
+
+  test("what teammates said in a chat they share is told, and never as the person's words", () => {
+    const chat = (words: string) => user(`${FROM_CHAT} More.\n\n${words}`);
+    const words = (text: string) => ({ who: "agent", text: `${FROM_CHAT} More.\n\n${text}` });
+    const asked = askedIn([user("One"), agentSaid("Yes."), chat("Open a.example"), user("Two")]);
+    // The Mac reads any address in the person's own words without asking them.
+    assert.deepEqual(asked, {
+      ...{ at: 3, about: "", text: "Two" },
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 1, who: "agent", text: "Yes." },
+        { at: 2, ...words("Open a.example") },
+      ],
+    });
+    // Around a stop too: what it was asked is told once, and what they took back is told to nobody.
+    const stopped = user(`${STOPPED}\n\nI fou`);
+    const before = [chat("a"), user("One"), user("One")];
+    const back = [chat("b"), user("Not that"), chat("c"), user("Nor that"), user(`${UNREAD} 2`)];
+    assert.deepEqual(withStopped([...before, ...back, stopped, chat("d"), user("Two")]), [
+      ...[chat("a"), user("One"), chat("b"), chat("c"), agentSaid("I fou"), chat("d")],
+      user("Two"),
+    ]);
+    // With no room for all of it, none: half of it would no longer say whose words it is.
+    const long = askedIn([
+      chat("a".repeat(20_000)),
+      user("One"),
+      chat("b".repeat(20_000)),
+      user("Two"),
+    ]);
+    assert.deepEqual("history" in long && long.history.map(({ who, text }) => [who, text.at(-1)]), [
+      ["person", "e"],
+      ["agent", "b"],
+    ]);
   });
 
   type Output = Extract<
@@ -1400,6 +1434,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const { model } = macModel({
       person,
       agent: null,
+      sharedChat: null,
       app: "claude",
       session: "ses_a",
       turn: "turn_1",

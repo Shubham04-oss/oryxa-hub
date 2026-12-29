@@ -1,7 +1,7 @@
 import { defineAgent } from "eve";
 import { createMaxStepsHarness, defineHarness } from "eve/experimental/harness";
 import { defineDynamic } from "eve/models";
-import { agentIn } from "#lib/agents.ts";
+import { agentIn, sharedIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { filesHarness } from "#lib/files.ts";
 import { macModel, seatOf, worksInCloud } from "#lib/mac-model.ts";
@@ -18,6 +18,7 @@ export default defineAgent({
     if (!person) throw new Error("a turn on a Mac belongs to a signed-in person");
     return macModel({
       ...{ person, agent: agentIn(auth), app, session: session.id, turn: turn.id },
+      sharedChat: sharedIn(auth),
       browses: Boolean(auth?.attributes.mac_browser),
       cloud: worksInCloud(auth),
     });

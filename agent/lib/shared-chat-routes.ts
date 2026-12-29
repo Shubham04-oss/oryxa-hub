@@ -10,7 +10,7 @@ import {
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body, refuse } from "#lib/auth-routes.ts";
-import { begin, letIn, list, notFound, read, say, takeOut } from "#lib/shared-chat.ts";
+import { begin, letIn, list, notFound, read, say, takeOut, workIn } from "#lib/shared-chat.ts";
 
 type Context = Pick<RouteHandlerArgs, "params" | "attachSession">;
 
@@ -36,6 +36,14 @@ function beginningIn(input: Record<string, unknown>) {
     throw refuse(400, "invalid_shared_chat", "A shared chat begins from one of your chats.");
   }
   return { id, conversation };
+}
+
+function conversationIn(input: Record<string, unknown>) {
+  const { conversation } = input;
+  if (!hasOnly(input, ["conversation"]) || !isUuid(conversation)) {
+    throw refuse(400, "invalid_conversation", "That is none of your chats.");
+  }
+  return conversation;
 }
 
 function messageIn(input: Record<string, unknown>) {
@@ -115,6 +123,13 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
       const { key, text } = messageIn(await body(request));
       const n = await say(person, chatId(context), key, text);
       return answer(200, { ok: true, n });
+    }),
+
+    /** Before the first message to one's own agent for this chat: where it works for it. */
+    work: route(async (request, person, context) => {
+      const asked = conversationIn(await body(request));
+      const conversation = await workIn(person, chatId(context), asked);
+      return answer(200, { ok: true, conversation });
     }),
 
     letIn: route(async (_request, person, context) => {

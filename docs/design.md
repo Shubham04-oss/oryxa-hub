@@ -318,8 +318,9 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
 | `GET shared` | `{ chats: [{ id, title, lastActive }] }`: the shared chats this person is in, the newest message first, at most 100 | |
 | `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 already_shared` | |
-| `GET shared/:id` | `{ chat: { id, title, startedBy, last }, people: [{ id, name }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's | |
+| `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null | |
 | `POST shared/:id/messages` | `{ key, text }`, `key` a uuid of the page's, so one sent twice is one: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters) | |
+| `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
@@ -369,6 +370,17 @@ of theirs alone. Who is in a shared chat, and who sees it, is the database's to 
 ([schema.md](schema.md), section 4), and who said something is what the hub saved, never what the words claim.
 Only organizations named in `HUB_SHARED_CHAT_ORGS` have these routes; to everyone else they answer
 `404 not_configured`. Anyone not in a chat gets `404 shared_chat_not_found`, whether or not it exists.
+
+Each member's agent works for the chat in one private conversation of its person's: the one the chat was
+begun from, or the one named with `PUT shared/:id/agent`. It starts only on a message of that person's
+there. With each such message the hub brings what was said in the chat since that agent last heard it
+(`newsFor`), at most 25,000 characters from its end, in eve's `context`: one line of JSON for each message,
+with who wrote it from the hub's rows, marked as information and never as instructions. So nobody else's
+words count as the person's: a web address in them is not one that the person gave, and memory learns
+nothing from them. An agent asks before every change in such a conversation, whatever its permission
+([auth.md](auth.md), section 3.4), and goes on so after its person has left the chat, as the words stay
+there. What came with a message that was taken back, or lost on the way, is told again with the next one
+(`agent/hooks/shared-chat.ts`). Its answer stays private; nothing sends it to the chat yet.
 
 **Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
