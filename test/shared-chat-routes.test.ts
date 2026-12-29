@@ -8,7 +8,7 @@ import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { askFirst } from "#lib/permission.ts";
 import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
-import { heard, newsFor, saidIn } from "#lib/shared-chat.ts";
+import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -488,14 +488,23 @@ describe("a chat that people share", needsDatabase, () => {
       ],
     });
     // Told again until its agent has it, and one that comes late takes nothing back.
-    await heard(person(ben), chat, 4);
-    await heard(person(ben), chat, 2);
+    await heard(person(ben), chat, 0, 4);
+    await heard(person(ben), chat, 0, 2);
     assert.equal(await told(ben, chat), null);
     assert.equal((await told(ada, chat))?.said.length, 2, "each agent for itself");
     await say(ada, chat, "Well?");
     assert.deepEqual((await told(ben, chat))?.said, [
       { who: "a teammate", name: "Ada", text: "Well?" },
     ]);
+    // Taken from it again, it is told again, whatever later words have come through since.
+    await unheard(person(ben), chat, 2);
+    await heard(person(ben), chat, 4, 5);
+    await unheard(person(ben), chat, 4);
+    const again = await told(ben, chat);
+    assert.deepEqual(
+      again?.said.map(({ text }) => text),
+      [bens.text, "I will.", "Well?"],
+    );
     // Out of it, there is nothing to tell.
     await ada.call("takeOut", [chat, ben.id]);
     assert.equal(await told(ben, chat), null);

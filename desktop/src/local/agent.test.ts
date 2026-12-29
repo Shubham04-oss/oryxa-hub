@@ -447,6 +447,11 @@ describe("switching between the person's AI apps", () => {
     ]);
     assert.ok(both.length < 31_000);
     assert.ok(both.includes("The other: WHOSEx") && both.includes(`The other: ${answer}`));
+    // It says where something is missing, and a cut leaves no half of a character.
+    assert.ok(told.includes("What was said:\n\n…\n\nThem: START"));
+    assert.ok(!both.includes("…\n\n"));
+    const smile = `${"x".repeat(1_000 - "Them: ".length - 1)}😀${"x".repeat(40_000)}`;
+    assert.ok(missed([{ who: "person", text: smile }]).isWellFormed());
   });
 });
 

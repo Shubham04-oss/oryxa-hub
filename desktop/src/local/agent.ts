@@ -102,7 +102,9 @@ export function missed(said: readonly Said[]): string {
     room -= line.length + 2;
     if (room <= 0) break;
   }
-  const told = lines.join("\n\n");
+  if (lines.length < said.length) lines.unshift("…");
+  // A cut may fall inside a character, such as an emoji.
+  const told = lines.join("\n\n").toWellFormed();
   return `(Since you last answered, this conversation went on with another assistant, whose files may be on another computer. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
 }
 

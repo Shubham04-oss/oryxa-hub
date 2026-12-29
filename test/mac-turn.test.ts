@@ -170,7 +170,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         say({ delta: { role: "assistant", tool_calls: [call] } });
         const usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 };
         say({ delta: {}, finish_reason: "tool_calls" }, usage);
-      } else if (words.includes(REFUSED)) {
+      } else if (asked.includes(REFUSED)) {
         say({ delta: {}, finish_reason: "content_filter" });
       } else {
         say({ delta: { role: "assistant", content: "From our cloud." } });
@@ -1305,6 +1305,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const heard = async () =>
       (await db.superuser<{ read_to: number }>("select read_to from shared_chat_agent"))[0]
         ?.read_to;
+    /** The same once eve's hook, which runs a moment after the turn's end is told, has put it back. */
+    const backAt = async (n: number, when: string) => {
+      for (let tries = 0; tries < 100 && (await heard()) !== n; tries++)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(await heard(), n, when);
+    };
     /** What each turn that went down told of the chat, and what the person said before. */
     const toldIn = ({ history }: Turn) =>
       history.map(({ who, text }) =>
@@ -1377,6 +1383,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const third = await down("Go on then");
     const stopped = [...before, "agent chat: Two", "person: And now", "agent: I fou"];
     assert.deepEqual(toldIn(third), [...stopped, "agent chat: Three,Four"]);
+    // What they write while it answers does not bring the same words again.
+    assert.equal(await heard(), 4);
     // Stopped before it said a word, it has heard it all the same.
     await hub("POST", `session/${sessionId}/cancel`, {});
     await over(4);
@@ -1407,6 +1415,26 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send(REFUSED);
     await over(6);
     assert.ok(paid.length > 0 && paid.every((one) => one.includes("Five")));
+    await backAt(4, "refused at once");
+    // Making the conversation shorter asks a model, and tells it nothing new.
+    assert.equal((await hub("POST", `session/${sessionId}/compact`, {})).status, 202);
+    await until("shorter", () => facts.find(({ type }) => type === "context.settled"));
+    assert.equal(await heard(), 4);
+    // So does one that is refused only after a step, or once a second message has joined it.
+    await send(`${LOOK}. ${REFUSED}`);
+    await over(7);
+    await backAt(4, "refused after a step");
+    let joined = () => {};
+    asAsked = () => new Promise<void>((resolve) => (joined = resolve));
+    const soFar = paid.length;
+    await send("Hold on");
+    await until("our cloud", () => paid.length > soFar);
+    asAsked = undefined;
+    await says("Six");
+    await send(REFUSED);
+    joined();
+    await over(8);
+    await backAt(4, "two refused as one");
     await send("Last one");
     const asked = await until("our cloud", () => paid.find((one) => one.includes("Last one")));
     const { messages } = JSON.parse(asked) as { messages: { role: string; content: unknown }[] };
@@ -1415,12 +1443,13 @@ describe("a turn on their own Mac", needsDatabase, () => {
       five.map(({ role, content }) => [role, JSON.stringify(content).includes(FROM_CHAT)]),
       [["user", true]],
     );
-    await over(7);
-    assert.equal(await heard(), 5);
+    assert.ok(five.every(({ content }) => JSON.stringify(content).includes("Six")));
+    await over(9);
+    assert.equal(await heard(), 6);
     await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
     assert.doesNotMatch(
       JSON.stringify(memory.events),
-      /ben\.example|Two|Three|Four|Five|shares with/,
+      /ben\.example|Two|Three|Four|Five|Six|shares with/,
     );
     await db.superuser("delete from shared_chat_agent");
     await db.superuser("delete from shared_chat_message");

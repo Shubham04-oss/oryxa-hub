@@ -380,8 +380,9 @@ with who wrote it from the hub's rows, marked as information and never as instru
 words count as the person's: a web address in them is not one that the person gave, and memory learns
 nothing from them. An agent asks before every change in such a conversation, whatever its permission
 ([auth.md](auth.md), section 3.4), and goes on so after its person has left the chat, as the words stay
-there. What came with a message that was taken back, refused by the model's provider, or lost on the way,
-is told again with the next one (`agent/hooks/shared-chat.ts`). Its answer stays private; nothing sends it to the chat yet.
+there. It counts as heard once a model is asked with it. What came with a message that was taken back
+before that, or whose turn failed, as when the model's provider refuses, is told again with the next one
+(`agent/hooks/shared-chat.ts`). Its answer stays private; nothing sends it to the chat yet.
 
 **Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
