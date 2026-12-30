@@ -433,9 +433,25 @@ describe("switching between the person's AI apps", () => {
   });
 
   test("a long absence is told from its end", () => {
-    const told = missed([{ who: "person", text: `START${"x".repeat(40_000)}END` }]);
+    const told = missed([
+      { who: "person", text: "Long ago" },
+      { who: "person", text: `START${"x".repeat(40_000)}END` },
+    ]);
     assert.ok(told.length < 31_000);
-    assert.ok(told.includes("END") && !told.includes("START"));
+    assert.ok(told.includes("END") && !told.includes("Long ago"));
+    // How one begins may say whose words it is, such as what teammates said in a chat of the hub's.
+    const [note, answer] = [`WHOSE${"x".repeat(25_000)}`, "y".repeat(12_000)];
+    const both = missed([
+      { who: "hub", text: note },
+      { who: "claude", text: answer },
+    ]);
+    assert.ok(both.length < 31_000);
+    assert.ok(both.includes("The other: WHOSEx") && both.includes(`The other: ${answer}`));
+    // It says where something is missing, and a cut leaves no half of a character.
+    assert.ok(told.includes("What was said:\n\n…\n\nThem: START"));
+    assert.ok(!both.includes("…\n\n"));
+    const smile = `${"x".repeat(1_000 - "Them: ".length - 1)}😀${"x".repeat(40_000)}`;
+    assert.ok(missed([{ who: "person", text: smile }]).isWellFormed());
   });
 });
 

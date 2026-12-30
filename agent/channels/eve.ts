@@ -8,7 +8,7 @@ import {
   eveChannel,
 } from "eve/channels/eve";
 import type { Session } from "eve/sessions";
-import { withAgent } from "#lib/agents.ts";
+import { sharedIn, withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { eventId } from "#lib/events.ts";
@@ -23,6 +23,7 @@ import {
 } from "#lib/hub-routes.ts";
 import { answerAsk, putBack } from "#lib/inbox.ts";
 import { awaited, stoppedNotes, viewOf } from "#lib/session-view.ts";
+import { newsFor } from "#lib/shared-chat.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
@@ -60,6 +61,22 @@ async function refuseMessage(request: Request, caller: EveAuthResult | null): Pr
   refuseUnknownChat(request, caller);
   await refuseWhenOff(caller);
   refuseWithoutMac(request, caller);
+}
+
+/**
+ * A message of this caller's, and with it what was said since in the shared chat that its conversation
+ * is for. From where to where that goes is on the turn's caller, for agent/hooks/shared-chat.ts.
+ */
+async function withNews(caller: EveAuthResult | null) {
+  const [person, chat] = [personOf(caller), sharedIn(caller)];
+  const news = person && chat && (await newsFor(person, chat));
+  if (!caller || !news) return { auth: caller };
+  const attributes = {
+    ...caller.attributes,
+    shared_chat_from: String(news.from),
+    shared_chat_to: String(news.to),
+  };
+  return { auth: { ...caller, attributes }, context: [news.text] };
 }
 
 /** The 409 response to a new message that `refuseMessage` refuses, or undefined otherwise. */
@@ -233,7 +250,8 @@ export function guardEveRoutes(
                     const notes = await stoppedNotes(target, request.signal).catch(() => []);
                     const whole = {
                       ...options,
-                      ...(notes.length && { context: [...(options.context ?? []), ...notes] }),
+                      // First, as they are about what came before anything new that it brings.
+                      ...(notes.length && { context: [...notes, ...(options.context ?? [])] }),
                       // For `isBehindStop`: a stop pressed later takes it back while it waits.
                       metadata: { ...options.metadata, sent },
                     };
@@ -293,7 +311,7 @@ const base = eveChannel({
   async onMessage(ctx) {
     const caller = defaultEveAuth(ctx);
     await refuseMessage(ctx.eve.request, caller);
-    return { auth: caller };
+    return withNews(caller);
   },
 });
 

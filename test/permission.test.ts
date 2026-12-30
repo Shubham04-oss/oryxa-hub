@@ -215,7 +215,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
   };
 
   test("with ask, the call waits for the person's yes, and nothing changes before it", async () => {
-    assert.equal(await permissionOf(ada, null), "ask");
+    assert.equal(await permissionOf(ada, null, null), "ask");
     assert.equal(await asks(caller(ada)), "user-approval");
     // eve runs nothing that waits: the profile is as it was, and no change was published.
     assert.equal((await profileOf(ada)).timeZone, "");

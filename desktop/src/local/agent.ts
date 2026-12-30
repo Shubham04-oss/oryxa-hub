@@ -86,13 +86,25 @@ export type Said = { who: "person" | "hub" | App; text: string };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
 const most = 30_000;
+/** How much of one that is cut short is its beginning, which may say whose words it is. */
+const beginning = 1_000;
 
 /** What was said while an app was away, for it to read ahead of the person's next message. */
 export function missed(said: readonly Said[]): string {
   if (said.length === 0) return "";
-  const lines = said.map(({ who, text }) => `${who === "person" ? "Them" : "The other"}: ${text}`);
-  const all = lines.join("\n\n");
-  const told = all.length > most ? `…${all.slice(-most)}` : all;
+  const lines: string[] = [];
+  let room = most;
+  for (const { who, text } of [...said].reverse()) {
+    const line = `${who === "person" ? "Them" : "The other"}: ${text}`;
+    if (line.length <= room) lines.unshift(line);
+    else if (room > beginning)
+      lines.unshift(`${line.slice(0, beginning)}…${line.slice(beginning - room)}`);
+    room -= line.length + 2;
+    if (room <= 0) break;
+  }
+  if (lines.length < said.length) lines.unshift("…");
+  // A cut may fall inside a character, such as an emoji.
+  const told = lines.join("\n\n").toWellFormed();
   return `(Since you last answered, this conversation went on with another assistant, whose files may be on another computer. What was said:\n\n${told}\n\nNow they are asking you.)\n\n`;
 }
 

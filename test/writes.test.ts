@@ -112,6 +112,12 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/shared-chat.ts: insert into shared_chat_agent", "none yet: part of its beginning"],
   ["agent/lib/shared-chat.ts: insert into shared_chat_member", "none yet: that somebody is let in"],
   ["agent/lib/shared-chat.ts: update shared_chat_member", "none yet: that somebody is out"],
+  [
+    "agent/lib/shared-chat.ts: insert into shared_chat_agent",
+    "none: only its person sees it, and conversation.started has said that the conversation began",
+  ],
+  ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: how far their agent has heard it"],
+  ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: the same, put back"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
   [

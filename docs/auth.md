@@ -254,6 +254,11 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   verified person's own (`askFirst` in `agent/lib/permission.ts`), never from what the model says. An
   agent removed while its turn runs asks from then on, until the person's next message, which is the
   main agent's.
+- In a conversation that is for a chat shared with teammates it is always `ask` (ORY-430): others had a
+  hand in what the agent reads there. The hub finds that on the conversation's rows with each message
+  (`withAgent`), and the person's leaving the shared chat does not end it.
+  Saving a memory and deleting one ask there too, which they do nowhere else: a memory goes to every chat.
+  And a yes to a site covers that one step, not the rest of the conversation (`askOncePerSite`).
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
 - Reading the outside world never asks, so it must not be able to carry anything out: `read_page`
