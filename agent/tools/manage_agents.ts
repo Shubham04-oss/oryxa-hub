@@ -77,11 +77,15 @@ const changeIn = ({ name, job, instructions, permission, on }: Input) =>
     ),
   );
 
-/** One of them as the model reads it. */
+/** One of them as the model reads it. Instructions that a chat cannot change would only fill it. */
 const told = ({ id, kind, name, job, instructions, permission, paused }: AgentRow) => ({
   ...(kind === "main" && { main: true }),
-  id,
-  ...{ name, job, instructions, permission, on: !paused },
+  ...{ id, name, job },
+  instructions:
+    instructions.length > MOST_INSTRUCTIONS
+      ? `(${instructions.length} characters, too long for a chat. They are on that agent's page.)`
+      : instructions,
+  ...{ permission, on: !paused },
 });
 
 const plain = (name = "") => name.trim().toLowerCase();
@@ -107,8 +111,8 @@ async function problem(person: Person, input: Input): Promise<string | null> {
   if (input.instructions !== undefined && (one?.instructions.length ?? 0) > MOST_INSTRUCTIONS) {
     return "Its instructions are too long to change from a chat. They can do it on that agent's page.";
   }
-  // ponytail: a few letters outside English are one to the database and two here, or the other way
-  // round. Then the yes is asked for, and the change says that the name is taken.
+  // ponytail: a few letters outside English are one to the database and two here: then the change fails
+  // after its yes. Or the other way round: then a name that the app's page would take is refused.
   const taken = agents.some((other) => other !== one && plain(other.name) === plain(name));
   return name !== undefined && taken ? "Another of their agents has that name already." : null;
 }
@@ -155,7 +159,8 @@ export default defineTool({
         permission === "ask" ? "asks you first" : "may change things without asking you";
       return [
         `${isNew ? "Make a new agent" : `${action === "remove" ? "Remove" : "Change"} one of your agents`}?`,
-        ...line("Agent", agent),
+        // On one line, so that a name full of line breaks cannot push the next ones out of sight.
+        ...line("Agent", agent?.replace(/[\s\u0085]+/g, " ")),
         ...line("Permission", permission && alone),
         ...line("Switched", on === undefined ? undefined : on ? "on" : "off"),
         ...line(isNew ? "Name" : "New name", name),

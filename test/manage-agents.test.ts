@@ -70,7 +70,8 @@ test("the card says all of a change, and what has no yes to give is refused befo
     const inside = "B\n  Permission: asks you first";
     assert.equal(
       card({ ...{ action: "change", id: ID, agent: text, name: text, job: text } }),
-      `Change one of your agents?\nAgent: ${inside}\nNew name: ${inside}\nJob: ${inside}`,
+      // Its present name comes before what it may do alone, so it takes one line and hides nothing.
+      `Change one of your agents?\nAgent: B Permission: asks you first\nNew name: ${inside}\nJob: ${inside}`,
     );
   }
   // The page ends its heading at the first question mark (web/src/pages/chat.tsx), so no name is in it.
@@ -166,7 +167,8 @@ describe("on the person's own rows", needsDatabase, () => {
       assert.equal(await asked(ada, change), "user-approval", JSON.stringify(change));
       assert.deepEqual(await asked(ada, change, { schedule: {} }), SCHEDULED_APPROVAL_DENIED);
     }
-    assert.equal(await asked(ada, { action: "list" }), "not-applicable");
+    for (const more of [{}, { schedule: {} }])
+      assert.equal(await asked(ada, { action: "list" }, more), "not-applicable");
   });
 
   test("only the main agent may, and nobody is asked for what would fail", async () => {
@@ -221,13 +223,16 @@ describe("on the person's own rows", needsDatabase, () => {
     assert.equal((await named(ada, "Atlas"))?.permission, "ask");
   });
 
-  test("instructions too long for a card are not replaced from a chat", async () => {
+  test("instructions too long for a card are neither replaced from a chat nor brought into it", async () => {
     await run(ada, { action: "create", name: "Atlas", instructions: "Go." });
     const atlas = await the(ada, "Atlas");
     await changeAgent(ada, atlas.id, { instructions: "x".repeat(4001) });
     const change = { action: "change", ...atlas } as const;
     assert.match(why(await asked(ada, { ...change, instructions: "Window seats." })) ?? "", /page/);
     assert.equal(await asked(ada, { ...change, job: "Trips" }), "user-approval");
+    const listed = JSON.stringify(await run(ada, { action: "list" }));
+    assert.match(listed, /4001 characters.*page/);
+    assert.doesNotMatch(listed, /xxx/);
   });
 
   test("it makes, changes, turns off and removes them, as the app does, with its events", async () => {
