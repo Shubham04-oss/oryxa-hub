@@ -2,10 +2,14 @@
 // what is said there under whose name. What the database itself refuses is in shared-chat.test.ts.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, before, describe, mock, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { askFirst } from "#lib/permission.ts";
 import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
@@ -146,6 +150,7 @@ describe("a chat that people share", needsDatabase, () => {
   /** One request, as the web app sends it: `POST :id/messages` for the chat with that id. */
   async function call(cookie: string, route: Route, path: string[], body?: object, origin = WEB) {
     const [id = "", who = ""] = path;
+    const background: Promise<unknown>[] = [];
     const response = await hub[route](
       new Request(`http://127.0.0.1:3000/eve/v1/hub/shared${id && `/${id}`}`, {
         // Only that it is not a GET matters here; agent/channels/hub.ts gives each its method.
@@ -155,6 +160,7 @@ describe("a chat that people share", needsDatabase, () => {
       }),
       {
         params: { id: id.replace(/\?.*/, ""), person: who },
+        waitUntil: (task) => background.push(task),
         attachSession: ((session: string) => ({
           async *stream() {
             yield* eve.get(session) ?? assert.fail(`no such session: ${session}`);
@@ -162,6 +168,7 @@ describe("a chat that people share", needsDatabase, () => {
         })) as never,
       },
     );
+    await Promise.all(background);
     assert.equal(response.headers.get("cache-control"), "no-store");
     return { status: response.status, ...((await response.json()) as Answer) };
   }
@@ -184,7 +191,11 @@ describe("a chat that people share", needsDatabase, () => {
   /** Opens a window of theirs, and gives the chats that it is told of, one after another. */
   async function windowOf({ cookie }: Person) {
     const request = new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie } });
-    const response = await hub.live(request, { params: {}, attachSession: (() => {}) as never });
+    const response = await hub.live(request, {
+      params: {},
+      waitUntil: () => {},
+      attachSession: (() => {}) as never,
+    });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("content-type"), "text/event-stream");
     const reader = response.body?.getReader() ?? assert.fail("no stream");
@@ -257,7 +268,18 @@ describe("a chat that people share", needsDatabase, () => {
   const ask = (person: Person, chat: string, asks: unknown) =>
     person.call("say", [chat], { key: randomUUID(), text: "When?", asks });
 
+  /** What was published of this chat, whole. */
+  const published = (chat: string) =>
+    readFileSync(LOCAL_LOG, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as HubEvent)
+      .filter(({ data }) => "chat" in data && data.chat === chat);
+
+  let dir: string;
   before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "hub-shared-"));
+    process.chdir(dir);
     db = await freshHubDatabase();
     standIn = await startWorkosStandIn({ quiet: true });
     settings = {
@@ -277,6 +299,7 @@ describe("a chat that people share", needsDatabase, () => {
   after(async () => {
     await standIn?.close();
     await db?.drop();
+    rmSync(dir, { recursive: true, force: true });
   });
 
   const NOT_FOUND = { status: 404, code: "shared_chat_not_found" };
@@ -573,6 +596,32 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal((await ben.call("read", [chat])).status, 200);
     await ada.call("takeOut", [chat, ben.id]);
     assert.deepEqual(refusal(await ben.call("read", [chat])), NOT_FOUND);
+  });
+
+  test("who began it, was let in and went is an event each, once, with ids and nothing else", async () => {
+    const [id, conversation] = [randomUUID(), await conversationOf(ada, [{ asked: "When?" }])];
+    for (const _again of [1, 2]) await ada.call("begin", [], { id, conversation });
+    for (const _again of [1, 2]) await ada.call("letIn", [id, ben.id]);
+    for (const _again of [1, 2]) await ada.call("takeOut", [id, ben.id]);
+    await ada.call("letIn", [id, ben.id]);
+    await ben.call("takeOut", [id, ben.id]);
+    await ada.call("takeOut", [id, cy.id]);
+    // Refused, so nothing happened.
+    await ben.call("letIn", [id, cy.id]);
+    const events = published(id);
+    const base = { version: 1, org: ada.org };
+    const [chat, target] = [id, ben.id];
+    assert.deepEqual(
+      events.map(({ id: _id, time: _time, ...event }) => event),
+      [
+        { ...base, person: ada.id, type: "shared_chat.started", data: { chat } },
+        { ...base, person: ada.id, type: "shared_chat.joined", data: { chat, target } },
+        { ...base, person: ada.id, type: "shared_chat.left", data: { chat, target } },
+        { ...base, person: ada.id, type: "shared_chat.joined", data: { chat, target } },
+        { ...base, person: ben.id, type: "shared_chat.left", data: { chat, target } },
+      ],
+    );
+    assert.equal(new Set(events.map((event) => event.id)).size, events.length);
   });
 
   test("each person's agent has one private chat for it, and only they learn which", async () => {

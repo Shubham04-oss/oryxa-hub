@@ -319,6 +319,28 @@ export const HubEvent = z.discriminatedUnion("type", [
       role: z.enum(["admin", "member"]),
     }),
   }),
+  // A chat that people share: `person` did it, so a `target` who is that person left by themselves.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("shared_chat.started"),
+    data: z.strictObject({ chat: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("shared_chat.joined"),
+    data: z.strictObject({ chat: z.uuid(), target: z.uuid() }),
+  }),
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("shared_chat.left"),
+    data: z.strictObject({ chat: z.uuid(), target: z.uuid() }),
+  }),
   z.strictObject({
     ...envelope,
     org: z.uuid(),

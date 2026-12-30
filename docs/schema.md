@@ -618,6 +618,8 @@ whose write is gone fails it too.
 | `member.role_changed` | `target`, `from`, `to` | audit | Yes |
 | `member.removed` | `target` | audit | Yes |
 | `member.reactivated` | `target`, `role` (`admin` or `member`) | audit | Yes |
+| `shared_chat.started` | `chat`: its id | audit | Yes |
+| `shared_chat.joined`, `shared_chat.left` | `chat`, `target`: who was let in, or is out. The envelope's `person` did it, so whoever left by themselves is both | audit | Yes |
 | `org.changed` | `fields`: `["name"]` | audit | Yes |
 | `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
 | `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
