@@ -463,9 +463,14 @@ aws ecs run-task --cluster oryxa-hub-dev --launch-type FARGATE --task-definition
 aws logs tail /oryxa-hub-dev/migrate --since 5m   # after about a minute: organization <id>
 ```
 
+   No line after a few minutes: an apply has changed that task since the last deploy, and its image is not
+   there yet. Deploy, and run it again.
+
 2. **Turn it on:** set `shared_chat_orgs = ["<that id>"]` in `dev.tfvars`, apply, and deploy. The plan
    changes one thing, the hub's task definition.
-3. **Check it:** reload the app and open a chat with your agent. "Invite a teammate" stands over it.
+3. **Check it:** the screens are in the web app, which the deploy workflow does not ship: update it as in
+   "Updating the web app" first. Then reload the app and open a chat with your agent that has a message in
+   it. "Invite a teammate" stands over it, in a team of two or more.
 
 To turn it off, set `shared_chat_orgs = []`, apply and deploy. Nobody can open a shared chat then. They
 stay in the database, and are there again when it is back on.
