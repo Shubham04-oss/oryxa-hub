@@ -535,7 +535,7 @@ every minute, for a day at most.
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are
   the VM's. A page that needs the mouse is opened on the VM's screen, also in a chat from the Mac app:
   the model says so with `browser_open`'s `on`. A page is read only at an address that the person or a
-  search gave, because the app asks the person about any other. The tools' descriptions and
+  search gave: the hub refuses any other, and the app asks the person about it. The tools' descriptions and
   `agent/instructions.md` say so. `evals/requests.ts` lists requests with the tools each should lead to:
   `pnpm --filter @oryxa-hub/desktop eval` puts them to the Claude signed in on this machine, some to the
   end with the tools' answers played, and `pnpm eval` checks what the hub's own model reaches for first.

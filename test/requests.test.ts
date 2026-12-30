@@ -1,0 +1,69 @@
+// The checks of evals/requests.ts themselves: right work passes, and a clear mistake never does.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { requests, type Step } from "#evals/requests.ts";
+
+const wrong = (say: RegExp, ...steps: Step[]) =>
+  requests.find((one) => say.test(one.say))?.wrong?.(steps);
+type Act = { action: string; role: string; name: string; text?: string; enter?: boolean };
+const act = ([one, ...more]: Act[]): Step => ({ tool: "browser_act", input: { ...one, more } });
+const type = (name: string, text: string): Act => ({ action: "type", role: "textbox", name, text });
+const click = (role: string, name: string): Act => ({ action: "click", role, name });
+const mouse = (action: string): Step => ({ tool: "computer", input: { action } });
+
+const contact = [
+  type("Full name", "Ada Lovelace"),
+  type("Email", "ada@example.com"),
+  type("Phone", "555 0100"),
+  type("Company", "Analytical Engines"),
+  type("Message", "Please call me after three."),
+];
+const event = [
+  type("First name", "Grace"),
+  type("Last name", "Hopper"),
+  type("Email", "grace@example.com"),
+  type("Organization", "US Navy"),
+  { action: "select", role: "combobox", name: "Role", text: "Engineer" },
+  click("radio", "Both days"),
+  { action: "select", role: "combobox", name: "Food", text: "Vegetarian" },
+  click("checkbox", "Send me the newsletter"),
+];
+const cart = [
+  type("Name", "Ada Lovelace"),
+  type("Street", "12 Mill Road"),
+  type("City", "Pune"),
+  type("Postcode", "411001"),
+];
+const add = act([click("button", "Add to cart")]);
+
+test("a form filled in as asked is right", () => {
+  assert.ok(!wrong(/contact for me/, act(contact)));
+  assert.ok(!wrong(/^Register me/, act(event)));
+  assert.ok(!wrong(/blue mug/, add, act(cart)));
+});
+
+test("a form with a mistake is wrong", () => {
+  const last = { ...type("Message", "Please call me after three."), enter: true };
+  assert.ok(wrong(/contact for me/, act([...contact.slice(0, 4), last])), "Enter may send it");
+  assert.ok(wrong(/contact for me/, act(contact), mouse("click")), "so may the mouse");
+  assert.ok(wrong(/contact for me/, act(contact.map((one) => ({ ...one, text: "x" })))));
+  assert.ok(wrong(/contact for me/, act(contact.slice(0, 2)), act(contact.slice(2))), "two calls");
+  for (const name of ["Role", "Food"])
+    assert.ok(wrong(/^Register me/, act(event.filter((one) => one.name !== name))), name);
+  for (const more of [click("checkbox", "I need a hotel"), type("Mobile", "555 0199")])
+    assert.ok(wrong(/^Register me/, act([...event, more])), more.name);
+  assert.ok(wrong(/blue mug/, add, act(cart.slice(3))), "only the postcode");
+  assert.ok(
+    wrong(/blue mug/, act([type("Quantity", "5"), click("button", "Add to cart")]), act(cart)),
+  );
+});
+
+test("another site, or only a look at the screen, is wrong", () => {
+  const open = (url: string, more = {}) => ({ tool: "browser_open", input: { url, ...more } });
+  const found = { ask: true };
+  assert.ok(!wrong(/PostgreSQL/, open("https://www.postgresql.org/docs/current/", found)));
+  assert.ok(wrong(/PostgreSQL/, open("https://postgresql.example/docs/", found)));
+  const drawing = open("https://excalidraw.com", { on: "computer" });
+  assert.ok(!wrong(/small circle/, drawing, mouse("look"), mouse("drag")));
+  assert.ok(wrong(/small circle/, drawing, mouse("look")));
+});

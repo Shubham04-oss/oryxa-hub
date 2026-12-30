@@ -4,7 +4,7 @@
 // (HUB_TEST_DATABASE_URL). No tool of the hub's runs: their answers are played (evals/requests.ts). The
 // app's own web search is real.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,21 +18,29 @@ const [times = "1", only = ""] = process.argv.slice(2);
 const AT_ONCE = 6;
 const LONGEST_MS = 180_000;
 
+const asked = requests.filter(({ say }) => new RegExp(only).test(say));
+if (!(Number(times) >= 1) || !asked.length)
+  throw new Error("Say how many times first, then a pattern that a request matches.");
+
 // Run from inside a Claude Code session, that one's settings would be this one's.
 for (const name of Object.keys(process.env))
   if (/^(CLAUDE|ANTHROPIC)/.test(name) && name !== "CLAUDE_CONFIG_DIR") delete process.env[name];
 
 const folder = mkdtempSync(join(tmpdir(), "oryxa-tools-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
+process.on("SIGINT", () => process.exit(130));
 
 /** What a real hub sends the Mac with a message, saved by a test of the whole hub. */
 const saved = join(folder, "told.json");
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const pattern = "--test-name-pattern=what the Mac is told";
-spawnSync(process.execPath, ["--test", pattern, "test/mac-turn.test.ts"], {
+const hub = spawnSync(process.execPath, ["--test", pattern, "test/mac-turn.test.ts"], {
   cwd: root,
+  encoding: "utf8",
   env: { ...process.env, HUB_TOLD: saved },
 });
+if (!existsSync(saved))
+  throw new Error(`The hub did not say what it tells the Mac:\n${hub.stdout}`);
 type Told = { about: string; tools: Omit<HubTool, "run">[] };
 const told: Told = JSON.parse(readFileSync(saved, "utf8"));
 
@@ -43,15 +51,17 @@ const driver = claude(((given: { prompt: never; options: Options }) => {
   const own = given.options.tools as string[];
   if (own.some((tool) => !["WebSearch", "WebFetch", "AskUserQuestion"].includes(tool)))
     throw new Error("a tool of this machine's was offered");
-  const asked = query({ ...given, options: { ...given.options, sandbox: { enabled: false } } });
-  const messages = asked[Symbol.asyncIterator].bind(asked);
-  asked[Symbol.asyncIterator] = async function* () {
+  // Nor does it leave its chats among those of whoever is signed in.
+  const options = { ...given.options, sandbox: { enabled: false }, persistSession: false };
+  const chat = query({ ...given, options });
+  const messages = chat[Symbol.asyncIterator].bind(chat);
+  chat[Symbol.asyncIterator] = async function* () {
     for await (const message of { [Symbol.asyncIterator]: messages }) {
       if (message.type === "system" && message.subtype === "init") models.add(message.model);
       yield message;
     }
   };
-  return asked;
+  return chat;
 }) as typeof query);
 const { status } = await driver.check();
 if (status !== "ready") throw new Error(`Claude Code is not ready here: ${status}`);
@@ -63,6 +73,10 @@ function put({ say, answers = {}, wrong, first }: Request) {
     resolve = done;
   });
   const steps: Step[] = [];
+  // A page's address is asked about only after the read is told of, so those run to the end as well.
+  // ponytail: Claude Code reads some documentation sites without asking the app, so an address made up on
+  // one of those goes unnoticed here.
+  const whole = wrong || first.includes("web_search") || first.includes("read_page");
   let words = "";
   const end = (fault?: string) => {
     clearTimeout(late);
@@ -71,7 +85,7 @@ function put({ say, answers = {}, wrong, first }: Request) {
   };
   const took = (tool: string, input: Record<string, unknown>) => {
     steps.push({ tool, input });
-    if (!wrong && !first.includes("web_search")) end();
+    if (!whole) end();
   };
   const session = driver.open({
     folder,
@@ -109,7 +123,6 @@ function put({ say, answers = {}, wrong, first }: Request) {
   return over;
 }
 
-const asked = requests.filter(({ say }) => new RegExp(only).test(say));
 const misses = asked.map((): string[] => []);
 const queue = asked.flatMap((_, n) => Array.from({ length: Number(times) }, () => n));
 await Promise.all(
@@ -141,4 +154,4 @@ for (const [n, { say }] of asked.entries()) {
 }
 const all = asked.length * Number(times);
 console.log(`${all - misses.flat().length} of ${all} right, on ${[...models].join(", ")}`);
-process.exit();
+process.exit(misses.flat().length ? 1 : 0);
