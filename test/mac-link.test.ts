@@ -773,7 +773,7 @@ describe("what a prompt asks of the Mac", () => {
       { at: 3, who: "agent", text: "Noon." },
       { at: 4, who: "agent", text: result("See a.example") },
     ]);
-    // One that left the list without a result was stopped, and nothing more comes of it.
+    // One that left the list without a result runs no more, and no answer comes of it.
     // Stopped during the reply to "Two", eve keeps no list from before: only that the call started.
     const receipt = "Started task ask_agent-1. Its result will arrive in a <task_result> message.";
     const asks = call("c1", "c1", "ask_agent");
