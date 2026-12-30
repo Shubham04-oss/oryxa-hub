@@ -1,6 +1,6 @@
 // The chats that people share (ORY-430): each has only what was said. What each one's own agent does
 // for it stays in a conversation of that person's, as any other.
-import { newChatId, touchChat } from "./chats.ts";
+import { touchChat } from "./chats.ts";
 import { hub } from "./hub.ts";
 
 export type SharedChat = {
@@ -86,10 +86,12 @@ export const letIn = (id: string, person: string) =>
 export const takeOut = (id: string, person: string) =>
   hub("DELETE", at(id, `/people/${encodeURIComponent(person)}`));
 
-/** The person's private chat with their agent for this one, begun with nothing in it if there is none. */
-export async function privateFor(chat: OpenShared["chat"]): Promise<string> {
+/**
+ * The person's private chat with their agent for this one. If there is none it is begun, with nothing in
+ * it, as `conversation`: the page's, so one tried again is the same chat.
+ */
+export async function privateFor(chat: OpenShared["chat"], conversation: string): Promise<string> {
   if (chat.agent) return chat.agent;
-  const conversation = newChatId();
   await touchChat(conversation, chat.title);
   // Another window may have been first: then it is that one's.
   return (await hub<{ conversation: string }>("PUT", at(chat.id, "/agent"), { conversation }))

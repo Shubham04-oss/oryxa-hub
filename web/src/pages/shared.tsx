@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { useSession } from "../auth.tsx";
 import { Composer } from "../composer.tsx";
 import { HubError, isCode } from "../data/auth.ts";
-import { boxOf, newChatId, putBack } from "../data/chats.ts";
+import { type Box, boxOf, newChatId, putBack } from "../data/chats.ts";
 import { useTimeZone } from "../data/frame.ts";
 import { datesIn } from "../data/settings.ts";
 import {
@@ -21,7 +21,7 @@ import { Menu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import { Face, oneAtATime, useShared } from "../shared.tsx";
-import { lastOf, MySide, TOO_LONG, useAskOwn } from "../shared-agent.tsx";
+import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
 import {
   Empty,
@@ -128,25 +128,25 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const { draft } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
   const [going, setGoing] = useState<readonly Going[]>([]);
-  // With the box, which has its words and outlives this page.
-  const [notSent, showNotSent] = useState(box.unsent);
-  const setNotSent = (one: typeof notSent) => {
-    box.unsent = one;
-    showNotSent(one);
+  // With the box, which has the words and outlives this page: those for one's own agent must never be
+  // found there as if for everyone.
+  const { unsent: notSent, to = "" } = box;
+  const note = (what: Pick<Box, "unsent" | "to">) => {
+    Object.assign(box, what);
+    box.put(() => ({}));
   };
   const keys = useMemo(() => new Set(messages.map(({ key }) => key)), [messages]);
   // The hub had it after all, and only now says so.
   useEffect(() => {
     if (!notSent || !keys.has(notSent.key)) return;
     if (draft.trim() === notSent.text) box.put(() => ({ draft: "" }));
-    setNotSent(undefined);
+    note({ unsent: undefined });
   });
   // Whoever comes by a button that went with its page goes on here.
   useEffect(() => {
     if (document.activeElement === document.body) field.current?.focus();
   }, []);
-  /** Whose agent the next message asks; everyone, once they are out of the chat. */
-  const [to, setTo] = useState(notSent?.asks ?? "");
+  /** Whose agent the next message asks; nobody's, once they are out of the chat. */
   const asked = people.find(({ id }) => id === to);
   const askOwn = useAskOwn(chat);
   const [notReached, setNotReached] = useState(false);
@@ -156,19 +156,24 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     const text = draft.trim();
     setNotReached(false);
     if (to === person) {
-      setNotSent(undefined);
+      note({ unsent: undefined });
       box.put(() => ({ draft: "" }));
-      return void askOwn(text).catch(() => {
-        putBack(box, [{ text, files: [] }]);
-        setNotReached(true);
-      });
+      return void askOwn(text).then(
+        // What they have begun to write since is for their own still.
+        () => box.now().draft || note({ to: "" }),
+        () => {
+          note({ to: person });
+          putBack(box, [{ text, files: [] }]);
+          setNotReached(true);
+        },
+      );
     }
-    // The same words again are the same message: the hub may have had it.
-    const key = notSent?.text === text ? notSent.key : newChatId();
     const asks = asked?.id;
-    setNotSent(undefined);
+    // The same words again are the same message: the hub may have had it.
+    const isAgain = notSent?.text === text && notSent.asks === asks;
+    const key = isAgain ? notSent.key : newChatId();
+    note({ unsent: undefined, to: "" });
     setGoing((now) => [...now, { key, text, asks: asked }]);
-    setTo("");
     box.put(() => ({ draft: "" }));
     // Each after the one before, so that they stand as they were written.
     const sent = (box.line ?? Promise.resolve()).then(() =>
@@ -180,9 +185,8 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       const now = await readShared(chat.id, open).catch(() => undefined);
       if (!now?.messages.some((one) => one.key === key)) {
         putBack(box, [{ text, files: [] }]);
-        setTo(to);
-        const why = isCode(error, "invalid_message") ? TOO_LONG : "Could not send it. Try again.";
-        setNotSent({ key, text, why, asks });
+        const why = isCode(error, "invalid_message") ? NOT_TAKEN : "Could not send it. Try again.";
+        note({ unsent: { key, text, why, asks }, ...(box.to !== person && { to }) });
         setGoing((now) => now.filter((one) => one.key !== key));
       }
       // Out of it, the page says so.
@@ -239,7 +243,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
                 ? `Ask ${asked.name}'s agent. ${asked.name} lets it answer.`
                 : "Message everyone here"
           }
-          seat={<To people={people} to={asked} onPick={setTo} />}
+          seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}
           onDraft={(text) => box.put(() => ({ draft: text }))}
           files={[]}
@@ -405,7 +409,7 @@ function Asks({
       Asks {whose}.
       {!isMine &&
         (now.here
-          ? ` ${mate.name} has to let it answer.`
+          ? ` ${mate.name} decides what it sends.`
           : ` ${mate.name} is away, and sees it when they are back.`)}
     </p>
   );

@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { isCode } from "./data/auth.ts";
-import { boxOf, heldIn, keepHeld, newChatId } from "./data/chats.ts";
+import { type Box, boxOf, heldIn, isTheirs, keepHeld, newChatId, putBack } from "./data/chats.ts";
 import {
   type OpenShared,
   privateFor,
@@ -27,7 +27,9 @@ import { Button, Mascot, Notice, useAgain, useHeld } from "./ui.tsx";
 /** What a press on "Let it answer" sends, as the person's own words: so never a name or a word of others'. */
 const LET_IT = "Answer what a teammate asked you in the chat.";
 
-export const TOO_LONG = "That is too long to send. A message can have 40,000 characters.";
+/** What the hub's `invalid_message` may mean. */
+export const NOT_TAKEN =
+  "That can't be sent. It has more than 40,000 characters, or some that are not text.";
 
 /** How their agent stands for that chat, read again as the hub says that it changed; unset until it is known. */
 export function useStanding(chat: string, hasOne: boolean): [Standing | undefined, () => void] {
@@ -61,10 +63,30 @@ export function useStanding(chat: string, hasOne: boolean): [Standing | undefine
 export function useAskOwn(chat: OpenShared["chat"]): (text: string) => Promise<void> {
   const { person } = useShared();
   const navigate = useNavigate();
+  const [fresh] = useState(newChatId);
   return async (text) => {
-    const id = await privateFor(chat);
-    const message = { id: newChatId(), at: new Date().toISOString(), text, files: [] };
-    keepHeld(person, id, [...heldIn(person, id), message]);
+    const id = await privateFor(chat, fresh);
+    const box = boxOf(person, id, false);
+    const { out, unsure } = box.now();
+    const held = heldIn(person, id);
+    const isSame = (one: { text: string }) => one.text === text;
+    // Once is enough of what waits there, or is on its way.
+    const isThere =
+      [...out, ...unsure].some(({ message }) => isSame(message)) ||
+      held.some((one) => isSame(one) && !isTheirs(one));
+    if (!isThere) {
+      // Tried again, it is not in the box as well.
+      if (isSame({ text: box.now().draft })) box.put(() => ({ draft: "" }));
+      // One that did not go keeps that page from sending any other, so those are in its box again.
+      putBack(
+        box,
+        held.filter((one) => isTheirs(one) && !isSame(one)),
+      );
+      const message = { id: newChatId(), at: new Date().toISOString(), text, files: [] };
+      keepHeld(person, id, [...held.filter((one) => !isTheirs(one)), message]);
+      if (!heldIn(person, id).some((one) => one.id === message.id))
+        throw new Error("no room for it");
+    }
     await navigate({ to: "/chat/$id", params: { id } });
   };
 }
@@ -79,28 +101,57 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
   const { person } = useShared();
   const [standing, look] = useStanding(chat.id, !!chat.agent);
   const [putOff, setPutOff] = useState<string>();
+  /** The last message that was there as they put its asking off. */
+  const [askedLater, setAskedLater] = useState(0);
   const since = lastOf(messages).get(person) ?? 0;
   const asking = messages.filter(({ asks, n }) => asks?.id === person && n > since);
   const state = standing?.state ?? "idle";
   // On it already, or done with it: only what came after that asks again.
-  const knows = state === "idle" || state === "stopped" ? 0 : (standing?.heard ?? 0);
+  const heard = state === "idle" || state === "stopped" ? 0 : (standing?.heard ?? 0);
+  const knows = Math.max(heard, askedLater);
   const names = [...new Set(asking.filter(({ n }) => n > knows).map(({ name }) => name))];
-  const draft = standing?.state === "draft" && standing.turn !== putOff ? standing : undefined;
+  const isKnown = !chat.agent || !!standing;
+  const isOver = !names.length;
+  // Pressed while their agent was off, it waits in this tab: not for longer than somebody waits for it.
+  useEffect(() => {
+    const held = chat.agent && isOver ? heldIn(person, chat.agent) : [];
+    const rest = held.filter(({ text }) => text !== LET_IT);
+    if (chat.agent && rest.length < held.length) keepHeld(person, chat.agent, rest);
+  }, [person, chat.agent, isOver]);
+  // Outlives this page, and whatever their agent does next: what they changed is theirs.
+  const [box] = useState(() => boxOf(person, `answer:${chat.id}`, false));
+  useSyncExternalStore(box.listen, box.now, box.now);
+  const conversation = standing?.conversation;
+  const latest = standing?.state === "draft" && conversation && { ...standing, conversation };
+  const answer = box.answer ?? (latest || undefined);
+  const draft = answer?.turn === putOff ? undefined : answer;
   return (
     <>
       <p className="sr-only" role="status">
         {draft && "Your agent's answer is here. Only you see it until you send it."}
       </p>
-      {names.length > 0 && <Asked chat={chat} names={names} />}
+      {/* What their agent asked them would take the press for its answer. */}
+      {isKnown && state !== "asks" && names.length > 0 && (
+        <Asked
+          chat={chat}
+          names={names}
+          onLater={() => {
+            setAskedLater(messages.at(-1)?.n ?? 0);
+            props.onDone();
+          }}
+        />
+      )}
       {standing?.conversation && state in STANDS && (
         <Stands conversation={standing.conversation} {...STANDS[state as keyof typeof STANDS]} />
       )}
-      {draft?.conversation && (
+      {draft && (
         <Draft
           key={draft.turn}
           chat={chat.id}
-          answer={{ ...draft, conversation: draft.conversation }}
+          box={box}
+          answer={draft}
           onSent={() => {
+            setPutOff(draft.turn);
             props.read();
             look();
             props.onDone();
@@ -148,10 +199,10 @@ function Card(props: { title: string; line: string; children: ReactNode }) {
 }
 
 /** Teammates asked the person's agent, which starts on the person's own press and on nothing else. */
-function Asked({ chat, names }: { chat: OpenShared["chat"]; names: readonly string[] }) {
-  const ask = useAskOwn(chat);
+function Asked(props: { chat: OpenShared["chat"]; names: readonly string[]; onLater: () => void }) {
+  const ask = useAskOwn(props.chat);
   const [state, setState] = useState<"busy" | "failed">();
-  const who = new Intl.ListFormat("en").format(names);
+  const who = new Intl.ListFormat("en").format(props.names);
   return (
     <Card
       title={`${who} asked your agent`}
@@ -168,6 +219,7 @@ function Asked({ chat, names }: { chat: OpenShared["chat"]; names: readonly stri
         >
           Let it answer
         </Button>
+        <Button onClick={props.onLater}>Not now</Button>
       </div>
       {state === "failed" && (
         <p className="error" role="alert">
@@ -181,16 +233,20 @@ function Asked({ chat, names }: { chat: OpenShared["chat"]; names: readonly stri
 /** What their agent answered them, to read, change and send. */
 function Draft(props: {
   chat: string;
-  answer: { conversation: string; turn: string; text: string };
+  /** Has the words while the person changes them. */
+  box: Box;
+  answer: NonNullable<Box["answer"]>;
   onSent: () => void;
   onLater: () => void;
 }) {
-  const { conversation, turn, text } = props.answer;
-  const { person } = useShared();
-  // Kept while the person looks at another page; empty until they change something.
-  const [box] = useState(() => boxOf(person, `answer:${conversation}:${turn}`, false));
+  const { box, answer } = props;
+  const { conversation, turn, text } = answer;
   const { draft } = useSyncExternalStore(box.listen, box.now, box.now);
-  const [changing, setChanging] = useState(draft !== "");
+  const changing = !!box.answer;
+  const change = (now?: typeof answer) => {
+    box.answer = now;
+    box.put(() => ({ draft: now?.text ?? "" }));
+  };
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -205,14 +261,17 @@ function Draft(props: {
     // Words that are not the agent's own go out under the person's name: the hub decides that
     // (`sendAnswer`, agent/lib/shared-chat.ts), and the card says so. The owner has yet to confirm it.
     sendAnswer(props.chat, { conversation, turn, ...(isChanged && { text: words }) }).then(
-      props.onSent,
+      () => {
+        change();
+        props.onSent();
+      },
       (error) => {
         setBusy(false);
         setFailed(
           isCode(error, "no_whole_answer")
             ? "This answer can't be sent any more."
             : isCode(error, "invalid_message")
-              ? TOO_LONG
+              ? NOT_TAKEN
               : "Could not send it. Try again.",
         );
       },
@@ -247,23 +306,9 @@ function Draft(props: {
           Send to everyone
         </Button>
         {changing ? (
-          <Button
-            onClick={() => {
-              box.put(() => ({ draft: "" }));
-              setChanging(false);
-            }}
-          >
-            Undo changes
-          </Button>
+          <Button onClick={() => change()}>Undo changes</Button>
         ) : (
-          <Button
-            onClick={() => {
-              box.put(() => ({ draft: text }));
-              setChanging(true);
-            }}
-          >
-            Change
-          </Button>
+          <Button onClick={() => change(answer)}>Change</Button>
         )}
         <Button onClick={props.onLater}>Not now</Button>
       </div>

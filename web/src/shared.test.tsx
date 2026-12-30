@@ -5,7 +5,7 @@ import { useLocation } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
-import { forgetChats, heldIn } from "./data/chats.ts";
+import { boxOf, forgetChats, heldIn, keepHeld, markGone, putBack } from "./data/chats.ts";
 import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { SharedPage } from "./pages/shared.tsx";
@@ -128,6 +128,9 @@ async function hub(url: string, init: RequestInit = {}): Promise<Response> {
       .slice(after, after + 200),
   });
 }
+
+const NOT_TAKEN =
+  "That can't be sent. It has more than 40,000 characters, or some that are not text.";
 
 /** Whether one asks Ada's agent, and neither has said anything since. */
 const asksAda = (said: Said[]) =>
@@ -468,7 +471,7 @@ describe("a shared chat", () => {
     refuses = { status: 400, code: "invalid_message" };
     await type(box(), "Long");
     await press("button", "Send");
-    expect(alert()).toBe("That is too long to send. A message can have 40,000 characters.");
+    expect(alert()).toBe(NOT_TAKEN);
     expect(box().value).toBe("Long");
   });
 
@@ -759,10 +762,11 @@ describe("asking somebody's agent", () => {
     await press("menuitemradio", to);
   };
 
-  it("is said under the message, and whether that one still has to let it", async () => {
+  it("is said under the message, and who decides on the answer", async () => {
     chats[0].said = [{ person: "ada", text: "When?", asks: "ben" }];
     const page = await open();
-    expect(notes()).toEqual(["Asks Ben's agent. Ben has to let it answer."]);
+    // True before Ben has let it, and after.
+    expect(notes()).toEqual(["Asks Ben's agent. Ben decides what it sends."]);
     here = ["ada"];
     await Line.last.says("s1");
     expect(notes()).toEqual(["Asks Ben's agent. Ben is away, and sees it when they are back."]);
@@ -774,7 +778,7 @@ describe("asking somebody's agent", () => {
     chats[0].said.push({ person: "ben", text: "And you?", asks: "ada" });
     await Line.last.says("s1");
     expect(notes().slice(1)).toEqual(["Asked Cy's agent.", "Asks your agent."]);
-    expect(page.textContent).not.toContain("Cy has to");
+    expect(page.textContent).not.toContain("Cy decides");
   });
 
   it("goes to the chat for a teammate's, once, and to everyone again after", async () => {
@@ -818,6 +822,134 @@ describe("asking somebody's agent", () => {
       "What do my emails say of the 14th?",
     ]);
     expect([sent, chats[0].said.length]).toEqual([[], 3]);
+  });
+
+  it("is still for one's own as they come back to what they had begun to write", async () => {
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open();
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "What do my emails say?");
+    await go("Hiring");
+    expect(named("button", "To: Everyone")).toBeDefined();
+    await go("The launch");
+    expect(box().value).toBe("What do my emails say?");
+    await press("button", "Send");
+    await vi.waitFor(() => expect(where).toBe("/chat/c1"));
+    expect(sent).toEqual([]);
+    // Once it is off, the next one is for everyone again.
+    await go("The launch");
+    expect(named("button", "To: Everyone")).toBeDefined();
+  });
+
+  it("stays for one's own when what went to everyone before it comes back", async () => {
+    await open();
+    let fail = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method !== "POST") return hub(url, init);
+      await new Promise<void>((resolve) => (fail = resolve));
+      return refuse(503, "unavailable");
+    });
+    await type(box(), "Hi all");
+    await press("button", "Send");
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "What do my emails say?");
+    await act(async () => fail());
+    await vi.waitFor(() => expect(alert()).toBe("Could not send it. Try again."));
+    expect(box().value).toBe("Hi all\n\nWhat do my emails say?");
+    expect(named("button", "To: Your agent")).toBeDefined();
+  });
+
+  it("is for one's own again when it could not go there, whomever they picked meanwhile", async () => {
+    works = {};
+    await open();
+    let fail = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method !== "PUT") return hub(url, init);
+      await new Promise<void>((resolve) => (fail = resolve));
+      return refuse(503, "unavailable");
+    });
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "What do my emails say?");
+    await press("button", "Send");
+    await pick("Your agent", "Everyone");
+    await act(async () => fail());
+    await vi.waitFor(() => expect(alert()).toBe("Could not reach your agent. Try again."));
+    expect(box().value).toBe("What do my emails say?");
+    expect(named("button", "To: Your agent")).toBeDefined();
+  });
+
+  it("is still for one's own on the page they came back to while it was on its way", async () => {
+    works = {};
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open();
+    let fail = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method !== "PUT") return hub(url, init);
+      await new Promise<void>((resolve) => (fail = resolve));
+      return refuse(503, "unavailable");
+    });
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "What do my emails say?");
+    await press("button", "Send");
+    await go("Hiring");
+    await go("The launch");
+    await pick("Your agent", "Everyone");
+    await act(async () => fail());
+    await vi.waitFor(() => expect(box().value).toBe("What do my emails say?"));
+    expect(named("button", "To: Your agent")).toBeDefined();
+  });
+
+  it("asks anew when the same words now ask another", async () => {
+    await open();
+    const keys: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "POST") keys.push(JSON.parse(String(init.body)).key);
+      if (init?.method === "POST" && keys.length === 1) throw new TypeError("Failed to fetch");
+      return hub(url, init);
+    });
+    await type(box(), "When?");
+    await press("button", "Send");
+    await vi.waitFor(() => expect(alert()).toBeDefined());
+    await pick("Everyone", "Ben's agent");
+    await press("button", "Send");
+    expect(body).toMatchObject({ text: "When?", asks: "ben" });
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("begins one private chat however often it is tried", async () => {
+    works = {};
+    await open();
+    const begun = new Set<string>();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("conversations/")) begun.add(url);
+      return init?.method === "PUT" && url.endsWith("/agent")
+        ? refuse(503, "unavailable")
+        : hub(url, init);
+    });
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "Read along");
+    for (let times = 0; times < 2; times++) {
+      await press("button", "Send");
+      await vi.waitFor(() => expect(alert()).toBe("Could not reach your agent. Try again."));
+    }
+    expect(begun.size).toBe(1);
+  });
+
+  it("does not lose the words where this tab has no room to keep them", async () => {
+    await open();
+    await pick("Everyone", "Your agent, in private");
+    await type(box(), "Read along");
+    const setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    const none = { length: 0, getItem: () => null, removeItem: () => {}, clear: () => {} };
+    vi.stubGlobal("sessionStorage", { ...none, setItem });
+    await press("button", "Send");
+    expect([alert(), box().value, where]).toEqual([
+      "Could not reach your agent. Try again.",
+      "Read along",
+      "/shared/s1",
+    ]);
   });
 
   it("gives their agent a private chat for it first, where it has none", async () => {
@@ -904,6 +1036,94 @@ describe("a teammate who asked one's own agent", () => {
     expect(card()).toContain("Ben asked your agent");
   });
 
+  it("waits while their agent does: what they press would be its answer", async () => {
+    stands.s1 = { state: "asks", heard: 3 };
+    await open();
+    expect(card()).toBeUndefined();
+    stands.s1 = { state: "working", heard: 3 };
+    await Line.last.says("s1");
+    expect(card()).toContain("Ben asked your agent");
+  });
+
+  it("is not offered before it is known how their agent stands", async () => {
+    let tell = () => {};
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/agent")) await new Promise<void>((resolve) => (tell = resolve));
+      return hub(url, init);
+    });
+    await open();
+    expect(said()).toHaveLength(4);
+    expect(card()).toBeUndefined();
+    await act(async () => tell());
+    await vi.waitFor(() => expect(card()).toContain("Ben asked your agent"));
+  });
+
+  const LET_IT = "Answer what a teammate asked you in the chat.";
+  const line = { id: "h1", at: "2026-12-30T10:00:00Z", text: LET_IT, files: [] };
+  const waiting = () => heldIn("ada", "c1").map(({ text }) => text);
+
+  it("goes once, however often it is pressed before it went", async () => {
+    await open();
+    for (let times = 0; times < 2; times++) {
+      await press("button", "Let it answer");
+      await vi.waitFor(() => expect(where).toBe("/chat/c1"));
+      await go("The launch");
+    }
+    expect(waiting()).toEqual([LET_IT]);
+  });
+
+  it("goes once where it is on its way, too", async () => {
+    const to = { seat: "cloud", work: "cloud" } as never;
+    boxOf("ada", "c1", false).put(() => ({ out: [{ key: "h1", message: line, to, by: {} }] }));
+    await open();
+    await press("button", "Let it answer");
+    await vi.waitFor(() => expect(where).toBe("/chat/c1"));
+    expect(waiting()).toEqual([]);
+  });
+
+  it.each([
+    ["", true],
+    [", and the app was loaded again", false],
+  ])("goes anew after it failed%s, and keeps nothing else from its way", async (_, inBox) => {
+    // As its private chat leaves them: marked, still kept, and in the box again.
+    const other = { ...line, id: "h0", text: "Look at my calendar" };
+    keepHeld("ada", "c1", [other, line]);
+    for (const one of [other, line]) markGone(one);
+    const there = boxOf("ada", "c1", false);
+    if (inBox) putBack(there, [line]);
+    await open();
+    await press("button", "Let it answer");
+    await vi.waitFor(() => expect(where).toBe("/chat/c1"));
+    expect(waiting()).toEqual([LET_IT]);
+    expect(heldIn("ada", "c1")[0].id).not.toBe("h1");
+    // What was the person's own is theirs to send, and the line is not in their box twice.
+    expect(there.now().draft).toBe("Look at my calendar");
+  });
+
+  it("does not go later, once nobody waits for it any more", async () => {
+    keepHeld("ada", "c1", [{ ...line, id: "h0", text: "Look at my calendar" }, line]);
+    await open();
+    expect(waiting()).toHaveLength(2);
+    await type(box(), "Only the pricing page. Me.");
+    await press("button", "Send");
+    await vi.waitFor(() => expect(waiting()).toEqual(["Look at my calendar"]));
+  });
+
+  it("can wait: the card goes, until somebody asks again", async () => {
+    await open();
+    await press("button", "Not now");
+    expect([card(), sent, where]).toEqual([undefined, [], "/shared/s1"]);
+    expect(document.activeElement).toBe(box());
+    // Nobody is told, and it stays marked.
+    expect(listed()).toEqual(["The launch Asks you"]);
+    chats[0].said.push({ person: "ben", text: "Thanks!" });
+    await Line.last.says("s1");
+    expect(card()).toBeUndefined();
+    chats[0].said.push({ person: "ben", text: "And the video?", asks: "ada" });
+    await Line.last.says("s1");
+    expect(card()).toContain("Ben asked your agent");
+  });
+
   it("is marked in the list, too", async () => {
     await open("/");
     expect(listed()).toEqual(["The launch Asks you"]);
@@ -982,7 +1202,12 @@ describe("how one's own agent stands", () => {
     expect([words().value, document.activeElement]).toEqual([draft.text, words()]);
     expect(card()?.textContent).toContain("under your name");
     await type(words(), "Only the pricing page. It's mine.");
+    // The card goes with the press, however long the hub takes to say how their agent stands now.
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+      init?.method === "GET" && url.endsWith("/agent") ? new Promise(() => {}) : hub(url, init),
+    );
     await press("button", EVERYONE);
+    await vi.waitFor(() => expect(card()).toBeNull());
     expect(body).toEqual({
       ...{ conversation: "c1", turn: "turn_3" },
       text: "Only the pricing page. It's mine.",
@@ -1013,7 +1238,7 @@ describe("how one's own agent stands", () => {
 
   it.each([
     [409, "no_whole_answer", "This answer can't be sent any more."],
-    [400, "invalid_message", "That is too long to send. A message can have 40,000 characters."],
+    [400, "invalid_message", NOT_TAKEN],
     [503, "unavailable", "Could not send it. Try again."],
   ])("says why it did not go, and keeps what was changed: %s %s", async (status, code, says) => {
     stands.s1 = draft as Standing;
@@ -1023,6 +1248,37 @@ describe("how one's own agent stands", () => {
     refuses = { status, code };
     await press("button", EVERYONE);
     expect([alert(), words().value]).toEqual([says, "Mine"]);
+  });
+
+  it("stays with what was changed in it, whatever their agent does since", async () => {
+    stands.s1 = draft as Standing;
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open();
+    await press("button", "Change");
+    await type(words(), "Mine");
+    stands.s1 = { state: "working", heard: 4 };
+    await Line.last.says("s1");
+    expect([words()?.value, line()]).toEqual(["Mine", expect.stringContaining("is working")]);
+    stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
+    await go("Hiring");
+    await go("The launch");
+    await vi.waitFor(() => expect(words()?.value).toBe("Mine"));
+    await press("button", EVERYONE);
+    expect(body).toEqual({ conversation: "c1", turn: "turn_3", text: "Mine" });
+    // Then comes the other one.
+    await vi.waitFor(() => expect(said().at(-1)).toBe("You Mine"));
+  });
+
+  it("gives way to a newer one as the person undoes what they changed", async () => {
+    stands.s1 = draft as Standing;
+    await open();
+    await press("button", "Change");
+    await type(words(), "Mine");
+    stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
+    await Line.last.says("s1");
+    expect(words().value).toBe("Mine");
+    await press("button", "Undo changes");
+    expect(card()?.textContent).toContain("Another.");
   });
 
   it("put off, it is out of the way until there is another", async () => {
