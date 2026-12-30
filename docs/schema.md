@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations | `eve_world`, through eve. Only the person's list of them is ours (`conversation`) |
+| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -288,6 +288,70 @@ as seen, and a turn that was stopped, that asks or that paused with the Mac leav
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
 
+### `shared_chat`: a chat that several people share
+
+```sql
+create table shared_chat (
+  org_id     uuid not null references org (id),
+  id         uuid primary key,                   -- the web app's
+  title      text not null,                      -- 1 to 80 characters
+  started_by uuid not null,                      -- with org_id, a key into person
+  last_n     integer not null default 0,         -- the number of its newest message
+  created_at timestamptz not null default now()
+);
+
+create table shared_chat_member (
+  org_id    uuid not null,                       -- with chat_id, a key into shared_chat
+  chat_id   uuid not null,
+  person_id uuid not null,                       -- with org_id, a key into person
+  joined_at timestamptz not null default now(),
+  left_at   timestamptz,                         -- set: they are out of it
+  primary key (chat_id, person_id)
+);
+
+create table shared_chat_agent (
+  org_id          uuid not null,
+  chat_id         uuid not null,
+  person_id       uuid not null,
+  conversation_id uuid not null,                 -- with person_id, a key into conversation
+  read_to         integer not null default 0,    -- the newest message their agent was told
+  primary key (chat_id, person_id),
+  unique (person_id, conversation_id)
+);
+
+create table shared_chat_message (
+  org_id    uuid not null,
+  chat_id   uuid not null,
+  n         integer not null,                    -- its place in the chat, from 1
+  key       text not null,                       -- the writer's own, so one sent twice is one
+  person_id uuid not null,                       -- who wrote it, or whose agent did
+  by_agent  boolean not null,
+  text      text not null,
+  sent_at   timestamptz not null default now(),
+  primary key (chat_id, n),
+  unique (chat_id, person_id, key)
+);
+```
+
+A chat that a teammate is let into (ORY-430, `0014_shared_chats.sql`). Nothing uses these tables yet. The
+chat holds only what was said. Each member's agent works in a private conversation of its owner's, an
+ordinary eve session, and only its finished answer is copied here. So a member sees every word of the chat
+and nothing that an agent read (the owner's decisions, 2026-12-29).
+
+- **Only its members see it.** The database decides that (section 4). Someone who left, was taken out, or
+  was removed from the team sees none of it, old messages included.
+- **Whoever began it lets others in and takes them out;** anyone can leave **(call)**. If the one who began
+  it leaves, it goes on for the others, and from then on nobody is let in or taken out **(call)**.
+- **Whoever comes back to the team is back in its chats,** with what was said while they were gone, as they
+  are back with their agents **(call)**.
+- **Where an agent works is its owner's to know,** so that is a table of its own and not a column of the
+  member's row. A conversation serves one chat, so an agent carries nothing from one to another. They still
+  see it once they are out of the chat, as teammates' words are in that conversation for good: their agent
+  goes on asking there before it changes anything.
+- **Who said it is columns,** never something the text says, and what was said never changes.
+- **A message takes its number under a lock on the chat's row,** so a reader that asks for what comes
+  after a number never misses one that was written at the same time.
+
 ### `connection`: the apps a person connected
 
 ```sql
@@ -358,7 +422,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -387,6 +451,8 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
 | `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
+| `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves |
+| `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
 | `usage_ledger` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and either `person_id = app.person_id` or `app.person_id` is an active `owner` or `admin` in `app.org_id` |
@@ -399,6 +465,11 @@ create function app_org() returns uuid language sql stable
 create policy agent_own on agent to hub_app
   using (org_id = app_org() and person_id = app_person());
 ```
+
+A policy on `shared_chat_member` cannot itself look into `shared_chat_member`. So the chats that the person
+is in come from `app_chats()`, and whether they began one from `app_began(chat)`: two `security definer`
+functions that run as `hub_migrate` and answer only about the person the transaction acts for. Forced
+row-level security holds for `hub_migrate` too, so three policies let it read just those rows.
 
 When a setting is missing, `current_setting(..., true)` is null, the comparison is null, and no row
 is visible. Forgetting to set it fails closed. The `nullif` matters: once a pooled connection has
@@ -813,3 +884,9 @@ these are not yet confirmed:
 30. Replacing an app's connection deletes the older account at Composio, and publishes only the new
     one's `connection.connected`.
 31. A link nobody finished stays as a row, and publishes nothing.
+
+Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
+
+32. Only the person who began a shared chat lets others in and takes them out.
+33. When they leave, the chat goes on for the others, and nobody is let in or taken out any more.
+34. Someone removed from the team and brought back is in their shared chats again.
