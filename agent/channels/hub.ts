@@ -106,6 +106,7 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     GET("/eve/v1/hub/live", shared.live),
     GET("/eve/v1/hub/shared/:id", shared.read),
     POST("/eve/v1/hub/shared/:id/messages", shared.say),
+    GET("/eve/v1/hub/shared/:id/agent", shared.agent),
     PUT("/eve/v1/hub/shared/:id/agent", shared.work),
     POST("/eve/v1/hub/shared/:id/answers", shared.send),
     PUT("/eve/v1/hub/shared/:id/people/:person", shared.letIn),

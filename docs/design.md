@@ -317,13 +317,14 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
-| `GET shared` | `{ chats: [{ id, title, lastActive, agent }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id` | |
-| `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed. What changed they ask for with `GET shared/:id` | |
+| `GET shared` | `{ chats: [{ id, title, lastActive, agent, asked }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id`, and `asked` when a message there asks their agent and neither has said anything since | |
+| `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed, or their own agent stands otherwise there. What changed they ask for with `GET shared/:id` and `GET shared/:id/agent` | |
 | `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 already_shared` | |
-| `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null | |
-| `POST shared/:id/messages` | `{ key, text }`, `key` a uuid of the page's, so one sent twice is one: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters) | |
+| `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, asks, text, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null; `asks` whose agent a message asks, `{ id, name }` or null | |
+| `POST shared/:id/messages` | `{ key, text, asks }`, `key` a uuid of the page's, so one sent twice is one, and `asks` left out or the teammate whose agent it asks: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters), `404 member_not_found` (whoever it asks is not in the chat) | |
 | `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat) | |
-| `POST shared/:id/answers` | `{ conversation, turn }`, the one it works in and eve's id of a turn there: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written) | |
+| `GET shared/:id/agent` | `{ agent: { state, conversation, heard } }`, how the person's own agent stands in its private chat for this one: `idle`, `working`, `asks` (something waits for the person), `draft` with the `turn` and `text` of an answer they have not sent, or `stopped` before it had a whole one. `heard` is the last message that it was told of | |
+| `POST shared/:id/answers` | `{ conversation, turn, text }`, the one it works in, eve's id of a turn there, and the answer as the person edited it, if they did: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
@@ -395,8 +396,14 @@ there. It counts as heard once a model has begun with it. What came with a messa
 before that, whose turn failed, as when the model's provider refuses, or that a restart of the hub cut off,
 is told again with the next one (`agent/hooks/shared-chat.ts`).
 
+A message can ask a teammate's agent (`asks`). That starts nothing: the teammate sees it and lets their
+agent answer, or not, with a message of their own in its private chat. An ask is open until they or their
+agent say anything in the shared chat after it.
+
 Its answer stays private until the person sends it (`POST shared/:id/answers`). The page names the turn and
-the hub takes the words from the session itself: the last ones of a reply that ended whole. A reply on the
+the hub takes the words from the session itself: the last ones of a reply that ended whole. If the person
+changed them first, they go out as the person's own message and not as the agent's, whose words are only
+those it wrote. A reply on the
 Mac that broke off, paused, or said nothing after its last step ends on words of the hub's, so it ends for
 the reason `other`, not `stop` (`agent/lib/mac-model.ts`), and is never sent, nor taken along when a chat is
 shared.

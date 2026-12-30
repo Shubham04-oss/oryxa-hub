@@ -174,6 +174,25 @@ describe("who may see a shared chat", needsDatabase, () => {
       await denied(by(ben, change));
   });
 
+  test("a message asks only the agent of somebody else who is in the chat", async () => {
+    const ask = (person: string, asks: string, byAgent = false) =>
+      by(
+        person,
+        `insert into shared_chat_message (org_id, chat_id, n, key, person_id, by_agent, text, asks)
+         values ($1, $2, $3, $4, $5, $6, 'When?', $7)`,
+        [org, chat, 2, randomUUID(), person, byAgent, asks],
+      );
+    await refused(ask(ada, cy));
+    await refused(ask(ada, dee));
+    await assert.rejects(ask(ada, ada), /check constraint/);
+    await assert.rejects(ask(ada, ben, true), /check constraint/, "an agent asks no other one");
+    await left(ben, ben, "now()");
+    await refused(ask(ada, ben));
+    await left(ada, ben, "null");
+    await ask(ada, ben);
+    await denied(by(ben, "update shared_chat_message set asks = null"));
+  });
+
   test("taken out, a person sees nothing of it and cannot come back alone", async () => {
     assert.equal(await left(ben, ada, "now()"), 0, "only who began it takes others out");
     assert.equal(await left(ada, ben, "now()"), 1);

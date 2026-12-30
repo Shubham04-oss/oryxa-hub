@@ -12,6 +12,7 @@ import type { Person } from "#lib/auth-person.ts";
 import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
 import { openWindow } from "#lib/live.ts";
 import {
+  agentIn,
   begin,
   letIn,
   list,
@@ -58,10 +59,19 @@ function conversationIn(input: Record<string, unknown>) {
   return conversation;
 }
 
+/** The words of a message, without what is around them. */
+function wordsIn(text: unknown): string {
+  const words = typeof text === "string" ? text.trim() : "";
+  if (!words || words.length > LONGEST || CONTROL_IN_TEXT.test(words)) throw invalidMessage();
+  return words;
+}
+const invalidMessage = () =>
+  refuse(400, "invalid_message", "A message is 1 to 40,000 characters, and may ask a teammate.");
+
 function answerIn(input: Record<string, unknown>) {
-  const { conversation, turn } = input;
+  const { conversation, turn, text } = input;
   if (
-    !hasOnly(input, ["conversation", "turn"]) ||
+    !hasOnly(input, ["conversation", "turn", "text"]) ||
     !isUuid(conversation) ||
     typeof turn !== "string" ||
     !turn ||
@@ -69,22 +79,19 @@ function answerIn(input: Record<string, unknown>) {
   ) {
     throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
   }
-  return { conversation, turn };
+  return { conversation, turn, ...(text !== undefined && { changed: wordsIn(text) }) };
 }
 
-function messageIn(input: Record<string, unknown>) {
-  const { key, text } = input;
-  const words = typeof text === "string" ? text.trim() : "";
+function messageIn(input: Record<string, unknown>, { personId }: Person) {
+  const { key, text, asks } = input;
+  const asksSomeone = isUuid(asks) && asks !== personId;
   if (
-    !hasOnly(input, ["key", "text"]) ||
+    !hasOnly(input, ["key", "text", "asks"]) ||
     !isUuid(key) ||
-    !words ||
-    words.length > LONGEST ||
-    CONTROL_IN_TEXT.test(words)
-  ) {
-    throw refuse(400, "invalid_message", "A message is 1 to 40,000 characters.");
-  }
-  return { key, text: words };
+    (asks !== undefined && !asksSomeone)
+  )
+    throw invalidMessage();
+  return { key, text: wordsIn(text), ...(asksSomeone && { asks }) };
 }
 
 function afterIn(request: Request): number {
@@ -152,12 +159,19 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     ),
 
     say: route(async (request, person, context) => {
-      const { key, text } = messageIn(await body(request));
-      const n = await say(person, chatId(context), { key, text, byAgent: false });
+      const words = messageIn(await body(request), person);
+      const n = await say(person, chatId(context), { ...words, byAgent: false });
       return answer(200, { ok: true, n });
     }),
 
-    /** The person's own press on what their agent answered them in private. */
+    /** How the person's own agent stands in private, with the draft that they can send. */
+    agent: route(async (request, person, context) => {
+      const { attachSession } = context;
+      const agent = await agentIn(person, chatId(context), attachSession, request.signal);
+      return answer(200, { agent });
+    }),
+
+    /** The person's own press on what their agent answered them in private, as it is or as they edited it. */
     send: route(async (request, person, context) => {
       const which = answerIn(await body(request));
       const { attachSession } = context;
