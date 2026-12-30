@@ -155,7 +155,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   once. A comment every 25 seconds keeps the line alive. A person has one line: a second Mac takes it
   over, and the first waits until its person comes back to it.
 - **A line that drops.** The Mac has 60 seconds to come back. The hub then asks again for the step it
-  waits on, and the Mac tells it again from its log without doing it twice.
+  waits on, and the Mac tells it again from its log without doing it twice. If that log is gone, as after
+  signing out and in again there, the Mac says only that the step is over, and the reply ends on that.
 - **A Mac that sleeps.** After those 60 seconds the reply pauses: its turn ends on "Your Mac is asleep.",
   and the chat shows that with a "Carry on in our cloud" button. Our cloud never steps in by itself, since
   it costs us. When the same Mac wakes, it finishes the reply, and the hub posts the rest with eve's
