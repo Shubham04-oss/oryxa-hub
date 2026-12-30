@@ -24,7 +24,7 @@ function newsOf({ session }: HookContext) {
   return shared_chat_to && { from: Number(shared_chat_from), to: Number(shared_chat_to) };
 }
 
-/** Tells the person's own open windows that their agent stands otherwise in a shared chat (`agentIn`). */
+/** Tells the person's own open windows that their agent stands otherwise in a shared chat (`standOf`). */
 function stands({ session }: HookContext) {
   const caller = session.auth.current;
   const [person, chat] = [personOf(caller), sharedIn(caller)];
@@ -77,6 +77,7 @@ export default defineHook({
         to: news.to,
       }));
       await mark(ctx, (person, chat) => heard(person, chat, news.from, news.to));
+      stands(ctx);
     },
     async "turn.settled"({ data: { turnId, outcome } }, ctx) {
       if (outcome === "completed") return stands(ctx);

@@ -12,7 +12,6 @@ import type { Person } from "#lib/auth-person.ts";
 import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
 import { openWindow } from "#lib/live.ts";
 import {
-  agentIn,
   begin,
   letIn,
   list,
@@ -20,6 +19,7 @@ import {
   read,
   say,
   sendAnswer,
+  standOf,
   takeOut,
   turned,
   workIn,
@@ -82,16 +82,15 @@ function answerIn(input: Record<string, unknown>) {
   return { conversation, turn, ...(text !== undefined && { changed: wordsIn(text) }) };
 }
 
-function messageIn(input: Record<string, unknown>, { personId }: Person) {
+function messageIn(input: Record<string, unknown>) {
   const { key, text, asks } = input;
-  const asksSomeone = isUuid(asks) && asks !== personId;
   if (
     !hasOnly(input, ["key", "text", "asks"]) ||
     !isUuid(key) ||
-    (asks !== undefined && !asksSomeone)
+    !(asks === undefined || isUuid(asks))
   )
     throw invalidMessage();
-  return { key, text: wordsIn(text), ...(asksSomeone && { asks }) };
+  return { key, text: wordsIn(text), ...(asks && { asks }) };
 }
 
 function afterIn(request: Request): number {
@@ -159,7 +158,7 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     ),
 
     say: route(async (request, person, context) => {
-      const words = messageIn(await body(request), person);
+      const words = messageIn(await body(request));
       const n = await say(person, chatId(context), { ...words, byAgent: false });
       return answer(200, { ok: true, n });
     }),
@@ -167,7 +166,7 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     /** How the person's own agent stands in private, with the draft that they can send. */
     agent: route(async (request, person, context) => {
       const { attachSession } = context;
-      const agent = await agentIn(person, chatId(context), attachSession, request.signal);
+      const agent = await standOf(person, chatId(context), attachSession, request.signal);
       return answer(200, { agent });
     }),
 

@@ -76,10 +76,18 @@ export function isBehindStop(view: SessionView, turnId: string, follows: string 
   );
 }
 
+/** Whether it was the rest of a paused reply, dropped as the conversation had gone on (mac-rest.ts). */
+const isDroppedRest = (
+  view: SessionView,
+  { turnId, outcome }: { turnId: string; outcome?: string },
+) => outcome === "cancelled" && deliveries(view, { turnId }).some(({ reply }) => reply);
+
 /** The turns that were meant as one, and the last of them that was not taken back before anybody heard it. */
 export function lastReply(view: SessionView) {
-  // A late answer's turn is dropped as it begins, so it is no reply, and it was not the person's stop.
-  const said = turns(view).filter(({ turnId }) => !isLateAnswer(view, turnId));
+  // Both are dropped by the hub as they begin, so they are no reply, and it was not the person's stop.
+  const said = turns(view).filter(
+    (one) => !isLateAnswer(view, one.turnId) && !isDroppedRest(view, one),
+  );
   return { said, last: said.filter(({ turnId }) => !isTakenBack(view, turnId)).at(-1) };
 }
 

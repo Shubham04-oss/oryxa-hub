@@ -4,6 +4,7 @@ import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import {
   isBehindStop,
   isLateAnswer,
+  lastReply,
   STOPPED,
   stoppedNotes,
   TAKEN_BACK,
@@ -76,15 +77,16 @@ test("a turn is dropped only when it began with nothing but late answers", () =>
 /**
  * A session with these turns, each by its outcome, and how often it was read from its start. A "late"
  * one began with an answer that nothing waited for, and was dropped (agent/hooks/late-answer.ts), and a
- * "back" one with what the person had sent before the stop (agent/hooks/taken-back.ts).
+ * "back" one with what the person had sent before the stop (agent/hooks/taken-back.ts), and a "rest" one
+ * with the rest of a paused reply that the conversation went on without (agent/hooks/mac-rest.ts).
  */
 function sessionOf(...outcomes: (string | undefined)[]) {
   let read = 0;
   const facts: [string, object][] = outcomes.flatMap((outcome, n): [string, object][] => {
     const [turnId, deliveryId] = [`turn_${n}`, `d${n}`];
-    if (outcome === "late")
+    if (outcome === "late" || outcome === "rest")
       return [
-        ...beginning(turnId, { [deliveryId]: [] }),
+        ...beginning(turnId, { [deliveryId]: [] }, outcome === "rest" ? { reply: true } : {}),
         ["turn.settled", { turnId, outcome: "cancelled" }],
       ];
     if (outcome === "back")
@@ -134,9 +136,18 @@ test("a message after a stopped reply tells the words that eve does not keep, an
   // Nor were messages that the stop gave back, which nobody is to act on.
   const back = sessionOf("completed", "cancelled", "back", "late", "back").session;
   assert.deepEqual(await stoppedNotes(back), [`${UNREAD} 2`, words]);
+  // Nor was the rest of a paused reply that came too late, which nobody stopped.
+  assert.deepEqual(await stoppedNotes(sessionOf("completed", "rest").session), []);
   // Not of one before, nor to one that joins a reply still being written.
   for (const outcomes of [["cancelled", "completed"], ["cancelled", undefined], [undefined], []])
     assert.deepEqual(await stoppedNotes(sessionOf(...outcomes).session), [], `${outcomes}`);
+});
+
+test("what the hub dropped is no reply, so it does not hide the answer before it", async () => {
+  for (const dropped of ["late", "back", "rest"]) {
+    const { last } = lastReply(await viewOf(sessionOf("completed", dropped).session));
+    assert.equal(last?.turnId, "turn_0", dropped);
+  }
 });
 
 test("after a whole reply only the end of the session is read", async () => {

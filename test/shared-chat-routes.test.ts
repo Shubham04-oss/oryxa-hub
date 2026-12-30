@@ -732,7 +732,8 @@ describe("a chat that people share", needsDatabase, () => {
     for (const who of [cy.id, dee.id, randomUUID()])
       assert.deepEqual(refusal(await ask(ada, chat, who)), nobody);
     // One's own is asked in private, by a message of its person's.
-    for (const who of ["nonsense", 1, ada.id])
+    assert.deepEqual(refusal(await ask(ada, chat, ada.id)), nobody);
+    for (const who of ["nonsense", 1])
       assert.deepEqual(refusal(await ask(ada, chat, who)), {
         status: 400,
         code: "invalid_message",
@@ -909,7 +910,13 @@ describe("a chat that people share", needsDatabase, () => {
     });
     assert.equal(await here(), true, "a reload is no leaving");
     assert.ok(!adas.told.includes(chat), "nor told as one");
-    await gone([again]);
+    await gone([again], async () => {
+      mock.timers.tick(4_000);
+      again = await windowOf(ben);
+      await again.close();
+      mock.timers.tick(4_000);
+      assert.equal(await here(), true, "nor is it counted from the time before");
+    });
     await adas.hears(chat);
     assert.equal(await here(), false);
   });

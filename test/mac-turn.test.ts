@@ -1334,12 +1334,16 @@ describe("a turn on their own Mac", needsDatabase, () => {
       );
 
     /** How their agent stands, as a window of theirs reads it each time that it is told to look. */
-    const states: string[] = [];
-    const at = (state: string) => until(state, () => states.at(-1) === state || undefined);
+    const looks: { state: string; heard: number }[] = [];
+    const at = (state: string, upTo?: number) =>
+      until(state, () => {
+        const last = looks.at(-1);
+        return (last?.state === state && (upTo ?? last.heard) === last.heard) || undefined;
+      });
     void read(await hub("GET", "hub/live"), "\n\n", async (frame) => {
       if (frame !== `data: ${shared}`) return;
       const looked = await hub("GET", `hub/shared/${shared}/agent`);
-      states.push(((await looked.json()) as { agent: { state: string } }).agent.state);
+      looks.push(((await looked.json()) as { agent: (typeof looks)[number] }).agent);
     });
 
     const url = "https://ben.example/one";
@@ -1392,6 +1396,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send("And now", claude);
     const second = await down("And now");
     assert.equal(second.permission, "ask");
+    await at("working", 2);
     const before = [`agent chat: Open ${url}`, "person: Answer Ben", "agent: Done."];
     assert.deepEqual(toldIn(second), [...before, "agent chat: Two"]);
 

@@ -7,8 +7,10 @@ alter table shared_chat_message
   add foreign key (asks, org_id) references person (id, org_id);
 grant insert (asks) on shared_chat_message to hub_app;
 
--- Beside the rule on who may say something: whoever is asked is in the chat, and so can read it.
+-- Beside the rule on who may say something: whoever is asked is in the chat and on the team,
+-- and so can read it.
 create policy shared_chat_message_ask on shared_chat_message as restrictive for insert to hub_app
   with check (asks is null or exists (
-    select 1 from shared_chat_member m
-     where m.chat_id = shared_chat_message.chat_id and m.person_id = asks and m.left_at is null));
+    select 1 from shared_chat_member m join person p on p.id = m.person_id
+     where m.chat_id = shared_chat_message.chat_id and m.person_id = asks and m.left_at is null
+       and p.removed_at is null));

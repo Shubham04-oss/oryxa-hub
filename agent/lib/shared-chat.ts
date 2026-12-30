@@ -234,7 +234,9 @@ export const say = (person: Person, chat: string, words: Words) =>
       [chat, person.personId, words.key],
     );
     if (before) return { people, result: before.n };
-    if (words.asks && !people.some(({ id }) => id === words.asks)) throw memberNotFound();
+    // Their own agent they ask in private.
+    const others = people.filter(({ id }) => id !== person.personId);
+    if (words.asks && !others.some(({ id }) => id === words.asks)) throw memberNotFound();
     await add(query, person, chat, last, [words]);
     return { people, result: last + 1 };
   });
@@ -260,7 +262,7 @@ async function sideOf(person: Person, chat: string) {
  * How this person's agent stands in its private chat for this one: at work, waiting for the person, done
  * with an answer that they have not sent (`draft`), or `stopped` before it had a whole one.
  */
-export async function agentIn(
+export async function standOf(
   person: Person,
   chat: string,
   attachSession: (session: string) => Pick<Session, "stream">,
@@ -351,11 +353,11 @@ export const newsFor = (person: Person, chat: string) =>
       mine: boolean;
       name: string;
       byAgent: boolean;
-      asked: boolean;
+      asked: boolean | null;
       text: string;
     }>(
       `select m.n, a.read_to as heard, m.person_id = a.person_id as mine, p.display_name as name,
-              m.by_agent as "byAgent", m.asks is not distinct from a.person_id as asked, m.text
+              m.by_agent as "byAgent", m.asks = a.person_id as asked, m.text
          from shared_chat_agent a
          join shared_chat_message m on m.chat_id = a.chat_id and m.n > a.read_to
          join person p on p.id = m.person_id
@@ -466,9 +468,8 @@ export const list = (person: Person) =>
               (select conversation_id from shared_chat_agent where chat_id = c.id) as agent,
               exists (select 1 from shared_chat_message asking
                        where asking.chat_id = c.id and asking.asks = $1
-                         and not exists (select 1 from shared_chat_message since
-                                          where since.chat_id = c.id and since.n > asking.n
-                                            and since.person_id = $1)) as asked
+                         and asking.n > (select coalesce(max(n), 0) from shared_chat_message own
+                                          where own.chat_id = c.id and own.person_id = $1)) as asked
          from shared_chat c
          left join shared_chat_message m on m.chat_id = c.id and m.n = c.last_n
         order by "lastActive" desc, c.id limit ${LISTED}`,
