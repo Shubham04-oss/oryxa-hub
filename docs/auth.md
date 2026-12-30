@@ -259,6 +259,10 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   (`withAgent`), and the person's leaving the shared chat does not end it.
   Saving a memory and deleting one ask there too, which they do nowhere else: a memory goes to every chat.
   And a yes to a site covers that one step, not the rest of the conversation (`askOncePerSite`).
+- Work that the main agent gives another of the person's agents (`ask_agent`) runs as that agent, with
+  its own level: the hub makes that turn's caller from the verified one that asked. The main agent needs no
+  yes to give it, but where the other is on `do_anything` and the main one is not, as that would be a way
+  around the level. Only the main agent can, alone with the person, and never in a scheduled run.
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
 - Reading the outside world never asks, so it must not be able to carry anything out: `read_page`

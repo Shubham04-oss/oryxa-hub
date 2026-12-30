@@ -87,6 +87,9 @@ export const STOPPED =
 /** How what was said in a chat with teammates begins, as their own agent gets it (`newsFor`, shared-chat.ts). */
 export const FROM_CHAT = "From the chat this person shares with teammates.";
 
+/** How work that the person's main agent gave another of theirs begins, in that one's chat (ask_agent.ts). */
+export const FROM_AGENT = "From the main agent:";
+
 /**
  * The notes for the message that comes after a stopped reply: how many behind it were taken back, and
  * the words that eve does not keep, those of the model call that was cut short. None when the last

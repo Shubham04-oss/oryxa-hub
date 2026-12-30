@@ -84,7 +84,7 @@ export function buildBriefPrompt(input: {
   return lines.join("\n");
 }
 
-function cleanText(raw: string, maxChars: number): string {
+export function cleanText(raw: string, maxChars: number): string {
   const normalized = raw.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
   if (normalized.length <= maxChars) return normalized;
   return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;

@@ -32,7 +32,7 @@ import { type Person, personFor } from "#lib/auth-person.ts";
 import { ComposioUnavailable, composio, composioFromEnv, composioUrl } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
-import { agentsOf, hubHandlers, makeAgent } from "#lib/hub-routes.ts";
+import { agentsOf, changeAgent, hubHandlers, makeAgent, removeAgent } from "#lib/hub-routes.ts";
 import { askForApps, onlyTheRequester } from "#lib/permission.ts";
 import { toolsFor } from "#lib/tools.ts";
 import connectApp from "#tools/connect_app.ts";
@@ -937,6 +937,27 @@ describe("a person's connected apps", needsDatabase, () => {
       const shared = { agent_id: main, shared_chat: randomUUID() };
       for (const more of [{ agent_id: row.id }, shared] as Record<string, string>[])
         assert.doesNotMatch(await text(more), /manage_agents/, JSON.stringify(more));
+      await removeAgent(ada.person, row.id);
+    });
+
+    test("only the main agent, alone with them, is told of the others and how to give one work", async () => {
+      const text = async (more: Record<string, string> = {}) => {
+        const who = caller(ada.person);
+        const attributes = { ...who.attributes, ...more };
+        return JSON.stringify(await resolved(capabilities, { ...who, attributes }));
+      };
+      assert.doesNotMatch(await text(), /ask_agent/, "there is no other");
+      const { row } = await makeAgent(ada.person, { name: "Lawyer", job: "Reads\nleases" });
+      // As a string in a string: a line break in a job begins no line of its own.
+      const said = JSON.parse(await text()).content as string;
+      assert.match(said, /`eve__tool\(\{ name: "ask_agent", input: \{ id, agent, task \} \}\)`/);
+      assert.ok(said.includes(`"Lawyer" (id ${row.id}; its job: "Reads\\nleases")`), said);
+      await changeAgent(ada.person, row.id, { paused: true });
+      assert.match(JSON.parse(await text()).content, /leases"; off, so it takes no work\)/);
+      const shared = { shared_chat: randomUUID() };
+      for (const more of [{ agent_id: row.id }, shared] as Record<string, string>[])
+        assert.doesNotMatch(await text(more), /ask_agent|Lawyer"/, JSON.stringify(more));
+      await removeAgent(ada.person, row.id);
     });
 
     test("the model is told exactly what this person has", async (t) => {

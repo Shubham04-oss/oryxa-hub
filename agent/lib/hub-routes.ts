@@ -290,6 +290,48 @@ export async function sessionOf(person: Person, id: string): Promise<string | nu
   return row?.session_id ?? null;
 }
 
+/** Lists a chat of theirs, or marks it active, and gives the event to publish if it is a new one. */
+export async function touchChat(
+  person: Person,
+  id: string,
+  title: string,
+  agent?: string,
+): Promise<HubEvent | undefined> {
+  const started = await transaction(person, async (query) => {
+    const touched = await query(
+      "update conversation set last_active_at = now() where id = $1 returning id",
+      [id],
+    );
+    if (touched.length > 0) return false;
+    // Held until this is saved, so an agent removed just then leaves no conversation behind.
+    const [found] = agent
+      ? await query<Pick<AgentRow, "kind">>(
+          "select kind from agent where id = $1 and removed_at is null for share",
+          [agent],
+        )
+      : [{ kind: "main" }];
+    if (!found) throw agentNotFound();
+    // Two first messages at once start it once; the one that lost changes nothing.
+    const inserted = await query(
+      `insert into conversation (org_id, person_id, id, title, agent_id)
+       values ($1, $2, $3, $4, $5) on conflict (person_id, id) do nothing returning id`,
+      [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent],
+    );
+    return inserted.length > 0;
+  });
+  if (!started) return undefined;
+  return {
+    // The person is part of the fact: the web app picks the id, and two people may pick one.
+    id: eventId("conversation.started", person.personId, id),
+    version: 1,
+    time: now(),
+    org: person.orgId,
+    person: person.personId,
+    type: "conversation.started",
+    data: { conversation: id },
+  };
+}
+
 /** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
 export async function saveSession(
   person: Person,
@@ -667,6 +709,16 @@ export const agentsOf = (person: Person) =>
     ),
   );
 
+export const plainName = (name = "") => name.trim().toLowerCase();
+/**
+ * The one that a model means, by its id and by the name on the card. A card can wait for days, and
+ * another may have that name by then: the yes was not to that one.
+ */
+export const meantAgent = (agents: AgentRow[], { id, agent }: { id?: string; agent?: string }) =>
+  agents.find((one) => one.id === id && plainName(one.name) === plainName(agent));
+export const noSuchAgent = (agents: AgentRow[]) =>
+  `They have no such agent. List them again: they have ${agents.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
+
 /** Makes one more agent, which asks before it changes anything, and gives its event to publish. */
 export async function makeAgent(
   person: Person,
@@ -915,42 +967,8 @@ export function hubHandlers(
     touchConversation: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
       const { title, agent } = conversationIn(await body(request));
-      const started = await transaction(person, async (query) => {
-        const touched = await query(
-          "update conversation set last_active_at = now() where id = $1 returning id",
-          [id],
-        );
-        if (touched.length > 0) return false;
-        // Held until this is saved, so an agent removed just then leaves no conversation behind.
-        const [found] = agent
-          ? await query<Pick<AgentRow, "kind">>(
-              "select kind from agent where id = $1 and removed_at is null for share",
-              [agent],
-            )
-          : [{ kind: "main" }];
-        if (!found) throw agentNotFound();
-        // Two first messages at once start it once; the one that lost changes nothing.
-        const inserted = await query(
-          `insert into conversation (org_id, person_id, id, title, agent_id)
-           values ($1, $2, $3, $4, $5) on conflict (person_id, id) do nothing returning id`,
-          [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent],
-        );
-        return inserted.length > 0;
-      });
-      if (started) {
-        waitUntil(
-          publish({
-            // The person is part of the fact: the web app picks the id, and two people may pick one.
-            id: eventId("conversation.started", person.personId, id),
-            version: 1,
-            time: now(),
-            org: person.orgId,
-            person: person.personId,
-            type: "conversation.started",
-            data: { conversation: id },
-          }),
-        );
-      }
+      const event = await touchChat(person, id, title, agent);
+      if (event) waitUntil(publish(event));
       return answer(200, { ok: true });
     }),
 

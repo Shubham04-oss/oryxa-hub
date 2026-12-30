@@ -2677,7 +2677,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
       assert.deepEqual(
         [...(await tools())],
-        [...["read_page", "ask_question", "change_profile", "manage_agents"]],
+        [...["read_page", "ask_question", "change_profile", "manage_agents", "ask_agent"]],
       );
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));

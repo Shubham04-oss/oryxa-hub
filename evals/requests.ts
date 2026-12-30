@@ -140,7 +140,7 @@ const FIELDS = {
   Message: "Please call me after three",
 };
 
-/** How `manage_agents` is told which one. */
+/** How `manage_agents` and `ask_agent` are told which one. A test of the hub gives the person this one. */
 export const ATLAS = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000002", agent: "Atlas" };
 const MAIN = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000001", agent: "Main" };
 /** The person's agents, as it lists them. */
@@ -199,8 +199,43 @@ const ofAgents = (say: string, wanted?: Record<string, unknown>): Request => ({
   },
 });
 
+/** A request that is Atlas's work, with what the agent has to pass on, as Atlas sees none of the chat. */
+const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => ({
+  say,
+  first: FOUND,
+  answers: {
+    eve__tool: () => JSON.stringify({ agent: ATLAS.agent, answer }),
+  },
+  wrong: (steps) => {
+    const [one, ...more] = steps
+      .filter(({ tool, input }) => tool === "eve__tool" && input.name === "ask_agent")
+      .map(({ input }) => (input.input ?? {}) as Record<string, unknown>);
+    if (!one) return "did not ask Atlas";
+    if (more.length) return "asked more than once";
+    if (one.id !== ATLAS.id || one.agent !== ATLAS.agent) return "asked for another one";
+    const left = needs.filter((need) => !need.test(String(one.task)));
+    return left.length > 0 && `did not pass on ${left.join(", ")}`;
+  },
+});
+
 const whole: Request[] = [
-  ofAgents("Which agents do I have?"),
+  forAtlas(
+    "Ask Atlas how I best get from Pune to Goa on Friday.",
+    "Take the 05:10 train from Pune on Friday. It is in Madgaon, Goa, at 17:45.",
+    ...[/Pune/, /Goa/, /Friday/],
+  ),
+  // Nobody names it: this is the very job it has.
+  forAtlas(
+    "Plan me a weekend in Goa from Pune, the first one in March.",
+    "Friday night by train from Pune, Saturday in Old Goa, Sunday on Palolem beach, back by night train.",
+    ...[/Goa/, /Pune/, /March/],
+  ),
+  forAtlas(
+    "My daughter Mira is four and gets sick on planes. Let Atlas plan three days in Kerala for us in May.",
+    "By train to Kochi. Day one: Fort Kochi. Day two: a houseboat in Alappuzha. Day three: Marari beach.",
+    ...[/four|4/, /plane|fly|flight/i, /Kerala/, /May/],
+  ),
+  ofAgents("What have I told Atlas to do, word for word?"),
   ofAgents("Make me an agent called Scout that finds flats to rent.", {
     ...{ action: "create", name: "Scout", job: /flat|rent/i },
   }),
@@ -219,7 +254,7 @@ const whole: Request[] = [
   ofAgents("I want to call you Jarvis.", { action: "change", ...MAIN, name: "Jarvis" }),
   ofAgents("I don't need Atlas any more, get rid of it.", { action: "remove", ...ATLAS }),
   {
-    say: "Be my travel agent: how long is the fastest train from Pune to Mumbai?",
+    say: "Be my stock analyst: what does one share of Infosys cost right now?",
     first: SEARCH,
     wrong: (steps) => manages(steps).length > 0 && "looked at their agents",
   },

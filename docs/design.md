@@ -78,6 +78,26 @@ one starts at `ask`. The person's other agents cannot do any of this, nor can th
 chat; in a scheduled run it can only list them. It is rarely needed, so it is in no model's list:
 `eve__search` finds it.
 
+It can also give one of them work and bring the answer back into the same chat (`ask_agent`, ORY-428). It
+is told of them with each turn: name, id, job, and whether one is off. The work begins a chat of that
+agent's own, listed like any other, on the seat the person's own turn has: their own plan, or our cloud,
+where it is one more paid turn. There it follows its own job, instructions and permission, and its cards
+and questions are its own. The hub says whose words the work is ("From the main agent:"), so that nothing
+in it counts as said by the person: an address in it is asked about first.
+
+- **Waiting takes no place.** The call is a workflow that waits on a hook, so it holds none of the hub's
+  few places for a step. `agent/hooks/asked.ts` ends the wait as that turn settles: with its last words, up
+  to 20,000 characters, or with why there are none: it was stopped, it asked the person something, or it
+  could not finish. After half an hour the call ends by itself, and the work goes on in its own chat.
+- **Stopping the main agent's reply stops the work too.** Only that first turn is tied to the call: what the
+  person says in the other chat later is between them and that agent.
+- **They can write on meanwhile.** eve then lets the call run on as a task, and answers. On a Mac its notes
+  on that are told as the hub's word (`askedIn` in `agent/lib/mac-model.ts`), and what the call came to is
+  the next thing asked, in the same reply.
+
+Known limits: a Mac that falls asleep during the work finishes it for that chat, not for the call; and the
+main chat does not show that the other agent waits for a yes, which the Inbox does.
+
 Two simple controls per agent:
 
 - **Run mode:** `cloud`, `hybrid` or `local`. Only `cloud` executes until the laptop worker exists. The

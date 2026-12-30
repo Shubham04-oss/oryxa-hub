@@ -11,6 +11,7 @@ import { after, afterEach, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
+import { ATLAS } from "#evals/requests.ts";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
@@ -346,6 +347,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   // For desktop/src/local/tools.eval.ts, which puts requests to a real Claude with these words and tools.
   test("what the Mac is told", { skip: !process.env.HUB_TOLD }, async () => {
+    // As the played answers have it (evals/requests.ts).
+    await db.superuser(
+      `insert into agent (org_id, person_id, id, kind, name, job)
+         select org_id, person_id, '${ATLAS.id}', 'specialist', '${ATLAS.agent}', 'Plans my trips'
+           from agent where kind = 'main'`,
+    );
     const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
     const search = { tool: "eve__search", input: { query: "manage my agents" } };
     const { about, tools, at } = (await until("a turn", () =>
@@ -923,6 +930,179 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
     return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
   }
+
+  /** The main agent's chat, where it has just given this agent of theirs some work. */
+  async function giving(name: string, permission = "ask") {
+    await db.superuser("update agent set permission = 'ask' where kind = 'main'");
+    type Made = { agent: { id: string } };
+    const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
+    if (permission !== "ask") await hub("PATCH", `hub/agents/${agent.id}`, { permission });
+    const main = await begin({}, `Let ${name} look at the lease.`);
+    const input = { id: agent.id, agent: name, task: "Sum up https://law.example/lease\nBriefly." };
+    const give = { tool: "eve__tool", input: { name: "ask_agent", input } };
+    await main.step(1, [{ type: "call", call: "c1", ...give }]);
+    /** Its own turn, on the same Mac. */
+    const begun = async () => {
+      const turn = await until("the other one's turn", () =>
+        downs.find((one): one is Turn => one.type === "turn" && one.session !== main.sessionId),
+      );
+      return { turn, ...follow(turn.session) };
+    };
+    return { agent: agent.id, main, begun };
+  }
+
+  test("the main agent gives another one work on the same plan, and has the answer in the same chat", async () => {
+    const { agent, main, begun } = await giving("Clerk");
+    const { turn, facts, step } = await begun();
+    assert.equal(turn.app, "claude");
+    assert.equal(turn.permission, "ask");
+    assert.match(turn.about, /You are called "Clerk"/);
+    // Nobody gave it that address: the Mac app opens one from the person's own words unasked.
+    assert.doesNotMatch(turn.text, /law\.example/);
+    assert.deepEqual(
+      turn.history.map(({ who, text }) => [who, /law\.example/.test(text)]),
+      [["agent", true]],
+    );
+    // It asks for itself, and a yes there is not one for the main agent.
+    const call = { tool: "eve__tool", input: { name: DRAFT, input: email } };
+    await step(turn.at, [{ type: "call", call: "c1", ...call }]);
+    const { data } = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
+    assert.equal((await hub("POST", `session/${turn.session}`, { answers })).status, 202);
+    const ends = [
+      { type: "text", text: "It ends in May." },
+      { type: "end", end: "done" },
+    ];
+    await step(turn.at + 1, ends);
+    const down = await main.step(2, [
+      { type: "text", text: "In May." },
+      { type: "end", end: "done" },
+    ]);
+    assert.deepEqual("output" in down && down.output, {
+      agent: "Clerk",
+      answer: "It ends in May.",
+    });
+    // Its chat is one of theirs, with that agent, and what it said is no news: they have it here.
+    type Listed = { conversations: { id: string; title: string; agent: string }[] };
+    const { conversations } = (await (await hub("GET", "hub/conversations")).json()) as Listed;
+    const chat = conversations.find((one) => one.agent === agent);
+    assert.equal(chat?.title, "Sum up https://law.example/lease Briefly.");
+    type Frame = { unseen: { conversationId: string }[] };
+    const { unseen } = (await (await hub("GET", "hub/frame")).json()) as Frame;
+    assert.ok(!unseen.some(({ conversationId }) => conversationId === chat?.id));
+    assert.deepEqual(paid, [], "all on their own plan");
+  });
+
+  test("one that may change things alone is given work only after a yes", async () => {
+    for (const [optionId, begins] of [
+      ["deny", false],
+      ["approve", true],
+    ] as const) {
+      const { main, begun } = await giving(`Free ${optionId}`, "do_anything");
+      const { data } = await until("a question", () =>
+        main.facts.find(({ type }) => type === "interaction.opened"),
+      );
+      const { interactionId, request } = data as Asked;
+      assert.match(
+        request.prompt,
+        /^Give one of your agents this work\?\nAgent: Free .+\nPermission: may/,
+      );
+      const other = () =>
+        downs.some((one) => one.type === "turn" && one.session !== main.sessionId);
+      assert.ok(!other(), "nothing before the yes");
+      const answers = [{ interactionId, optionId }];
+      assert.equal((await hub("POST", `session/${main.sessionId}`, { answers })).status, 202);
+      if (begins) assert.equal((await begun()).turn.permission, "do_anything");
+      const down = begins ? undefined : await main.step(2, [{ type: "end", end: "done" }]);
+      assert.equal(down && "isError" in down && down.isError, begins ? undefined : true);
+      assert.equal(other(), begins);
+      await hub("POST", `session/${main.sessionId}/cancel`, {});
+      downs.length = 0;
+    }
+  });
+
+  test("a question it asks ends the wait, and what the person says there stays there", async () => {
+    const { main, begun } = await giving("Curious");
+    const other = await begun();
+    const ends = [
+      { type: "text", text: "Fine." },
+      { type: "end", end: "done" },
+    ];
+    await other.step(other.turn.at, [
+      ...[
+        {
+          type: "ask",
+          ask: "q1",
+          text: "Which?",
+          questions: [{ question: "Which?", options: [], many: false }],
+        },
+      ],
+      { type: "end", end: "done" },
+    ]);
+    const down = await main.step(2, ends);
+    const { problem } = ("output" in down ? down.output : {}) as { problem: string };
+    assert.match(problem, /asked the person something in its own chat/);
+    await until("the main one's end", () => main.facts.find(({ type }) => type === "turn.settled"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const message = "The one for the flat.";
+    assert.equal(
+      (await hub("POST", `session/${other.turn.session}`, { message }, seat)).status,
+      202,
+    );
+    const next = await until("their answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === message),
+    );
+    await other.step(next.at, ends);
+    await until("its end", () => other.facts.filter(({ type }) => type === "turn.settled")[1]);
+  });
+
+  test("stopping the main agent's reply stops what it gave another one", async () => {
+    const { main, begun } = await giving("Stopper");
+    const { turn, facts } = await begun();
+    assert.equal((await hub("POST", `session/${main.sessionId}/cancel`, {})).status, 202);
+    const { data } = await until("the other one's end", () =>
+      facts.find(({ type }) => type === "turn.settled"),
+    );
+    assert.equal(data.outcome, "cancelled");
+    await until("a stop on the Mac", () =>
+      downs.find((one) => one.type === "stop" && one.turn === turn.turn),
+    );
+  });
+
+  test("the person can go on in the main chat while the other works, and still has its answer there", async () => {
+    const { main, begun } = await giving("Steered");
+    const other = await begun();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const message = "What is the time?";
+    assert.equal((await hub("POST", `session/${main.sessionId}`, { message }, seat)).status, 202);
+    const asked = (text: RegExp) =>
+      until(`${text}`, () =>
+        downs.find(
+          (one): one is Turn =>
+            one.type === "turn" && one.session === main.sessionId && text.test(one.text),
+        ),
+      );
+    const meanwhile = await asked(/^What is the time\?$/);
+    assert.match(meanwhile.history.at(-1)?.text ?? "", /^From the hub.+: ask_agent, .*still runs/);
+    const says = (text: string) => [
+      { type: "text", text },
+      { type: "end", end: "done" },
+    ];
+    await main.step(meanwhile.at, says("Noon."));
+    await other.step(other.turn.at, says("It ends in May."));
+    const back = await asked(/^From the hub, not from the person: /);
+    assert.match(back.history.at(-1)?.text ?? "", /^<task_result .+It ends in May\./);
+    // None of it is the person's word.
+    assert.deepEqual(
+      back.history.filter(({ who }) => who === "person").map(({ text }) => text),
+      ["Let Steered look at the lease.", message],
+    );
+    await main.step(back.at, says("The lease ends in May."));
+    await until("the end", () => main.facts.find(({ type }) => type === "turn.settled"));
+    assert.deepEqual(paid, [], "all on their own plan");
+  });
 
   test("a page that Claude found is opened after a yes to its whole address, on do anything too", async () => {
     await db.superuser("update agent set permission = 'do_anything'");

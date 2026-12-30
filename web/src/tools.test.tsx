@@ -103,8 +103,8 @@ describe("built in", () => {
     const left = ["connect_app", "read_file", "write_file", "edit_file", "share_file"];
     // They go on with a page that browser_open opened.
     left.push("browser_look", "browser_act");
-    // Only their main agent has it, and the page does not say whose tools these are.
-    left.push("manage_agents");
+    // Only their main agent has them, and the page does not say whose tools these are.
+    left.push("manage_agents", "ask_agent");
     for (const file of files.filter((name) => !left.includes(name)))
       expect((await show(says(file))).names("Built in"), file).toHaveLength(1);
   });

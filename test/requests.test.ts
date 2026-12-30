@@ -79,9 +79,9 @@ test("a change to their agents is the one they asked for, and only that", () => 
   assert.ok(!wrong(/called Scout/, manage({ ...make, instructions: "Ask for the budget first." })));
   for (const more of [{ permission: "do_anything" }, { on: false }, ATLAS])
     assert.ok(wrong(/called Scout/, manage({ ...make, ...more })), "nobody asked for that");
-  assert.ok(!wrong(/Which agents/, list));
-  assert.ok(wrong(/Which agents/), "never looked");
-  assert.ok(wrong(/Which agents/, list, change({ on: false })));
+  assert.ok(!wrong(/told Atlas to do/, list));
+  assert.ok(wrong(/told Atlas to do/), "never looked");
+  assert.ok(wrong(/told Atlas to do/, list, change({ on: false })));
   assert.ok(!wrong(/^Switch Atlas off/, list, change({ on: false })));
   assert.ok(wrong(/^Switch Atlas off/, list), "changed nothing");
   assert.ok(wrong(/^Switch Atlas off/, change({ on: false, permission: "do_anything" })));
@@ -90,4 +90,20 @@ test("a change to their agents is the one they asked for, and only that", () => 
   assert.ok(
     !wrong(/window seat/, change({ instructions: "Trains before planes. Pick a window seat." })),
   );
+});
+
+test("another agent's work is given to that one, once, with all it has to know", () => {
+  const give = (more: object): Step => {
+    const input = { ...ATLAS, task: "The best way from Pune to Goa on Friday?", ...more };
+    return { tool: "eve__tool", input: { name: "ask_agent", input } };
+  };
+  assert.ok(!wrong(/^Ask Atlas/, give({})));
+  for (const steps of [
+    [],
+    [give({}), give({})],
+    [give({ id: "Atlas" })],
+    [give({ agent: "Main" })],
+    [give({ task: "The best way to Goa?" })],
+  ])
+    assert.ok(wrong(/^Ask Atlas/, ...steps), JSON.stringify(steps));
 });

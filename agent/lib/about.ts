@@ -51,6 +51,16 @@ const ALWAYS: Record<string, string> = {
 };
 
 type AppLine = { name: string; description: string };
+type Other = { id: string; name: string; job: string; paused: boolean };
+
+/** Their other agents, for the one that can give them work. A name and a job are the person's text. */
+function othersLine(others: readonly Other[]) {
+  const all = others.map(({ id, name, job, paused }) => {
+    const its = job && `; its job: ${JSON.stringify(job)}`;
+    return `${JSON.stringify(name)} (id ${id}${its}${paused ? "; off, so it takes no work" : ""})`;
+  });
+  return `- Their other agents: ${all.join(", ")}. Each works in a chat of its own, by its own instructions and permission, and sees nothing of this one. When the person asks for one of them, or the work is just what one's job says, give it that work with \`eve__tool({ name: "ask_agent", input: { id, agent, task } })\`, where \`agent\` is its name: its answer comes back to you here, for you to pass on. Do all other work yourself.`;
+}
 
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
 const PRINT_PDF =
@@ -62,6 +72,8 @@ export function capabilitiesText(apps: {
   tools: readonly string[];
   connected: readonly AppLine[];
   connectable: readonly AppLine[];
+  /** Whom this one can give work: only the main agent, alone with the person, can. */
+  others?: readonly Other[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
 }): string {
@@ -86,6 +98,7 @@ export function capabilitiesText(apps: {
       : "- They have connected no apps.",
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
+    apps.others?.length ? othersLine(apps.others) : undefined,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(!inCloud
       ? []

@@ -84,6 +84,7 @@ const TOOLS: Record<string, readonly [did: string, to: string]> = {
   share_file: ["Gave a file to download", "give a file to download"],
   change_profile: ["Changed the profile", "change the profile"],
   manage_agents: ["Changed the agents", "change the agents"],
+  ask_agent: ["Gave another agent work", "give another agent work"],
   connect_app: ["Checked an app", "connect an app"],
   morning_brief: ["Changed the morning brief", "change the morning brief"],
 };

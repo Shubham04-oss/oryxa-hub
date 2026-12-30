@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 /** Each write, as `file: statement table`, with the event it publishes or why it needs none. */
 const WRITES: [write: string, publishes: string][] = [
+  ["agent/hooks/asked.ts: update conversation", "none: looking at a chat is not a fact about it"],
   ["agent/hooks/inbox.ts: update inbox_item", "none: a copy of eve's; approval.decided says so"],
   [
     "agent/hooks/inbox.ts: insert into inbox_item",

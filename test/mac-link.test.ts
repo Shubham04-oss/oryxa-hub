@@ -737,6 +737,81 @@ describe("what a prompt asks of the Mac", () => {
     );
   });
 
+  test("a call that goes on while the person writes is told as the hub's word, and so is its end", () => {
+    const running =
+      '[Tasks]\n<tasks>\n<task id="ask_agent-1" tool="ask_agent" status="working"/>\n</tasks>';
+    const none = "[Tasks]\n<tasks>\n</tasks>";
+    const guide =
+      'Tasks\n- A call that returns "Started task <id>" is a task: it keeps working while you continue.\n- And more.';
+    const result = (words: string) =>
+      `<task_result id="ask_agent-1" tool="ask_agent" status="completed">${words}</task_result>`;
+    const began = [user("One"), call("c1", "c1"), answer("c1", { type: "text", value: "Started" })];
+    const meanwhile = [...began, user(running), user(guide), user("Two")];
+    const asked = askedIn(meanwhile);
+    // Beside their message: the Mac's agent has just heard that the call broke off.
+    assert.ok("text" in asked);
+    const note = asked.history.at(-1)?.text ?? "";
+    assert.deepEqual(asked, {
+      ...{ at: 3, about: "", text: "Two" },
+      history: [
+        { at: 1, who: "person", text: "One" },
+        { at: 3, who: "agent", text: note },
+      ],
+    });
+    assert.match(note, /^From the hub, not from the person: ask_agent, .*still runs/);
+    // eve says it again with each message: told once, while nothing changed.
+    const again = askedIn([...meanwhile, agentSaid("Noon."), user(running), user("Three")]);
+    assert.equal("history" in again && again.history.filter(({ text }) => text === note).length, 1);
+
+    // Its end: the hub's words are what is asked, and it can quote a page, so it is nobody's own word.
+    const over = [...meanwhile, agentSaid("Noon."), user(result("See a.example")), user(none)];
+    const ended = askedIn(over);
+    assert.ok("text" in ended);
+    assert.equal(ended.at, 4);
+    assert.match(ended.text, /^From the hub, not from the person: /);
+    assert.deepEqual(ended.history.slice(-2), [
+      { at: 3, who: "agent", text: "Noon." },
+      { at: 4, who: "agent", text: result("See a.example") },
+    ]);
+    // The person's newer words come first.
+    for (const both of [
+      [...meanwhile, user(result("In May"))],
+      [...began, user(result("In May")), user("Two")],
+    ]) {
+      const newer = askedIn(both);
+      assert.ok("text" in newer);
+      assert.equal(newer.text, "Two");
+      assert.equal(newer.history.at(-1)?.text, result("In May"));
+    }
+    // While another of its calls is what it waits for, that answer brings it along.
+    const other = [...meanwhile, call("c2", "c2"), answer("c2", { type: "json", value: { a: 1 } })];
+    const along = askedIn([...other, user(result("In May")), user(none)]);
+    assert.ok("call" in along);
+    assert.equal(along.call, "c2");
+    assert.match(String(along.output), /^\{"a":1\}\n\nFrom the hub.+\n<task_result .+In May</s);
+    // Told once: not again with the next call's answer.
+    const next = [...other, user(result("In May")), call("c3", "c3")];
+    const later = askedIn([...next, answer("c3", { type: "text", value: "Done" })]);
+    assert.equal("call" in later && later.output, "Done");
+    // Too long to be told whole, it is still told as what it is.
+    const long = askedIn([...meanwhile, agentSaid("Noon."), user(result("x".repeat(40_000)))]);
+    assert.ok("text" in long);
+    assert.match(long.history.at(-1)?.text ?? "", /^<task_result id=/);
+    // Nor is any of it what they took back.
+    assert.deepEqual(withStopped([...meanwhile, user(running), user(`${UNREAD} 1`)]), [
+      ...began,
+      ...[user(running), user(guide), user(running)],
+    ]);
+    // The words are eve's own: an upgrade that rewords them must be noticed.
+    const eve = dirname(createRequire(import.meta.url).resolve("eve/package.json"));
+    const said = readFileSync(join(eve, "dist/src/execution/tasks/render.js"), "utf8");
+    for (const words of [
+      ...['=`Tasks\n- A call that returns "Started task <id>" is a task:', "=`[Tasks]`"],
+      ...["=`<task_result`", "`<tasks>`", 'status="working"', '`id="${', '" tool="${'],
+    ])
+      assert.ok(said.includes(words), words);
+  });
+
   test("what teammates said in a chat they share is told, and never as the person's words", () => {
     const chat = (words: string) => user(`${FROM_CHAT} More.\n\n${words}`);
     const words = (text: string) => ({ who: "agent", text: `${FROM_CHAT} More.\n\n${text}` });
@@ -1889,7 +1964,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...["person__remember", "person__forget", "person__list"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
-  const FOUND = ["manage_agents"];
+  const FOUND = ["ask_agent", "manage_agents"];
   /** Kept off the Mac, whose agent has its own web, and its own shell and files unless it works in the cloud. */
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
