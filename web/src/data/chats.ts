@@ -244,8 +244,8 @@ export type Box = {
   session?: string;
   /** Over once the last message sent is on its way: the next one goes after it. */
   line?: Promise<unknown>;
-  /** The last one that did not go to a shared chat, whose words are in the box again, and why. */
-  unsent?: { key: string; text: string; why: string };
+  /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
+  unsent?: { key: string; text: string; why: string; asks?: string };
 };
 
 // ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was

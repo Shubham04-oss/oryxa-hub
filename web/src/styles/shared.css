@@ -139,6 +139,31 @@
   color: var(--ink-faint);
 }
 
+/* The answer of the person's own agent, as they read it or change it. */
+.shared-answer {
+  width: 100%;
+  max-height: min(260px, 34vh);
+  overflow-y: auto;
+  border-radius: 4px;
+}
+
+textarea.shared-answer {
+  min-height: 120px;
+  padding: 10px 13px;
+  font: inherit;
+  color: var(--ink);
+  background: #ffffff0f;
+  border: 0;
+  border-radius: var(--radius-box);
+  outline: none;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+  resize: vertical;
+}
+
+textarea.shared-answer:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+}
+
 @media (max-width: 47.99rem) {
   .shared-bar {
     padding: 10px 12px 0;

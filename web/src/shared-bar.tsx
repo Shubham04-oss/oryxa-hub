@@ -4,10 +4,11 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { isCode } from "./data/auth.ts";
 import { newChatId } from "./data/chats.ts";
-import { beginShared, letIn } from "./data/shared.ts";
+import { beginShared, letIn, type SharedChat } from "./data/shared.ts";
 import { SearchMenu } from "./menu.tsx";
 import { Question } from "./question.tsx";
 import { useShared } from "./shared.tsx";
+import { useStanding } from "./shared-agent.tsx";
 import { Button, Notice } from "./ui.tsx";
 
 type Facts = readonly (readonly [string, string])[];
@@ -127,14 +128,7 @@ function Bar({ chatId }: { chatId: string }) {
     <div className="shared-bar">
       {failed && (failed.begun || !chat) && <Notice role="alert">{failed.says}</Notice>}
       {chat ? (
-        <>
-          <p className="shared-private">
-            Only you see this. Your agent works here for “{chat.title}”.
-          </p>
-          <Link to="/shared/$id" params={{ id: chat.id }} className="btn other small">
-            Open the chat
-          </Link>
-        </>
+        <Private key={chat.id} chat={chat} />
       ) : (
         <LetIn
           label="Invite a teammate"
@@ -145,5 +139,28 @@ function Bar({ chatId }: { chatId: string }) {
         />
       )}
     </div>
+  );
+}
+
+/** Over the private chat in which their agent works for a shared one. */
+function Private({ chat }: { chat: SharedChat }) {
+  const [standing] = useStanding(chat.id, true);
+  const isReady = standing?.state === "draft";
+  return (
+    <>
+      <p className="shared-private">
+        Only you see this.{" "}
+        {isReady
+          ? `Your agent's answer is not in “${chat.title}” yet.`
+          : `Your agent works here for “${chat.title}”.`}
+      </p>
+      <Link
+        to="/shared/$id"
+        params={{ id: chat.id }}
+        className={`btn ${isReady ? "do" : "other"} small`}
+      >
+        {isReady ? "Read it and send" : "Open the chat"}
+      </Link>
+    </>
   );
 }

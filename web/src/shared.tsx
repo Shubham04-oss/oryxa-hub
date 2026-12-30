@@ -181,7 +181,7 @@ export function SharedChats() {
     <div className="side-shared">
       <h2 className="side-heading">Shared chats</h2>
       <ul className="side-list" aria-label="Shared chats">
-        {chats.map(({ id, title }) => (
+        {chats.map(({ id, title, asked }) => (
           <li key={id}>
             <Link
               to="/shared/$id"
@@ -192,7 +192,9 @@ export function SharedChats() {
             >
               <Icon name="chat" />
               <span className="side-name trunc">{title}</span>
-              {fresh.has(id) && <span className="side-says"> New</span>}
+              {(asked || fresh.has(id)) && (
+                <span className="side-says"> {asked ? "Asks you" : "New"}</span>
+              )}
             </Link>
           </li>
         ))}
