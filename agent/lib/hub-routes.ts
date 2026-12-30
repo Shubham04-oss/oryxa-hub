@@ -13,7 +13,7 @@ import {
   type WorkosSettings,
 } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
-import { answer, body, refuse } from "#lib/auth-routes.ts";
+import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
 import {
   BrowserUnavailable,
   backend,
@@ -661,6 +661,8 @@ const now = () => new Date().toISOString();
 export function hubHandlers(
   settings: WorkosSettings | null,
   composio: ComposioSettings | null = null,
+  /** The organizations that have shared chats (`openToFrom`, shared-chat-routes.ts). */
+  sharedOpenTo: ReadonlySet<string> = new Set(),
 ) {
   const hub = settings && sessions(settings);
 
@@ -734,6 +736,7 @@ export function hubHandlers(
         unseen,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
+        ...(sharedOpenTo.has(person.orgId) && { shared: true }),
       });
     }),
 
@@ -1127,9 +1130,7 @@ export function hubHandlers(
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       return new Response(openLink(person, macKey, postRest(person, context), browses, steps), {
         headers: {
-          "content-type": "text/event-stream",
-          "cache-control": "no-store, no-transform",
-          "x-accel-buffering": "no",
+          ...EVENT_STREAM,
           [PERSON_HEADER]: person.personId,
           [CAN_HEADER]: "ask",
         },

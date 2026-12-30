@@ -5,6 +5,7 @@ import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId } from "#lib/events.ts";
 import { kept } from "#lib/inbox.ts";
+import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 
@@ -86,6 +87,30 @@ async function held(query: Query, chat: string): Promise<{ startedBy: string; la
   return { startedBy: row.started_by, last: row.last_n };
 }
 
+/** Who is in it now. */
+const peopleIn = (query: Query, chat: string) =>
+  query<{ id: string; name: string }>(
+    `select p.id, p.display_name as name
+       from shared_chat_member m join person p on p.id = m.person_id
+      where m.chat_id = $1 and m.left_at is null and p.removed_at is null
+      order by m.joined_at, p.id`,
+    [chat],
+  );
+
+/** Runs a change of the chat, and then tells the open windows of those it says are in it. */
+async function changing<T>(
+  person: Person,
+  chat: string,
+  change: (query: Query) => Promise<{ people: { id: string }[]; result: T }>,
+): Promise<T> {
+  const { people, result } = await transaction(person, change);
+  tell(
+    people.map(({ id }) => id),
+    chat,
+  );
+  return result;
+}
+
 type Words = { key: string; text: string; byAgent: boolean };
 /** Adds what this person or their agent said, after the `last` of a chat that is held. */
 async function add(query: Query, person: Person, chat: string, last: number, words: Words[]) {
@@ -152,6 +177,7 @@ export async function begin(
       );
       await add(query, person, id, 0, words);
     });
+    tell([person.personId], id);
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "23505") throw error;
     const begun = await transaction(person, (query) =>
@@ -167,7 +193,7 @@ export async function begin(
 
 /** Lets a teammate in, or back in. */
 export const letIn = (person: Person, chat: string, who: string | null) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
     if (startedBy !== person.personId) throw notTheirs();
     const [there] = await query("select 1 from person where id = $1 and removed_at is null", [who]);
@@ -177,32 +203,37 @@ export const letIn = (person: Person, chat: string, who: string | null) =>
        on conflict (chat_id, person_id) do update set left_at = null`,
       [person.orgId, chat, who],
     );
+    return { people: await peopleIn(query, chat), result: undefined };
   });
 
 /** Takes a teammate out, or the person themselves. */
 export const takeOut = (person: Person, chat: string, who: string | null) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
     if (!who) throw memberNotFound();
     if (who !== person.personId && startedBy !== person.personId) throw notTheirs();
+    // Before it, so that whoever goes hears of it too, and may still ask who is there.
+    const people = await peopleIn(query, chat);
     await query(
       `update shared_chat_member set left_at = now()
         where chat_id = $1 and person_id = $2 and left_at is null`,
       [chat, who],
     );
+    return { people, result: undefined };
   });
 
 /** Says something as the person, or as their agent, once for each `key`, and gives its number. */
 export const say = (person: Person, chat: string, words: Words) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { last } = await held(query, chat);
+    const people = await peopleIn(query, chat);
     const [before] = await query<{ n: number }>(
       "select n from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3",
       [chat, person.personId, words.key],
     );
-    if (before) return before.n;
+    if (before) return { people, result: before.n };
     await add(query, person, chat, last, [words]);
-    return last + 1;
+    return { people, result: last + 1 };
   });
 
 /**
@@ -345,13 +376,7 @@ export const read = (person: Person, id: string, after: number) =>
       [id],
     );
     if (!chat) throw notFound();
-    const people = await query<{ id: string; name: string }>(
-      `select p.id, p.display_name as name
-         from shared_chat_member m join person p on p.id = m.person_id
-        where m.chat_id = $1 and m.left_at is null and p.removed_at is null
-        order by m.joined_at, p.id`,
-      [id],
-    );
+    const people = (await peopleIn(query, id)).map((one) => ({ ...one, here: isHere(one.id) }));
     // Who said it is what the hub saved, whatever the words claim.
     const messages = await query(
       `select m.n, m.person_id as person, p.display_name as name, m.by_agent as "byAgent", m.text,
@@ -363,11 +388,31 @@ export const read = (person: Person, id: string, after: number) =>
     return { chat, people, messages };
   });
 
+/** Tells the others in all their chats that this person has opened the app, or closed it. */
+export async function turned(person: Person): Promise<void> {
+  try {
+    const mates = await transaction(person, (query) =>
+      query<{ chat: string; id: string }>(
+        `select m.chat_id as chat, p.id
+           from shared_chat_member m join person p on p.id = m.person_id
+          where m.left_at is null and p.removed_at is null and p.id <> $1`,
+        [person.personId],
+      ),
+    );
+    for (const { chat, id } of mates) tell([id], chat);
+  } catch (error) {
+    // Their next look says it. Ids only.
+    const name = error instanceof Error ? error.name : typeof error;
+    console.error("shared chats not told", { error: name });
+  }
+}
+
 /** The shared chats this person is in, the one with the newest message first. */
 export const list = (person: Person) =>
   transaction(person, (query) =>
     query(
-      `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive"
+      `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive",
+              (select conversation_id from shared_chat_agent where chat_id = c.id) as agent
          from shared_chat c
          left join shared_chat_message m on m.chat_id = c.id and m.n = c.last_n
         order by "lastActive" desc, c.id limit ${LISTED}`,

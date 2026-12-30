@@ -2,10 +2,11 @@
 // what is said there under whose name. What the database itself refuses is in shared-chat.test.ts.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { hubHandlers } from "#lib/hub-routes.ts";
 import { askFirst } from "#lib/permission.ts";
 import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
@@ -20,10 +21,10 @@ type Answer = {
   ok?: boolean;
   code?: string;
   n?: number;
-  chats?: { id: string; title: string; lastActive: string }[];
+  chats?: { id: string; title: string; lastActive: string; agent: string | null }[];
   chat?: { id: string; title: string; startedBy: string; last: number; agent: string | null };
   conversation?: string;
-  people?: { id: string; name: string }[];
+  people?: { id: string; name: string; here: boolean }[];
   messages?: (Message & { at: string })[];
 };
 type Route = keyof ReturnType<typeof sharedChatHandlers>;
@@ -103,7 +104,7 @@ describe("a chat that people share", needsDatabase, () => {
     const response = await hub[route](
       new Request(`http://127.0.0.1:3000/eve/v1/hub/shared${id && `/${id}`}`, {
         // Only that it is not a GET matters here; agent/channels/hub.ts gives each its method.
-        method: route === "list" || route === "read" ? "GET" : "POST",
+        method: ["list", "read", "live"].includes(route) ? "GET" : "POST",
         headers: { cookie, origin },
         ...(body && { body: JSON.stringify(body) }),
       }),
@@ -128,11 +129,51 @@ describe("a chat that people share", needsDatabase, () => {
     const { personId: id, orgId: org } = await personOf(session);
     await db.superuser(`update person set display_name = '${name}' where id = '${id}'`);
     return {
-      ...{ id, org },
+      ...{ id, org, cookie },
       call: (route: Route, path: string[] = [], body?: object, origin?: string) =>
         call(cookie, route, path, body, origin),
     };
   }
+
+  const windows = new Set<{ close: () => Promise<void> }>();
+  /** Opens a window of theirs, and gives the chats that it is told of, one after another. */
+  async function windowOf({ cookie }: Person) {
+    const request = new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie } });
+    const response = await hub.live(request, { params: {}, attachSession: (() => {}) as never });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/event-stream");
+    const reader = response.body?.getReader() ?? assert.fail("no stream");
+    const told: string[] = [];
+    void (async () => {
+      const text = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        for (const line of text.decode(value).split("\n\n"))
+          if (line.startsWith("data: ")) told.push(line.slice(6));
+      }
+    })();
+    const open = {
+      /** What it was told since it was last asked, once there is any. */
+      next: async () => {
+        for (let tries = 0; told.length === 0; tries++) {
+          assert.ok(tries < 100, "it was told nothing");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        return [...new Set(told.splice(0))];
+      },
+      told,
+      close: async () => {
+        windows.delete(open);
+        await reader.cancel();
+      },
+    };
+    windows.add(open);
+    return open;
+  }
+  afterEach(async () => {
+    for (const open of windows) await open.close();
+  });
 
   /** A private conversation of theirs, with these turns. */
   async function conversationOf(
@@ -200,11 +241,24 @@ describe("a chat that people share", needsDatabase, () => {
         await ada.call("work", [chat], { conversation }),
         await ada.call("send", [chat], { conversation: chat, turn: "turn_0" }),
         await say(ada, chat, "Hello"),
+        await ada.call("live"),
       ])
         assert.deepEqual(refusal(answer), { status: 404, code: "not_configured" });
     } finally {
       hub = open;
     }
+  });
+
+  test("the web app hears that it is open in the frame, and nothing of it anywhere else", async () => {
+    const frameOf = async ({ cookie }: Person, openTo: ReadonlySet<string>) => {
+      const { frame } = hubHandlers(settings, null, openTo);
+      const request = new Request(`${WEB}/eve/v1/hub/frame`, { headers: { cookie } });
+      return (await frame(request, {} as never)).json();
+    };
+    const openTo = new Set([ada.org]);
+    assert.equal((await frameOf(ada, openTo)).shared, true);
+    for (const frame of [await frameOf(dee, openTo), await frameOf(ada, new Set())])
+      assert.ok(!("shared" in frame));
   });
 
   test("the setting names organizations by id, and a wrong one stops the hub", () => {
@@ -239,8 +293,8 @@ describe("a chat that people share", needsDatabase, () => {
       [1, 2, 3, 4].map((n) => [n, ada.id]),
     );
     assert.deepEqual(seen.people, [
-      { id: ada.id, name: "Ada" },
-      { id: ben.id, name: "Ben" },
+      { id: ada.id, name: "Ada", here: false },
+      { id: ben.id, name: "Ben", here: false },
     ]);
     const { chat: hers, ...rest } = await ada.call("read", [chat]);
     assert.deepEqual({ ...rest, chat: { ...hers, agent: null } }, seen);
@@ -425,7 +479,7 @@ describe("a chat that people share", needsDatabase, () => {
     const listed = (await ben.call("list")).chats?.map(({ id }) => id) ?? [];
     assert.ok(listed.length > 0 && !listed.includes(chat));
     const without = await ada.call("read", [chat]);
-    assert.deepEqual(without.people, [{ id: ada.id, name: "Ada" }]);
+    assert.deepEqual(without.people, [{ id: ada.id, name: "Ada", here: false }]);
     assert.equal(said(without).at(-1), "Ben: Hello", "what they said keeps their name");
     await ada.call("letIn", [chat, ben.id]);
     assert.equal((await ben.call("read", [chat])).status, 200);
@@ -609,5 +663,65 @@ describe("a chat that people share", needsDatabase, () => {
     const [newest] = (await ada.call("list")).chats ?? [];
     assert.equal(newest?.title, "The launch");
     assert.ok(Date.parse(newest?.lastActive ?? "") > Date.now() - 60_000);
+  });
+
+  test("the list says which private chat their own agent works in for each", async () => {
+    const chat = await shared();
+    const of = async (who: Person) =>
+      (await who.call("list")).chats?.find(({ id }) => id === chat)?.agent;
+    assert.equal(await of(ada), (await ada.call("read", [chat])).chat?.agent);
+    assert.equal(await of(ben), null);
+  });
+
+  test("the open windows of everybody in a chat are told of each change, by its id alone", async () => {
+    const chat = await shared();
+    const [adas, bens, cys] = [await windowOf(ada), await windowOf(ben), await windowOf(cy)];
+    await adas.next(); // Ben is here.
+    await say(ben, chat, "Hello");
+    assert.deepEqual([await adas.next(), await bens.next()], [[chat], [chat]]);
+    await ada.call("letIn", [chat, cy.id]);
+    assert.deepEqual([await bens.next(), await cys.next()], [[chat], [chat]]);
+    await adas.next();
+    // Whoever is taken out hears that, and nothing after it.
+    await ada.call("takeOut", [chat, cy.id]);
+    assert.deepEqual(
+      [await adas.next(), await bens.next(), await cys.next()],
+      [[chat], [chat], [chat]],
+    );
+    await say(ada, chat, "Only us two");
+    assert.deepEqual(await bens.next(), [chat]);
+    assert.deepEqual(cys.told, []);
+  });
+
+  test("a chat that begins, and an answer that is sent, are told too", async () => {
+    const [adas, bens] = [await windowOf(ada), await windowOf(ben)];
+    await adas.next();
+    const [id, conversation] = [randomUUID(), await conversationOf(ada, [{ asked: "When?" }])];
+    await ada.call("begin", [], { id, conversation });
+    assert.deepEqual(await adas.next(), [id]);
+    await ada.call("letIn", [id, ben.id]);
+    await adas.next();
+    await bens.next();
+    const session = [...eve.keys()].at(-1) ?? "";
+    eve.set(session, sessionOf([{ asked: "When?" }, { asked: "Well?", told: ["On the 14th."] }]));
+    const sent = await ada.call("send", [id], { conversation, turn: "turn_1" });
+    assert.equal(sent.status, 200);
+    assert.deepEqual(await bens.next(), [id]);
+  });
+
+  test("the others see who has the app open, and hear as that changes", async () => {
+    const chat = await shared();
+    const here = async () =>
+      (await ada.call("read", [chat])).people?.find(({ id }) => id === ben.id)?.here;
+    const adas = await windowOf(ada);
+    assert.equal(await here(), false);
+    const [one, two] = [await windowOf(ben), await windowOf(ben)];
+    assert.ok((await adas.next()).includes(chat));
+    assert.equal(await here(), true);
+    await one.close();
+    assert.equal(await here(), true, "in the other window");
+    await two.close();
+    assert.ok((await adas.next()).includes(chat));
+    assert.equal(await here(), false);
   });
 });
