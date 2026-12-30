@@ -428,7 +428,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       facts.find(({ type }) => type === "interaction.opened"),
     );
     const { interactionId, request } = data as Asked;
-    assert.equal(request.prompt, 'Make a new agent called "Atlas"?\nJob: Trips');
+    assert.equal(request.prompt, "Make a new agent?\nName: Atlas\nJob: Trips");
     type Named = { agents: { name: string }[] };
     const names = async () =>
       ((await (await hub("GET", "hub/agents")).json()) as Named).agents.map(({ name }) => name);
@@ -439,9 +439,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "All done." },
       { type: "end", end: "done" },
     ]);
-    assert.deepEqual("output" in down && down.output, {
-      made: { name: "Atlas", job: "Trips", instructions: "", permission: "ask", on: true },
-    });
+    const { made } = ("output" in down ? down.output : {}) as { made: { id: string } };
+    const atlas = { id: made.id, name: "Atlas", job: "Trips", instructions: "" };
+    assert.deepEqual(made, { ...atlas, permission: "ask", on: true });
     assert.ok((await names()).includes("Atlas"));
   });
 

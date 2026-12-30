@@ -859,8 +859,8 @@ export function hubHandlers(
     }),
 
     changeAgent: route(async (request, person, { params, waitUntil }) => {
-      const change = agentChange(await body(request));
-      const { row, event } = await changeAgent(person, agentId(params.id), change);
+      const id = agentId(params.id);
+      const { row, event } = await changeAgent(person, id, agentChange(await body(request)));
       if (event) waitUntil(publish(event));
       return answer(200, { ok: true, agent: agentOut(row) });
     }),

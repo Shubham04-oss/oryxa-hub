@@ -424,6 +424,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const missing = await ada.call("GET", `agents/${encodeURIComponent(id)}`);
       assert.equal(missing.status, 404, id);
       assert.equal(missing.body.code, "agent_not_found");
+      // Which one comes first, whatever is wrong with the change.
+      const neither = await ada.call("PATCH", "agents/main", { nonsense: true });
+      assert.equal(neither.body.code, "agent_not_found");
     }
   });
 

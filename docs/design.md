@@ -72,9 +72,11 @@ switch, over the person's one memory and one cloud computer (ORY-409).
 
 The main agent can list, make, change, turn off and remove them from a chat (`manage_agents`, ORY-428),
 through the code of the routes in section 8. Every change waits for the person's yes, on `do_anything`
-too, and the card says all of it: what an agent may do alone is the person's to set. A new one starts at
-`ask`. The person's other agents cannot do any of this, nor can the main one in a shared chat or a
-scheduled run. It is rarely needed, so it is in no model's list: `eve__search` finds it.
+too, and the card says all of it: what an agent may do alone is the person's to set. The yes is to one
+agent, by its id and the name on the card, so it never lands on another that has that name by then. A new
+one starts at `ask`. The person's other agents cannot do any of this, nor can the main one in a shared
+chat; in a scheduled run it can only list them. It is rarely needed, so it is in no model's list:
+`eve__search` finds it.
 
 Two simple controls per agent:
 

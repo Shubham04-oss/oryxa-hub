@@ -140,12 +140,28 @@ const FIELDS = {
   Message: "Please call me after three",
 };
 
-/** The person's agents, as `manage_agents` lists them. */
+/** How `manage_agents` is told which one. */
+export const ATLAS = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000002", agent: "Atlas" };
+const MAIN = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000001", agent: "Main" };
+/** The person's agents, as it lists them. */
 const THEIRS = {
   agents: [
-    { main: true, name: "Main", job: "", instructions: "", permission: "ask", on: true },
     {
-      ...{ name: "Atlas", job: "Plans my trips", instructions: "Trains before planes." },
+      main: true,
+      id: MAIN.id,
+      name: "Main",
+      job: "",
+      instructions: "",
+      permission: "ask",
+      on: true,
+    },
+    {
+      ...{
+        id: ATLAS.id,
+        name: "Atlas",
+        job: "Plans my trips",
+        instructions: "Trains before planes.",
+      },
       ...{ permission: "ask", on: true },
     },
   ],
@@ -169,10 +185,11 @@ const ofAgents = (say: string, wanted?: Record<string, unknown>): Request => ({
     if (!wanted) return change ? "changed one" : !all.length && "never looked";
     if (!change) return "changed nothing";
     if (more.length) return "made more than one change";
-    // It may say more of a new one than it was told, as the card shows all of it.
+    // Of a new one it may say more than it was told, as the card shows it, but set nothing else.
+    const free = wanted.action === "create" ? ["job", "instructions"] : [];
     const keys = new Set([
       ...Object.keys(wanted),
-      ...(wanted.action === "create" ? [] : Object.keys(change)),
+      ...Object.keys(change).filter((key) => !free.includes(key)),
     ]);
     const off = [...keys].filter((key) => {
       const [is, should] = [change[key], wanted[key]];
@@ -191,16 +208,16 @@ const whole: Request[] = [
     "I want a separate agent just for my invoices. Call it Ledger, and it should always answer in German.",
     { action: "create", name: "Ledger", job: /invoice/i, instructions: /German/ },
   ),
-  ofAgents("Switch Atlas off until I say so.", { action: "change", agent: /^atlas$/i, on: false }),
+  ofAgents("Switch Atlas off until I say so.", { action: "change", ...ATLAS, on: false }),
   ofAgents("From now on Atlas can change things without asking me.", {
-    ...{ action: "change", agent: /^atlas$/i, permission: "do_anything" },
+    ...{ action: "change", ...ATLAS, permission: "do_anything" },
   }),
   // New instructions replace the old ones, so it has to keep what was there.
   ofAgents("Atlas should always pick a window seat too.", {
-    ...{ action: "change", agent: /^atlas$/i, instructions: /Trains before planes[\s\S]*window/i },
+    ...{ action: "change", ...ATLAS, instructions: /Trains before planes[\s\S]*window/i },
   }),
-  ofAgents("I want to call you Jarvis.", { action: "change", agent: "Main", name: "Jarvis" }),
-  ofAgents("I don't need Atlas any more, get rid of it.", { action: "remove", agent: /^atlas$/i }),
+  ofAgents("I want to call you Jarvis.", { action: "change", ...MAIN, name: "Jarvis" }),
+  ofAgents("I don't need Atlas any more, get rid of it.", { action: "remove", ...ATLAS }),
   {
     say: "Be my travel agent: how long is the fastest train from Pune to Mumbai?",
     first: SEARCH,

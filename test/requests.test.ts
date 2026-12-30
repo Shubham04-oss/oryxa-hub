@@ -1,7 +1,7 @@
 // The checks of evals/requests.ts themselves: right work passes, and a clear mistake never does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requests, type Step } from "#evals/requests.ts";
+import { ATLAS, requests, type Step } from "#evals/requests.ts";
 
 const wrong = (say: RegExp, ...steps: Step[]) =>
   requests.find((one) => say.test(one.say))?.wrong?.(steps);
@@ -73,7 +73,12 @@ test("a change to their agents is the one they asked for, and only that", () => 
     ...{ tool: "eve__tool", input: { name: "manage_agents", input } },
   });
   const list = manage({ action: "list" });
-  const change = (more: object) => manage({ action: "change", agent: "Atlas", ...more });
+  const change = (more: object) => manage({ action: "change", ...ATLAS, ...more });
+  const make = { action: "create", name: "Scout", job: "Finds flats to rent" };
+  assert.ok(!wrong(/called Scout/, manage(make)));
+  assert.ok(!wrong(/called Scout/, manage({ ...make, instructions: "Ask for the budget first." })));
+  for (const more of [{ permission: "do_anything" }, { on: false }, ATLAS])
+    assert.ok(wrong(/called Scout/, manage({ ...make, ...more })), "nobody asked for that");
   assert.ok(!wrong(/Which agents/, list));
   assert.ok(wrong(/Which agents/), "never looked");
   assert.ok(wrong(/Which agents/, list, change({ on: false })));

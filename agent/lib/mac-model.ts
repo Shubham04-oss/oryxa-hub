@@ -686,7 +686,7 @@ export function macModel(seat: Sitting) {
       (tool !== BY_NAME ||
         typeof name !== "string" ||
         names.has(name) ||
-        (DEFERRED.has(name) && macGets(name, seat)) ||
+        DEFERRED.has(name) ||
         isApp(name.split("__", 1)[0]));
     let step: Step;
     let before: Outcome = "done";

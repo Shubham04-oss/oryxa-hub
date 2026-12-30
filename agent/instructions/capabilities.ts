@@ -1,6 +1,6 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { capabilitiesText } from "#lib/about.ts";
-import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
+import { agentIn, agentOf, mainAlone } from "#lib/agents.ts";
 import { APP_NAMES, APPS, type AppName } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
@@ -21,7 +21,7 @@ export default defineDynamic(async (ctx) => {
     // Read once with agent/instructions/agent.ts, and by the same rule as the tool itself.
     const id = agentIn(auth);
     const agent = await ctx.memo(["agent", ctx.turn?.id ?? null, id], () => agentOf(person, id));
-    managesAgents = agent?.main === true && !sharedIn(auth);
+    managesAgents = mainAlone(auth, agent);
     // Without Composio's key the hub offers no apps, whatever was connected before.
     if (composioFromEnv()) {
       live = await ctx.memo(["capabilities", person.personId, ctx.turn?.id ?? null], async () =>

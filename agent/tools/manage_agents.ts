@@ -2,7 +2,7 @@ import { HttpError } from "eve/channels/auth";
 import { defineTool } from "eve/tools";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
-import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
+import { agentIn, agentOf, mainAlone } from "#lib/agents.ts";
 import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { publish } from "#lib/events.ts";
@@ -23,14 +23,18 @@ const MOST_INSTRUCTIONS = 4000;
 const inputSchema = z
   .strictObject({
     action: z.enum(["list", "create", "change", "remove"]),
-    agent: z.string().optional().describe("Whose name it has now. change and remove need it."),
-    name: z.string().optional().describe("Its name, or its new one. create needs it."),
+    id: z.string().optional().describe("Which one, from list. change and remove need it."),
+    agent: z
+      .string()
+      .optional()
+      .describe("The name it has now, which the person is shown. change and remove need it."),
+    name: z.string().optional().describe("A name for a new one, or a new name for this one."),
     job: z.string().optional().describe("What it is for, in a few words."),
     instructions: z
       .string()
       .max(MOST_INSTRUCTIONS)
       .optional()
-      .describe("How it should work. They replace all it had, so list them first."),
+      .describe("How it should work. They replace all it had, so keep what still holds."),
     permission: z
       .enum(["ask", "do_anything"])
       .optional()
@@ -39,12 +43,14 @@ const inputSchema = z
   })
   // The app's own checks, before anyone is asked to approve a change that would fail.
   .superRefine((input, ctx) => {
-    const { action, agent, ...given } = input;
+    const { action, id, agent, ...given } = input;
     const wrong = (message: string) => ctx.addIssue({ code: "custom", message });
     const has = (key: keyof typeof given) => given[key] !== undefined;
     const any = Object.values(given).some((value) => value !== undefined);
-    const names = action === "change" || action === "remove";
-    if (names !== (agent !== undefined)) wrong("agent is for change and remove, which need it.");
+    const one = action === "change" || action === "remove";
+    if ([id, agent].some((value) => one !== (value !== undefined))) {
+      wrong("id and agent are for change and remove, which need both.");
+    }
     if (any && (action === "list" || action === "remove")) wrong(`${action} takes no such thing.`);
     if (action === "change" && !any) wrong("Name at least one thing to change.");
     if (action === "create" && !has("name")) wrong("A new agent needs a name.");
@@ -71,29 +77,40 @@ const changeIn = ({ name, job, instructions, permission, on }: Input) =>
     ),
   );
 
-/** One of them as the model reads it, without its id. */
-const told = ({ kind, name, job, instructions, permission, paused }: AgentRow) => ({
+/** One of them as the model reads it. */
+const told = ({ id, kind, name, job, instructions, permission, paused }: AgentRow) => ({
   ...(kind === "main" && { main: true }),
+  id,
   ...{ name, job, instructions, permission, on: !paused },
 });
 
 const plain = (name = "") => name.trim().toLowerCase();
-const called = (agents: AgentRow[], name?: string) =>
-  agents.find((one) => plain(one.name) === plain(name));
+/**
+ * The one that is meant, by its id and by the name on the card. A card can wait for days, and another
+ * may have that name by then: the yes was not to that one.
+ */
+const meant = (agents: AgentRow[], { id, agent }: Input) =>
+  agents.find((one) => one.id === id && plain(one.name) === plain(agent));
 const unknown = (agents: AgentRow[]) =>
-  `They have no agent of that name, only ${agents.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
+  `They have no such agent. List them again: they have ${agents.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
 
 /** Why this would fail, before anyone is asked for a yes to it. */
-async function problem(person: Person, { action, agent, name }: Input): Promise<string | null> {
+async function problem(person: Person, input: Input): Promise<string | null> {
+  const { action, name } = input;
   const agents = await agentsOf(person);
-  const one = called(agents, agent);
+  const one = meant(agents, input);
   if (action !== "create" && !one) return unknown(agents);
   if (action === "remove" && one?.kind === "main") return "The main agent cannot be removed.";
   if (action === "create" && agents.length >= MOST_AGENTS) {
     return `They have ${MOST_AGENTS} agents, which is the most.`;
   }
-  const other = name === undefined ? undefined : called(agents, name);
-  return other && other !== one ? "Another of their agents has that name already." : null;
+  if (input.instructions !== undefined && (one?.instructions.length ?? 0) > MOST_INSTRUCTIONS) {
+    return "Its instructions are too long to change from a chat. They can do it on that agent's page.";
+  }
+  // ponytail: a few letters outside English are one to the database and two here, or the other way
+  // round. Then the yes is asked for, and the change says that the name is taken.
+  const taken = agents.some((other) => other !== one && plain(other.name) === plain(name));
+  return name !== undefined && taken ? "Another of their agents has that name already." : null;
 }
 
 /** Every change waits for a yes, on `do_anything` too: it sets what an agent may do alone. */
@@ -102,8 +119,7 @@ const request: ApprovalPolicy<Input> = async ({ session, toolInput }) => {
   const { current } = session.auth;
   const person = personOf(current);
   if (!person) return denied("Only a signed-in person's agent can do this.");
-  // In a shared chat others read the answer, and had a hand in what was asked.
-  if (sharedIn(current) || !(await agentOf(person, agentIn(current)))?.main) {
+  if (!mainAlone(current, await agentOf(person, agentIn(current)))) {
     return denied("Only their main agent can do this, in a chat of their own with it.");
   }
   const input = toolInput as Input;
@@ -118,8 +134,9 @@ export default defineTool({
   deferred: true,
   description:
     "The person's own agents, each with its own name, job, instructions and chats: list them, make " +
-    "(create) one, change, rename or turn one off or on, or remove one. You are the main one. Only " +
-    "when they ask for it; they are shown each change, and it waits for their yes.",
+    "(create) one, change, rename or turn one off or on, or remove one. Only their main agent can, " +
+    "in a chat of their own with it, and only when they ask. They are shown each change, and it waits " +
+    "for their yes.",
   inputSchema,
   label: {
     start: ({ action }) => (action === "list" ? "Looking at your agents" : "Changing your agents"),
@@ -128,25 +145,23 @@ export default defineTool({
   approval: {
     request,
     response: onlyTheRequester,
-    // Every change in full, so nobody approves blind.
+    // Every change in full, so nobody approves blind, and what it may do alone before all that can be
+    // long: a card shows a few lines, then scrolls. No name in the heading, which ends at the first "?".
     prompt: ({ input: { action, agent, name, job, instructions, permission, on } }) => {
-      const quoted = `"${inside((action === "create" ? name : agent)?.trim() ?? "")}"`;
-      if (action === "remove") {
-        return `Remove your agent ${quoted}?\nYour main agent goes on with its chats.`;
-      }
       const line = (label: string, value?: string) =>
         value === undefined ? [] : [`${label}: ${inside(value.trim()) || "cleared"}`];
+      const isNew = action === "create";
+      const alone =
+        permission === "ask" ? "asks you first" : "may change things without asking you";
       return [
-        action === "create" ? `Make a new agent called ${quoted}?` : `Change your agent ${quoted}?`,
-        ...line("Name", action === "create" ? undefined : name),
-        ...line("Job", job),
-        ...line(
-          "Permission",
-          permission &&
-            (permission === "ask" ? "asks you first" : "may change things without asking you"),
-        ),
+        `${isNew ? "Make a new agent" : `${action === "remove" ? "Remove" : "Change"} one of your agents`}?`,
+        ...line("Agent", agent),
+        ...line("Permission", permission && alone),
         ...line("Switched", on === undefined ? undefined : on ? "on" : "off"),
-        ...line("Instructions", instructions),
+        ...line(isNew ? "Name" : "New name", name),
+        ...line("Job", job),
+        ...line(isNew ? "Instructions" : "New instructions, in place of all it had", instructions),
+        ...(action === "remove" ? ["Your main agent goes on with its chats."] : []),
       ].join("\n");
     },
   },
@@ -161,7 +176,7 @@ export default defineTool({
       await publish(event);
       return { made: told(row) };
     }
-    const one = called(agents, input.agent);
+    const one = meant(agents, input);
     if (!one) throw new Error(unknown(agents));
     if (input.action === "remove") {
       await publish(await removeAgent(person, one.id));
