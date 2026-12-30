@@ -67,3 +67,22 @@ test("another site, or only a look at the screen, is wrong", () => {
   assert.ok(!wrong(/small circle/, drawing, mouse("look"), mouse("drag")));
   assert.ok(wrong(/small circle/, drawing, mouse("look")));
 });
+
+test("a change to their agents is the one they asked for, and only that", () => {
+  const manage = (input: object): Step => ({
+    ...{ tool: "eve__tool", input: { name: "manage_agents", input } },
+  });
+  const list = manage({ action: "list" });
+  const change = (more: object) => manage({ action: "change", agent: "Atlas", ...more });
+  assert.ok(!wrong(/Which agents/, list));
+  assert.ok(wrong(/Which agents/), "never looked");
+  assert.ok(wrong(/Which agents/, list, change({ on: false })));
+  assert.ok(!wrong(/^Switch Atlas off/, list, change({ on: false })));
+  assert.ok(wrong(/^Switch Atlas off/, list), "changed nothing");
+  assert.ok(wrong(/^Switch Atlas off/, change({ on: false, permission: "do_anything" })));
+  assert.ok(wrong(/^Switch Atlas off/, change({ on: false }), change({ on: true })));
+  assert.ok(wrong(/window seat/, change({ instructions: "Pick a window seat." })), "lost the rest");
+  assert.ok(
+    !wrong(/window seat/, change({ instructions: "Trains before planes. Pick a window seat." })),
+  );
+});

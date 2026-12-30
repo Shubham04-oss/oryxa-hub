@@ -60,7 +60,7 @@ type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
 /** For each person, their main one included. */
-const MOST_AGENTS = 20;
+export const MOST_AGENTS = 20;
 const agentNotFound = () => refuse(404, "agent_not_found", "You have no such agent.");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -75,7 +75,7 @@ const ZONE = /^[A-Za-z][\w+-]*(\/[\w+-]+)*$/;
 // When a row last changed, to the microsecond: with the row's id, it names one change's event.
 const CHANGED_AT = "(extract(epoch from updated_at) * 1000000)::bigint::text as changed_at";
 
-type AgentRow = {
+export type AgentRow = {
   id: string;
   kind: "main" | "specialist";
   name: string;
@@ -182,15 +182,16 @@ const conversationId = (param: string | undefined): string => {
 const strictKeys = (input: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(input).length > 0 && Object.keys(input).every((key) => allowed.includes(key));
 
+type AgentChange = Partial<Omit<AgentRow, "id" | "kind">>;
 /** What a person asked to change on one agent, checked, as the columns it sets. */
-function agentChange(input: Record<string, unknown>): Partial<Omit<AgentRow, "id" | "kind">> {
+export function agentChange(input: Record<string, unknown>): AgentChange {
   const bad = (message = "The hub does not take that change.") =>
     refuse(400, "invalid_change", message);
   // A key the hub does not know is refused, so a typo is never a silent no-op.
   if (!strictKeys(input, ["name", "job", "instructions", "permission", "runMode", "state"])) {
     throw bad();
   }
-  const change: Partial<Omit<AgentRow, "id" | "kind">> = {};
+  const change: AgentChange = {};
   if ("name" in input) {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     if (!name || name.length > 100 || CONTROL.test(name))
@@ -653,6 +654,100 @@ const nameTaken = (error: unknown): never => {
 
 const now = () => new Date().toISOString();
 
+const agentEvent = ({ orgId, personId }: Person, agent: string) => ({
+  ...{ version: 1 as const, time: now(), org: orgId, person: personId, agent },
+});
+
+/** The person's agents, the main one first. */
+export const agentsOf = (person: Person) =>
+  transaction(person, (query) =>
+    query<AgentRow>(
+      `select ${AGENT_COLUMNS} from agent where removed_at is null
+       order by kind = 'main' desc, created_at, id`,
+    ),
+  );
+
+/** Makes one more agent, which asks before it changes anything, and gives its event to publish. */
+export async function makeAgent(
+  person: Person,
+  { name, job = "", instructions = "" }: Pick<AgentChange, "name" | "job" | "instructions">,
+): Promise<{ row: AgentRow; event: HubEvent }> {
+  const row = await transaction(person, async (query) => {
+    // One at a time for each person, so the count holds.
+    await query(`select id from agent where id = ${MAIN} for update`);
+    const [live] = await query<{ count: number }>(
+      "select count(*)::int as count from agent where removed_at is null",
+    );
+    if ((live?.count ?? 0) >= MOST_AGENTS) {
+      throw refuse(409, "too_many_agents", `You can have ${MOST_AGENTS} agents.`);
+    }
+    const [made] = await query<AgentRow>(
+      `insert into agent (org_id, person_id, kind, name, job, instructions)
+       values ($1, $2, 'specialist', $3, $4, $5) returning ${AGENT_COLUMNS}`,
+      [person.orgId, person.personId, name, job, instructions],
+    );
+    return made as AgentRow;
+  }).catch(nameTaken);
+  const data = { kind: row.kind };
+  const id = eventId("agent.created", row.id);
+  return { row, event: { id, ...agentEvent(person, row.id), type: "agent.created", data } };
+}
+
+/** Changes one of the person's agents, and gives the event to publish unless it was so already. */
+export async function changeAgent(
+  person: Person,
+  id: string,
+  change: AgentChange,
+): Promise<{ row: AgentRow; event?: HubEvent }> {
+  const saved = await transaction(person, async (query) => {
+    const [current] = await query<AgentRow>(
+      `select ${AGENT_COLUMNS} from agent where id = $1 and removed_at is null for update`,
+      [id],
+    );
+    if (!current) throw agentNotFound();
+    const next = { ...current, ...change };
+    const fields = AGENT_FIELDS.filter((field) => {
+      const key = field === "paused_at" ? "paused" : field;
+      return next[key] !== current[key];
+    });
+    // Nothing changed: nothing written, nothing published.
+    if (fields.length === 0) return { row: current, fields, changedAt: "" };
+    const [row] = await query<AgentRow & { changed_at: string }>(
+      `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
+         paused_at = case when $7::boolean then coalesce(paused_at, now()) end,
+         updated_at = now()
+       where id = $1
+       returning ${AGENT_COLUMNS}, ${CHANGED_AT}`,
+      [id, next.name, next.job, next.instructions, next.permission, next.run_mode, next.paused],
+    );
+    return { row: row as AgentRow, fields, changedAt: row?.changed_at ?? "" };
+  }).catch(nameTaken);
+  const { row, fields, changedAt } = saved;
+  if (fields.length === 0) return { row };
+  const data = { kind: row.kind, fields };
+  const event = eventId("agent.changed", id, changedAt);
+  return { row, event: { id: event, ...agentEvent(person, id), type: "agent.changed", data } };
+}
+
+/** Removes one of the person's agents but never the main one, and gives its event to publish. */
+export async function removeAgent(person: Person, id: string): Promise<HubEvent> {
+  const kind = await transaction(person, async (query) => {
+    const [row] = await query<Pick<AgentRow, "kind">>(
+      "select kind from agent where id = $1 and removed_at is null for update",
+      [id],
+    );
+    if (!row) throw agentNotFound();
+    if (row.kind === "main") throw refuse(409, "main_agent", "The main agent cannot be removed.");
+    // Marked removed, never deleted (docs/schema.md, section 3).
+    await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
+    // The main agent goes on with its conversations.
+    await query("update conversation set agent_id = null where agent_id = $1", [id]);
+    return row.kind;
+  });
+  const event = eventId("agent.removed", id);
+  return { id: event, ...agentEvent(person, id), type: "agent.removed", data: { kind } };
+}
+
 /**
  * The data behind the web app's pages (docs/design.md, section 8), under /eve/v1/hub/. Who is
  * asking comes only from the session cookie; every query runs scoped to that person, and every
@@ -737,15 +832,9 @@ export function hubHandlers(
       });
     }),
 
-    agents: route(async (_request, person) => {
-      const rows = await transaction(person, (query) =>
-        query<AgentRow>(
-          `select ${AGENT_COLUMNS} from agent where removed_at is null
-           order by kind = 'main' desc, created_at, id`,
-        ),
-      );
-      return answer(200, { agents: rows.map(agentOut), laptopPaired });
-    }),
+    agents: route(async (_request, person) =>
+      answer(200, { agents: (await agentsOf(person)).map(agentOut), laptopPaired }),
+    ),
 
     agent: route(async (_request, person, { params }) => {
       const id = agentId(params.id);
@@ -764,109 +853,20 @@ export function hubHandlers(
       if (!strictKeys(input, ["name"])) {
         throw refuse(400, "invalid_change", "A new agent needs a name, and only that.");
       }
-      const { name } = agentChange(input);
-      const row = await transaction(person, async (query) => {
-        // One at a time for each person, so the count holds.
-        await query(`select id from agent where id = ${MAIN} for update`);
-        const [live] = await query<{ count: number }>(
-          "select count(*)::int as count from agent where removed_at is null",
-        );
-        if ((live?.count ?? 0) >= MOST_AGENTS) {
-          throw refuse(409, "too_many_agents", `You can have ${MOST_AGENTS} agents.`);
-        }
-        const [made] = await query<AgentRow>(
-          `insert into agent (org_id, person_id, kind, name) values ($1, $2, 'specialist', $3)
-           returning ${AGENT_COLUMNS}`,
-          [person.orgId, person.personId, name],
-        );
-        return made as AgentRow;
-      }).catch(nameTaken);
-      waitUntil(
-        publish({
-          id: eventId("agent.created", row.id),
-          version: 1,
-          time: now(),
-          org: person.orgId,
-          person: person.personId,
-          agent: row.id,
-          type: "agent.created",
-          data: { kind: row.kind },
-        }),
-      );
+      const { row, event } = await makeAgent(person, agentChange(input));
+      waitUntil(publish(event));
       return answer(200, { ok: true, agent: agentOut(row) });
     }),
 
     changeAgent: route(async (request, person, { params, waitUntil }) => {
-      const id = agentId(params.id);
       const change = agentChange(await body(request));
-      const saved = await transaction(person, async (query) => {
-        const [current] = await query<AgentRow>(
-          `select ${AGENT_COLUMNS} from agent where id = $1 and removed_at is null for update`,
-          [id],
-        );
-        if (!current) throw agentNotFound();
-        const next = { ...current, ...change };
-        const fields = AGENT_FIELDS.filter((field) => {
-          const key = field === "paused_at" ? "paused" : field;
-          return next[key] !== current[key];
-        });
-        // Nothing changed: nothing written, nothing published.
-        if (fields.length === 0) return { row: current, fields, changedAt: "" };
-        const [row] = await query<AgentRow & { changed_at: string }>(
-          `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
-             paused_at = case when $7::boolean then coalesce(paused_at, now()) end,
-             updated_at = now()
-           where id = $1
-           returning ${AGENT_COLUMNS}, ${CHANGED_AT}`,
-          [id, next.name, next.job, next.instructions, next.permission, next.run_mode, next.paused],
-        );
-        return { row: row as AgentRow, fields, changedAt: row?.changed_at ?? "" };
-      }).catch(nameTaken);
-      if (saved.fields.length > 0) {
-        waitUntil(
-          publish({
-            id: eventId("agent.changed", id, saved.changedAt),
-            version: 1,
-            time: now(),
-            org: person.orgId,
-            person: person.personId,
-            agent: id,
-            type: "agent.changed",
-            data: { kind: saved.row.kind, fields: saved.fields },
-          }),
-        );
-      }
-      return answer(200, { ok: true, agent: agentOut(saved.row) });
+      const { row, event } = await changeAgent(person, agentId(params.id), change);
+      if (event) waitUntil(publish(event));
+      return answer(200, { ok: true, agent: agentOut(row) });
     }),
 
     removeAgent: route(async (_request, person, { params, waitUntil }) => {
-      const id = agentId(params.id);
-      const kind = await transaction(person, async (query) => {
-        const [row] = await query<Pick<AgentRow, "kind">>(
-          "select kind from agent where id = $1 and removed_at is null for update",
-          [id],
-        );
-        if (!row) throw agentNotFound();
-        if (row.kind === "main")
-          throw refuse(409, "main_agent", "The main agent cannot be removed.");
-        // Marked removed, never deleted (docs/schema.md, section 3).
-        await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
-        // The main agent goes on with its conversations.
-        await query("update conversation set agent_id = null where agent_id = $1", [id]);
-        return row.kind;
-      });
-      waitUntil(
-        publish({
-          id: eventId("agent.removed", id),
-          version: 1,
-          time: now(),
-          org: person.orgId,
-          person: person.personId,
-          agent: id,
-          type: "agent.removed",
-          data: { kind },
-        }),
-      );
+      waitUntil(publish(await removeAgent(person, agentId(params.id))));
       return answer(200, { ok: true });
     }),
 

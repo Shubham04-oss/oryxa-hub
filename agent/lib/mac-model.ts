@@ -26,7 +26,7 @@ import {
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
 import { FROM_CHAT, STOPPED, UNREAD, viewOf } from "#lib/session-view.ts";
-import { BY_NAME, macGets } from "#lib/tools.ts";
+import { BY_NAME, DEFERRED, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
 type Options = Parameters<Model["doStream"]>[0];
@@ -678,13 +678,15 @@ export function macModel(seat: Sitting) {
     /**
      * Whether the Mac may call this. What it sends is checked, not only what it was sent: eve would
      * run any tool of the hub's. By name too, so that one has to be an app's, which eve holds to its
-     * own list, or one it was offered. A call that names none is eve's to answer.
+     * own list, one it was offered, or one that only a name reaches. A call that names none is eve's to
+     * answer.
      */
     const mayCall = ({ tool, input: { name } }: Extract<Up, { type: "call" }>) =>
       names.has(tool) &&
       (tool !== BY_NAME ||
         typeof name !== "string" ||
         names.has(name) ||
+        (DEFERRED.has(name) && macGets(name, seat)) ||
         isApp(name.split("__", 1)[0]));
     let step: Step;
     let before: Outcome = "done";

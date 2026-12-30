@@ -445,7 +445,8 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   for a call up the line; the hub runs it as the turn's verified person, behind the same questions as in
   the cloud, and sends the result down. No cookie, Composio key or app login reaches Claude Code or Codex.
   Which tools is a closed list, checked again on every call, and also for what a call to `eve__tool` names,
-  since that one runs any of the hub's tools by name. A call to any other runs nothing and stops the turn.
+  since that one runs any of the hub's tools by name; the few that no list has (`DEFERRED`,
+  `agent/lib/tools.ts`) go only that way. A call to any other runs nothing and stops the turn.
 - **What an app says can't walk out by itself.** An email could tell the agent to send the workspace to a
   site. So in the hub's chats on the Mac a new site waits for a yes, even on "do anything".
 - **Signing out** closes the line and ends every agent it started. So does a sign-in as someone else, or
