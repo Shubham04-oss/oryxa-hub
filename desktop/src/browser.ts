@@ -225,16 +225,23 @@ export function macBrowser({
       tabs[whose].url = to;
       changed();
     });
+    // There is no way back to the blank one an agent's page begins with, once another has come or failed to.
+    const dropBlank = () => {
+      const { navigationHistory: past } = page;
+      if (past.length() > 1 && past.getEntryAtIndex(0).url === "about:blank") past.clear();
+    };
     // The address is said once the page is there: one that a rule stopped never is.
     page.on("did-navigate", (_event, to) => {
       if (to === "about:blank") return;
       Object.assign(tabs[whose], { url: to, failed: false });
+      dropBlank();
       changed();
     });
     page.on("did-fail-load", (_event, code, _words, to, isMainFrame) => {
       // -3: another page took its place, or it became a download.
       if (!isMainFrame || code === -3) return changed();
       Object.assign(tabs[whose], { url: to, failed: true });
+      dropBlank();
       changed();
     });
     page.on("render-process-gone", () => {
@@ -381,11 +388,6 @@ export function macBrowser({
     const { webContents: page } = tabs.agent.view;
     await page.loadURL("about:blank").catch(() => undefined);
     if (whose !== person) throw new Refused(NOBODY);
-    // There is no way back to the blank one, once another has come.
-    page.once("did-navigate", () => {
-      page.navigationHistory.clear();
-      changed();
-    });
     return go;
   }
 

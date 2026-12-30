@@ -154,6 +154,8 @@ const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type
 /** What reached this Mac, and what reached the web. */
 const near: string[] = [];
 const away: string[] = [];
+/** Whether the site behind `/down` is. */
+let down = true;
 function answer(reached: string[], { url = "", headers }: IncomingMessage, out: ServerResponse) {
   reached.push(`${headers.host}${url}`);
   const { pathname, searchParams } = new URL(url, "http://x");
@@ -164,6 +166,7 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   }
   if (pathname === "/to")
     return out.writeHead(302, { location: searchParams.get("url") ?? "" }).end();
+  if (pathname === "/down" && down) return out.destroy();
   if (pathname === "/none") return out.writeHead(204).end();
   if (pathname === "/file")
     return out.writeHead(200, { "content-disposition": "attachment" }).end("x");
@@ -880,6 +883,19 @@ async function run() {
     }
     assert.deepEqual([win.isFocused(), empty], [false, 0]);
     win.focus();
+  });
+
+  await check("a first page that does not open has no blank one before it", async () => {
+    const first = (what: PageStep) => said(step(what, "ses_first"));
+    assert.match(await first({ do: "open", url: `${stranger}/down` }), /^failed: net::ERR_/);
+    browser.show("agent");
+    assert.deepEqual([now()?.failed, now()?.back], [true, false]);
+    assert.match(await first({ do: "back" }), /^refused: There is no page before/);
+    down = false;
+    browser.act("reload");
+    await until(() => now()?.failed === false, "there after all");
+    assert.match(await first({ do: "look" }), /^\/down\n/);
+    assert.match(await first({ do: "back" }), /^refused: There is no page before/);
   });
 
   part = "guards";
