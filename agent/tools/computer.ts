@@ -4,7 +4,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { site } from "#lib/browser.ts";
 import { screenForModel, useComputer } from "#lib/computer.ts";
 import { counted } from "#lib/events.ts";
-import { askForComputer, onlyTheRequester } from "#lib/permission.ts";
+import { askForComputer, onlyTheRequester, yesCovers } from "#lib/permission.ts";
 
 const inputSchema = z.strictObject({
   action: z.enum([
@@ -65,8 +65,7 @@ export default defineTool({
     request: askForComputer,
     response: onlyTheRequester,
     prompt: ({ input }) =>
-      `Use ${site(input.site ?? "")} for you?\nFirst: ${inFull(input)}. It can use the mouse and ` +
-      "the keys there until this chat ends.",
+      `Use ${site(input.site ?? "")} for you?\nFirst: ${inFull(input)}. ${yesCovers("use the mouse and the keys")}`,
   },
   execute: ({ what: _, ...step }, ctx) =>
     counted(

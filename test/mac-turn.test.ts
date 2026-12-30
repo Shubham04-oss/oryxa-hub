@@ -1406,7 +1406,18 @@ describe("a turn on their own Mac", needsDatabase, () => {
     };
     await step(fourth.at, [tea]);
     await no(1);
-    const denied = await step(fourth.at + 1, [
+    // And a yes to a site covers one step, which its card says.
+    const save = { site: "shop.example", action: "click", role: "button", name: "Save" };
+    await step(fourth.at + 1, [{ type: "call", call: "c4", tool: "browser_act", input: save }]);
+    const { data: card } = await until("a card", () =>
+      facts.filter(({ type }) => type === "interaction.opened").at(2),
+    );
+    assert.match(
+      (card as { request: { prompt: string } }).request.prompt,
+      /^Use shop\.example for you\?\nFirst: .+ It asks again before it does more there\.$/,
+    );
+    await no(2);
+    const denied = await step(fourth.at + 2, [
       { type: "text", text: "Sure." },
       { type: "end", end: "done" },
     ]);
