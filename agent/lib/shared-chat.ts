@@ -84,6 +84,8 @@ const titleOf = (words: readonly Words[]) => {
     first
       .replace(/[\s\p{Cc}]+/gu, " ")
       .slice(0, 80)
+      // Half of a character that takes two places.
+      .replace(/[\ud800-\udbff]$/, "")
       .trim() || "Shared chat"
   );
 };

@@ -366,6 +366,8 @@ describe("a chat that people share", needsDatabase, () => {
     // Of a chat that begins with a file alone, the private title is the file's name.
     assert.equal(await titleOf("", "What does\tit  say?\nAll of it"), "What does it say?");
     assert.equal(await titleOf("x".repeat(90)), "x".repeat(80));
+    // Never half of a character that takes two places, which would show as a broken one.
+    assert.equal(await titleOf(`${"x".repeat(79)}🚀 is up`), "x".repeat(79));
     assert.equal(await titleOf(""), "Shared chat");
   });
 
