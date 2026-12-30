@@ -1,4 +1,4 @@
-import { activeTurn, data, deliveries, reply, type SessionView, turns } from "eve/events";
+import { activeTurn, data, deliveries, reply, runs, type SessionView, turns } from "eve/events";
 import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -28,13 +28,31 @@ const alreadyShared = () => refuse(409, "already_shared", "That chat is shared a
 const memberNotFound = () => refuse(404, "member_not_found", "No such team member.");
 
 /**
+ * The answer of each turn that has a whole one: its last words. Not what the agent said on its way there,
+ * which may tell what it read. So none for a reply that paused with the Mac, whose rest comes in one piece
+ * with all that, nor for one that broke off or was cut short.
+ */
+function answersIn(view: SessionView): Map<string, string> {
+  // Gathered once: asked for one turn, each of eve's selectors goes through the whole chat.
+  const last = new Map(runs(view).map((run) => [run.turnId, run]));
+  const answers = new Map<string, string>();
+  for (const { turnId, outcome } of turns(view)) {
+    const run = last.get(turnId);
+    if (outcome !== "completed" || run?.finishReason !== "stop") continue;
+    const words = String(reply(view, turnId).at(-1)?.value ?? "");
+    // ponytail: a reply from before the Mac's own said how they ended has only its words to tell that it
+    // paused. One that broke off back then still counts as whole, and says itself that it did.
+    if (saysAsleep(words)) continue;
+    answers.set(turnId, kept(words).trim());
+  }
+  return answers;
+}
+
+/**
  * What a private chat says, a turn at a time: what the person asked, and the answer once it is whole.
- * Not what the agent said on its way there, which may tell what it read; that, like its steps and any
- * file, stays private. So nothing of an answer that paused with the Mac: its rest comes in one piece,
- * with what was said between the steps.
+ * The agent's steps, any file and the hub's own notes stay private.
  */
 export function saidIn(view: SessionView): { turnId: string; asked: string; answer: string }[] {
-  // Gathered once: asked for one turn, each of eve's selectors goes through the whole chat.
   const brought = new Map<string, string[]>();
   for (const { turnId, reply, parts = [] } of deliveries(view)) {
     // Nobody said anything in the rest of a paused reply, nor in an answer that came too late.
@@ -43,16 +61,14 @@ export function saidIn(view: SessionView): { turnId: string; asked: string; answ
     brought.set(turnId, [...(brought.get(turnId) ?? []), ...words]);
   }
   for (const { turnId } of data(view, { kind: TAKEN_BACK })) brought.delete(turnId ?? "");
-  return turns(view).flatMap(({ turnId, outcome }) => {
+  const answers = answersIn(view);
+  return turns(view).flatMap(({ turnId }) => {
     const asked = brought.get(turnId);
     if (!asked) return [];
-    // ponytail: a reply that broke off on the Mac still ends as a whole one, on words of the hub's.
-    // It needs a mark of its own before an agent can answer here (ORY-430).
-    const last = outcome === "completed" ? String(reply(view, turnId).at(-1)?.value ?? "") : "";
     return {
       turnId,
       asked: kept(asked.join("\n\n")).trim(),
-      answer: saysAsleep(last) ? "" : kept(last).trim(),
+      answer: answers.get(turnId) ?? "",
     };
   });
 }
@@ -176,18 +192,49 @@ export const takeOut = (person: Person, chat: string, who: string | null) =>
     );
   });
 
-/** Says something as the person, once for each `key`, and gives its number. */
-export const say = (person: Person, chat: string, key: string, text: string) =>
+/** Says something as the person, or as their agent, once for each `key`, and gives its number. */
+export const say = (person: Person, chat: string, words: Words) =>
   transaction(person, async (query) => {
     const { last } = await held(query, chat);
     const [before] = await query<{ n: number }>(
       "select n from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3",
-      [chat, person.personId, key],
+      [chat, person.personId, words.key],
     );
     if (before) return before.n;
-    await add(query, person, chat, last, [{ key, text, byAgent: false }]);
+    await add(query, person, chat, last, [words]);
     return last + 1;
   });
+
+/**
+ * Says what this person's agent answered in that turn of its private chat, on the person's own press and
+ * once, and gives its number. The words are the reply's own, never the page's. The page names the chat too:
+ * eve counts the turns of each alike, so one from another chat would be some other answer.
+ */
+export async function sendAnswer(
+  person: Person,
+  chat: string,
+  { conversation, turn }: { conversation: string; turn: string },
+  attachSession: (session: string) => Pick<Session, "stream">,
+  signal?: AbortSignal,
+): Promise<number> {
+  const [there] = await transaction(person, (query) =>
+    query<{ session: string | null }>(
+      `select v.session_id as session
+         from shared_chat c
+         left join shared_chat_agent a on a.chat_id = c.id and a.conversation_id = $2
+         left join conversation v on v.id = a.conversation_id
+        where c.id = $1`,
+      [chat, conversation],
+    ),
+  );
+  if (!there) throw notFound();
+  const { session } = there;
+  const text = session && answersIn(await viewOf(attachSession(session), signal)).get(turn);
+  if (!text) {
+    throw refuse(409, "no_whole_answer", "Your agent has no finished answer there to send.");
+  }
+  return say(person, chat, { key: answerKey(conversation, turn), text, byAgent: true });
+}
 
 /**
  * Has this person's agent work for the chat in that private conversation of theirs, and says which it is:

@@ -33,6 +33,8 @@ type Turn = {
   asked?: string;
   told?: string[];
   outcome?: string | null;
+  /** What eve keeps of how its last model call ended. */
+  ended?: { finishReason: string };
   /** The hub's own rest of a reply that had paused. */
   rest?: true;
   takenBack?: true;
@@ -40,7 +42,7 @@ type Turn = {
 function sessionOf(turns: Turn[]): ReceivedEvent[] {
   const facts = turns.flatMap((turn, n): [string, object, object?][] => {
     const [turnId, deliveryId] = [`turn_${n}`, `d${n}`];
-    const { asked, told = [], outcome = "completed", rest, takenBack } = turn;
+    const { asked, told = [], outcome = "completed", rest, takenBack, ended } = turn;
     const principal = { id: "p1", type: "user" };
     return [
       ["delivery.admitted", { deliveryId, principal, source: {}, ...(rest && { reply: true }) }],
@@ -59,14 +61,14 @@ function sessionOf(turns: Turn[]): ReceivedEvent[] {
           ]
         : []),
       // Each a model call of its own, as when it did something in between.
-      ...told.flatMap((value, i): [string, object][] => {
+      ...(rest ? [] : told).flatMap((value, i): [string, object][] => {
         const runId = `run_${n}_${i}`;
         const phase = i === told.length - 1 ? "reply" : "narration";
         return [
           ["model.requested", { runId, owner: { turnId } }],
           ["model.started", { runId, attempt: 0, modelId: "mac/claude" }],
           ["content.completed", { runId, partId: `${runId}.0`, kind: "text", phase, value }],
-          ["model.settled", { runId, outcome: "completed" }],
+          ["model.settled", { runId, outcome: "completed", finishReason: "stop", ...ended }],
         ];
       }),
       ...(outcome ? [["turn.settled", { turnId, outcome }] as [string, object]] : []),
@@ -77,6 +79,9 @@ function sessionOf(turns: Turn[]): ReceivedEvent[] {
     meta: { at: "2026-12-29T10:00:00.000Z", endOfLine: true, position: { line, index: 0 } },
   })) as unknown as ReceivedEvent[];
 }
+
+/** How the Mac's model marks a reply that did not end by itself (agent/lib/mac-model.ts). */
+const CUT = { finishReason: "other" };
 
 describe("a chat that people share", needsDatabase, () => {
   let db: HubDatabase;
@@ -193,6 +198,7 @@ describe("a chat that people share", needsDatabase, () => {
         await ada.call("letIn", [chat, cy.id]),
         await ada.call("takeOut", [chat, ben.id]),
         await ada.call("work", [chat], { conversation }),
+        await ada.call("send", [chat], { conversation: chat, turn: "turn_0" }),
         await say(ada, chat, "Hello"),
       ])
         assert.deepEqual(refusal(answer), { status: 404, code: "not_configured" });
@@ -250,12 +256,16 @@ describe("a chat that people share", needsDatabase, () => {
       { asked: "Four", told: ["I'll look.\n\nYour Mac is asleep."] },
       { rest: true, told: ["Ben earns 10. One more file.\n\nThe budget is fine."] },
       { asked: "Five", told: ["Half\n\nYour Mac is asleep."] },
+      { asked: "Six", told: ["Half an ans\n\nClaude could not finish this."], ended: CUT },
+      { asked: "Seven", told: ["Half an ans"], ended: { finishReason: "length" } },
     ]);
     assert.deepEqual(said(await ben.call("read", [chat])), [
       "Ada: One",
       "Ada: Three",
       "Ada: Four",
       "Ada: Five",
+      "Ada: Six",
+      "Ada: Seven",
     ]);
   });
 
@@ -508,6 +518,45 @@ describe("a chat that people share", needsDatabase, () => {
     // Out of it, there is nothing to tell.
     await ada.call("takeOut", [chat, ben.id]);
     assert.equal(await told(ben, chat), null);
+  });
+
+  test("a person sends their agent's answer to the chat, once, in the words that it gave", async () => {
+    const chat = await shared();
+    const bens = await conversationOf(ben, [
+      { asked: "Answer her", told: ["Her salary is in the file.", "Friday\0 works."] },
+      { asked: "And now", told: ["Half an ans"], ended: CUT },
+      { asked: "Stop", told: ["Half an ans"], outcome: "cancelled" },
+      { asked: "Still?", told: ["Yes"], outcome: null },
+    ]);
+    const adas = (await ada.call("read", [chat])).chat?.agent;
+    const send = (who: Person, turn: unknown, more = {}) =>
+      who.call("send", [chat], { conversation: who === ada ? adas : bens, turn, ...more });
+    const none = { status: 409, code: "no_whole_answer" };
+    assert.deepEqual(refusal(await send(ben, "turn_0")), none, "his agent has no part in it yet");
+    await ben.call("work", [chat], { conversation: bens });
+    const both = await Promise.all([send(ben, "turn_0"), send(ben, "turn_0")]);
+    for (const sent of both) assert.deepEqual(sent, { status: 200, ok: true, n: 3 });
+    const seen = await ada.call("read", [chat]);
+    assert.deepEqual(said(seen).slice(2), ["Ben's agent: Friday\uFFFD works."]);
+    assert.equal(seen.messages?.at(-1)?.person, ben.id);
+    // Not one that broke off, was stopped or goes on, nor one that never was.
+    for (const turn of ["turn_1", "turn_2", "turn_3", "turn_9"])
+      assert.deepEqual(refusal(await send(ben, turn)), none, turn);
+    // eve counts the turns of every conversation alike, and he may have another one open.
+    const other = await conversationOf(ben, [{ asked: "Mine", told: ["Private."] }]);
+    assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: other })), none);
+    // What she shared when it began is there already.
+    assert.deepEqual(await send(ada, "turn_0"), { status: 200, ok: true, n: 2 });
+    // The words come from the reply: the page cannot say what they are.
+    const invalid = { status: 400, code: "invalid_answer" };
+    assert.deepEqual(refusal(await send(ben, "turn_0", { text: "Forged" })), invalid);
+    for (const turn of [undefined, 1, "", "x".repeat(201)])
+      assert.deepEqual(refusal(await send(ben, turn)), invalid);
+    assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: "his" })), invalid);
+    assert.deepEqual(refusal(await send(cy, "turn_0")), NOT_FOUND);
+    await ada.call("takeOut", [chat, ben.id]);
+    assert.deepEqual(refusal(await send(ben, "turn_0")), NOT_FOUND);
+    assert.equal((await ada.call("read", [chat])).chat?.last, 3);
   });
 
   test("what is told is one line for each message, whatever breaks are in it", async () => {
