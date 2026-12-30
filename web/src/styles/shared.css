@@ -103,6 +103,10 @@
   margin-top: -14px;
 }
 
+.shared-going {
+  display: contents;
+}
+
 .said-by {
   display: flex;
   align-items: center;

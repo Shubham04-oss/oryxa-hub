@@ -3,7 +3,8 @@
 // teammates in and taking them out, and hearing of what is new without asking.
 import { useLocation } from "@tanstack/react-router";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
 import { SharedPage } from "./pages/shared.tsx";
@@ -11,7 +12,7 @@ import { SharedChats, SharedProvider } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { draw, named, press, type } from "./test-kit.tsx";
 
-type Said = { person: string; text: string; byAgent?: boolean };
+type Said = { person: string; text: string; byAgent?: boolean; key?: string; at?: string };
 type Chat = { id: string; title: string; startedBy: string; in: string[]; said: Said[] };
 
 const names: Record<string, string> = { ada: "Ada", ben: "Ben", cy: "Cy" };
@@ -28,11 +29,18 @@ let works: Record<string, string>;
 let sent: string[];
 /** What the hub refuses the next change with. */
 let refuses: { status: number; code: string } | undefined;
+/** What it answers every call with, once the person is out of it all. */
+let ended: { status: number; code: string } | undefined;
 let away: boolean;
 let where: string;
+/** Asks the hub again who is signed in. */
+const reload = vi.fn();
 
 const refuse = (status: number, code: string) =>
   Response.json({ ok: false, code, error: code }, { status });
+
+/** What came with the last change. */
+let body: Record<string, string>;
 
 /** The hub, to Ada. */
 async function hub(url: string, init: RequestInit = {}): Promise<Response> {
@@ -40,11 +48,12 @@ async function hub(url: string, init: RequestInit = {}): Promise<Response> {
   const { pathname, searchParams } = new URL(url, "http://hub");
   const path = pathname.replace("/eve/v1/hub/shared", "").slice(1);
   const method = init.method ?? "GET";
-  const body = init.body ? JSON.parse(String(init.body)) : undefined;
+  if (init.body) body = JSON.parse(String(init.body));
   if (method !== "GET") {
     sent.push(`${method} ${path}`.trim());
     if (refuses) return refuse(refuses.status, refuses.code);
   }
+  if (ended) return refuse(ended.status, ended.code);
   const mine = chats.filter((chat) => chat.in.includes("ada"));
   if (!path && method === "GET")
     return Response.json({
@@ -57,7 +66,8 @@ async function hub(url: string, init: RequestInit = {}): Promise<Response> {
       })),
     });
   if (!path) {
-    chats.push({ id: body.id, title: "The launch", startedBy: "ada", in: ["ada"], said: [] });
+    if (!chats.some(({ id }) => id === body.id))
+      chats.push({ id: body.id, title: "The launch", startedBy: "ada", in: ["ada"], said: [] });
     works[body.id] = body.conversation;
     return Response.json({ ok: true });
   }
@@ -69,18 +79,20 @@ async function hub(url: string, init: RequestInit = {}): Promise<Response> {
     return Response.json({ ok: true });
   }
   if (what === "messages") {
-    chat.said.push({ person: "ada", text: body.text.trim() });
-    return Response.json({ ok: true, n: chat.said.length });
+    const had = chat.said.findIndex(({ key }) => key === body.key);
+    if (had < 0) chat.said.push({ person: "ada", text: body.text.trim(), key: body.key });
+    return Response.json({ ok: true, n: had < 0 ? chat.said.length : had + 1 });
   }
   const after = Number(searchParams.get("after") ?? 0);
   const { title, startedBy, said } = chat;
   return Response.json({
     chat: { id, title, startedBy, last: said.length, agent: works[id] ?? null },
-    people: chat.in.map((one) => ({ id: one, name: names[one], here: here.includes(one) })),
+    people: chat.in.map((one) => ({ id: one, name: names[one] ?? "", here: here.includes(one) })),
     messages: said
-      .map(({ person, text, byAgent = false }, index) => ({
-        ...{ n: index + 1, person, name: names[person], byAgent, asks: null, text },
-        at: "2026-12-30T10:42:00.000Z",
+      .map(({ person, text, byAgent = false, key, at }, index) => ({
+        ...{ n: index + 1, person, name: names[person] ?? "", byAgent, asks: null, text },
+        key: (person === "ada" && key) || null,
+        at: at ?? `${new Date().toISOString().slice(0, 11)}10:42:00.000Z`,
       }))
       // As the hub does, so many at a time.
       .slice(after, after + 200),
@@ -129,6 +141,8 @@ beforeEach(() => {
     },
   ];
   [here, works, sent, refuses, away] = [["ada", "ben"], { s1: "c1" }, [], undefined, false];
+  ended = undefined;
+  reload.mockClear();
   Line.all = [];
   vi.stubGlobal("EventSource", Line);
   vi.stubGlobal("fetch", hub);
@@ -147,13 +161,29 @@ function Probe() {
 /** The page at that address, with the sidebar's list, for an organization that has shared chats or not. */
 const open = (at = "/shared/s1", on = true) =>
   draw(
-    <SharedProvider on={on} person="ada" team={team} chats={[{ id: "c1" }, { id: "c2" }]}>
-      <Probe />
-      <SharedChats />
-      <Page />
-    </SharedProvider>,
+    <SessionProvider value={{ reload } as unknown as Session}>
+      <SharedProvider on={on} person="ada" team={team} chats={[{ id: "c1" }, { id: "c2" }]}>
+        <Probe />
+        <SharedChats />
+        <Page />
+      </SharedProvider>
+    </SessionProvider>,
     at,
   );
+/** Goes to that chat from the sidebar. */
+const go = (title: string) =>
+  act(async () => {
+    [...document.querySelectorAll<HTMLElement>("[aria-label='Shared chats'] a")]
+      .find((a) => a.title === title)
+      ?.click();
+  });
+/** The hub has it, and the answer is lost on the way. */
+const loses = (method: string) =>
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const response = await hub(url, init);
+    if (init?.method === method) throw new TypeError("Failed to fetch");
+    return response;
+  });
 /** What the router shows. */
 function Page() {
   const { pathname } = useLocation();
@@ -230,21 +260,151 @@ describe("a shared chat", () => {
 
   it("shows it as on its way until the hub has it, once", async () => {
     let take = () => {};
+    let key = "";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (init?.method === "POST") await new Promise<void>((resolve) => (take = resolve));
+      if (init?.method === "POST") {
+        key = JSON.parse(String(init.body)).key;
+        await new Promise<void>((resolve) => (take = resolve));
+      }
       return hub(url, init);
     });
     await open();
     await type(box(), "It is.");
     await press("button", "Send");
     expect(said().at(-1)).toBe("You It is. Sending");
+    // Said once it stands there, and not twice: this would tell it as another one.
+    const going = document.querySelector("[aria-live=off]");
+    expect(going?.textContent).toContain("It is.");
     // Word of it can come before the hub's own answer does.
-    chats[0].said.push({ person: "ada", text: "It is." });
+    chats[0].said.push({ person: "ada", text: "It is.", key });
     await Line.last.says("s1");
     expect(said().slice(3)).toEqual(["You It is."]);
-    chats[0].said.pop();
     await act(async () => take());
     expect(said().slice(3)).toEqual(["You It is."]);
+  });
+
+  it("sends one after another, so that they stand as they were written", async () => {
+    const takes: (() => void)[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => takes.push(resolve));
+      return hub(url, init);
+    });
+    await open();
+    for (const words of ["One", "One", "Two"]) {
+      await type(box(), words);
+      await press("button", "Send");
+    }
+    expect(takes).toHaveLength(1);
+    await act(async () => takes[0]());
+    // The same words twice are two messages, and the second is still on its way.
+    expect(said().slice(3)).toEqual(["You One", "You One Sending", "You Two Sending"]);
+    await act(async () => takes[1]());
+    await act(async () => takes[2]());
+    expect(said().slice(3)).toEqual(["You One", "You One", "You Two"]);
+  });
+
+  it("takes one whose answer was lost for sent, as the chat has it", async () => {
+    await open();
+    loses("POST");
+    await type(box(), "It is.");
+    await press("button", "Send");
+    expect(said().slice(3)).toEqual(["You It is."]);
+    expect([box().value, alert()]).toEqual(["", undefined]);
+    // Nor does it join what they had begun to write since.
+    let fail = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await hub(url, init);
+      if (init?.method !== "POST") return response;
+      return new Promise<Response>((_, reject) => {
+        fail = () => reject(new TypeError("Failed to fetch"));
+      });
+    });
+    await type(box(), "Two");
+    await press("button", "Send");
+    await type(box(), "Thr");
+    await act(async () => fail());
+    expect([said().at(-1), box().value]).toEqual(["You Two", "Thr"]);
+  });
+
+  it("clears the box once the chat turns out to have it after all", async () => {
+    await open();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "POST") {
+        await hub(url, init);
+        away = true;
+      }
+      return hub(url, init);
+    });
+    await type(box(), "It is.");
+    await press("button", "Send");
+    expect([box().value, alert()]).toEqual(["It is.", "Could not send it. Try again."]);
+    away = false;
+    await Line.last.says("s1");
+    expect(said().slice(3)).toEqual(["You It is."]);
+    expect([box().value, alert()]).toEqual(["", undefined]);
+  });
+
+  it("knows one that failed again after the person looked at another chat", async () => {
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open();
+    const keys: string[] = [];
+    let fail = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method !== "POST") return hub(url, init);
+      keys.push(JSON.parse(String(init.body)).key);
+      if (keys.length > 1) return hub(url, init);
+      return new Promise<Response>((_, reject) => {
+        fail = () => reject(new TypeError("Failed to fetch"));
+      });
+    });
+    await type(box(), "It is.");
+    await press("button", "Send");
+    await go("Hiring");
+    await act(async () => fail());
+    await go("The launch");
+    expect([box().value, alert()]).toEqual(["It is.", "Could not send it. Try again."]);
+    await press("button", "Send");
+    expect([keys.length, new Set(keys).size]).toEqual([2, 1]);
+  });
+
+  it("calls someone who has not set a name as the team does, and says the day of what is older", async () => {
+    const mates = team.map((one) =>
+      one.id === "ben" ? { ...one, displayName: "", email: "b@x.y" } : one,
+    );
+    [names.ben, names.cy] = ["", ""];
+    onTestFinished(() => {
+      [names.ben, names.cy] = ["Ben", "Cy"];
+    });
+    chats[0].in.push("gone");
+    chats[0].said = [
+      { person: "ben", text: "Hello", at: "2020-03-01T10:42:00.000Z" },
+      { person: "ben", text: "It is.", byAgent: true },
+      { person: "gone", text: "Bye" },
+    ];
+    await draw(
+      <SessionProvider value={{ reload } as unknown as Session}>
+        <SharedProvider on person="ada" team={mates} chats={[]}>
+          <SharedPage id="s1" />
+        </SharedProvider>
+      </SessionProvider>,
+    );
+    expect(said()).toEqual([
+      "B b@x.y 1 Mar 2020, 10:42 Hello",
+      "b@x.y's agent 10:42 It is.",
+      "U Unnamed 10:42 Bye",
+    ]);
+    expect(people()).toEqual(["AYou", "Bb@x.y", "UUnnamed away"]);
+  });
+
+  it.each([
+    [403, "person_removed"],
+    [401, "sign_in_required"],
+  ])("closes for one who is no longer signed in to it: %s %s", async (status, code) => {
+    const page = await open();
+    ended = { status, code };
+    await Line.last.says("s1");
+    expect(reload).toHaveBeenCalled();
+    expect(page.textContent).not.toContain("When do we launch?");
   });
 
   it("puts what did not go back in the box, and sends the same once", async () => {
@@ -322,6 +482,7 @@ describe("who is in it", () => {
 
   it("whoever began it lets a teammate in, once told what they will see", async () => {
     await open();
+    await act(async () => named("button", "Invite")?.focus());
     await press("button", "Invite");
     const rows = [...document.querySelectorAll("[role=option]")].map((el) => el.textContent);
     expect(rows).toEqual(["Cy"]);
@@ -333,8 +494,9 @@ describe("who is in it", () => {
     await answer("Let Cy in");
     expect(sent).toEqual(["PUT s1/people/cy"]);
     expect(people()).toEqual(["AYou", "BBen", "CCy away"]);
-    // Nobody is left to invite.
+    // Nobody is left to invite, and the keyboard goes on where the button was no more.
     expect(named("button", "Invite")).toBeUndefined();
+    expect(document.activeElement).toBe(box());
   });
 
   it("a no lets nobody in", async () => {
@@ -395,6 +557,8 @@ describe("a chat of their own", () => {
     const [, id] = /^\/shared\/([0-9a-f-]{36})$/.exec(where) ?? [];
     expect(sent).toEqual(["POST", `PUT ${id}/people/ben`]);
     expect(works[id]).toBe("c2");
+    // The button went with its page, so the keyboard goes on in the new one.
+    await vi.waitFor(() => expect(document.activeElement).toBe(box()));
     await vi.waitFor(() => expect(listed()).toHaveLength(2));
   });
 
@@ -404,6 +568,7 @@ describe("a chat of their own", () => {
       "brief_not_shared",
       "Your brief is in this chat, and it stays yours. Start a new one to share.",
     ],
+    ["already_shared", "This chat was shared before. Start a new one to share."],
     ["conversation_not_found", "Could not share this chat. Try again."],
   ])("says why it can't be shared: %s", async (code, says) => {
     await open("/chat/c2");
@@ -412,6 +577,34 @@ describe("a chat of their own", () => {
     await press("option", "Ben");
     await answer("Let Ben in");
     expect([alert(), where]).toEqual([says, "/chat/c2"]);
+  });
+
+  it("shows that it goes on, and does not fetch back a person who went elsewhere", async () => {
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open("/chat/c2");
+    let take = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => (take = resolve));
+      return hub(url, init);
+    });
+    await press("button", "Invite a teammate");
+    await press("option", "Ben");
+    await answer("Let Ben in");
+    expect(named("button", "Sharing…")?.getAttribute("aria-disabled")).toBe("true");
+    await go("Hiring");
+    await act(async () => take());
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(where).toBe("/shared/s2");
+  });
+
+  it("whose answer was lost says that it is shared, and no more", async () => {
+    await open("/chat/c2");
+    loses("POST");
+    await press("button", "Invite a teammate");
+    await press("option", "Ben");
+    await answer("Let Ben in");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Only you see this."));
+    expect(alert()).toBeUndefined();
   });
 
   it("tried again makes no second one", async () => {
@@ -472,13 +665,13 @@ describe("the list of them", () => {
     await Line.last.says("s2");
     // The open one is being read.
     expect(listed()).toEqual(["The launch", "Hiring New"]);
-    await act(async () => {
-      [...document.querySelectorAll<HTMLElement>("nav a, li a")]
-        .find((a) => a.textContent === "Hiring New")
-        ?.click();
-    });
+    await go("Hiring");
     expect(where).toBe("/shared/s2");
     expect(listed()).toEqual(["The launch", "Hiring"]);
+    // One that they were let into meanwhile is new to them whole.
+    chats.push({ id: "s3", title: "Offsite", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await Line.last.says("s3");
+    expect(listed()).toEqual(["The launch", "Hiring", "Offsite New"]);
   });
 
   it("shows nothing and asks for nothing where the organization has none", async () => {
@@ -498,6 +691,14 @@ describe("the line that says what is new", () => {
     chats[0].said.push({ person: "ben", text: "While you were away" });
     await Line.last.open();
     expect(said().at(-1)).toContain("While you were away");
+  });
+
+  it("may die without a word, so what is here is read as the person comes back", async () => {
+    await open();
+    await Line.last.open();
+    chats[0].said.push({ person: "ben", text: "Hello?" });
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(said().at(-1)).toContain("Hello?");
   });
 
   it("is opened again once the hub has renewed who is signed in, and not over and over", async () => {

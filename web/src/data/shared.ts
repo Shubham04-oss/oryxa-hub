@@ -17,6 +17,8 @@ export type SharedMessage = {
   name: string;
   byAgent: boolean;
   text: string;
+  /** What this person's own page called it as it was sent; null for all others. */
+  key: string | null;
   at: string;
 };
 /** One as the person sees it now: who is in it, `here` with the app open, and all that was said. */

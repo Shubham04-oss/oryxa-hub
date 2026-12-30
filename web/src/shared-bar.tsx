@@ -1,12 +1,11 @@
 // The line over a conversation of the person's own: the way to let a teammate into it, or, where their
 // agent works for a shared chat, that it is private and the way back.
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactElement, useRef, useState } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { isCode } from "./data/auth.ts";
 import { newChatId } from "./data/chats.ts";
 import { beginShared, letIn } from "./data/shared.ts";
 import { SearchMenu } from "./menu.tsx";
-import { memberDisplayName } from "./pages/team.tsx";
 import { Question } from "./question.tsx";
 import { useShared } from "./shared.tsx";
 import { Button, Notice } from "./ui.tsx";
@@ -18,15 +17,21 @@ export function LetIn(props: {
   label: string;
   inside: readonly string[];
   facts: Facts;
+  /** A yes is on its way. */
+  busy?: boolean;
   onYes(person: string, name: string): void;
 }) {
-  const { person, team } = useShared();
+  const { person, team, faces } = useShared();
   const [asked, setAsked] = useState<{ id: string; name: string }>();
   const mates = (team ?? [])
     .filter(({ id }) => id !== person && !props.inside.includes(id))
-    .map((mate) => ({ id: mate.id, name: memberDisplayName(mate) }));
+    .map(({ id }) => ({ id, name: faces.get(id)?.name ?? "" }));
   if (!mates.length) return null;
-  const trigger: ReactElement = <Button small>{props.label}</Button>;
+  const trigger: ReactElement = (
+    <Button small waiting={props.busy}>
+      {props.busy ? "Sharing…" : props.label}
+    </Button>
+  );
   return (
     <>
       <SearchMenu
@@ -70,7 +75,9 @@ const whyNot = (error: unknown) =>
     ? "Your agent is still writing. Try again when it is done."
     : isCode(error, "brief_not_shared")
       ? "Your brief is in this chat, and it stays yours. Start a new one to share."
-      : "Could not share this chat. Try again.";
+      : isCode(error, "already_shared")
+        ? "This chat was shared before. Start a new one to share."
+        : "Could not share this chat. Try again.";
 
 export function SharedBar({ chatId }: { chatId?: string }) {
   return chatId ? <Bar key={chatId} chatId={chatId} /> : null;
@@ -81,28 +88,44 @@ function Bar({ chatId }: { chatId: string }) {
   const navigate = useNavigate();
   // One for this conversation, so that trying again makes no second chat.
   const id = useRef(newChatId());
-  const [failed, setFailed] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  /** `begun` when it is shared all the same. */
+  const [failed, setFailed] = useState<{ says: string; begun?: true }>();
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
   const share = async (mate: string, name: string) => {
     setFailed(undefined);
+    setBusy(true);
     try {
       await beginShared(id.current, chatId);
+      await letIn(id.current, mate).then(
+        // They may have gone elsewhere meanwhile, and the list has it.
+        () => {
+          if (isHere.current) void navigate({ to: "/shared/$id", params: { id: id.current } });
+        },
+        () =>
+          setFailed({
+            says: `Could not let ${name} in. Open the chat and invite them there.`,
+            begun: true,
+          }),
+      );
     } catch (error) {
-      return setFailed(whyNot(error));
+      setFailed({ says: whyNot(error) });
     }
+    setBusy(false);
     refresh();
-    try {
-      await letIn(id.current, mate);
-    } catch {
-      return setFailed(`Could not let ${name} in. Open the chat and invite them there.`);
-    }
-    await navigate({ to: "/shared/$id", params: { id: id.current } });
   };
   if (!on || !chats) return null;
   const chat = chats.find(({ agent }) => agent === chatId);
   if (!chat && !isListed(chatId)) return null;
   return (
     <div className="shared-bar">
-      {failed && <Notice role="alert">{failed}</Notice>}
+      {failed && (failed.begun || !chat) && <Notice role="alert">{failed.says}</Notice>}
       {chat ? (
         <>
           <p className="shared-private">
@@ -117,6 +140,7 @@ function Bar({ chatId }: { chatId: string }) {
           label="Invite a teammate"
           inside={[]}
           facts={SHARES}
+          busy={busy}
           onYes={(mate, name) => void share(mate, name)}
         />
       )}
