@@ -83,7 +83,6 @@ export function useAskOwn(
       once.upTo <= (box.letUpTo ?? 0) &&
       [...out, ...unsure].some(({ message }) => isSame(message));
     const isThere = isOnWay || (once && held.some((one) => isSame(one) && !isTheirs(one)));
-    if (once) box.letUpTo = once.upTo;
     if (!isThere) {
       // Tried again, it is not in the box as well.
       if (isSame({ text: box.now().draft })) box.put(() => ({ draft: "" }));
@@ -101,6 +100,7 @@ export function useAskOwn(
         throw new Error("no room for it");
       }
     }
+    if (once) box.letUpTo = once.upTo;
     await navigate({ to: "/chat/$id", params: { id } });
   };
 }
@@ -140,7 +140,7 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
   const conversation = standing?.conversation;
   const latest =
     standing?.state === "draft" && conversation ? { ...standing, conversation } : undefined;
-  const changed = box.answer && isChangedIn(box) ? box.answer : undefined;
+  const changed = box.answer?.isTouched ? box.answer : undefined;
   const answer = changed ?? latest;
   // Another one brings back what they changed, too: it says that there is one.
   const draft = putOff.includes((latest ?? answer)?.turn ?? "") ? undefined : answer;
@@ -160,7 +160,11 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
         <Asked
           chat={chat}
           names={names}
-          once={{ upTo: asking.at(-1)?.n ?? 0, heard: standing?.heard ?? 0 }}
+          once={{
+            upTo: asking.at(-1)?.n ?? 0,
+            // One that stopped is on its way no more, though the hub may take it for not heard.
+            heard: state === "stopped" ? Number.POSITIVE_INFINITY : (standing?.heard ?? 0),
+          }}
           onLater={() => setAskedLater(messages.at(-1)?.n ?? 0)}
         />
       )}
@@ -187,8 +191,6 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
 }
 
 const NEWER = "Your agent has a newer answer. Undo your changes to read it.";
-/** Whether the words in it are other than the answer that they were made of. */
-const isChangedIn = (box: Box) => !!box.answer && box.now().draft.trim() !== box.answer.text;
 
 const STANDS = {
   working: { says: "Your agent is working, where only you see it.", go: "See it work" },
@@ -285,7 +287,7 @@ function Draft(props: {
     if (changing) field.current?.focus();
   }, [changing]);
   const words = draft.trim();
-  const isChanged = changing && isChangedIn(box);
+  const isChanged = changing && words !== text;
   const send = () => {
     setBusy(true);
     setFailed(undefined);
@@ -293,7 +295,8 @@ function Draft(props: {
     // (`sendAnswer`, agent/lib/shared-chat.ts), and the card says so. The owner has yet to confirm it.
     sendAnswer(props.chat, { conversation, turn, ...(isChanged && { text: words }) }).then(
       () => {
-        change();
+        // They may have left meanwhile, come back and written more in it.
+        if (box.now().draft.trim() === words) change();
         props.onSent();
       },
       (error) => {
@@ -326,7 +329,10 @@ function Draft(props: {
           aria-label="The answer, to change"
           value={draft}
           readOnly={busy}
-          onChange={(event) => box.put(() => ({ draft: event.target.value }))}
+          onChange={(event) => {
+            box.answer = { ...answer, isTouched: true };
+            box.put(() => ({ draft: event.target.value }));
+          }}
         />
       ) : (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset is for fields, and this holds none.

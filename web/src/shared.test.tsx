@@ -1110,8 +1110,26 @@ describe("a teammate who asked one's own agent", () => {
     expect([await letAndLeave(), await letAndLeave()]).toEqual([1, 0]);
   });
 
+  it("goes on the next press where this tab had no room for it at first", async () => {
+    await open();
+    expect(await letAndLeave()).toBe(1);
+    chats[0].said.push({ person: "ben", text: "And the video?", asks: "ada" });
+    stands.s1 = { state: "idle", heard: 4 };
+    await Line.last.says("s1");
+    const tab = sessionStorage;
+    const setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    vi.stubGlobal("sessionStorage", { length: 0, getItem: () => null, removeItem() {}, setItem });
+    await press("button", "Let it answer");
+    expect(alert()).toBe("Could not reach your agent. Try again.");
+    vi.stubGlobal("sessionStorage", tab);
+    expect(await letAndLeave()).toBe(1);
+  });
+
   it.each([
     ["that came to nothing", { state: "stopped", heard: 4 }, []],
+    ["that failed, which the hub takes for not heard", { state: "stopped", heard: 3 }, []],
     [
       "they ask again",
       { state: "idle", heard: 4 },
@@ -1359,6 +1377,46 @@ describe("how one's own agent stands", () => {
     expect(document.activeElement).toBe(box());
     await press("button", EVERYONE);
     expect(body).toEqual({ conversation: "c1", turn: "turn_4" });
+  });
+
+  it.each([
+    ["at work again", { state: "working", heard: 4 }],
+    ["done with another", { ...draft, turn: "turn_4", text: "Another." }],
+  ])("stays under what they type, also through the words that it had: %s", async (_, stand) => {
+    stands.s1 = draft as Standing;
+    await open();
+    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    await press("button", "Change");
+    await type(words(), `${draft.text} Mine`);
+    stands.s1 = stand as Partial<Standing>;
+    await Line.last.says("s1");
+    const field = words();
+    await type(field, `${draft.text} `);
+    expect([words(), document.activeElement]).toEqual([field, field]);
+    await type(field, `${draft.text} Yours`);
+    await press("button", EVERYONE);
+    expect(body).toMatchObject({ turn: "turn_3", text: `${draft.text} Yours` });
+  });
+
+  it("keeps what they wrote in it since, where they left while it was on its way", async () => {
+    stands.s1 = draft as Standing;
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    await open();
+    await press("button", "Change");
+    await type(words(), "Mine");
+    let take = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => (take = resolve));
+      return hub(url, init);
+    });
+    await press("button", EVERYONE);
+    await go("Hiring");
+    await go("The launch");
+    await vi.waitFor(() => expect(words()?.value).toBe("Mine"));
+    await type(words(), "Mine, and more");
+    await act(async () => take());
+    await vi.waitFor(() => expect(chats[0].said.at(-1)?.text).toBe("Mine"));
+    expect(words()?.value).toBe("Mine, and more");
   });
 
   it("comes back with what they changed, put off, once there is a newer one", async () => {

@@ -248,8 +248,8 @@ export type Box = {
   unsent?: { key: string; text: string; why: string; asks?: string };
   /** Whose agent the words for a shared chat are for; unset, they are for everyone. */
   to?: string;
-  /** The answer of the person's own agent that the words in it were made of. */
-  answer?: { conversation: string; turn: string; text: string };
+  /** The answer of the person's own agent that the words in it were made of, and whether they typed there. */
+  answer?: { conversation: string; turn: string; text: string; isTouched?: boolean };
   /** The last message of a shared chat that "Let it answer" was pressed for, in the private one's box. */
   letUpTo?: number;
 };
