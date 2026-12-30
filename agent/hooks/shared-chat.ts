@@ -48,7 +48,7 @@ async function mark(
 // comes while an agent answers goes with each message they send before its next step. And where a teammate's
 // own words are what is refused, so is every message in our cloud until newer ones have pushed them out.
 // Worse would be an agent that never knows what it missed. A hub killed in the instant between the end of a
-// reply and eve saving it still loses what that one was told.
+// reply and eve saving it, or as eve takes a typed answer to a question, still loses what came with that one.
 export default defineHook({
   events: {
     "response.submitted"({ data: { deliveryId } }) {
