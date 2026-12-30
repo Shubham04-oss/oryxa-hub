@@ -71,13 +71,14 @@ export default defineHook({
       if (!runs(ctx.view, { turnId: turn }).some((run) => run.runId === runId)) return;
       // Of a message typed as the answer to a card eve keeps the answer, and drops what came with it.
       if (deliveries(ctx.view, { turnId: turn }).at(-1)?.deliveryId === answer.get()) return;
+      const { turn: before, to } = told.get();
       told.update((last) => ({
         turn,
         from: last.turn === turn ? last.from : news.from,
         to: news.to,
       }));
       await mark(ctx, (person, chat) => heard(person, chat, news.from, news.to));
-      stands(ctx);
+      if (before !== turn || to !== news.to) stands(ctx);
     },
     async "turn.settled"({ data: { turnId, outcome } }, ctx) {
       if (outcome === "completed") return stands(ctx);

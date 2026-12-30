@@ -74,6 +74,20 @@ export function saidIn(view: SessionView): { turnId: string; asked: string; answ
   });
 }
 
+/**
+ * What it is called: the first thing the person asked there. Not the private chat's title, which may be
+ * the name of a file of theirs.
+ */
+const titleOf = (words: readonly Words[]) => {
+  const first = words.find(({ byAgent }) => !byAgent)?.text.split("\n")[0] ?? "";
+  return (
+    first
+      .replace(/[\s\p{Cc}]+/gu, " ")
+      .slice(0, 80)
+      .trim() || "Shared chat"
+  );
+};
+
 /** An answer goes to the chat once. Hashed, as the other members may read a message's key. */
 const answerKey = (conversation: string, turnId: string) => eventId("answer", conversation, turnId);
 
@@ -143,8 +157,8 @@ export async function begin(
   signal?: AbortSignal,
 ): Promise<void> {
   const [theirs] = await transaction(person, (query) =>
-    query<{ title: string; session_id: string | null; kind: string }>(
-      "select title, session_id, kind from conversation where id = $1",
+    query<{ session_id: string | null; kind: string }>(
+      "select session_id, kind from conversation where id = $1",
       [conversation],
     ),
   );
@@ -166,7 +180,7 @@ export async function begin(
       const own = [person.orgId, id, person.personId];
       await query(
         "insert into shared_chat (org_id, id, started_by, title) values ($1, $2, $3, $4)",
-        [...own, theirs.title],
+        [...own, titleOf(words)],
       );
       await query(
         "insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)",
@@ -425,15 +439,15 @@ export const read = (person: Person, id: string, after: number) =>
     );
     if (!chat) throw notFound();
     const people = (await peopleIn(query, id)).map((one) => ({ ...one, here: isHere(one.id) }));
-    // Who said it is what the hub saved, whatever the words claim.
+    // Who said it is what the hub saved, whatever the words claim. `key` is for whose page made it up.
     const messages = await query(
       `select m.n, m.person_id as person, p.display_name as name, m.by_agent as "byAgent", m.text,
               case when m.asks is not null then json_build_object('id', a.id, 'name', a.display_name)
-              end as asks, m.sent_at as at
+              end as asks, case when m.person_id = $3 then m.key end as key, m.sent_at as at
          from shared_chat_message m join person p on p.id = m.person_id
          left join person a on a.id = m.asks
         where m.chat_id = $1 and m.n > $2 order by m.n limit ${PAGE}`,
-      [id, after],
+      [id, after, person.personId],
     );
     return { chat, people, messages };
   });

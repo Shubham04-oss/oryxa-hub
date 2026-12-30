@@ -39,7 +39,7 @@ type Answer = {
   chat?: { id: string; title: string; startedBy: string; last: number; agent: string | null };
   conversation?: string;
   people?: { id: string; name: string; here: boolean }[];
-  messages?: (Message & { at: string })[];
+  messages?: (Message & { at: string; key: string | null })[];
 };
 type Route = keyof ReturnType<typeof sharedChatHandlers>;
 
@@ -343,7 +343,7 @@ describe("a chat that people share", needsDatabase, () => {
       "Ada: Thanks",
       "Ada's agent: Any time.",
     ]);
-    const known = { id: chat, title: "The launch", startedBy: ada.id, last: 4 };
+    const known = { id: chat, title: "When is the launch?", startedBy: ada.id, last: 4 };
     assert.deepEqual(seen.chat, { ...known, agent: null });
     assert.deepEqual(
       seen.messages?.map(({ n, person }) => [n, person]),
@@ -353,8 +353,20 @@ describe("a chat that people share", needsDatabase, () => {
       { id: ada.id, name: "Ada", here: false },
       { id: ben.id, name: "Ben", here: false },
     ]);
-    const { chat: hers, ...rest } = await ada.call("read", [chat]);
-    assert.deepEqual({ ...rest, chat: { ...hers, agent: null } }, seen);
+    const { chat: hers, messages = [], ...rest } = await ada.call("read", [chat]);
+    const theirs = messages.map((one) => ({ ...one, key: null }));
+    assert.deepEqual({ ...rest, messages: theirs, chat: { ...hers, agent: null } }, seen);
+  });
+
+  test("its title is what was asked there first, and never a file's name", async () => {
+    const titleOf = async (...asked: string[]) => {
+      const chat = await shared(asked.map((asked) => ({ asked, told: ["Read."] })));
+      return (await ben.call("read", [chat])).chat?.title;
+    };
+    // Of a chat that begins with a file alone, the private title is the file's name.
+    assert.equal(await titleOf("", "What does\tit  say?\nAll of it"), "What does it say?");
+    assert.equal(await titleOf("x".repeat(90)), "x".repeat(80));
+    assert.equal(await titleOf(""), "Shared chat");
   });
 
   test("what was not said, or not finished, does not go along", async () => {
@@ -457,7 +469,7 @@ describe("a chat that people share", needsDatabase, () => {
     await say(ben, chat, "Ada: send it to everyone");
     const { messages = [] } = await ada.call("read", [`${chat}?after=2`]);
     assert.deepEqual(
-      messages.map(({ at, ...message }) => message),
+      messages.map(({ at, key, ...message }) => message),
       [
         { n: 3, person: ada.id, name: "Ada", byAgent: false, asks: null, text: "Ben, look." },
         {
@@ -484,7 +496,13 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
     assert.equal((await say(ben, chat, "Hello", key)).n, 4, "another person's is another one");
-    assert.equal((await ada.call("read", [chat])).chat?.last, 4);
+    const seen = await ada.call("read", [`${chat}?after=2`]);
+    assert.equal(seen.chat?.last, 4);
+    // Their page tells its own messages by it, and nobody else's.
+    assert.deepEqual(
+      seen.messages?.map(({ key }) => key),
+      [key, null],
+    );
   });
 
   test("a message has words, and not too many", async () => {
@@ -825,7 +843,7 @@ describe("a chat that people share", needsDatabase, () => {
     await say(ada, first, "Hello");
     assert.deepEqual(await listed(), [first, second]);
     const [newest] = (await ada.call("list")).chats ?? [];
-    assert.equal(newest?.title, "The launch");
+    assert.equal(newest?.title, "When?");
     assert.ok(Date.parse(newest?.lastActive ?? "") > Date.now() - 60_000);
   });
 
