@@ -6,7 +6,7 @@ import { type Query, transaction } from "#lib/db.ts";
 import { eventId } from "#lib/events.ts";
 import { kept } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
-import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 
 // A chat that people of one organization share (docs/schema.md, `shared_chat`). Who may see it is the
 // database's to decide: every query here runs as the person who asks, and finds nothing of a chat that
@@ -49,10 +49,13 @@ function answersIn(view: SessionView): Map<string, string> {
 }
 
 /**
- * What a private chat says, a turn at a time: what the person asked, and the answer once it is whole.
- * The agent's steps, any file and the hub's own notes stay private.
+ * What a private chat says, a turn at a time: what the person asked, what their main agent passed on to
+ * this one, and the answer once it is whole. The agent's steps, any file and the hub's own notes stay
+ * private.
  */
-export function saidIn(view: SessionView): { turnId: string; asked: string; answer: string }[] {
+export function saidIn(
+  view: SessionView,
+): { turnId: string; passed: string; asked: string; answer: string }[] {
   const brought = new Map<string, string[]>();
   for (const { turnId, reply, parts = [] } of deliveries(view)) {
     // Nobody said anything in the rest of a paused reply, nor in an answer that came too late.
@@ -63,11 +66,14 @@ export function saidIn(view: SessionView): { turnId: string; asked: string; answ
   for (const { turnId } of data(view, { kind: TAKEN_BACK })) brought.delete(turnId ?? "");
   const answers = answersIn(view);
   return turns(view).flatMap(({ turnId }) => {
-    const asked = brought.get(turnId);
-    if (!asked) return [];
+    const said = brought.get(turnId);
+    if (!said) return [];
+    const words = (byAgent: boolean) =>
+      kept(said.filter((text) => text.startsWith(FROM_AGENT) === byAgent).join("\n\n")).trim();
     return {
       turnId,
-      asked: kept(asked.join("\n\n")).trim(),
+      passed: words(true),
+      asked: words(false),
       answer: answers.get(turnId) ?? "",
     };
   });
@@ -128,7 +134,10 @@ export async function begin(
   if (view && activeTurn(view)) {
     throw refuse(409, "still_writing", "Your agent is still writing there.");
   }
-  const words = (view ? saidIn(view) : []).flatMap(({ turnId, asked, answer }) => [
+  const words = (view ? saidIn(view) : []).flatMap(({ turnId, passed, asked, answer }) => [
+    ...(passed
+      ? [{ key: eventId("passed", conversation, turnId), text: passed, byAgent: true }]
+      : []),
     ...(asked
       ? [{ key: eventId("asked", conversation, turnId), text: asked, byAgent: false }]
       : []),

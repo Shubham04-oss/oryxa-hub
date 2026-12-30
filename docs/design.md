@@ -83,17 +83,19 @@ is told of them with each turn: name, id, job, and whether one is off. The work 
 agent's own, listed like any other, on the seat the person's own turn has: their own plan, or our cloud,
 where it is one more paid turn. There it follows its own job, instructions and permission, and its cards
 and questions are its own. The hub says whose words the work is ("From the main agent:"), so that nothing
-in it counts as said by the person: an address in it is asked about first.
+in it counts as said by the person: an address in it is asked about first, memory learns nothing from it,
+and in a chat that is shared it stands as their agent's.
 
 - **Waiting takes no place.** The call is a workflow that waits on a hook, so it holds none of the hub's
   few places for a step. `agent/hooks/asked.ts` ends the wait as that turn settles: with its last words, up
   to 20,000 characters, or with why there are none: it was stopped, it asked the person something, or it
   could not finish. After half an hour the call ends by itself, and the work goes on in its own chat.
-- **Stopping the main agent's reply stops the work too.** Only that first turn is tied to the call: what the
-  person says in the other chat later is between them and that agent.
+- **Stopping the main agent's reply stops the work too,** also while the other chat still begins. Only that
+  chat's first turn is tied to the call: what the person writes there while it runs is part of it, and what
+  they say later is between them and that agent.
 - **They can write on meanwhile.** eve then lets the call run on as a task, and answers. On a Mac its notes
   on that are told as the hub's word (`askedIn` in `agent/lib/mac-model.ts`), and what the call came to is
-  the next thing asked, in the same reply.
+  the next thing asked, in the same reply. If a stop ended it first, the next message says so.
 
 Known limits: a Mac that falls asleep during the work finishes it for that chat, not for the call; and the
 main chat does not show that the other agent waits for a yes, which the Inbox does.

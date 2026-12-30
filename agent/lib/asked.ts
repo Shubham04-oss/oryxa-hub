@@ -2,7 +2,7 @@
 // it is in, and how that chat's first turn finds the call that waits for it (agent/hooks/asked.ts).
 import { eventId } from "#lib/events.ts";
 
-/** On the caller of that first turn alone, set by the hub: what the person says there later is theirs. */
+/** On the caller who began that chat, which the hub alone sets, and on its first turn. */
 export const ASKED_BY = "asked_by";
 
 /** What the call that waits is told as that turn ends. */

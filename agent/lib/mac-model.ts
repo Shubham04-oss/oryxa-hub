@@ -71,13 +71,15 @@ const NOT_THEM = "From the hub, not from the person:";
 /** What the Mac is asked once such a call is done, or is told beside another call's answer. */
 const ENDED = `${NOT_THEM} a call of yours that still ran is done now, and its <task_result> says what it came to. Tell them what matters of it, without saying again what you have said.`;
 
-/** The hub's word on the calls that still run, from eve's note on them: the Mac took each as broken off. */
-function stillRuns(note: string) {
-  const names = [...note.matchAll(/ tool="([^"]*)" status="working"/g)].map(([, name]) => name);
-  return names.length
-    ? `${NOT_THEM} ${names.join(", ")}, which you called before their newest message, was not stopped. It still runs, and you are told here what it comes to once it is done. Do not call it again for that, and do not guess.`
-    : "";
-}
+/** eve's answer to a call that goes on by itself: by its id, which begins with the tool's name. */
+const STARTED = /^Started task ([\w-]+)\. Its result will arrive in a <task_result> message\./;
+const toolOf = (id: string) => id.replace(/-[^-]*$/, "");
+/** The hub's word on calls that the Mac took as broken off when the person wrote. */
+const STILL_RUNS =
+  "which you called before their newest message, was not stopped. It still runs, and you are told here what it comes to once it is done. Do not call it again for that, and do not guess.";
+/** And on those of them that ended without a word on what they came to. */
+const RAN_NO_MORE =
+  "which still ran when you were last told of it, was stopped before it was done. Nothing more comes of it, though what it did by then may stand.";
 
 const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
@@ -293,8 +295,11 @@ export function askedIn(
   let answered: Answered | undefined;
   let catalog = "";
   let recalled = "";
-  /** What was last told of calls that still run. */
-  let running = "";
+  /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
+  const running = new Set<string>();
+  const toldOf = new Set<string>();
+  /** The hub's words on them, which go with the person's next message. */
+  let notes: string[] = [];
   /** What calls that went on meanwhile came to, while nothing answers that yet. */
   let ended: string[] = [];
   let at = 0;
@@ -313,20 +318,34 @@ export function askedIn(
       }
       if (isTaskNote(text)) {
         if (!RUNNING.test(text)) continue;
-        const now = stillRuns(text);
-        // With their message, which comes next.
-        if (now && now !== running) said.push({ at: at + 1, who: "agent", text: now });
-        running = now;
+        const now = [...text.matchAll(/<task id="([^"]*)"[^>]* status=/g)].map(([, id = ""]) => id);
+        const tell = (ids: string[], how: string) => {
+          if (ids.length) notes.push(`${NOT_THEM} ${ids.map(toolOf).join(", ")}, ${how}`);
+        };
+        const gone = [...running].filter((id) => !now.includes(id));
+        tell(gone, RAN_NO_MORE);
+        tell(
+          now.filter((id) => !toldOf.has(id)),
+          STILL_RUNS,
+        );
+        for (const id of gone) running.delete(id);
+        for (const id of now) {
+          running.add(id);
+          toldOf.add(id);
+        }
         continue;
       }
       at++;
       if (isResult(text)) {
+        for (const [, id = ""] of text.matchAll(/<task_result id="([^"]*)"/g)) running.delete(id);
         ended.push(text);
         said.push({ at, who: "agent", text });
         continue;
       }
       if (latest) said.push(latest);
       latest = undefined;
+      for (const note of notes) said.push({ at, who: "agent", text: note });
+      notes = [];
       if (isFromOthers(text)) {
         // Never as the person's own message, whose web addresses the Mac opens unasked, nor in `about`,
         // which is instructions. "agent" is the one other that the Mac app knows.
@@ -341,6 +360,8 @@ export function askedIn(
         const call = part.type === "tool-result" && calls.get(part.toolCallId);
         if (!call) continue;
         const { output } = part;
+        const id = output.type === "text" && STARTED.exec(output.value)?.[1];
+        if (id) running.add(id);
         const picture = pictureAt(part.toolCallId);
         answered = {
           call,

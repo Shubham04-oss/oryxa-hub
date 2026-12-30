@@ -773,6 +773,24 @@ describe("what a prompt asks of the Mac", () => {
       { at: 3, who: "agent", text: "Noon." },
       { at: 4, who: "agent", text: result("See a.example") },
     ]);
+    // One that left the list without a result was stopped, and nothing more comes of it.
+    // Stopped during the reply to "Two", eve keeps no list from before: only that the call started.
+    const receipt = "Started task ask_agent-1. Its result will arrive in a <task_result> message.";
+    const started = [user("One"), call("c1", "c1"), answer("c1", { type: "text", value: receipt })];
+    for (const before of [meanwhile, [...started, user("Two")]]) {
+      const gone = askedIn([...before, user(none), user("Three")]);
+      assert.ok("text" in gone);
+      assert.equal(gone.text, "Three");
+      assert.deepEqual(gone.history.at(-2), { at: 3, who: "person", text: "Two" });
+      const { at, text = "" } = gone.history.at(-1) ?? {};
+      assert.equal(at, 4, "new to the Mac");
+      assert.match(text, /^From the hub, not from the person: ask_agent, .*was stopped/);
+      // Told once.
+      const then = askedIn([...before, user(none), user("Three"), agentSaid("OK"), user("Four")]);
+      assert.ok("history" in then);
+      assert.equal(then.history.filter((line) => line.text === text).length, 1);
+    }
+    assert.doesNotMatch(JSON.stringify(askedIn([...over, user("Three")])), /was stopped before/);
     // The person's newer words come first.
     for (const both of [
       [...meanwhile, user(result("In May"))],
@@ -797,6 +815,18 @@ describe("what a prompt asks of the Mac", () => {
     const long = askedIn([...meanwhile, agentSaid("Noon."), user(result("x".repeat(40_000)))]);
     assert.ok("text" in long);
     assert.match(long.history.at(-1)?.text ?? "", /^<task_result id=/);
+    // Nor do eve's notes hide what was done since the person wrote, from an agent that takes over.
+    const cloud = {
+      type: "tool-call",
+      toolCallId: "x1",
+      toolName: "web_search",
+      input: {},
+    } as const;
+    const did = [
+      ...[user("One"), { role: "assistant", content: [cloud] } as Prompt[number]],
+      ...[answer("x1", { type: "text", value: "Found" }), user(running), user(guide)],
+    ];
+    assert.match(askedIn(did).about, /Go on from there.+\n- web_search: done$/);
     // Nor is any of it what they took back.
     assert.deepEqual(withStopped([...meanwhile, user(running), user(`${UNREAD} 1`)]), [
       ...began,
@@ -807,6 +837,7 @@ describe("what a prompt asks of the Mac", () => {
     const said = readFileSync(join(eve, "dist/src/execution/tasks/render.js"), "utf8");
     for (const words of [
       ...['=`Tasks\n- A call that returns "Started task <id>" is a task:', "=`[Tasks]`"],
+      ...["=`Started task ${", "}. Its result will arrive in a <task_result> message.`"],
       ...["=`<task_result`", "`<tasks>`", 'status="working"', '`id="${', '" tool="${'],
     ])
       assert.ok(said.includes(words), words);

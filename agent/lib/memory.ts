@@ -10,6 +10,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { recalledMemory } from "#lib/read-page.ts";
+import { FROM_AGENT } from "#lib/session-view.ts";
 
 /** AgentCore Memory settings (docs/design.md, section 4). Null when HUB_MEMORY_ID is unset. */
 export type MemorySettings = {
@@ -718,13 +719,17 @@ function cleanMessageText(
   return { role: message.role, text: joined };
 }
 
-/** Only what the person wrote in a turn's input: what memory searches by, and what it learns from. */
-export function personText(input: readonly unknown[]): string {
+/**
+ * What a turn's input says, without the framework's messages: what memory searches by. What it learns
+ * from is the person's own (`learns`), so not what their main agent wrote to this one either.
+ */
+export function personText(input: readonly unknown[], learns = false): string {
   const parts: string[] = [];
   for (const raw of input) {
     if (typeof raw !== "object" || raw === null) continue;
     const clean = cleanMessageText(raw as LooseMessage);
-    if (clean?.role === "user") parts.push(clean.text);
+    if (clean?.role !== "user" || (learns && clean.text.startsWith(FROM_AGENT))) continue;
+    parts.push(clean.text);
   }
   return parts.join("\n").trim();
 }
@@ -873,7 +878,7 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
         if (ctx.session.schedule) return;
         if (turnHandledMemory(ctx.messages)) return;
         // Their own words alone: a reply may repeat a page, an email or a file on their Mac.
-        const text = personText(ctx.turn.input);
+        const text = personText(ctx.turn.input, true);
         if (!text) return;
         try {
           await store.recordEvent(

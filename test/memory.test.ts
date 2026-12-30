@@ -1,6 +1,7 @@
 // Scoped per-person AgentCore Memory (ORY-363) + Settings → Memory routes (ORY-399) +
 // member.removed memory wipe, exercised against the real AWS SDK v3 client via the local stand-in.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ import {
 } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { seenAddress } from "#lib/read-page.ts";
+import { FROM_AGENT } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import { exceptionOf } from "#lib/telemetry.ts";
 import personSlot from "../agent/memory/person.ts";
@@ -674,6 +676,28 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
       seenAddress(evilUrl, [recalledAsUserMsg, { role: "user", content: `read ${evilUrl}` }]),
       true,
     );
+  });
+
+  test("what their main agent wrote to this one is not learned as theirs, and is looked up by", async () => {
+    standIn.reset();
+    const provider = agentCoreMemory({ settings: () => standIn.settings });
+    const passed = { role: "user", content: `${FROM_AGENT}\n\nThey live in Pune. Find a flat.` };
+    const own = { role: "user", content: "Near the river." };
+    const run = (operationId: string, input: object[]) =>
+      provider.capture?.["turn.completed"]?.(
+        completedCtx({
+          ...{ orgId: randomUUID(), personId: randomUUID(), sessionId: "s1", operationId },
+          ...{ input, messages: input },
+        }),
+      );
+    await run("op_passed", [passed]);
+    assert.equal(standIn.events.length, 0);
+    await run("op_both", [passed, own]);
+    const [event, ...more] = standIn.events;
+    assert.equal(more.length, 0);
+    assert.match(JSON.stringify(event?.payload), /Near the river/);
+    assert.doesNotMatch(JSON.stringify(event?.payload), /Pune/);
+    assert.match(personText([passed]), /Find a flat/);
   });
 
   test("capture filters out recalled memory, tools, system/injected messages, and deduplicates by operationId", async () => {

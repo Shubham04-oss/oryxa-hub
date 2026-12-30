@@ -7,7 +7,7 @@ import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { askFirst } from "#lib/permission.ts";
-import { FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -30,7 +30,8 @@ type Route = keyof ReturnType<typeof sharedChatHandlers>;
 
 /** eve's events of a session, a turn at a time: what was asked, what was told, and how it ended. */
 type Turn = {
-  asked?: string;
+  /** Two are a message, and one written while it was answered. */
+  asked?: string | [string, string];
   told?: string[];
   outcome?: string | null;
   /** What eve keeps of how its last model call ended. */
@@ -49,7 +50,7 @@ function sessionOf(turns: Turn[]): ReceivedEvent[] {
       ["turn.started", { turnId, cause: { deliveryId }, follows: n ? `turn_${n - 1}` : null }],
       [
         "delivery.consumed",
-        { deliveryId, turnId, parts: asked === undefined ? [] : [{ kind: "text", text: asked }] },
+        { deliveryId, turnId, parts: [asked ?? []].flat().map((text) => ({ kind: "text", text })) },
       ],
       ...(takenBack
         ? [
@@ -244,6 +245,21 @@ describe("a chat that people share", needsDatabase, () => {
     ]);
     const { chat: hers, ...rest } = await ada.call("read", [chat]);
     assert.deepEqual({ ...rest, chat: { ...hers, agent: null } }, seen);
+  });
+
+  test("work that their main agent gave is not shared as the person's words", async () => {
+    const work = `${FROM_AGENT}\n\nSum up the lease.`;
+    const chat = await shared([
+      { asked: work, told: ["It ends in May."] },
+      { asked: [work, "The one for the flat."], told: ["In June."] },
+    ]);
+    assert.deepEqual(said(await ben.call("read", [chat])), [
+      `Ada's agent: ${work}`,
+      "Ada's agent: It ends in May.",
+      `Ada's agent: ${work}`,
+      "Ada: The one for the flat.",
+      "Ada's agent: In June.",
+    ]);
   });
 
   test("what was not said, or not finished, does not go along", async () => {

@@ -19,14 +19,20 @@ async function give(ctx: WorkflowStepToolContext, input: Work, token: string) {
   if (!person || !caller) throw new FatalError("Only a signed-in person's agent can do this.");
   const agents = await agentsOf(person);
   const one = meantAgent(agents, input);
-  if (!one || one.kind === "main" || one.paused) throw new FatalError(noSuchAgent(agents));
+  // Whether it may be given work at all is the tool's policy, which eve asks again after a yes.
+  if (!one) throw new FatalError(noSuchAgent(agents));
   const auth = {
     ...caller,
     attributes: { ...caller.attributes, agent_id: one.id, [ASKED_BY]: token },
   };
   await ctx
     .to(hub, { chat: askedChat(token), agent: one.id, title: input.task })
-    .send(`${FROM_AGENT}\n\n${input.task}`, { auth, context: [PASSED_ON], idempotencyKey: token });
+    .send(`${FROM_AGENT}\n\n${input.task}`, {
+      auth,
+      context: [PASSED_ON],
+      idempotencyKey: token,
+      metadata: { [ASKED_BY]: token },
+    });
   return one.name;
 }
 
@@ -46,9 +52,11 @@ export async function giveWork(input: Work, ctx: WorkflowToolContext) {
   using end = createHook<AskedEnd>({ token });
   await end.getConflict();
   const agent = await give(ctx, input, token);
-  const stopped = new Promise<"stopped">((resolve) =>
-    ctx.abortSignal.addEventListener("abort", () => resolve("stopped"), { once: true }),
-  );
+  const stopped = new Promise<"stopped">((resolve) => {
+    // It can have come while that chat was still beginning.
+    if (ctx.abortSignal.aborted) resolve("stopped");
+    else ctx.abortSignal.addEventListener("abort", () => resolve("stopped"), { once: true });
+  });
   const late = sleep("30m").then(() => "late" as const);
   const how = await Promise.race([end, stopped, late]);
   if (how === "stopped") {
