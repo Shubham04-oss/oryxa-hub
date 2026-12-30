@@ -12,8 +12,20 @@ import {
   WebContentsView,
   webContents,
 } from "electron";
-import type { BrowseAnswer, PageStep } from "../../agent/lib/mac-link.ts";
-import { act as actOn, answers, DOWNLOAD, GONE, onPage, Refused, read } from "./agent-page.ts";
+import { type BrowseAnswer, type PageStep, partly, placeOf } from "../../agent/lib/mac-link.ts";
+import {
+  act as actOn,
+  answers,
+  BETWEEN_MS,
+  DOWNLOAD,
+  GONE,
+  LEADS_MS,
+  onPage,
+  Refused,
+  read,
+  type Send,
+  scrollDown,
+} from "./agent-page.ts";
 import {
   isPublic,
   isTheirs,
@@ -25,6 +37,7 @@ import {
   webPage,
 } from "./browsing.ts";
 import { openGate } from "./gate.ts";
+import { changes, cut } from "./page-text.ts";
 import { isRect, type Rect } from "./rules.ts";
 
 /** Whose page it is: the person's own, or their agent's. */
@@ -53,6 +66,14 @@ const IDLE_MS = 30 * 60_000;
 /** One step of the agent's, whatever the page does. Under what the hub waits (agent/lib/mac-link.ts). */
 const STEP_MS = 40_000;
 const NOBODY = "Nobody is signed in to the app on the Mac now.";
+
+/** A page as it was read. */
+type Read = { url: string; title: string; text: string };
+/** One with no more on it than this may be about to go on to another by itself, as after a sign-in. */
+const BARE = 200;
+/** Told with how many of several steps were done: agent/lib/browser.ts has the words for one alone. */
+const SLOW = "The page took too long. Look at it again.";
+const FAILED = "That did not work in the browser. Look at the page again.";
 
 /** One of the two pages. */
 type Tab = { view?: WebContentsView; url: string; failed: boolean };
@@ -204,16 +225,23 @@ export function macBrowser({
       tabs[whose].url = to;
       changed();
     });
+    // There is no way back to the blank one an agent's page begins with, once another has come or failed to.
+    const dropBlank = () => {
+      const { navigationHistory: past } = page;
+      if (past.length() > 1 && past.getEntryAtIndex(0).url === "about:blank") past.clear();
+    };
     // The address is said once the page is there: one that a rule stopped never is.
     page.on("did-navigate", (_event, to) => {
       if (to === "about:blank") return;
       Object.assign(tabs[whose], { url: to, failed: false });
+      dropBlank();
       changed();
     });
     page.on("did-fail-load", (_event, code, _words, to, isMainFrame) => {
       // -3: another page took its place, or it became a download.
       if (!isMainFrame || code === -3) return changed();
       Object.assign(tabs[whose], { url: to, failed: true });
+      dropBlank();
       changed();
     });
     page.on("render-process-gone", () => {
@@ -293,11 +321,12 @@ export function macBrowser({
     if (view && win && !win.isDestroyed()) {
       win.contentView.removeChildView(view);
       const focused = webContents.getFocusedWebContents();
-      if (!focused || focused === view.webContents) win.webContents.focus();
+      // Not while the person is in another app: this one would come to the front.
+      if (win.isFocused() && (!focused || focused === view.webContents)) win.webContents.focus();
     }
     if (whose === "agent") {
       clearTimeout(idle);
-      chat = undefined;
+      chat = given = undefined;
       aside?.destroy();
       aside = undefined;
     }
@@ -320,6 +349,8 @@ export function macBrowser({
 
   /** The hub's chat whose page it is: no other one reads it, or acts on it. */
   let chat: string | undefined;
+  /** What that chat last got of it to read, whole. */
+  let given: Read | undefined;
   let idle: NodeJS.Timeout | undefined;
   /** A step under way there, and whether it began a download, which none of its steps may. */
   let atWork: { download: boolean } | undefined;
@@ -337,48 +368,113 @@ export function macBrowser({
       throw new Refused(
         "Only the person opens that address: it is the hub’s own, or on their Mac or its network.",
       );
+    // Another chat's page goes, with the way back to it: this one may never come, and leave that one there.
+    const [showed, old] = [shown, tabs.agent.view?.webContents];
+    if (old && chat !== session) {
+      forget("agent");
+      old.close();
+    }
     chat = session;
     // Nothing of theirs is taken away: their own page goes on showing.
-    if (!tabs.person.view) shown = "agent";
+    if (!tabs.person.view || showed === "agent") shown = "agent";
     // Someone else may be signed in by then, or nobody.
     const go = async () => whose === person && load(to, own, "agent");
     if (tabs.agent.view) return go;
     // One that never held a page can't be told how to treat its first: a blank one goes before.
     tabs.agent.view = create(own, "agent");
+    // At once, so that the panel does not blink where it takes another chat's place.
+    tabs.agent.url = to;
+    draw();
     const { webContents: page } = tabs.agent.view;
     await page.loadURL("about:blank").catch(() => undefined);
     if (whose !== person) throw new Refused(NOBODY);
-    return async () => {
-      await go();
-      if (!page.isDestroyed()) page.navigationHistory.clear();
-      changed();
+    return go;
+  }
+
+  /** How many of several steps asked for at once were done, for the agent to hear if the rest goes wrong. */
+  let done = 0;
+
+  /**
+   * Does what is asked of the page, one thing after the other. Says how many were left out, as another page
+   * came: they were asked for the one that was there, and a thing there can have the same name.
+   */
+  async function doAll(
+    { act, more = [] }: Extract<PageStep, { do: "act" }>,
+    page: Electron.WebContents,
+    stopped: AbortSignal,
+    send: Send,
+    settled: (quiet: number) => Promise<unknown>,
+    leaves: () => boolean,
+  ): Promise<number> {
+    const acts = [act, ...more];
+    const place = placeOf(page.getURL());
+    let [nth, gone] = [0, false];
+    const stays = (here = page.getURL()) => {
+      gone = nth > 0 && (leaves() || placeOf(here) !== place);
+      return !gone;
     };
+    for (const one of acts) {
+      try {
+        if (nth > 0) await settled(BETWEEN_MS);
+        if (!stays()) return acts.length - nth;
+        if (atWork?.download) throw new Refused(DOWNLOAD);
+        await actOn(send, one, () => page.getURL(), stays);
+      } catch (error) {
+        if (stopped.aborted || (!gone && stays())) throw error;
+        return acts.length - nth;
+      }
+      nth++;
+      if (more.length > 0) done = nth;
+    }
+    return 0;
   }
 
   async function doStep(step: PageStep, session: string, stopped: AbortSignal) {
+    done = 0;
     stopped.throwIfAborted();
-    const goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
+    let goes = step.do === "open" ? await openForAgent(step.url, session) : undefined;
     const page = tabs.agent.view?.webContents;
     if (!page || chat !== session || (!goes && page.isCrashed())) throw new Refused(GONE);
+    if (step.do === "back") {
+      const { navigationHistory: past } = page;
+      if (!past.canGoToOffset(-1)) throw new Refused("There is no page before this one.");
+      goes = async () => past.goToOffset(-1);
+    }
     clearTimeout(idle);
     const mine = { download: false };
     atWork = mine;
     try {
-      return await onPage(page, stopped, goes, async (send, settled) => {
-        if (step.do === "act") await actOn(send, step.act, () => page.getURL());
-        for (let tries = 1; ; tries++) {
-          await settled();
+      return await onPage(page, stopped, goes, async (send, settled, leaves) => {
+        const undone =
+          step.do === "act" ? await doAll(step, page, stopped, send, settled, leaves) : 0;
+        if (step.do === "scroll") await scrollDown(send);
+        for (let [tries, waits] = [1, 0]; ; ) {
+          const came = await settled();
           if (mine.download) throw new Refused(DOWNLOAD);
+          let seen: Read;
           try {
-            const { text, truncated } = await read(send);
-            // As much as the hub takes of each.
-            const url = page.getURL().slice(0, 20_000);
-            const title = page.getTitle().slice(0, 1_000);
-            return { url, title, text, truncated };
+            const text = await read(send);
+            seen = { url: page.getURL(), title: page.getTitle(), text };
           } catch (error) {
             // It went on to another page just then.
-            if (stopped.aborted || tries === 3) throw error;
+            if (stopped.aborted || tries++ === 3) throw error;
+            continue;
           }
+          // ponytail: a page that shows a lot at once, and what matters a moment later without fetching it,
+          // is read too early. The agent looks again.
+          const early = seen.text.length < BARE && Date.now() - came < LEADS_MS;
+          // Not for ever: one may send itself on without end.
+          if (early && waits++ < 20) continue;
+          const news = "changes" in step && given ? changes(given.text, seen.text) : undefined;
+          given = seen;
+          return {
+            // As much as the hub takes of each.
+            url: seen.url.slice(0, 20_000),
+            title: seen.title.slice(0, 1_000),
+            ...cut(news ?? seen.text),
+            ...(news !== undefined && { changes: true as const }),
+            ...(undone > 0 && { undone }),
+          };
         }
       });
     } finally {
@@ -457,14 +553,19 @@ export function macBrowser({
           return { page: await doStep(step, session, AbortSignal.any([stopped, late])) };
         } catch (error) {
           const { name, message } = error instanceof Error ? error : new Error();
-          if (error instanceof Refused) return { error: { why: "refused", words: message } };
+          const after = done;
+          const refused = (words: string): BrowseAnswer => ({
+            error: { why: "refused", words: after > 0 ? partly(after, words) : words },
+          });
+          if (error instanceof Refused) return refused(message);
           if (late.aborted || name === "TimeoutError") {
             const page = tabs.agent.view?.webContents;
             if (page && !(await answers(page))) close("agent");
-            return { error: { why: "slow" } };
+            return after > 0 ? refused(SLOW) : { error: { why: "slow" } };
           }
           // Only Chromium's code for it: the rest of what it says can hold words of the page.
           const [words = ""] = /net::ERR_[A-Z0-9_]+/.exec(message) ?? [];
+          if (after > 0) return refused(words ? `The page did not open (${words}).` : FAILED);
           return { error: { why: "failed", words } };
         }
       });

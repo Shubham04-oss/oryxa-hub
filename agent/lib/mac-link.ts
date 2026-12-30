@@ -47,8 +47,24 @@ export type Act = {
   text?: string;
   enter?: boolean;
 };
-/** One step of the agent's in the app's own Browser. */
-export type PageStep = { do: "open"; url: string } | { do: "look" } | { do: "act"; act: Act };
+/**
+ * One step of the agent's in the app's own Browser. Only an app that says `steps` knows `back`, `scroll`,
+ * `more` and `changes`: that the agent has the page it last got still before it, so what is new will do.
+ */
+export type PageStep =
+  | { do: "open"; url: string }
+  | { do: "look" }
+  | { do: "back" }
+  | { do: "scroll"; changes?: true }
+  | { do: "act"; act: Act; more?: Act[]; changes?: true };
+/**
+ * Which page an address is of, for steps asked for the one that was there: not where or how it is looked at.
+ * ponytail: a site that names its next page only after a "?" is not noticed, as a filter does the same.
+ */
+export const placeOf = (url: string) => url.replace(/\?[^#]*|#(?![/!]).*$/gs, "");
+/** What the agent is told when one of several steps did not work. */
+export const partly = (done: number, words: string) =>
+  `The first ${done === 1 ? "step is" : `${done} steps are`} done. Then: ${words}`;
 
 /** What the hub asks of the Mac. `(turn, at)` names one step of a turn: sent again, it is a replay. */
 export type Down =
@@ -152,6 +168,10 @@ const page = z.strictObject({
   // As much as agent/lib/read-page.ts gives the agent.
   text: z.string().max(50_000),
   truncated: z.boolean(),
+  /** `text` is only what is new and what is gone since the page before. */
+  changes: z.literal(true).optional(),
+  /** So many of the steps asked for were left out, as another page came. */
+  undone: z.int().min(1).optional(),
 });
 const wrong = z.discriminatedUnion("why", [
   /** The app's own words, for the agent. */
@@ -186,6 +206,8 @@ type Line = {
    * with a tool's answer: both came in one release.
    */
   browses: boolean;
+  /** Its Browser takes several steps at once, goes back and scrolls (`PageStep`). */
+  steps: boolean;
   send: (down: Down) => boolean;
   close: () => void;
 };
@@ -287,6 +309,7 @@ export function openLink(
   macKey: string,
   postRest?: PostRest,
   browses = false,
+  steps = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -318,6 +341,7 @@ export function openLink(
       const line: Line = {
         macKey,
         browses,
+        steps,
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
           if (closed) return;
@@ -478,6 +502,9 @@ export function browsesAt(person: Owner): string | undefined {
   const line = links.get(keyOf(person))?.line;
   return line?.browses ? macMark(line.macKey) : undefined;
 }
+
+/** Whether that Browser is one that takes all of `PageStep`. */
+export const takesSteps = (person: Owner) => links.get(keyOf(person))?.line?.steps === true;
 
 /**
  * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.

@@ -53,7 +53,7 @@ function states({ properties = [] }: AxNode): string {
 /** Some words, or the lines of a thing. */
 type Piece = { words: string } | { lines: string[] };
 
-export function pageText(nodes: readonly AxNode[]): { text: string; truncated: boolean } {
+export function pageText(nodes: readonly AxNode[]): string {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
 
   /** What is in a node, with the words that stand next to each other as one. */
@@ -101,8 +101,70 @@ export function pageText(nodes: readonly AxNode[]): { text: string; truncated: b
     pieces.flatMap((piece) => ("lines" in piece ? piece.lines : [`- text: ${plain(piece.words)}`]));
 
   const [root] = nodes;
-  const text = root ? linesOf(inside(root)).join("\n") : "";
-  return { text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS };
+  return root ? linesOf(inside(root)).join("\n") : "";
+}
+
+/** As much of it as the agent gets at once. */
+export const cut = (text: string) => ({
+  text: text.slice(0, MAX_CHARS),
+  truncated: text.length > MAX_CHARS,
+});
+
+/** A page this short is given whole each time. */
+const SHORT = 2_000;
+/** How much is compared at most, in pairs of lines and in letters: the whole app waits while it is. */
+const MOST_PAIRS = 1_000_000;
+const MOST_LETTERS = 400_000;
+
+/**
+ * What is new and what is gone since the page read as `before`, each with the line above it and what it
+ * is in: nothing at all when nothing is, and undefined when the whole page says it better.
+ */
+export function changes(before: string, after: string): string | undefined {
+  if (after.length < SHORT || before.length + after.length > MOST_LETTERS) return undefined;
+  const [was, is] = [before.split("\n"), after.split("\n")];
+  let top = 0;
+  while (top < was.length && top < is.length && was[top] === is[top]) top++;
+  let [wasEnd, isEnd] = [was.length, is.length];
+  while (wasEnd > top && isEnd > top && was[wasEnd - 1] === is[isEnd - 1]) {
+    wasEnd--;
+    isEnd--;
+  }
+  const [rows, wide] = [wasEnd - top, isEnd - top + 1];
+  if (rows * wide > MOST_PAIRS) return undefined;
+  /** By where one is in each: the most lines from there on that both have, in the same order. */
+  const both = new Uint16Array((rows + 1) * wide);
+  const at = (i: number, j: number) => both[(i - top) * wide + j - top] ?? 0;
+  for (let i = wasEnd - 1; i >= top; i--)
+    for (let j = isEnd - 1; j >= top; j--)
+      both[(i - top) * wide + j - top] =
+        was[i] === is[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
+
+  const said: string[] = [];
+  const deep = (line = "") => line.search(/\S/);
+  /** The lines of the page as it is now that were told, or passed over. */
+  let told = 0;
+  const tell = (what: "NEW " | "GONE", line: string, j: number) => {
+    const round: string[] = [];
+    let within = deep(line);
+    for (let k = j - 1; k >= told; k--) {
+      const holds = deep(is[k]) < within;
+      if (holds) within = deep(is[k]);
+      if (holds || k === j - 1) round.unshift(`     ${is[k]}`);
+    }
+    said.push(...round, `${what} ${line}`);
+    told = what === "GONE" ? j : j + 1;
+  };
+  for (let [i, j] = [top, top]; i < wasEnd || j < isEnd; ) {
+    const [old, now] = [was[i] ?? "", is[j] ?? ""];
+    if (i < wasEnd && j < isEnd && old === now) [i, j] = [i + 1, j + 1];
+    else if (j === isEnd || (i < wasEnd && at(i + 1, j) >= at(i, j + 1))) {
+      tell("GONE", old, j);
+      i++;
+    } else tell("NEW ", now, j++);
+  }
+  const text = said.join("\n");
+  return text.length > after.length / 2 ? undefined : text;
 }
 
 /** Everything on the page with this role and exactly this name, in its order. */

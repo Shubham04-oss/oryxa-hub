@@ -226,8 +226,10 @@ answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` head
   - A page's own `print()` does nothing there, not for the person either: "Open in your browser" is the way
     round. A frame's, that of a page it moves on to later, or `document.execCommand("print")` can still bring
     up the Mac's print box.
-  - Each of its steps ends within 40 seconds. A page that stopped answering by then is closed, so that it
-    holds up nothing after it.
+  - Several steps at once are for the page they were asked for: each is checked as one alone is, and the rest
+    are left out when one is refused or another page comes.
+  - Each of its steps ends within 40 seconds, a list of them included. A page that stopped answering by then
+    is closed, so that it holds up nothing after it.
   - Both pages share the person's sign-ins, so the agent sees what they are signed in to in the Browser.
   - Any program on this Mac can use that small proxy, for no more than it could reach by itself. A call a
     stranger's page makes can knock on a typed address through it, but say nothing of its own there.
@@ -291,8 +293,8 @@ pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile p
 ```
 
 Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
-`test:electron`, never at `check`. CI runs both. `PART=person`, `PART=agent` or `PART=guards` runs one
-part of the Electron checks, so that all three can run at once.
+`test:electron`, never at `check`. CI runs both. `PART=person`, `agent`, `steps` or `guards` runs one
+part of the Electron checks, so that all four can run at once.
 
 ## Build
 

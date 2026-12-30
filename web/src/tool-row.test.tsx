@@ -373,6 +373,28 @@ describe("tool row", () => {
       text: "Typed “2 vCPU” in “Filter”",
       icon: "keys",
     });
+    // And every one of several steps it did at once.
+    const form = call({
+      callId: "f",
+      name: "browser_act",
+      label: "Typed in “Name” and 3 more steps",
+      state: "completed",
+      input: {
+        ...{ site: "hetzner.com", action: "type", name: "Name", text: "Ada" },
+        more: [
+          { action: "select", name: "Size", text: "Large" },
+          { action: "type", name: "Note", text: "" },
+          { action: "click", name: "Next" },
+        ],
+      },
+    });
+    expect(toolRow([opened, form], false)?.steps[1]).toMatchObject({
+      text: "Typed “Ada” in “Name”, chose “Large” in “Size”, typed in “Note”, clicked “Next”",
+      icon: "keys",
+    });
+    expect(toolRow([{ ...form, output: { undone: 2 } } as Part], false)?.steps[0]).toMatchObject({
+      text: "Typed “Ada” in “Name”, chose “Large” in “Size”",
+    });
     const refused = call({
       callId: "n",
       name: "browser_act",

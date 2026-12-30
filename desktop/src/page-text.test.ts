@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AxNode, filledIn, isDots, pageText, things } from "./page-text.ts";
+import { type AxNode, changes, cut, filledIn, isDots, pageText, things } from "./page-text.ts";
 
 type Tree = [role: string, name?: string, more?: Partial<Ax> | Tree[], children?: Tree[]];
 type Ax = { value: unknown; ignored: boolean } & Record<string, unknown>;
@@ -42,7 +42,7 @@ test("a page reads as its things, by role and name, and its words", () => {
     ["list", "", [["listitem", "", { level: 1 }, [["ListMarker", "• "], words("One")]]]],
   );
   assert.equal(
-    pageText(page).text,
+    pageText(page),
     [
       "- navigation:",
       '  - link "Docs"',
@@ -74,21 +74,21 @@ test("a list to choose from says its choices, and which one is taken", () => {
     ],
   ]);
   assert.equal(
-    pageText(page).text,
+    pageText(page),
     '- combobox "Size": Small\n  - option "Small" [selected]\n  - option "Large"',
   );
 });
 
 test("words that differ from a thing's name are not lost", () => {
   const page = nodes(["link", "Read about pricing", [words("More")]], ["button", ""]);
-  assert.equal(pageText(page).text, '- link "Read about pricing": More\n- button ""');
+  assert.equal(pageText(page), '- link "Read about pricing": More\n- button ""');
 });
 
 test("a long page is cut, and says so", () => {
-  const long = pageText(nodes(words("a".repeat(60_000))));
+  const long = cut(pageText(nodes(words("a".repeat(60_000)))));
   assert.equal(long.text.length, 50_000);
   assert.equal(long.truncated, true);
-  assert.equal(pageText(nodes(words("short"))).truncated, false);
+  assert.equal(cut(pageText(nodes(words("short")))).truncated, false);
 });
 
 test("a thing is found by its role and its whole name, in the page's order", () => {
@@ -117,6 +117,63 @@ test("a filled-in password shows, wherever on the page it is", () => {
 test("a date or a time is a box to type in, without its parts", () => {
   const parts: Tree[] = [["spinbutton", "Month"], words("/"), ["spinbutton", "Day"]];
   const page = nodes(["Date", "Day", { value: "2026-01-31" }, parts], ["DateTime", "Month", parts]);
-  assert.equal(pageText(page).text, '- textbox "Day": 2026-01-31\n- textbox "Month"');
+  assert.equal(pageText(page), '- textbox "Day": 2026-01-31\n- textbox "Month"');
   assert.equal(things(page, "textbox", "Day").length, 1);
+});
+
+/** A page long enough that sending all of it again is a waste. */
+const shop = (cart: number, rows: string[]) =>
+  [
+    '- navigation "Main":',
+    '  - link "Home"',
+    `  - link "Cart (${cart})"`,
+    "- list:",
+    ...rows.flatMap((row) => ["  - listitem:", `    - link "${row}"`, `    - button "Add ${row}"`]),
+    '- button "More"',
+  ].join("\n");
+const rows = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, n) => `Chair number ${from + n}`);
+
+test("after a step, only what is new or gone is told, and where on the page that is", () => {
+  const before = shop(0, rows(0, 60));
+  assert.equal(
+    changes(before, shop(1, [...rows(0, 60), "Table"])),
+    [
+      '     - navigation "Main":',
+      '       - link "Home"',
+      'GONE   - link "Cart (0)"',
+      'NEW    - link "Cart (1)"',
+      "     - list:",
+      '         - button "Add Chair number 59"',
+      "NEW    - listitem:",
+      'NEW      - link "Table"',
+      'NEW      - button "Add Table"',
+    ].join("\n"),
+  );
+  assert.equal(changes(before, before), "");
+});
+
+test("a list in another order is a change too", () => {
+  const [first = "", second = "", ...rest] = rows(0, 60);
+  const said = changes(shop(0, [first, second, ...rest]), shop(0, [second, first, ...rest]));
+  assert.match(said ?? "", /^GONE .*Chair number [01]"$/m);
+  assert.match(said ?? "", /^NEW .*Chair number [01]"$/m);
+});
+
+test("a small page, or one that is mostly new, is given whole", () => {
+  assert.equal(changes('- button "Pick"', '- button "Picked"'), undefined);
+  assert.equal(changes(shop(0, rows(0, 60)), shop(0, rows(100, 160))), undefined);
+  // More to compare than is worth it: a page could keep the whole app waiting.
+  const many = (word: string) => Array.from({ length: 5_000 }, (_, n) => `- ${word} ${n}`);
+  const turned = [...many("text: a")].reverse();
+  const began = Date.now();
+  assert.equal(changes(many("text: a").join("\n"), turned.join("\n")), undefined);
+  assert.ok(Date.now() - began < 200);
+  // Nor by few lines that are long, and differ only at their ends.
+  const long = (end: string) =>
+    Array.from(
+      { length: 50 },
+      (_, n) => `- text: ${"a".repeat(10_000)} ${n} ${n === 7 ? end : ""}`,
+    );
+  assert.equal(changes(long("x").join("\n"), long("y").join("\n")), undefined);
 });

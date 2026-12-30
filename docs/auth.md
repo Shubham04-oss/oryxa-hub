@@ -274,7 +274,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   `ask`, the person is asked once per site per conversation (`askOncePerSite`). The yes is remembered
   where the person's answer lands, for that person and that host, and the tool acts only while the
   page is on the site the call names: it holds the very thing it checked, so a page that moves on
-  mid-step takes no click or key with it. Passwords, codes and cards are the person's to type: the
+  mid-step takes no click or key with it. One call may name several steps on that one site (ORY-425): the
+  card shows every one of them, each is checked as if it came alone, and the first that is refused ends
+  it. More than fits on Slack's card is refused, since the end of it would not be seen. Passwords, codes and cards are the person's to type: the
   daemon refuses the fields a site marks as such, and reads no page while one is filled in. Leaving
   the last "Pay" or "Send" to the person is an instruction, not a lock.
 - The mouse and the keys (`computer`, ORY-412) follow the same rules, and share the yes: one per site per

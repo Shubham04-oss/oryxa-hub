@@ -120,7 +120,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       for await (const chunk of request) chunks.push(chunk);
       // CBOR keeps strings as plain UTF-8, so the event is in there as it was written.
       const sent = Buffer.concat(chunks).toString("utf8");
-      events.push(JSON.parse(sent.slice(sent.indexOf('{"id"'), sent.lastIndexOf("}}") + 2)));
+      const from = sent.indexOf('{"id"');
+      // The first "}}" ends it: the time sent after it is raw bytes, which now and then hold one too.
+      events.push(JSON.parse(sent.slice(from, sent.indexOf("}}", from) + 2)));
       response.writeHead(200, {
         "content-type": "application/cbor",
         "smithy-protocol": "rpc-v2-cbor",

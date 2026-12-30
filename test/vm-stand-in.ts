@@ -712,6 +712,7 @@ export async function startVmStandIn(
       vm.page = {
         ...vm.page,
         text: `${vm.page.text}\n- status "${String(body.action)}:${String(body.name)}"`,
+        ...(body.name === "Next" && { url: new URL("/next", vm.page.url).href }),
       };
       sendJson(res, 200, { ok: true, ...vm.page });
       return;

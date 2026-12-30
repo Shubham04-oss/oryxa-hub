@@ -30,6 +30,7 @@ import {
   openLink,
   type PostRest,
   type Step,
+  takesSteps,
   turnOver,
   type Up,
   upBody,
@@ -1006,6 +1007,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       ...caller.attributes,
       mac_browser: macMark(KEY),
     });
+    assert.equal(takesSteps(person), false);
     // A message from elsewhere is for elsewhere: they are not at this Mac.
     assert.equal(asking({ cookie }), caller);
     assert.equal(asking({ cookie, "x-oryxa-mac": OTHER_KEY }), caller);
@@ -1031,6 +1033,24 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(await answer(headers, { id, error: { why: "refused", words: "No." } }), 200);
     assert.deepEqual(await seen, { error: { why: "refused", words: "No." } });
     await mac.leave();
+
+    const newer = await dial({
+      ...headers,
+      ...{ "x-oryxa-can": "browse", "x-oryxa-browse": "steps" },
+    });
+    assert.deepEqual(asking(headers).attributes, {
+      ...caller.attributes,
+      mac_browser: macMark(KEY),
+    });
+    assert.equal(takesSteps(person), true);
+    const some = browseOnMac(person, macMark(KEY), "ses_a", LOOK, never());
+    const there = macOn(newer.body as ReadableStream<Uint8Array>);
+    await settle();
+    const page = { ...PAGE, changes: true, undone: 2 } as const;
+    assert.equal(await answer(headers, { id: steps(there)[0]?.id, page }), 200);
+    assert.deepEqual(await some, { page });
+    await there.leave();
+    assert.equal(takesSteps(person), false);
   });
 
   test("a rest is posted to its own chat, as the person, and names the turn it is the rest of", async () => {

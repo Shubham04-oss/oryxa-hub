@@ -333,6 +333,8 @@ const MAC_HEADER = "x-oryxa-mac";
  * hub's answer, what it takes besides words: `ask`.
  */
 const CAN_HEADER = "x-oryxa-can";
+/** `steps`: its Browser takes several at once, goes back and scrolls. Apart, as an older hub reads the other whole. */
+const BROWSE_HEADER = "x-oryxa-browse";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
@@ -1122,7 +1124,8 @@ export function hubHandlers(
       // Gone while the hub looked up who it is: it must not take the line from a Mac that is there.
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
       const browses = request.headers.get(CAN_HEADER) === "browse";
-      return new Response(openLink(person, macKey, postRest(person, context), browses), {
+      const steps = request.headers.get(BROWSE_HEADER) === "steps";
+      return new Response(openLink(person, macKey, postRest(person, context), browses, steps), {
         headers: {
           "content-type": "text/event-stream",
           "cache-control": "no-store, no-transform",

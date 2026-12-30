@@ -848,6 +848,15 @@ function why({ name, error }: EveToolPart): string {
   return PAGES.has(name) ? "It didn’t load" : "It didn’t work";
 }
 
+/** One thing it did on a page or on the screen. */
+function didOn(one: unknown): string {
+  const [action, typed] = [words(one, "action"), words(one, "text")];
+  const where = words(one, "name") || words(one, "what");
+  if (action === "click") return `Clicked “${where}”`;
+  const did = action === "type" ? "Typed" : "Chose";
+  return [did, typed && `“${typed}”`, where && `in “${where}”`].filter(Boolean).join(" ");
+}
+
 function step(call: EveToolPart, live: boolean): Step {
   const { callId: id, input, output } = call;
   const action = words(input, "action");
@@ -909,12 +918,12 @@ function step(call: EveToolPart, live: boolean): Step {
     const text = title || site(url) || call.label;
     return { ...plain, text, meta: (title && site(url)) || undefined, href: safeUrl(url) };
   }
-  // Every word it typed on a site, not only where.
-  const typed = words(input, "text");
-  if (isActing(call.name) && typed) {
-    const where = words(input, "name") || words(input, "what");
-    const did = `${action === "type" ? "Typed" : "Chose"} “${typed}”`;
-    return { ...plain, text: where ? `${did} in “${where}”` : did };
+  // Every word it typed on a site, not only where, in each of the steps it did at once.
+  const more = field(input, "more");
+  if (isActing(call.name) && (words(input, "text") || Array.isArray(more))) {
+    const steps = [input, ...(Array.isArray(more) ? more : [])];
+    const did = steps.slice(0, steps.length - Number(field(output, "undone") ?? 0)).map(didOn);
+    return { ...plain, text: upper(did.map(lower).join(", ")) };
   }
   if (call.name === "ask_question")
     return {

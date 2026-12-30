@@ -107,11 +107,55 @@ const ONCE = `<title>Once</title><script>let paid = 0, added = 0, ready = false;
 const NOISY = `<title>Noisy</title><p>Some news</p><script>const ad = document.createElement("iframe");
   ad.src = "http://other.test:" + location.port + "/ad"; document.body.append(ad)</script>`;
 const AD = `<script>setInterval(() => console.warn("File chooser dialog can only be shown with a user activation."), 20)</script>`;
+/** A form whose second list fills in once the first is chosen, on a page that never stops asking for news. */
+const FORM = `<title>Form</title><form onsubmit="document.title = ['sent', who.value, city.value].join(' '); return false">
+  <label>Name <input id=who></label><label>Land <select onchange="fetch('/slow').then(() => { city.innerHTML = '<option>Goa<option>Pune' })">
+  <option>None<option>India</select></label><label>City <select id=city><option>None</select></label>
+  <button>Send</button></form><a href="/form?2">On</a><button type=button onclick="document.title = 'picked'">Pick</button>
+  <button type=button onclick="setTimeout(() => { document.title = 'late' }, 300)">Late</button>
+  <label>Find <input oninput="setTimeout(() => { hits.textContent = 'Two hits' }, 300)"></label><p id=hits></p>
+  <script>setInterval(() => fetch("/ping"), 250)</script>`;
+/** A list in a box of its own that gets longer as its end comes in sight. */
+const FEED = `<title>Feed</title><style>body { margin: 0 }</style><button onclick="document.title = 'picked'; this.textContent = 'Picked'">Pick</button>
+  <div style="height:90vh;overflow:auto"><ul id=feed></ul><p id=end>.</p></div><script>
+  const add = (from, to) => { for (let n = from; n <= to; n++) feed.append(Object.assign(document.createElement("li"), { textContent: "Story number " + n })) };
+  add(1, 240);
+  new IntersectionObserver(async ([one]) => { if (!one.isIntersecting || feed.children.length > 240) return;
+    await fetch("/slow"); add(241, 320) }).observe(end)</script>`;
+/** Shows what comes of "Save" a quarter of a second later, without asking its server for it. */
+const LATER = `onclick="setTimeout(() => { out.textContent = 'Card declined' }, 250)"`;
+/** Pages where something else shows before what a click came to does. */
+const EARLY: Record<string, string> = {
+  says: `<button onclick="this.textContent = 'Saving'; setTimeout(() => { out.textContent = 'Card declined' }, 250)">Save</button><p id=out></p>`,
+  ticks: `<p id=left></p><button ${LATER}>Save</button><p id=out></p>
+    <script>let n = 0; setInterval(() => { left.textContent = "Ends in " + ++n; fetch("/ping") }, 100)</script>`,
+  hint: `<button onmouseenter="tip.hidden = false" ${LATER}>Save</button><p id=tip role=tooltip hidden>Saves it</p><p id=out></p>`,
+  waits: `<button onclick="this.textContent = 'Please wait'; setTimeout(() => { location.href = '/said' }, 250)">Save</button>`,
+};
+/** One that sends itself on once all of it is there, a slow picture too. */
+const HOP = `<title>Hop</title><body onload="document.forms[0].submit()"><img src="/slow?ms=250"><p>Taking you there</p><form action=/said></form>`;
+/** A page whose "Save" leads to another one, with a button of the same name as one here: after `ms`, or in place. */
+const CART = `<title>Cart</title><div id=box><button onclick="save()">Save</button><button>Go on</button><label>Note <input></label></div>
+  <script>const ms = new URLSearchParams(location.search).get("ms");
+  const pay = '<h1>Pay</h1><button onclick="fetch(&quot;/paid&quot;)">Go on</button>';
+  const save = () => { if (ms) setTimeout(() => { location.href = "/due" }, Number(ms)); else history.pushState({}, "", "/cart/pay");
+    if (!ms) box.innerHTML = pay; else if (ms > 300) box.innerHTML = "<p>One moment</p>" }</script>`;
+const DUE = `<title>Due</title><h1>Pay</h1><button onclick="fetch('/paid')">Go on</button><label>Note <input></label>`;
+/** Asks for something that never comes: at the first word typed there, or over and over. */
+const HANGS = `<title>Hangs</title><label>A <input oninput="fetch('/never')"></label>
+  ${["B", "C", "D", "E"].map((name) => `<label>${name} <input></label>`).join("")}
+  <script>if (location.search) setInterval(() => fetch("/never"), 900)</script>`;
+/** Shows a lot at once, is then at work for a while, and only then asks for what matters. */
+const BUSY = `<title>Busy</title><p>${"Words of its own. ".repeat(20)}</p><p id=out></p><script>
+  addEventListener("DOMContentLoaded", () => setTimeout(() => { for (const end = Date.now() + 400; Date.now() < end; );
+    setTimeout(async () => { out.textContent = await (await fetch("/slow?ms=1")).text() }, 40) }))</script>`;
 const SIGN_IN = `<title>Sign in</title><p>Welcome</p><label>Password <input type=password id=word name=user_password></label>`;
 
 /** What reached this Mac, and what reached the web. */
 const near: string[] = [];
 const away: string[] = [];
+/** Whether the site behind `/down` is. */
+let down = true;
 function answer(reached: string[], { url = "", headers }: IncomingMessage, out: ServerResponse) {
   reached.push(`${headers.host}${url}`);
   const { pathname, searchParams } = new URL(url, "http://x");
@@ -122,6 +166,8 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   }
   if (pathname === "/to")
     return out.writeHead(302, { location: searchParams.get("url") ?? "" }).end();
+  if (pathname === "/down" && down) return out.destroy();
+  if (pathname === "/none") return out.writeHead(204).end();
   if (pathname === "/file")
     return out.writeHead(200, { "content-disposition": "attachment" }).end("x");
   if (pathname === "/after")
@@ -138,6 +184,17 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
   if (pathname === "/editor") return out.end(EDITOR);
   if (pathname === "/once") return out.end(ONCE);
   if (pathname === "/noisy") return out.end(NOISY);
+  if (pathname === "/form") return out.end(FORM);
+  if (pathname === "/feed") return out.end(FEED);
+  if (pathname === "/ping") return out.end("x");
+  if (pathname.startsWith("/early/"))
+    return out.end(`<title>Early</title>${EARLY[pathname.slice(7)]}`);
+  if (pathname === "/said") return out.end("<title>Said</title><p>Card declined</p>");
+  if (pathname === "/hop") return out.end(HOP);
+  if (pathname === "/cart") return out.end(CART);
+  if (pathname === "/due") return out.end(DUE);
+  if (pathname === "/hangs") return out.end(HANGS);
+  if (pathname === "/busy") return out.end(BUSY);
   if (pathname === "/ad") return out.end(AD);
   if (pathname === "/spin")
     return out.end(`<title>Spin</title><script>onload = () => { for (;;); }</script>`);
@@ -147,12 +204,13 @@ function answer(reached: string[], { url = "", headers }: IncomingMessage, out: 
     return out.end(
       `<title>Leaves</title><script>setTimeout(() => { location.href = "http://other.test:" + location.port + "/shop" }, 900)</script>`,
     );
-  if (pathname === "/slow") return setTimeout(() => out.end("Here now"), 900);
+  if (pathname === "/slow")
+    return setTimeout(() => out.end("Here now"), Number(searchParams.get("ms") ?? 900));
   out.end(`<title>${pathname}</title><input id=field>`);
 }
 
-/** `PART=person`, `PART=agent` or `PART=guards` runs one part of the checks, so all three can run at once. */
-let part: "person" | "agent" | "guards" = "person";
+/** `PART=person`, `agent`, `steps` or `guards` runs one part of the checks, so all four can run at once. */
+let part: "person" | "agent" | "steps" | "guards" = "person";
 const failures: string[] = [];
 async function check(what: string, holds: () => Promise<void>) {
   if ((process.env.PART ?? part) !== part) return;
@@ -196,11 +254,14 @@ async function run() {
   };
   let win = await newWindow();
   let last: PageNow | null = null;
+  /** How often the panel was told that no page is open. */
+  let empty = 0;
   const browser = macBrowser({
     hub: `http://hub.test:${port}`,
     window: () => (win.isDestroyed() ? undefined : win),
     onChange: (now) => {
       last = now;
+      if (!now) empty++;
     },
     net,
     stepMs: 12_000,
@@ -640,6 +701,201 @@ async function run() {
     assert.equal(now()?.forward, true);
     browser.act("forward");
     await until(() => now()?.url === `${stranger}/two`, "forward");
+  });
+
+  part = "steps";
+  /** The quickest of a few, as the machine may be busy with something else. */
+  const quickest = async (what: () => Promise<unknown>) => {
+    const took: number[] = [];
+    for (let tries = 0; tries < 4; tries++) {
+      const since = Date.now();
+      await what();
+      took.push(Date.now() - since);
+    }
+    return Math.min(...took);
+  };
+  /** Several steps at once, the first of them on its own as an older hub has it. */
+  const all = (acts: Omit<Act, "site">[], changes?: true) => {
+    const [act, ...more] = acts.map((act) => ({ site: `stranger.test:${port}`, ...act }));
+    return step({
+      ...{ do: "act", act: act as Act },
+      ...(more.length > 0 && { more }),
+      ...(changes && { changes }),
+    });
+  };
+  const FILL: Omit<Act, "site">[] = [
+    { action: "type", role: "textbox", name: "Name", text: "Ada" },
+    { action: "select", role: "combobox", name: "Land", text: "India" },
+    { action: "select", role: "combobox", name: "City", text: "Pune" },
+    { action: "click", role: "button", name: "Send" },
+  ];
+
+  await check(
+    "a step ends once the page is ready, also on one that never stops asking",
+    async () => {
+      await said(open(`${stranger}/shop`));
+      // A step on the page has half a second to lead to something, whatever else shows first.
+      const picked = await quickest(() => click("button", "Pick", 1));
+      assert.ok(picked >= 500 && picked < 900, `a click took ${picked} ms`);
+      const opened = await quickest(() => said(open(`${stranger}/form`)));
+      assert.ok(opened < 400, `a page that polls took ${opened} ms`);
+      const there = await quickest(() => click("button", "Pick"));
+      assert.ok(there < 900, `a click on one that polls took ${there} ms`);
+      // What comes of it a little later is waited for.
+      assert.match(await click("button", "Late"), /^late\n/);
+      assert.match(await type("Find", "crm"), /Two hits/);
+      for (const how of Object.keys(EARLY)) {
+        await said(open(`${stranger}/early/${how}`));
+        assert.match(await click("button", "Save"), /Card declined/, how);
+      }
+      // A page with a word or two may be about to go on.
+      assert.match(await said(open(`${stranger}/hop`)), /^Said\n/);
+      // One that was at work may have been about to ask for more.
+      assert.match(await said(open(`${stranger}/busy`)), /Here now/);
+    },
+  );
+
+  await check("what never comes is waited for once, not at every step", async () => {
+    const fields = ["A", "B", "C", "D", "E"].map(
+      (name) => ({ action: "type", role: "textbox", name, text: "x" }) as const,
+    );
+    await said(open(`${stranger}/hangs`));
+    let since = Date.now();
+    assert.match(await said(all(fields)), /textbox "E": x/);
+    assert.ok(Date.now() - since < 6_000, `five fields took ${Date.now() - since} ms`);
+    await said(open(`${stranger}/hangs?on`));
+    since = Date.now();
+    await said(step({ do: "look" }));
+    assert.ok(Date.now() - since < 4_500, `a look took ${Date.now() - since} ms`);
+  });
+
+  await check("it does several steps in one go, each with the rules of a single one", async () => {
+    await said(open(`${stranger}/form`));
+    assert.match(await said(all(FILL)), /^sent Ada Pune\n/);
+    assert.match(
+      await said(
+        all([...FILL.slice(0, 1), { ...FILL[3], name: "Nothing" } as Act, ...FILL.slice(1)]),
+      ),
+      /^refused: The first step is done\. Then: The page has nothing with that role and name/,
+    );
+    const secret = { action: "type", role: "textbox", name: "Password", text: "hunter2" } as const;
+    await said(open(`${stranger}/sign-in`));
+    assert.match(await said(all([secret, secret])), /^refused: Never type a password/);
+    // What was asked for was asked for that page, and not for the one that takes its place.
+    await said(open(`${stranger}/form`));
+    const pick = { action: "click", role: "button", name: "Pick" } as const;
+    const left = await all([{ action: "click", role: "link", name: "On" }, pick, pick]);
+    assert.ok("page" in left);
+    assert.deepEqual([left.page.title, left.page.undone], ["Form", 2]);
+    // However late it comes, and also where only the address and all that shows change.
+    const note = { action: "type", role: "textbox", name: "Note", text: "x" } as const;
+    const [save, on] = ["Save", "Go on"].map(
+      (name) => ({ action: "click", role: "button", name }) as const,
+    ) as [typeof pick, typeof pick];
+    away.length = 0;
+    for (const [path, next] of [
+      ...[60, 100, 160, 200].map((ms) => [`/cart?ms=${ms}`, note] as const),
+      ["/cart?ms=400", on],
+      ["/cart", on],
+    ] as const) {
+      await said(open(stranger + path));
+      const got = await all([save, next, on]);
+      assert.ok("page" in got, `${path}: ${JSON.stringify(got)}`);
+      assert.match(got.page.text, /^- heading "Pay"/, path);
+      // The quicker ones may all have been done before it left.
+      if (next === on) assert.ok(got.page.undone, `${path}: all was done`);
+    }
+    await wait(200);
+    assert.deepEqual(
+      away.filter((reached) => reached.endsWith("/paid")),
+      [],
+    );
+    await said(open(`${stranger}/shop`));
+    assert.match(
+      await said(
+        all([{ ...pick, nth: 1 }, { action: "click", role: "link", name: "Router" }, pick]),
+      ),
+      /^refused: The first 2 steps are done\. Then: The page did not open \(net::ERR_/,
+    );
+    await said(open(`${stranger}/form?2`));
+    const done = await all([pick, pick]);
+    assert.ok("page" in done);
+    assert.deepEqual([done.page.title, done.page.undone], ["picked", undefined]);
+  });
+
+  await check("it is told only what is new, once it has seen the page", async () => {
+    await said(open(`${stranger}/feed`));
+    const pick = { action: "click", role: "button", name: "Pick" } as const;
+    const first = await all([pick], true);
+    assert.ok("page" in first);
+    assert.equal(first.page.text, 'GONE - button "Pick"\nNEW  - button "Picked"');
+    assert.deepEqual([first.page.changes, first.page.title], [true, "picked"]);
+    assert.match(await said(step({ do: "look" })), /Story number 1\n[\s\S]*Story number 240/);
+    // Another chat has not seen any of it.
+    await said(step({ do: "open", url: `${stranger}/shop` }, "ses_b"));
+    const site = `stranger.test:${port}`;
+    const other = await step({ do: "act", act: { ...pick, site, nth: 1 }, changes: true }, "ses_b");
+    assert.ok("page" in other);
+    assert.doesNotMatch(other.page.text, /Story|GONE/);
+  });
+
+  await check("it scrolls to what loads further down, and goes back, in sight or not", async () => {
+    for (const where of [room, undefined]) {
+      browser.place(where);
+      await said(open(`${stranger}/shop`));
+      await click("link", "Next");
+      await said(open(`${stranger}/feed`));
+      const more = await step({ do: "scroll", changes: true });
+      assert.ok("page" in more);
+      assert.equal(more.page.changes, true);
+      assert.match(more.page.text, /^NEW .*Story number 320$/m);
+      assert.doesNotMatch(more.page.text, /Story number 7\n/);
+      assert.match(await said(step({ do: "back" })), /^\/two\n/);
+      assert.match(await said(step({ do: "back" })), /^Shop\n/);
+    }
+    browser.place(room);
+    browser.setPerson("grace");
+    await said(open(`${stranger}/shop`));
+    assert.match(await said(step({ do: "back" })), /^refused: There is no page before this one/);
+    browser.setPerson("ada");
+  });
+
+  await check("another chat gets nothing of the page before its own", async () => {
+    await start("/mine");
+    await said(open(`${stranger}/shop`));
+    await click("link", "Next");
+    browser.show("agent");
+    // The person is at work in another app, which stays in front.
+    win.blur();
+    await until(() => !win.isFocused(), "blurred");
+    empty = 0;
+    // One that never comes, and one that is a file.
+    for (const path of ["/none", "/file"]) {
+      const other = (what: PageStep) => said(step(what, `ses_${path}`));
+      const answers = [await other({ do: "open", url: stranger + path })];
+      answers.push(await other({ do: "look" }));
+      assert.doesNotMatch(answers.join("\n"), /Shop|two|field/);
+      await other({ do: "open", url: `${stranger}/form` });
+      assert.match(await other({ do: "back" }), /^refused: There is no page before/, path);
+      assert.equal(now()?.whose, "agent");
+      await said(open(`${stranger}/shop`));
+      await click("link", "Next");
+    }
+    assert.deepEqual([win.isFocused(), empty], [false, 0]);
+    win.focus();
+  });
+
+  await check("a first page that does not open has no blank one before it", async () => {
+    const first = (what: PageStep) => said(step(what, "ses_first"));
+    assert.match(await first({ do: "open", url: `${stranger}/down` }), /^failed: net::ERR_/);
+    browser.show("agent");
+    assert.deepEqual([now()?.failed, now()?.back], [true, false]);
+    assert.match(await first({ do: "back" }), /^refused: There is no page before/);
+    down = false;
+    browser.act("reload");
+    await until(() => now()?.failed === false, "there after all");
+    assert.match(await first({ do: "look" }), /^\/down\n/);
+    assert.match(await first({ do: "back" }), /^refused: There is no page before/);
   });
 
   part = "guards";
