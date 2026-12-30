@@ -378,9 +378,10 @@ Only organizations named in `HUB_SHARED_CHAT_ORGS` have these routes; to everyon
 Whoever has the app open sees a new message at once: every change of a chat goes to the open windows of
 those who are in it (`agent/lib/live.ts`), as the chat's id and nothing else. So a window learns no more
 than that something changed, and the database decides what it then reads. The one who is taken out is told
-too, once. A person counts as `here` for as long as one of their windows holds that line, so a Mac that
-fell asleep goes on counting until the hub finds its line dead. The lines are in the hub's memory, as the
-Mac's are, so the hub runs as one instance.
+too, once. Nobody is told of a teammate who is taken off the team or let back: their next look shows it. A
+person counts as `here` for as long as one of their windows holds that line and 5 seconds longer, so that a
+reload is no leaving; a Mac that fell asleep goes on counting until the hub finds its line dead. The lines
+are in the hub's memory, as the Mac's are, so the hub runs as one instance.
 
 Each member's agent works for the chat in one private conversation of its person's: the one the chat was
 begun from, or the one named with `PUT shared/:id/agent`. It starts only on a message of that person's

@@ -2,7 +2,7 @@
 // what is said there under whose name. What the database itself refuses is in shared-chat.test.ts.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, afterEach, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, mock, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
@@ -154,13 +154,16 @@ describe("a chat that people share", needsDatabase, () => {
       }
     })();
     const open = {
-      /** What it was told since it was last asked, once there is any. */
-      next: async () => {
-        for (let tries = 0; told.length === 0; tries++) {
-          assert.ok(tries < 100, "it was told nothing");
+      /**
+       * Once it is told of this chat, which it then forgets. Of their other chats it hears too: who
+       * opened the app, or closed it as the test before this one ended.
+       */
+      hears: async (chat: string) => {
+        for (let tries = 0; !told.includes(chat); tries++) {
+          assert.ok(tries < 200, "it was not told");
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
-        return [...new Set(told.splice(0))];
+        told.length = 0;
       },
       told,
       close: async () => {
@@ -171,9 +174,15 @@ describe("a chat that people share", needsDatabase, () => {
     windows.add(open);
     return open;
   }
-  afterEach(async () => {
-    for (const open of windows) await open.close();
-  });
+  /** Closes these windows, and lets the time pass in which a page that reloads is back. */
+  async function gone(these: Iterable<{ close: () => Promise<void> }>, back = async () => {}) {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    for (const window of these) await window.close();
+    await back();
+    mock.timers.tick(5_000);
+    mock.timers.reset();
+  }
+  afterEach(() => gone(windows));
 
   /** A private conversation of theirs, with these turns. */
   async function conversationOf(
@@ -676,37 +685,57 @@ describe("a chat that people share", needsDatabase, () => {
   test("the open windows of everybody in a chat are told of each change, by its id alone", async () => {
     const chat = await shared();
     const [adas, bens, cys] = [await windowOf(ada), await windowOf(ben), await windowOf(cy)];
-    await adas.next(); // Ben is here.
+    await adas.hears(chat); // Ben is here.
     await say(ben, chat, "Hello");
-    assert.deepEqual([await adas.next(), await bens.next()], [[chat], [chat]]);
+    for (const open of [adas, bens]) await open.hears(chat);
     await ada.call("letIn", [chat, cy.id]);
-    assert.deepEqual([await bens.next(), await cys.next()], [[chat], [chat]]);
-    await adas.next();
+    for (const open of [adas, bens, cys]) await open.hears(chat);
     // Whoever is taken out hears that, and nothing after it.
     await ada.call("takeOut", [chat, cy.id]);
-    assert.deepEqual(
-      [await adas.next(), await bens.next(), await cys.next()],
-      [[chat], [chat], [chat]],
-    );
+    for (const open of [adas, bens, cys]) await open.hears(chat);
     await say(ada, chat, "Only us two");
-    assert.deepEqual(await bens.next(), [chat]);
-    assert.deepEqual(cys.told, []);
+    await bens.hears(chat);
+    assert.ok(!cys.told.includes(chat));
   });
 
   test("a chat that begins, and an answer that is sent, are told too", async () => {
     const [adas, bens] = [await windowOf(ada), await windowOf(ben)];
-    await adas.next();
     const [id, conversation] = [randomUUID(), await conversationOf(ada, [{ asked: "When?" }])];
     await ada.call("begin", [], { id, conversation });
-    assert.deepEqual(await adas.next(), [id]);
+    await adas.hears(id);
     await ada.call("letIn", [id, ben.id]);
-    await adas.next();
-    await bens.next();
+    await bens.hears(id);
     const session = [...eve.keys()].at(-1) ?? "";
     eve.set(session, sessionOf([{ asked: "When?" }, { asked: "Well?", told: ["On the 14th."] }]));
     const sent = await ada.call("send", [id], { conversation, turn: "turn_1" });
     assert.equal(sent.status, 200);
-    assert.deepEqual(await bens.next(), [id]);
+    await bens.hears(id);
+  });
+
+  test("their own windows hear where their agent works for a chat", async () => {
+    const chat = await shared();
+    const bens = await windowOf(ben);
+    const conversation = await conversationOf(ben, []);
+    assert.equal((await ben.call("work", [chat], { conversation })).status, 200);
+    await bens.hears(chat);
+  });
+
+  test("whoever left, or is off the team, hears no more of it and is not in it", async () => {
+    const eva = await signedIn("org_01ONE", "user_01EVA", "Eva");
+    const chat = await shared();
+    for (const { id } of [cy, eva]) await ada.call("letIn", [chat, id]);
+    const [adas, cys, evas] = [await windowOf(ada), await windowOf(cy), await windowOf(eva)];
+    await ada.call("takeOut", [chat, cy.id]);
+    await db.superuser(`update person set removed_at = now() where id = '${eva.id}'`);
+    await cys.hears(chat);
+    for (const { told } of [adas, evas]) told.length = 0;
+    await windowOf(ben);
+    await adas.hears(chat);
+    await say(ben, chat, "Only us two");
+    await adas.hears(chat);
+    for (const { told } of [cys, evas]) assert.ok(!told.includes(chat));
+    const { people = [] } = await ada.call("read", [chat]);
+    assert.deepEqual(people.map(({ name }) => name).sort(), ["Ada", "Ben"]);
   });
 
   test("the others see who has the app open, and hear as that changes", async () => {
@@ -716,12 +745,18 @@ describe("a chat that people share", needsDatabase, () => {
     const adas = await windowOf(ada);
     assert.equal(await here(), false);
     const [one, two] = [await windowOf(ben), await windowOf(ben)];
-    assert.ok((await adas.next()).includes(chat));
+    await adas.hears(chat);
     assert.equal(await here(), true);
-    await one.close();
+    await gone([one]);
     assert.equal(await here(), true, "in the other window");
-    await two.close();
-    assert.ok((await adas.next()).includes(chat));
+    let again = two;
+    await gone([two], async () => {
+      again = await windowOf(ben);
+    });
+    assert.equal(await here(), true, "a reload is no leaving");
+    assert.ok(!adas.told.includes(chat), "nor told as one");
+    await gone([again]);
+    await adas.hears(chat);
     assert.equal(await here(), false);
   });
 });

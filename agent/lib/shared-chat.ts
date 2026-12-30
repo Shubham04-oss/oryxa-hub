@@ -274,7 +274,7 @@ export async function sendAnswer(
  * to a new one.
  */
 export const workIn = (person: Person, chat: string, conversation: string) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     await held(query, chat);
     const [own] = await query("select 1 from conversation where id = $1", [conversation]);
     if (!own) throw conversationNotFound();
@@ -287,7 +287,8 @@ export const workIn = (person: Person, chat: string, conversation: string) =>
       "select conversation_id from shared_chat_agent where chat_id = $1",
       [chat],
     );
-    return there?.conversation_id;
+    // Only their own windows: nobody else learns where it works.
+    return { people: [{ id: person.personId }], result: there?.conversation_id };
   }).catch((error) => {
     throw (error as { code?: string } | null)?.code === "23505" ? alreadyShared() : error;
   });

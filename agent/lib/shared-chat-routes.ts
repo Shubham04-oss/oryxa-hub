@@ -135,9 +135,7 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
   return {
     /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
-    live: route(async (request, person) => {
-      // Gone while the hub looked up who it is: nothing would ever close it.
-      if (request.signal.aborted) throw refuse(400, "request_aborted", "The window has closed.");
+    live: route(async (_request, person) => {
       const lines = openWindow(person.personId, () => void turned(person));
       return new Response(lines, { headers: EVENT_STREAM });
     }),
