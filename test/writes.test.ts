@@ -100,6 +100,18 @@ const WRITES: [write: string, publishes: string][] = [
     "none: marks skipped_disabled occurrence when schedule is inactive or removed",
   ],
   ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
+  // Closed to every organization until its screens are there; its events come with them, since the
+  // Activity page has words for each (ORY-430).
+  [
+    "agent/lib/shared-chat.ts: insert into shared_chat_message",
+    "none: nothing follows from it yet",
+  ],
+  ["agent/lib/shared-chat.ts: update shared_chat", "none: the number of the newest message"],
+  ["agent/lib/shared-chat.ts: insert into shared_chat", "none yet: that one began"],
+  ["agent/lib/shared-chat.ts: insert into shared_chat_member", "none yet: part of its beginning"],
+  ["agent/lib/shared-chat.ts: insert into shared_chat_agent", "none yet: part of its beginning"],
+  ["agent/lib/shared-chat.ts: insert into shared_chat_member", "none yet: that somebody is let in"],
+  ["agent/lib/shared-chat.ts: update shared_chat_member", "none yet: that somebody is out"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
   [

@@ -7,6 +7,7 @@ import { hubHandlers } from "#lib/hub-routes.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { isValidWarmRequest } from "#lib/scheduler.ts";
+import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
@@ -16,6 +17,7 @@ const memory = memoryFromEnv();
 const hub = hubHandlers(settings, composio);
 const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
+const shared = sharedChatHandlers(settings, openToFrom(process.env.HUB_SHARED_CHAT_ORGS));
 
 /** Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API. */
 export async function warmScheduleDeliver(
@@ -97,6 +99,12 @@ export default defineChannel<undefined, void, HubReceiveTarget>({
     GET("/eve/v1/hub/mac/link", hub.openMacLink),
     POST("/eve/v1/hub/mac/events", hub.macEvents),
     POST("/eve/v1/hub/mac/page", hub.macPage),
+    GET("/eve/v1/hub/shared", shared.list),
+    POST("/eve/v1/hub/shared", shared.begin),
+    GET("/eve/v1/hub/shared/:id", shared.read),
+    POST("/eve/v1/hub/shared/:id/messages", shared.say),
+    PUT("/eve/v1/hub/shared/:id/people/:person", shared.letIn),
+    DELETE("/eve/v1/hub/shared/:id/people/:person", shared.takeOut),
     GET("/eve/v1/hub/team/members", team.members),
     PATCH("/eve/v1/hub/team/members/:id", team.changeMemberRole),
     DELETE("/eve/v1/hub/team/members/:id", team.removeMember),

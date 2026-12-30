@@ -1,0 +1,130 @@
+import type { RouteHandlerArgs } from "eve/channels";
+import { HttpError } from "eve/channels/auth";
+import {
+  crossSite,
+  fromWebApp,
+  readCookie,
+  type SessionData,
+  sessions,
+  type WorkosSettings,
+} from "#lib/auth.ts";
+import type { Person } from "#lib/auth-person.ts";
+import { answer, body, refuse } from "#lib/auth-routes.ts";
+import { begin, letIn, list, notFound, read, say, takeOut } from "#lib/shared-chat.ts";
+
+type Context = Pick<RouteHandlerArgs, "params" | "attachSession">;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Line breaks and tabs may be in it; never NUL, which Postgres refuses, or other controls.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+const CONTROL_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const LONGEST = 40_000;
+
+const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+const hasOnly = (input: object, keys: readonly string[]) =>
+  Object.keys(input).every((key) => keys.includes(key));
+
+const chatId = ({ params }: Context) => {
+  if (!isUuid(params.id)) throw notFound();
+  return params.id;
+};
+const personId = ({ params }: Context) => (isUuid(params.person) ? params.person : null);
+
+function beginningIn(input: Record<string, unknown>) {
+  const { id, conversation } = input;
+  if (!hasOnly(input, ["id", "conversation"]) || !isUuid(id) || !isUuid(conversation)) {
+    throw refuse(400, "invalid_shared_chat", "A shared chat begins from one of your chats.");
+  }
+  return { id, conversation };
+}
+
+function messageIn(input: Record<string, unknown>) {
+  const { key, text } = input;
+  const words = typeof text === "string" ? text.trim() : "";
+  if (
+    !hasOnly(input, ["key", "text"]) ||
+    !isUuid(key) ||
+    !words ||
+    words.length > LONGEST ||
+    CONTROL_IN_TEXT.test(words)
+  ) {
+    throw refuse(400, "invalid_message", "A message is 1 to 40,000 characters.");
+  }
+  return { key, text: words };
+}
+
+function afterIn(request: Request): number {
+  const after = new URL(request.url).searchParams.get("after") ?? "0";
+  if (!/^\d{1,9}$/.test(after)) throw refuse(400, "invalid_page", "That is no message's number.");
+  return Number(after);
+}
+
+/**
+ * `HUB_SHARED_CHAT_ORGS`: the ids of the organizations that have shared chats, separated by commas.
+ * Unset, nobody has them.
+ */
+export function openToFrom(value: string | undefined): ReadonlySet<string> {
+  const ids = (value ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (!ids.every(isUuid)) throw new Error("HUB_SHARED_CHAT_ORGS has an entry that is not an id");
+  return new Set(ids);
+}
+
+/** The routes of chats that people share, under /eve/v1/hub/shared (docs/design.md, section 8). */
+export function sharedChatHandlers(settings: WorkosSettings | null, openTo: ReadonlySet<string>) {
+  const hub = settings && sessions(settings);
+  const notConfigured = () => refuse(404, "not_configured", "Shared chats are not configured.");
+
+  const route =
+    (handle: (request: Request, person: Person, context: Context) => Promise<Response>) =>
+    async (request: Request, context: Context): Promise<Response> => {
+      try {
+        if (!settings || !hub) throw notConfigured();
+        if (!fromWebApp(request, settings)) throw crossSite();
+        const session = await hub.cookies.open<SessionData>(
+          "session",
+          readCookie(request, "session"),
+        );
+        if (!session) throw refuse(401, "sign_in_required", "Sign in to continue.");
+        const person = await hub.personOf(session);
+        if (!openTo.has(person.orgId)) throw notConfigured();
+        return await handle(request, person, context);
+      } catch (error) {
+        if (HttpError.is(error)) return error.response;
+        // The database's own refusal, to somebody who was taken out at that very moment.
+        if ((error as { code?: string } | null)?.code === "42501") return notFound().response;
+        throw error;
+      }
+    };
+
+  return {
+    list: route(async (_request, person) => answer(200, { chats: await list(person) })),
+
+    begin: route(async (request, person, { attachSession }) => {
+      await begin(person, beginningIn(await body(request)), attachSession, request.signal);
+      return answer(200, { ok: true });
+    }),
+
+    read: route(async (request, person, context) =>
+      answer(200, await read(person, chatId(context), afterIn(request))),
+    ),
+
+    say: route(async (request, person, context) => {
+      const { key, text } = messageIn(await body(request));
+      const n = await say(person, chatId(context), key, text);
+      return answer(200, { ok: true, n });
+    }),
+
+    letIn: route(async (_request, person, context) => {
+      await letIn(person, chatId(context), personId(context));
+      return answer(200, { ok: true });
+    }),
+
+    takeOut: route(async (_request, person, context) => {
+      await takeOut(person, chatId(context), personId(context));
+      return answer(200, { ok: true });
+    }),
+  };
+}
