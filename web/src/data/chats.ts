@@ -250,6 +250,8 @@ export type Box = {
   to?: string;
   /** The answer of the person's own agent that the words in it were made of. */
   answer?: { conversation: string; turn: string; text: string };
+  /** The last message of a shared chat that "Let it answer" was pressed for, in the private one's box. */
+  letUpTo?: number;
 };
 
 // ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was

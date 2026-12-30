@@ -129,6 +129,8 @@ async function hub(url: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
+const ALREADY =
+  "This answer was sent already, without your last changes. Write a message to add them.";
 const NOT_TAKEN =
   "That can't be sent. It has more than 40,000 characters, or some that are not text.";
 
@@ -935,21 +937,40 @@ describe("asking somebody's agent", () => {
     expect(begun.size).toBe(1);
   });
 
-  it("does not lose the words where this tab has no room to keep them", async () => {
+  it("loses no words where this tab has no room to keep them, nor what waits there", async () => {
+    const waits = { id: "h0", at: "2026-12-30T10:00:00Z", text: "Look at my calendar", files: [] };
+    keepHeld("ada", "c1", [waits]);
     await open();
     await pick("Everyone", "Your agent, in private");
     await type(box(), "Read along");
-    const setItem = () => {
-      throw new DOMException("full", "QuotaExceededError");
+    const tab = sessionStorage;
+    const setItem = (key: string, value: string) => {
+      if (value.includes("Read along")) throw new DOMException("full", "QuotaExceededError");
+      tab.setItem(key, value);
     };
-    const none = { length: 0, getItem: () => null, removeItem: () => {}, clear: () => {} };
-    vi.stubGlobal("sessionStorage", { ...none, setItem });
+    const same = { length: 0, removeItem: (key: string) => tab.removeItem(key) };
+    vi.stubGlobal("sessionStorage", {
+      ...{ ...same, setItem, getItem: (key: string) => tab.getItem(key), clear: () => tab.clear() },
+    });
     await press("button", "Send");
     expect([alert(), box().value, where]).toEqual([
       "Could not reach your agent. Try again.",
       "Read along",
       "/shared/s1",
     ]);
+    expect(heldIn("ada", "c1")).toEqual([waits]);
+  });
+
+  it("goes to one's own as often as they write it, the same words too", async () => {
+    await open();
+    for (const waits of [1, 2]) {
+      await pick("Everyone", "Your agent, in private");
+      await type(box(), "Shorter, please");
+      await press("button", "Send");
+      await vi.waitFor(() => expect(where).toBe("/chat/c1"));
+      expect(heldIn("ada", "c1")).toHaveLength(waits);
+      await go("The launch");
+    }
   });
 
   it("gives their agent a private chat for it first, where it has none", async () => {
@@ -1072,13 +1093,39 @@ describe("a teammate who asked one's own agent", () => {
     expect(waiting()).toEqual([LET_IT]);
   });
 
-  it("goes once where it is on its way, too", async () => {
-    const to = { seat: "cloud", work: "cloud" } as never;
-    boxOf("ada", "c1", false).put(() => ({ out: [{ key: "h1", message: line, to, by: {} }] }));
-    await open();
+  /** Presses it, which leads to the private chat. That one sends what waits, and is left before it hears more. */
+  const letAndLeave = async () => {
     await press("button", "Let it answer");
     await vi.waitFor(() => expect(where).toBe("/chat/c1"));
-    expect(waiting()).toEqual([]);
+    const to = { seat: "cloud", work: "cloud" } as never;
+    const sent = heldIn("ada", "c1").map((message) => ({ key: message.id, message, to, by: {} }));
+    boxOf("ada", "c1", false).put(({ out }) => ({ out: [...out, ...sent] }));
+    keepHeld("ada", "c1", []);
+    await go("The launch");
+    return sent.length;
+  };
+
+  it("goes once where it is on its way, too", async () => {
+    await open();
+    expect([await letAndLeave(), await letAndLeave()]).toEqual([1, 0]);
+  });
+
+  it.each([
+    ["that came to nothing", { state: "stopped", heard: 4 }, []],
+    [
+      "they ask again",
+      { state: "idle", heard: 4 },
+      [{ person: "ben", text: "And the video?", asks: "ada" }],
+    ],
+  ])("goes anew once %s, whatever is left of the first", async (_, stand, more) => {
+    await open();
+    expect(await letAndLeave()).toBe(1);
+    stands.s1 = stand as Partial<Standing>;
+    chats[0].said.push(...more);
+    await Line.last.says("s1");
+    expect(await letAndLeave()).toBe(1);
+    // That one is on its way as well.
+    if (more.length) expect(await letAndLeave()).toBe(0);
   });
 
   it.each([
@@ -1111,6 +1158,10 @@ describe("a teammate who asked one's own agent", () => {
 
   it("can wait: the card goes, until somebody asks again", async () => {
     await open();
+    await vi.waitFor(() =>
+      expect(document.querySelector("section.ask")?.hasAttribute("inert")).toBe(false),
+    );
+    await act(async () => named("button", "Not now")?.focus());
     await press("button", "Not now");
     expect([card(), sent, where]).toEqual([undefined, [], "/shared/s1"]);
     expect(document.activeElement).toBe(box());
@@ -1133,7 +1184,7 @@ describe("a teammate who asked one's own agent", () => {
 describe("how one's own agent stands", () => {
   const line = () => document.querySelector(".chat-foot .notice-line")?.textContent;
   /** What a screen reader says as it comes. */
-  const spoken = () => document.querySelector(".chat-foot > .sr-only[role=status]")?.textContent;
+  const spoken = () => document.querySelector(".chat-foot .sr-only[role=status]")?.textContent;
   const draft = { state: "draft", turn: "turn_3", text: "Only the **pricing page**.", heard: 3 };
   const card = () => document.querySelector("section.ask");
   const words = () => document.querySelector("section.ask textarea") as HTMLTextAreaElement;
@@ -1203,10 +1254,16 @@ describe("how one's own agent stands", () => {
     expect(card()?.textContent).toContain("under your name");
     await type(words(), "Only the pricing page. It's mine.");
     // The card goes with the press, however long the hub takes to say how their agent stands now.
-    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
-      init?.method === "GET" && url.endsWith("/agent") ? new Promise(() => {}) : hub(url, init),
-    );
+    let take = () => {};
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method === "GET" && url.endsWith("/agent")) await new Promise(() => {});
+      if (init?.method === "POST") await new Promise<void>((resolve) => (take = resolve));
+      return hub(url, init);
+    });
     await press("button", EVERYONE);
+    // What they would write now would be lost.
+    expect(words().readOnly).toBe(true);
+    await act(async () => take());
     await vi.waitFor(() => expect(card()).toBeNull());
     expect(body).toEqual({
       ...{ conversation: "c1", turn: "turn_3" },
@@ -1239,6 +1296,7 @@ describe("how one's own agent stands", () => {
   it.each([
     [409, "no_whole_answer", "This answer can't be sent any more."],
     [400, "invalid_message", NOT_TAKEN],
+    [409, "already_said", ALREADY],
     [503, "unavailable", "Could not send it. Try again."],
   ])("says why it did not go, and keeps what was changed: %s %s", async (status, code, says) => {
     stands.s1 = draft as Standing;
@@ -1265,8 +1323,11 @@ describe("how one's own agent stands", () => {
     await vi.waitFor(() => expect(words()?.value).toBe("Mine"));
     await press("button", EVERYONE);
     expect(body).toEqual({ conversation: "c1", turn: "turn_3", text: "Mine" });
-    // Then comes the other one.
     await vi.waitFor(() => expect(said().at(-1)).toBe("You Mine"));
+    // Then comes the other one, which the hub has still.
+    stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
+    await Line.last.says("s1");
+    expect(card()?.textContent).toContain("Another.");
   });
 
   it("gives way to a newer one as the person undoes what they changed", async () => {
@@ -1277,8 +1338,47 @@ describe("how one's own agent stands", () => {
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
     expect(words().value).toBe("Mine");
+    expect(card()?.textContent).toContain("Your agent has a newer answer.");
+    expect(spoken()).toContain("Your agent has a newer answer.");
+    await act(async () => named("button", "Undo changes")?.focus());
     await press("button", "Undo changes");
     expect(card()?.textContent).toContain("Another.");
+    expect(card()?.textContent).not.toContain("newer");
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("gives way to a newer one by itself where nothing was changed yet", async () => {
+    stands.s1 = draft as Standing;
+    await open();
+    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    await press("button", "Change");
+    stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
+    await Line.last.says("s1");
+    expect([words(), card()?.textContent]).toEqual([null, expect.stringContaining("Another.")]);
+    // What they were in is gone.
+    expect(document.activeElement).toBe(box());
+    await press("button", EVERYONE);
+    expect(body).toEqual({ conversation: "c1", turn: "turn_4" });
+  });
+
+  it("comes back with what they changed, put off, once there is a newer one", async () => {
+    stands.s1 = draft as Standing;
+    await open();
+    await press("button", "Change");
+    await type(words(), "Mine");
+    stands.s1 = { state: "working", heard: 4 };
+    await Line.last.says("s1");
+    await press("button", "Not now");
+    expect(card()).toBeNull();
+    stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
+    await Line.last.says("s1");
+    expect(words()?.value).toBe("Mine");
+    // And that one put off as well, neither comes back as their agent goes on.
+    await press("button", "Not now");
+    expect(card()).toBeNull();
+    stands.s1 = { state: "working", heard: 5 };
+    await Line.last.says("s1");
+    expect(card()).toBeNull();
   });
 
   it("put off, it is out of the way until there is another", async () => {

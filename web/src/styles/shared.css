@@ -139,6 +139,11 @@
   color: var(--ink-faint);
 }
 
+/* What it holds stands over the box as if there by itself. */
+.shared-side {
+  display: contents;
+}
+
 /* The answer of the person's own agent, as they read it or change it. */
 .shared-answer {
   width: 100%;
