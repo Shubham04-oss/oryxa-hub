@@ -12,6 +12,7 @@
     "lint": "biome check .",
     "typecheck": "tsc",
     "test": "node --test \"src/**/*.test.ts\"",
+    "eval": "node src/local/tools.eval.ts",
     "test:electron": "electron src/browser.electron.ts",
     "check": "biome check . && tsc && node --test \"src/**/*.test.ts\"",
     "dist:mac": "node build/bundle.mjs && electron-builder --mac --publish never -c.extraMetadata.hubWebOrigin=${HUB_WEB_ORIGIN:-https://hub.oryxa.in}",

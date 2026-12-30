@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -342,6 +343,19 @@ describe("a turn on their own Mac", needsDatabase, () => {
   }
 
   const DRAFT = "gmail__GMAIL_CREATE_EMAIL_DRAFT";
+
+  // For desktop/src/local/tools.eval.ts, which puts requests to a real Claude with these words and tools.
+  test("what the Mac is told", { skip: !process.env.HUB_TOLD }, async () => {
+    const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
+    const { about, tools, at } = await until("a turn", () =>
+      downs.find((one): one is Turn => one.type === "turn"),
+    );
+    writeFileSync(String(process.env.HUB_TOLD), JSON.stringify({ about, tools }));
+    await step(at, [
+      { type: "text", text: "Hi." },
+      { type: "end", end: "done" },
+    ]);
+  });
 
   test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
     const turn = await using(SEND, email, "do_anything");
