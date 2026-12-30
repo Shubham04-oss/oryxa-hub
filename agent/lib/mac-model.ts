@@ -77,9 +77,9 @@ const toolOf = (id: string) => id.replace(/-[^-]*$/, "");
 /** The hub's word on calls that the Mac took as broken off when the person wrote. */
 const STILL_RUNS =
   "which you called before their newest message, was not stopped. It still runs, and you are told here what it comes to once it is done. Do not call it again for that, and do not guess.";
-/** And on those of them that ended without a word on what they came to. */
+/** And on those that ended without a word: eve does not say whether by the stop, or just before it. */
 const RAN_NO_MORE =
-  "which still ran when you were last told of it, was stopped before it was done. Nothing more comes of it, though what it did by then may stand.";
+  "which still ran when you were last told of it, runs no more. It was stopped with your last reply, or had just finished: its answer did not reach you, and will not. What it did stands, so call it again only if they ask for that. If it was another agent's work, tell them it is in that agent's own chat.";
 
 const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
@@ -135,6 +135,13 @@ function sinceAsked(prompt: Prompt) {
   return said.slice(said.map(({ role }) => role).lastIndexOf("user") + 1);
 }
 
+/** The tool a call is to. The model wrote a name, so only what can be one goes among the hub's words. */
+function toolIn({ toolName, input }: { toolName: string; input: unknown }) {
+  const { name } = (input ?? {}) as { name?: unknown };
+  const byName = toolName === BY_NAME && typeof name === "string" && /^[\w-]+$/.test(name);
+  return byName ? name : toolName;
+}
+
 /**
  * Which of the hub's tools this turn has used, or the reply they stopped just before it, and how each
  * ended: an agent that goes on from there would do it all again. Names only: what a tool answered is
@@ -149,13 +156,7 @@ function usedIn(whole: Prompt) {
   for (const { role, content } of sinceAsked(stopped ? prompt.slice(0, note) : prompt)) {
     if (role !== "assistant" && role !== "tool") continue;
     for (const part of content) {
-      if (part.type === "tool-call") {
-        const { name } = (part.input ?? {}) as { name?: unknown };
-        // The model wrote it, so only what can be a name goes among the hub's words.
-        const byName =
-          part.toolName === BY_NAME && typeof name === "string" && /^[\w-]+$/.test(name);
-        names.set(part.toolCallId, byName ? name : part.toolName);
-      }
+      if (part.type === "tool-call") names.set(part.toolCallId, toolIn(part));
       if (role !== "tool" || part.type !== "tool-result" || part.toolName.startsWith(STEP))
         continue;
       const { type } = part.output;
@@ -175,15 +176,15 @@ function usedIn(whole: Prompt) {
   return [`From the hub, not from the person: ${what}\n${used.join("\n")}`];
 }
 
-/** Which of the Mac's own calls a tool result answers, by the id the Mac gave it. */
+/** Which of the Mac's own calls a tool result answers, by the id the Mac gave it, and to which tool. */
 function macCalls(prompt: Prompt) {
-  const calls = new Map<string, string>();
+  const calls = new Map<string, { call: string; tool: string }>();
   for (const { role, content } of prompt) {
     if (role !== "assistant") continue;
     for (const part of content) {
       if (part.type !== "tool-call") continue;
       const call = part.providerOptions?.mac?.call;
-      if (typeof call === "string") calls.set(part.toolCallId, call);
+      if (typeof call === "string") calls.set(part.toolCallId, { call, tool: toolIn(part) });
     }
   }
   return calls;
@@ -357,11 +358,13 @@ export function askedIn(
     if (message.role === "tool") {
       at++;
       for (const part of message.content) {
-        const call = part.type === "tool-result" && calls.get(part.toolCallId);
-        if (!call) continue;
+        const made = part.type === "tool-result" && calls.get(part.toolCallId);
+        if (!made) continue;
+        const { call, tool } = made;
         const { output } = part;
         const id = output.type === "text" && STARTED.exec(output.value)?.[1];
-        if (id) running.add(id);
+        // A page's text can read like eve's, and only a tool's own name goes among the hub's words.
+        if (id && toolOf(id) === tool) running.add(id);
         const picture = pictureAt(part.toolCallId);
         answered = {
           call,

@@ -1245,7 +1245,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       await until("the end", () => main.facts.find(({ type }) => type === "turn.settled"));
       const { history } = await ask(`And now, ${name}?`);
       const notes = history.filter(({ text }) => /^From the hub.+: ask_agent/.test(text));
-      assert.match(notes.at(-1)?.text ?? "", /was stopped/, JSON.stringify(history));
+      assert.match(notes.at(-1)?.text ?? "", /runs no more/, JSON.stringify(history));
       assert.ok((notes.at(-1)?.at ?? 0) > at, "new to the Mac");
       await hub("POST", `session/${main.sessionId}/cancel`, {});
     }

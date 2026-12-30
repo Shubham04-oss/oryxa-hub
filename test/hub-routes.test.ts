@@ -1219,7 +1219,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(brief, null);
   });
 
-  test("a question of the Mac's that the person wrote after, in the same turn, does not wait", async () => {
+  test("a question of the Mac's waits until the person writes: in the same turn too, and no card's yes counts", async () => {
     const ada = await newPerson();
     const questions = [{ question: "Who for?", many: false, options: [] }];
     let line = 0;
@@ -1232,11 +1232,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           at: `2026-12-26T00:00:0${second}.000Z`,
         },
       }) as unknown as Fact;
-    const says = (second: number, deliveryId: string, text: string) => [
+    const says = (second: number, deliveryId: string, ...texts: string[]) => [
       at(second, "delivery.admitted", { deliveryId }),
       at(second, "delivery.consumed", {
         ...{ deliveryId, turnId: "turn_1" },
-        parts: [{ kind: "text", text }],
+        parts: texts.map((text) => ({ kind: "text", text })),
       }),
     ];
     const asked = (second: number, callId: string) => [
@@ -1270,6 +1270,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       open?.map(({ prompt, ask }) => [prompt, ask]),
       [["Who for?", { session: "ses_asks", questions }]],
     );
+    // A yes to a card comes without words.
+    const bob = await newPerson();
+    await hears(
+      bob,
+      "ses_card",
+      turn(() => [...asked(3, "q1"), ...says(4, "d2")]),
+    );
+    assert.equal((await bob.call("GET", "inbox")).body.open?.length, 1);
   });
 
   test("one that ended without the person's answer is not listed as decided", async () => {

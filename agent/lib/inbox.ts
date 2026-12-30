@@ -28,7 +28,9 @@ export type MacQuestion = {
 // ponytail: of two asked one after the other, an answer to the first alone counts for both here; the
 // chat still shows the second.
 export function askedOnMac(view: SessionView, turnId: string) {
-  const wrote = deliveries(view, { turnId }).at(-1)?.startedAt ?? "";
+  // A yes to a card is a delivery too, without words.
+  const said = deliveries(view, { turnId }).filter(({ parts }) => parts?.length);
+  const wrote = said.at(-1)?.startedAt ?? "";
   const asks = calls(view, { turnId, name: MAC_ASK })
     .filter(({ startedAt = "" }) => startedAt > wrote)
     .map(({ input }) => input as { text: string; questions: MacQuestion[] });

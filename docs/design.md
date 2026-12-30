@@ -95,7 +95,8 @@ and in a chat that is shared it stands as their agent's.
   they say later is between them and that agent.
 - **They can write on meanwhile.** eve then lets the call run on as a task, and answers. On a Mac its notes
   on that are told as the hub's word (`askedIn` in `agent/lib/mac-model.ts`), and what the call came to is
-  the next thing asked, in the same reply. If a stop ended it first, the next message says so.
+  the next thing asked, in the same reply. If it ended without a word, by
+  a stop or just before one, the next message says that, and where its work is.
 
 Known limits: a Mac that falls asleep during the work finishes it for that chat, not for the call; and the
 main chat does not show that the other agent waits for a yes, which the Inbox does.
