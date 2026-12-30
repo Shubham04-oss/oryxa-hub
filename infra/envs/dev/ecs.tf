@@ -36,6 +36,7 @@ locals {
     # Reclaim an interrupted turn's lock in 30s on hub restart instead of waiting ~6 minutes.
     WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS = "30"
     },
+    length(var.shared_chat_orgs) > 0 ? { HUB_SHARED_CHAT_ORGS = join(",", var.shared_chat_orgs) } : {},
     var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {},
     var.agentcore_memory ? {
       HUB_MEMORY_ID     = aws_bedrockagentcore_memory.main[0].id
