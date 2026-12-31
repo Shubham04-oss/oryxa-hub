@@ -260,6 +260,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   (`withAgent`), and the person's leaving the shared chat does not end it.
   Saving a memory and deleting one ask there too, which they do nowhere else: a memory goes to every chat.
   And a yes to a site covers that one step, not the rest of the conversation (`askOncePerSite`).
+- Writing or changing a document (`document`, ORY-432) never asks, as only its person sees it and older
+  versions are kept. In a conversation for a shared chat it is refused, reading one too.
 - Work that the main agent gives another of the person's agents (`ask_agent`, or `jobs` with `agent`) runs as
   that agent, with its own level: the hub makes that turn's caller from the verified one that asked. The main
   agent needs no yes to give it, or to tell it more, but where the other is on `do_anything` and the main one is

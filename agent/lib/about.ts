@@ -44,6 +44,7 @@ const ALWAYS: Record<string, string> = {
   read_page: "read web pages",
   browser_open: "use the browser beside the chat",
   change_profile: "change the person's profile",
+  document: "write documents for them, which open beside the chat and keep their older versions",
   morning_brief: "set up, change or stop their morning brief",
   schedules:
     "remind them of something, or do a task by yourself, at a time they choose, once or again and again (`schedules`, which `eve__search` finds)",
@@ -119,6 +120,14 @@ export function capabilitiesText(apps: {
     apps.others?.length ? othersLine(apps.others, hasJobs) : undefined,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(hasJobs ? JOBS : []),
+    ...(has("document")
+      ? [
+          "",
+          "# Documents",
+          "",
+          "- When you make something the person will come back to, such as a plan, a comparison or a report, write it with `document` instead of a long reply, and say in a line or two what it comes to. When they want it changed, edit that one, and don't write another. A short answer stays in the chat, and a file they asked for, such as a PDF, stays a file.",
+        ]
+      : []),
     ...(!inCloud
       ? []
       : [

@@ -54,7 +54,10 @@ export default defineDynamic(async (ctx) => {
   const cloud = worksInCloud(auth);
   const seat = { app, cloud, browses: Boolean(mac_browser), noBrowser: Boolean(no_browser) };
   const tools = toolsFor(seat).filter(
-    (tool) => (tool !== "manage_agents" || managesAgents) && (tool !== "jobs" || hasJobs),
+    (tool) =>
+      (tool !== "manage_agents" || managesAgents) &&
+      (tool !== "jobs" || hasJobs) &&
+      (tool !== "document" || !sharedIn(auth)),
   );
   return defineInstructions({
     content: capabilitiesText({

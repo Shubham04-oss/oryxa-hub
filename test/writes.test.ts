@@ -46,6 +46,13 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/connections.ts: update connection", "connection.connected"],
   ["agent/lib/connections.ts: update connection", "connection.disconnected"],
+  ["agent/lib/document.ts: insert into document_version", "none: as the document it is of"],
+  [
+    "agent/lib/document.ts: insert into document",
+    "none: only its person sees it, and nothing follows from it but its turn's own events",
+  ],
+  ["agent/lib/document.ts: delete from document_version", "none: only the newest 50 are kept"],
+  ["agent/lib/document.ts: update document", "none: when its newest version was made"],
   ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say that it began"],
   ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say how it ended"],
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],

@@ -17,4 +17,4 @@ export type AskedTarget =
 
 /** What the other agent is told beside the work. */
 export const PASSED_ON =
-  "The person's main agent passed the work below on to you, for them. Do it now, by your own rules. The last thing you write goes back to the main agent, word for word: make it the whole answer, or say plainly what stopped you.";
+  "The person's main agent passed the work below on to you, for them. Do it now, by your own rules. The last thing you write goes back to the main agent, word for word: make it the whole answer, or say plainly what stopped you. Write it out there, not in a document.";

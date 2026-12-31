@@ -23,7 +23,7 @@ export const BROWSER: ReadonlySet<string> = new Set([
  * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
+  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief"],
   ...BROWSER,
   ...["person__remember", "person__forget", "person__list"],
   // Another agent of theirs is given work by `jobs` there: `ask_agent` would hold the chat up until it is done.
@@ -74,6 +74,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   share_file: hasVm,
   ask_question: always,
   change_profile: always,
+  document: always,
   manage_agents: always,
   ask_agent: always,
   // For whoever answers on their own plan: our cloud's model gets none (agent/tools/jobs.ts).

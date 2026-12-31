@@ -433,7 +433,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "computer",
         "connect_app",
       ],
-      ...["eve__search", "eve__tool", "jobs", "morning_brief"],
+      ...["document", "eve__search", "eve__tool", "jobs", "morning_brief"],
       ...["person__forget", "person__list", "person__remember"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
@@ -504,6 +504,49 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const atlas = { id: made.id, name: "Atlas", job: "Trips", instructions: "" };
     assert.deepEqual(made, { ...atlas, permission: "ask", on: true });
     assert.ok((await names()).includes("Atlas"));
+  });
+
+  test("their agent on the Mac keeps a long document unasked, once its chart is right", async () => {
+    await db.superuser("update agent set permission = 'ask'");
+    const { sessionId, facts, step } = await begin();
+    const chart = {
+      title: "Nights",
+      x: ["Alma", "Rio"],
+      series: [{ name: "€", values: [140, 165] }],
+    };
+    const text = (type: string) =>
+      `${"Long. ".repeat(33_000)}\n\n\`\`\`chart\n${JSON.stringify({ type, ...chart })}\n\`\`\``;
+    const write = (call: string, type: string) => ({
+      ...{ type: "call", call, tool: "document" },
+      input: { action: "write", title: "Hotels", text: text(type) },
+    });
+    const { about } = (await step(1, [write("c1", "pie")])) as Turn;
+    assert.match(about, /write it with `document`/);
+    // Why it was refused reaches the agent in the hub's words.
+    const no = await step(2, [write("c2", "bar")]);
+    assert.ok(no.type === "result" && no.isError);
+    assert.match(JSON.stringify(no.output), /Chart 1: type: Invalid option.*Nothing was saved/);
+    const yes = await step(3, [
+      { type: "text", text: "Alma is best." },
+      { type: "end", end: "done" },
+    ]);
+    const { id } = (yes.type === "result" ? yes.output : {}) as { id: string };
+    assert.deepEqual("output" in yes && yes.output, { id, title: "Hotels", version: 1 });
+    assert.ok(!facts.some(({ type }) => type === "interaction.opened"), "it asks nobody");
+    const { document } = (await (await hub("GET", `hub/documents/${id}?version=1`)).json()) as {
+      document: { body: string };
+    };
+    assert.equal(document.body, text("bar"));
+    const { documents } = (await (await hub("GET", "hub/documents")).json()) as {
+      documents: { id: string }[];
+    };
+    assert.deepEqual(
+      documents.map((one) => one.id),
+      [id],
+    );
+    // By this a job's card finds what the job made (`madeIn`).
+    const made = await db.superuser("select session_id from document");
+    assert.deepEqual(made, [{ session_id: sessionId }]);
   });
 
   test("a card shows the names the app gave, from an answer too long for eve to keep", async () => {
@@ -1091,6 +1134,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       JSON.stringify(its),
       /You are called .{0,4}Cloudy.+From the main agent:.+Sum it up/,
     );
+    // Only its last words go back, and no card of a document with them.
+    assert.match(JSON.stringify(its), /Write it out there, not in a document/);
     assert.equal(paid.length, 3, "one more turn");
     assert.ok(!downs.some(({ type }) => type === "turn"));
     // Its chat is one of theirs, with that agent, and what it said is no news: they have it here.

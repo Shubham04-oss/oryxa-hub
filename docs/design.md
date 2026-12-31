@@ -364,6 +364,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST shared/:id/answers` | `{ conversation, turn, text }`, the one it works in, eve's id of a turn there, and the answer as the person edited it, left out if they did not: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `400 invalid_message` (`text`, as a message's), `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written), `409 already_said` (it is there in other words) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.joined` |
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
+| `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
+| `GET documents/:id` | `{ document: { id, title, version, updated, body, versions: [{ n, at }] } }`, `body` its Markdown and `versions` those that are kept, the newest first; `?version=` gives that one's `body`, and all else as it is. `404 document_not_found`, also for a version that is gone | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, job }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`, and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask` that no job asked: a job's is sent to its chat as their message, at the job's own seat, with `409 mac_not_connected` while no Mac is there. `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
@@ -510,6 +512,21 @@ delete, and renaming or removing a conversation (the Chat page offers neither). 
 person's profile (ORY-381) and its agent's name, job, instructions and permission (ORY-390, ORY-409);
 an agent that is off refuses new messages in its own chats, and the main one's briefs are skipped, with
 zero model calls.
+
+**Documents (ORY-432).** What the person will come back to, such as a plan, a comparison or a report, the agent
+writes with the tool `document` (`agent/tools/document.ts`, `agent/lib/document.ts`), in the cloud and on their
+Mac, instead of a long reply:
+
+- **`write`, `edit` and `read`.** An edit names texts to replace, each of which must be there exactly once, or
+  brings the whole. Those it looks for have 2,000 characters together at most **(call)**: a crafted one costs
+  its length times the document's, while the hub does nothing else. `read` without an id lists what they have,
+  so that a later chat finds one **(call)**, and gives a long one in parts of 20,000 characters, as Codex
+  keeps no more of a tool's answer.
+- **An agent that works for another one** writes its answer out, as only that goes back.
+- **It asks nobody,** as only the person sees it. It refuses in a chat that people share, reading too.
+- **Two edits at once** wait for each other: each goes by the text that the one before it left.
+- **A `chart` block that could not be drawn is refused** with the rule it breaks, and nothing is saved. No
+  refusal quotes the document, as eve logs what a tool throws.
 
 **Dynamic schedules and Morning Brief (ORY-364).** `agent/lib/scheduler.ts`,
 `agent/instrumentation/schedules.ts`, and `agent/schedules/brief.ts` back eve's
