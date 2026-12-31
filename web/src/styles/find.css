@@ -10,6 +10,11 @@
   filter: blur(20px);
 }
 
+/* The page it is, for the sidebar. */
+:root:has(.find-veil) .side-page[aria-keyshortcuts="Meta+K"] {
+  background: var(--fon);
+}
+
 .find {
   position: fixed;
   top: 11%;
