@@ -58,6 +58,7 @@ import {
 import { pickUp } from "#lib/mac-model.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { tellReminder } from "#lib/reminder.ts";
+import { readOld, search } from "#lib/said.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
@@ -1099,6 +1100,15 @@ export function hubHandlers(
       return answer(200, { ok: true });
     }),
 
+    /** What was said in their own chats, with the words of `?q=` in it. */
+    search: route(async (request, person, { waitUntil }) => {
+      const q = new URL(request.url).searchParams.get("q") ?? "";
+      const found = await search(person, q, request.signal);
+      // For the next look: the first ones come while they still type.
+      waitUntil(readOld(person));
+      return answer(200, { found });
+    }),
+
     documents: route(async (_request, person) =>
       answer(200, { documents: await documentsOf(person) }),
     ),
@@ -1276,6 +1286,8 @@ export function hubHandlers(
           .finally(() => moveOn(person)),
       );
       checkJobsSoon(person);
+      // So most old chats are read before the first time somebody looks for something in them.
+      context.waitUntil(readOld(person));
       return new Response(line, {
         headers: {
           ...EVENT_STREAM,

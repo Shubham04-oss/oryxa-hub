@@ -22,6 +22,7 @@ const TABLES = [
   "org_invitation",
   "person",
   "profile",
+  "said",
   "schedule",
   "schedule_occurrence",
   "shared_chat",
@@ -122,6 +123,11 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
        values ($1, $2, $3, 1, '# Hotels')`,
       [orgId, personId, doc?.id],
     );
+    await query(
+      `insert into said (org_id, person_id, session_id, id, by_agent, text, folded, said_at)
+       values ($1, $2, 'ses_1', 'd1', false, 'Hello', 'hello', now())`,
+      [orgId, personId],
+    );
   });
 }
 
@@ -212,7 +218,7 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, words or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
       for (const table of [
         "profile",
@@ -225,6 +231,7 @@ describe("the hub's database", needsDatabase, () => {
         "job",
         "document",
         "document_version",
+        "said",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -241,6 +248,7 @@ describe("the hub's database", needsDatabase, () => {
         "update job set state = 'stopped', brief = null where person_id = $1 returning person_id",
         "update document set title = 'x' where person_id = $1 returning person_id",
         "delete from document_version where person_id = $1 returning person_id",
+        "delete from said where person_id = $1 returning person_id",
       ])
         assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(
@@ -451,6 +459,7 @@ describe("the hub's database", needsDatabase, () => {
       "delete from job",
       "delete from document",
       "update document_version set body = 'x'",
+      "update said set text = 'x'",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
       "update usage_ledger set input_tokens = 0",
       "delete from usage_ledger",

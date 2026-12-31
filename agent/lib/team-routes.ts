@@ -561,6 +561,9 @@ export function teamHandlers(
              returning account_id`,
             [targetId],
           );
+          // The search's copy of what they said. eve still has their chats, to be read again if they come back.
+          await query("delete from said where person_id = $1", [targetId]);
+          await query("update conversation set said_kept = false where person_id = $1", [targetId]);
           return {
             changedAt: updated?.changed_at ?? "",
             disabledClocks: disabledSchedules.map((row) => row.clock_name),
