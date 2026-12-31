@@ -16,6 +16,7 @@ import {
   run,
   shellPath,
   stripAnsi,
+  waitingOnMac,
 } from "./common.ts";
 import type {
   Call,
@@ -71,7 +72,7 @@ export type AcpToolCall = {
 };
 
 export type AcpProvider = {
-  /** Seat id in `SEATS` / `App` (e.g. `"opencode"`, `"antigravity"`). */
+  /** What would be its seat (`App`), once it is offered: `"opencode"`, `"antigravity"`. */
   id: string;
   /** Human-readable vendor name used in prompts and statuses. */
   name: string;
@@ -920,11 +921,7 @@ export function acp(
       function askOnMac(question: Question, signal: AbortSignal): Promise<boolean> {
         if (closed || signal.aborted) return Promise.resolve(false);
         localAsks++;
-        emitStatus({
-          kind: "waiting_on_mac",
-          what: question.what.slice(0, 500),
-          ...(question.tool && { tool: question.tool.slice(0, 128) }),
-        });
+        emitStatus(waitingOnMac(question.tool));
         return ask(question, signal).finally(() => {
           localAsks = Math.max(0, localAsks - 1);
           if (localAsks === 0 && busy && !closed) emitStatus({ kind: "clear" });

@@ -20,7 +20,6 @@ import {
 } from "electron";
 import type { MenuBar } from "./bar.ts";
 import type { BrowserAct, MacBrowser } from "./browser.ts";
-import { opencode } from "./local/acp.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
 import { forAMinute } from "./local/common.ts";
@@ -34,13 +33,12 @@ import { isShortcut, listen, shortcutNow } from "./tray.ts";
 export const drivers: Record<App, Driver> = {
   claude: claude(),
   codex: codex(join(app.getPath("userData"), "codex")),
-  opencode: opencode(join(app.getPath("userData"), "opencode")),
 };
 
 /** The one a page named, which could be anything. */
 function appOf(name: unknown): App {
-  if (typeof name !== "string" || !Object.hasOwn(drivers, name)) throw new Error("no such app");
-  return name as App;
+  if (name !== "claude" && name !== "codex") throw new Error("no such app");
+  return name;
 }
 const driverOf = (name: unknown): Driver => drivers[appOf(name)];
 

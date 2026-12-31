@@ -65,9 +65,7 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
             <OwnPlan key={app} mac={mac} app={app} />
           ))}
         </div>
-        <p className="settings-note">
-          Your logins stay with your installed apps. We never read them.
-        </p>
+        <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
         <div className="settings-pair">
           <section>
             <h3>On this Mac</h3>

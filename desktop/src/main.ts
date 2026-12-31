@@ -466,8 +466,6 @@ const link = macLink({
         "x-oryxa-browse": "steps",
         // Else it says nothing of a reminder: an older app would take that for a turn.
         "x-oryxa-reminder": "notice",
-        // Else the hub falls back to stopping turns on questions instead of live-parked SDK prompts.
-        "x-oryxa-sdk": "prompts",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",

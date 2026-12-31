@@ -11,7 +11,6 @@ import {
   type MacStatus,
   macPromptSchema,
   macPromptToken,
-  macQuestionSchema,
   macStatusSchema,
 } from "./mac-prompt-schema.ts";
 
@@ -26,13 +25,8 @@ export {
 };
 
 /** The person's own AI apps that can answer in the model's place. */
-export const SEATS = ["claude", "codex", "opencode"] as const;
+export const SEATS = ["claude", "codex"] as const;
 export type Seat = (typeof SEATS)[number];
-/** Those that work beside the chat, in a job or a scheduled task (`job.seat` in the database). */
-// ponytail: OpenCode has neither until that column's check takes it, which is a migration.
-export const JOB_SEATS = ["claude", "codex"] as const satisfies readonly Seat[];
-export type JobSeat = (typeof JOB_SEATS)[number];
-export const hasJobs = (seat: Seat): seat is JobSeat => seat !== "opencode";
 
 /** Under the 120 seconds of silence after which Cloudflare cuts a connection. */
 export const HEARTBEAT_MS = 25_000;
@@ -172,7 +166,16 @@ const up = z.discriminatedUnion("type", [
     type: z.literal("ask"),
     ask: id,
     text: z.string().min(1).max(40_000),
-    questions: z.array(macQuestionSchema).min(1),
+    // Only an app from before `prompt` sends it, and nothing held that one to a length.
+    questions: z
+      .array(
+        z.strictObject({
+          question: z.string().max(40_000),
+          options: z.array(z.strictObject({ label: z.string(), description: z.string() })),
+          many: z.boolean(),
+        }),
+      )
+      .min(1),
   }),
   /** Live-parked interactive prompt (AskUserQuestion, ExitPlanMode, MCP Elicitation, CLI User Dialog). */
   z.strictObject({
@@ -275,8 +278,6 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
-  /** It knows OpenCode, and asks live (`mac_prompt`): both came in one release. */
-  prompts: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -387,7 +388,6 @@ export function openLink(
   browses = false,
   steps = false,
   reminds = false,
-  prompts = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -421,7 +421,6 @@ export function openLink(
         browses,
         steps,
         reminds,
-        prompts,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -554,11 +553,12 @@ function tellToStop(link: LiveLink, turn: string) {
 
 /**
  * A turn is over. If its agent on the Mac still waits for an answer, none is coming: the turn was
- * stopped while the person was asked, or they went on in the cloud.
+ * stopped while the person was asked, or they went on in the cloud. Of a turn from before a restart this
+ * hub knows no such thing, so the Mac is told of every one that `wasCut`.
  */
-export function turnOver(person: Owner, turn: string) {
-  const link = links.get(keyOf(person));
-  if (!link?.called.delete(turn)) return;
+export function turnOver(person: Owner, turn: string, wasCut = false) {
+  const link = wasCut ? linkOf(person) : links.get(keyOf(person));
+  if (!link || !(link.called.delete(turn) || (wasCut && !link.known.has(turn)))) return;
   const owner = keyOf(person);
   for (const [key, entry] of openPrompts) {
     if (entry.owner === owner && entry.turn === turn) openPrompts.delete(key);
@@ -659,8 +659,6 @@ export function browsesAt(person: Owner): string | undefined {
 
 /** Whether that Browser is one that takes all of `PageStep`. */
 export const takesSteps = (person: Owner) => links.get(keyOf(person))?.line?.steps === true;
-
-export const takesPrompts = (person: Owner) => links.get(keyOf(person))?.line?.prompts === true;
 
 /**
  * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.

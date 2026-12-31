@@ -1,7 +1,7 @@
 // What the tests share.
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 /** Whether this machine has IPv6: a Linux may be without, as some containers are. */
 export const hasSix = Object.values(networkInterfaces()).some((all) =>
@@ -24,3 +24,12 @@ export function tempFolder(name: string): string {
   made.push(folder);
   return folder;
 }
+
+// A driver looks for its app in the usual folders of a Mac too, where whoever runs the tests may have
+// their own. These come before those, and answer nothing. A test puts its own before these.
+const nobodys = tempFolder("nobodys");
+for (const app of ["claude", "codex", "opencode", "agy"]) {
+  writeFileSync(join(nobodys, app), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(nobodys, app), 0o755);
+}
+process.env.PATH = [nobodys, process.env.PATH].join(delimiter);

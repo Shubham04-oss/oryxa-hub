@@ -103,19 +103,10 @@ function toolWords(tool: string): readonly [did: string, to: string] {
   return [`Used ${name}`, `use ${name}`];
 }
 
-const MAC_SEAT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-};
-
 /** "Claude Opus 5.6" for claude-opus-5-6. A name it can't read so stays as it is. */
 export function modelName(id: string): string {
-  const mac = /^mac\/([a-z]+)$/.exec(id);
-  if (mac) {
-    const known = MAC_SEAT_NAMES[mac[1]];
-    return `${known ?? `${mac[1][0].toUpperCase()}${mac[1].slice(1)}`} on a Mac`;
-  }
+  const mac = /^mac\/([a-z])([a-z]*)$/.exec(id);
+  if (mac) return `${mac[1].toUpperCase()}${mac[2]} on a Mac`;
   // A date can follow the version, so a part of it has two digits at most.
   const claude = /(?:^|[/.])claude-([a-z])([a-z]*)-(\d{1,2})(?:[-.](\d{1,2})(?!\d))?(?!\d)/.exec(
     id,

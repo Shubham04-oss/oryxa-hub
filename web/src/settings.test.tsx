@@ -440,7 +440,7 @@ describe("this Mac", () => {
 
   it("says whose the logins are, once, and the app's version", async () => {
     await thisMac(bridge());
-    expect(text()).toContain("Your logins stay with your installed apps. We never read them.");
+    expect(text()).toContain("Your logins stay with Claude and Codex. We never read them.");
     expect(text()).toContain("Version 0.2.0");
   });
 

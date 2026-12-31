@@ -773,7 +773,7 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=models",
     world: mac({ checks: { ...usual.mac.checks, codex: { status: "ready" } } }),
     buttons: SIDE,
-    later: "a third app: the page knows Claude, Codex and OpenCode, and the drawing has Gemini",
+    later: "a third app: the page knows Claude and Codex, and the drawing has Gemini",
   },
   SetMemory: { path: "/settings?tab=memory", buttons: SIDE },
   SetMemoryEdit: {

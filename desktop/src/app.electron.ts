@@ -583,13 +583,9 @@ async function start() {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const origin = `http://localhost:${(server.address() as { port: number }).port}`;
   const data = tempFolder("oryxa-app");
-  // The person's own Claude is none of this test's.
+  // The person's own Claude is none of this test's: test-kit.ts has put nobody's first on the PATH.
   writeFileSync(join(data, "sh"), "#!/bin/sh\necho ORYXA_PATH=/nowhere\n", { mode: 0o755 });
-  Object.assign(process.env, {
-    HUB_WEB_ORIGIN: origin,
-    SHELL: join(data, "sh"),
-    PATH: "/usr/bin:/bin",
-  });
+  Object.assign(process.env, { HUB_WEB_ORIGIN: origin, SHELL: join(data, "sh") });
   app.setPath("userData", data);
   // As `electron .` has it; Electron's types leave it out.
   (app as unknown as { setAppPath: (path: string) => void }).setAppPath(
