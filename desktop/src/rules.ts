@@ -298,8 +298,8 @@ export function windowMode(url: string, origin: string): "popup" | "app" {
 
 /** The small window under the menu bar's icon, as drawn, and what is left between it and the screen's edge. */
 const BAR = { width: 372, gap: 8, least: 80 } as const;
-/** How much of that window is left of the icon. */
-const LEFT_OF_ICON = 0.82;
+/** How much of that window is left of the icon's middle. */
+const LEFT_OF_ICON = 304.5;
 
 /**
  * Where that window opens: under the icon, as high as its page says, on the screen the icon is on. In
@@ -312,7 +312,7 @@ export function barPlace(icon: Rect | undefined, height: number, screen: Rect): 
   const top = Math.max(screen.y, seen ? seen.y + seen.height : 0);
   return {
     x: Math.round(
-      clamp(middle - LEFT_OF_ICON * width, screen.x + gap, screen.x + screen.width - width - gap),
+      clamp(middle - LEFT_OF_ICON, screen.x + gap, screen.x + screen.width - width - gap),
     ),
     y: Math.round(top + gap),
     width,

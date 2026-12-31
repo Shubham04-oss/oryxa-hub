@@ -28,7 +28,7 @@ const PAGE = `<!doctype html><title>App</title><meta name="color-scheme" content
 <style>body { margin: 0; background: transparent; user-select: none; font: 14px sans-serif }
   main { margin: 48px 8px 8px 236px; height: 700px; border-radius: 18px; background: light-dark(#f5f5f6, #1b1b1e) }
   p { margin: 0; padding: 30px; height: 20px } #words { user-select: text }
-  .mac-full nav { padding-left: 0 } nav { position: absolute; top: 14px; left: 18px; padding-left: 70px }</style>
+  [data-full] nav { padding-left: 0 } nav { position: absolute; top: 14px; left: 18px; padding-left: 70px }</style>
 <nav>Home</nav><main><p id=plain>A heading</p><p id=words>Some words to copy</p>
 <p><input id=field value="a field"></p><p><a id=out href="https://example.com/">Elsewhere</a></p></main>
 <script>const heard = []; let takes = false;
@@ -175,19 +175,23 @@ async function checks(origin: string, data: string) {
     assert.deepEqual(win.getSize(), [1280, 820]);
     assert.deepEqual(win.getMinimumSize(), [380, 480]);
     assert.match(win.webContents.getUserAgent(), / OryxaHubMac\/\d/);
-    const marks = () => run(win, "document.documentElement.className");
+    const marks = () => run(win, "document.documentElement.getAttributeNames().join()");
     Object.assign(win, { isFocused: () => true });
     win.emit("focus");
     await until(async () => (await marks()) === "", "in front");
     Object.assign(win, { isFocused: () => false });
     win.emit("blur");
-    await until(async () => (await marks()) === "mac-behind", "behind");
-    Object.assign(win, { isFocused: () => true, isFullScreen: () => true });
+    await until(async () => (await marks()) === "data-behind", "behind");
+    // Only its page lost the keys, to the Browser's over it, and took that for the window.
+    Object.assign(win, { isFocused: () => true });
+    win.webContents.emit("blur");
+    await until(async () => (await marks()) === "", "in front, with another page at the keys");
+    Object.assign(win, { isFullScreen: () => true });
     win.emit("enter-full-screen");
-    await until(async () => (await marks()) === "mac-full", "in full screen");
+    await until(async () => (await marks()) === "data-full", "in full screen");
     // A page that is loaded anew is told by itself.
     win.webContents.reload();
-    await until(async () => (await marks()) === "mac-full", "after a reload");
+    await until(async () => (await marks()) === "data-full", "after a reload");
     Object.assign(win, { isFullScreen: () => false });
     win.emit("leave-full-screen");
     await until(async () => (await marks()) === "", "out of it");

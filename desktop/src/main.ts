@@ -169,13 +169,15 @@ function createWindow(url = origin) {
   });
   const page = win.webContents;
   giveTextMenu(page, origin);
-  // For the page's own styles (mac-preload.ts): the Browser's page over it has the keys at times, and in
-  // the web's own eyes the window would then be behind.
+  // For the page's own styles (mac-preload.ts). Also when only the page itself loses the keys, to the
+  // Browser's page over it: in its own eyes the window is behind then.
   const tellHow = () => {
     if (isWebApp(page.mainFrame)) page.send("mac:window", windowLooks());
   };
   win.on("focus", tellHow);
   win.on("blur", tellHow);
+  page.on("focus", tellHow);
+  page.on("blur", tellHow);
   win.on("enter-full-screen", tellHow);
   win.on("leave-full-screen", tellHow);
 

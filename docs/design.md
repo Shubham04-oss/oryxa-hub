@@ -136,13 +136,13 @@ things, and none of them tells the hub anything:
 
 - **The workspace is a folder the person picks,** in the Mac's own dialog. Never the system's, their whole
   home, or one with their logins, and never through Full Disk Access.
-- **An item in the menu bar** says whether the Mac is ready, working, waiting for an answer, reconnecting
-  or signed out.
-- **Quick ask,** a shortcut the person picks from a short list, opens a new chat from any app.
+- **An icon in the menu bar** says whether the Mac is ready, working, waiting for an answer, reconnecting
+  or signed out. A click opens a small window with the web app's page `/menu-bar` (ORY-434).
+- **Quick ask,** a shortcut the person picks from a short list, opens that small window from any app.
 - **Notifications from the app's main process** say that a reply made on the Mac is over or needs an
   answer, or that a reminder came, while the window is closed; while it is open, the web app's own do. A command that would leave
   the workspace waits for the window to be on screen, rather than being refused, and says so whenever the
-  window is not in front. They never say what about.
+  window is not in front. They say whose agent it is, and never what about.
 
 **Scoped per-person memory (ORY-363, ORY-399).** `agent/memory/person.ts` and `agent/lib/memory.ts`
 connect eve's `person` memory slot to AWS Bedrock AgentCore Memory when `HUB_MEMORY_ID` is set (off
@@ -401,6 +401,10 @@ session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryx
 `opencode` sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
 person picked one of them in the message box. With it, `x-oryxa-work: mac` has that agent's commands and
 files on the Mac; anything else, or nothing, has them on the cloud computer when the app has a Browser.
+`x-oryxa-model` and `x-oryxa-effort` say what that agent answers this one message with, in its own words
+(at most 100 and 20 characters; anything else is passed over). They go down the line as `model` and `effort` of
+the `turn`, which also has `who`, the agent's id and name for a notification. A Mac app before 0.7.0 passes
+over all three.
 `x-oryxa-chat: <conversation id>`, on every message,
 says which conversation it is in, so that it goes to the right agent; one the person does not have answers
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,

@@ -323,13 +323,13 @@ describe("the small window under the menu bar's icon", () => {
     // As drawn: a bar of 32, the icon in the middle of 1147 and 1182, and the window at 860 and 40.
     const screen = { x: 0, y: 32, width: 1408, height: 904 };
     const icon = { x: 1147, y: 0, width: 35, height: 32 };
-    assert.deepEqual(barPlace(icon, 484, screen), { x: 859, y: 40, width: 372, height: 484 });
+    assert.deepEqual(barPlace(icon, 484, screen), { x: 860, y: 40, width: 372, height: 484 });
     // Never over an edge of that screen, however far to the side the icon is, or on another one.
     assert.equal(barPlace({ ...icon, x: 1370 }, 484, screen).x, 1408 - 372 - 8);
     assert.equal(barPlace({ ...icon, x: 4 }, 484, screen).x, 8);
     const left = { x: -1920, y: 25, width: 1920, height: 1055 };
     assert.deepEqual(barPlace({ ...icon, x: -300, height: 24 }, 300, left), {
-      ...{ x: -588, y: 33, width: 372, height: 300 },
+      ...{ x: -587, y: 33, width: 372, height: 300 },
     });
     // Nor higher than there is room for, or too low to be seen.
     assert.equal(barPlace(icon, 5000, screen).height, 904 - 16);

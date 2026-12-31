@@ -73,13 +73,12 @@ export type ThisMac = typeof thisMac;
 contextBridge.exposeInMainWorld("thisMac", thisMac);
 
 /**
- * Two marks on the page's root, for its styles: `mac-full` in full screen, where there are no window
- * buttons to leave room for, and `mac-behind` while another window is in front.
+ * Two marks on the page's root, for its styles: `data-full` in full screen, where there are no window
+ * buttons to leave room for, and `data-behind` while another window is in front.
  */
 function mark({ full, front }: { full: boolean; front: boolean }) {
-  const { classList } = document.documentElement;
-  classList.toggle("mac-full", full);
-  classList.toggle("mac-behind", !front);
+  document.documentElement.toggleAttribute("data-full", full);
+  document.documentElement.toggleAttribute("data-behind", !front);
 }
 ipcRenderer.on("mac:window", (_event, now) => mark(now));
 // Asked for before the page is there, so that most often its first frame has them.

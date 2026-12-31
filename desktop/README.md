@@ -7,39 +7,77 @@ app's own origin, the address that also serves the hub's routes, so the session 
 nothing from `web/`, and the Mac keeps only what a browser profile keeps (cookies and cache, in
 `~/Library/Application Support/Oryxa Hub`). Every web deploy reaches the app without an app update.
 
-What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
+What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window draws it):
 
-- **The window.** Dark always (`nativeTheme.themeSource`). The Mac's own translucent material
-  (`vibrancy: "sidebar"`) shows through the web app's panel and header; the page itself stays
-  solid. The window buttons sit in the web app's 40px header, centred on it, 16px from the left;
-  the header leaves them 86px. The window opens where it was last, moved back onto a screen that
-  still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than
-  800×600, which keeps the panel beside the page.
-- **The menu bar.** Oryxa Hub (About, Settings… ⌘,, Hide, Quit), File (New Chat ⌘N, Open
-  Location… ⌘L, Close Window), Edit, View (Reload, Show or Hide Panel ⌃⌘S, zoom, Full Screen), Window and Help. macOS
-  names the app menu after the app, so the design's "oryxa" reads "Oryxa Hub". A page item moves the web app's own router to a route it has (`pages` in
-  `src/rules.ts`), the way a link inside it does, so nothing reloads. Show or Hide Panel sends the
-  page an `oryxa-hub:toggle-sidebar` event, named for what stood there before, which the web app's
-  frame listens for.
+- **The window.** The Mac's own frost (`vibrancy: "under-window"`, the material that lets the most of the
+  desktop through) shows wherever the web app leaves its page see-through, so the web app draws none of its
+  own here. It turns plain while another window is in front (`visualEffectState`). The window buttons sit in
+  the web app's 48px strip, 18px in and centred on it (`lights` in `src/rules.ts`). A double click on the
+  strip does what the person set in System Settings. The window shows only once its page is drawn, on frost,
+  so nothing flashes. It opens where it was last, in full screen if it was, moved back onto a screen that
+  still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than 380×480.
+- **Two marks for the page's styles,** on its root element, which the preload sets: `data-full` in full screen,
+  where there are no window buttons to leave room for, and `data-behind` while another window is in front. The
+  page can't always tell the second by itself: when the Browser's page over it has the keys, the window is
+  still in front.
+- **The look.** `thisMac.setLook("light" | "dark" | "mac")` sets the frost, the controls, the menus and the
+  app's own sheets, and `prefers-color-scheme` in the page. It is in `settings.json`, so that the next start
+  is right from its first frame, sign-in included. Dark until a page has said it once.
+- **The Mac's own menus.** `thisMac.menu(items, at?)` shows one at the pointer, or at a place in the page, and
+  gives back the id that was picked. On words, in fields and on links to elsewhere a right click has the
+  Mac's own menu with spelling, Look Up, Cut, Copy, Paste, Services and Writing Tools
+  (`electron-context-menu`, `src/text-menu.ts`); plain page has none.
+- **The menu bar** (`src/menus.ts`). Oryxa Hub (About, Settings… ⌘,, Services, Hide, Hide Others, Show All,
+  Quit), File (New Chat ⌘N, Open Location… ⌘L, Close Tab ⌘W, Close Window ⇧⌘W), Edit, View (Show or Hide
+  Sidebar ⌃⌘S, Reload, zoom, Full Screen), Go (Home ⇧⌘H, Inbox ⇧⌘I, Search… ⌘K, Show Previous and Next Tab
+  ⇧⌘[ and ⇧⌘], and ⌘1 to ⌘9 without a line of their own), Window and Help. A page item moves the web app's own
+  router to a route it has (`pages` in `src/rules.ts`), the way a link inside it does, so nothing reloads. The
+  others are events on the page's `window`:
+
+  | Event | When | `detail` |
+  | --- | --- | --- |
+  | `oryxa-hub:navigate` | A page of the menu's, or a link's | The path |
+  | `oryxa-hub:toggle-sidebar` | Show or Hide Sidebar | |
+  | `oryxa-hub:address` | Open Location… | |
+  | `oryxa-hub:search` | Search… | |
+  | `oryxa-hub:tab` | ⌘1 to ⌘9, Show Previous or Next Tab | `1` to `9`, `"previous"` or `"next"` |
+  | `oryxa-hub:close-tab` | Close Tab. The page calls `preventDefault()` when it closed one; if not, the window closes | |
+  | `oryxa-hub:notice-picture` | A notification is about to show ([below](#notifications)) | `{ kind, agent, done }` |
+
+  A page that doesn't know one of them says nothing, and nothing breaks.
 - **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
   in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number.
 
-- **The menu bar's item** (ORY-407, `src/tray.ts`). The comet, with the app's state on its first line:
-  Ready, Working, Needs your answer (one of [its cards](#the-hubs-chat-on-this-mac) waits for a yes),
-  Reconnecting or Signed out, as `link.ts` tells it (`onState`). Below it: Open Oryxa Hub, New chat, Open
-  workspace, Settings and Quit. While another Mac has the line it says Reconnecting.
-- **Quick ask.** ⌥⇧Space opens a new chat from any app, with the cursor in its box. An empty new chat
-  that is already there keeps what was typed, and someone still signing in only gets the window. The
+- **The menu bar's icon** (ORY-407, `src/tray.ts`). The comet in five states: Ready; Working, with an arc that
+  turns (not for someone who asked for less motion); Needs your answer, with a dot (one of
+  [its cards](#the-hubs-chat-on-this-mac) waits for a yes); Reconnecting, faint; and Signed out, an outline.
+  `link.ts` tells it (`onState`). They are template pictures, which macOS colours for a light or a dark bar, so
+  the dot is in the bar's colour and not in coral. While another Mac has the line it says Reconnecting.
+- **The small window under it** (`src/bar.ts`). A click on the icon opens a frosted window with the web app's own
+  page `/menu-bar`, as the person signed in. The page says how high it is (`thisMac.menuBar.fit`) and opens
+  pages in the app's window (`thisMac.menuBar.open`, or any link). It closes by Escape, a click elsewhere, or
+  the icon. It is a panel, so the app that the person is in stays in front. Its page loads soon after the app is
+  on the line and stays loaded, out of sight; it goes when they sign out or someone else signs in. Signed
+  out, a click opens the app's window. A right click has the plain menu: the state, Open Oryxa Hub, New
+  chat, Open workspace, Settings and Quit. So has a click while the page is not there, as with a web app from
+  before it.
+- **Quick ask.** ⌥⇧Space opens that small window from any app, with the cursor in its box, or closes it. Where
+  its page is not there, a new chat opens in the app's window, with the cursor in its box: an empty one that is
+  already there keeps what was typed. Someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they
   picked, Settings says so.
-- **Notifications from the app itself.** macOS shows "Your agent finished." when a reply made on this
-  Mac is over, or "Your agent needs your answer." when it ended on a question, only while the window is
+- <a id="notifications"></a>**Notifications from the app itself.** "Juno is done" when a reply made on this
+  Mac is over, "Mila has a question" when it ended on one, and "You have a reminder", only while the window is
   closed: while it is open, that is the web app's to tell. For a yes on one of the app's own cards, which
-  the web app knows nothing of, it shows the second whenever the window is not in front. Neither says what
-  about. A click opens the window, and those left go once it is in front.
+  the web app knows nothing of, "Mila needs your yes" shows whenever the window is not in front. They say who,
+  by the name the hub sends with a message, and never what about. The picture, such as the agent's stamp, is
+  the web app's to draw: the app asks an open page for it by `oryxa-hub:notice-picture`, and the page calls
+  `done` with a PNG as a data URL within a second, or the notification goes without one. A click opens the
+  window, and those left go once it is in front.
+- **Models and the plan** ([below](#models-and-the-plan)). `thisMac.models(app)` and `thisMac.usage(app)`.
 - **A Browser of its own** (ORY-411, `src/browser.ts`), in the panel beside the chat: an address box that
   also searches, Back, Forward, Reload, "Open in your browser" and Expand. Links in the chat open in it; with ⌘
   held they open in the person's own browser. One page for the person and one for their agent, on this Mac,
@@ -51,8 +89,8 @@ What it adds over a browser tab (ORY-384, as the design's Mac window draws it):
   are below.
 
 The page knows it is in the app by ` OryxaHubMac/<version>` at the end of its user agent. When it
-sees that, the web app leaves room for the buttons, lets its header drag the window, and lets the
-window's material show through (ORY-382, ORY-384).
+sees that, the web app leaves room for the buttons, lets its strip drag the window, and lets the
+window's frost show through (ORY-382, ORY-384).
 
 ## The agent on this Mac
 
@@ -124,6 +162,24 @@ in the new one with a new agent, told what was said. What an idle agent had left
 The folder and the quick ask shortcut are in `settings.json`, in the app's data (`src/settings.ts`). Both
 are checked again at each start. One that is missing, unreadable or no longer allowed is the default.
 
+### Models and the plan
+
+What Claude and Codex can answer with, and how much of the plan is used, comes from the person's own app and
+nowhere else. The app starts it without a conversation, asks, and ends it, so nothing of the plan goes for it.
+An answer holds for a minute.
+
+- **Claude Code** through the Agent SDK: `supportedModels`, and the call behind its own `/usage`, which
+  Anthropic marks as experimental. When that one goes or changes, the page just has no numbers.
+- **Codex** through its app server: `model/list` and `account/rateLimits/read`. It gives how long each part of
+  the plan counts, and not its name: up to a day is the session, and longer is the week.
+- **OpenCode** says neither here, so it always has its own default.
+
+The model and effort a person picked travel with one message: the page sends them to the hub as
+`x-oryxa-model` and `x-oryxa-effort` beside `x-oryxa-seat`, and the hub down the line to this app. The next
+message without them has the app's own default again. A model that the app doesn't have is its default too, and
+the chat says so; an effort that the model doesn't have is the model's own. Jobs and scheduled tasks go by
+the app's default: nobody is there to pick.
+
 ### Claude, Codex or OpenCode
 
 Each keeps its own side of the conversation, so switching costs nothing. One answers at a time: sending
@@ -172,8 +228,8 @@ To leave it out, take it off `APPS` in `web/src/data/this-mac.ts`: no page then 
 A message of the hub's own chat can be answered here, by the person's own app (ORY-394; the hub's side
 is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while someone
 is signed in. Turns come down it, and the reply and its steps go back up. The person picks who answers
-in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of
-it.
+in the web app's message box; its `x-oryxa-seat`, `x-oryxa-work`, `x-oryxa-model` and `x-oryxa-effort`
+headers are all the page says of it.
 
 - **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
   each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
@@ -277,22 +333,27 @@ it.
   clipboard reading, screen capture, devices and everything else are refused.
 - **This Mac's key (`macHeader`).** Main makes a random one at each start, and it proves to the hub that a
   message comes from this app ([docs/auth.md](../docs/auth.md), section 3.10). It goes only on a `POST` to
-  `/eve/v1/session…` on the web app's origin, from the main window's own top page. On everything else a
+  `/eve/v1/session…` or `/eve/v1/hub/inbox/…` on the web app's origin, from the own top page of the app's window
+  or of the small one under the menu bar's icon, and there only from `/menu-bar`. On everything else a
   page or a worker sends, frames included, the header is removed. No page can read it, and
   `window.thisMac` has nothing of it.
 - **The menu.** Every page item opens a route the web app has, on its origin; tested against
   `web/src/router.tsx`.
 - **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the
   Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
-  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude, Codex and OpenCode
+  (`src/mac-preload.ts`), for Settings: the look, the state of the person's Claude, Codex and OpenCode
   (never whose they are), their sign-ins, the workspace folder, the quick ask shortcut, and opening at
   login; and for the Browser, each page's address, where to go, whose page shows, and where it has room. It is a page from the
   network, so that bridge never carries a command, a file, a message to the agent or a word of the Browser's
   page, and `src/this-mac.ts` answers only the web app's own top page. The page can open the dialog
   that picks a workspace, but never name a folder itself; it is told the folder with `~` for the
-  person's home. A shortcut must be one from the list. Main sends the page four fixed scripts: a page to
-  open (the menu's, or a link's), quick ask, Show or Hide Panel, and a request to renew its sign-in, so
-  the line to the hub can open as the person.
+  person's home. A shortcut must be one from the list, and so must a look. A menu is lines of words, at
+  most 60 of 200 characters, without control characters, and nothing else a page says of a line counts. The
+  models and the plan are what the person's own app says, with no account in it. The small window's page may
+  ask only for what it needs (`both` in `src/this-mac.ts`), and only it may say how high it is or open a page
+  from there: one of the web app's own, by its path. Main sends the page fixed scripts: what was pressed in the
+  menu bar, a page to open (the menu's, or a link's), a new chat, the picture for a notification, which counts
+  only as a small PNG, and a request to renew its sign-in, so the line to the hub can open as the person.
   In the built app, Electron's fuses turn off running as Node,
   `NODE_OPTIONS` and the inspector flags, encrypt cookies, and check the app archive's integrity.
 
@@ -317,11 +378,13 @@ pnpm --filter @oryxa-hub/web dev         # the web app on http://localhost:5173,
 pnpm --filter @oryxa-hub/desktop start   # the Mac app, onto it
 pnpm --filter @oryxa-hub/desktop check   # lint, types and the rules' tests
 pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile pages, in a real Electron
+pnpm --filter @oryxa-hub/desktop test:app        # the whole app in a real Electron, against a stand-in hub
 ```
 
 Electron 45 has no install script, and fetches its binary when it first runs: at the first `start` or
-`test:electron`, never at `check`. CI runs both. `PART=person`, `agent`, `steps` or `guards` runs one
-part of the Electron checks, so that all four can run at once.
+`test:electron`, never at `check`. CI runs all three. `PART=person`, `agent`, `steps` or `guards` runs one
+part of the Browser's checks, so that all four can run at once. `test:app` stands in for what only macOS has: the
+menu bar, its menus on screen and its notifications. `SHOTS=folder` keeps pictures of the windows.
 
 ## Build
 
@@ -341,10 +404,9 @@ no runtime dependencies, and `files` excludes every `node_modules`. electron-bui
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
-The icon is `build/icon.icns`, made from the design's comet (`web/public/comet.svg`) on a graphite tile
-in the Mac's icon shape by `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`, with Electron,
-`sips` and `iconutil`). The same script draws the menu bar's `build/trayTemplate.png` and its `@2x`: the
-comet's outline alone, which macOS colours itself. Run it again if the comet changes.
+The icon is `build/icon.icns`: the design's comet (`web/public/comet.svg`) in silver on a graphite tile in the
+Mac's icon shape. `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`) draws it, and the menu bar's
+pictures in `build/tray`, with Electron alone, on any system. Run it again if the comet changes.
 
 ## Releases, signing and updates
 
@@ -361,9 +423,11 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - Attached files, in a chat answered on this Mac: it is told their names, and that it did not get them.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
 - More than one page each in the Browser, bookmarks, history, and a password manager.
-- ⌘K search: the design draws it, but there is no screen for it yet.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.
+- What macOS decides: how round the windows' corners are, red lines in its menus, a coral dot in the menu bar,
+  and the icon lit while the small window is open.
+- A model picked for a job or a scheduled task.
 - A notification, with the window closed, for a yes that the hub asks for in the chat (its own tools and
   the person's apps): this Mac isn't told that the hub is asking.
 - A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
