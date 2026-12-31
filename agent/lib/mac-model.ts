@@ -1120,6 +1120,7 @@ export function macModel(
       start(controller) {
         const reply = writer((part) => controller.enqueue(part), stillAsks, before);
         let over = false;
+        let hasStatus = false;
         let quiet: NodeJS.Timeout | undefined;
         const listen = () => {
           clearInterval(quiet);
@@ -1133,7 +1134,9 @@ export function macModel(
           over = true;
           clearInterval(quiet);
           abortSignal?.removeEventListener("abort", abort);
-          emitStatus(session, null);
+          // eve keeps each one, so nothing is taken back that was never said.
+          if (hasStatus) emitStatus(session, null);
+          hasStatus = false;
         };
         /** Closes the reply on these words, unless it was cut short meanwhile. */
         const close = (words: string, paused?: boolean) => {
@@ -1162,6 +1165,7 @@ export function macModel(
             return restOf(seat, mac, untold, reply.last(), silent);
           }
           if (event.type === "status") {
+            hasStatus = true;
             emitStatus(session, event.status);
             return;
           }
