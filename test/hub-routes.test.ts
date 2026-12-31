@@ -2877,7 +2877,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const files = readdirSync(new URL("../agent/tools", import.meta.url))
         .filter((file) => file.endsWith(".ts"))
         .map((file) => file.slice(0, -3));
-      assert.deepEqual([...(await tools())].sort(), [...files, "person__remember"].sort());
+      // Our cloud's model begins no jobs, and the person's own app has those in place of `ask_agent`.
+      const inCloud = files.filter((name) => name !== "jobs");
+      assert.deepEqual([...(await tools())].sort(), [...inCloud, "person__remember"].sort());
+      const both = ["ask_agent", "jobs"];
+      assert.deepEqual(has(await tools("?seat=claude"), both), ["jobs"]);
     });
 
     test("only those whose settings are there", async () => {

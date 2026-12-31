@@ -56,13 +56,28 @@ type AppLine = { name: string; description: string };
 type Other = { id: string; name: string; job: string; paused: boolean };
 
 /** Their other agents, for the one that can give them work. A name and a job are the person's text. */
-function othersLine(others: readonly Other[]) {
+function othersLine(others: readonly Other[], hasJobs: boolean) {
   const all = others.map(({ id, name, job, paused }) => {
     const its = job && `; its job: ${JSON.stringify(job)}`;
     return `${JSON.stringify(name)} (id ${id}${its}${paused ? "; off, so it takes no work" : ""})`;
   });
-  return `- Their other agents: ${all.join(", ")}. Each works in a chat of its own, by its own instructions and permission, and sees nothing of this one. When the person asks for one of them, or the work is just what one's job says, give it that work with \`eve__tool({ name: "ask_agent", input: { id, agent, task } })\`, where \`agent\` is its name: its answer comes back to you here, for you to pass on. Do all other work yourself.`;
+  const how = hasJobs
+    ? "`jobs`: `start`, with its `agent: { id, name }`. What it comes to is told to you here"
+    : '`eve__tool({ name: "ask_agent", input: { id, agent, task } })`, where `agent` is its name: its answer comes back to you here';
+  return `- Their other agents: ${all.join(", ")}. Each works in a chat of its own, by its own instructions and permission, and sees nothing of this one. When the person asks for one of them, or the work is just what one's job says, give it that work with ${how}, for you to pass on. Give them no other work.`;
 }
+
+/** When to use `jobs`. Here and not in agent/instructions.md: our cloud's model has none, and pays for each word. */
+const JOBS = [
+  "",
+  "# Jobs",
+  "",
+  "- A job is you, at work in a chat of its own while the person talks on here. Answer at once what you know or can find or do in a call or two. Anything they would have to wait for, give to `jobs` with `start`: looking into something over several pages, comparing, planning, a document, a longer piece of code, or any work of many steps.",
+  "- Then say in one line that you are on it, and end your reply. Do none of that work here as well, and do not wait for it: what it comes to is told to you here by itself, for you to pass on.",
+  "- Work that has nothing to do with each other is a job each, but never two on the same files.",
+  "- When they correct or add to something that a job is on, or was, `tell` it that, and say so in one line. Begin no new one for it.",
+  "- How far one is, say only when they ask. What a job asks them stands on its card, for them to answer there.",
+];
 
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
 const PRINT_PDF =
@@ -84,6 +99,7 @@ export function capabilitiesText(apps: {
   const has = (tool: string) => apps.tools.includes(tool);
   const always = Object.keys(ALWAYS).flatMap((tool) => (has(tool) ? [ALWAYS[tool]] : []));
   const inCloud = !apps.onMac && has("bash");
+  const hasJobs = has("jobs");
   return [
     "# What you can use",
     "",
@@ -100,8 +116,9 @@ export function capabilitiesText(apps: {
       : "- They have connected no apps.",
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
-    apps.others?.length ? othersLine(apps.others) : undefined,
+    apps.others?.length ? othersLine(apps.others, hasJobs) : undefined,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
+    ...(hasJobs ? JOBS : []),
     ...(!inCloud
       ? []
       : [

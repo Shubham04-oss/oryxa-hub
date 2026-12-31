@@ -97,6 +97,8 @@ describe("on the person's own rows", needsDatabase, () => {
     ] as const)
       assert.match(await asked({}, { attributes: { [name]: value } }), only);
     assert.match(await asked({}, { schedule: {} }), /^A scheduled run cannot/);
+    // On the person's own plan it would hold their chat up until the other is done.
+    assert.match(await asked({}, { attributes: { mac_seat: "codex" } }), /goes through `jobs`/);
     assert.match(await asked({ id: main.id, agent: "Main" }), /^That is you/);
     // The id and the name go together: a name can be another agent's by now.
     for (const other of [{ id: randomUUID() }, { agent: "Main" }, { id: main.id }])

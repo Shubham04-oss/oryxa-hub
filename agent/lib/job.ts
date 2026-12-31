@@ -41,6 +41,7 @@ import {
   FROM_JOB,
   GO_ON,
   HAND_OVER,
+  JOBS_NOW,
   jsonLine,
   REMINDER,
   stoppedNotes,
@@ -106,6 +107,42 @@ export const jobsOf = (person: Person, chat: string): Promise<Job[]> =>
       )
     ).map(jobOut),
   );
+
+/** How many lines the agent is told of its jobs, and as many again of reminders. */
+const TOLD = 20;
+/**
+ * What the agent of this chat is told with each message: its open jobs, and those that ended in the last
+ * day. In the main chat that day's reminders too, also those that were said elsewhere. Moments as they are,
+ * not how long ago, so that a note is the same until something changes.
+ */
+export async function standingOf(person: Person, session: string): Promise<string | null> {
+  const [chat, reminders] = await transaction(person, async (query) => {
+    const [row] = await query<{ id: string; main: boolean }>(
+      "select id, main from conversation where session_id = $1",
+      [session],
+    );
+    const said = await query<{ reminder: string; words: string; at: Date }>(
+      `select s.name as reminder, s.payload->>'text' as words, o.scheduled_at as at
+         from schedule_occurrence o join schedule s on s.id = o.schedule_id
+        where $1 and s.collection = 'reminder' and o.status = 'dispatched'
+          and o.scheduled_at > now() - interval '1 day'
+        order by o.scheduled_at desc limit ${TOLD}`,
+      [row?.main ?? false],
+    );
+    return [row, said];
+  });
+  if (!chat) return null;
+  const all = await jobsOf(person, chat.id);
+  const isRecent = ({ ended = "" }: Job) => Date.now() - Date.parse(ended) < 24 * 60 * 60_000;
+  const jobs = [...all.filter(({ ended }) => !ended), ...all.filter(isRecent)]
+    .slice(0, TOLD)
+    .map(({ id, title, state, why, since, ended }) => ({
+      ...{ job: id, title, state, ...(why && { why: HOW[why] }) },
+      ...(ended ? { ended } : { since }),
+    }));
+  const lines = [...jobs, ...reminders].map(jsonLine);
+  return lines.length ? [JOBS_NOW, ...lines].join("\n") : null;
+}
 
 /** The job that a chat of theirs is, and the chat that asked for it; nothing for any other chat. */
 export async function jobIn(query: Query, chat: string) {

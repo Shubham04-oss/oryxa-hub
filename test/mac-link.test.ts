@@ -49,6 +49,7 @@ import {
   worksInCloud,
 } from "#lib/mac-model.ts";
 import {
+  DO_JOB,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
@@ -56,6 +57,7 @@ import {
   FROM_SCHEDULE,
   GO_ON,
   HAND_OVER,
+  JOBS_NOW,
   STOPPED,
   UNREAD,
 } from "#lib/session-view.ts";
@@ -971,7 +973,7 @@ describe("what a prompt asks of the Mac", () => {
       ...{ at: 2, about: "", text: GO_ON, history: [asked] },
     });
     // And so is one that they stopped, for our cloud's model too.
-    for (const order of [HAND_OVER, GO_ON]) {
+    for (const order of [HAND_OVER, GO_ON, DO_JOB]) {
       const stopped = [user(STOPPED), user("What is my name?")];
       assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
         came,
@@ -1907,9 +1909,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ];
     // eve always gives a signal.
     const { signal: abortSignal } = new AbortController();
-    const { finishReason } = await model.doGenerate({ prompt, abortSignal });
-    // What it closes on are not the agent's own words.
-    assert.equal(finishReason.unified, "other");
+    // Nor when the note on their jobs comes once more, as after eve made the chat shorter.
+    for (const note of [[], [user(`${JOBS_NOW}\n{}`)]]) {
+      const all = [...prompt, ...note];
+      const { finishReason } = await model.doGenerate({ prompt: all, abortSignal });
+      // What it closes on are not the agent's own words.
+      assert.equal(finishReason.unified, "other");
+    }
     await settle();
     assert.deepEqual(mac.asked(), []);
   });
@@ -2144,7 +2150,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const TOOLS = [
     ...["eve__search", "eve__tool", "connect_app", "change_profile", "morning_brief"],
     ...["browser_open", "browser_look", "browser_act", "computer"],
-    ...["person__remember", "person__forget", "person__list"],
+    ...["person__remember", "person__forget", "person__list", "jobs"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
   const FOUND = ["ask_agent", "manage_agents", "schedules"];

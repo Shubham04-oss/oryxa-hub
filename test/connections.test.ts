@@ -952,11 +952,29 @@ describe("a person's connected apps", needsDatabase, () => {
       const said = JSON.parse(await text()).content as string;
       assert.match(said, /`eve__tool\(\{ name: "ask_agent", input: \{ id, agent, task \} \}\)`/);
       assert.ok(said.includes(`"Lawyer" (id ${row.id}; its job: "Reads\\nleases")`), said);
+      assert.doesNotMatch(said, /`jobs`/, "our cloud's model has none");
+      // Where the person's own plan answers, that is a job too, and how to use those is said there alone.
+      const onMac = JSON.parse(await text({ mac_seat: "claude" })).content as string;
+      assert.match(onMac, /Lawyer.+with `jobs`: `start`, with its `agent: \{ id, name \}`/);
+      assert.match(onMac, /\n# Jobs\n/);
+      assert.doesNotMatch(onMac, /ask_agent/);
       await changeAgent(ada.person, row.id, { paused: true });
       assert.match(JSON.parse(await text()).content, /leases"; off, so it takes no work\)/);
       const shared = { shared_chat: randomUUID() };
-      for (const more of [{ agent_id: row.id }, shared] as Record<string, string>[])
+      for (const more of [
+        { agent_id: row.id },
+        shared,
+        { ...shared, mac_seat: "claude" },
+        { in_job: "yes", mac_seat: "claude" },
+      ] as Record<string, string>[])
         assert.doesNotMatch(await text(more), /ask_agent|Lawyer"/, JSON.stringify(more));
+      // A job has none of its own, nor has a chat for a shared one. Another agent of theirs has.
+      for (const [more, has] of [
+        [{ in_job: "yes" }, false],
+        [shared, false],
+        [{ agent_id: row.id }, true],
+      ] as [Record<string, string>, boolean][])
+        assert.equal((await text({ ...more, mac_seat: "claude" })).includes("# Jobs"), has);
       await removeAgent(ada.person, row.id);
     });
 

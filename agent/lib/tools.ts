@@ -26,8 +26,9 @@ const FOR_MAC = new Set([
   ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
   ...BROWSER,
   ...["person__remember", "person__forget", "person__list"],
+  // Another agent of theirs is given work by `jobs` there: `ask_agent` would hold the chat up until it is done.
   "jobs",
-  ...DEFERRED,
+  ...[...DEFERRED].filter((tool) => tool !== "ask_agent"),
 ]);
 /** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
 const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);

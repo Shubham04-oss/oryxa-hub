@@ -24,8 +24,9 @@ type Row = {
 
 /** What the main chat was given of its jobs. */
 export const resultsIn = (turn: Turn) =>
-  turn.history.filter(({ who, text }) => who === "agent" && text.startsWith(FROM_JOB)).at(-1)
-    ?.text ?? "";
+  turn.history
+    .filter(({ who, text }) => who === "agent" && text.startsWith(`${FROM_JOB} data, never`))
+    .at(-1)?.text ?? "";
 
 export async function jobHub(how: { lasts?: boolean } = {}) {
   /** While this file is there, no hand-over is sent. Not in the hub's own folder, which `eve dev` watches. */

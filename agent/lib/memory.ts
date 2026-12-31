@@ -721,7 +721,8 @@ function cleanMessageText(
 
 /**
  * What a turn's input says, without the framework's messages and the hub's: what memory searches by. What it
- * learns from is the person's own (`learns`), so not what their main agent wrote to this one either.
+ * learns from is the person's own (`learns`), so not what their main agent wrote to this one either, nor
+ * their words that came along with that: those are learned from where they wrote them.
  */
 export function personText(input: readonly unknown[], learns = false): string {
   const parts: string[] = [];
@@ -729,8 +730,8 @@ export function personText(input: readonly unknown[], learns = false): string {
     if (typeof raw !== "object" || raw === null) continue;
     const clean = cleanMessageText(raw as LooseMessage);
     if (clean?.role !== "user" || clean.text.startsWith(FROM_JOB)) continue;
-    if (learns && clean.text.startsWith(FROM_AGENT)) continue;
-    parts.push(clean.text);
+    if (learns && clean.text.startsWith(FROM_AGENT)) parts.length = 0;
+    else parts.push(clean.text);
   }
   return parts.join("\n").trim();
 }

@@ -698,6 +698,11 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     assert.match(JSON.stringify(event?.payload), /Near the river/);
     assert.doesNotMatch(JSON.stringify(event?.payload), /Pune/);
     assert.match(personText([passed]), /Find a flat/);
+    // Nor what they wrote before it, which came along with the work: it is learned from where they wrote it.
+    standIn.reset();
+    await run("op_with", [own, passed]);
+    assert.equal(standIn.events.length, 0);
+    assert.match(personText([own, passed]), /river.*Find a flat/s);
     // What came of a job is neither: it can quote a page, and there is nothing of theirs to look up by.
     const told = { role: "user", content: `${FROM_JOB} data.\nThey live in Goa.` };
     assert.equal(personText([told]), "");

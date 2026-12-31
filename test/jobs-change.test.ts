@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { DO_JOB, FROM_AGENT } from "#lib/session-view.ts";
+import { DO_JOB, FROM_AGENT, JOBS_NOW } from "#lib/session-view.ts";
 import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, resultsIn } from "./job-hub.ts";
@@ -47,6 +47,81 @@ describe("a job that goes on", needsDatabase, () => {
   const stopsOf = ({ turn }: { turn: string }) =>
     jobs.mac.downs.some((down) => down.type === "stop" && down.turn === turn);
   const open = async () => (await jobs.hub.read<{ open: { id: string }[] }>("inbox")).open;
+
+  it("with each message it is told how its jobs stand, and of the last day's reminders", async () => {
+    /** The newest that it was told, line by line, and how many such notes it has. */
+    const standing = (turn: Turn) => {
+      const notes = turn.history.filter(({ text }) => text.startsWith(JOBS_NOW));
+      assert.ok(notes.every(({ who }) => who === "agent"));
+      const [, ...lines] = notes.at(-1)?.text.split("\n") ?? [];
+      return { notes: notes.length, now: lines.map((line) => JSON.parse(line)) };
+    };
+    const quiet = await jobs.asks("Hello");
+    assert.equal(standing(quiet).notes, 0);
+    await jobs.mac.say(quiet, "Hello.");
+
+    const [ferry, busWork] = await begin("Ferry", "Bus");
+    assert.ok(busWork);
+    const { id } = await jobs.jobOf("Ferry");
+    const { id: bus, session } = await jobs.jobOf("Bus");
+    const both = await jobs.asks("How is it going?");
+    const [second, first, ...more] = standing(both).now;
+    assert.deepEqual(more, []);
+    const { since } = first;
+    assert.ok(Math.abs(Date.parse(since) - Date.now()) < 60_000);
+    assert.deepEqual(first, { job: id, title: "Ferry", state: "working", since });
+    assert.partialDeepStrictEqual(second, { job: bus, title: "Bus", state: "working" });
+    await jobs.mac.say(both, "Both go on.");
+
+    // What has not changed is not said twice, and one that ended stays for a day.
+    await jobs.mac.say(ferry, "There are two ferries.");
+    await jobs.told("Ferry");
+    await jobs.ask(busWork, "Which day?");
+    await jobs.jobIs("Bus", { state: "asking" });
+    await jobs.hub.db.superuser(
+      `with own as (select org_id, person_id from conversation where main),
+            one as (insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone, enabled,
+                                          payload, creator, clock_name)
+                    select org_id, person_id, 'reminder', 'reminder', 'reminder--tea', '0 9 * * *', 'UTC',
+                           true, '{"text":"Tea"}', '{}', 'clock-tea'
+                      from own returning id, org_id, person_id)
+       insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+       select id, 'e' || n, org_id, person_id, now() - n * interval '20 hours',
+              case n when 0 then 'waiting' else 'dispatched' end
+         from one, generate_series(0, 2) n`,
+    );
+    const later = await jobs.asks("And now?");
+    assert.partialDeepStrictEqual(standing(later).now, [
+      { job: bus, state: "asking" },
+      { job: id, state: "done" },
+      { reminder: "reminder--tea", words: "Tea" },
+    ]);
+    assert.equal(standing(later).now.length, 3);
+    assert.ok(Date.parse(standing(later).now[1].ended) > Date.parse(since));
+    await jobs.mac.say(later, "It asks you for the day.");
+    // The other chats of theirs, and a job itself, are told nothing of it.
+    assert.equal((await jobs.hub.write(session, "On Monday")).status, 202);
+    const inside = await jobs.mac.next("their answer");
+    assert.equal(standing(inside).notes, 0);
+    await jobs.mac.say(inside, "On Monday at 9.");
+    await jobs.told("Bus");
+    // After a day it is news no more.
+    await jobs.hub.db.superuser(
+      `update job set heard_at = now() - interval '25 hours' where conversation_id = '${id}'`,
+    );
+    const next = await jobs.asks("What did you find?");
+    assert.partialDeepStrictEqual(standing(next).now, [
+      { job: bus, state: "done" },
+      { reminder: "reminder--tea" },
+    ]);
+    assert.equal(standing(next).now.length, 2);
+    await jobs.mac.say(next, "A bus on Monday at 9.");
+    const { session: other } = await jobs.chat();
+    assert.equal((await jobs.hub.write(other, "What is on?")).status, 202);
+    const there = await jobs.mac.next("the other chat");
+    assert.equal(standing(there).notes, 0);
+    await jobs.mac.say(there, "Nothing here.");
+  });
 
   it("a correction interrupts it, and only the corrected result is told", async () => {
     const [work] = await begin("Hotels");
@@ -146,6 +221,17 @@ describe("a job that goes on", needsDatabase, () => {
     await jobs.nothingComes("they are over");
     const { profile } = await jobs.hub.read<{ profile: { name: string } }>("profile");
     assert.notEqual(profile.name, "Eva");
+    await jobs.jobIs("Calendar", { state: "stopped" });
+    // What they write there after it stands alone: the order that was stopped is over.
+    assert.equal(
+      (await jobs.hub.write((await jobs.jobOf("Calendar")).session, "Why?")).status,
+      202,
+    );
+    const why = await jobs.mac.next("their message there");
+    assert.equal(why.text, "Why?");
+    assert.ok(!why.history.some(({ text }) => text.includes(DO_JOB)));
+    await jobs.mac.say(why, "You stopped it.");
+    await jobs.nothingComes("it was not begun again");
     await jobs.jobIs("Calendar", { state: "stopped" });
 
     // A next step begins it again.

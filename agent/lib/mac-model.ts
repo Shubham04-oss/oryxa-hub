@@ -36,6 +36,7 @@ import {
   FROM_SCHEDULE,
   GO_ON,
   HAND_OVER,
+  JOBS_NOW,
   REMINDER,
   STOPPED,
   UNREAD,
@@ -161,6 +162,7 @@ function sinceAsked(prompt: Prompt) {
     return (
       !text.startsWith(INTERRUPTED) &&
       !text.startsWith(FROM_BEFORE) &&
+      !text.startsWith(JOBS_NOW) &&
       !isCatalog(text) &&
       !isRecalled(text) &&
       !isTaskNote(text)
