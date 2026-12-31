@@ -153,6 +153,25 @@ describe("the strip of tools", () => {
     expect(named("button", "Invite a teammate", strip())).toBeUndefined();
   });
 
+  it("Reminders and routines lists what comes by itself, or says that nothing does", async () => {
+    await open();
+    await press("button", "Reminders and routines", strip());
+    const says = () => document.querySelector(".tool-view")?.textContent;
+    expect(says()).toContain("Nothing comes by itself yet.");
+    document.body.replaceChildren();
+    const one = { text: "Send the numbers", days: "Weekdays", id: "r1" };
+    times = {
+      schedules: [
+        { ...timed("08:45", null), ...one },
+        { ...timed("09:00", null, false), ...one, id: "r2", text: "Call home" },
+      ],
+    };
+    await open();
+    await press("button", "Reminders and routines", strip());
+    expect(says()).toContain("Send the numbersWeekdays at 08:45");
+    expect(says()).toContain("Call homeOff");
+  });
+
   it("is a chat's alone", async () => {
     for (const at of ["/inbox", "/agents", "/teammates", "/"]) {
       await open(at);

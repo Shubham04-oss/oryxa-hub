@@ -8,8 +8,20 @@ import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { planOf, roomOf } from "./room.ts";
 import { isAppPath, router } from "./router.tsx";
-import { draw, loading, named, noop, openTab, press, ready, render } from "./test-kit.tsx";
+import {
+  draw,
+  key,
+  loading,
+  named,
+  noop,
+  openTab,
+  press,
+  ready,
+  render,
+  type,
+} from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -234,6 +246,84 @@ describe("app frame", () => {
     expect([document.querySelector("textarea"), document.activeElement]).toEqual([field, field]);
     // The chat goes on behind, and takes no key.
     expect(document.querySelector("main")?.inert).toBe(true);
+  });
+
+  it("the edge between the chat and a tool is moved by dragging and by keys, and back by two presses", async () => {
+    vi.stubGlobal("innerWidth", 1280);
+    vi.stubGlobal("innerHeight", 820);
+    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    await act(async () => panel.show("files"));
+    const edge = document.querySelector("[role=separator]") as HTMLElement;
+    const now = () => Number(edge.getAttribute("aria-valuenow"));
+    const still = () => document.querySelector(".app")?.hasAttribute("data-still");
+    const point = (type: string, clientX: number) =>
+      act(async () => {
+        edge.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX }));
+      });
+    edge.setPointerCapture = noop;
+    expect([now(), still()]).toEqual([44, false]);
+    await point("pointermove", 900);
+    expect(now()).toBe(44);
+    await point("pointerdown", 540);
+    await point("pointermove", 640);
+    // What is under the pointer keeps up with it: nothing glides meanwhile.
+    expect([now(), still()]).toEqual([52, true]);
+    // Neither of the two is ever squeezed.
+    await point("pointermove", 2000);
+    const { page, tool: beside } = planOf({
+      ...{ room: roomOf(1280, 820), kind: "chat", side: false },
+      ...{ tool: { row: 4, wide: false }, split: 0.8 },
+    });
+    expect(document.querySelector<HTMLElement>("main")?.style.width).toBe(`${page.w}px`);
+    expect(beside?.w).toBeGreaterThanOrEqual(380);
+    await point("lostpointercapture", 2000);
+    expect(still()).toBe(false);
+    await act(async () => void edge.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+    expect(now()).toBe(44);
+    await key(edge, "ArrowLeft");
+    expect(now()).toBe(42);
+    await key(edge, "ArrowRight");
+    expect(now()).toBe(44);
+  });
+
+  it("stands still while the window is dragged to another size, and moves again after", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    await draw(frame(), "/chat/c1");
+    const app = document.querySelector(".app") as HTMLElement;
+    await act(async () => {
+      vi.stubGlobal("innerWidth", 700);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect([app.dataset.size, app.hasAttribute("data-still")]).toEqual(["small", true]);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(app.hasAttribute("data-still")).toBe(false);
+  });
+
+  it("Search finds a chat, an agent or a teammate by name, and goes there", async () => {
+    const chats = [
+      { id: "c1", title: "Notes", lastActive: "2026-12-31T10:00:00Z" },
+      { id: "c2", title: "Invoice reminder", lastActive: "2026-12-31T10:00:00Z" },
+    ];
+    await draw(frame({ children: <Seen />, chats }), "/chat/c1");
+    const field = () => document.querySelector(".find-field") as HTMLInputElement;
+    const found = () =>
+      [...document.querySelectorAll("[aria-label=Found] li")].map((el) => el.textContent);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await type(field(), "passport");
+    expect(found()).toEqual(["Nothing is called that."]);
+    await type(field(), "invoice");
+    expect(found()).toEqual(["Invoice reminderChat"]);
+    await act(async () => field().form?.requestSubmit());
+    expect(openTab()).toBe("Invoice reminder");
+    await vi.waitFor(() => expect(field()).toBeNull());
+    // The Mac app's own menu asks for it so.
+    await act(async () => void dispatchEvent(new Event("oryxa-hub:search")));
+    expect(field().value).toBe("");
   });
 });
 

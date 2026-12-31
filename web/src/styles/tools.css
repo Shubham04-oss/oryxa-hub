@@ -164,6 +164,7 @@
   flex: 1;
   min-height: 0;
   background: var(--hover);
+  border: 0;
   border-radius: var(--radius-card);
 }
 

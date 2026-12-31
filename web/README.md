@@ -85,7 +85,8 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
-| The panel's width, whether it is open, and whether the sidebar is | `localStorage`, for that person | Never: it says nothing about them |
+| Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`) | `localStorage`, for that person | They sign out |
+| Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
 ## The design
@@ -117,14 +118,32 @@ What holds everywhere:
 - Text has at least 4.5 to 1 and a line that carries meaning 3 to 1, in both looks
   (`src/look.test.tsx`). Motion runs only when the person has not asked for less.
 
+## The window
+
+Everything stands where `planOf` in `src/room.ts` puts it: one pure function of the window's size, the kind
+of page, what is open and how high the message box is. It answers with rectangles and with the outlines of
+the sheets, tabs and all, copied from the drawings and tested against them. Nothing else measures the
+window or asks for a width, `frame.css` and `tools.css` neither, so what is drawn and what is in it move in the same frame.
+
+- **The frame has places, and a page fills them.** A page is drawn into the first sheet, and puts what
+  belongs elsewhere there with `MessageBox`, `Beside`, `RowEnd` and `ToolSheet` (`src/panel.tsx`), or with
+  `Desk` and `BesideSheet` (`src/desk.tsx`), which most pages are. The message box is one element that
+  only moves, so what is written, the caret and a file half sent outlive every change around it.
+- **Sizes** (`Room.size`): `large` from 1200; `middle` from 900, where a tool and the sidebar take turns;
+  `small` from 640, where the sidebar lies over the page; `tiny` under it, where the chat has the window
+  and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
+  the message box in its foot, and `large` has room for the sidebar beside a tool from 1560.
+- **Tabs** (`src/tabs.tsx`): going to a chat's address opens it as a tab; there is nothing else to call.
+- **Moves:** the outlines glide when something opens, and stand still under `data-still` while the window or
+  the divider is dragged.
+
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
   code): keyboard, focus and screen readers. It ships no styles, so every look stays in
   `src/styles/`. The owner's choice, 22 Dec; no second component library beside it.
-- `react-resizable-panels`: the panel's edge, dragged or moved by keys. A splitter that also works for
-  touch, the keyboard and screen readers is much more than a pointer handler.
-- `motion`: dragging the browser's small window, held inside the app's own.
+- `motion`: dragging the browser's small window, held inside the app's own, and a tab to another place in
+  its row.
 - `sonner`: what was just done, said at the foot of the window with Undo. It stacks, times and moves
   them, and holds them while they are pointed at; the look is ours (`.toast` in `ui.css`).
 - `@novnc/novnc`: lazy-loaded RFB/WebSocket client for the agent's live browser (`src/live-view.tsx`).
@@ -143,15 +162,16 @@ later one may lean on an earlier one:
 | `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
 | `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast, charts |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
-| `frame.css` | The header, the sidebar, the page, the panel beside it, the cloud computer and its small window |
+| `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
+| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer and its small window, files |
 | `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
 | `shared.css` | Chats that people share |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
 
-No colour is written out but in `tokens.css`; a test holds `ui.css` and `parts.css` to that, and each
-other file joins it when it is redone.
+No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css` and
+`tools.css` to that, and each other file joins it when it is redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
@@ -196,9 +216,12 @@ character, and `Stamp` shows the picture for what it is doing, on that character
 Oryxa Hub runs inside its macOS Electron app (`desktop/`). The app's window adds
 ` OryxaHubMac/<version>` to the user agent, hides its title bar, and exposes `window.thisMac`.
 `src/main.tsx` marks `<html class="mac-app">`, and `isMacApp()` in `src/data/this-mac.ts` detects
-the Mac app from either `.mac-app` or `window.thisMac`. `src/styles/frame.css` leaves 86px at the
-header's left for the window buttons and lets the header drag the window, every control in it
-excepted. Sign in and Sign up, which have no header, get a thin strip along the top to drag by.
+the Mac app from either `.mac-app` or `window.thisMac`. The top 48px drag the window, every control in
+them excepted, and `planOf` leaves the room of the window's buttons there (`Plan.buttons`), none in full
+screen (`<html data-full>`). An app from 0.7.0 on puts the buttons where they are drawn, and would move them
+with the page through `thisMac.placeButtons`, which none has yet; one before it leaves them a little higher
+(`isOldMac`, `<html class="mac-old">`). Sign in and Sign up, which have no strip, get a thin one along the
+top to drag by.
 
 **Outside the Mac app (regular browsers):** standalone browser access is gated. `src/auth.tsx` skips
 `/eve/v1/auth/me` outside the Mac app, and `src/router.tsx` renders `src/pages/mac-only.tsx`
@@ -218,12 +241,14 @@ the person's open chat.
   flow.
 
 Signed in, the page's background is see-through there, so the window's own translucent material
-shows through the panel and the header; the page (`.app-main`) stays solid. The frame sets the Dock
+shows between the sheets, which stay solid. The frame sets the Dock
 badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
-checks it), and shows or hides the panel on the app's View → Show or Hide Panel, which sends an
-`oryxa-hub:toggle-sidebar` event. A page the app's menu or an `oryxa://` link opens arrives as
-`oryxa-hub:navigate`, query included, which a click on a notification sends too. See
-`desktop/README.md`.
+checks it). The app's menu sends events, which the same keys do in a browser: `oryxa-hub:toggle-sidebar`
+(in an app before 0.7.0 its item says Panel, and it shows or hides the tool), `oryxa-hub:tab` with 1 to 9,
+`next` or `previous`, `oryxa-hub:close-tab`, whose default is prevented when there was a tab to close and
+which closes the window otherwise, `oryxa-hub:search` and `oryxa-hub:address`. A page the menu or an
+`oryxa://` link opens arrives as `oryxa-hub:navigate`, query included, which a click on a notification
+sends too. See `desktop/README.md`.
 
 The message box has a pick of who answers (`SeatPicker` in `src/composer.tsx`): Claude, Codex or our
 cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
@@ -258,14 +283,20 @@ has written in, each reply is marked with who did, read from the model names eve
 ```
 src/auth.tsx           who is signed in, as the hub's `me` answers
 src/router.tsx         the routes; "/" opens a new conversation, and Settings opens over the last one
-src/frame.tsx          the header, the page between the sidebar and the panel
-src/side.tsx           the sidebar: the agents, the teammates, and the person's own menu
+src/room.ts            how large the window is, and where everything in it stands (see "The window")
+src/frame.tsx          the window: its sheets, what stands on its strip, the divider, and its places
+src/side.tsx           the sidebar: the pages, the agents, the teammates, and the person
+src/tabs.tsx           the chats that are open as tabs, and the keys for them
+src/rail.tsx           the strip of tools, and what each says; drawer.tsx has all of it in a tiny window
+src/desk.tsx           the parts of a page that is one sheet: its strip, its words, what stands beside
+src/find.tsx           finding a chat, an agent or a teammate by name
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
-src/panel.tsx          what the panel shows and how wide it is, and whether the sidebar is there
-src/agent-panel.tsx    the panel itself: the open chat's agent, then one of its six views
-src/tools.tsx          its Tools: what the agent can use here, only shown
-src/sessions.tsx       its conversations by day; draft.ts saves its text fields as the person stops
-src/browser-pane.tsx   the agent's live page, one picture moved between the panel, the whole page and
+src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
+                       frame's places for a page
+src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
+src/sessions.tsx       their conversations by day; draft.ts saves text fields as the person stops
+src/times.tsx          reminders and routines, as a tool; document.tsx is Files
+src/browser-pane.tsx   the agent's live page, one picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
@@ -303,9 +334,9 @@ without the bridge, has no such tab.
 | The agents: making and removing one; each one's name, job, instructions, permission, on or off | Real: the hub keeps them, and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
-| The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the menu under the person's name | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
+| The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the sidebar | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
-| The panel's Tools, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
+| What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |

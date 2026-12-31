@@ -308,7 +308,6 @@
 
   /* Layout */
   --header-height: 40px;
-  --side-width: 252px;
   --column: 720px;
   /* The most that a question on the message box shows of itself before it scrolls. */
   --question-most: 151px;

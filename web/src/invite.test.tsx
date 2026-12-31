@@ -411,6 +411,7 @@ describe("InvitePage inside the Mac app", () => {
       }
       if (url === "/eve/v1/auth/code/start") return Response.json({ ok: true });
       if (url === "/eve/v1/auth/code/verify") return Response.json({ ok: true, next: "done" });
+      if (url === "/eve/v1/hub/schedules") return Response.json({ schedules: [] });
       const answer = baseHub[url.replace("/eve/v1/", "")];
       return answer ? Response.json(answer) : Response.json({ ok: true });
     });
@@ -496,6 +497,7 @@ describe("InvitePage inside the Mac app", () => {
         });
       }
       if (url === "/eve/v1/auth/invite/accept") return Response.json({ ok: true, next: "done" });
+      if (url === "/eve/v1/hub/schedules") return Response.json({ schedules: [] });
       const answer = baseHub[url.replace("/eve/v1/", "")];
       return answer ? Response.json(answer) : Response.json({ ok: true });
     });

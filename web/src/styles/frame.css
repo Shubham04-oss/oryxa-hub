@@ -562,8 +562,13 @@
     margin-top: 2px;
   }
 
+  & > .rail-own:empty,
   & > .rail-own:not(:empty) + .rail-knob {
     display: none;
+  }
+
+  & .person-face {
+    font-size: 14px;
   }
 }
 
@@ -666,6 +671,10 @@
 
 .desk-words {
   position: absolute;
+  box-sizing: content-box;
+  /* A place that scrolls cuts off what stands over its edge, as a stamp's shadow does. */
+  padding: 12px 24px 0;
+  margin-left: -24px;
   overflow: hidden auto;
   color: var(--ink);
   scrollbar-width: none;

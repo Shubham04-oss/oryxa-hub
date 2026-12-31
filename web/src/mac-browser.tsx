@@ -176,7 +176,13 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
       removeEventListener("resize", look);
     };
   }, [browser, sides, pip]);
-  useEffect(() => () => void browser.place(null), [browser]);
+  useEffect(
+    () => () => {
+      said.current = "";
+      void browser.place(null);
+    },
+    [browser],
+  );
   return (
     // Without a mouse, Return goes into the page, and ⌘L comes back out of it.
     <button

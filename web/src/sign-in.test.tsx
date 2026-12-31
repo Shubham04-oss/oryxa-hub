@@ -698,7 +698,10 @@ describe("nothing secret in browser storage", () => {
     await touchChat("c1", "Plans");
     await saveChat("c1", { session: { sessionId: "ses_1", streamIndex: 3 } });
     expect((await listChats()).conversations).toHaveLength(1);
-    expect(await loadChat("c1")).toEqual({ session: { sessionId: "ses_1", streamIndex: 0 } });
+    expect(await loadChat("c1")).toEqual({
+      session: { sessionId: "ses_1", streamIndex: 0 },
+      title: "Plans",
+    });
     expect(written).toEqual([]);
   });
 
