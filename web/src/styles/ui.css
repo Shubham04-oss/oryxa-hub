@@ -502,6 +502,249 @@
   font-weight: 600;
 }
 
+/* Charts: our own SVG in the app's tokens, readable in dark and light alike. Series colours meet
+   WCAG >= 3:1 non-text contrast on both dark (#1a1a1a) and light (#ffffff/#f5f5f5) cards. */
+.chart {
+  --chart-1: #1d64cc;
+  --chart-2: #b88100;
+  --chart-3: #c1335e;
+  --chart-4: #009a96;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-card);
+}
+
+.chart-drawing {
+  padding: 16px;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.chart-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  font: var(--type-h3);
+  letter-spacing: var(--track-h3);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.chart-toggle {
+  flex-shrink: 0;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.chart-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-legend-name {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.chart-swatch {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.chart-swatch[data-series="0"] {
+  background: var(--chart-1);
+}
+
+.chart-swatch[data-series="1"] {
+  background: var(--chart-2);
+}
+
+.chart-swatch[data-series="2"] {
+  background: var(--chart-3);
+}
+
+.chart-swatch[data-series="3"] {
+  background: var(--chart-4);
+}
+
+.chart-swatch-line {
+  display: block;
+  flex-shrink: 0;
+}
+
+.chart-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-height: 18px;
+  font: var(--type-caption);
+  color: var(--ink);
+}
+
+.chart-readout-x {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.chart-readout-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.chart-readout-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chart-readout-name {
+  color: var(--ink-muted);
+}
+
+.chart-readout-val {
+  color: var(--ink);
+}
+
+.chart-readout-empty {
+  color: transparent;
+  user-select: none;
+}
+
+.chart-plot {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-axis-text {
+  font: 500 11px / 1 var(--font-sans);
+  user-select: none;
+}
+
+.chart-grid {
+  stroke: color-mix(in srgb, var(--ink) 10%, transparent);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: color-mix(in srgb, var(--ink) 26%, transparent);
+  stroke-width: 1;
+}
+
+.chart-guide {
+  stroke: color-mix(in srgb, var(--ink) 24%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.chart-hits {
+  position: absolute;
+  inset: 0;
+}
+
+.chart-hit {
+  position: absolute;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: default;
+}
+
+.chart-hit:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.chart-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+/* Higher specificity than `.message-body table` in chat.css so numbers tables keep card styling. */
+.chart .chart-table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-label);
+  color: var(--ink);
+}
+
+.chart .chart-table :is(th, td) {
+  padding: 6px 10px;
+  border: 0;
+  box-shadow: var(--line-row);
+}
+
+.chart .chart-table thead th {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  text-align: end;
+  box-shadow: none;
+}
+
+.chart .chart-table tbody th {
+  text-align: start;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.chart .chart-table thead th:first-child {
+  text-align: start;
+}
+
+.chart .chart-table tbody td {
+  text-align: end;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.chart-raw {
+  margin: 0;
+  padding: 10px 13px;
+  overflow-x: auto;
+  font: var(--type-code);
+  color: var(--ink);
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .composer-ask .btn {
     transition: none;

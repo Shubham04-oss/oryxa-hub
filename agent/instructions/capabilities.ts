@@ -59,6 +59,7 @@ export default defineDynamic(async (ctx) => {
       connectable: lines(false),
       others,
       onMac: app !== undefined && !cloud,
+      inApp: auth?.authenticator !== "slack-webhook",
     }),
   });
 });

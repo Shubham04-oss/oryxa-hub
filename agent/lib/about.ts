@@ -78,12 +78,15 @@ export function capabilitiesText(apps: {
   others?: readonly Other[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
+  /** Charts render in the web/Mac app only, never in Slack. */
+  inApp?: boolean;
 }): string {
   const listed = (lines: readonly AppLine[]) =>
     lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
   const has = (tool: string) => apps.tools.includes(tool);
   const always = Object.keys(ALWAYS).flatMap((tool) => (has(tool) ? [ALWAYS[tool]] : []));
   const inCloud = !apps.onMac && has("bash");
+  const inApp = apps.inApp ?? true;
   return [
     "# What you can use",
     "",
@@ -101,6 +104,8 @@ export function capabilitiesText(apps: {
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     apps.others?.length ? othersLine(apps.others) : undefined,
+    inApp &&
+      '- Charts (in the app only): when a chart says it better than a sentence (at least four numbers), write a `chart` code block with one JSON object `{"type":"bar"|"stacked"|"line","title":"...","unit":"...","x":[...],"series":[{"name":"...","values":[...]}]}` (1 to 4 series, 2 to 60 points, `null` for missing values).',
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(!inCloud
       ? []
