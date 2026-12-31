@@ -1,10 +1,10 @@
 // What the person's own app asks live (`mac_prompt`), in a real hub with jobs (ORY-433): in a job, in a
-// scheduled task and in the main chat, and what the third app, OpenCode, may not have yet.
+// scheduled task and in the main chat, and that no other app is asked.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { MacPrompt } from "#lib/mac-prompt-schema.ts";
 import { HAND_OVER } from "#lib/session-view.ts";
-import { MAC, type Turn, until } from "./eve-hub.ts";
+import { MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES } from "./job-hub.ts";
 
@@ -213,40 +213,24 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     await jobs.mac.say(await resultOf(call), "Two hotels in Pune.");
   });
 
-  it("OpenCode begins no job and sets no task, and says so, and is told of those that there are", async () => {
+  it("a message for OpenCode, which is not offered yet, is refused, and nobody else answers it", async () => {
     const { session } = await jobs.main();
-    const asksOpenCode = async (words: string): Promise<Turn> => {
-      assert.equal((await jobs.hub.write(session, words, "opencode")).status, 202);
-      const turn = await jobs.mac.next(words);
-      assert.equal(turn.app, "opencode");
-      return turn;
-    };
-    const asked = await asksOpenCode("Sort my photos");
-    const start = { action: "start", title: "Photos", brief: "Sort them." };
-    const no = await jobs.call(asked, "jobs", start);
-    assert.match(String(no.output), /OpenCode has no jobs yet/);
-    assert.deepEqual(await jobs.titled("Photos"), []);
-    const input = { action: "set", kind: "task", text: "Sort my photos", cron: "0 11 * * *" };
-    const had = jobs.hub.clocks.length;
-    const refused = await jobs.call(no, "eve__tool", { name: "schedules", input });
-    assert.match(JSON.stringify(refused.output), /OpenCode does no tasks yet/);
-    assert.equal(jobs.hub.clocks.length, had);
-    // A reminder only says its words.
-    const words = { action: "set", kind: "reminder", text: "Photos", cron: "0 11 * * *" };
-    const set = await jobs.call(refused, "eve__tool", { name: "schedules", input: words });
-    assert.equal(set.isError, false);
-    await jobs.mac.say(set, "Sorted them here.");
-
-    // What could not be told on the job's own plan comes on whichever answers them next, this one too.
-    await jobs.mac.say(await jobs.run(NOTES), "Sorted 5 notes.");
-    const first = await jobs.mac.next("the main chat to be told");
-    assert.equal(first.app, "claude");
-    assert.equal(await jobs.mac.tell(first, [{ type: "end", end: "signed_out" }]), 200);
-    await until("it to be given up", async () => (await jobs.jobOf(NOTES)).batch === null);
-    await jobs.mac.say(await asksOpenCode("And my notes?"), "One moment.");
-    const turn = await jobs.mac.next("the main chat to be told");
-    assert.deepEqual([turn.text, turn.app], [HAND_OVER, "opencode"]);
-    await jobs.mac.say(turn, "Your notes are sorted.");
-    await jobs.isTold(NOTES);
+    const { session: job } = await jobs.jobOf(HOTELS);
+    const had = jobs.hub.asked.length;
+    // To a new chat, to one that there is, and to the chat of a task that Claude did.
+    for (const to of [null, session, job]) {
+      const no = await jobs.hub.write(to, "Sort my photos", "app", { "x-oryxa-seat": "opencode" });
+      assert.equal(no.status, 409);
+      assert.match(
+        (await no.json()).error,
+        /^That AI app can't answer here\. Pick Claude or Codex/,
+      );
+    }
+    // The Mac was asked nothing, and neither was the cloud's model.
+    assert.equal((await jobs.hub.write(session, "And my notes?")).status, 202);
+    const next = await jobs.mac.next("the message after it");
+    assert.deepEqual([next.app, next.text], ["claude", "And my notes?"]);
+    await jobs.mac.say(next, "One moment.");
+    assert.equal(jobs.hub.asked.length, had);
   });
 });

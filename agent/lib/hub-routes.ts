@@ -52,7 +52,6 @@ import {
   promptClosedBody,
   SEATS,
   strangers,
-  takesPrompts,
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
@@ -427,13 +426,15 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
-/** On its line: `prompts` when it knows OpenCode and asks live. The hub says the same back when it takes that. */
+/** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
 export const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+const NOT_OFFERED = "That AI app can't answer here. Pick Claude or Codex, and send it again.";
+const notOffered = () => refuse(409, "app_not_offered", NOT_OFFERED);
 
 /** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
 export const isFromMac = (request: Request, person: Person) =>
@@ -451,8 +452,6 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
   if (!person || !isFromMac(request, person)) return caller;
-  // An app from before OpenCode would neither do it nor say so: the turn would wait for good.
-  if (seat === "opencode" && !takesPrompts(person)) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
@@ -464,10 +463,15 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 
-/** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
+/**
+ * Refuses a message for a Mac that is not there, or for an app that is not offered: neither the cloud,
+ * which costs money, nor another app ever steps in.
+ */
 export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
+  const asked = request.headers.get(SEAT_HEADER);
+  if (asked !== null && !SEATS.some((seat) => seat === asked)) throw notOffered();
   const { mac_seat, in_job } = caller?.attributes ?? {};
-  if ((request.headers.has(SEAT_HEADER) || in_job) && !mac_seat) throw noMac();
+  if ((asked !== null || in_job) && !mac_seat) throw noMac();
 }
 
 /**
@@ -1265,9 +1269,7 @@ export function hubHandlers(
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
-      const prompts = request.headers.get(SDK_HEADER) === "prompts";
-      const rest = postRest(person, context);
-      const line = openLink(person, macKey, rest, browses, steps, reminds, prompts);
+      const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(

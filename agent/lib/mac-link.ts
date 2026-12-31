@@ -26,13 +26,8 @@ export {
 };
 
 /** The person's own AI apps that can answer in the model's place. */
-export const SEATS = ["claude", "codex", "opencode"] as const;
+export const SEATS = ["claude", "codex"] as const;
 export type Seat = (typeof SEATS)[number];
-/** Those that work beside the chat, in a job or a scheduled task (`job.seat` in the database). */
-// ponytail: OpenCode has neither until that column's check takes it, which is a migration.
-export const JOB_SEATS = ["claude", "codex"] as const satisfies readonly Seat[];
-export type JobSeat = (typeof JOB_SEATS)[number];
-export const hasJobs = (seat: Seat): seat is JobSeat => seat !== "opencode";
 
 /** Under the 120 seconds of silence after which Cloudflare cuts a connection. */
 export const HEARTBEAT_MS = 25_000;
@@ -270,8 +265,6 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
-  /** It knows OpenCode, and asks live (`mac_prompt`): both came in one release. */
-  prompts: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -382,7 +375,6 @@ export function openLink(
   browses = false,
   steps = false,
   reminds = false,
-  prompts = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -416,7 +408,6 @@ export function openLink(
         browses,
         steps,
         reminds,
-        prompts,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -654,8 +645,6 @@ export function browsesAt(person: Owner): string | undefined {
 
 /** Whether that Browser is one that takes all of `PageStep`. */
 export const takesSteps = (person: Owner) => links.get(keyOf(person))?.line?.steps === true;
-
-export const takesPrompts = (person: Owner) => links.get(keyOf(person))?.line?.prompts === true;
 
 /**
  * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.

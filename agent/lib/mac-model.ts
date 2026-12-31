@@ -105,11 +105,7 @@ const STILL_RUNS =
 const RAN_NO_MORE =
   "which still ran when you were last told of it, runs no more. It was stopped with your last reply, or had just finished: its answer did not reach you, and will not. What it did stands, so call it again only if they ask for that. If it was another agent's work, tell them it is in that agent's own chat.";
 
-const NAMES: Record<Seat, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-};
+const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
 /** The seat this turn's verified caller sat at (agent/channels/eve.ts), or none: the cloud's. */
 export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | undefined =>

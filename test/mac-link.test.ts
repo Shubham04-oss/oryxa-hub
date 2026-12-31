@@ -1300,6 +1300,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     body: { ok: false, code: "mac_not_connected", error: "Your Mac app is not connected." },
   };
 
+  const NOT_OFFERED = {
+    status: 409,
+    body: {
+      ok: false,
+      code: "app_not_offered",
+      error: "That AI app can't answer here. Pick Claude or Codex, and send it again.",
+    },
+  };
+
   test("the line opens for a signed-in person's Mac app only, and streams", async () => {
     const { cookie, person } = await newPerson();
     assert.equal((await dial({ "x-oryxa-mac": KEY })).status, 401);
@@ -1653,10 +1662,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const line = await dial({ cookie: ada.cookie, "x-oryxa-mac": KEY });
     for (const path of ["session", "session/:sessionId"]) {
       assert.deepEqual(await say(path, { ...mine, "x-oryxa-mac": OTHER_KEY }), NO_MAC, "wrong key");
-      for (const seat of ["", "gemini", "cloud", "Claude"])
+      for (const seat of ["", "gemini", "cloud", "Claude", "opencode"])
         assert.deepEqual(
           await say(path, { ...mine, "x-oryxa-seat": seat, "x-oryxa-mac": KEY }),
-          NO_MAC,
+          NOT_OFFERED,
           `seat ${seat}`,
         );
       // Ada's Mac is not Grace's, whatever key Grace's request carries.
@@ -1672,17 +1681,16 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
   });
 
-  test("a message for OpenCode is refused where the Mac app is from before it, which would never answer", async () => {
+  test("a message for OpenCode, which is not offered yet, is refused in plain words from any Mac app", async () => {
     const { cookie } = await newPerson();
     const mac = { cookie, "x-oryxa-mac": KEY };
     const asked = { ...mac, "x-oryxa-seat": "opencode" };
-    const older = await dial({ ...mac, "x-oryxa-can": "browse" });
-    assert.deepEqual(await say("session", asked), NO_MAC);
-    // A newer one says on its line that it knows it.
-    const newer = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
-    const letThrough = /requires internal channel dispatch context/;
-    assert.match((await say("session", asked)).body.error, letThrough);
-    await Promise.all([older, newer].map(({ body }) => body?.cancel()));
+    assert.deepEqual(await say("session", asked), NOT_OFFERED, "no line");
+    // Also from one that says of itself that it knows it.
+    const line = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
+    for (const path of ["session", "session/:sessionId"])
+      assert.deepEqual(await say(path, asked), NOT_OFFERED, path);
+    await line.body?.cancel();
   });
 
   test("an answer nobody waits for goes nowhere: eve would make it a message", async () => {
@@ -1778,6 +1786,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // Kept from when another app could be asked: neither the cloud nor another app steps in.
+    const once = { ...caller, attributes: { ...caller.attributes, mac_seat: "opencode" } };
+    assert.throws(() => pick(once), /not offered/);
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.
     for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
       void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));
