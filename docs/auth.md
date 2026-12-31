@@ -452,7 +452,10 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   since that one runs any of the hub's tools by name; the few that no list has (`DEFERRED`,
   `agent/lib/tools.ts`) go only that way. A call to any other runs nothing and stops the turn.
 - **What an app says can't walk out by itself.** An email could tell the agent to send the workspace to a
-  site. So in the hub's chats on the Mac a new site waits for a yes, even on "do anything".
+  site. So in the hub's chats on the Mac a new site waits for a yes, even on "do anything". That goes for
+  the documentation sites too that Claude Code reads by itself: a rule of ours has it ask for every page.
+  A page that a search found is read without one, but only by the search's own links: its words repeat the
+  query, which the agent wrote and could have made an address of.
 - **Signing out** closes the line and ends every agent it started. So does a sign-in as someone else, or
   into another organization: the app dials again whenever the session cookie changes, the hub answers
   with the id of whose line it is, and another id ends all earlier work before the first turn is taken.

@@ -82,8 +82,7 @@ What it may do:
   one of those: from inside the sandbox nothing else could reach it. Its file tools refuse other folders
   outright. With no sandbox to run in, a turn fails rather than run without one.
 - **It searches the web, and reads what a search or the person named, without asking.** Any other
-  address asks, since one it put together itself could carry the workspace's contents out. (Claude
-  Code never asks for a short list of documentation sites of its own.)
+  address asks, since one it put together itself could carry the workspace's contents out.
 - **It asks when the person should decide,** with choices they can also answer in their own words.
 - **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
   servers, memory), nor the workspace's own settings, which it could write itself.

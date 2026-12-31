@@ -9,6 +9,7 @@ import {
   query,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { WebSearchOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
 import type {
@@ -62,6 +63,9 @@ export function options(
       disableAllHooks: true,
       autoMemoryEnabled: false,
       permissions: {
+        // It reads some sites, mostly documentation, without a word. With this it asks us for each
+        // page, and `may` below knows which of them need the person's yes.
+        ask: ["WebFetch"],
         blockReadsOutsideWorkingDirectories: true,
         blockWritesOutsideWorkingDirectories: true,
       },
@@ -159,7 +163,8 @@ export function callOf(
  * A command that stays in the sandbox. Claude Code still asks about one it can't read ahead, such as
  * a loop, but the sandbox holds that one too, so the person isn't asked.
  * ponytail: a company's managed Claude Code can run listed commands without the sandbox, and this
- * would let those through. Read its `excludedCommands` before shipping to a managed Mac.
+ * would let those through. Read its `excludedCommands` before shipping to a managed Mac, and its
+ * `allowManagedPermissionRulesOnly`, with which our rule that it asks about every page may not count.
  */
 export const isHeld = (tool: string, input: Record<string, unknown>) =>
   tool === "Bash" && !input.dangerouslyDisableSandbox;
@@ -176,6 +181,14 @@ export const addresses = (text: string): string[] =>
     const url = address.replace(/[.,;:!?]+$/, "");
     return URL.canParse(url) ? [new URL(url).href] : [];
   });
+
+/** The pages a web search found. Only its links: its words tell the query again, which the agent wrote. */
+const foundBy = (search: unknown): string[] =>
+  ((search as Partial<WebSearchOutput> | undefined)?.results ?? []).flatMap((part) =>
+    typeof part === "string"
+      ? []
+      : part.content.flatMap(({ url }) => (URL.canParse(url) ? [new URL(url).href] : [])),
+  );
 
 /** The question for something Claude Code won't do alone, showing exactly what a yes allows. */
 export function questionOf(
@@ -282,8 +295,7 @@ export function reader(folder: string, refused: ReadonlySet<string>, given = new
       return message.message.content.flatMap((block) => {
         if (block.type !== "tool_result") return [];
         const id = block.tool_use_id;
-        if (searches.has(id))
-          for (const url of addresses(JSON.stringify(block.content))) given.add(url);
+        if (searches.has(id)) for (const url of foundBy(message.tool_use_result)) given.add(url);
         const outcome = refused.has(id) ? "refused" : block.is_error ? "failed" : "done";
         return { type: "called" as const, id, outcome };
       });
@@ -374,6 +386,8 @@ export function claude(sdk: typeof query = query): Driver {
       // tells its site nothing; an address the agent made up could carry what it knows out.
       const sites = new Set<string>();
       const given = new Set<string>();
+      /** The sites being asked about now: pages of one that are read at the same time share a question. */
+      const asking = new Map<string, Promise<boolean>>();
       let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
       let busy = false;
@@ -427,8 +441,11 @@ export function claude(sdk: typeof query = query): Driver {
           if (tool === "WebFetch" && given.has(new URL(input.url as string).href)) return true;
         }
         // On "do anything" too: a command outside the sandbox can reach everything on this Mac.
-        const yes = await ask(questionOf(tool, input, title));
-        if (yes && site) sites.add(site);
+        const asked = (site && asking.get(site)) || ask(questionOf(tool, input, title));
+        if (!site) return asked;
+        asking.set(site, asked);
+        const yes = await asked.finally(() => asking.delete(site));
+        if (yes) sites.add(site);
         return yes;
       }
 
