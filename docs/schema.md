@@ -314,7 +314,7 @@ create table job (
   browser         boolean not null default false,
   brief           text,                          -- only while it is in line
   ended_turn      text,                          -- the last turn of the hub's that ended there
-  handed_turn     text,                          -- the last one its asker was told of
+  handed_turn     text,                          -- the last one its asker was told of, or `tried-` and that one
   batch           uuid,                          -- the message that tells it, until that has completed
   heard_at        timestamptz not null default now(),
   created_at      timestamptz not null default now(),
@@ -332,7 +332,8 @@ ORY-432, `0018_main_chat_jobs_documents.sql`; the design is
 session and last summary are on its `conversation` row. Only `brief` holds words, as no chat has them yet.
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
-the same is a reply that paused in the middle of telling. How all of this moves is in [design.md](design.md),
+the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
+stopped, and waits for the next job or the person's next turn. How all of this moves is in [design.md](design.md),
 section 8.
 
 ### `document` and `document_version`: what an agent wrote for the person to open

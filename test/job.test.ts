@@ -52,7 +52,7 @@ describe("a job", needsDatabase, () => {
     assert.ok(job);
     assert.deepEqual(job, {
       ...{ id, title: NOTES, agent: job.agent, state: "working", session, askedTurn: null },
-      ...{ since: job.since, documents: [] },
+      ...{ askedSession: null, since: job.since, documents: [] },
     });
     // Its own chat says so too, and which one asked. No other does, nor is there a list for one that is not.
     type One = { conversation: { job?: Job; askedIn?: string } };
@@ -168,23 +168,101 @@ describe("a job", needsDatabase, () => {
     await hub.db.superuser("update agent set permission = 'ask'");
   });
 
-  it("a message in the middle of a hand-over is answered first, and can have work done", async (all) => {
+  it("a message in the middle of a hand-over waits for its end, and is all theirs", async (all) => {
     const { hub, mac, ...jobs } = all;
     const { session } = await jobs.main();
     await mac.say(await jobs.run(NOTES), "Sorted 3 notes.");
     const turn = await mac.next("the main chat to be told");
     assert.equal((await hub.write(session, "What is my name?")).status, 202);
-    const both = await mac.next("their message in the same turn");
-    assert.equal(both.turn, turn.turn);
-    assert.equal(both.text, `What is my name?\n\n${HAND_OVER}`);
-    assert.deepEqual([both.permission, both.alone], ["ask", undefined]);
     // Nor can they write what is taken for the hub's.
     assert.equal((await hub.write(session, HAND_OVER)).status, 400);
-    const answer = await jobs.call(both, "person__list", {});
+    await jobs.nothingComes("it is still being told");
+    await mac.say(turn, "Your notes are sorted.");
+    const theirs = await mac.next("their message");
+    assert.notEqual(theirs.turn, turn.turn);
+    assert.equal(theirs.text, "What is my name?");
+    assert.ok(!JSON.stringify(theirs).includes(JSON.stringify(HAND_OVER).slice(1, -1)));
+    assert.deepEqual([theirs.permission, theirs.alone], ["ask", undefined]);
+    const answer = await jobs.call(theirs, "person__list", {});
     assert.equal(answer.isError, false);
-    await mac.say(answer, "Ada. And your notes are sorted.");
+    await mac.say(answer, "Ada.");
     await jobs.isTold(NOTES);
-    await jobs.nothingComes("it was told in that reply");
+    await jobs.nothingComes("it was told");
+  });
+
+  it("nor does a window that is set to our cloud have that tell of the jobs", async (all) => {
+    const { hub, mac, ...jobs } = all;
+    const { session } = await jobs.main();
+    await mac.say(await jobs.run(NOTES), "Sorted 31 notes.");
+    const turn = await mac.next("the main chat to be told");
+    hub.asked.length = 0;
+    assert.equal((await hub.write(session, "What is my name?", "cloud")).status, 202);
+    await jobs.nothingComes("their Mac is still telling them");
+    assert.deepEqual(hub.asked, [], "our cloud's model costs the owner money");
+    await mac.say(turn, "Your notes are sorted.");
+    await jobs.isTold(NOTES);
+    // Then it is asked what they asked of it, and that alone.
+    await until("their message", () => hub.asked.length === 1);
+    const { messages } = JSON.parse(hub.asked[0] ?? "") as { messages: { role: string }[] };
+    assert.match(JSON.stringify(messages.at(-1)), /What is my name\?/);
+    assert.match(JSON.stringify(messages.at(-2)), /"assistant".*Your notes are sorted/);
+    await jobs.nothingComes("it was told");
+    hub.asked.length = 0;
+  });
+
+  for (const order of ["before", "after"])
+    it(`what they are asked for a yes to stays open, with a hand-over that came ${order} it`, async (all) => {
+      const { hub, mac, ...jobs } = all;
+      const { session } = await jobs.main();
+      const looks = () => hub.printed().split("it is free").length;
+      const task = await jobs.run(NOTES);
+      const had = looks();
+      await mac.say(task, "Sorted 9 notes.");
+      await until("the hub to find the chat free", () => looks() > had);
+      assert.equal((await hub.write(session, "Call me Ada")).status, 202);
+      const theirs = await mac.next("their message");
+      if (order === "before") await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const call = { type: "call", call: "c1", tool: "change_profile" } as const;
+      assert.equal(await mac.tell(theirs, [{ ...call, input: { name: "Ada" } }]), 200);
+      const open = async () => (await hub.read<{ open: { id: string }[] }>("inbox")).open;
+      const [card] = await until("the card", async () => {
+        const cards = await open();
+        return cards.length === 1 && cards;
+      });
+      await jobs.looks("it waits for their yes");
+      assert.deepEqual(await open(), [card]);
+      const seen = mac.downs.length;
+      assert.equal((await hub.post(`inbox/${card?.id}`, { optionId: "approve" })).status, 200);
+      const done = await until("the yes", () =>
+        mac.downs.slice(seen).find((down) => down.type === "result"),
+      );
+      assert.equal(done.isError, false);
+      await mac.say(done, "Ada it is.");
+      await jobs.told(NOTES);
+    });
+
+  it("one that ended up in a turn of theirs is told after that", async (all) => {
+    const { hub, mac, ...jobs } = all;
+    const { session } = await jobs.main();
+    const looks = () => hub.printed().split("it is free").length;
+    const task = await jobs.run(NOTES);
+    const had = looks();
+    await mac.say(task, "Sorted 9 notes. AS THEM");
+    await until("the hub to find the chat free", () => looks() > had);
+    assert.equal((await hub.write(session, "Call me Ada")).status, 202);
+    const theirs = await mac.next("their message");
+    const seen = mac.downs.length;
+    const call = { type: "call", call: "c1", tool: "change_profile" } as const;
+    assert.equal(await mac.tell(theirs, [{ ...call, input: { name: "Ada" } }]), 200);
+    // eve closes the card for it, and goes on with their turn.
+    const on = await until("it to join them", () =>
+      mac.downs.slice(seen).find((down) => down.type === "result" || down.type === "turn"),
+    );
+    assert.equal(on.turn, theirs.turn);
+    mac.takeAll();
+    await mac.say(on, "I could not change that.");
+    await jobs.told(NOTES);
+    await jobs.nothingComes("it was told");
   });
 
   it("a message that comes just before it is answered first, and what that asks stays open", async (all) => {
@@ -248,6 +326,7 @@ describe("a job", needsDatabase, () => {
       const { ended_turn, handed_turn, batch } = await jobs.jobOf(NOTES);
       return ended_turn === handed_turn && !batch;
     });
+    mac.takeAll();
     await jobs.nothingComes("all was said");
     const steps = mac.turns().slice(seen);
     for (const words of ["One window", "Other window"])
@@ -259,7 +338,6 @@ describe("a job", needsDatabase, () => {
       steps.filter(({ text }) => text.includes(HAND_OVER)).map(({ turn }) => turn),
     );
     assert.equal(given.size, 1);
-    mac.takeAll();
   });
 
   it("what broke off on the plan or was stopped is not told, what failed is", async (all) => {
@@ -291,25 +369,88 @@ describe("a job", needsDatabase, () => {
     await jobs.nothingComes("it was told");
   });
 
-  it("a hand-over that broke off or was stopped comes again with the next one", async (all) => {
-    const { hub, mac, ...jobs } = all;
+  it("a hand-over that broke off or was stopped comes again only with the next job, or their next turn", async (jobs) => {
+    const { hub } = jobs;
     const { session } = await jobs.main();
-    await mac.say(await jobs.run(NOTES), "Sorted 4 notes.");
-    const first = await mac.next("the main chat to be told");
-    await mac.tell(first, [{ type: "end", end: "limit" }]);
-    await until("it to be given up", async () => (await jobs.jobOf(NOTES)).batch === null);
-    await jobs.isUntold(NOTES);
-    await jobs.nothingComes("the plan is used up");
-    await mac.say(await jobs.run(HOTELS), "Four hotels.");
-    const second = await mac.next("the main chat to be told of both");
-    assert.match(resultsIn(second), /Sort my notes[\s\S]*Look for hotels/);
+    await jobs.mac.say(await jobs.run(NOTES), "Sorted 4 notes.");
+    let turn = await jobs.mac.next("the main chat to be told");
+    for (const end of ["limit", "failed"] as const) {
+      await jobs.mac.tell(turn, [{ type: "end", end }]);
+      await until("it to be given up", async () => (await jobs.jobOf(NOTES)).batch === null);
+      await jobs.isUntold(NOTES);
+      await jobs.looks("each would be one more on their plan");
+      // One that broke off as the plan was used up is no reason to try it again.
+      const task = await jobs.run(HOTELS);
+      await jobs.mac.tell(task, [{ type: "end", end: "limit" }]);
+      await jobs.jobIs(HOTELS, { state: "failed", why: "limit" });
+      await jobs.nothingComes("it would break off too");
+      await jobs.mac.say(await jobs.run(HOTELS), `Four hotels (${end}).`);
+      turn = await jobs.mac.next("the main chat to be told of both");
+      assert.match(resultsIn(turn), /Sort my notes[\s\S]*Look for hotels/);
+    }
     await jobs.cancel(session);
     await until("it to be given up", async () => (await jobs.jobOf(HOTELS)).batch === null);
-    await jobs.nothingComes("they stopped it");
-    // Whatever ends in that chat asks for it again.
-    assert.equal((await hub.write(session, "Go on")).status, 202);
-    await mac.say(await mac.next("their message"), "All right.");
-    await jobs.told(NOTES, HOTELS);
+    await jobs.looks("they stopped it");
+    // Nor as their Mac comes on the line again.
+    await jobs.wake();
+    await jobs.looks("they stopped it");
+    assert.equal((await hub.write(session, "What time is it?")).status, 202);
+    const theirs = await jobs.mac.next("their message");
+    // What was stopped is over: their message has none of the hub's orders with it.
+    assert.equal(theirs.text, "What time is it?");
+    await jobs.mac.say(theirs, "Noon.");
+    await jobs.told(NOTES, HOTELS, HOTELS);
+  });
+
+  it("a task that comes again before its last result was told loses none", async (all) => {
+    const { hub, mac, ...jobs } = all;
+    const { session } = await jobs.main();
+    assert.equal((await hub.write(session, "What is new?")).status, 202);
+    const theirs = await mac.next("their message");
+    const first = await jobs.run(NOTES);
+    await mac.say(first, "The bank wrote.");
+    await jobs.jobIs(NOTES, { state: "done" });
+    const second = await jobs.run(NOTES);
+    assert.notEqual(second.session, first.session);
+    await mac.say(second, "Nothing new.");
+    await jobs.jobIs(NOTES, { session: second.session, state: "done" });
+    await mac.say(theirs, "Nothing.");
+    assert.match(await jobs.told(NOTES, NOTES), /The bank wrote\.[\s\S]*Nothing new\./);
+    // Told, its usual chat is the one again. What it asked there waits too.
+    const third = await jobs.run(NOTES);
+    assert.equal(third.session, first.session);
+    await jobs.ask(third, "Which ones?");
+    await jobs.jobIs(NOTES, { session: first.session, state: "asking" });
+    const fourth = await jobs.run(NOTES);
+    assert.notEqual(fourth.session, first.session);
+    await mac.say(fourth, "None today.");
+    assert.match(await jobs.told(NOTES), /None today\./);
+    const open = async () => (await hub.read<{ open: object[] }>("inbox")).open.length;
+    assert.equal(await open(), 1);
+    assert.equal((await hub.write(first.session, "The old ones")).status, 202);
+    await mac.say(await mac.next("their answer"), "Two old ones.");
+    await jobs.told(NOTES);
+  });
+
+  it("one that nothing was heard of for an hour is quiet, until something is", async (all) => {
+    const { hub, mac, ...jobs } = all;
+    const { id } = await jobs.main();
+    const task = await jobs.run(NOTES);
+    const isQuiet = async () =>
+      (await hub.read<{ jobs: Job[] }>(`conversations/${id}/jobs`)).jobs.find(
+        ({ state }) => state === "working",
+      )?.quiet;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await hub.db.superuser("update job set heard_at = now() - interval '61 minutes'");
+    assert.equal(await isQuiet(), true);
+    await mac.tell(task, [{ type: "step", step: "s1", kind: "command", text: "ls" }]);
+    await until("it to be heard of", async () => (await isQuiet()) === undefined);
+    const end = [
+      { type: "text", text: "Sorted 20 notes." },
+      { type: "end", end: "done" },
+    ] as const;
+    await mac.tell(task, [...end], 2);
+    await jobs.told(NOTES);
   });
 
   it("nothing is told while the agent is off, and one that was removed leaves it to the main one", async (all) => {

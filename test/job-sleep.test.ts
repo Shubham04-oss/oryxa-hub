@@ -189,6 +189,48 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     await jobs.told("Trains");
   });
 
+  it("one that goes on after a sleep is over once they stop it: what they write next is theirs", async () => {
+    const task = await jobs.run(HOTELS);
+    await jobs.mac.tell(task, [...half]);
+    await jobs.sleep();
+    const { session } = await jobs.jobIs(HOTELS, { state: "paused" });
+    await jobs.wake();
+    await jobs.mac.tell(await jobs.mac.next("the step again"), [...rest(" of it.")], 2);
+    assert.equal((await jobs.mac.next("it to go on")).text, GO_ON);
+    await jobs.cancel(session);
+    await jobs.jobIs(HOTELS, { state: "stopped" });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal((await jobs.hub.write(session, "Why did that take so long?")).status, 202);
+    const theirs = await jobs.mac.next("their message");
+    assert.equal(theirs.text, "Why did that take so long?");
+    assert.ok(!JSON.stringify(theirs).includes(JSON.stringify(GO_ON).slice(1, -1)));
+    await jobs.mac.say(theirs, "The Mac slept.");
+    await jobs.nothingComes("it was stopped");
+    await jobs.jobIs(HOTELS, { state: "stopped" });
+  });
+
+  it("while the agent is off a job does not go on, and it does once that is on", async () => {
+    const task = await jobs.run(NOTES);
+    await jobs.mac.tell(task, [...half]);
+    await jobs.sleep();
+    await jobs.jobIs(NOTES, { state: "paused" });
+    await jobs.wake();
+    const again = await jobs.mac.next("the step again");
+    await jobs.hub.db.superuser("update agent set paused_at = now()");
+    assert.equal(await jobs.mac.tell(again, [...rest(" are sorted.")], 2), 200);
+    await jobs.looks("their agent is off");
+    await jobs.jobIs(NOTES, { state: "paused" });
+    await jobs.hub.db.superuser("update agent set paused_at = null");
+    const { id } = await jobs.main();
+    const on = await until("it to go on", async () => {
+      await jobs.hub.read(`conversations/${id}/jobs`);
+      return jobs.mac.turns().find(({ text }) => text === GO_ON);
+    });
+    jobs.mac.takeAll();
+    await jobs.mac.say(on, "All of them are sorted.");
+    await jobs.told(NOTES);
+  });
+
   it("one whose Mac app was opened anew has broken off, and that is told", async () => {
     const task = await jobs.run(NOTES);
     await jobs.mac.tell(task, [...half]);
@@ -218,6 +260,21 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     await jobs.told(NOTES, HOTELS);
   });
 
+  it("as the Mac comes on the line, a reminder is told before what came of a job", async () => {
+    await jobs.mac.say(await jobs.run(NOTES), "Nothing new.");
+    await jobs.sleep();
+    await jobs.jobIs(NOTES, { state: "done" });
+    // Telling them takes the mark of the reminder off that chat.
+    await jobs.hub.db.superuser(
+      "update conversation set ended_reminder = true, ended_turn = 'r1', ended_at = now(), seen_at = null where main",
+    );
+    // By then neither the end of the job has them told, nor the check after the line before.
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
+    await jobs.wake("same", true);
+    await until("the reminder", () => jobs.mac.downs.some(({ type }) => type === "reminder"));
+    await jobs.told(NOTES);
+  });
+
   it("a hand-over that paused counts once its rest has come", async () => {
     await jobs.mac.say(await jobs.run(NOTES), "Sorted 7 notes.");
     const turn = await jobs.mac.next("the main chat to be told");
@@ -235,18 +292,27 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
   });
 
   it("and is told again when they went on without that rest, or it never comes", async () => {
-    for (const how of ["went on", "opened anew"]) {
+    for (const how of ["went on", "went on, and that paused too", "opened anew"]) {
       await jobs.mac.say(await jobs.run(NOTES), `Sorted 8 notes (${how}).`);
       await jobs.mac.tell(await jobs.mac.next("the main chat to be told"), [...half]);
       await jobs.sleep();
       await jobs.tellingPaused(NOTES);
-      if (how === "went on") {
+      if (how !== "opened anew") {
         await jobs.wake();
         await jobs.mac.next("the step again");
         const { session } = await jobs.main();
         assert.equal((await jobs.hub.write(session, "What is new?")).status, 202);
         const theirs = await jobs.mac.next("their message");
-        await jobs.mac.say(theirs, "Let me see.");
+        if (how === "went on") await jobs.mac.say(theirs, "Let me see.");
+        else {
+          await jobs.mac.tell(theirs, [{ type: "text", text: "Let me" }]);
+          await jobs.sleep();
+          await new Promise((resolve) => setTimeout(resolve, 3_000));
+          await jobs.wake();
+          const later = await jobs.mac.next("that step again");
+          // The rest of their reply is not that of the one that told them.
+          assert.equal(await jobs.mac.tell(later, [...rest(" see.")], 2), 200);
+        }
       } else await jobs.wake("anew");
       const turn = await jobs.mac.next("the main chat to be told again");
       assert.ok(resultsIn(turn).includes(how));

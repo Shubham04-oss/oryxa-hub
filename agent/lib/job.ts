@@ -42,6 +42,7 @@ import {
   GO_ON,
   HAND_OVER,
   jsonLine,
+  REMINDER,
   stoppedNotes,
   viewOf,
 } from "#lib/session-view.ts";
@@ -200,6 +201,8 @@ export const heardOf = (person: Person, session: string) =>
   );
 
 type End = { state: State; why?: Why };
+/** Of a reply that never got to its end, for no reason of its own. */
+export const LOST: End = { state: "failed", why: "mac_closed" };
 
 /** The last words of a turn. */
 export const lastOf = (view: SessionView, turnId: string) =>
@@ -217,7 +220,16 @@ const wordsOf = (view: SessionView, turnId: string) => {
 /** The turn that has the rest of a reply which paused. */
 function restAfter(view: SessionView, turnId: string) {
   const after = turns(view).slice(turns(view).findIndex((one) => one.turnId === turnId) + 1);
-  return after.find((one) => one.outcome === "completed" && isPosted(view, one.turnId))?.turnId;
+  // Once anything else was said there it is dropped (agent/hooks/mac-rest.ts), but for a reminder.
+  const next = after.find(
+    (one) => one.outcome === "completed" && !lastOf(view, one.turnId).startsWith(REMINDER),
+  );
+  return next && isPosted(view, next.turnId) ? next.turnId : undefined;
+}
+/** How a reply that had paused ended, by the last words of its rest. */
+export function endOfRest(words: string): End {
+  const why = brokeOffBy(words);
+  return why ? { state: "failed", why } : { state: "done" };
 }
 
 /** How a turn left the job, or a reply that hands over: by what eve and the Mac say of it alone. */
@@ -241,16 +253,40 @@ export function endOf(view: SessionView, turnId: string): End {
 export const isOfJob = (view: SessionView, { turnId, metadata }: TurnObservation) =>
   metadata?.[JOB] !== undefined || data(view, { kind: JOB, turnId }).length > 0;
 
-/** Keeps how a turn of the hub's left the job, once. One that the person stopped stays stopped. */
+/**
+ * Keeps how a turn of the hub's left the job, once. One that the person stopped stays stopped, and one that
+ * paused may still end: eve goes on with it when the hub went down before eve had that.
+ */
 export const endJob = (person: Person, session: string, turnId: string, { state, why }: End) =>
   changed(
     person,
     `update job set state = case state when 'stopped' then state else $3 end,
                     why = case state when 'stopped' then null else $4 end,
                     ended_turn = $2, batch = null, heard_at = now(), updated_at = now()
-      where ${OF_SESSION} and state <> 'in_line' and ended_turn is distinct from $2 ${NOW}`,
+      where ${OF_SESSION} and state <> 'in_line'
+        and (state = 'paused' or ended_turn is distinct from $2) ${NOW}`,
     [session, turnId, state, why ?? null],
   );
+
+/** `handed_turn` of one whose telling broke off or was stopped. */
+const TRIED = "'tried-' || ended_turn";
+/** What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan. */
+const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit', 'signed_out')
+  and ended_turn is distinct from handed_turn`;
+/** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
+const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
+
+/** Whether the job in this chat goes on, or its end is still to be told: its next run would hide that. */
+export const isWaitedFor = async (person: Person, session: string): Promise<boolean> =>
+  (
+    await transaction(person, (query) =>
+      query(
+        `select 1 from job where ${OF_SESSION}
+            and (${OPEN} or ${UNTOLD})`,
+        [session],
+      ),
+    )
+  ).length > 0;
 
 /** Ends one whose turn will not: `turn` is that one, if any began. */
 const giveUp = (person: Person, id: string, why: Why, turn: string | null = null) =>
@@ -258,7 +294,9 @@ const giveUp = (person: Person, id: string, why: Why, turn: string | null = null
     person,
     // A chat is told by the turn that ended, so one without any needs a name of its own.
     `update job set state = 'failed', why = $2, brief = null, batch = null, heard_at = now(),
-                    updated_at = now(), ended_turn = coalesce($3, nullif(ended_turn, handed_turn), $4)
+                    updated_at = now(),
+                    ended_turn = coalesce($3, case when handed_turn in (ended_turn, ${TRIED})
+                                                   then null else ended_turn end, $4)
       where conversation_id = $1 and ${OPEN} ${NOW}`,
     [id, why, turn, `none-${randomUUID()}`],
   );
@@ -321,17 +359,23 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
 }
 
 /**
- * The rest of a reply that paused has come, and no tool of the hub's could run for it: the job goes on in
- * a turn of its own, or ends if that broke off.
+ * The rest of the turn that paused has come, and no tool of the hub's could run for it: the job goes on in
+ * a turn of its own, or ends if that broke off. Also one that was given up meanwhile, as a hub that was
+ * restarted knows of no rest until its Mac tells.
  */
-export async function restCame(person: Person, session: string, rest: string, words: string) {
+export async function restCame(person: Person, session: string, paused: string, words: string) {
+  const { why } = endOfRest(words);
   const [row] = await transaction(person, (query) =>
-    query<Seated>(`select ${SEATED} ${IN_CHAT} where c.session_id = $1 and j.state = 'paused'`, [
-      session,
-    ]),
+    query<Seated>(
+      `update job j set state = 'paused', why = null, heard_at = now(), updated_at = now()
+         from conversation c
+        where c.id = j.conversation_id and c.session_id = $1 and j.ended_turn = $2
+          and (j.state = 'paused' or $3 and j.state = 'failed' and j.why = 'mac_closed')
+        returning ${SEATED}`,
+      [session, paused, !why],
+    ),
   );
   if (!row) return;
-  const why = brokeOffBy(words);
   if (why) return void (await giveUp(person, row.id, why));
   const auth = await withAgent(inJob(person, row), { session });
   // Nothing runs for an agent that is off. `checkJobs` comes back to it, as after a hub that stops here.
@@ -339,14 +383,16 @@ export async function restCame(person: Person, session: string, rest: string, wo
   await sendToChat(person, row.id, GO_ON, {
     auth,
     metadata: { [JOB]: row.id },
-    idempotencyKey: eventId("job.on", session, rest),
+    idempotencyKey: eventId("job.on", session, paused),
     turnPolicy: "queue",
   });
 }
 
-/** What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan. */
-const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit', 'signed_out')
-  and ended_turn is distinct from handed_turn`;
+/**
+ * Who tells a chat what came of its jobs: the person, by another way in than their own messages. eve joins
+ * only what one caller sends, so neither ends up in the turn of the other, nor closes a card there.
+ */
+const HUB_JOBS = "hub-jobs";
 /** How much of what they came to goes along, over all of them. */
 const MOST_HANDED = 20_000;
 const HOW: Record<Why, string> = {
@@ -358,7 +404,13 @@ const HOW: Record<Why, string> = {
   error: "something went wrong",
 };
 
-type Ended = { id: string; title: string; why: Why | null; session: string | null; turn: string };
+type Ended = {
+  id: string;
+  title: string;
+  why: Why | null;
+  session: string | null;
+  turn: string;
+};
 
 /** What came of these, each with as much of its last words as its share allows. */
 export function cameOf(ended: (Pick<Ended, "title" | "why"> & { words: string })[]): string {
@@ -383,9 +435,10 @@ async function lastWordsOf({ session, turn }: Ended): Promise<string> {
 
 /**
  * Settles which jobs a hand-over told of, by how its reply ended. One that paused counts once its rest has
- * come: until then the batch stays on them, and they are not told again.
+ * come: until then the batch stays on them, and they are not told again. One that was `LOST` is sent again;
+ * any other try would go on their plan too, so it waits for the next job or for their next turn there.
  */
-export const settleHandOver = (person: Person, batch: string, { state }: End) =>
+export const settleHandOver = (person: Person, batch: string, { state, why }: End) =>
   transaction(person, async (query) => {
     if (state === "paused")
       return query("update job set handed_turn = ended_turn, updated_at = now() where batch = $1", [
@@ -393,7 +446,8 @@ export const settleHandOver = (person: Person, batch: string, { state }: End) =>
       ]);
     if (state === "failed" || state === "stopped")
       return query(
-        "update job set handed_turn = null, batch = null, updated_at = now() where batch = $1",
+        `update job set handed_turn = ${why === LOST.why ? "null" : TRIED}, batch = null, updated_at = now()
+          where batch = $1`,
         [batch],
       );
     // They hear of it here, so its own chat has no news for them.
@@ -422,15 +476,17 @@ export const pausedHandOver = async (person: Person, session: string) =>
 
 /**
  * Tells a chat of theirs, in one message, what came of the jobs it asked for since it was last told. Only
- * when it is free and a Mac is there to answer; whatever ends or comes meanwhile asks for this again.
+ * when it is free and a Mac is there to answer; whatever ends or comes meanwhile asks for this again. What
+ * was tried before is a reason only after a turn of `theirs` there.
  */
-export function handOver(person: Person, chat: string): Promise<void> {
+export function handOver(person: Person, chat: string, theirs = false): Promise<void> {
+  const due = theirs ? UNTOLD : NEWS;
   return oneAtATime(`hand over ${person.personId} ${chat}`, async () => {
     if (!isOnLine(person)) return;
     const [there] = await transaction(person, (query) =>
       query<{ session: string | null; main: boolean }>(
         `select session_id as session, main from conversation
-          where id = $1 and exists (select 1 from job where asked_in = $1 and ${UNTOLD})`,
+          where id = $1 and exists (select 1 from job where asked_in = $1 and ${due})`,
         [chat],
       ),
     );
@@ -463,18 +519,27 @@ export function handOver(person: Person, chat: string): Promise<void> {
     // Also in the one before, as what the hub stopped for may have been an upgrade of eve.
     for (const session of sent?.sessions.slice(-2) ?? []) {
       const view = await viewOf(await hubSession(session));
-      const told = turns(view).find(({ metadata }) => metadata?.[HANDS_OVER] === sent?.batch);
-      if (sent && told) await settleHandOver(person, sent.batch, endOf(view, told.turnId));
+      const isSent = (metadata?: { [HANDS_OVER]?: unknown }) =>
+        metadata?.[HANDS_OVER] === sent?.batch;
+      const came = deliveries(view).find(({ metadata }) => isSent(metadata));
+      if (!sent || !came) continue;
+      const told = came.turnId ? turn(view, came.turnId) : undefined;
+      const isOver = told ? told.outcome : came.status === "settled";
+      // It has just begun, or is about to: the chat was free a moment ago.
+      if (!isOver && session === sent.sessions.at(-1)) return;
+      // Nobody told them in a turn that it only joined, nor in one that an upgrade cut short.
+      const isTold = told?.outcome && isSent(told.metadata);
+      await settleHandOver(person, sent.batch, isTold ? endOf(view, told.turnId) : LOST);
     }
 
     // Kept before it is sent: a try after a crash sends the same ones, under the same key.
     const { batch, ended, last } = await transaction(person, async (query) => {
-      const [again] = await query<{ batch: string }>(
-        `select batch from job where asked_in = $1 and batch is not null and ${UNTOLD} limit 1`,
+      const [next] = await query<{ batch: string | null }>(
+        `select batch from job where asked_in = $1 and ${due} order by batch nulls last limit 1`,
         [chat],
       );
-      const batch = again?.batch ?? randomUUID();
-      if (!again)
+      const batch = next?.batch ?? randomUUID();
+      if (next && !next.batch)
         await query(
           `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD}`,
           [chat, batch],
@@ -493,12 +558,15 @@ export function handOver(person: Person, chat: string): Promise<void> {
     );
     const { attributes } = seatedAs(person, { ...last, browser: true });
     await sendToChat(person, chat, HAND_OVER, {
-      auth: { ...auth, attributes: { ...auth.attributes, ...attributes, [HANDS_OVER]: batch } },
+      auth: {
+        ...auth,
+        authenticator: HUB_JOBS,
+        attributes: { ...auth.attributes, ...attributes, [HANDS_OVER]: batch },
+      },
       context: [cameOf(told)],
       metadata: { [HANDS_OVER]: batch },
       idempotencyKey: batch,
-      // What the person says there first is answered first, as itself: joined to this, their message would
-      // have this caller, who may do nothing.
+      // What the person says there first is answered first.
       // ponytail: when that answer ends in a question, this still comes after it. The question stays open.
       turnPolicy: "queue",
     });
@@ -520,31 +588,32 @@ async function logged(what: string, work: Promise<unknown>): Promise<void> {
 const later = (ms: number, what: string, work: () => Promise<unknown>) =>
   void setTimeout(() => void outside(() => logged(what, work())), ms).unref();
 
-async function tellAll(person: Person) {
+/** Tells every chat of theirs that has news. */
+export async function handOverAll(person: Person) {
   const chats = await transaction(person, (query) =>
-    query<{ id: string }>(`select distinct asked_in as id from job where ${UNTOLD}`),
+    query<{ id: string }>(`select distinct asked_in as id from job where ${NEWS}`),
   );
   for (const { id } of chats) await logged("not handed over", handOver(person, id));
 }
-/** Tells every chat of theirs that has something to be told. Never throws. */
-export const handOverAll = (person: Person) => logged("not handed over", tellAll(person));
 
 /** As long as the other hooks of this turn take, and for jobs that end together to be told together. */
 const SOON_MS = 1_000;
 /**
- * Tells, in a moment, the chat that asked for the job in this session, and this chat itself. Then the line
- * moves on, as a place may be free.
+ * Tells, in a moment, the chat that asked for the job in this session, and this chat itself: `nothing`, its
+ * `news`, or after a turn of theirs `all`, with what was tried before. Then the line moves on, as a place may
+ * be free.
  */
-export const handOverSoon = (person: Person, session: string, here: boolean) =>
+export const handOverSoon = (person: Person, session: string, here: "nothing" | "news" | "all") =>
   later(SOON_MS, "not handed over", async () => {
     const chats = await transaction(person, (query) =>
-      query<{ id: string }>(
-        `select asked_in as id from job where ${OF_SESSION}
-         union select id from conversation where session_id = $1 and $2`,
-        [session, here],
+      query<{ id: string; own: boolean }>(
+        `select asked_in as id, false as own from job where ${OF_SESSION}
+         union select id, true from conversation where session_id = $1 and $2`,
+        [session, here !== "nothing"],
       ),
     );
-    for (const { id } of chats) await logged("not handed over", handOver(person, id));
+    for (const { id, own } of chats)
+      await logged("not handed over", handOver(person, id, own && here === "all"));
     await moveOn(person);
   });
 /** One that asks holds no place meanwhile. */
@@ -595,7 +664,7 @@ async function settle(person: Person, { id, session: name, state, ended, late }:
   if (stranded) return giveUp(person, id, "updated", running?.turnId);
   if (now === "paused") {
     const rest = last && restAfter(view, last.turnId);
-    if (rest) return restCame(person, name, rest, lastOf(view, rest));
+    if (rest) return restCame(person, name, last.turnId, lastOf(view, rest));
     // Its Mac tells what it still has as soon as it is back.
     if (isOnLine(person) && hasPaused(person, name)) return;
     if (late) return giveUp(person, id, "mac_away");
@@ -609,6 +678,14 @@ async function settle(person: Person, { id, session: name, state, ended, late }:
     ]),
   );
   if (now !== "asking" || !asks.length) await giveUp(person, id, "error");
+}
+
+/** How the hand-over that paused ended. Its rest may be there, from before a hub that went down. */
+async function pausedEnd(batch: string, session: string): Promise<End> {
+  const view = await viewOf(await hubSession(session));
+  const told = turns(view).find(({ metadata }) => metadata?.[HANDS_OVER] === batch);
+  const rest = told && restAfter(view, told.turnId);
+  return rest ? endOfRest(lastOf(view, rest)) : LOST;
 }
 
 async function check(person: Person) {
@@ -628,10 +705,13 @@ async function check(person: Person) {
     ),
   }));
   for (const one of open) await logged("job not settled", settle(person, one));
-  // The rest of a reply that told them never comes: its app was opened anew, or they went on without it.
+  // The rest of a reply that told them comes no more, such as when its app was opened anew.
   for (const { batch, session } of paused)
     if (isOnLine(person, SETTLED_MS) && !hasPaused(person, session))
-      await settleHandOver(person, batch, { state: "failed" });
+      await logged(
+        "not handed over",
+        pausedEnd(batch, session).then((end) => settleHandOver(person, batch, end)),
+      );
   await handOverAll(person);
   await moveOn(person);
 }

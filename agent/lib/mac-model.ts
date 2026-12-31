@@ -233,6 +233,9 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
+/** Whether it is the hub's order for a turn that it begins for a job. */
+const isBidding = (text: string) => text === HAND_OVER || text === GO_ON || text === DO_JOB;
+
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>
   !isCatalog(text) &&
@@ -262,7 +265,8 @@ function withoutUnread(prompt: Prompt): Prompt {
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
- * goes only here: a person may well say the same twice.
+ * goes only here: a person may well say the same twice. An order of the hub's that nothing answered yet
+ * was stopped with it, and is over.
  */
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
@@ -277,6 +281,11 @@ export function withStopped(prompt: Prompt): Prompt {
       .reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
       told.splice(told.lastIndexOf(last), 1);
+    for (let at = told.length - 1; at >= 0; at--) {
+      const one = told[at];
+      if (one?.role !== "user") break;
+      if (isBidding(textIn(one.content))) told.splice(at, 1);
+    }
     const words = textIn(message.content).slice(STOPPED.length).trim();
     if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
   }
@@ -345,7 +354,7 @@ export function askedIn(
   let recalled = "";
   /** They go with the message they came with. */
   let orders = "";
-  /** The hub's word to do a job or go on with it, or to tell what came of some, while nothing answers it yet. */
+  /** The hub's word to do a job or go on with it, or to tell what came of some, while it is the newest. */
   let bidden = "";
   /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
   const running = new Set<string>();
@@ -398,12 +407,12 @@ export function askedIn(
         orders = text;
         continue;
       }
-      if (text === HAND_OVER || text === GO_ON || text === DO_JOB) {
+      if (latest) said.push(latest);
+      latest = undefined;
+      if (isBidding(text)) {
         bidden = text;
         continue;
       }
-      if (latest) said.push(latest);
-      latest = undefined;
       for (const note of notes) said.push({ at, who: "agent", text: note });
       notes = [];
       if (isFromOthers(text)) {
@@ -414,6 +423,7 @@ export function askedIn(
       }
       const words = [orders, wordsOf(message.content, cloud)].filter(Boolean);
       orders = "";
+      bidden = "";
       latest = { at, who: "person", text: words.join("\n\n") };
     }
     if (message.role === "tool") {
@@ -464,9 +474,7 @@ export function askedIn(
     return { ...asked(), ...answered, output: `${words}\n\n${[ENDED, ...ended].join("\n")}` };
   }
   if (!latest && ended.length) return { ...asked(), text: ENDED, history: newest(said) };
-  // After what they wrote meanwhile, if anything, which is answered first.
-  if (bidden)
-    latest = { at, who: "person", text: [latest?.text, bidden].filter(Boolean).join("\n\n") };
+  if (bidden) latest = { at, who: "person", text: bidden };
   // Nothing new was said, as when eve asks again: the person's last words, then, and not twice.
   if (!latest) {
     latest = said.filter(({ who }) => who === "person").at(-1);
