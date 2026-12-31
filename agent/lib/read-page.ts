@@ -6,7 +6,7 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import { pipeline, type Readable } from "node:stream";
 import { createBrotliDecompress, createUnzip } from "node:zlib";
 import type { ToolContext } from "eve/tools";
-import { FROM_AGENT } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_JOB } from "#lib/session-view.ts";
 
 /** A page read_page will not read: an address it may not reach, or something that is not text. */
 export class PageRefused extends Error {
@@ -94,8 +94,10 @@ function isPersonMessage(message: ToolContext["messages"][number], texts: string
   if (meta.kind !== undefined && meta.kind !== "user") return false;
   if (meta.summary === true) return false;
   if (meta.origin === "injected" || meta.metadata?.["eve.origin"] === "injected") return false;
-  // Nor is what their main agent wrote to this one, which can quote a page.
-  return !texts.some((text) => RECALLED_TAG.test(text) || text.startsWith(FROM_AGENT));
+  // Nor is what their main agent wrote to this one, or what came of a job: either can quote a page.
+  return !texts.some(
+    (text) => RECALLED_TAG.test(text) || text.startsWith(FROM_AGENT) || text.startsWith(FROM_JOB),
+  );
 }
 
 /**

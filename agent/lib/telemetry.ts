@@ -75,6 +75,8 @@ export const HUB_LINES = new Set([
   "file not stored",
   "hub database: idle connection lost:",
   "inbox not kept",
+  "job not kept",
+  "job not settled or told",
   "memory: unavailable:",
   "memory: wipe failed:",
   "nobody waits for this answer",

@@ -12,7 +12,7 @@ import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/au
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { askFirst } from "#lib/permission.ts";
-import { FROM_AGENT, FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, HAND_OVER, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -408,6 +408,20 @@ describe("a chat that people share", needsDatabase, () => {
       "Ada: The one for the flat.",
       "Ada's agent: In June.",
     ]);
+  });
+
+  test("nor is the hub's order to tell what came of a job: only what their agent told of it", async () => {
+    const chat = await shared([
+      { asked: "Find us a hotel", told: ["On it."] },
+      { asked: HAND_OVER, told: ["The Grand is free."] },
+    ]);
+    const { chat: made, ...seen } = await ben.call("read", [chat]);
+    assert.deepEqual(said(seen), [
+      "Ada: Find us a hotel",
+      "Ada's agent: On it.",
+      "Ada's agent: The Grand is free.",
+    ]);
+    assert.equal(made?.title, "Find us a hotel");
   });
 
   test("what was not said, or not finished, does not go along", async () => {

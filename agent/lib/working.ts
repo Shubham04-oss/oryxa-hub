@@ -38,8 +38,9 @@ export async function workingOf(query: Query, { personId }: Person) {
     ([, { person, heard }]) => person === personId && Date.now() - heard < SILENT_MS,
   );
   if (!mine.length) return [];
-  return query<{ agent: string; conversationId: string | null }>(
+  return query<{ agent: string; conversationId: string | null; askedIn: string | null }>(
     `select c.id as "conversationId",
+            (select asked_in from job where conversation_id = c.id) as "askedIn",
             coalesce(case when c.id is null then w.agent else c.agent_id end, ${MAIN}) as agent
        from unnest($1::text[], $2::uuid[]) as w (session, agent)
             left join conversation c on c.session_id = w.session`,

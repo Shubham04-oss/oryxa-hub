@@ -101,6 +101,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
     PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
     PUT("/eve/v1/hub/conversations/:id/seen", hub.seeConversation),
+    GET("/eve/v1/hub/conversations/:id/jobs", hub.jobs),
     GET("/eve/v1/hub/tools", hub.tools),
     GET("/eve/v1/hub/connections", hub.connections),
     POST("/eve/v1/hub/connections/complete", hub.completeConnection),

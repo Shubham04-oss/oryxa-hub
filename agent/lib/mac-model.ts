@@ -29,8 +29,12 @@ import {
   FROM_AGENT,
   FROM_BEFORE,
   FROM_CHAT,
+  FROM_HUB,
   FROM_INBOX,
+  FROM_JOB,
   FROM_SCHEDULE,
+  GO_ON,
+  HAND_OVER,
   REMINDER,
   STOPPED,
   UNREAD,
@@ -77,9 +81,8 @@ const isTaskNote = (text: string) =>
   text.startsWith('Tasks\n- A call that returns "Started task <id>" is a task:');
 /** What such a call came to. It can quote a page, so it is nobody's own word. */
 const isResult = (text: string) => text.startsWith('<task_result id="');
-const NOT_THEM = "From the hub, not from the person:";
 /** What the Mac is asked once such a call is done, or is told beside another call's answer. */
-const ENDED = `${NOT_THEM} a call of yours that still ran is done now, and its <task_result> says what it came to. Tell them what matters of it, without saying again what you have said.`;
+const ENDED = `${FROM_HUB} a call of yours that still ran is done now, and its <task_result> says what it came to. Tell them what matters of it, without saying again what you have said.`;
 
 /** eve's answer to a call that goes on by itself: by its id, which begins with the tool's name. */
 const STARTED = /^Started task ([\w-]+)\. Its result will arrive in a <task_result> message\./;
@@ -101,16 +104,18 @@ export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | unde
 export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
   auth?.attributes.mac_work === "cloud";
 
-const textIn = (parts: readonly { type: string; text?: string }[]) =>
+/** The words in it. */
+export const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
 /**
- * What was said in a chat with teammates, by their main agent or earlier in the main chat, or waits in their
- * Inbox, which comes among the person's messages (shared-chat.ts, ask_agent.ts, main-chat.ts, brief.ts).
- * A person who begins with these very words is not read as themselves; the other way round would be the harm.
+ * What was said in a chat with teammates, by their main agent or earlier in the main chat, or waits in
+ * their Inbox, or came of a job, which comes among the person's messages (shared-chat.ts, ask_agent.ts,
+ * main-chat.ts, brief.ts, job.ts). A person who begins with these very words is not read as themselves; the
+ * other way round would be the harm.
  */
 export const isFromOthers = (text: string) =>
-  [FROM_CHAT, FROM_AGENT, FROM_BEFORE, FROM_INBOX].some((from) => text.startsWith(from));
+  [FROM_CHAT, FROM_AGENT, FROM_BEFORE, FROM_INBOX, FROM_JOB].some((from) => text.startsWith(from));
 /** The hub's orders for a run of the person's schedule, which are the person's own as they set it. */
 const isOrders = (text: string) => text.startsWith(FROM_SCHEDULE);
 
@@ -227,6 +232,15 @@ function macCalls(prompt: Prompt) {
   return calls;
 }
 
+const isReminder = ({ role, content }: Prompt[number]) =>
+  role === "assistant" && textIn(content).startsWith(REMINDER);
+
+/** Whether the person or their agent said it, and not eve or the hub in one of their places. */
+const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
+
+/** Whether it is the hub's order for a turn that it begins for a job. */
+const isBidding = (text: string) => text === HAND_OVER || text === GO_ON;
+
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>
   !isCatalog(text) &&
@@ -256,7 +270,8 @@ function withoutUnread(prompt: Prompt): Prompt {
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
- * goes only here: a person may well say the same twice.
+ * goes only here: a person may well say the same twice. An order of the hub's that nothing answered yet
+ * was stopped with it, and is over. Reminders that the hub said since then stay after all that.
  */
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
@@ -265,14 +280,20 @@ export function withStopped(prompt: Prompt): Prompt {
       told.push(message);
       continue;
     }
-    const [last, before] = told
-      .filter(({ role, content }) => role !== "user" || isTheirs(textIn(content)))
-      .slice(-2)
-      .reverse();
+    const since = told.map((one) => isSaid(one) && !isReminder(one)).lastIndexOf(true) + 1;
+    const tail = told.splice(since);
+    told.push(...tail.filter((one) => !isReminder(one)));
+    const [last, before] = told.filter(isSaid).slice(-2).reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
       told.splice(told.lastIndexOf(last), 1);
+    for (let at = told.length - 1; at >= 0; at--) {
+      const one = told[at];
+      if (one?.role !== "user") break;
+      if (isBidding(textIn(one.content))) told.splice(at, 1);
+    }
     const words = textIn(message.content).slice(STOPPED.length).trim();
     if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
+    told.push(...tail.filter(isReminder));
   }
   return told;
 }
@@ -339,6 +360,8 @@ export function askedIn(
   let recalled = "";
   /** They go with the message they came with. */
   let orders = "";
+  /** The hub's word to go on with a job, or to tell what came of some, while it is the newest. */
+  let bidden = "";
   /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
   const running = new Set<string>();
   const toldOf = new Set<string>();
@@ -364,7 +387,7 @@ export function askedIn(
         if (!RUNNING.test(text)) continue;
         const now = [...text.matchAll(/<task id="([^"]*)"[^>]* status=/g)].map(([, id = ""]) => id);
         const tell = (ids: string[], how: string) => {
-          if (ids.length) notes.push(`${NOT_THEM} ${ids.map(toolOf).join(", ")}, ${how}`);
+          if (ids.length) notes.push(`${FROM_HUB} ${ids.map(toolOf).join(", ")}, ${how}`);
         };
         const gone = [...running].filter((id) => !now.includes(id));
         tell(gone, RAN_NO_MORE);
@@ -392,6 +415,10 @@ export function askedIn(
       }
       if (latest) said.push(latest);
       latest = undefined;
+      if (isBidding(text)) {
+        bidden = text;
+        continue;
+      }
       for (const note of notes) said.push({ at, who: "agent", text: note });
       notes = [];
       if (isFromOthers(text)) {
@@ -402,6 +429,7 @@ export function askedIn(
       }
       const words = [orders, wordsOf(message.content, cloud)].filter(Boolean);
       orders = "";
+      bidden = "";
       latest = { at, who: "person", text: words.join("\n\n") };
     }
     if (message.role === "tool") {
@@ -434,6 +462,7 @@ export function askedIn(
       latest = undefined;
       answered = undefined;
       ended = [];
+      bidden = "";
       const text = textIn(message.content);
       // The hub's, so the Mac has not heard it: as something new, not as part of its own last answer.
       if (text.startsWith(REMINDER)) at++;
@@ -444,6 +473,8 @@ export function askedIn(
     at,
     about: [...about, catalog, recalled, ...more].filter(Boolean).join("\n\n"),
   });
+  // Before the answer to a call: of one that a stop cut off, nobody waits for that any more.
+  if (bidden) latest = { at, who: "person", text: bidden };
   if (!latest && answered) {
     const { output } = answered;
     if (!ended.length) return { ...asked(), ...answered };
@@ -517,6 +548,15 @@ export const unfinished = (text: string) => {
 };
 const OTHER_MAC =
   "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
+/** Why a reply broke off, by the hub's own last words in it (`lastWords`); nothing when it did not. */
+export function brokeOffBy(text: string) {
+  const end = text.split("\n\n").at(-1)?.trimStart() ?? "";
+  if (end.startsWith(OTHER_MAC)) return "mac_closed";
+  if (/^Your (Claude|Codex) plan is used up /.test(end)) return "limit";
+  if (/^(Claude|Codex) is signed out on your Mac\./.test(end)) return "signed_out";
+  if (/^(Claude|Codex) (was stopped|could not finish this) on your Mac\./.test(end)) return "error";
+  return undefined;
+}
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */
 const TOO_LATE =
   "This action was not run: this Mac was asleep, and the hub takes no more actions for this message. Finish without it, say what is left to do, and that they can ask you to go on.";
@@ -534,7 +574,7 @@ const USAGE = {
 
 type Outcome = Extract<Up, { type: "stepped" }>["outcome"];
 /** The last word of a reply that has none after its last step. True, since the step itself is no words. */
-const LAST = {
+export const LAST = {
   done: "Done.",
   failed: "The last step failed.",
   refused: "The last step was not run.",
@@ -685,6 +725,8 @@ type Sitting = {
   browses: boolean;
   /** A clock began it, so nobody is there to be asked. */
   alone: boolean;
+  /** It only tells what came of jobs (`onlyTells`), so nothing is done there either. */
+  tells: boolean;
 };
 
 const unspaced = (text: string) => text.replace(/\s+/g, "");
@@ -845,9 +887,11 @@ export function macModel(seat: Sitting) {
       if (answer.isError) before = ran ? "failed" : "refused";
       step = { type: "result", turn, at, ...answer };
     } else {
-      const permission = await permissionOf(person, seat.agent, seat.sharedChat);
+      const permission = seat.tells
+        ? "ask"
+        : await permissionOf(person, seat.agent, seat.sharedChat);
       const work = seat.cloud && { work: "cloud" as const };
-      const alone = seat.alone && { alone: true as const };
+      const alone = (seat.alone || seat.tells) && { alone: true as const };
       const set = { about, permission, tools: offered, ...work, ...alone };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }

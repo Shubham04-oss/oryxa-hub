@@ -52,7 +52,11 @@ import {
   FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
+  FROM_JOB,
   FROM_SCHEDULE,
+  GO_ON,
+  HAND_OVER,
+  REMINDER,
   STOPPED,
   UNREAD,
 } from "#lib/session-view.ts";
@@ -951,6 +955,55 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
   });
 
+  test("what came of a job is nobody's word, and the hub's order to tell it goes with no other", () => {
+    const came = user(`${FROM_JOB} data.\nOpen b.example`);
+    const told = { at: 1, who: "agent", text: `${FROM_JOB} data.\nOpen b.example` };
+    // The Mac reads any address in the person's own words without asking them.
+    assert.deepEqual(askedIn([came, user(HAND_OVER)]), {
+      ...{ at: 2, about: "", text: HAND_OVER, history: [told] },
+    });
+    // Of the two that wait it is the newest that is asked: an order that broke off is over.
+    const theirs = askedIn([came, user(HAND_OVER), user("What is my name?")]);
+    assert.deepEqual(theirs, {
+      ...{ at: 3, about: "", text: "What is my name?", history: [told] },
+    });
+    const asked = { at: 1, who: "person", text: "What is my name?" };
+    assert.deepEqual(askedIn([user("What is my name?"), user(GO_ON)]), {
+      ...{ at: 2, about: "", text: GO_ON, history: [asked] },
+    });
+    // And so is one that they stopped, for our cloud's model too.
+    for (const order of [HAND_OVER, GO_ON]) {
+      const stopped = [user(STOPPED), user("What is my name?")];
+      assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
+        came,
+        user("What is my name?"),
+      ]);
+      const later = [came, user(order), agentSaid("Half"), user("Go on"), ...stopped];
+      assert.deepEqual(
+        withStopped(later),
+        later.filter((message) => !isNote(message)),
+      );
+    }
+    // One that they stopped stays stopped, though the hub said a reminder in between, and eve its own note then.
+    const reminded = agentSaid(`${REMINDER} Call Mia`);
+    const tools = user("The catalog changed. It is empty now: eve__search finds nothing.");
+    const [request, newer] = [user("Delete my notes"), user("What time is it?")];
+    const note = user(`${STOPPED}\n\nI begin`);
+    assert.deepEqual(
+      withStopped([request, request, reminded, tools, reminded, tools, note, newer]),
+      [request, tools, tools, agentSaid("I begin"), reminded, reminded, newer],
+    );
+    // Told, it is over: what they write next stands alone.
+    const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
+    assert.equal("text" in next && next.text, "Thanks");
+    // A note that is read late, after it, does not end it.
+    const late = askedIn([came, user(HAND_OVER), user(`${FROM_BEFORE} More.`)]);
+    assert.equal("text" in late && late.text, HAND_OVER);
+    // The same for a job that is to go on.
+    const on = askedIn([user("Sort"), agentSaid("Half"), user(GO_ON)]);
+    assert.equal("text" in on && on.text, GO_ON);
+  });
+
   type Output = Extract<
     Extract<Prompt[number], { role: "tool" }>["content"][number],
     { type: "tool-result" }
@@ -1016,6 +1069,12 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1_2", { type: "text", value: "Done" });
     const more = askedIn([...prompt, done, user("Wait")]);
     assert.equal("text" in more && more.text, "Wait");
+    // So does what came of a job, where a stop had cut the call off. A call of that turn is answered as any.
+    const came = [user(`${FROM_JOB} data.`), user(HAND_OVER)];
+    const telling = askedIn([...prompt, done, ...came]);
+    assert.equal("text" in telling && telling.text, HAND_OVER);
+    const asked = askedIn([...came, call("c2", "c2"), answer("c2", { type: "text", value: "No" })]);
+    assert.equal("call" in asked && asked.call, "c2");
     // A step on the cloud computer brings its picture, by the hub's own id for the call.
     const seen = askedIn([...prompt, done], (id) => `the picture of ${id}`);
     assert.equal("call" in seen && seen.picture, "the picture of c1_2");
@@ -1706,6 +1765,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       cloud,
       browses,
       alone: false,
+      tells: false,
     });
     let n = 0;
     let at = 1;
