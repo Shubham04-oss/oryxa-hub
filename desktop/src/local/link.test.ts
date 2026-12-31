@@ -1655,6 +1655,40 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(promptClosed, []);
     });
 
+    test("a new message closes what waits for an answer, and is read once the agent has stopped", async () => {
+      // In the turn that asked, as eve has it join that one, or in the next.
+      for (const next of [
+        { turn: nth.turn, at: 2 },
+        { turn: "ses_a.turn_1", at: 2 },
+      ]) {
+        const { begin, opened, emit, events, hub, lines, did, promptClosed } = setUp();
+        hub.sdk = "prompts";
+        await begin();
+        const opening = opened[0]?.opening;
+        const pending = opening?.prompt?.(sampleQuestion, "Which DB?");
+        const after = opening?.prompt?.(sampleQuestion, "And which one then?");
+        await until(() => events().some((e) => e.type === "prompt"));
+        lines[0]?.down(turn({ ...next, text: "Leave the DB" }));
+        assert.deepEqual([await pending, await after], [undefined, undefined]);
+        await settle();
+        assert.ok(did.includes("claude 1 stop"));
+        assert.ok(!did.includes("claude 1 send Leave the DB"), "one step at a time");
+        emit({ type: "end", end: "stopped" });
+        await until(() => did.includes("claude 1 send Leave the DB"));
+        emit({ type: "text", text: "Left it." });
+        emit({ type: "end", end: "done" });
+        await until(() => events().at(-1)?.type === "end");
+        const told = events().filter((e) => e.turn === next.turn && e.at === next.at);
+        assert.deepEqual(
+          told.map((e) => (e.type === "text" ? e.text : e.type)),
+          ["Left it.", "end"],
+        );
+        assert.equal(events().filter((e) => e.type === "prompt").length, 1);
+        // The hub closed the card itself.
+        assert.deepEqual(promptClosed, []);
+      }
+    });
+
     test("older hubs without x-oryxa-sdk: prompts fall back to legacy stop-on-question and omit status/reason", async () => {
       const { begin, opened, emit, events, hub, did } = setUp();
       hub.can = "ask";

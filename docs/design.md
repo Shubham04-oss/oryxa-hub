@@ -212,7 +212,9 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   (`agent/tools/mac_prompt.ts`), which no model is offered, asks it as eve's own question, so that it is saved,
   is in the Inbox and outlasts a restart of the hub. The chat draws the card, and the answer goes back down
   as that tool's result. An answer is taken only from the Mac's app (`409 mac_not_connected`). Stop, or a
-  message in its place, closes the card and tells the app. A question marked secret is never shown, as what
+  message in its place, closes the card and tells the app. Words typed in the Mac's app answer a question or
+  a plan. Before any other message, also one of the hub's own, the hub closes the card first
+  (`closePrompts`, `agent/lib/open-prompt.ts`), as eve would take the words for the answer. A question marked secret is never shown, as what
   is typed stays in the conversation: the app is told to have the person give it in that program itself.
   What it may do on the Mac is no `prompt`: only the Mac app's own sheet asks that. The chat then says that it
   waits there, with a `status`, which is not saved.

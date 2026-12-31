@@ -30,6 +30,7 @@ import { atJobsSeat, stopByWord } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
+import { closePrompts } from "#lib/open-prompt.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { newsFor } from "#lib/shared-chat.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
@@ -121,6 +122,13 @@ const NOT_ASKED = {
   ok: false,
   code: "not_asked",
   error: "Nothing waits for this answer any more.",
+};
+
+/** To a message while a card waits that does not close: sent all the same, it would be lost as its answer. */
+const NOT_SENT = {
+  ok: false,
+  code: "message_not_sent",
+  error: "Your message did not go through. Try again.",
 };
 
 /** To summing up a job's own chat, which our cloud's model would do for money. */
@@ -289,14 +297,26 @@ export function guardEveRoutes(
                       metadata: { ...options.metadata, sent },
                     };
                     const item = request.headers.get(ANSWERS_HEADER);
-                    if (item === null) return target.send(message, whole);
                     const person = personOf(caller);
+                    if (item === null) {
+                      try {
+                        const isTheirs = person !== null && isFromMac(request, person);
+                        await closePrompts(target, isTheirs);
+                      } catch (error) {
+                        const name = error instanceof Error ? error.name : typeof error;
+                        console.error("message not sent", { session: sessionId, error: name });
+                        refused = Response.json(NOT_SENT, { status: 503 });
+                        return { sessionId, deliveryId: "" } as never;
+                      }
+                      return target.send(message, whole);
+                    }
                     const words = typeof message === "string" ? message : "";
                     if (!person || !(await answerAsk(person, sessionId, words, item))) {
                       refused = Response.json(NOT_ASKED, { status: 409 });
                       return { sessionId, deliveryId: "" } as never;
                     }
                     try {
+                      await closePrompts(target);
                       // The same for the same answer on another try, so one that did arrive goes once.
                       const idempotencyKey = eventId("inbox.answer", item, words);
                       return await target.send(message, { ...whole, idempotencyKey });

@@ -829,6 +829,36 @@ describe("a conversation with Codex", () => {
     assert.equal(child.of("turn/interrupt").length, 1);
   });
 
+  test("stopped while it asks live, its question has no answer, and it takes the next message", async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const { session, started, send, said, ends } = await open(
+      () => false,
+      undefined,
+      false,
+      // As the line does it: a stop ends the wait with no answer.
+      (_prompt, _text, signal) =>
+        new Promise((done) => {
+          seen.push(signal);
+          signal?.addEventListener("abort", () => done(undefined));
+        }),
+    );
+    const child = await send("go");
+    await begin(child);
+    const questions = [{ id: "db", question: "Which DB?", options: null }];
+    const reply = await child.asks("item/tool/requestUserInput", { questions }, "req-1");
+    assert.deepEqual([seen.length, seen[0]?.aborted, reply()], [1, false, undefined]);
+    session.stop();
+    await finish(child, "interrupted");
+    await nap(5);
+    assert.equal(seen[0]?.aborted, true);
+    assert.doesNotMatch(JSON.stringify(reply() ?? null), /Which DB|accept/);
+    await send("Leave the DB");
+    assert.deepEqual(
+      [started.length, said(child), ends()],
+      [1, ["go", "Leave the DB"], ["stopped"]],
+    );
+  });
+
   test("something it left running that ends later doesn't look like a reply", async () => {
     const { session, send, ends } = await open(() => false);
     const child = await send("start a server");

@@ -38,6 +38,7 @@ import type {
   HubTool,
   MacPrompt,
   MacPromptOutcome,
+  Opening,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -572,6 +573,7 @@ describe("a conversation, with Claude Code replaced", () => {
     ask: (question: Question) => Promise<boolean> = async () => false,
     choose: (choices: Choice[]) => Promise<Answers | undefined> = async () => undefined,
     tools?: () => readonly HubTool[],
+    prompt?: Opening["prompt"],
   ) {
     install("2.1.355", true);
     const started: Process[] = [];
@@ -584,7 +586,8 @@ describe("a conversation, with Claude Code replaced", () => {
     await driver.check();
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
-    const session = driver.open({ folder, emit, ask, choose, ...(tools && { tools }) });
+    const more = { ...(tools && { tools }), ...(prompt && { prompt }) };
+    const session = driver.open({ folder, emit, ask, choose, ...more });
     const send = async (text: string, agent = asks, before?: string) => {
       session.send(text, agent, before);
       await tick();
@@ -964,6 +967,46 @@ describe("a conversation, with Claude Code replaced", () => {
     await send("again");
     assert.equal(started.length, 1);
     assert.deepEqual(ends(), ["stopped"]);
+  });
+
+  test("stopped while it asks live, it has a no to that, and takes the next message", async () => {
+    const giveUp: (() => void)[] = [];
+    // As the line does it: a stop ends the wait with no answer.
+    const { session, started, send, may, ends } = await open(
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        return new Promise((done) => giveUp.push(() => done(undefined)));
+      },
+    );
+    const app = await send("go");
+    const options = [{ label: "Postgres", description: "" }];
+    const questions = [{ question: "Which DB?", header: "DB", multiSelect: false, options }];
+    const waiting = [
+      may("AskUserQuestion", { questions }),
+      may("ExitPlanMode", { plan: "1. Look" }),
+      app.options
+        .onElicitation?.(
+          { serverName: "bank", message: "Which account?", mode: "form", requestedSchema: {} },
+          { signal: new AbortController().signal, requestId: "e1" },
+        )
+        .then((said) => said?.action),
+    ];
+    await tick();
+    assert.equal(giveUp.length, 3);
+    session.stop();
+    for (const end of giveUp) end();
+    assert.deepEqual(await Promise.all(waiting), [false, false, "cancel"]);
+    await app.says(
+      ended({
+        subtype: "error_during_execution",
+        is_error: true,
+        terminal_reason: "aborted_tools",
+      }),
+    );
+    await send("Leave the DB");
+    assert.deepEqual([started.length, app.heard, ends()], [1, ["go", "Leave the DB"], ["stopped"]]);
   });
 
   test("ends a process that won't stop, and carries the conversation on in a new one", async (t) => {

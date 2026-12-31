@@ -15,6 +15,7 @@ type Item = {
   job?: { id: string; title: string; askedIn: string };
 };
 type Step = { turn: string; at: number };
+type Card = { call: string; item: Item };
 
 const TOWN = "Which town?";
 const QUESTION: MacPrompt = {
@@ -176,6 +177,132 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     assert.match(JSON.stringify(result.output), /Surat/);
     await jobs.mac.say(result, "Booked in Surat.");
     await jobs.told("Names");
+  });
+
+  /** How a card of each kind that is no plain question reads, and words that eve would take for its answer. */
+  const CARDS: [prompt: MacPrompt, words: string][] = [
+    [
+      {
+        ...{ kind: "elicitation", serverName: "Bank", message: "Which account?", mode: "form" },
+        requestedSchema: { type: "object", properties: { account: { type: "string" } } },
+      },
+      "Use my other account, and book Friday",
+    ],
+    [
+      {
+        ...{ kind: "elicitation", serverName: "Bank", message: "Sign in", mode: "url" },
+        url: "https://bank.example",
+      },
+      "Done",
+    ],
+    [
+      {
+        ...{ kind: "dialog", dialogKind: "go", title: "Go on?", message: "Go on?", payload: {} },
+        options: [{ id: "go", label: "Go" }],
+      },
+      "Go",
+    ],
+  ];
+
+  it("words in the message box are no answer to a form, an address or a dialog: they are read next", async () => {
+    const { session } = await jobs.main();
+    for (const [prompt, words] of CARDS) {
+      const { call } = await asksLive(await jobs.asks("Look at my bank"), prompt);
+      const sent = await jobs.hub.write(session, words);
+      assert.equal(sent.status, 202, await sent.text());
+      const next = await jobs.mac.next(words);
+      assert.deepEqual([next.session, next.text], [session, words]);
+      assert.deepEqual(await open(), []);
+      const answer = jobs.mac.downs.find((down) => down.type === "result" && down.call === call);
+      if (answer?.type === "result") assert.match(JSON.stringify(answer.output), /cancel/);
+      await jobs.mac.say(next, "One moment.");
+      const drawn = await jobs.hub.drawn(session);
+      assert.ok(
+        drawn.some(([who, text]) => who === "user" && text === words),
+        words,
+      );
+    }
+  });
+
+  it("a yes without the Mac app's key approves no plan: it is a message like any other", async () => {
+    const { session } = await jobs.main();
+    for (const words of ["yes", "Approve and apply edits", "1"]) {
+      const { call } = await asksLive(await jobs.asks("Plan my week"), PLAN);
+      const had = jobs.hub.asked.length;
+      const sent = await jobs.hub.write(session, words, "cloud");
+      assert.equal(sent.status, 202, await sent.text());
+      // In our cloud, as they picked there, which hears their words and of no yes to the plan.
+      const asked = await until("our cloud to be asked", () => jobs.hub.asked[had]);
+      assert.doesNotMatch(asked, /Approved the plan/);
+      assert.deepEqual(await open(), []);
+      const answer = jobs.mac.downs.find((down) => down.type === "result" && down.call === call);
+      if (answer?.type === "result") assert.doesNotMatch(JSON.stringify(answer.output), /approved/);
+      const { decided } = await jobs.hub.read<{ decided: { outcome: string }[] }>("inbox");
+      assert.notEqual(decided[0]?.outcome, "answered");
+      const drawn = await until("the reply to be over", async () => {
+        const said = await jobs.hub.drawn(session);
+        return said.at(-1)?.[1] === "Done." && said;
+      });
+      assert.ok(
+        drawn.some(([who, text]) => who === "user" && text === words),
+        words,
+      );
+    }
+  });
+
+  it("with the key, words still answer a question and a plan", async () => {
+    const { session } = await jobs.main();
+    const asked = await asksLive(await jobs.asks("Book a table"), QUESTION);
+    assert.equal((await jobs.hub.write(session, "Surat")).status, 202);
+    const town = await resultOf(asked.call);
+    assert.match(JSON.stringify(town.output), /Surat/);
+    const planned = await asksLive(town, PLAN);
+    assert.equal((await jobs.hub.write(session, "yes")).status, 202);
+    const yes = await resultOf(planned.call);
+    assert.match(JSON.stringify(yes.output), /approved/);
+    await jobs.mac.say(yes, "Booked in Surat.");
+  });
+
+  it("a next step for a job is no answer to what is asked in their talk there, asked before or after it", async () => {
+    for (const [title, isFirst] of [
+      ["Garden", true],
+      ["Terrace", false],
+    ] as const) {
+      await jobs.mac.say(await begin(title), "Measured.");
+      await jobs.told(title);
+      const { id, session } = await jobs.jobIs(title, { state: "done" });
+      assert.equal((await jobs.hub.write(session, "What is there now?")).status, 202);
+      const talk = await jobs.mac.next("their talk with it");
+      const card: Card | undefined = isFirst ? await asksLive(talk, QUESTION) : undefined;
+      const input = { action: "tell", id, words: "The north side." };
+      const told = await jobs.call(await jobs.asks(`North, for the ${title}`), "jobs", input);
+      await jobs.mac.say(told, "Told it.");
+      await jobs.jobIs(title, { state: "working" });
+      const { call, item }: Card = card ?? (await asksLive(talk, QUESTION));
+      if (!isFirst) {
+        await jobs.looks("their talk comes first");
+        assert.deepEqual(await open(), [item]);
+        assert.equal(await answers(item.id, { optionId: "opt_1" }, true), "200 ok");
+      }
+      const goesOn = await resultOf(call);
+      assert.match(JSON.stringify(goesOn.output), isFirst ? /cancelled/ : /Goa/);
+      await jobs.mac.say(goesOn, "Grass.");
+      const next = await jobs.mac.next("the next step");
+      assert.match(JSON.stringify(next.history.at(-1)), /The north side\./);
+      await jobs.mac.say(next, "Dug the north side.");
+      assert.match(await jobs.told(title), /Dug the north side/);
+    }
+  });
+
+  it("that a job has ended is no answer to what the main chat asks in that moment", async () => {
+    const work = await begin("Shed");
+    await jobs.endHeld(work, "Painted.");
+    const { call } = await asksLive(await jobs.asks("Book a trip"), QUESTION);
+    await jobs.letGo();
+    const goesOn = await resultOf(call);
+    assert.match(JSON.stringify(goesOn.output), /cancelled/);
+    await jobs.mac.say(goesOn, "I will ask again.");
+    assert.match(await jobs.told("Shed"), /Painted\./);
   });
 
   it("a reply that tells of a job asks nothing: it goes on without", async () => {
