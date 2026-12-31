@@ -6,20 +6,30 @@ import { Icon } from "./ui.tsx";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The day as "2026-12-31" on a clock of that zone. */
-export function dayOf(at: number, zone?: string): string {
+/** Kept: a long chat asks for the day of every message each time that it is drawn. */
+const clocks = new Map<string | undefined, Intl.DateTimeFormat>();
+function clockOf(zone?: string) {
+  const known = clocks.get(zone);
+  if (known) return known;
   const how = { dateStyle: "short" } as const;
+  let made = new Intl.DateTimeFormat("sv-SE", how);
   try {
-    return new Intl.DateTimeFormat("sv-SE", { ...how, timeZone: zone }).format(at);
+    made = new Intl.DateTimeFormat("sv-SE", { ...how, timeZone: zone });
   } catch {
-    // one that this browser does not know
-    return new Intl.DateTimeFormat("sv-SE", how).format(at);
+    // One that this browser does not know: the computer's own.
   }
+  clocks.set(zone, made);
+  return made;
 }
 
+/** The day as "2026-12-31" on a clock of that zone. */
+export const dayOf = (at: number, zone?: string): string => clockOf(zone).format(at);
+
 /** "Today", "Yesterday", "Monday" of the last week, or "24 Dec". */
-export function dayName(at: number, zone?: string, now = Date.now()): string {
-  const ago = Math.round((Date.parse(dayOf(now, zone)) - Date.parse(dayOf(at, zone))) / DAY_MS);
+export function dayName(at: number, zone?: string): string {
+  const ago = Math.round(
+    (Date.parse(dayOf(Date.now(), zone)) - Date.parse(dayOf(at, zone))) / DAY_MS,
+  );
   if (ago === 0) return "Today";
   if (ago === 1) return "Yesterday";
   if (ago < 0 || ago > 6) return datesIn(zone).day(at);

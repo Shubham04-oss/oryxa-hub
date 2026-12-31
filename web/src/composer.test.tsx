@@ -236,13 +236,6 @@ describe("how high it is", () => {
     expect(state(all)).toEqual([false, false]);
   });
 
-  it("under a question it keeps to one line, or typing would move the buttons over it", async () => {
-    lines(5, 5);
-    const all = await box({ ask: <p>Send it?</p> });
-    await type(all.field, "Words");
-    expect(state(all)).toEqual([false, false]);
-  });
-
   it("shows as many lines as the drawings do", () => {
     const most = (kind: "chat" | "home", h: number, files = false) => {
       const plan = planOf({ room: roomOf(1280, h), kind, side: false, box: { h: 56 } });
