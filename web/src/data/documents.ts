@@ -14,24 +14,34 @@ export type Opened = Listed & { body: string; versions: readonly { n: number; at
 export const documentChanges = new EventTarget();
 export const documentsChanged = () => documentChanges.dispatchEvent(new Event("change"));
 
-/** A 404 is an older hub, one that is not theirs, or a version that is no longer kept. */
-const read = <T>(path: string) =>
-  hub<T>("GET", path).catch((error) => {
+async function read<T>(name: "documents" | "document", path: string): Promise<T> {
+  const answer = await hub<Partial<Record<typeof name, T>>>("GET", path).catch((error) => {
+    // An older hub, one that is not theirs, or a version that is no longer kept.
     throw error instanceof HubError && error.status === 404 ? new NotAvailable() : error;
   });
-
-/** The newest 100. */
-export const listDocuments = async () =>
-  (await read<{ documents: readonly Listed[] }>("documents")).documents;
-
-/** One at its newest version, or with the text of another. */
-export async function readDocument(id: string, version?: number): Promise<Opened> {
-  const asked = version === undefined ? "" : `?version=${version}`;
-  return (await read<{ document: Opened }>(`documents/${encodeURIComponent(id)}${asked}`)).document;
+  const found = answer[name];
+  // An empty answer, as a proxy can give, is a failure like any other.
+  if (!found) throw new Error(`no ${name} in the answer`);
+  return found;
 }
 
-/** What a title is saved as. The browser takes out what else its system does not allow. */
+/** The newest 100. */
+export const listDocuments = () => read<readonly Listed[]>("documents", "documents");
+
+/** One at its newest version, or with the text of another. */
+export function readDocument(id: string, version?: number): Promise<Opened> {
+  const asked = version === undefined ? "" : `?version=${version}`;
+  return read("document", `documents/${encodeURIComponent(id)}${asked}`);
+}
+
+/**
+ * What a title is saved as: not hidden, and with room for 60 emoji in the 255 bytes a Mac takes. The
+ * browser takes out what else its system does not allow.
+ */
 export function fileName(title: string): string {
-  const name = [...title.replace(/[\s/\\\p{Cc}]+/gu, " ").trim()].slice(0, 80).join("");
-  return `${name || "document"}.md`;
+  const name = title
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\s/\\\p{Cc}]+/gu, " ")
+    .replace(/^[ .]+/, "");
+  return `${[...name].slice(0, 60).join("").trim() || "document"}.md`;
 }

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // What the agent wrote for the person: its card, the list, and one of them beside the chat, by the app's
 // own frame against a hub that keeps a few.
+import { readFileSync } from "node:fs";
 import type { EveMessage } from "eve/react";
 import { act, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -56,6 +57,8 @@ async function shows(words: string) {
 const text = () => document.querySelector(".doc-body")?.textContent?.trim();
 const statuses = () => [...document.querySelectorAll("[role=status]")].map((el) => el.textContent);
 const heading = () => document.querySelector(".doc-scroll h2");
+/** What has the keyboard when one is opened: before the bar, so that Tab goes through all of it. */
+const place = () => document.querySelector("section.doc-panel");
 const backInFront = () => act(async () => void dispatchEvent(new Event("focus")));
 
 let panel!: Panel;
@@ -206,7 +209,8 @@ describe("an open one", () => {
     await open(card());
     await press("button", "Open");
     expect(heading()?.textContent).toBe("Title d1");
-    expect(document.activeElement).toBe(heading());
+    expect(document.activeElement).toBe(place());
+    expect(place()?.getAttribute("aria-label")).toBe("Title d1");
     expect(page()).toContain("Loading");
     await slow.come(hub.usual("documents/d1"));
     await shows("Alma is best");
@@ -215,6 +219,27 @@ describe("an open one", () => {
     expect(shown?.innerHTML).toBe(reply.innerHTML);
     expect(shown?.querySelector("table, li, pre")).not.toBeNull();
     expect(shown?.querySelector("script, img, [href^=javascript], [href='/inbox']")).toBeNull();
+  });
+
+  it("keeps the words of a table whole, as a reply does, and lets a wide one scroll", async () => {
+    const styles = document.createElement("style");
+    styles.textContent = readFileSync("src/styles/chat.css", "utf8");
+    document.head.append(styles);
+    onTestFinished(() => styles.remove());
+    const wide = "| Nightly | Cancellation |\n| --- | --- |\n| 140 | Free |";
+    hubHas({ d1: [wide] });
+    await open([
+      card(),
+      <div key="reply" className="message-body">
+        <AgentText text={wide} />
+      </div>,
+    ]);
+    await openCard("NightlyCancellation");
+    const tables = [...document.querySelectorAll(".message-body table")];
+    expect(tables).toHaveLength(2);
+    // `anywhere`, which both are in, lets a column be as narrow as one letter.
+    for (const table of tables)
+      expect(getComputedStyle(table)).toMatchObject({ overflowWrap: "normal", overflowX: "auto" });
   });
 
   it("is read again by the minute and when the person is back, and not once it is closed", async () => {
@@ -316,6 +341,26 @@ describe("an open one", () => {
     await shows("Version 1 · ");
   });
 
+  it("takes an empty answer, as from a proxy, for a hub that is away", async () => {
+    const hub = hubHas({ d1: ["one", "two"] });
+    await open(card("d1", 2));
+    await openCard("two");
+    hub.answer = () => new Response(null);
+    await pick("Version 1");
+    await shows("Could not load Version 1.");
+    expect(document.querySelector("[aria-busy], .waiting")).toBeNull();
+    await openCard("Cannot reach the hub.");
+    await press("button", "All documents");
+    await shows("Cannot reach the hub.");
+    hub.answer = hub.usual;
+    await backInFront();
+    await shows("Version 2 · ");
+    hub.answer = () => new Response(null);
+    await backInFront();
+    await settle();
+    expect(page()).toContain("Version 2 · ");
+  });
+
   it("says that it is not available on an older hub, and keeps a text that is open", async () => {
     const hub = hubHas({ d1: ["one"] });
     await open(card());
@@ -337,9 +382,13 @@ describe("its versions", () => {
     const hub = three();
     await open(card("d1", 3));
     await openCard("three");
+    const line = document.querySelector(".doc-panel [role=status]");
+    expect(line?.textContent).toBe("Showing Version 3.");
     await pick("Version 1");
     await shows("Viewing Version 1 of 3.");
     expect(text()).toBe("one");
+    // A screen reader reads out what changes in a line, not a line that comes.
+    expect(line?.textContent).toBe("Showing Version 1.");
     hub.kept.d1.push("four");
     await backInFront();
     await shows("Viewing Version 1 of 4.");
@@ -372,12 +421,14 @@ describe("its versions", () => {
     await shows("two");
     await pick("Version 1");
     const button = named("button", "Version 2 of 3. Switch version");
-    expect(button?.getAttribute("aria-disabled")).toBe("true");
-    await press("button", "View latest");
+    expect(button?.getAttribute("aria-busy")).toBe("true");
+    // With the mouse too, while it is on its way.
+    await pick("Version 3");
+    expect(text()).toBe("three");
     await slow.come(hub.usual("documents/d1?version=1"));
     await settle();
     expect(text()).toBe("three");
-    expect(button?.getAttribute("aria-disabled")).toBeNull();
+    expect(button?.getAttribute("aria-busy")).toBeNull();
   });
 
   it("says when one does not load, and when it is no longer kept, and leaves what was there", async () => {
@@ -393,7 +444,7 @@ describe("its versions", () => {
     await press("button", "Try again");
     await shows("two");
     expect(page()).not.toContain("Could not load");
-    expect(document.activeElement).toBe(heading());
+    expect(document.activeElement).toBe(place());
     hub.answer = () => no(404, "document_not_found");
     await pick("Version 1");
     await shows("Version 1 is no longer available.");
@@ -420,7 +471,7 @@ describe("its versions", () => {
     named("button", "View latest")?.focus();
     await press("button", "View latest");
     expect(text()).toBe("three");
-    expect(document.activeElement).toBe(heading());
+    expect(document.activeElement).toBe(place());
   });
 });
 
@@ -433,21 +484,33 @@ describe("Copy and Download", () => {
     await openCard("two");
     await pick("Version 1");
     await shows("Viewing Version 1");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
     await press("button", "Copy");
     expect(writeText).toHaveBeenCalledWith("# one");
     expect(named("button", "Copied")).toBeDefined();
     expect(statuses()).toContain("Copied to clipboard.");
     writeText.mockRejectedValueOnce(new Error("no"));
     await press("button", "Copied");
+    const wait = () => act(async () => void vi.advanceTimersByTime(3000));
+    await wait();
     expect(document.querySelector("[role=alert]")?.textContent).toBe("Could not copy.");
+    await press("button", "Copy");
+    expect(named("button", "Copied")).toBeDefined();
+    await wait();
+    expect(named("button", "Copy")).toBeDefined();
   });
 
   it.each([
     ["Three hotels in Lisbon", "Three hotels in Lisbon.md"],
     ["東京 / 大阪: 2027", "東京 大阪: 2027.md"],
-    ["../../etc\u0000/passwd", ".. .. etc passwd.md"],
-    ["///", "document.md"],
-    ["😀".repeat(120), `${"😀".repeat(80)}.md`],
+    ["../../etc\u0000/passwd", "etc passwd.md"],
+    [".env", "env.md"],
+    ["\u202e.in\u200bvoice", "invoice.md"],
+    ["/ ..", "document.md"],
+    // A Mac takes 255 bytes.
+    ["😀".repeat(120), `${"😀".repeat(60)}.md`],
+    [`${"a".repeat(59)} cut here`, `${"a".repeat(59)}.md`],
   ])("save %j as %j", async (title, name) => {
     hubHas({ d1: ["# one", "# two"] });
     const saved: string[] = [];
@@ -499,6 +562,8 @@ describe("closing them", () => {
     });
     for (const from of ["it", "the list"]) {
       await openCard("one");
+      // For the next visit nothing has changed.
+      expect(kept(), from).toBe(!!view);
       if (from === "the list") {
         await press("button", "All documents");
         await shows("Version 1 · ");
@@ -529,6 +594,18 @@ describe("closing them", () => {
     await shows("Version 1 · ");
   });
 
+  it("keeps nothing for the next visit, also after another view in between", async () => {
+    hubHas({ d1: ["one"] });
+    await open(card());
+    await act(async () => panel.toggle());
+    await openCard("one");
+    await switchTo("Job");
+    await openCard("one");
+    await press("button", "Close");
+    expect(panel).toMatchObject({ open: true, view: "job" });
+    expect(kept()).toBe(false);
+  });
+
   it("takes the key, so that nothing else goes by it too", async () => {
     hubHas({ d1: ["one"] });
     await open(card());
@@ -557,12 +634,12 @@ describe("the list", () => {
     rows()[1].focus();
     await act(async () => rows()[1].click());
     await shows("other");
-    expect(document.activeElement).toBe(heading());
+    expect(document.activeElement).toBe(place());
     const slow = later();
     hub.answer = () => slow.promise;
     named("button", "All documents")?.focus();
     await press("button", "All documents");
-    expect(document.activeElement?.textContent).toBe("Documents");
+    expect(document.activeElement).toBe(place());
     await slow.come(hub.usual("documents"));
     await settle();
     expect(document.activeElement).toBe(rows()[1]);

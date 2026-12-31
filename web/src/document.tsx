@@ -1,7 +1,7 @@
 // What the agent wrote for the person: a card under the reply that made or changed it, and in the panel
 // the list of them all or one of them, with its versions.
 import type { EveMessage } from "eve/react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   documentChanges,
   documentsChanged,
@@ -86,10 +86,17 @@ export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
   const { document: open, openDocument, closeDocuments } = usePanel();
   // The one the person came back to the list from.
   const [last, setLast] = useState<string>();
+  const place = useRef<HTMLElement>(null);
+  // The keyboard starts before the bar, so that Tab goes through all of it.
+  useEffect(() => {
+    if (open || last) place.current?.focus();
+  }, [open, last]);
   return (
     <section
       className="doc-panel"
       aria-label={open?.title ?? "Documents"}
+      ref={place}
+      tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         // The sidebar that lies over a small window goes by it too.
@@ -102,6 +109,7 @@ export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
           // Each time it is opened it begins anew, at the newest version.
           key={open.times}
           doc={open}
+          place={place}
           timeZone={timeZone}
           onBack={() => {
             setLast(open.id);
@@ -110,7 +118,13 @@ export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
           onClose={closeDocuments}
         />
       ) : (
-        <All last={last} timeZone={timeZone} onOpen={openDocument} onClose={closeDocuments} />
+        <All
+          last={last}
+          place={place}
+          timeZone={timeZone}
+          onOpen={openDocument}
+          onClose={closeDocuments}
+        />
       )}
     </section>
   );
@@ -118,26 +132,23 @@ export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
 
 function All(props: {
   last?: string;
+  place: RefObject<HTMLElement | null>;
   timeZone?: string;
   onOpen: (doc: Kept) => void;
   onClose: () => void;
 }) {
-  const { last } = props;
+  const { last, place } = props;
   const [load, retry, refresh] = useFresh(listDocuments);
   useCards(refresh);
-  const heading = useRef<HTMLHeadingElement>(null);
   const row = useRef<HTMLButtonElement>(null);
   // Back from one, the keyboard goes to its row once that is here, unless the person took it elsewhere.
   useEffect(() => {
-    if (last && load.state === "loading") heading.current?.focus();
-    else if (document.activeElement === heading.current) row.current?.focus();
-  }, [last, load.state]);
+    if (load.state === "ready" && document.activeElement === place.current) row.current?.focus();
+  }, [load.state, place]);
   return (
     <>
       <div className="doc-bar">
-        <h2 ref={heading} tabIndex={-1}>
-          Documents
-        </h2>
+        <h2>Documents</h2>
         <IconButton label="Close" icon="close" onClick={props.onClose} />
       </div>
       <div className="doc-scroll">
@@ -180,6 +191,7 @@ function All(props: {
 /** One document: its newest text, or that of a version the person picked. */
 function Reader(props: {
   doc: { id: string; title: string };
+  place: RefObject<HTMLElement | null>;
   timeZone?: string;
   onBack: () => void;
   onClose: () => void;
@@ -200,9 +212,12 @@ function Reader(props: {
   const [picked, setPicked] = useState<{ n: number; no?: "gone" | "failed" }>();
   const picks = useRef(0);
   const [copied, setCopied] = useState<"yes" | "no">();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const kept = useFocusKept(() => heading.current?.focus());
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    if (copied !== "yes") return;
+    const soon = setTimeout(() => setCopied(undefined), 2000);
+    return () => clearTimeout(soon);
+  }, [copied]);
+  const kept = useFocusKept(() => props.place.current?.focus());
 
   const pick = async (n?: number) => {
     picks.current += 1;
@@ -222,14 +237,12 @@ function Reader(props: {
   };
   const n = older?.n ?? newest?.version;
   const body = older?.body ?? newest?.body ?? "";
-  const copy = async () => {
-    const isCopied = await navigator.clipboard.writeText(body).then(
-      () => true,
-      () => false,
+  const isComing = !!picked && !picked.no;
+  const copy = () =>
+    navigator.clipboard.writeText(body).then(
+      () => setCopied("yes"),
+      () => setCopied("no"),
     );
-    setCopied(isCopied ? "yes" : "no");
-    if (isCopied) setTimeout(() => setCopied(undefined), 2000);
-  };
   return (
     <div className="doc-panel" {...kept}>
       <div className="doc-bar">
@@ -242,7 +255,9 @@ function Reader(props: {
               trigger={
                 <Button
                   small
-                  waiting={!!picked && !picked.no}
+                  // Grey as one that waits, yet it opens: the person may want another by now.
+                  className={isComing ? "waiting" : undefined}
+                  aria-busy={isComing || undefined}
                   aria-label={`Version ${n}${older ? ` of ${newest.version}` : ""}. Switch version`}
                 >
                   {`Version ${n}`}
@@ -272,16 +287,14 @@ function Reader(props: {
         <IconButton label="Close" icon="close" onClick={props.onClose} />
       </div>
       <p className="sr-only" role="status">
-        {/* An older one has a line of its own. */}
-        {newest && !older && `Showing Version ${n}.`}
+        {/* For an older one too: its notice comes with its words in it, which is not read out. */}
+        {newest && `Showing Version ${n}.`}
       </p>
       <p className="sr-only" role="status">
         {copied === "yes" && "Copied to clipboard."}
       </p>
       <div className="doc-scroll">
-        <h2 ref={heading} tabIndex={-1}>
-          {title}
-        </h2>
+        <h2>{title}</h2>
         {copied === "no" && <Notice role="alert">Could not copy.</Notice>}
         {picked?.no && (
           <Notice

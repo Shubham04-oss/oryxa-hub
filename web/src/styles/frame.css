@@ -661,7 +661,7 @@
   overflow: visible;
 }
 
-.panel-view:focus-visible {
+:is(.panel-view, .doc-panel):focus-visible {
   outline-offset: -2px;
   border-radius: var(--radius-card);
 }

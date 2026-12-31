@@ -312,7 +312,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
       document: doc,
       openDocument: (one, opener) => {
         if (opener) before.current.opener = opener;
-        turn(true);
+        // Not kept for the next visit, which would begin with the panel open and no document in it.
+        setOpen(true);
         setAt((was) => ({ view: "documents", wide: false, pip: was.pip }));
         setDoc((was) => one && { id: one.id, title: one.title, times: (was?.times ?? 0) + 1 });
       },
@@ -320,7 +321,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
         const { view, opener } = before.current;
         // First, as a narrow screen hides the chat, with what opened them, until the panel is gone.
         flushSync(() => {
-          turn(!!view);
+          setOpen(!!view);
           setAt((was) => ({ view: view ?? "sessions", wide: false, pip: was.pip }));
           setDoc(undefined);
         });
