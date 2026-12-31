@@ -227,15 +227,15 @@ const listed = (
   title: string,
   agent: string,
   lastActive: string,
-  lines: readonly Line[] = [],
+  lines: readonly Line[],
 ): Chat => ({ id, title, agent, lastActive, lines });
 const others: Chat[] = [
   listed("reminder", "Invoice reminder", MILA, at("09:00"), chats.mila),
   listed("receipts", "October receipts", JUNO, at("08:51"), chats.receipts),
   listed("train", "Train to Mumbai", ATLAS, at("08:41"), chats.train),
   listed("notes", "Notes for the review", ATLAS, on("28", "14:20"), chats.notes),
-  listed("gift", "A gift for Meera", ATLAS, on("24", "18:02")),
-  listed("keyboard", "A quieter keyboard", ATLAS, on("18", "11:30")),
+  listed("gift", "A gift for Meera", ATLAS, on("24", "18:02"), chats.gift),
+  listed("keyboard", "A quieter keyboard", ATLAS, on("18", "11:30"), chats.keyboard),
 ];
 const jobChats: Chat[] = [
   jobChat(HOTELS, chats.hotelsPrices),
@@ -854,7 +854,7 @@ export function answer(w: World, method: string, path: string, given?: unknown):
     const [id] = parts;
     if (id) return hear(w, id, wordsIn(body.message));
     // A new chat: its row is made by the PUT before it, and gets its session here.
-    const chat = w.chats.find(({ lines }) => !lines);
+    const chat = w.chats.find(({ lines }) => !lines?.length);
     if (!chat) return no(404, "conversation_not_found");
     chat.lines = [];
     return hear(w, `s-${chat.id}`, wordsIn(body.message));
