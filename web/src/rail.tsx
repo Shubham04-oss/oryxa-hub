@@ -4,6 +4,7 @@ import { Toolbar } from "@base-ui/react/toolbar";
 import { useEffect, useState } from "react";
 import { useAgent } from "./agents.tsx";
 import { listSchedules, type Timed } from "./data/schedules.ts";
+import { useMacPage, useWhoBrowses } from "./mac-browser.tsx";
 import { type PanelView, TOOLS, usePanel, useSlot } from "./panel.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
@@ -55,16 +56,16 @@ function useNext(isOpen: boolean): string | undefined {
 /** The tools of the open chat, with what goes on in each. One that this app or this hub lacks is left out. */
 export function useTools(): readonly RailTool[] {
   const agent = useAgent();
-  const { open, view, doing, onMac, page } = usePanel();
+  const { open, view, page } = usePanel();
   const next = useNext(open && view === "times");
-  const works = doing === "working";
-  const all: Record<PanelView, Omit<RailTool, "id">> = {
+  const { of, busy } = useWhoBrowses(useMacPage());
+  const all: Record<(typeof TOOLS)[number], Omit<RailTool, "id">> = {
     agent: { name: agent.name, live: false, says: agent.name },
     chats: { name: "Chats", drawing: "chat", live: false, says: "Chats" },
     browser: {
       ...{ name: "Browser", drawing: "globe" },
-      ...(works && onMac
-        ? { live: true, says: `${agent.name} is reading a page` }
+      ...(busy
+        ? { live: true, says: `${of?.name ?? agent.name} is reading a page` }
         : { live: false, says: "Browser" }),
     },
     computer: {
@@ -99,6 +100,8 @@ export function Rail(props: {
   const { open, view, pick } = usePanel();
   const own = useSlot("rail");
   const { tools } = props;
+  // The page of the Mac app's Browser reaches to the strip, and would lie over our own words for a button.
+  const isUnder = open && view === "browser";
   const on = open ? tools.findIndex(({ id }) => id === view) : -1;
   const at = (index: number) => RAIL_AT[index] ?? 0;
   return (
@@ -111,7 +114,7 @@ export function Rail(props: {
         style={{ top: at(Math.max(1, on)) }}
       />
       {tools.map((tool, index) => (
-        <Tip key={tool.id} says={tool.says} side="left">
+        <Tip key={tool.id} says={tool.says} side="left" native={isUnder}>
           <Toolbar.Button
             className="rail-knob"
             data-tool={tool.id}
@@ -132,7 +135,7 @@ export function Rail(props: {
       ))}
       <div className="rail-foot">
         {props.people?.map(({ id, name, tone }) => (
-          <Tip key={id} says={name} side="left">
+          <Tip key={id} says={name} side="left" native={isUnder}>
             <span role="img" aria-label={name}>
               <Face name={name} tone={tone} />
             </span>
@@ -141,7 +144,7 @@ export function Rail(props: {
         {/* A chat that can be shared puts its own way to let someone in here (shared-bar.tsx). */}
         <div className="rail-own" ref={own} />
         {props.onInvite && (
-          <Tip says="Invite" side="left">
+          <Tip says="Invite" side="left" native={isUnder}>
             <Toolbar.Button
               className="rail-knob"
               aria-label="Invite a teammate"

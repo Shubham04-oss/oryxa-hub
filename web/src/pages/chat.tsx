@@ -112,14 +112,17 @@ import {
 import { BesideSheet, DeskWords } from "../desk.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
+import { FilesTool, filesOf } from "../files.tsx";
 import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
+import { BrowserSmall } from "../mac-browser.tsx";
 import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
-import { Beside, MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { Beside, MessageBox, ToolWaits, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
+import { isOnComputer, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
 import {
   actLabel,
   ChangeWords,
@@ -368,10 +371,11 @@ const readSession = async (sessionId: string) =>
   conversationOf((await new Client({ baseUrl: "" }).sessions.attach(sessionId).snapshot()).events);
 type Read = Awaited<ReturnType<typeof readSession>>;
 /** One of the main chat's sessions before this one, and what was said in it, once that is read. */
-type Past = { id: string; messages?: readonly EveMessage[] };
+type Past = { id: string } & Partial<SaidIn>;
 const pastOf = (id: string, { view, messages }: Read): Past => ({
   id,
   messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
+  timeOf: (callId) => call(view, callId),
 });
 /** How long the main chat has to last in one session before this page has the hub begin another. */
 const RENEWED_MS = 30_000;
@@ -458,6 +462,7 @@ function OpenChat({ id, day }: { id: string; day: ReactNode }) {
       <Loaded load={load} retry={retry}>
         {() => null}
       </Loaded>
+      <ToolWaits comes={load.state === "loading"} />
     </section>
   );
 }
@@ -1357,6 +1362,14 @@ export function Conversation(props: {
     agent.status === "resuming"
       ? undefined
       : { seat: who, work: canPickWork() ? began.current.work : "mac", answers: canAnswer },
+    [
+      ...(agent.session
+        ? [{ session: agent.session.sessionId, agent: other.id, works: working }]
+        : []),
+      ...(jobs?.list ?? []).flatMap(({ session, agent, state }) =>
+        session ? [{ session, agent, works: state === "working" }] : [],
+      ),
+    ],
   );
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(messages, givenBackCalls);
@@ -1364,16 +1377,31 @@ export function Conversation(props: {
   // in Chat A), "current" resolves to the person's own VM so Give back and Open the computer work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
   const asking = prompts.some((p) => isActing(p.call?.name));
+  // Its commands and files there need no page: the last step of the turn that runs says it.
+  const lastCall = messages.at(-1)?.parts.findLast((part) => part.type === "tool");
+  const runsThere = working && lastCall?.type === "tool" && isOnComputer(lastCall);
+  /** All that was said here and is on this page, for the tools beside the chat. */
+  const saidHere = (): SaidIn[] => [
+    ...past.flatMap(({ messages = [], timeOf }) => ({
+      messages: withoutHandOvers(messages),
+      timeOf,
+    })),
+    { messages, timeOf: (callId) => call(agent.view, callId) },
+  ];
+  const stepsHere = () =>
+    stepsIn(saidHere(), {
+      agent: other.name,
+      isLive: ({ metadata }) =>
+        (working || agent.status === "resuming") && metadata?.turnId === running?.turnId,
+    });
   const watchMac =
     macBrowser &&
     (() => {
       panel.show("browser");
       void macBrowser.show("agent");
     });
-  const watchComputer =
-    panel.pip || (panel.open && panel.view === "computer")
-      ? undefined
-      : () => panel.show("computer");
+  const seesComputer = panel.open ? panel.view === "computer" : panel.pip === "computer";
+  const watchComputer = seesComputer ? undefined : () => panel.show("computer");
   // The mouse is only ever the cloud computer's, wherever the last page was.
   const atComputer = messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
   // Before its first page is there, one that is asked for from this Mac is opened on it.
@@ -1578,6 +1606,9 @@ export function Conversation(props: {
         used={usedComputer}
         step={onMac ? undefined : browser?.step}
         using={working}
+        runs={runsThere}
+        work={working && !waits && !isDeaf ? work : undefined}
+        did={() => stepsHere().filter(({ isThere }) => isThere)}
         asking={asking && !onMac}
         givenBackSeq={givenBackSeq}
         // The agent stopped to wait for it, so it needs a word to carry on. One that is waiting for any
@@ -1586,6 +1617,16 @@ export function Conversation(props: {
         onGivenBack={() => {
           if (usedComputer && !waits) say({ text: "The computer is yours again.", files: [] });
         }}
+      />
+      <BrowserSmall />
+      <StepsTool read={stepsHere} />
+      <FilesTool
+        read={() =>
+          filesOf(
+            saidHere().flatMap(({ messages }) => messages),
+            jobs?.list.flatMap(({ documents }) => documents),
+          )
+        }
       />
     </>
   );

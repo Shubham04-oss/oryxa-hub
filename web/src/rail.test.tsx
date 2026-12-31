@@ -8,6 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import type { ChatSummary } from "./data/chats.ts";
 import type { Timed } from "./data/schedules.ts";
 import type { ThisMac } from "./data/this-mac.ts";
+import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView } from "./frame.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { nextAt } from "./rail.tsx";
@@ -55,6 +56,7 @@ const open = (at = "/chat/m1", as = person) =>
             onRetry={noop}
           >
             <Seen />
+            <FilesTool read={() => filesOf([])} />
           </FrameView>
         </PanelProvider>
       </AgentsProvider>

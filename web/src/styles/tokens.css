@@ -297,6 +297,13 @@
   --space-8: 32px;
   --space-12: 48px;
 
+  /* A page of the web as the small window shows it, which is light in either look. */
+  --mini-page: #f7f6f3;
+  --mini-bar: #e9e6df;
+  --mini-dot: #bdb8ad;
+  --mini-field: #ffffff;
+  --mini-ink: #5f5d58;
+
   /* Radius: a field or a row to pick, a box, a menu, the page, a postcard, what lies over all, a button. */
   --radius-field: 8px;
   --radius-box: 12px;
