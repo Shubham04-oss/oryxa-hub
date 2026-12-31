@@ -106,7 +106,7 @@
 }
 
 /* ---- What every tool has: a foot of a picture and two lines, and the same middle when it is empty */
-:is(.tool-says, .step-says) {
+:is(.foot-says, .step-says) {
   flex: 1;
   min-width: 0;
   margin: 0;
@@ -374,8 +374,10 @@
   letter-spacing: 0;
 }
 
-li[data-tone="bad"] .step-ball {
-  color: var(--bad);
+/* It waits for a yes, or did not work. */
+li:is([data-tone="wants"], [data-tone="bad"]) .step-ball {
+  background: none;
+  border: 1.5px dashed var(--mute);
 }
 
 .step-says {
@@ -458,7 +460,51 @@ li[data-tone="bad"] .step-ball {
   }
 }
 
-/* ---- The files of a chat */
+/* ---- The files of a chat: each under the reply that gave it, and all of them as a tool */
+.file-card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 12px 12px 12px 15px;
+  color: var(--ink);
+  background: var(--raised);
+  border-radius: var(--radius-box);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px var(--drop);
+
+  & > .drawing {
+    flex: none;
+    margin-right: 4px;
+  }
+
+  /* What went wrong is a line of its own under it. */
+  & > :is(.caption, .error) {
+    flex-basis: 100%;
+    margin: 0;
+  }
+}
+
+.file-card-says {
+  /* Where that leaves no room for the name, the button goes under it. */
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 3px 0;
+
+  & > h2 {
+    margin: 0;
+    font: 600 14px / 20px var(--font-sans);
+    letter-spacing: 0;
+  }
+
+  & > p {
+    margin: 0;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
 .file-pile {
   display: flex;
   flex-wrap: wrap;
