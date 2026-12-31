@@ -23,7 +23,7 @@ export const read = (site: string, time?: string, more: Partial<Tool> = {}): Too
   tool: "browser_open",
   label: `${more.is === "running" ? "Reading" : "Read"} ${site}`,
   input: { url: `https://${site}` },
-  output: { url: `https://${site}`, title: site, text: "" },
+  output: { browser: "mac", url: `https://${site}`, title: site, text: "" },
   at: time,
   ...more,
 });
@@ -323,7 +323,8 @@ export const FILES = {
 /** One is booked. Files went both ways: hers with the first message, and two of Atlas's. */
 export const officeDone = chat([
   { you: FIND_OFFICE, files: [FILES.list], at: "09:12" },
-  gave("Three places compared.xlsx", 18, "09:12"),
+  // The drawing has it among the files, and not among the six steps.
+  { ...gave("Three places compared.xlsx", 18, "09:12"), hidden: true },
   { says: "I will look at three places near your office. Do you need parking?" },
   ...OFFICE,
   answered("Hold Deskhouse for Tuesday", "09:20"),
@@ -607,10 +608,9 @@ export const receipts = chat(
   [
     { you: handed("Sort the October receipts by client."), at: "08:51" },
     {
-      tool: "bash",
+      tool: "read_file",
       label: "Unpacked October receipts.zip",
-      input: { command: 'unzip "October receipts.zip"' },
-      output: { exitCode: 0 },
+      input: { path: "/workspace/October receipts.zip" },
       at: "08:51",
     },
     {
@@ -624,8 +624,8 @@ export const receipts = chat(
     },
     {
       tool: "bash",
+      // A command is said to the letter where it is known, and the drawing says what it is for.
       label: "Sorting them by client",
-      input: { command: "sort-receipts --by client" },
       is: "running",
       at: "08:55",
     },

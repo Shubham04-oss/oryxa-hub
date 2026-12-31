@@ -64,7 +64,7 @@ export function lasted(ms: number): string {
 }
 
 /** The time it has worked, once that is worth saying, and for how long nothing new came; every second. */
-function useTimes({ worked, from, heard }: Timing) {
+export function useTimes({ worked, from, heard }: Timing) {
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const [woke, setWoke] = useState(0);
   useEffect(() => {

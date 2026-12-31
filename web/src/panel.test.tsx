@@ -33,36 +33,46 @@ it("a tool's own button opens it, changes to it from another, and closes it", as
 
 it("the computer is in one place at a time: beside the chat, the whole window or its small one", async () => {
   const { panel, tell } = await show();
-  await tell((p) => p.setPip(true));
-  expect(panel()).toMatchObject({ open: false, wide: false, pip: true });
+  await tell((p) => p.setPip("computer"));
+  expect(panel()).toMatchObject({ open: false, wide: false, pip: "computer" });
   await tell((p) => p.show("files"));
-  expect(panel()).toMatchObject({ open: true, view: "files", pip: true });
+  expect(panel()).toMatchObject({ open: true, view: "files", pip: "computer" });
   await tell((p) => p.setWide(true));
   expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
-  await tell((p) => p.setPip(true));
+  await tell((p) => p.setPip("computer"));
+  // Hidden, it is not beside the chat either.
   await tell((p) => p.setPip(false));
-  expect(panel()).toMatchObject({ view: "computer", wide: false, pip: false });
+  expect(panel()).toMatchObject({ open: false, view: "computer", wide: false, pip: false });
 });
 
 it("hands each slot's element to whoever draws into it", async () => {
   const { panel, tell } = await show();
   const el = document.createElement("div");
   await tell((p) => p.setSlot("box", el));
-  expect([panel().slots.box, panel().slots.browser]).toEqual([el, undefined]);
+  expect([panel().slots.box, panel().slots.tool]).toEqual([el, undefined]);
   await tell((p) => p.setSlot("box", null));
   expect(panel().slots.box).toBeNull();
 });
 
-it("the computer's own button brings it back from its small window, and other tools leave it there", async () => {
+it("the computer's own button brings it back from its small window, which waits behind other tools", async () => {
   const { panel, tell } = await show();
-  await tell((p) => p.setPip(true));
+  await tell((p) => p.setPip("computer"));
   await tell((p) => p.pick("files"));
-  expect(panel()).toMatchObject({ open: true, view: "files", pip: true });
+  expect(panel()).toMatchObject({ open: true, view: "files", pip: "computer" });
   await tell((p) => p.pick("computer"));
   expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
-  await tell((p) => p.setPip(true));
-  await tell((p) => p.setPip(false));
-  expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
+});
+
+it("a tool can be told where to begin, anew each time, and the next one is not", async () => {
+  const { panel, tell } = await show();
+  await tell((p) => p.show("steps", "m1"));
+  const first = panel().begins;
+  expect(first).toEqual({ at: "m1" });
+  await tell((p) => p.show("steps", "m1"));
+  expect(panel().begins).toEqual({ at: "m1" });
+  expect(panel().begins).not.toBe(first);
+  await tell((p) => p.show("files"));
+  expect(panel().begins).toBeUndefined();
 });
 
 const page = { state: "live", mine: false } as const;
@@ -72,9 +82,9 @@ it("another conversation leaves the last one's small window and expanded page be
   await tell((p) => p.setWide(true));
   await tell((p) => p.leave(true));
   expect(panel()).toMatchObject({ view: "computer", wide: false });
-  await tell((p) => p.setPip(true));
+  await tell((p) => p.setPip("computer"));
   await tell((p) => p.leave(false));
-  expect(panel().pip).toBe(true);
+  expect(panel().pip).toBe("computer");
   await tell((p) => p.leave(true));
   expect(panel().pip).toBe(false);
 });
@@ -106,9 +116,9 @@ describe("the Mac app's own Browser", () => {
   it("leaves the computer in its small window, which expands to the computer", async () => {
     const { panel, tell } = await show();
     await tell((p) => p.setPage(page));
-    await tell((p) => p.setPip(true));
+    await tell((p) => p.setPip("computer"));
     await tell((p) => p.show("browser"));
-    expect(panel()).toMatchObject({ view: "browser", pip: true });
+    expect(panel()).toMatchObject({ view: "browser", pip: "computer" });
     await tell((p) => p.setWide(true));
     expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
   });
@@ -163,6 +173,13 @@ describe("what this browser keeps", () => {
       ...{ open: false, split: 0.44 },
       sides: { page: true, home: false, tool: false, over: false },
     });
+  });
+
+  it("is not what one reply did, which the next visit begins without", async () => {
+    const { tell } = await as("ada");
+    await tell((p) => p.show("files"));
+    await tell((p) => p.show("steps"));
+    expect((await as("ada")).panel()).toMatchObject({ open: false, view: "files" });
   });
 
   it("is nothing without a person, and anything odd in its place is not believed", async () => {

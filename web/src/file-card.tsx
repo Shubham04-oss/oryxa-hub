@@ -41,8 +41,8 @@ const SAYS: Record<string, string> = {
   file_too_large: "This file is over 8 MB now, too large to download.",
 };
 
-export function FileCard({ file }: { file: GivenFile }) {
-  const titleId = useId();
+/** Has it downloaded, from a computer that may sleep: what the button says, and why there is none yet. */
+export function useDownload(file: GivenFile) {
   const [busy, setBusy] = useState(false);
   const [no, setNo] = useState<string>();
   const asleep = no === ASLEEP;
@@ -58,6 +58,14 @@ export function FileCard({ file }: { file: GivenFile }) {
     setBusy(false);
   };
   const now = asleep ? "Waking the computer…" : "Getting it…";
+  const says = busy ? now : asleep ? "Wake it and download" : "Download";
+  const why = no && ((Object.hasOwn(SAYS, no) && SAYS[no]) || "Could not download it. Try again.");
+  return { get, busy, says, asleep, why: busy ? undefined : why };
+}
+
+export function FileCard({ file }: { file: GivenFile }) {
+  const titleId = useId();
+  const { get, busy, says, asleep, why } = useDownload(file);
   return (
     <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
       <div className="ask-head">
@@ -71,12 +79,12 @@ export function FileCard({ file }: { file: GivenFile }) {
       </div>
       <div className="ask-buttons">
         <Button waiting={busy} onClick={get}>
-          {busy ? now : asleep ? "Wake it and download" : "Download"}
+          {says}
         </Button>
       </div>
-      {no && !busy && (
+      {why && (
         <p className={asleep ? "caption" : "error"} role={asleep ? "status" : "alert"}>
-          {(Object.hasOwn(SAYS, no) && SAYS[no]) || "Could not download it. Try again."}
+          {why}
         </p>
       )}
     </section>

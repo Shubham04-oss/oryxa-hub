@@ -352,6 +352,9 @@ export const covers = ({ w }: Room): boolean => w < 960;
 
 const SIDE = 244;
 export const SPLIT = 0.44;
+/** A chat as wide as this makes room for the small live window; in a narrower one it lies over the words. */
+const POP_FROM = 800;
+export const hasPopRoom = ({ tool, page }: Plan): boolean => !tool && page.w >= POP_FROM;
 
 /** Whether there is room for the sidebar beside this page, were it asked for. */
 export function hasSideRoom({ room: { w }, kind, tool, sideToo }: Omit<Ask, "side">): boolean {
@@ -397,7 +400,9 @@ export function planOf(ask: Ask): Plan {
   // Behind a tool that lies over it the chat keeps its shape, so that nothing in it is worked out twice.
   const chat = cw || R - x;
   const popW =
-    ask.pop && !tool && chat >= 800 ? clamp(312, Math.min(420, Math.round(chat * 0.36)), 420) : 0;
+    ask.pop && !tool && chat >= POP_FROM
+      ? clamp(312, Math.min(420, Math.round(chat * 0.36)), 420)
+      : 0;
   const cl = popW ? chat - popW - 24 : chat;
   // The box stands in the foot of a tool that lies over the chat, and what that says beside it, or on it.
   const stacked = wide && tw < 700;

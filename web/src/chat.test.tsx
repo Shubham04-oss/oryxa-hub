@@ -3379,7 +3379,10 @@ describe("beside the panel", () => {
       return answer(url, init);
     });
     const show = vi.fn(async () => {});
-    const mac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
+    const mac = {
+      check: async () => ({ status: "ready" }),
+      browser: { show, watch: () => () => {} },
+    } as never;
     window.thisMac = mac;
     onTestFinished(() => void delete window.thisMac);
     const [step] = clicking.parts;
@@ -3434,7 +3437,7 @@ describe("beside the panel", () => {
       const send = vi.fn(async () => ({ sessionId: "s1" }));
       const slot = document.body.appendChild(document.createElement("div"));
       const { at } = await open({ messages: [{ ...clicking, parts }], send }, <PanelProbe />);
-      await act(async () => panel.setSlot("browser", slot));
+      await act(async () => panel.setSlot("tool", slot));
       await act(async () => panel.show("computer"));
       await press("button", "Give back", slot);
       expect(send).toHaveBeenCalledTimes(said);
@@ -3450,10 +3453,9 @@ describe("beside the panel", () => {
     await press("button", "Watch", at);
     expect(panel).toMatchObject({ open: true, view: "computer" });
     expect(named("button", "Watch", at)).toBeUndefined();
-    await act(async () => panel.setPip(true));
+    await act(async () => panel.setPip("computer"));
     expect(named("button", "Watch", at)).toBeUndefined();
     await act(async () => panel.setPip(false));
-    await act(async () => panel.toggle());
     expect(named("button", "Watch", at)).toBeDefined();
     const over = await open({ messages: [clicking] }, <PanelProbe />);
     expect(named("button", "Watch", over.at)).toBeUndefined();

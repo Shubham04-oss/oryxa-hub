@@ -84,7 +84,20 @@ const tool = (name: string) => async (page: Page) => {
 const fill = async (page: Page) => {
   const larger = button(page, "Fill the window");
   if (await larger.count()) await larger.click();
+  // Off the button, which is lit while it is pointed at.
+  await page.mouse.move(0, 0);
 };
+/** The first picture of the cloud computer has come: nothing on the page says when. */
+const seesComputer = (page: Page) =>
+  page.evaluate(async () => {
+    const isThere = () => {
+      const screen = document.querySelector<HTMLCanvasElement>(".computer-picture canvas");
+      return !!screen?.width && !!screen.getContext("2d")?.getImageData(9, 9, 1, 1).data[0];
+    };
+    for (let tries = 0; tries < 150 && !isThere(); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    if (!isThere()) throw new Error("the computer's picture did not come");
+  });
 const write = (name: string | RegExp, words: string) => (page: Page) =>
   page.getByRole("textbox", { name, exact: true }).first().fill(words);
 /** The message box, which can say whom it writes to. */
@@ -164,17 +177,22 @@ const asks = (id: string, title: string, conversationId = MAIN): World["open"][n
   conversationId,
 });
 const mac = (more: Partial<Mac>): { mac: Mac } => ({ mac: { ...usual.mac, ...more } });
-const page = (whose: "agent" | "person"): Mac["page"] => ({
-  whose,
-  other: false,
-  url: "https://loftworks.example",
+const LOFT = "https://loftworks.example";
+/** The agent's page, for one of eve's sessions, beside one of the person's own. */
+const page = (session: string, busy: boolean): Mac["page"] => ({
+  whose: "agent",
+  other: true,
+  url: LOFT,
   loading: false,
   back: true,
-  forward: false,
+  forward: true,
   failed: false,
+  agent: { session, url: LOFT, busy },
 });
-const reads = mac({ page: page("agent") });
-/** No Mac app says so today: Atlas at work on the job whose page the Browser shows. */
+/** Atlas has read it for this chat, and reads it for the job now. */
+const reads = mac({ page: page(`s-${MAIN}`, false) });
+const browses = mac({ page: page(`s-${OFFICE.id}`, true) });
+/** Atlas at work on the job whose page the Browser shows. */
 const browsing = {
   agent: ATLAS,
   conversationId: OFFICE.id,
@@ -185,7 +203,7 @@ const browsing = {
 const dayOffice: Partial<World> = {
   chats: withMain(mainChat(chats.rooms, OFFICE)),
   working: [browsing, sorting],
-  ...reads,
+  ...browses,
 };
 const spent = mac({
   checks: { ...usual.mac.checks, claude: { status: "limit", until: at("15:10") } },
@@ -313,9 +331,8 @@ const screens: Record<string, Screen> = {
     path: "/",
     world: {
       ...home,
-      ...reads,
-      // Only Atlas has a page open, so that it is sure whose it is.
-      working: [{ ...PACKS, title: "October for the accountant", computer: undefined }, browsing],
+      ...browses,
+      working: [{ ...PACKS, title: "October for the accountant" }, browsing],
     },
     buttons: HOME,
   },
@@ -456,7 +473,6 @@ const screens: Record<string, Screen> = {
     world: dayOffice,
     steps: tool("Browser"),
     buttons: BARE,
-    later: TOOLS,
   },
   ChatNew: {
     path: `/chat/${MAIN}`,
@@ -487,7 +503,6 @@ const screens: Record<string, Screen> = {
     world: office(chats.officeDone),
     steps: tool("Files"),
     buttons: BARE,
-    later: TOOLS,
   },
   ChatMila: { path: "/chat/reminder", world: { working: [sorting] }, buttons: SIDE },
   Shared: {
@@ -597,30 +612,31 @@ const screens: Record<string, Screen> = {
     world: { now: at("14:24", "2026-12-28") },
     steps: tool("Files"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolSteps: {
     path: `/chat/${MAIN}`,
     world: office(chats.officeDone),
     steps: press("Read 3 pages and booked one"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolComputer: {
     path: "/chat/receipts",
     world: readsReceipts,
-    steps: tool("Cloud computer"),
+    steps: then(tool("Cloud computer"), seesComputer),
     buttons: BARE,
-    later: TOOLS,
   },
-  ToolSmall: { path: "/chat/receipts", world: readsReceipts, buttons: SIDE },
+  ToolSmall: {
+    path: "/chat/receipts",
+    world: readsReceipts,
+    steps: seesComputer,
+    buttons: SIDE,
+  },
   ToolSmallWeb: { path: `/chat/${MAIN}`, world: dayOffice, buttons: SIDE },
   ToolWide: {
     path: `/chat/${MAIN}`,
     world: dayOffice,
     steps: then(tool("Browser"), fill),
     buttons: BARE,
-    later: TOOLS,
   },
 
   // ---- The message box, full

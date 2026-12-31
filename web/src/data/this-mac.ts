@@ -36,9 +36,17 @@ export type MacPage = {
   forward: boolean;
   /** It did not open. */
   failed: boolean;
+  /**
+   * The page an agent has open, whether it shows or not: the eve session it works in, and `busy` while a
+   * step runs there and for a minute after. An app before 0.7.0 does not say.
+   */
+  agent?: { session: string; url: string; busy: boolean } | null;
 };
 
-/** The app's own Browser. Its page is drawn by the app, over this one, and never read here. */
+/**
+ * The app's own Browser. Its page is drawn by the app, over this one, and never read here. Of the agent's
+ * there is a small picture.
+ */
 export type MacBrowserBridge = {
   /** Tells of the page now and at every change, until the function it gives back is called. */
   watch(tell: (now: MacPage | null) => void): () => void;
@@ -52,6 +60,8 @@ export type MacBrowserBridge = {
   place(at: { x: number; y: number; width: number; height: number } | null): Promise<void>;
   /** Shows the person's own page, or their agent's. */
   show(whose: MacPage["whose"]): Promise<void>;
+  /** 0.7.0: how the agent's page looks now, as the address of a small picture; null without one. */
+  picture?(): Promise<string | null>;
 };
 
 /** Those marked `?` are missing from the Mac app's first versions, which show this same page. */
