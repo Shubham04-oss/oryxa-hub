@@ -1603,17 +1603,21 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     );
     assert.deepEqual(dialogUnknown, { behavior: "cancelled" });
 
-    // 7. Local Mac ask emits waiting_on_mac status then clears
-    events.length = 0;
-    await capturedOptions.canUseTool?.(
-      "Bash",
-      { command: "sudo ls", dangerouslyDisableSandbox: true },
-      about,
-    );
-    assert.deepEqual(
-      events.map((e) => (e.type === "status" ? e.status.kind : e.type)),
-      ["waiting_on_mac", "clear"],
-    );
+    // 7. What waits on the Mac is said by its kind alone, as the chat keeps it: no command, no address.
+    const secret = "curl -H 'X-Key: 1234' https://made-up.test/?said=1234";
+    for (const [tool, input, what] of [
+      ["Bash", { command: secret, dangerouslyDisableSandbox: true }, "run a command"],
+      ["WebFetch", { url: "https://1234.made-up.test/" }, "open a site"],
+      ["Edit", { file_path: "/etc/1234" }, "change a file"],
+      ["mcp__notes__send", { text: secret }, "use mcp__notes__send"],
+    ] as const) {
+      events.length = 0;
+      await capturedOptions.canUseTool?.(tool, input, { ...about, title: `Claude: ${secret}` });
+      assert.deepEqual(events, [
+        { type: "status", status: { kind: "waiting_on_mac", what, tool } },
+        { type: "status", status: { kind: "clear" } },
+      ]);
+    }
 
     // 8. Programmatic hooks emit statuses (without duplicating PermissionDenied)
     events.length = 0;

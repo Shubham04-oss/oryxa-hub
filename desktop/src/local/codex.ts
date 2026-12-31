@@ -23,6 +23,7 @@ import {
   run,
   shellPath,
   stripAnsi,
+  waitingOnMac,
 } from "./common.ts";
 import type {
   Agent,
@@ -895,11 +896,7 @@ export function codex(
       function askOnMac(question: Question, signal?: AbortSignal): Promise<boolean> {
         if (closed || signal?.aborted) return Promise.resolve(false);
         localAsks++;
-        emitStatus({
-          kind: "waiting_on_mac",
-          what: question.what.slice(0, 500),
-          ...(question.tool && { tool: question.tool.slice(0, 128) }),
-        });
+        emitStatus(waitingOnMac(question.tool));
         return ask(question, signal).finally(() => {
           localAsks = Math.max(0, localAsks - 1);
           if (localAsks === 0 && busy && !closed) emitStatus({ kind: "clear" });

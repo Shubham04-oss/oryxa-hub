@@ -725,7 +725,13 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       ],
     });
     assert.deepEqual(permRes()?.result, { outcome: { outcome: "selected", optionId: "allow1" } });
-    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "waiting_on_mac"));
+    assert.deepEqual(
+      yesRun.events.find((e) => e.type === "status"),
+      {
+        type: "status",
+        status: { kind: "waiting_on_mac", what: "run a command", tool: "execute" },
+      },
+    );
     assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "clear"));
 
     // Request for another sessionId is cancelled without opening a sheet.

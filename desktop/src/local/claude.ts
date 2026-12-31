@@ -21,6 +21,7 @@ import {
   run,
   shellPath,
   stripAnsi,
+  waitingOnMac,
 } from "./common.ts";
 import type {
   Agent,
@@ -943,11 +944,7 @@ export function claude(sdk: typeof query = query): Driver {
         const question = questionOf(tool, input, meta?.title, meta);
         const promptLocal = (signal?: AbortSignal) => {
           localAsks++;
-          emitStatus({
-            kind: "waiting_on_mac",
-            what: question.what.slice(0, 500),
-            tool: tool.slice(0, 128),
-          });
+          emitStatus(waitingOnMac(tool));
           return ask(question, signal).finally(() => {
             localAsks = Math.max(0, localAsks - 1);
             if (localAsks === 0) emitStatus({ kind: "clear" });

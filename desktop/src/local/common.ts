@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
+import type { MacStatus } from "./driver.ts";
 
 export const run = promisify(execFile);
 
@@ -98,3 +99,25 @@ export const stripAnsi = (text: string): string =>
 /** A message that comes with a change the person made to their agent since the last one. */
 export const changedTo = (about: string, text: string) =>
   `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;
+
+const ACTIONS = new Map(
+  Object.entries({
+    "run a command": ["Bash", "Command", "execute"],
+    "change a file": ["Write", "Edit", "FileChange", "edit", "delete", "move"],
+    "open a site": ["WebFetch", "SandboxNetworkAccess", "fetch"],
+    "get more access": ["Permissions"],
+  }).flatMap(([what, tools]) => tools.map((tool) => [tool, what] as const)),
+);
+
+/**
+ * What the chat says while a sheet on this Mac waits for a yes. eve keeps it with the conversation, so it
+ * names the kind of action, or the tool, and has nothing of what the sheet shows.
+ */
+export function waitingOnMac(tool = ""): MacStatus {
+  const what = ACTIONS.get(tool) ?? (tool ? `use ${tool}` : "go on");
+  return {
+    kind: "waiting_on_mac",
+    what: what.slice(0, 132),
+    ...(tool && { tool: tool.slice(0, 128) }),
+  };
+}

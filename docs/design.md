@@ -217,7 +217,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   (`closePrompts`, `agent/lib/open-prompt.ts`), as eve would take the words for the answer. A question marked secret is never shown, as what
   is typed stays in the conversation: the app is told to have the person give it in that program itself.
   What it may do on the Mac is no `prompt`: only the Mac app's own sheet asks that. The chat then says that it
-  waits there, with a `status`, which is not saved.
+  waits there, with a `status`. eve keeps that with the conversation, so it names the kind of action, never
+  the command.
 - **Where one side is older.** The hub says `x-oryxa-sdk: prompts` on the line. An app from before it
   sends an `ask`: the choices, and the same in words, which the hub saves as a call to `mac_ask`. The chat
   sends the answer as the person's next message, so nothing waits on the Mac (ORY-392). To a hub from before

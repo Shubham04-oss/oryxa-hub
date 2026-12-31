@@ -504,8 +504,8 @@ describe("ChatView with mac_prompt and live mac-status", () => {
   it("renders each live mac-status while working, pauses shimmer on waiting_on_mac, and hides when idle", async () => {
     const cases: [MacStatus, string][] = [
       [
-        { kind: "waiting_on_mac", what: "Run git push", tool: "Bash" },
-        "Waiting for your approval on this Mac: Run git push",
+        { kind: "waiting_on_mac", what: "run a command", tool: "Bash" },
+        "Waiting for your approval on this Mac: run a command",
       ],
       [{ kind: "compacting" }, "Compacting conversation…"],
       [{ kind: "mode", permissionMode: "plan" }, "Drafting a plan…"],

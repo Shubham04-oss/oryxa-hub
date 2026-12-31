@@ -1037,7 +1037,17 @@ describe("a conversation with Codex", () => {
       permissions: perms,
     });
     assert.deepEqual(approved()?.result, { permissions: perms, scope: "turn" });
-    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "waiting_on_mac"));
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "curl -H 'X-Key: 1234' https://1234.example.com",
+      networkApprovalContext: { host: "1234.example.com", protocol: "https" },
+    });
+    // The chat keeps them: the kind of action, and nothing of the action itself.
+    assert.deepEqual(
+      yesRun.events.flatMap((e) =>
+        e.type === "status" && e.status.kind === "waiting_on_mac" ? [e.status.what] : [],
+      ),
+      ["get more access", "run a command"],
+    );
     assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "clear"));
 
     const noRun = await open(() => false);
