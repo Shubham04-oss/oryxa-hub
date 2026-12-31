@@ -28,7 +28,7 @@ import { loadSettings, type Profile, saveProfile, timeIn } from "./data/settings
 import { keptSeat } from "./data/this-mac.ts";
 import { Select } from "./menu.tsx";
 import { catchFocus, ToolSheet } from "./panel.tsx";
-import { about } from "./parts/about.ts";
+import { drawingFor } from "./parts/about.ts";
 import { FoldedNote, Post, SmallPostcard } from "./parts/cards.tsx";
 import { TabSet } from "./parts/controls.tsx";
 import { say, sayUndo } from "./parts/toast.tsx";
@@ -57,8 +57,10 @@ export const showFirst = ({ kind }: Timed): void => {
 /** The paper that stands for one, with the drawing that fits its words. */
 export function Paper(props: { kind: ScheduleKind; text: string; agent: AgentView | undefined }) {
   const { kind, text, agent } = props;
-  if (kind === "reminder" || !agent) return <FoldedNote drawing={about(text, "bell")} />;
-  return <SmallPostcard drawing={kind === "brief" ? "sun" : about(text, "spark")} agent={agent} />;
+  if (kind === "reminder" || !agent) return <FoldedNote drawing={drawingFor(text, "bell")} />;
+  return (
+    <SmallPostcard drawing={kind === "brief" ? "sun" : drawingFor(text, "spark")} agent={agent} />
+  );
 }
 
 /** Whose one is: a removed agent's goes to the main one. */

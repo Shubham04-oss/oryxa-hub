@@ -194,7 +194,7 @@ No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`
 | | `StampBack`, `TurnStamp` | Its other side, and the one that turns over by a press |
 | | `Paper`, `StampPlace`, `Postmark`, `StampInks` | The same paper with anything on it, a dashed place for one, the postmark alone, and the black and silver, once on the page |
 | `src/parts/drawing.tsx` | `Drawing` | Our 35 drawings; `plain` without the spot of colour, as an icon |
-| `src/parts/about.ts` | `about` | The drawing that fits some words: a telephone for a call |
+| `src/parts/about.ts` | `drawingFor`, `drawingOf` | The drawing that fits some words, a telephone for a call, or a file by its name |
 | `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
 | `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
 | | `TwoSides`, `Glass` | A card that turns to its glass back |

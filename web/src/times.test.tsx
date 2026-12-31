@@ -8,7 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { dayOf, type Rule, ruleOf, type Timed, whenOf } from "./data/schedules.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { PanelProvider } from "./panel.tsx";
-import { about } from "./parts/about.ts";
+import { drawingFor } from "./parts/about.ts";
 import { Toasts } from "./parts/toast.tsx";
 import { draw, key, named, press, type } from "./test-kit.tsx";
 import { showFirst, Times } from "./times.tsx";
@@ -578,8 +578,8 @@ describe("when one comes, for the page and for the hub", () => {
   });
 
   it("its drawing is by its words", () => {
-    expect(about("Call Priya about the lease", "bell")).toBe("phone");
-    expect(about("Look for invoices that nobody paid", "spark")).toBe("bill");
-    expect(about("Recall", "bell")).toBe("bell");
+    expect(drawingFor("Call Priya about the lease", "bell")).toBe("phone");
+    expect(drawingFor("Look for invoices that nobody paid", "spark")).toBe("bill");
+    expect(drawingFor("Recall", "bell")).toBe("bell");
   });
 });
