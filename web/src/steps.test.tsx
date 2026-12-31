@@ -113,6 +113,14 @@ describe("the words of a step", () => {
     expect(all[0].mark).toEqual({ letter: "A" });
   });
 
+  it("takes a page that is only opening for the Mac app's own, where that has a Browser", () => {
+    const opening = call("browser_open", { url: "https://a.com" }, null);
+    expect(steps(opening)[0]).toMatchObject({ tone: "live", isThere: true });
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    expect(steps(opening)[0]).toMatchObject({ isThere: false, opens: undefined });
+    delete window.thisMac;
+  });
+
   it("copes with calls of another shape", () => {
     for (const odd of [null, "x", [], { url: 7, results: {}, name: {} }])
       for (const name of ["web_search", "browser_open", "share_file", "document", "ask_question"])

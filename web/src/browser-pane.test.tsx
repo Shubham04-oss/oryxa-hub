@@ -586,6 +586,16 @@ describe("where the computer is shown", () => {
     expect(where()).toBe("nowhere");
   });
 
+  it("asked for, it stays as the work there is over, also after it had come by itself", async () => {
+    vi.stubGlobal("innerWidth", 1280);
+    await show();
+    await act(async () => work(true));
+    await press("button", "Watch");
+    await press("button", "Small window");
+    await act(async () => work(false));
+    expect(where()).toBe("small window");
+  });
+
   it("does not come by itself over the words of a chat that has no room for it", async () => {
     vi.stubGlobal("innerWidth", 840);
     await show();
