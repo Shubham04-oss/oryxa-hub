@@ -1,7 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { calls, deliveries, type Interaction, interaction, type SessionView } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
-import { CALLED, withAgent } from "#lib/agents.ts";
+import { CALLED, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -63,8 +63,14 @@ type OpenRow = {
   questions: MacQuestion[] | null;
   mac_prompt: MacPrompt | null;
   conversation_id: string | null;
+  agent: string;
   job: { id: string; title: string; askedIn: string } | null;
 };
+
+/** The conversation of the item `i`, and whose it is: the main agent's where it is in none of ours. */
+const ASKED_IN = `(select c.id from conversation c where c.session_id = i.session_id limit 1)`;
+const ASKED_BY = `coalesce(
+  (select c.agent_id from conversation c where c.session_id = i.session_id limit 1), ${MAIN})`;
 
 /** What waits for the person, newest first, whichever conversation asks it. */
 export async function openItems(query: Query) {
@@ -73,8 +79,7 @@ export async function openItems(query: Query) {
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
             session_id, tool_input->'questions' as questions,
             tool_input->'prompt' as mac_prompt,
-            (select c.id from conversation c where c.session_id = i.session_id limit 1)
-              as conversation_id,
+            ${ASKED_IN} as conversation_id, ${ASKED_BY} as agent,
             (select jsonb_build_object('id', c.id, 'title', c.title, 'askedIn', j.asked_in)
                from conversation c join job j on j.conversation_id = c.id
               where c.session_id = i.session_id limit 1) as job
@@ -91,6 +96,7 @@ export async function openItems(query: Query) {
     freeform: row.allow_freeform,
     since: row.opened_at.toISOString(),
     conversationId: row.conversation_id,
+    agent: row.agent,
     // Answered by a message in that session, which can reach the Mac that asked (`answerAsk`).
     ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
     // Live-parked prompt from Claude Code, answered directly via `POST inbox/:id` (`mac_prompt`).
@@ -130,10 +136,13 @@ export const inboxOf = (person: Person) =>
       tool: string | null;
       choice: string;
       at: Date;
+      conversationId: string | null;
+      agent: string;
     }>(
       `select id, coalesce(nullif(title, ''), split_part(prompt, E'\\n', 1)) as title,
-              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at
-         from inbox_item where outcome in ('answered', 'accepted', 'declined')
+              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at,
+              ${ASKED_IN} as "conversationId", ${ASKED_BY} as agent
+         from inbox_item i where outcome in ('answered', 'accepted', 'declined')
         order by settled_at desc, id desc limit $1`,
       [DECIDED_LISTED],
     );
