@@ -94,6 +94,8 @@ eye. This app follows version `1797951402-7b7b`, and the sidebar version `179831
 out, never filled with samples. The Mac app's sign-in screens are not built yet and keep the look
 they have, whose values and rules stay in `src/styles/sign-in.css`.
 
+The next look is drawn and not built: [the redesign](../docs/redesign/README.md).
+
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
