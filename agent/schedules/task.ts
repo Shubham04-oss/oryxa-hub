@@ -6,7 +6,8 @@ import { transaction } from "#lib/db.ts";
 import { JOB, taskBegins } from "#lib/job.ts";
 import { isOnLine, JOB_SEATS } from "#lib/mac-link.ts";
 import { mainChat } from "#lib/main-chat.ts";
-import { lateWords, MOST_WORDS, scheduleChat } from "#lib/reminder.ts";
+import { lateWords, scheduleChat } from "#lib/reminder.ts";
+import { MOST_WORDS } from "#lib/schedule-rules.ts";
 import {
   hubChannel,
   hubScheduleProvider,

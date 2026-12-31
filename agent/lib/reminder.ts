@@ -20,9 +20,6 @@ import {
 import { REMINDER } from "#lib/session-view.ts";
 import { ENDED_TURN } from "#lib/unseen.ts";
 
-/** The most characters that one has, or a task. */
-export const MOST_WORDS = 1_000;
-
 /** What one that comes more than 10 minutes late says after its words. */
 export function lateWords(due: Date, now: Date, timeZone?: string | null) {
   const at = lateSince(due, now, timeZone);

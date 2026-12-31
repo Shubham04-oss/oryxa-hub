@@ -44,6 +44,7 @@ import {
   deliver,
   deliverPage,
   isLive,
+  JOB_SEATS,
   lookupPromptClosed,
   MAC_KEY,
   openLink,
@@ -58,6 +59,7 @@ import {
 import { pickUp } from "#lib/mac-model.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { tellReminder } from "#lib/reminder.ts";
+import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
@@ -1139,6 +1141,26 @@ export function hubHandlers(
         if (event) waitUntil(publish(event));
       }
       await saveBrief(person, time, invokeTool);
+      return answer(200, { ok: true });
+    }),
+
+    schedules: route(async (_request, person) => answer(200, await timesFor(person))),
+
+    /** Their own click, as for the brief: no card asks them again. */
+    addSchedule: route(async (request, person, { invokeTool }: ToolContext) => {
+      const seat = request.headers.get(SEAT_HEADER);
+      const app = JOB_SEATS.find((app) => app === seat);
+      const schedule = await addTimed(person, await body(request), app, invokeTool);
+      return answer(200, { ok: true, schedule });
+    }),
+
+    changeSchedule: route(async (request, person, { params }) => {
+      const schedule = await changeTimed(person, params.id ?? "", await body(request));
+      return answer(200, { ok: true, schedule });
+    }),
+
+    removeSchedule: route(async (_request, person, { params }) => {
+      await removeTimed(person, params.id ?? "");
       return answer(200, { ok: true });
     }),
 

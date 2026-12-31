@@ -357,6 +357,11 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   what another one does, which may do alone what this one asks for. The run itself can do no more than a
   brief's. Its `auth` has the `mac_seat` and the agent that the hub wrote down as it was set, never what the
   model said, and that agent's own level holds. A scheduled run sets, changes and stops none.
+- On the page of reminders and routines the person does all of that by hand (`agent/lib/schedule-routes.ts`),
+  and their click is the yes: `withVerifiedUiAction` says whose it is, and `isOwnClick` approves the tool for
+  that person alone, web addresses included, as they typed them. Whose schedule it is and which agent does it
+  are looked up under their own session, never taken from the page: another person's is not there. The limits
+  hold as for the tool.
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only
   `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
   headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked
