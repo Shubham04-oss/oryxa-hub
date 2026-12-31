@@ -195,24 +195,14 @@ export function MacBrowser() {
   );
 }
 
-/** How often the small window looks at the page again. */
+/** How often a small picture of the page is looked at again. */
 const LOOK_MS = 1000;
 
-/**
- * The page an agent of the open chat works on, small and over the chat, for as long as it does. Nothing with
- * an app before 0.7.0, which has no picture of it.
- */
-export function BrowserSmall() {
-  const { pip } = usePanel();
-  const page = useMacPage();
-  const { of, busy } = useWhoBrowses(page);
+/** The page an agent has open there, in small, with its site over it. It looks for as long as it is drawn. */
+export function SmallPage({ url }: { url: string }) {
   const [picture, setPicture] = useState<string>();
   const browser = window.thisMac?.browser;
-  const url = page?.agent?.url;
-  const small = useWatched("browser", !!browser?.picture && busy && !!url);
-  const isShown = pip === "browser";
   useEffect(() => {
-    if (!isShown) return;
     let live = true;
     let next: ReturnType<typeof setTimeout>;
     // The next one only after this one has come, however long that takes.
@@ -226,9 +216,33 @@ export function BrowserSmall() {
     return () => {
       live = false;
       clearTimeout(next);
-      setPicture(undefined);
     };
-  }, [isShown, browser]);
+  }, [browser]);
+  return (
+    <div className="mini-page">
+      <p className="mini-bar">
+        <i />
+        <i />
+        <i />
+        <span className="cut">{site(url)}</span>
+      </p>
+      {picture && <img src={picture} alt="" />}
+    </div>
+  );
+}
+
+/**
+ * The page an agent of the open chat works on, small and over the chat, for as long as it does. Nothing with
+ * an app before 0.7.0, which has no picture of it.
+ */
+export function BrowserSmall() {
+  const { pip } = usePanel();
+  const page = useMacPage();
+  const { of, busy } = useWhoBrowses(page);
+  const browser = window.thisMac?.browser;
+  const url = page?.agent?.url;
+  const small = useWatched("browser", !!browser?.picture && busy && !!url);
+  const isShown = pip === "browser";
   if (!isShown || !url) return null;
   return (
     <SmallWindow
@@ -241,15 +255,7 @@ export function BrowserSmall() {
         void browser?.show("agent");
       }}
     >
-      <div className="mini-page">
-        <p className="mini-bar">
-          <i />
-          <i />
-          <i />
-          <span className="cut">{site(url)}</span>
-        </p>
-        {picture && <img src={picture} alt="" />}
-      </div>
+      <SmallPage url={url} />
     </SmallWindow>
   );
 }

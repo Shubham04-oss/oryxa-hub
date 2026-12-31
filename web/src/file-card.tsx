@@ -4,7 +4,8 @@ import { useId, useState } from "react";
 import { HubError } from "./data/auth.ts";
 import { turnComputer } from "./data/browser.ts";
 import { downloadFile, type GivenFile } from "./data/files.ts";
-import { field, plural } from "./tool-row.tsx";
+import { sizeOf } from "./parts/file.tsx";
+import { field } from "./tool-row.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 /** The files a reply gave the person, each as it was last: one given again has changed. */
@@ -20,12 +21,6 @@ export function filesIn(parts: EveMessage["parts"]): GivenFile[] {
     files.set(path, { path, name, size, sha256 });
   }
   return [...files.values()];
-}
-
-export function sizeOf(bytes: number) {
-  if (bytes < 1024) return plural(bytes, "byte");
-  const kb = Math.round(bytes / 1024);
-  return kb < 1024 ? `${kb} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 const ASLEEP = "computer_asleep";

@@ -1,7 +1,11 @@
-// Everything waiting for the person's yes, no or answer, then what they already decided.
-import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+// The Inbox: what waits for the person's yes, no or answer, one at a time. A sentence says what it is about,
+// the box under it changes it in words, and on the right stands all of it with its buttons, over what else
+// waits and what they already decided.
+import { useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { type AgentView, useAgents } from "../agents.tsx";
+import { useSession } from "../auth.tsx";
 import { useTimeZone } from "../data/frame.ts";
 import {
   type DecidedItem,
@@ -11,84 +15,79 @@ import {
   useAnswers,
 } from "../data/inbox.ts";
 import { MAC_PROMPT_TOOL } from "../data/mac-prompt.ts";
-import { datesIn } from "../data/settings.ts";
-import { forJob } from "../job-card.tsx";
-import { useFocusKept } from "../panel.tsx";
-import { actLabel } from "../tool-row.tsx";
-import {
-  type Answer,
-  type AnswerState,
-  Empty,
-  inView,
-  type Load,
-  Loaded,
-  useFresh,
-  useHeld,
-  waited,
-} from "../ui.tsx";
-import { askedBy, ItemQuestion, wordsOf } from "./chat.tsx";
+import { BesideSheet, Desk, DeskHead, DeskWho } from "../desk.tsx";
+import { useLast } from "../last.ts";
+import { useNow } from "../now.ts";
+import { useFocusKept, usePlan } from "../panel.tsx";
+import { PostRow } from "../parts/cards.tsx";
+import { Stamp } from "../parts/stamp.tsx";
+import { Pile } from "../pile.tsx";
+import { inputIn } from "../results/index.tsx";
+import { AroundIt } from "../results/result.tsx";
+import { useTabs } from "../tabs.tsx";
+import { actLabel, field } from "../tool-row.tsx";
+import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui.tsx";
+import { quoted, Sentence, type Word } from "../who.tsx";
+import { ToAgent, ToAsker } from "../write-to.tsx";
+import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
 
 /**
- * The item in front: the one picked, or else the newest. It stays until it is gone, so a newer one
- * never takes its place under a click. One answered elsewhere stays until another is picked, for the
+ * The item in front: the one picked, or else `first`, or the newest. It stays until it is gone, so a newer
+ * one never takes its place under a click. One answered elsewhere stays until another is picked, for the
  * person to read that.
  */
-export function useShown(items: readonly OpenItem[], states: Record<string, AnswerState>) {
+export function useShown(
+  items: readonly OpenItem[],
+  states: Record<string, AnswerState>,
+  first?: string,
+) {
   const [shown, show] = useState<OpenItem>();
   const gone = shown && states[shown.id] === "already" ? shown : undefined;
-  const item = items.find(({ id }) => id === shown?.id) ?? gone ?? items[0];
+  const wanted = shown ? shown.id : first;
+  const item = items.find(({ id }) => id === wanted) ?? gone ?? items[0];
   if (item && item !== shown) show(item);
   return [item, show] as const;
 }
 
-/** Where the keyboard goes when what it was on is answered and gone: the heading of the list. */
-export function useKeyboardKept() {
-  const place = useRef<HTMLElement>(null);
-  return [place, useFocusKept(() => place.current?.focus())] as const;
+/** What was chosen, as it goes on from "You said": the button's word small, and a question's choice as it is. */
+export const chosen = ({ choice, tool }: DecidedItem) => {
+  if (tool === "ask_question" || tool === MAC_PROMPT_TOOL) return quoted(choice, 60);
+  const said = actLabel({ id: choice.toLowerCase(), label: choice }, tool);
+  return said.charAt(0).toLowerCase() + said.slice(1);
+};
+
+/** More than this is no headline, and its card has all of it. */
+const LONG = 140;
+
+/** What the page says of an item: what is asked, and one thing more. Its card has all of it. */
+export function aboutItem(item: OpenItem, chat?: string): { asks: string; more?: string } {
+  const isQuestion = item.kind === "question" && !item.ask;
+  // A question's own words, where it has a title besides, by which the list calls it.
+  const asked = askedBy(isQuestion && item.prompt ? { ...item, title: "" } : item);
+  const to = field(inputIn(item.prompt), "recipient_email");
+  const { title, line = "" } = wordsOf(asked);
+  const [question, ...others] = item.ask?.questions ?? [];
+  let asks = question ? question.question : title;
+  if (others.length) asks = `${others.length + 1} questions for you.`;
+  else if (typeof to === "string" && to && item.tool === "gmail__GMAIL_SEND_EMAIL")
+    asks = `Send this to ${to}?`;
+  if (asks.length > LONG)
+    asks = item.kind === "approval" ? "Shall it do this?" : "What do you say?";
+  // A question's second line belongs to it. Of anything else, only what it is for.
+  if (isQuestion && line && line.length <= LONG && !line.includes("\n"))
+    return { asks, more: line };
+  const its = item.job?.title ?? chat;
+  return { asks, ...(its && { more: `It is for ${quoted(its)}.` }) };
 }
 
-/** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
-const chosen = ({ choice, tool }: DecidedItem) =>
-  tool === "ask_question" || tool === MAC_PROMPT_TOOL
-    ? choice
-    : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
+/** What a list calls it: its own title, or what is asked. */
+export const titleOf = (item: OpenItem) => item.title || aboutItem(item).asks;
 
-/** Key it by its item: one that takes another's place takes no click meant for that one. */
-export function OpenItemCard(props: {
-  item: OpenItem;
-  /** How many wait behind it, for the edges of the next two. */
-  behind?: number;
-  /** Changes with whatever moves the card on the page: a press meant for what was there is not for it. */
-  moved?: string | boolean;
-  state?: AnswerState;
-  onAnswer: (answer: Answer) => void;
-}) {
-  const { item } = props;
-  // A job's card is in the chat that asked for it.
-  const chat = item.job?.askedIn ?? item.conversationId;
-  const held = useHeld(props.moved);
-  return (
-    <div className="section">
-      <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} {...held}>
-        <ItemQuestion item={item} state={props.state} onAnswer={props.onAnswer} />
-      </div>
-      <p className="caption">
-        {item.job && `${forJob(item.job.title)}. `}
-        {props.state !== "already" && `Waiting ${waited(item.since)}. `}
-        {chat && (
-          <Link to="/chat/$id" params={{ id: chat }} className="see-all">
-            Open the chat
-          </Link>
-        )}
-      </p>
-    </div>
-  );
-}
-
-export function InboxPage() {
-  const [load, retry, refresh] = useFresh(loadInbox);
+export function InboxPage({ item }: { item?: string }) {
+  const person = useSession().person?.id ?? "";
+  const [load, retry, refresh] = useLast("inbox", person, loadInbox);
   const { states, respond } = useAnswers(refresh);
-  return <InboxView load={load} retry={retry} states={states} onAnswer={respond} />;
+  return <InboxView first={item} {...{ load, retry, states }} onAnswer={respond} />;
 }
 
 export function InboxView(props: {
@@ -96,107 +95,245 @@ export function InboxView(props: {
   retry: () => void;
   states: Record<string, AnswerState>;
   onAnswer: (item: OpenItem, answer: Answer) => void;
+  /** Which is in front as it opens. */
+  first?: string;
 }) {
-  return (
-    <div className="page wide">
-      <h1>Inbox</h1>
-      <Loaded load={props.load} retry={props.retry}>
-        {(inbox) => <Items inbox={inbox} states={props.states} onAnswer={props.onAnswer} />}
-      </Loaded>
-    </div>
-  );
-}
+  const { load, states } = props;
+  const { all, owner, of } = useAgents();
+  const { chats } = useNow();
+  const { talkTo } = useTabs();
+  const navigate = useNavigate();
+  const isOne = !!usePlan()?.desk?.one;
+  const { open, decided } = load.state === "ready" ? load.data : { open: [], decided: [] };
+  const [item, show] = useShown(open, states, props.first);
+  const main = all?.find((agent) => agent.main) ?? of();
+  const agentOf = (one: { agent?: string; conversationId?: string | null }) => {
+    // An older hub names the chat alone.
+    const its = one.agent ? owner(one.agent) : of(one.conversationId ?? undefined).id;
+    return all?.find(({ id }) => id === its) ?? main;
+  };
+  const goTo = (chat?: string | null) =>
+    chat && void navigate({ to: "/chat/$id", params: { id: chat } });
 
-function Items(props: {
-  inbox: Inbox;
-  states: Record<string, AnswerState>;
-  onAnswer: (item: OpenItem, answer: Answer) => void;
-}) {
-  const { open, decided } = props.inbox;
-  const dates = datesIn(useTimeZone());
-  const [item, show] = useShown(open, props.states);
-  const [place, kept] = useKeyboardKept();
-  const detail = useRef<HTMLDivElement>(null);
+  const [isOut, setIsOut] = useState(false);
+  const [at, setAt] = useState(0);
   const [picks, setPicks] = useState(0);
-  // In a small window it is under the list, which may be longer than the page is high.
+  const place = useRef<HTMLElement>(null);
+  const kept = useFocusKept(() => place.current?.focus());
   const pick = (one: OpenItem) => {
     flushSync(() => {
       show(one);
       setPicks(picks + 1);
     });
-    inView(detail.current);
+    // The page of it, which is under the rows in a small window, begins with what is asked.
+    place.current?.parentElement?.scrollTo(0, 0);
   };
+
+  const agent = item ? agentOf(item) : main;
+  const said = item && aboutItem(item, chatTitle(chats, item));
+  const words: Word[] = said
+    ? [{ says: said.more ? `${said.asks} ` : said.asks }, ...quiet(said.more)]
+    : load.state === "ready"
+      ? [
+          {
+            says: "All answered.",
+            ...(decided.length > 0 && { onPick: () => setIsOut(!isOut), open: isOut }),
+          },
+          ...quiet(
+            ` When an agent needs a yes, it asks here and in your chat with ${main.named ? main.name : "your agent"}.`,
+          ),
+        ]
+      : load.state === "unreachable"
+        ? [
+            { says: "Your Inbox is out of reach. " },
+            { says: "Try again.", quiet: true, onPick: props.retry },
+          ]
+        : load.state === "not-available"
+          ? [{ says: "Not available here." }]
+          : [];
+  const says = words.length > 0 && (
+    <>
+      <DeskWho
+        agent={agent}
+        state={item && states[item.id] !== "already" ? "Needs you" : "Idle"}
+        line={item ? `${waited(item.since)} ago` : "Chief of staff"}
+        // A job's question is in the chat that asked for it.
+        onPick={() => (item ? goTo(item.job?.askedIn ?? item.conversationId) : talkTo(main))}
+      />
+      <Sentence words={words} />
+    </>
+  );
   return (
-    <div className="split" {...kept}>
-      <div className="split-list">
-        <section aria-labelledby="open-heading" ref={place} tabIndex={-1}>
-          <h2 id="open-heading" className="list-heading">
-            Open {open.length > 0 && <span className="needs-count">{open.length}</span>}
-          </h2>
-          {open.length === 0 ? (
-            <Empty>Nothing is waiting.</Empty>
+    <>
+      <Desk
+        head={<DeskHead title="Inbox" />}
+        box={
+          item ? (
+            <ToAsker
+              key={item.id}
+              {...{ item, agent, state: states[item.id] }}
+              onAnswer={(answer) => props.onAnswer(item, answer)}
+            />
           ) : (
-            <ul className="list">
-              {open.map((one) => (
-                <li key={one.id}>
-                  <button
-                    type="button"
-                    className="list-row"
-                    aria-pressed={one.id === item?.id}
-                    onClick={() => pick(one)}
-                  >
-                    <span className="dot" aria-hidden="true" />
-                    <span className="list-row-text">
-                      <span className="list-row-top">
-                        <span className="trunc">{wordsOf(askedBy(one)).title}</span>
-                        <span className="caption">{waited(one.since)}</span>
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section aria-labelledby="decided-heading">
-          <h2 id="decided-heading" className="list-heading">
-            Decided
-          </h2>
-          {decided.length === 0 ? (
-            <Empty>Nothing decided yet.</Empty>
-          ) : (
-            <ul className="list">
-              {decided.map((done) => (
-                <li key={done.id} className="list-row decided">
-                  <span className="list-row-text">
-                    <span className="list-row-top">
-                      <span className="trunc">{done.title}</span>
-                      <span className="caption" title={dates.when(Date.parse(done.at))}>
-                        {waited(done.at)} ago
-                      </span>
-                    </span>
-                    {done.choice && (
-                      <span className="caption trunc">You chose: {chosen(done)}</span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-      {item && (
-        <div className="split-detail" ref={detail}>
-          <OpenItemCard
-            key={item.id}
-            item={item}
-            // Into view, or with the list above it.
-            moved={`${picks} ${open.length}`}
-            state={props.states[item.id]}
-            onAnswer={(given) => props.onAnswer(item, given)}
-          />
-        </div>
+            <ToAgent key={main.id} agent={main} />
+          )
+        }
+        beside={
+          item && {
+            ...{ label: "What it asks", beside: "sheet" },
+            children: (
+              <BesideSheet>
+                <section
+                  className="inbox-stack pop-in"
+                  aria-label="What it asks"
+                  ref={place}
+                  tabIndex={-1}
+                  {...kept}
+                >
+                  <p className="sr-only" role="status">
+                    <span key={item.id}>{waitingFor(askedBy(item))}</span>
+                  </p>
+                  {isOne && <div className="inbox-says">{says}</div>}
+                  <Asked
+                    key={item.id}
+                    item={item}
+                    agent={agent}
+                    // Into view, or with a row more or less around it.
+                    moved={`${picks} ${open.length}`}
+                    state={states[item.id]}
+                    onAnswer={(answer) => props.onAnswer(item, answer)}
+                  />
+                  <ul className="inbox-rows">
+                    {open
+                      .filter(({ id }) => id !== item.id)
+                      .map((one) => (
+                        <Row
+                          key={one.id}
+                          open
+                          title={titleOf(one)}
+                          line={`${agentOf(one).name} asks`}
+                          stamp={<Stamp agent={agentOf(one)} size="xs" state="Needs you" />}
+                          onPick={() => pick(one)}
+                        />
+                      ))}
+                    <Decided all={decided} agentOf={agentOf} onPick={goTo} />
+                  </ul>
+                </section>
+              </BesideSheet>
+            ),
+          }
+        }
+      >
+        {!(isOne && item) && says}
+      </Desk>
+      {!item && decided.length > 0 && (
+        <Pile
+          label="What you decided"
+          cards={decided.slice(0, MOST).map((one) => ({
+            ...{ id: one.id, title: one.title, from: saidOf(one) },
+            small: <Stamp agent={agentOf(one)} size="xs" />,
+            large: <Stamp agent={agentOf(one)} size="m" marked />,
+            onPick: one.conversationId ? () => goTo(one.conversationId) : undefined,
+          }))}
+          {...{ at, onAt: setAt, out: isOut, isCalm: true, hasStamp: true }}
+          onHide={() => setIsOut(false)}
+        />
       )}
+    </>
+  );
+}
+
+const quiet = (says?: string): Word[] => (says ? [{ says, quiet: true }] : []);
+const saidOf = (one: DecidedItem) =>
+  one.choice ? `You said ${chosen(one)}, ${waited(one.at)} ago` : `Answered, ${waited(one.at)} ago`;
+/** What the chat that asks is called, if it is on their list. The main one is called nothing. */
+const chatTitle = (chats: ReturnType<typeof useNow>["chats"], { conversationId }: OpenItem) =>
+  chats?.find(({ id, main }) => id === conversationId && !main)?.title;
+
+/** All that it asks. Key it by its item: one that takes another's place takes no click meant for that one. */
+function Asked(props: {
+  item: OpenItem;
+  agent: AgentView;
+  /** Changes with whatever moves it on the page: a press meant for what was there is not for it. */
+  moved: string;
+  state?: AnswerState;
+  onAnswer: (answer: Answer) => void;
+}) {
+  const held = useHeld(props.moved);
+  const { all: crew = [] } = useAgents();
+  const zone = useTimeZone();
+  return (
+    <div className="inbox-asked" {...held}>
+      <AroundIt value={{ agent: props.agent, crew, calls: [], zone }}>
+        <ItemQuestion item={props.item} state={props.state} onAnswer={props.onAnswer} />
+      </AroundIt>
     </div>
+  );
+}
+
+function Row(props: {
+  open?: boolean;
+  title: string;
+  line: string;
+  stamp: ReactNode;
+  /** Unset where there is nothing to open. */
+  onPick?(): void;
+}) {
+  return (
+    <li className="inbox-row">
+      {props.onPick && (
+        <button
+          type="button"
+          className="pile-press"
+          aria-label={props.title}
+          onClick={props.onPick}
+        />
+      )}
+      <PostRow
+        as="div"
+        slim
+        raised
+        open={!!props.open}
+        title={props.title}
+        line={props.line}
+        stamp={props.stamp}
+      >
+        {props.open && <span className="dot" />}
+      </PostRow>
+    </li>
+  );
+}
+
+/** As many as are drawn beside a card, and one more is not hidden behind a button. */
+const FEW = 3;
+const MOST = 6;
+
+function Decided(props: {
+  all: readonly DecidedItem[];
+  agentOf(one: DecidedItem): AgentView;
+  onPick(chat?: string | null): void;
+}) {
+  const { all } = props;
+  const [isAll, setIsAll] = useState(false);
+  const shown = isAll || all.length <= FEW ? all : all.slice(0, FEW - 1);
+  return (
+    <>
+      {shown.map((one) => (
+        <Row
+          key={one.id}
+          title={one.title}
+          line={saidOf(one)}
+          stamp={<Stamp agent={props.agentOf(one)} size="xs" />}
+          onPick={one.conversationId ? () => props.onPick(one.conversationId) : undefined}
+        />
+      ))}
+      {shown.length < all.length && (
+        <li>
+          <button type="button" className="inbox-more" onClick={() => setIsAll(true)}>
+            {`${all.length - shown.length} more that you decided`}
+          </button>
+        </li>
+      )}
+    </>
   );
 }

@@ -15,18 +15,26 @@ export const SILENT_MS = 60 * 60_000;
 // ponytail: in this process's memory, like the Mac's lines (mac-link.ts), so the hub runs as one
 // instance. A restart empties it, so no turn that died with the hub is on it; eve's first event of one
 // that goes on puts that back.
-const running = new Map<string, { person: string; agent: string | null; heard: number }>();
+const running = new Map<
+  string,
+  { person: string; agent: string | null; heard: number; screen: boolean }
+>();
 
-/** Keeps whether this session of theirs works, by the last that eve said of it. */
+/** A step in the browser of the person's cloud computer, or with the mouse and the keys round it. */
+const isOnScreen = (tool: string) => tool === "computer" || tool.startsWith("browser_");
+
+/** Keeps whether this session of theirs works, by the last that eve said of it, and the `tool` it calls. */
 export function noteWork(
   { personId: person }: Person,
   session: string,
   agent: string | null,
-  works: boolean,
+  { works, tool }: { works: boolean; tool?: string },
   now: Date,
 ): void {
-  if (works) running.set(session, { person, agent, heard: now.getTime() });
-  else running.delete(session);
+  if (!works) return void running.delete(session);
+  // Until its next step is elsewhere: it thinks in between.
+  const screen = tool === undefined ? !!running.get(session)?.screen : isOnScreen(tool);
+  running.set(session, { person, agent, heard: now.getTime(), screen });
 }
 
 /** How far the job `j` says it is, as a column. */
@@ -37,7 +45,8 @@ export type Progress = { done: number; of: number };
 /**
  * Whose turns run, and in which chats: null for one that is in none, as from Slack. The chat's row says
  * whose it is; before a first turn's session is on it, the turn's own caller does. The title is for the
- * person's own screen, and none for the main chat, which is called nothing.
+ * person's own screen, and none for the main chat, which is called nothing. `computer` when its last step
+ * was on the screen of their cloud computer, so that a live picture of that shows it at work.
  */
 export async function workingOf(query: Query, { personId }: Person) {
   const mine = [...running].filter(
@@ -50,13 +59,18 @@ export async function workingOf(query: Query, { personId }: Person) {
     askedIn: string | null;
     title: string | null;
     progress: Progress | null;
+    computer: boolean;
   }>(
     `select c.id as "conversationId", j.asked_in as "askedIn",
-            case when not c.main then c.title end as title, ${PROGRESS},
+            case when not c.main then c.title end as title, ${PROGRESS}, w.screen as computer,
             coalesce(case when c.id is null then w.agent else c.agent_id end, ${MAIN}) as agent
-       from unnest($1::text[], $2::uuid[]) as w (session, agent)
+       from unnest($1::text[], $2::uuid[], $3::boolean[]) as w (session, agent, screen)
             left join conversation c on c.session_id = w.session
             left join job j on j.conversation_id = c.id`,
-    [mine.map(([session]) => session), mine.map(([, { agent }]) => agent)],
+    [
+      mine.map(([session]) => session),
+      mine.map(([, { agent }]) => agent),
+      mine.map(([, { screen }]) => screen),
+    ],
   );
 }

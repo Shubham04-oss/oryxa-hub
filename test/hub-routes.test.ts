@@ -33,6 +33,7 @@ type Agent = {
   permission: string;
   runMode: string;
   state: string;
+  look: number | null;
 };
 /** Every field any data route answers with. */
 type Answer = {
@@ -41,7 +42,13 @@ type Answer = {
   displayName?: string | null;
   inboxCount?: number;
   agentState?: string;
-  working?: { agent: string; conversationId: string | null; title?: string; progress?: object }[];
+  working?: {
+    agent: string;
+    conversationId: string | null;
+    title?: string;
+    progress?: object;
+    computer?: true;
+  }[];
   cloudReplies?: number;
   unseen?: Unseen[];
   agents?: Agent[];
@@ -405,6 +412,36 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual((await both())?.[1], { ...at, progress: { done: 31, of: 37 } });
     });
 
+    test("on the computer, from a step on its screen until one elsewhere", async () => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_screen");
+      const at = { agent: ada.main, conversationId: chat, title: "Go" };
+      const asks = (name: string): Fact => [
+        "call.requested",
+        {
+          ...{ callId: `c-${name}`, owner: { turnId }, input: {} },
+          capability: { kind: "tool", name },
+        },
+      ];
+      for (const [name, screen] of [
+        ["browser_open", true],
+        ["web_search", false],
+        ["computer", true],
+        ["bash", false],
+        ["mac_browser", false],
+      ] as const) {
+        await hears(ada, "ses_screen", [...began, asks(name)]);
+        assert.deepEqual(await works(ada), [{ ...at, ...(screen && { computer: true }) }], name);
+      }
+      // Between two steps it is there still.
+      await hears(ada, "ses_screen", [...began, asks("browser_act")]);
+      await hears(ada, "ses_screen", began);
+      assert.deepEqual(await works(ada), [{ ...at, computer: true }]);
+      await hears(ada, "ses_screen", [...began, over("completed")]);
+      await hears(ada, "ses_screen", began);
+      assert.deepEqual(await works(ada), [at], "the next turn begins elsewhere");
+    });
+
     test("not for ever when eve never says that it is over", async () => {
       const ada = await newPerson();
       const silent = (ms: number) =>
@@ -450,6 +487,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           permission: "ask",
           runMode: "cloud",
           state: "idle",
+          look: null,
         },
         {
           id: later,
@@ -460,6 +498,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           permission: "ask",
           runMode: "cloud",
           state: "idle",
+          look: null,
         },
       ],
       laptopPaired: false,
@@ -496,6 +535,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         permission: "do_anything",
         runMode: "cloud",
         state: "idle",
+        look: null,
       },
     });
     assert.deepEqual((await ada.call("GET", `agents/${ada.main}`)).body.agent, changed.body.agent);
@@ -528,6 +568,27 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(events), /Friday|week|brief/);
   });
 
+  test("how it looks: one of the app's six, as they picked it, and published by the field alone", async () => {
+    const ada = await newPerson();
+    const lawyer = await specialist(ada, "Lawyer");
+    for (const look of [0, 5]) {
+      const changed = await ada.call("PATCH", `agents/${lawyer}`, { look });
+      assert.deepEqual([changed.status, changed.body.agent?.look], [200, look]);
+    }
+    // What else changes leaves it, and picking it again is no change.
+    await ada.call("PATCH", `agents/${lawyer}`, { job: "Reads contracts, and writes them." });
+    await ada.call("PATCH", `agents/${lawyer}`, { look: 5 });
+    const { agents } = (await ada.call("GET", "agents")).body;
+    assert.deepEqual(
+      agents?.map(({ look }) => look),
+      [null, 5],
+    );
+    assert.deepEqual(
+      published().map(({ data }) => data),
+      [["look"], ["look"], ["job"]].map((fields) => ({ kind: "specialist", fields })),
+    );
+  });
+
   test("a new agent: by its name alone, asking first, and published", async () => {
     const ada = await newPerson();
     const made = await ada.call("POST", "agents", { name: "  Lawyer  " });
@@ -541,6 +602,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       permission: "ask",
       runMode: "cloud",
       state: "idle",
+      look: null,
     });
     assert.deepEqual(
       (await ada.call("GET", "agents")).body.agents?.map((agent) => agent.id),
@@ -612,6 +674,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       [{ permission: "hold" }, 400, "invalid_change"],
       [{ state: "working" }, 400, "invalid_change"],
       [{ runMode: "moon" }, 400, "invalid_change"],
+      ...[-1, 6, 1.5, "1", null].map((look): [object, number, string] => [
+        { look },
+        400,
+        "invalid_change",
+      ]),
       [{ runMode: "local" }, 409, "laptop_not_paired"],
       [{ runMode: "hybrid" }, 409, "laptop_not_paired"],
       // One live agent per name, whatever the case.
@@ -1388,6 +1455,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       options: APPROVE,
       freeform: false,
       conversationId: chat,
+      agent: ada.main,
     });
     assert.deepEqual(decided, []);
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 1);
@@ -1812,8 +1880,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { open, decided } = (await ada.call("GET", "inbox")).body;
       assert.deepEqual(open, []);
       assert.deepEqual(
-        decided?.map(({ title, tool, choice }) => [title, tool, choice]),
-        [["Send an email with Gmail?", "gmail__GMAIL_SEND_EMAIL", "Approve"]],
+        decided?.map(({ id: _, at: __, ...one }) => one),
+        [
+          {
+            ...{ title: "Send an email with Gmail?", tool: "gmail__GMAIL_SEND_EMAIL" },
+            // Whose it was and where, so that it can be opened again.
+            ...{ choice: "Approve", conversationId: chat, agent },
+          },
+        ],
       );
     }
   });

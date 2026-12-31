@@ -27,6 +27,11 @@ export const read = (site: string, time?: string, more: Partial<Tool> = {}): Too
   at: time,
   ...more,
 });
+/** The same without the computer, as one who only reads does. */
+const reads = (site: string, time?: string, more: Partial<Tool> = {}): Tool => ({
+  ...read(site, time, more),
+  tool: "read_page",
+});
 const gmail = (action: string, label: string, time?: string, output = {}): Tool => ({
   tool: `gmail__GMAIL_${action}`,
   label,
@@ -54,13 +59,22 @@ export const wrote = (id: string, title: string, version: number, time?: string)
   output: { id, title, version },
   at: time,
 });
-const startsJob = (title: string, time?: string): Tool => ({
+/** A job as the agent begins it, with what it is told (`BRIEFS`), and what the hub says of it. */
+const startsJob = (id: keyof typeof BRIEFS, title: string, more = {}): Tool => ({
   tool: "jobs",
   label: "Started a job",
-  input: { action: "start", title },
-  output: { status: "started" },
-  at: time,
+  input: { action: "start", title, brief: BRIEFS[id], ...more },
+  output: { id, title, state: "working" },
 });
+/** What each job is to do. */
+const BRIEFS = {
+  hotels:
+    "Compare three hotels in Lisbon for the March trip, 12 to 14 March, near the office. Under €170 a night.",
+  kiran: "Remind Kiran Stores about the invoice from 22 December, in your usual tone.",
+  october: "Pack the October receipts by client, ready for the accountant.",
+  flights: "Find a flight to Lisbon for 12 March, in the evening if possible.",
+  office: "Find a day office in Pune for Tuesday. Six people, a projector, under ₹12,000.",
+};
 
 // ---- What waits for the person
 
@@ -135,11 +149,19 @@ export const LETTER = {
 };
 /** As the hub asks about a mail: every argument in full, one to a line (`askWords`, agent/lib/apps.ts). */
 export const LETTER_ASKS = [
-  "Send an email?",
+  "Send an email with Gmail?",
   `Recipient email: ${LETTER.to}`,
   `Subject: ${LETTER.subject}`,
-  `Body: ${LETTER.body}`,
+  // Every line but the first of an argument is indented, so that none passes for another.
+  `Body: ${LETTER.body.replaceAll("\n", "\n  ")}`,
 ].join("\n");
+/** Mila has the words, in answer to what Atlas asked of her (agent/tools/ask_agent.ts). */
+const milaWrites: Tool = {
+  tool: "ask_agent",
+  label: "Asked Mila",
+  input: { id: "a5", agent: "Mila", task: "Write a reminder to Kiran Stores about invoice 1042." },
+  output: LETTER.body,
+};
 const sendLetter = {
   tool: "gmail__GMAIL_SEND_EMAIL",
   label: "Send an email",
@@ -164,27 +186,35 @@ const UNDER_170: Step[] = [
 export const talk = chat(
   [
     { you: HOTELS_ASKED, at: "10:31" },
-    startsJob("Three hotels in Lisbon"),
+    startsJob("hotels", "Three hotels in Lisbon"),
     { says: ON_THE_HOTELS },
     ...PRIYA,
   ],
   { from: "10:31" },
 );
 
-export const three = chat(
-  [
-    { you: HOTELS_ASKED, at: "10:31" },
-    startsJob("Three hotels in Lisbon"),
-    { says: ON_THE_HOTELS },
-    {
-      you: "Also remind Kiran Stores, get October to the accountant, and find me a flight.",
-      at: "10:34",
-    },
-    { says: "Mila writes to Kiran, Juno packs October, and I look at flights after the hotels." },
-    ...UNDER_170,
-    ...PRIYA,
-  ],
-  { from: "10:31" },
+/** What was said since, as jobs came to it. Its beginning is a turn of the hub's, as the drawing has none. */
+const threeWith = (...more: Step[]) =>
+  chat(
+    [
+      { you: null, at: "10:31" },
+      startsJob("hotels", "Three hotels in Lisbon"),
+      { says: ON_THE_HOTELS },
+      {
+        you: "Also remind Kiran Stores, get October to the accountant, and find me a flight.",
+        at: "10:34",
+      },
+      startsJob("kiran", "Remind Kiran Stores"),
+      ...more,
+      { says: "Mila writes to Kiran, Juno packs October, and I look at flights after the hotels." },
+      ...UNDER_170,
+      ...PRIYA,
+    ],
+    { from: "10:31" },
+  );
+export const three = threeWith(startsJob("october", "October for the accountant"));
+export const threeAndFlights = threeWith(
+  startsJob("flights", "Flights to Lisbon", { browser: true }),
 );
 
 export const porto = chat(
@@ -222,25 +252,29 @@ export const back = chat(
   { from: "10:36" },
 );
 
-/** Atlas gives Mila work: `step` as in the drawing, from 0 (nothing yet) to 5 (it is a job). */
+const CALM: Step[] = [
+  { you: "What’s on today?", at: "10:39" },
+  { says: "The design review at 11:30. From 14:00 to 16:00 you are free." },
+];
+/** Before anything is handed on, and once Atlas has given Mila work. */
+export const calm = chat(CALM, { from: "10:39" });
+export const REMIND = "Remind Kiran Stores about the invoice, please.";
 export const hand = chat(
   [
-    { you: "What’s on today?", at: "10:39" },
-    { says: "The design review at 11:30. From 14:00 to 16:00 you are free." },
-    { you: "Remind Kiran Stores about the invoice, please.", at: "10:40" },
-    startsJob("Remind Kiran Stores"),
+    ...CALM,
+    { you: REMIND, at: "10:40" },
+    startsJob("kiran", "Remind Kiran Stores"),
     { says: "That is one for Mila." },
   ],
   { from: "10:39" },
 );
+export const REMIND_AND_PACK =
+  "Remind Kiran Stores about the invoice, and get October to the accountant.";
 export const handTwo = chat(
   [
-    {
-      you: "Remind Kiran Stores about the invoice, and get October to the accountant.",
-      at: "10:40",
-    },
-    startsJob("Remind Kiran Stores"),
-    startsJob("October for the accountant"),
+    { you: REMIND_AND_PACK, at: "10:40" },
+    startsJob("kiran", "Remind Kiran Stores"),
+    startsJob("october", "October for the accountant"),
     { says: "One for Mila, one for Juno." },
   ],
   { from: "10:40" },
@@ -264,7 +298,7 @@ export const rooms = chat(
       you: "Find me a day office in Pune for Tuesday. Six people, a projector, under ₹12,000.",
       at: "09:12",
     },
-    startsJob("Day office for six"),
+    startsJob("office", "Day office for six"),
     { says: "On it. Two of the three so far have a room for six." },
     { you: "And lunch for six near it?", at: "09:14" },
     { says: "I look at that once you have picked a room." },
@@ -317,7 +351,7 @@ export const FILES = {
     size: 12 * 1024,
   },
   lunch: { name: "Lunch wishes.pdf", type: "application/pdf", size: 40 * 1024 },
-  film: { name: "Walkthrough.mov", type: "video/quicktime", size: 41 * 1024 * 1024 },
+  film: { name: "Walkthrough.mov", type: "video/quicktime", size: 9 * 1024 * 1024 },
 } as const;
 /** One is booked. Files went both ways: hers with the first message, and two of Atlas's. */
 export const officeDone = chat([
@@ -347,7 +381,10 @@ export const train = chat(
   [
     { you: "Book me a train to Mumbai on Friday morning.", at: "08:40" },
     searched("Pune to Mumbai, Friday morning", "08:40"),
-    calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
+    {
+      ...calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
+      input: { timeMin: "2027-01-01T00:00:00+05:30", timeMax: "2027-01-02T00:00:00+05:30" },
+    },
     { says: "Two trains fit your morning." },
     { asks: TRAIN_ASKS.request, about: TRAIN_ASKS.call, id: "i2" },
   ],
@@ -357,6 +394,7 @@ export const train = chat(
 export const letter = chat(
   [
     { you: "Remind Kiran Stores about the invoice, please.", at: "10:40" },
+    milaWrites,
     { says: "Mila wrote it, in your usual tone." },
     { asks: approval(LETTER_ASKS), about: sendLetter, id: "i1" },
   ],
@@ -364,50 +402,128 @@ export const letter = chat(
 );
 export const letterSent = chat(
   [
-    { you: "Remind Kiran Stores about the invoice, please.", at: "10:40" },
+    { you: "Remind Kiran Stores about the invoice, please.", at: "08:58" },
+    milaWrites,
     { says: "Mila wrote it, in your usual tone." },
     {
       ...sendLetter,
       label: "Sent an email",
       asked: approval(LETTER_ASKS),
-      output: { successful: true },
-      at: "10:47",
+      output: { successful: true, data: { id: "18f2c7a1", threadId: "18f2c7a1" } },
+      at: "09:04",
     },
     { says: "It is on its way. I will tell you when they answer." },
   ],
-  { from: "10:40" },
+  { from: "08:58" },
 );
 
+/** As Gmail gives them by Composio, without what eve would leave out for its length. */
+const mailsOf = (n: number) => ({
+  data: { messages: Array.from({ length: n }, (_, at) => ({ messageId: `m${at}` })) },
+});
+/** What the agent writes of them (agent/lib/about.ts, src/data/mails.ts). */
+const NEEDS = {
+  mails: [
+    {
+      from: "Loft Works",
+      at: "10:42",
+      needs: "They hold the corner room for you",
+      do: "answer",
+      by: "Until noon",
+    },
+    {
+      from: "Kiran Stores",
+      at: "09:58",
+      needs: "They ask for your bank details again",
+      do: "answer",
+    },
+    {
+      from: "Asha",
+      at: "08:15",
+      needs: "She needs your pick of the launch photos",
+      do: "look",
+      by: "By Friday",
+    },
+  ],
+  rest: 14,
+  about:
+    "Nine newsletters, three receipts that Juno has, and two notes that only tell you something.",
+};
 export const mails = chat(
   [
     { you: "Anything important in my mail?", at: "10:51" },
-    gmail("FETCH_EMAILS", "Read 17 new mails", "10:51"),
-    { ...mac("mac_read", "Checked who they are from"), at: "10:51" },
-    {
-      says: "Three of 17 need you.\n\n- **Loft Works**, 10:42: they hold the corner room for you. Answer until noon.\n- **Kiran Stores**, 09:58: they ask for your bank details again.\n- **Asha**, 08:15: she needs your pick of the launch photos. Look by Friday.\n\n14 more can wait.",
-    },
+    gmail("FETCH_EMAILS", "Read 17 new mails", "10:51", mailsOf(17)),
+    { tool: "person__list", label: "Checked who they are from", at: "10:51" },
+    { says: `Three of 17 need you.\n\n\`\`\`mail\n${JSON.stringify(NEEDS)}\n\`\`\`` },
   ],
   { from: "10:51" },
 );
 
-const REVIEW = {
-  event: "Design review",
-  start: "2026-12-31T15:00:00+05:30",
-  end: "2026-12-31T16:00:00+05:30",
+/** One of this day's events, as Google Calendar gives it by Composio. */
+const event = (id: string, summary: string, from: string, to: string, more = {}) => ({
+  ...{ id, summary, status: "confirmed" },
+  start: { dateTime: `2026-12-31T${from}:00+05:30` },
+  end: { dateTime: `2026-12-31T${to}:00+05:30` },
+  ...more,
+});
+const GUESTS = [
+  { email: "riya@example.com", self: true },
+  { email: "asha@example.com", displayName: "Asha" },
+  { email: "studio@resource.calendar.google.com", displayName: "Studio", resource: true },
+];
+const TODAY = [
+  event("standup", "Stand-up", "09:30", "10:15"),
+  event("review", "Design review", "11:30", "12:30", { attendees: GUESTS }),
+  event("bank", "Call the bank", "16:30", "17:00"),
+];
+const freeFrom = (from: string, to: string) => ({
+  free: [{ start: `2026-12-31T${from}:00+05:30`, end: `2026-12-31T${to}:00+05:30` }],
+});
+const MOVED = {
+  calendar_id: "primary",
+  event_id: "review",
+  start_time: "2026-12-31T15:00:00+05:30",
+  end_time: "2026-12-31T16:00:00+05:30",
+  send_updates: "all",
 };
+/** As the hub asks (`askWords`, agent/lib/apps.ts), with the name that the calendar gave the event. */
 const moveAsks = approval(
-  "Update a calendar event?\nDesign review\nFrom 11:30 to 15:00, with Asha, one hour. Asha gets a mail.",
+  [
+    "Change an event with Google Calendar?",
+    "Google Calendar named review “Design review”.",
+    "",
+    "Calendar id: primary",
+    "Event id: review",
+    `Start time: ${MOVED.start_time}`,
+    `End time: ${MOVED.end_time}`,
+    "Send updates: all",
+  ].join("\n"),
 );
 const MOVE: Step[] = [
   { you: "Move the design review to the afternoon, and tell Asha.", at: "10:58" },
-  calendar("EVENTS_LIST", "Looked at your calendar for today", "10:58"),
-  calendar("FREE_BUSY_QUERY", "Looked when Asha is free", "10:58"),
+  {
+    ...calendar("EVENTS_LIST", "Looked at your calendar for today", "10:58"),
+    output: { successful: true, data: { items: TODAY } },
+  },
+  {
+    ...calendar("FIND_FREE_SLOTS", "Looked when Asha is free", "10:58"),
+    input: { items: ["asha@example.com", "studio@resource.calendar.google.com"] },
+    output: {
+      successful: true,
+      data: {
+        calendars: {
+          "asha@example.com": freeFrom("14:00", "17:00"),
+          "studio@resource.calendar.google.com": freeFrom("13:00", "19:00"),
+        },
+      },
+    },
+  },
   { says: "15:00 works for both of you." },
 ];
 const patchReview = {
   tool: "googlecalendar__GOOGLECALENDAR_PATCH_EVENT",
   label: "Update a calendar event",
-  input: REVIEW,
+  input: MOVED,
 };
 export const move = chat([...MOVE, { asks: moveAsks, about: patchReview, id: "move" }], {
   from: "10:58",
@@ -433,8 +549,9 @@ export const command = chat(
     },
     { says: "It is packed. Their upload page takes one command." },
     {
-      asks: approval(`Run this on your cloud computer?\n${UPLOAD}`),
-      about: { tool: "bash", label: UPLOAD, input: { command: UPLOAD } },
+      // As agent/tools/bash.ts asks.
+      asks: approval(`Run this networked command in your cloud computer?\n${UPLOAD}`),
+      about: { tool: "bash", label: UPLOAD, input: { command: UPLOAD, network: true } },
       id: "upload",
     },
   ],
@@ -447,6 +564,7 @@ export const lunch = chat(
     {
       ...searched("lunch near Deskhouse, Koregaon Park", "10:31"),
       label: "Found Corner Café, two minutes from Deskhouse",
+      output: { results: [{ title: "Corner Café", url: "https://cornercafe.example" }] },
     },
     read("cornercafe.example", "10:32", {
       is: "failed",
@@ -516,31 +634,25 @@ const running = (text: string, time?: string): Tool => ({
 
 export const hotelsJob = chat(
   [
-    {
-      you: "Compare three hotels in Lisbon for the March trip, 12 to 14 March, near the office. Under €170 a night.",
-      at: "10:31",
-    },
+    { you: handed(BRIEFS.hotels), at: "10:31" },
     searched("hotel Lisbon near Cais do Sodré", "10:32"),
-    read("alma.example", "10:34"),
-    read("rio.example", "10:39"),
+    reads("alma.example", "10:34"),
+    reads("rio.example", "10:39"),
     {
       says: "Alma and Rio have a room for both nights. Baixa House is full on the 13th, so I check if a move for one night makes sense.",
     },
-    read("baixahouse.example", "10:39", { is: "running" }),
+    reads("baixahouse.example", "10:39", { is: "running" }),
   ],
   { from: "10:31" },
 );
 /** The same job while its card in the main chat says what it does. */
 export const hotelsPrices = chat(
-  [
-    { you: "Compare three hotels in Lisbon for the March trip.", at: "10:31" },
-    running("Reading prices, two of three", "10:34"),
-  ],
+  [{ you: handed(BRIEFS.hotels), at: "10:31" }, running("Reading prices, two of three", "10:34")],
   { from: "10:31" },
 );
 export const hotelsAsks = chat(
   [
-    { you: "Compare three hotels in Lisbon for the March trip.", at: "10:31" },
+    { you: handed(BRIEFS.hotels), at: "10:31" },
     {
       asks: approval(
         "Hold a room at Hotel Alma?\n12 to 14 March, €280. Free to cancel until 5 March.",
@@ -553,7 +665,7 @@ export const hotelsAsks = chat(
 );
 export const hotelsDone = chat(
   [
-    { you: "Compare three hotels in Lisbon for the March trip.", at: "10:31" },
+    { you: handed(BRIEFS.hotels), at: "10:31" },
     wrote("d1", "Three hotels in Lisbon", 2, "10:52"),
     { says: "Hotel Alma is the best of the three." },
   ],
@@ -561,7 +673,7 @@ export const hotelsDone = chat(
 );
 export const officeJob = chat(
   [
-    { you: handed("Find a day office in Pune for Tuesday."), at: "09:12" },
+    { you: handed(BRIEFS.office), at: "09:12" },
     read("deskhouse.example", "09:13"),
     read("cuttingroom.example", "09:13"),
     running("Reading loftworks.example, page 3", "09:14"),
@@ -569,32 +681,25 @@ export const officeJob = chat(
   { from: "09:12" },
 );
 export const octoberJob = chat(
-  [
-    { you: handed("Pack the October receipts by client, ready for the accountant."), at: "10:40" },
-    running("Packing 37 receipts", "10:41"),
-  ],
+  [{ you: handed(BRIEFS.october), at: "10:40" }, running("Packing 37 receipts", "10:41")],
   { from: "10:40" },
 );
 export const kiranJob = chat(
-  [
-    {
-      you: handed("Remind Kiran Stores about the invoice from 22 December, in your usual tone."),
-      at: "10:40",
-    },
-    running("Writing to Kiran Stores", "10:41"),
-  ],
+  [{ you: handed(BRIEFS.kiran), at: "10:40" }, running("Writing to Kiran Stores", "10:41")],
   { from: "10:40" },
 );
 
 /** Mila's chat with the reminder that waits. */
 export const mila = chat(
   [
-    {
-      you: handed("Remind Kiran Stores about the invoice from 22 December, in your usual tone."),
-      at: "08:58",
-    },
-    gmail("SEARCH_EMAILS", "Looked up invoice 1042", "08:58"),
-    gmail("GET_THREAD", "Read your last four mails with Kiran Stores", "08:59"),
+    { you: handed(BRIEFS.kiran), at: "08:58" },
+    gmail("FETCH_EMAILS", "Looked up invoice 1042", "08:58", mailsOf(1)),
+    gmail(
+      "FETCH_MESSAGE_BY_THREAD_ID",
+      "Read your last four mails with Kiran Stores",
+      "08:59",
+      mailsOf(4),
+    ),
     gmail("CREATE_EMAIL_DRAFT", "Wrote the reminder", "09:00"),
     { says: "I kept your usual tone. Here is the reminder." },
     { asks: approval(LETTER_ASKS), about: sendLetter, id: "i1" },

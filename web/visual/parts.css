@@ -521,3 +521,121 @@
 .try > .two-sides {
   height: 176px;
 }
+
+/* The two sheets about jobs (jobs.tsx). */
+.job-sheet {
+  position: absolute;
+  inset: 48px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding: 34px 40px;
+  overflow: hidden;
+  background: var(--page);
+  border-radius: 18px;
+}
+
+.job-sheet > header {
+  display: flex;
+  gap: 28px;
+  align-items: flex-end;
+}
+
+.job-sheet > header > h2 {
+  font: 700 34px / 38px var(--font-sans);
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+
+.job-sheet > header > p {
+  margin-bottom: 3px;
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.job-stands {
+  display: grid;
+  flex: 1;
+  grid-template-rows: 22px repeat(4, auto);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+  align-content: start;
+}
+
+.job-stands > h3 {
+  padding-left: 4px;
+  font: 600 14px / 22px var(--font-sans);
+  color: var(--mute);
+}
+
+.job-rules {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+:is(.job-rules, .hand-steps) h3 {
+  font: 600 16px / 22px var(--font-sans);
+  letter-spacing: -0.012em;
+}
+
+.job-rules p {
+  margin-top: 3px;
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.job-sheet.hands-sheet {
+  gap: 24px;
+  padding-bottom: 30px;
+}
+
+.hands-sheet > .job-rules {
+  padding-top: 20px;
+}
+
+.hand-steps {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px 32px;
+  align-content: start;
+}
+
+.hand-steps > section {
+  min-width: 0;
+  min-height: 236px;
+}
+
+.hand-steps > section > p {
+  margin: 2px 0 14px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+.hand-steps > section > .told {
+  margin: 0 0 12px;
+  font: 400 15px / 23px var(--font-sans);
+  color: var(--ink);
+}
+
+.hand-steps .hand {
+  position: relative;
+  height: 178px;
+}
+
+/* Here it has the shadow of the card that it was. */
+.hand-steps .job-card::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border-radius: 22px;
+  box-shadow:
+    0 1px 2px var(--dropsoft),
+    0 8px 24px var(--dropsoft);
+}

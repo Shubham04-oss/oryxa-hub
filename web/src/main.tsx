@@ -16,10 +16,14 @@ import "./styles/parts.css";
 import "./styles/frame.css";
 import "./styles/tools.css";
 import "./styles/chat.css";
+import "./styles/jobs.css";
+import "./styles/box.css";
+import "./styles/results.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
 import "./styles/sign-in.css";
-import "./styles/pages.css";
+import "./styles/people.css";
+import "./styles/home.css";
 
 // The Mac app's window adds " OryxaHubMac/<version>" to the user agent and hides its title bar:
 // frame.css then leaves room for the window buttons and lets the header drag the window.

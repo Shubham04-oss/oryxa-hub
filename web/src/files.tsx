@@ -6,10 +6,11 @@ import { useAgent } from "./agents.tsx";
 import { fileName, type Kept, readDocument } from "./data/documents.ts";
 import { type GivenFile, save } from "./data/files.ts";
 import { documentsIn } from "./document.tsx";
-import { filesIn, sizeOf, useDownload } from "./file-card.tsx";
+import { filesIn, useDownload } from "./file-card.tsx";
 import { OfChat, ToolEmpty, ToolFoot, ToolSheet, usePanel } from "./panel.tsx";
 import { drawingOf } from "./parts/about.ts";
 import { FileSheet } from "./parts/cards.tsx";
+import { sizeOf } from "./parts/file.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 type Sent = { name: string; type: string; size?: number };

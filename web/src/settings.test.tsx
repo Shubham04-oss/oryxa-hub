@@ -411,7 +411,7 @@ describe.each([
     await thisMac(
       mac(app, { status: "limit", until: new Date(2026, 11, 22, 18, 0).toISOString() }),
     );
-    expect(says()).toContain("Used up. It resets Tue 18:00.");
+    expect(says()).toContain("Used up. It starts again on Tuesday at 18:00.");
     expect(card().querySelectorAll("button, a")).toHaveLength(0);
   });
 
@@ -420,7 +420,7 @@ describe.each([
       await act(async () => root.render(null));
       await thisMac(mac(app, { status: "limit", until }));
       expect(says()).toContain("Used up.");
-      expect(says()).not.toContain("resets");
+      expect(says()).not.toContain("starts again");
     }
   });
 
@@ -449,7 +449,7 @@ describe("this Mac", () => {
     await thisMac(
       mac("claude", { status: "limit", until: new Date(2026, 11, 29, 9, 0).toISOString() }),
     );
-    expect(text()).toContain("Used up. It resets 29 Dec, 09:00.");
+    expect(text()).toContain("Used up. It starts again on 29 Dec at 09:00.");
   });
 
   it("opens the workspace folder", async () => {

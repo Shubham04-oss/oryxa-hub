@@ -5,6 +5,7 @@ import { type ComponentProps, createContext, memo, type ReactElement, useContext
 import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChartBlock } from "./chart.tsx";
+import { Mails } from "./results/mails.tsx";
 
 /** Only absolute http and https links survive; anything else (javascript:, data:, relative) is dropped. */
 export function safeUrl(url: string): string | undefined {
@@ -22,13 +23,19 @@ export function safeUrl(url: string): string | undefined {
  */
 const End = createContext(Number.POSITIVE_INFINITY);
 
-/** A block of code, or the chart that it says. */
+/** A block of code, or the chart or the mails that it says (agent/lib/about.ts). */
 function Block({ node, children }: ComponentProps<"pre"> & ExtraProps) {
   const end = useContext(End);
   const code = (children as ReactElement<{ className?: string; children?: string }>).props;
-  if (code.className?.toLowerCase() !== "language-chart") return <pre>{children}</pre>;
+  const kind = code.className?.toLowerCase();
+  if (kind !== "language-chart" && kind !== "language-mail") return <pre>{children}</pre>;
   const coming = (node?.position?.end.offset ?? 0) >= end;
-  return <ChartBlock raw={(code.children ?? "").trimEnd()} coming={coming} />;
+  const raw = (code.children ?? "").trimEnd();
+  return kind === "language-chart" ? (
+    <ChartBlock raw={raw} coming={coming} />
+  ) : (
+    <Mails raw={raw} coming={coming} />
+  );
 }
 
 // Held here: made anew for each letter that comes, they would have every block built again.
@@ -42,6 +49,12 @@ const COMPONENTS: Components = {
     ) : (
       <span>{children}</span>
     ),
+  // One that is wider than its place scrolls in it, and else it can be as wide as that.
+  table: ({ children }) => (
+    <div className="table">
+      <table>{children}</table>
+    </div>
+  ),
   // A reply never loads a remote image on its own; the alt text stands in.
   img: ({ alt }) => <span>{alt}</span>,
 };

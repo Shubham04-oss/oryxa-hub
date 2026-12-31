@@ -1,0 +1,80 @@
+// What in the person's mail needs them: a card for each, with whom it is from and what it wants, and under
+// them how many can wait. The agent writes it as a `mail` block in its reply (data/mails.ts).
+import { useContext, useId, useState } from "react";
+import { mailsIn, saysOf } from "../data/mails.ts";
+import { initial } from "../parts/people.tsx";
+import { Paper } from "../parts/stamp.tsx";
+import { useShared } from "../shared.tsx";
+import { Button, Icon } from "../ui.tsx";
+import { AroundIt } from "./result.tsx";
+
+export function Mails({ raw, coming }: { raw: string; coming?: boolean }) {
+  const { write } = useContext(AroundIt);
+  const { faces } = useShared();
+  const [open, setOpen] = useState(false);
+  const moreId = useId();
+  const found = mailsIn(raw);
+  // While it is still being written there is nothing to read yet, and nothing jumps once there is.
+  if (!found && coming) return <div className="mails-coming" aria-hidden="true" />;
+  if (!found) return <pre>{raw}</pre>;
+  const team = new Set([...faces.values()].map(({ name }) => name.toLowerCase()));
+  const { mails, rest } = found;
+  return (
+    <section aria-label="Mail that needs you">
+      <ul className="mails">
+        {mails.map((mail, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two mails can say the same.
+          <li key={index} className="mail">
+            <header>
+              <div>
+                <p className="mail-from cut">{mail.from}</p>
+                {mail.at && <p className="mail-at">{mail.at}</p>}
+              </div>
+              <Paper size="s" tint={team.has(mail.from.toLowerCase()) ? 1 : "none"}>
+                <span className="stamp-inner mail-letter">{initial(mail.from)}</span>
+              </Paper>
+            </header>
+            <p className="mail-needs selectable">{mail.needs}</p>
+            {(write || mail.by) && (
+              <footer>
+                {write && (
+                  <Button
+                    kind={index ? "quiet" : "do"}
+                    size={34}
+                    aria-label={`${mail.act === "answer" ? "Answer" : "Look at the mail from"} ${mail.from}`}
+                    onClick={() => write(saysOf(mail))}
+                  >
+                    {mail.act === "answer" ? "Answer" : "Look"}
+                  </Button>
+                )}
+                {mail.by && <span className="mail-by cut">{mail.by}</span>}
+              </footer>
+            )}
+          </li>
+        ))}
+      </ul>
+      {rest && (
+        <div className="mails-rest">
+          {rest.what ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={moreId}
+              onClick={() => setOpen(!open)}
+            >
+              <span>{rest.count} more can wait</span>
+              <Icon name="chevron" size={14} pen={2.2} />
+            </button>
+          ) : (
+            <p className="mails-count">{rest.count} more can wait</p>
+          )}
+          {open && (
+            <p id={moreId} className="mails-what">
+              {rest.what}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

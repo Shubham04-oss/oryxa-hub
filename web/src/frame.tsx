@@ -45,6 +45,7 @@ import { FilesTool, filesOf } from "./files.tsx";
 import { askFind, Find } from "./find.tsx";
 import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
+import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
 import {
   PanelProvider,
@@ -543,6 +544,7 @@ function Window(props: FrameProps) {
         unseen={unseen}
         onOlder={props.onOlder}
         chatId={shownChat}
+        frame={frame}
         timeZone={props.timeZone}
       />
     ),
@@ -676,7 +678,9 @@ function Window(props: FrameProps) {
   );
   return (
     <OpenAgent value={{ character: agent.character, state }}>
-      <PlanProvider value={plan}>{app}</PlanProvider>
+      <NowProvider value={{ frame, chats, stateOf, reachable }}>
+        <PlanProvider value={plan}>{app}</PlanProvider>
+      </NowProvider>
     </OpenAgent>
   );
 }
