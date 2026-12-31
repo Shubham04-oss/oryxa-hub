@@ -418,9 +418,9 @@ export function refuseWithoutMac(request: Request, caller: SessionAuthContext | 
  */
 const postRest =
   (person: Person, { attachSession }: SessionContext): PostRest =>
-  ({ session, turn, app, text }) => {
+  ({ session, turn, app, text, broke }) => {
     const caller = callerOf(person);
-    const rest = { mac_seat: app, mac_rest_for: turn };
+    const rest = { mac_seat: app, mac_rest_for: turn, ...(broke && { mac_rest_broke: "yes" }) };
     const auth = { ...caller, attributes: { ...caller.attributes, ...rest } };
     // ponytail: tried once, so a database that is down just then loses it, and the person asks again.
     attachSession(session)

@@ -534,8 +534,9 @@ replaces that of 25 December. So a brief needs their Mac app open:
   What it had said is kept in the chat's own state (`pausedBrief`), as eve shows a hook only the turn that
   settles by then.
 - **One that broke off,** as with Claude signed out or the plan used up, did not work: it is `failed`, not
-  sent, and its chat says why. A known limit: a rest does not say how it ended, so one that broke off after a
-  sleep is kept with what it has.
+  sent, and its chat says why. A rest that broke off says so itself (`mac_rest_broke`).
+- **A known limit:** if they write in its chat while it is paused, its rest is dropped as in any chat, and
+  Today shows no brief that day.
 
 The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
 `stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing

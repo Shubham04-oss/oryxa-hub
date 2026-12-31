@@ -690,7 +690,7 @@ function restOf(
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
     const whole = [text, end || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
-    mac.rest({ session, turn, app, text: whole });
+    mac.rest({ session, turn, app, text: whole, broke: words !== "" });
   };
   // ponytail: its steps are not shown, and its questions are words and no card, since eve's
   // `reply()` posts text alone.

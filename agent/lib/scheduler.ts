@@ -1132,9 +1132,13 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
    * Processes one SQS FIFO schedule tick with Postgres exactly-once claiming.
    * Returns a settled outcome when the SQS message should be deleted, or throws on transient error
    * so SQS FIFO redelivers up to `maxReceiveCount = 5` -> DLQ. One that is `waiting` for the person's
-   * Mac is off the queue too, and `deliverWaiting` processes it again.
+   * Mac is off the queue too, and `deliverWaiting` processes it again. One that fails is left as `onFail`.
    */
-  async processTick(tick: ScheduleTick, signal?: AbortSignal): Promise<TickOutcome> {
+  async processTick(
+    tick: ScheduleTick,
+    signal?: AbortSignal,
+    onFail: "failed" | "waiting" = "failed",
+  ): Promise<TickOutcome> {
     const scope = { orgId: tick.orgId, personId: tick.personId };
     const executionId = `tick:${tick.scheduledAt}`;
 
@@ -1244,7 +1248,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         await markOccurrenceStatus(scope, row.id, executionId, "skipped_disabled").catch(() => {});
         return "skipped_disabled";
       }
-      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, "claimed").catch(
+      // Only if claimed: one whose turn ran and failed has said so by now, and must not run again.
+      await markOccurrenceStatus(scope, row.id, executionId, onFail, undefined, "claimed").catch(
         () => {},
       );
       throw error;
@@ -1265,31 +1270,32 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       const { personId } = person;
       console.error("scheduler: waiting not run", { id, personId, error: errorName(error) });
     };
-    const due = await transaction(scope, (query) =>
-      query<{ id: string; name: string; collection: string; execution_id: string }>(
-        `select s.id, s.name, s.collection, o.execution_id
+    const due = await transaction(scope, async (query) => {
+      // Before the newest runs, so that a second Mac that comes meanwhile takes none of them for it.
+      await query(
+        `update schedule_occurrence o set status = 'skipped_missed', updated_at = now()
+          where o.execution_id like 'tick:%' and o.status = 'waiting' and exists (
+            select 1 from schedule_occurrence n
+             where n.schedule_id = o.schedule_id and n.execution_id like 'tick:%'
+               and n.status in ('waiting', 'claimed') and n.scheduled_at > o.scheduled_at)`,
+      );
+      return query<{ id: string; name: string; collection: string; execution_id: string }>(
+        `select distinct on (s.id) s.id, s.name, s.collection, o.execution_id
            from schedule_occurrence o join schedule s on s.id = o.schedule_id
           where o.execution_id like 'tick:%' and o.status in ('waiting', 'claimed')
-          order by o.scheduled_at desc`,
-      ),
-    ).catch((error) => {
+          order by s.id, o.scheduled_at desc`,
+      );
+    }).catch((error) => {
       failed(error);
       return [];
     });
-    const newest = new Set<string>();
     for (const { id, name, collection, execution_id } of due) {
-      const mark = (status: OccurrenceStatus, onlyIf: OccurrenceStatus) =>
-        markOccurrenceStatus(scope, id, execution_id, status, undefined, onlyIf);
       const scheduledAt = execution_id.slice("tick:".length);
-      const run = newest.has(id)
-        ? mark("skipped_missed", "waiting")
-        : this.processTick({ ...scope, scheduleId: id, name, collection, scheduledAt });
-      newest.add(id);
-      await run.catch(async (error) => {
-        failed(error, id);
-        // After the last try it stays `failed`, and Today says that it did not work.
-        if (tries > 1) await mark("waiting", "failed").catch(() => {});
-      });
+      const tick = { ...scope, scheduleId: id, name, collection, scheduledAt };
+      // After the last try it stays `failed`, and Today says that it did not work.
+      await this.processTick(tick, undefined, tries > 1 ? "waiting" : "failed").catch((error) =>
+        failed(error, id),
+      );
     }
     if (again && tries > 1)
       setTimeout(

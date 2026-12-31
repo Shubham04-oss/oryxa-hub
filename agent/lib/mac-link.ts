@@ -197,9 +197,16 @@ type Owner = { readonly orgId: string; readonly personId: string };
 export type Heard = Up | { type: "asleep" } | { type: "lost" };
 /**
  * Posts the rest of a paused reply as a turn of its own, which calls no model. `turn` is the one that
- * paused, under eve's own id, not the name the Mac knows it by. Never throws.
+ * paused, under eve's own id, not the name the Mac knows it by. `broke`: it broke off, and its text says
+ * why. Never throws.
  */
-export type PostRest = (rest: { session: string; turn: string; app: Seat; text: string }) => void;
+export type PostRest = (rest: {
+  session: string;
+  turn: string;
+  app: Seat;
+  text: string;
+  broke: boolean;
+}) => void;
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
 type Line = {
   macKey: string;

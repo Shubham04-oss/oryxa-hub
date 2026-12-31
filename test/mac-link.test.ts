@@ -1263,7 +1263,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const { body } = await dial({ cookie, "x-oryxa-mac": KEY }, undefined, { attachSession });
     macOn(body as never);
     const rest = { session: "ses_a", turn: "turn_1", app: "claude", text: "rd." } as const;
-    askMac(person, turnStep(), () => {}).rest(rest);
+    askMac(person, turnStep(), () => {}).rest({ ...rest, broke: false });
     assert.deepEqual(attached, ["ses_a"]);
     const [[text, options] = []] = reply.mock.calls.map((call) => call.arguments);
     assert.equal(text, "rd.");
@@ -1273,10 +1273,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     };
     assert.deepEqual(personOf(auth), person);
     assert.deepEqual(
-      [auth.attributes.mac_seat, auth.attributes.mac_rest_for],
-      ["claude", "turn_1"],
+      [auth.attributes.mac_seat, auth.attributes.mac_rest_for, auth.attributes.mac_rest_broke],
+      ["claude", "turn_1", undefined],
     );
     assert.equal(idempotencyKey, "mac-rest:turn_1");
+    askMac(person, turnStep("turn_2"), () => {}).rest({ ...rest, turn: "turn_2", broke: true });
+    const more = reply.mock.calls[1]?.arguments[1] as { auth: SessionAuthContext };
+    assert.equal(more.auth.attributes.mac_rest_broke, "yes");
   });
 
   test("a request from elsewhere, or one already gone, never takes a live Mac's line", async () => {
@@ -2282,7 +2285,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "end", end: "done" });
     await settle();
     const whole = { session: "ses_a", turn: "turn_1", app: "claude" };
-    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good." }]);
+    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good.", broke: false }]);
     // It is over: the next line is asked for nothing.
     const next = wake();
     await settle();
@@ -2290,17 +2293,17 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {
-    for (const [said, end, text] of [
-      ["", { end: "done" }, "\n\nDone."],
-      ["rd.", { end: "failed" }, "rd.\n\nClaude could not finish this on your Mac."],
-      ["", { end: "limit" }, "\n\nYour Claude plan is used up for now."],
+    for (const [said, end, text, broke] of [
+      ["", { end: "done" }, "\n\nDone.", false],
+      ["rd.", { end: "failed" }, "rd.\n\nClaude could not finish this on your Mac.", true],
+      ["", { end: "limit" }, "\n\nYour Claude plan is used up for now.", true],
     ] as const) {
       const { wake, say, rests } = await asleep();
       wake();
       if (said) say({ type: "text", text: said });
       say({ type: "end", ...end });
       await waitFor(() => rests.length > 0);
-      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text }]);
+      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text, broke }]);
     }
     // Opened again, the app knows nothing of it.
     const { wake, rests } = await asleep();

@@ -22,8 +22,11 @@ async function keepBrief(
     const words = parts.map(({ value }) => value).join("\n");
     if (paused) pausedBrief.update(() => ({ turn: turnId, said: beforeSleep(words) }));
     const [first, ...others] = parts;
-    // As the Mac's own say it (agent/lib/mac-model.ts): it broke off, signed out or with the plan used up.
-    const isWhole = runs(view, { turnId }).at(-1)?.finishReason !== "other";
+    // As the Mac's own say it (agent/lib/mac-model.ts): it broke off, signed out or with the plan used up,
+    // or had no words after its last step. No model ran for a rest, so that one says it itself.
+    const isWhole =
+      runs(view, { turnId }).at(-1)?.finishReason !== "other" &&
+      !session.auth.current?.attributes.mac_rest_broke;
     await saveBriefTurnOutcome({
       ...{ person, sessionId: session.id, turnId, now },
       outcome: isWhole ? outcome : "failed",

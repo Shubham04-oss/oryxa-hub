@@ -417,6 +417,10 @@ describe("a morning brief", needsDatabase, () => {
     queue.push(tickOf(-2 / 60));
     const nap = await until("a fourth brief", () => mac.turns()[3]);
     await mac.say(nap, "- Pay invoice 4", null);
+    // And in a fifth, whose Claude is signed out by the time the Mac wakes.
+    queue.push(tickOf(-3 / 60));
+    const out = await until("a fifth brief", () => mac.turns()[4]);
+    await mac.say(out, "- Half of", null);
     await mac.leave();
     await db.superuser("update person set time_zone = 'Asia/Kolkata'");
 
@@ -486,6 +490,10 @@ describe("a morning brief", needsDatabase, () => {
     for (let n = 0; n < 3 && (await asleep()).length; n++)
       await until("it to pause", async () => !(await asleep()).length).catch(() => {});
     const awake = await macOn(url);
+    await awake.say(out, " it", "signed_out", 2);
+    await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
+    const [today5] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+    assert.equal(today5?.items[0]?.text, "All is well");
     await awake.say(nap, "2\n- Call Ada", "done", 2);
     const whole = await until("all of the brief", async () => {
       const rows = await db.superuser<{ items: { text: string }[] }>(
