@@ -2198,6 +2198,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
     ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
+    // No tool of an agent: the hub's own way to show what the app there asks.
+    "mac_prompt",
   ];
 
   test("the Mac is offered only the hub's tools on the list for it", async () => {
