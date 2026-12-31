@@ -793,7 +793,12 @@ export async function pickUp(
   const [session = "", turn = ""] = name.split(/\.(.*)/s);
   // The Mac wrote the name, so whose chat it is comes from the person's own rows.
   const [theirs] = await transaction(person, (query) =>
-    query("select 1 from conversation where session_id = $1", [session]),
+    query(
+      // Nothing more is heard of a job that was stopped while it paused.
+      `select 1 from conversation c where session_id = $1 and not exists
+         (select 1 from job where conversation_id = c.id and state = 'stopped' and ended_turn = $2)`,
+      [session, turn],
+    ),
   );
   // ponytail: a chat that can't be read just then loses its rest. Tried again, one that never can be
   // would hold up every other chat's words on that Mac.

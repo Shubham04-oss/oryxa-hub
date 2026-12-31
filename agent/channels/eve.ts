@@ -23,7 +23,7 @@ import {
   sessionOf,
 } from "#lib/hub-routes.ts";
 import { answerAsk, putBack } from "#lib/inbox.ts";
-import { atJobsSeat } from "#lib/job.ts";
+import { atJobsSeat, stopByWord } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
@@ -111,12 +111,23 @@ const NOT_ASKED = {
   error: "Nothing waits for this answer any more.",
 };
 
+/** To summing up a job's own chat, which our cloud's model would do for money. */
+const NOT_SUMMED = {
+  ok: false,
+  code: "job_not_compacted",
+  error: "A job's own chat is not summed up.",
+};
+
 /** To a first message for a chat that has begun: sent again, it would begin a second one. */
 const BEGUN = {
   ok: false,
   code: "session_recorded",
   error: "This conversation already has its session.",
 };
+
+type Message = Parameters<NonNullable<Parameters<typeof eveChannel>[0]["onMessage"]>>[1];
+/** What a message says, without its files. */
+const wordsIn = (message: Message) => (typeof message === "string" ? message : textIn(message));
 
 /** Peeks a JSON object body without consuming the original Request stream. */
 async function peekJsonObject(request: Request): Promise<Record<string, unknown> | null> {
@@ -198,7 +209,9 @@ export function guardEveRoutes(
           const { chat } = chatOf(request);
           if (!person || !chat) return route.handler(request, args);
           return oneAtATime(`${person.personId} ${chat}`, async () => {
-            if (await sessionOf(person, chat)) return Response.json(BEGUN, { status: 409 });
+            // A job's the hub begins itself, also one that is still in line.
+            if (caller.attributes.in_job || (await sessionOf(person, chat)))
+              return Response.json(BEGUN, { status: 409 });
             const response = await route.handler(request, args);
             await keepSession(response, person, chat, args.waitUntil);
             return response;
@@ -212,6 +225,7 @@ export function guardEveRoutes(
         async handler(request, args) {
           const caller = await routeAuth(request, auth);
           if (caller instanceof Response) return caller;
+          if (caller.attributes.in_job) return Response.json(NOT_SUMMED, { status: 409 });
           const no = await refusal(request, caller);
           if (no) return no;
           return route.handler(request, args);
@@ -232,7 +246,13 @@ export function guardEveRoutes(
             !("answers" in body) &&
             ((typeof body.message === "string" && body.message.length > 0) ||
               (Array.isArray(body.message) && body.message.length > 0));
-          if (hasMessage) return no;
+          if (hasMessage) {
+            // No agent reads it, and it holds all the same.
+            const person = personOf(caller);
+            const { session } = chatOf(request);
+            if (person) await stopByWord(person, session, wordsIn(body.message as Message));
+            return no;
+          }
           let refused: Response | undefined;
           const attachSession: RouteHandlerArgs["attachSession"] = (sessionId) => {
             const session = args.attachSession(sessionId);
@@ -304,11 +324,15 @@ const base = eveChannel({
   // a genuinely open interaction on a running turn still work while the agent is off or the Mac away.
   async onMessage(ctx, message) {
     const caller = defaultEveAuth(ctx);
-    await refuseMessage(ctx.eve.request, caller);
+    const { request } = ctx.eve;
+    await refuseMessage(request, caller);
     // The page would not draw it, and their agent would take it for the hub's.
-    const text = typeof message === "string" ? message : textIn(message);
+    const text = wordsIn(message);
     if (text.startsWith(FROM_JOB)) throw refuse(400, "invalid_message", NOT_THEIRS);
-    return withNews(caller);
+    const person = personOf(caller);
+    const stopped = person && (await stopByWord(person, chatOf(request).session, text));
+    const { auth, context = [] } = await withNews(caller);
+    return { auth, context: [...context, ...(stopped ? [stopped] : [])] };
   },
 });
 

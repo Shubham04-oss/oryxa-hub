@@ -9,6 +9,7 @@ import {
   heardOf,
   isOfJob,
   isPosted,
+  isStopped,
   JOB,
   jobAsks,
   jobBegan,
@@ -52,8 +53,12 @@ export default defineHook({
       keep(ctx, async (person, session) => {
         const { view } = ctx;
         if (isLateAnswer(view, turnId) || isPosted(view, turnId)) return;
-        if (turn(view, turnId)?.metadata?.[JOB] !== undefined)
-          return jobBegan(person, session, ctx.session.schedule !== undefined);
+        if (turn(view, turnId)?.metadata?.[JOB] !== undefined) {
+          const began = await jobBegan(person, session, ctx.session.schedule !== undefined);
+          // Stopped after it was sent, and before eve took it up.
+          if (!began.length && (await isStopped(person, session))) ctx.cancel("stopped");
+          return;
+        }
         // Kept on the turn, so that its end is known for the job's after a restart too.
         if (await answersJob(person, session)) ctx.emitData(JOB, true);
       }),

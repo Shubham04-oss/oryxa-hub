@@ -34,6 +34,7 @@ export const onlyTells = (auth: SessionAuthContext | null | undefined) =>
 const LOOKS: Record<string, (input: { action?: unknown }) => boolean> = {
   read_file: () => true,
   document: ({ action }) => action === "read",
+  jobs: ({ action }) => action === "look",
 };
 
 /**

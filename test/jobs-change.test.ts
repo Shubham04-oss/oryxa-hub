@@ -1,0 +1,283 @@
+// A job that is corrected, stopped, looked at or answered (ORY-432), by the tool `jobs`, from its card or
+// in its own chat. As test/jobs-tool.test.ts, with which it could be one file: apart, they run side by side.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, describe, test } from "node:test";
+import { DO_JOB, FROM_AGENT } from "#lib/session-view.ts";
+import { type Turn, until } from "./eve-hub.ts";
+import { needsDatabase } from "./hub-db.ts";
+import { HOTELS, type JobHub, jobHub, resultsIn } from "./job-hub.ts";
+
+const saidIn = (turn: Turn) => turn.history.map(({ who, text }) => `${who}: ${text}`);
+
+describe("a job that goes on", needsDatabase, () => {
+  let jobs: JobHub;
+  before(async () => {
+    jobs = await jobHub();
+    await jobs.begin();
+  });
+  after(() => jobs?.close());
+  const it = (name: string, run: () => Promise<void>) =>
+    test(name, async (t) => {
+      t.after(() => t.passed || console.error(jobs.hub.printed()));
+      await run();
+    });
+  /** Has the main chat begin these, and end its reply. Gives the turn of each that began. */
+  async function begin(...titles: string[]) {
+    let step: { turn: string; at: number } = await jobs.asks(`Please do ${titles}`);
+    const works: Turn[] = [];
+    for (const title of titles) {
+      const input = { action: "start", title, brief: `Do ${title}.` };
+      step = await jobs.call(step, "jobs", input);
+      works.push(await jobs.mac.next(title));
+    }
+    await jobs.mac.say(step, "On it.");
+    return works as [Turn, ...Turn[]];
+  }
+  /** What the main chat's agent is answered to one more call, in a reply of its own. */
+  async function ask(wrote: string, input: object) {
+    const done = await jobs.call(await jobs.asks(wrote), "jobs", input as never);
+    await jobs.mac.say(done, "All right.");
+    return done.output as { [key: string]: unknown };
+  }
+  const post = async (path: string, input: object) => {
+    const response = await jobs.hub.post(path, input);
+    return { status: response.status, body: (await response.json()) as { stopped?: string[] } };
+  };
+  const stopsOf = ({ turn }: { turn: string }) =>
+    jobs.mac.downs.some((down) => down.type === "stop" && down.turn === turn);
+  const open = async () => (await jobs.hub.read<{ open: { id: string }[] }>("inbox")).open;
+
+  it("a correction interrupts it, and only the corrected result is told", async () => {
+    const [work] = await begin("Hotels");
+    await jobs.mac.tell(work, [{ type: "text", text: "In Lisbon there is Alma" }]);
+    const { id, session } = await jobs.jobOf("Hotels");
+    const told = await ask("Porto, not Lisbon", { action: "tell", id, words: "Look in Porto." });
+    assert.deepEqual(told, { id, title: "Hotels", state: "working" });
+    assert.ok(stopsOf(work));
+    const again = await jobs.mac.next("the correction");
+    assert.equal(again.session, session);
+    assert.equal(again.text, DO_JOB);
+    const said = saidIn(again);
+    assert.ok(said.some((line) => line.startsWith("agent: ") && line.includes("there is Alma")));
+    assert.ok(said.includes("person: Porto, not Lisbon"));
+    assert.equal(said.at(-1), `agent: ${FROM_AGENT}\n\nLook in Porto.`);
+    await jobs.jobIs("Hotels", { state: "working" });
+    await jobs.mac.say(again, "In Porto there is Flor.");
+    assert.match(await jobs.told("Hotels"), /ended="done">\nIn Porto there is Flor\.\n/);
+    await jobs.nothingComes("it was told once");
+
+    // One that has ended goes on, and that is told too.
+    const next = await ask("Is it quiet?", { action: "tell", id, words: "Is Flor quiet?" });
+    assert.partialDeepStrictEqual(next, { id, state: "working" });
+    const more = await jobs.mac.next("the next step");
+    assert.equal(more.session, session);
+    await jobs.mac.say(more, "Flor is quiet.");
+    assert.match(await jobs.told("Hotels"), /\nFlor is quiet\.\n/);
+  });
+
+  it("a correction to one that asks closes the question, and one in line has it from the start", async () => {
+    const [one, two, three] = await begin("First", "Second", "Third");
+    const line = await ask("And a fourth", { action: "start", title: "Fourth", brief: "Do it." });
+    assert.equal(line.state, "in_line");
+    const added = { action: "tell", id: line.id, words: "By noon." };
+    assert.partialDeepStrictEqual(await ask("By noon", added), { state: "in_line" });
+
+    // That frees its place, and the one in line begins.
+    await jobs.ask(one, "Which one?");
+    await until("the question", async () => (await open()).length === 1);
+    const fourth = await jobs.mac.next("the one in line");
+    const said = saidIn(fourth);
+    assert.match(said.at(-1) ?? "", /Do it\.\s+Added since:\s+By noon\.$/);
+    assert.ok(
+      said.some((line) => line.startsWith("person: And a fourth") && line.includes("By noon")),
+    );
+
+    const { id } = await jobs.jobOf("First");
+    await ask("The blue one", { action: "tell", id, words: "Take the blue one." });
+    assert.deepEqual(await open(), []);
+    const blue = await jobs.mac.next("the correction");
+    for (const turn of [blue, two, three, fourth]) if (turn) await jobs.mac.say(turn, "Done it.");
+    const main = await jobs.mac.next("the main chat to be told");
+    await jobs.mac.say(main, "All done.");
+    for (const title of ["First", "Second", "Third", "Fourth"]) await jobs.isTold(title);
+  });
+
+  it("stop ends it for good: nothing more is begun or told, and a yes after it changes nothing", async () => {
+    const [one, two] = await begin("Letter", "Calendar");
+    assert.ok(two);
+    const card = {
+      type: "call",
+      call: "c1",
+      tool: "change_profile",
+      input: { name: "Eva" },
+    } as const;
+    assert.equal(await jobs.mac.tell(two, [card]), 200);
+    const [asked] = await until("the card", async () => {
+      const cards = await open();
+      return cards.length === 1 && cards;
+    });
+    const { id } = await jobs.jobOf("Letter");
+    const began = performance.now();
+    assert.deepEqual(await ask("Stop the letter", { action: "stop", id }), {
+      stopped: [{ id, title: "Letter" }],
+    });
+    assert.ok(performance.now() - began < 5_000);
+    assert.ok(stopsOf(one));
+    await jobs.jobIs("Letter", { state: "stopped", why: null });
+    // Only that one, and again it stops nothing.
+    await jobs.jobIs("Calendar", { state: "asking" });
+    assert.deepEqual(await ask("Stop it", { action: "stop", id }), { stopped: [] });
+
+    // From its card, as the web app does.
+    const other = (await jobs.jobOf("Calendar")).id;
+    assert.deepEqual(await post("jobs/stop", { id: other }), {
+      status: 200,
+      body: { ok: true, stopped: [other] },
+    });
+    assert.deepEqual((await post("jobs/stop", { id: other })).body.stopped, []);
+    assert.partialDeepStrictEqual(await post("jobs/stop", { id: randomUUID() }), {
+      status: 404,
+      body: { code: "job_not_found" },
+    });
+    assert.equal((await post("jobs/stop", { id: other, chat: other })).status, 400);
+    const late = await jobs.hub.post(`inbox/${asked?.id}`, { optionId: "approve" });
+    assert.deepEqual(await late.json(), { ok: true, status: "already" });
+    await jobs.nothingComes("they are over");
+    const { profile } = await jobs.hub.read<{ profile: { name: string } }>("profile");
+    assert.notEqual(profile.name, "Eva");
+    await jobs.jobIs("Calendar", { state: "stopped" });
+
+    // A next step begins it again.
+    await ask("Go on with the letter after all", { action: "tell", id, words: "Go on." });
+    await jobs.mac.say(await jobs.mac.next("the next step"), "Written.");
+    await jobs.told("Letter");
+  });
+
+  it("the word stop alone stops all of a chat's jobs before any agent reads it", async () => {
+    await begin("Alpha", "Beta");
+    // Any other words are for the agent to read.
+    for (const words of ["don't stop", "stop the hotel one"])
+      await jobs.mac.say(await jobs.asks(words), "All right.");
+    await jobs.jobIs("Alpha", { state: "working" });
+    await jobs.jobIs("Beta", { state: "working" });
+    const turn = await jobs.asks("Stop.");
+    assert.equal((await jobs.jobOf("Alpha")).state, "stopped");
+    assert.equal((await jobs.jobOf("Beta")).state, "stopped");
+    assert.equal(turn.text, "Stop.");
+    assert.ok(
+      saidIn(turn).some((line) => line.startsWith("agent: ") && /"Alpha","Beta"/.test(line)),
+    );
+    await jobs.mac.say(turn, "Stopped both.");
+
+    // In its own chat it is that one, and also where the message itself is refused.
+    await begin("Gamma");
+    await begin("Delta");
+    const { session } = await jobs.jobOf("Gamma");
+    assert.equal((await jobs.hub.write(session, "stop")).status, 202);
+    await jobs.jobIs("Gamma", { state: "stopped" });
+    await jobs.nothingComes("the word did what it says, as the button does");
+    await jobs.jobIs("Delta", { state: "working" });
+    await jobs.sleep();
+    assert.equal((await jobs.hub.write((await jobs.main()).session, "STOP!")).status, 409);
+    await jobs.jobIs("Delta", { state: "stopped" });
+    await jobs.wake();
+    await jobs.nothingComes("all of them are stopped");
+  });
+
+  it("a look says how it stands and what it said, also while it tells of one", async () => {
+    const [work] = await begin("Prices");
+    await jobs.mac.tell(work, [
+      { type: "text", text: "Two of three so far." },
+      { type: "step", step: "s1", kind: "command", text: "ls" },
+    ]);
+    const { id } = await jobs.jobOf("Prices");
+    assert.partialDeepStrictEqual(await ask("How far is it?", { action: "look", id }), {
+      ...{ id, title: "Prices", state: "working" },
+      words: "Two of three so far.",
+    });
+    assert.partialDeepStrictEqual(await ask("And that?", { action: "look", id: randomUUID() }), {
+      status: "refused",
+    });
+    const long = `${"All of them. ".repeat(2_000)}The end.`;
+    assert.equal(
+      await jobs.mac.tell(
+        work,
+        [
+          { type: "text", text: long },
+          { type: "end", end: "done" },
+        ],
+        3,
+      ),
+      200,
+    );
+    const told = await jobs.mac.next("the main chat to be told");
+    assert.match(resultsIn(told), /\(cut short\)\n<\/job>$/);
+    const seen = await jobs.call(told, "jobs", { action: "look", id });
+    const { words } = seen.output as { words: string };
+    assert.ok(words.length > 19_000 && words.length <= 20_020);
+    // It only tells, so it begins nothing and stops nothing.
+    const no = await jobs.call(seen, "jobs", { action: "stop", all: true });
+    assert.match(String(no.output), /^You are only telling them/);
+    await jobs.mac.say(no, "Here are the prices.");
+    await jobs.isTold("Prices");
+  });
+
+  it("whatever window they answer in, its own plan goes on with it, and no page changes its chat", async () => {
+    const [work] = await begin("Trip");
+    await jobs.ask(work, "Which town?");
+    const { id, session } = await jobs.jobIs("Trip", { state: "asking" });
+    assert.equal((await jobs.hub.write(session, "Pune", "cloud")).status, 202);
+    const answer = await jobs.mac.next("their answer");
+    assert.deepEqual([answer.app, answer.work, answer.text], ["claude", "cloud", "Pune"]);
+    await jobs.mac.say(answer, "One hotel in Pune.");
+    await jobs.told("Trip");
+    // Also once it is over, since the seat is the chat's.
+    assert.equal((await jobs.hub.write(session, "Thanks", "cloud")).status, 202);
+    await jobs.mac.say(await jobs.mac.next("their thanks"), "You are welcome.");
+
+    const { url, headers } = jobs.hub;
+    const compact = { method: "POST", headers, body: "{}" };
+    assert.equal((await fetch(`${url}/eve/v1/session/${session}/compact`, compact)).status, 409);
+    await jobs.hub.db.superuser(`update conversation set session_id = null where id = '${id}'`);
+    const first = { ...compact, headers: { ...headers, "x-oryxa-chat": id } };
+    const body = JSON.stringify({ message: "Begin" });
+    assert.equal((await fetch(`${url}/eve/v1/session`, { ...first, body })).status, 409);
+    const own = { method: "PATCH", headers, body: JSON.stringify({ session: "session_other" }) };
+    assert.equal((await fetch(`${url}/eve/v1/hub/conversations/${id}`, own)).status, 409);
+    await jobs.hub.db.superuser(
+      `update conversation set session_id = '${session}' where id = '${id}'`,
+    );
+    assert.deepEqual(jobs.hub.asked, []);
+  });
+
+  it("an answer from the Inbox goes to its own plan, once", async () => {
+    for (const title of ["Dinner", HOTELS]) {
+      // The second is a scheduled task's.
+      const work = title === HOTELS ? await jobs.run(HOTELS) : (await begin(title))[0];
+      await jobs.ask(work, "For how many?");
+      await jobs.jobIs(title, { state: "asking" });
+      const [item] = await until("the question", async () => {
+        const items = await open();
+        return items.length === 1 && items;
+      });
+      const path = `inbox/${item?.id}`;
+      await jobs.sleep();
+      assert.partialDeepStrictEqual(await post(path, { text: "Four" }), {
+        status: 409,
+        body: { code: "mac_not_connected" },
+      });
+      assert.equal((await open()).length, 1);
+      await jobs.wake();
+      const both = await Promise.all([post(path, { text: "Four" }), post(path, { text: "Four" })]);
+      assert.deepEqual(both.map(({ body }) => (body as { status?: string }).status).sort(), [
+        ...["already", "ok"],
+      ]);
+      const answer = await jobs.mac.next("their answer");
+      assert.deepEqual([answer.app, answer.text], ["claude", "Four"]);
+      await jobs.mac.say(answer, "A table for four.");
+      await jobs.told(title);
+    }
+    assert.deepEqual(jobs.hub.asked, []);
+  });
+});

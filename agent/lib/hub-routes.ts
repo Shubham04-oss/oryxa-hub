@@ -28,7 +28,16 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
-import { checkJobs, checkJobsSoon, handOverAll, jobIn, jobsOf, moveOn } from "#lib/job.ts";
+import {
+  answerJob,
+  checkJobs,
+  checkJobsSoon,
+  handOverAll,
+  jobIn,
+  jobsOf,
+  moveOn,
+  stopJobs,
+} from "#lib/job.ts";
 import {
   browsesAt,
   deliver,
@@ -46,6 +55,7 @@ import { pickUp } from "#lib/mac-model.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
+import { FROM_JOB } from "#lib/session-view.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -366,12 +376,14 @@ export async function saveSession(
   waitUntil: Context["waitUntil"],
 ): Promise<void> {
   const saved = await transaction(person, async (query) => {
-    const [row] = await query<Pick<ConversationRow, "session_id">>(
-      "select session_id from conversation where id = $1 for update",
+    const [row] = await query<Pick<ConversationRow, "session_id"> & { kind: string }>(
+      "select session_id, kind from conversation where id = $1 for update",
       [id],
     );
     if (!row) throw conversationNotFound();
     if (row.session_id === session) return false;
+    // The hub begins a job's by itself: from a page it would be on whatever plan that window has.
+    if (row.kind === "job") throw refuse(409, "session_recorded", "A job begins by itself.");
     // One conversation is one eve session for life; another session is another conversation.
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
@@ -689,7 +701,22 @@ function answerIn(input: Record<string, unknown>): Given {
   if (!text.trim() || text.length > 4000 || CONTROL_IN_TEXT.test(text)) {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
+  // Their agent would take it for the hub's (agent/channels/eve.ts).
+  if (text.trim().startsWith(FROM_JOB))
+    throw refuse(400, "invalid_answer", "An answer can't begin like that.");
   return { text: text.trim() };
+}
+
+/** Which jobs to stop: one, or all of a chat's. */
+function stopIn(input: Record<string, unknown>): { id?: string; chat?: string } {
+  const [[key, value] = []] = Object.entries(input);
+  if (
+    (!strictKeys(input, ["id"]) && !strictKeys(input, ["chat"])) ||
+    typeof value !== "string" ||
+    !UUID.test(value)
+  )
+    throw refuse(400, "invalid_stop", "Say which job, or which chat's.");
+  return { [key as string]: value };
 }
 
 /** When the brief comes, or null to stop it, and the time zone of the computer it is set on. */
@@ -1020,6 +1047,18 @@ export function hubHandlers(
       return answer(200, { jobs: await jobsOf(person, id) });
     }),
 
+    /** Stops one job of theirs, or all that a chat asked for, and says which were open. */
+    stopJobs: route(async (request, person) => {
+      const asked = stopIn(await body(request));
+      if (asked.id) {
+        const id = asked.id;
+        if (!(await transaction(person, (query) => jobIn(query, id))))
+          throw refuse(404, "job_not_found", "There is no such job.");
+      }
+      const stopped = await stopJobs(person, asked);
+      return answer(200, { ok: true, stopped: stopped.map(({ id }) => id) });
+    }),
+
     /** Before each message: starts the conversation with its agent, or marks it active. */
     touchConversation: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
@@ -1058,7 +1097,9 @@ export function hubHandlers(
       const given = answerIn(await body(request));
       const id = params.id ?? "";
       if (!UUID.test(id)) throw refuse(404, "inbox_item_not_found", "Nothing like that waits.");
-      const status = await answerItem(person, id, given, attachSession, request.signal);
+      const status =
+        (await answerJob(person, id, given)) ??
+        (await answerItem(person, id, given, attachSession, request.signal));
       return answer(200, { ok: true, status });
     }),
 

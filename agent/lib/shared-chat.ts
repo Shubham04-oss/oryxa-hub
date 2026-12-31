@@ -34,6 +34,7 @@ const notTheirs = () =>
 const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
 const alreadyShared = () => refuse(409, "already_shared", "That chat is shared already.");
+const jobNotShared = () => refuse(409, "job_not_shared", "A job's own chat is not shared.");
 const mainNotShared = () => refuse(409, "main_not_shared", "The main chat is not shared.");
 /** Whether a chat `c` is the main one, or has a session of that one's, now or from before. */
 const IS_MAIN = `exists (select 1 from conversation m
@@ -211,6 +212,7 @@ export async function begin(
   if (!theirs) throw conversationNotFound();
   // It begins with words of the hub's, which would read as the person's.
   if (theirs.kind === "brief") throw refuse(409, "brief_not_shared", "A brief is not shared.");
+  if (theirs.kind === "job") throw jobNotShared();
   if (theirs.main) throw mainNotShared();
   const view = theirs.session_id && (await viewOf(attachSession(theirs.session_id), signal));
   if (view && activeTurn(view)) {
@@ -398,12 +400,13 @@ export async function sendAnswer(
 export const workIn = (person: Person, chat: string, conversation: string) =>
   changing(person, chat, async (query) => {
     await held(query, chat);
-    const [own] = await query<{ main: boolean }>(
-      `select ${IS_MAIN} from conversation c where id = $1`,
+    const [own] = await query<{ kind: string; main: boolean }>(
+      `select kind, ${IS_MAIN} from conversation c where id = $1`,
       [conversation],
     );
     if (!own) throw conversationNotFound();
     if (own.main) throw mainNotShared();
+    if (own.kind === "job") throw jobNotShared();
     await query(
       `insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
        values ($1, $2, $3, $4) on conflict (chat_id, person_id) do nothing`,
