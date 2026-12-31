@@ -187,7 +187,8 @@ describe("the agents", () => {
     ];
     await open({ chats }, "/chat/c2");
     await press("button", "Chats");
-    const listed = () => [...document.querySelectorAll(".session-title")].map((e) => e.textContent);
+    const listed = () =>
+      [...document.querySelectorAll(".chat-row-words > :first-child")].map((e) => e.textContent);
     expect(listed()).toEqual(["A train to Goa"]);
     await press("button", "Your agent Chief of staff", side());
     expect(listed()).toEqual(["Plan the offsite", "Whose agent is gone"]);
@@ -502,7 +503,8 @@ describe("what each is doing", () => {
       ready({ displayName: "Ada", inboxCount: 0, waiting: [], working: [], unseen });
     const dots = () =>
       [...document.querySelectorAll('[role=img][aria-label="Not seen yet"]')].map(
-        (dot) => dot.closest(".session")?.querySelector(".session-title")?.textContent,
+        (dot) =>
+          dot.closest(".chat-row")?.querySelector(".chat-row-words > :first-child")?.textContent,
       );
     const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "s1"), chat("c4", "a1")];
     const seen = (one: ReturnType<typeof ended>) =>
@@ -536,7 +538,7 @@ describe("what each is doing", () => {
       expect(dots()).toEqual(["c2", "c3"]);
       const pick = (id: string) =>
         act(async () =>
-          document.querySelector<HTMLElement>(`.session[href^="/chat/${id}"]`)?.click(),
+          document.querySelector<HTMLElement>(`.chat-row[href^="/chat/${id}"]`)?.click(),
         );
       await pick("c2");
       expect([says()[1], dots(), sent]).toEqual(["Scout Finished", ["c3"], [seen(one)]]);

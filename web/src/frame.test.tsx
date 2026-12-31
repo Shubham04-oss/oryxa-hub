@@ -110,7 +110,7 @@ describe("app frame", () => {
     const chats = [{ id: "c1", title: "Acme renewal", lastActive: new Date().toISOString() }];
     const page = await draw(frame({ chats, children: <Seen /> }), "/chat/c1");
     await press("button", "Chats");
-    const marked = () => page.querySelector(".session[aria-current]")?.textContent;
+    const marked = () => page.querySelector(".chat-row[aria-current]")?.textContent;
     expect(marked()).toContain("Acme renewal");
     // The tools are a chat's: the Inbox has none, and they are there again with the chat.
     await act(async () => go("/inbox"));
@@ -177,16 +177,6 @@ describe("app frame", () => {
     expect(order).not.toContain(-1);
     expect(page).not.toContain("Yesterday");
     expect(page).not.toContain("No chats yet.");
-  });
-
-  it("a day folds away and comes back", async () => {
-    const chats = [{ id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() }];
-    await draw(frame({ chats }), "/chat/c2");
-    await press("button", "Chats");
-    await press("button", "Today");
-    expect(tool()?.textContent).not.toContain("Acme renewal");
-    await press("button", "Today");
-    expect(tool()?.textContent).toContain("Acme renewal");
   });
 
   const fromMenu = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));

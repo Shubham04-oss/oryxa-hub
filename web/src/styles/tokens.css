@@ -77,6 +77,10 @@
   --postmark-faint: 1;
   --postmark-dated: 1;
 
+  /* A chart's third and fourth colour, after ink and grey (`--off`) */
+  --series-3: #4c8df0;
+  --series-4: #c08a10;
+
   /* The spot of colour in our drawings */
   --a-sky: #2b86ad;
   --a-pink: #bd5485;
@@ -207,6 +211,9 @@
   --postmark: var(--ink);
   --postmark-faint: 0.78;
   --postmark-dated: 0.72;
+
+  --series-3: #2f6fd6;
+  --series-4: #b56500;
 
   /* The spot of colour in our drawings */
   --a-sky: #9fe0ff;

@@ -82,6 +82,11 @@ describe.each(Object.entries(looks))("what is %s", (_, look) => {
     for (const ground of ["page", "raised"])
       expect(ratio(of("mute"), of(ground))).toBeGreaterThanOrEqual(3);
   });
+
+  it("shows each of a chart's four colours", () => {
+    for (const mark of ["ink", "off", "series-3", "series-4"])
+      expect(ratio(of(mark), of("raised")), mark).toBeGreaterThanOrEqual(3);
+  });
 });
 
 it("the window behind another can still be read", () => {
@@ -101,12 +106,12 @@ it("light says every colour that dark does", () => {
 });
 
 // The others join with the builder who redoes them.
-it.each(["ui", "parts", "frame", "tools", "box", "people", "home"])(
+it.each(["ui", "parts", "frame", "tools", "jobs", "box", "people", "home"])(
   "%s.css names colours and writes none out",
   (file) => {
     const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");
-    // A mask has no colour, only what it lets through, and the four of a chart are the chart's own.
-    const own = lines.filter((line) => !/--series:|mask/.test(line));
+    // A mask has no colour, only what it lets through.
+    const own = lines.filter((line) => !/mask/.test(line));
     expect(own.filter((line) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(line))).toEqual([]);
   },
 );

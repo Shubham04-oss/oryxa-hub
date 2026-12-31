@@ -55,6 +55,10 @@ export type Chat = {
   /** What eve has of it; none for one that nobody wrote in. */
   lines?: readonly Line[];
   jobs?: readonly Job[];
+  /** When the person asked for the job that it is. */
+  since?: string;
+  /** What comes of the next message in it, in place of a word: all of its lines by then, and its jobs. */
+  next?: { lines: readonly Line[]; jobs: readonly Job[] };
 };
 
 /** What the Mac app says, and what this person picked in it. */
@@ -209,10 +213,11 @@ export const FLIGHTS = job("flights", "Flights to Lisbon", ATLAS, {
 export const OFFICE = job("office", "Day office for six", ATLAS, { since: at("09:12") });
 
 /** A job's own chat, with what it did. */
-export const jobChat = ({ id, title, agent }: Job, lines: readonly Line[]): Chat => ({
+export const jobChat = ({ id, title, agent, since }: Job, lines: readonly Line[]): Chat => ({
   id,
   title,
   agent,
+  since,
   lastActive: at("10:41"),
   askedIn: MAIN,
   lines,
@@ -361,9 +366,7 @@ const REMEMBERED = [
 ];
 
 /** The document of the hotels job, which has the drawn words. */
-const HOTELS_TEXT = `12 to 14 March, for one person. Written by Atlas today at 10:52.
-
-**Hotel Alma is the best of the three.** It is quiet, ten minutes on foot from the office, and the cheapest once breakfast is counted in.
+const HOTELS_TEXT = `**Hotel Alma is the best of the three.** It is quiet, ten minutes on foot from the office, and the cheapest once breakfast is counted in.
 
 | Hotel | A night | To the office | Noise |
 | --- | --- | --- | --- |
@@ -731,14 +734,14 @@ const no = (status: number, code: string): Answer => ({
 });
 
 const nowIn = (w: World) => new Date(w.now).toISOString();
-const oneChat = ({ id, title, agent, lastActive, main, earlier = [], askedIn, lines }: Chat) => ({
+const oneChat = ({ id, title, agent, lastActive, lines, ...more }: Chat) => ({
   id,
   title,
   agent,
   lastActive,
   session: lines?.length ? `s-${id}` : null,
-  ...(main && { main, earlier }),
-  ...(askedIn && { askedIn }),
+  ...(more.main && { main: more.main, earlier: more.earlier ?? [] }),
+  ...(more.askedIn && { askedIn: more.askedIn, job: { title, since: more.since } }),
 });
 
 /** The name of the agent whose chat it is. */
@@ -837,7 +840,9 @@ function hear(w: World, session: string, words: string): Answer {
   const lines = chat.lines ?? [];
   const n = startedIn(lines);
   const now = nowIn(w);
-  chat.lines = [...lines, ...chats.answerTo(words, n.length, now)];
+  chat.lines = chat.next?.lines ?? [...lines, ...chats.answerTo(words, n.length, now)];
+  chat.jobs = chat.next?.jobs ?? chat.jobs;
+  chat.next = undefined;
   chat.lastActive = now;
   return ok({ ok: true, sessionId: session, deliveryId: `d${n.length}` });
 }

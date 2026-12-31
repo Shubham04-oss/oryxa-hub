@@ -622,33 +622,10 @@
   background: var(--raised);
 }
 
-.job-ask {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .mac-status {
   padding: 0 6px;
   font: var(--type-caption);
   color: var(--mute);
-}
-
-/* From a job's own chat. */
-.job-back {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 4px;
-  align-items: center;
-  width: fit-content;
-  margin-left: var(--column-x);
-  padding: 8px 0;
-  font: var(--type-label);
-  color: var(--mute);
-}
-
-.job-back:hover {
-  color: var(--ink);
 }
 
 /* What waits or went wrong, on the message box (box.css). */

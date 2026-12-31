@@ -1,7 +1,7 @@
 // Chat with one of the person's agents: a new one starts with the box and their day under it, an open one is
 // its messages with the box under them. What the agent asks the person stands at the end of them, or on the
 // box where a tool lies over the chat.
-import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Client,
   ClientError,
@@ -84,7 +84,7 @@ import {
 import { frameChanged, hubReachable, loadTimeZone, useTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import { type OpenItem, withTickets } from "../data/inbox.ts";
-import { type Jobs, useJobs } from "../data/jobs.ts";
+import { isOpen, type Jobs, useJobs } from "../data/jobs.ts";
 import {
   latestMacStatus,
   MAC_PROMPT_TOOL,
@@ -124,7 +124,16 @@ import { type Day, DayLine, DayPick, dayName, dayOf } from "../days.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { FilesTool, filesOf } from "../files.tsx";
-import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
+import {
+  briefIn,
+  type JobAsks,
+  JobCards,
+  JobNews,
+  JobNote,
+  JobsAtWork,
+  JobsHeard,
+  placesOf,
+} from "../job-card.tsx";
 import { BrowserSmall } from "../mac-browser.tsx";
 import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
@@ -1556,6 +1565,7 @@ export function Conversation(props: {
         jobs={jobs}
         session={agent.session?.sessionId}
         askedIn={saved.askedIn}
+        askedAt={saved.job?.since}
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
@@ -2197,6 +2207,19 @@ export const askedBy = (item: OpenItem): Asked => ({
     : undefined,
 });
 
+/** A question that takes one of a few words, as a job asks it. Whatever takes more is drawn whole. */
+function yesOrNo(item: OpenItem): JobAsks | undefined {
+  const { options: all } = item;
+  if (item.ask || item.macPrompt || item.freeform || !all.length || all.length > 2) return;
+  if (all.some(({ description, ticket }) => description || ticket)) return;
+  const asked = askedBy(item);
+  const options = item.options.map((one) => ({
+    ...one,
+    label: actLabel(one, item.tool ?? undefined),
+  }));
+  return { ...wordsOf(asked), options };
+}
+
 /** What an item of the Inbox asks, wherever that is shown. */
 export function ItemQuestion(props: {
   item: OpenItem;
@@ -2329,8 +2352,9 @@ type ChatViewProps = {
   jobs?: Jobs;
   /** eve's, of `messages`. */
   session?: string;
-  /** The chat that asked for this one, which is a job's. */
+  /** The chat that asked for this one, which is a job's, and when. */
   askedIn?: string;
+  askedAt?: string;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -2476,12 +2500,13 @@ export function ChatView(props: ChatViewProps) {
     const then = turnId === undefined ? undefined : props.switchedTo?.(turnId);
     // What did not work is said once the reply is over, and only as long as it is the last word.
     const lost = isLive(message) || message.role === "user" ? undefined : lostIn(message.parts);
-    // A job that it started has its card under the reply, which says more than that it did.
-    const hasJob = jobs?.list.some(
-      (job) => job.askedTurn === turnId && job.askedSession === props.session,
-    );
+    // A job that it started has a card, or is behind the message box, which says more than that it did.
+    const hasJob = (id: unknown) =>
+      jobs?.list.some(
+        (job) => job.id === id || (job.askedTurn === turnId && job.askedSession === props.session),
+      );
     const starts = message.parts.flatMap((part) =>
-      hasJob && startsJob(part) ? [part.callId] : [],
+      startsJob(part) && hasJob(field(part.output, "id")) ? [part.callId] : [],
     );
     const row = toolRow(message.parts, isLive(message), {
       byYou,
@@ -2559,12 +2584,10 @@ export function ChatView(props: ChatViewProps) {
       onAnswer={(given) => jobs?.answer(item, given)}
     />
   );
-  const jobCards = (message?: EveMessage) =>
-    jobs
-      ? (places.get(message) ?? []).map((job) => (
-          <JobCard key={job.id} job={job} jobs={jobs} question={question} />
-        ))
-      : [];
+  const jobCards = (message?: EveMessage) => {
+    const list = jobs && places.get(message);
+    return list ? [<JobCards key="jobs" list={list} jobs={jobs} />] : [];
+  };
   // One that is caught up on as it opens may still bring the reply that they belong under. After that
   // they stay, with what is typed in them.
   const [isRead, setIsRead] = useState(!props.resuming);
@@ -2587,9 +2610,11 @@ export function ChatView(props: ChatViewProps) {
   const answered = front && ["sending", "sent", "already"].includes(props.answers[front.id]);
   const canSayInstead =
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
+  const hasJobs = atEnd.length > 0 || !!jobs?.list.some(isOpen);
   const isEmpty =
-    !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd.length;
-  const isNew = props.start || (isEmpty && !props.earlier);
+    !messages.length && !held.length && !prompts.length && !props.resuming && !hasJobs;
+  // A job has its name from the start, also while it waits in line and has nothing in it yet.
+  const isNew = props.start || (isEmpty && !props.earlier && !props.askedIn);
   // Live Mac turn status (ignored once the turn is idle or cleared).
   const liveStatus =
     props.working && props.macStatus && props.macStatus.kind !== "clear"
@@ -2652,6 +2677,7 @@ export function ChatView(props: ChatViewProps) {
         )}
       </p>
       <JobNews list={jobs?.list} />
+      <JobsHeard jobs={jobs} messages={messages} />
       {failure && (
         <FailureNotice
           failure={failure}
@@ -2681,18 +2707,15 @@ export function ChatView(props: ChatViewProps) {
           A file does not reach your own {props.withoutFiles} yet. To have it read, pick Our cloud.
         </Notice>
       )}
-      {jobAsk && (
-        // On its card too, which may be out of sight. A message answers it no more than any other does.
-        <section className="job-ask" aria-label={forJob(jobAsk.job?.title)}>
-          <p className="caption trunc">{forJob(jobAsk.job?.title)}</p>
-          <Asking
-            key={jobAsk.id}
-            more={jobAsks.length}
-            moved={`${props.files.length} ${front?.id}`}
-          >
-            {question(jobAsk, onBoxOf(jobAsk.id))}
-          </Asking>
-        </section>
+      {jobs && (
+        <JobsAtWork
+          jobs={jobs}
+          isRead={isRead}
+          liveTurn={props.liveTurn}
+          asks={yesOrNo}
+          question={(item) => question(item, onBoxOf(item.id))}
+          moved={`${props.files.length} ${front?.id}`}
+        />
       )}
       {isOnBox && asks}
     </div>
@@ -2766,12 +2789,6 @@ export function ChatView(props: ChatViewProps) {
       ) : (
         title
       )}
-      {props.askedIn && (
-        <Link to="/chat/$id" params={{ id: props.askedIn }} className="job-back">
-          <Icon name="back" size={12} />
-          Back to the chat
-        </Link>
-      )}
       {!isNew && (
         <Thread days={props.isMain ? days : undefined} asks={!!front && !isOnBox}>
           <AroundIt value={around}>
@@ -2792,7 +2809,13 @@ export function ChatView(props: ChatViewProps) {
                 return (
                   <Fragment key={message.id}>
                     {day}
-                    {isPassedOn(message) ? (
+                    {props.askedIn && briefIn(textOf(message)) ? (
+                      <JobNote
+                        text={textOf(message)}
+                        askedIn={props.askedIn}
+                        since={index ? undefined : props.askedAt}
+                      />
+                    ) : isPassedOn(message) ? (
                       <PassedOn
                         text={textOf(message)}
                         by={crew?.find(({ main }) => main)}
