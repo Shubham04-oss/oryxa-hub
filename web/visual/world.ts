@@ -799,7 +799,7 @@ function signIn(w: World, method: string, path: string, body: Body): Answer {
       if (auth.next.next === "done") w.me = { ...(usual.me as Me) };
       return ok({ ok: true, ...auth.next });
     case "POST invite/lookup":
-      return auth.invite ? ok(auth.invite) : no(404, "invitation_not_found");
+      return auth.invite ? ok(auth.invite) : no(404, "invitation_invalid");
     case "POST invite/accept":
     case "POST team":
     case "POST organization":

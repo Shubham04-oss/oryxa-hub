@@ -4,7 +4,15 @@
 // The email and code live only in this component's memory, never in browser storage.
 import { OTPField } from "@base-ui/react/otp-field";
 import { Link, useSearch } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { safeReturnTo, useSession } from "../auth.tsx";
 import {
   type AuthApi,
@@ -444,6 +452,15 @@ export function CodeStep(props: {
 }) {
   const { code, busy } = props;
   const id = useId();
+  const boxes = useRef<HTMLDivElement>(null);
+  const erased = useRef(false);
+  // Base UI goes to the digit before the one that was erased, and what is typed next takes its place. In
+  // any other field it goes where the erased one was.
+  useLayoutEffect(() => {
+    if (!erased.current) return;
+    erased.current = false;
+    boxes.current?.querySelectorAll("input")[code.length]?.focus();
+  }, [code]);
   return (
     <Says
       title={["Check", "your mail"]}
@@ -469,7 +486,11 @@ export function CodeStep(props: {
           length={CODE_LENGTH}
           value={code}
           aria-describedby={props.described}
-          onValueChange={props.onType}
+          ref={boxes}
+          onValueChange={(next, { reason }) => {
+            erased.current = reason === "keyboard" && code.startsWith(next);
+            props.onType(next);
+          }}
         >
           {Array.from({ length: CODE_LENGTH }, (_, n) => (
             <OTPField.Input
@@ -512,11 +533,11 @@ function NewCode(props: { sent?: unknown; busy: boolean; onSend: () => void }) {
   return (
     <button
       type="button"
-      className="stairs-quiet"
+      className="stairs-quiet stairs-again"
       aria-disabled={off || undefined}
       onClick={off ? undefined : props.onSend}
     >
-      {left ? `New code in ${left} s` : "Send a new code"}
+      {left ? `Again in ${left} s` : "Send a new code"}
     </button>
   );
 }

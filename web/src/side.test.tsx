@@ -453,7 +453,7 @@ describe("what each is doing", () => {
     const rings = () =>
       [...side().querySelectorAll(".ring")].map((el) => el.closest("li")?.textContent);
     const moving = (at: ParentNode | null) =>
-      [...(at?.querySelectorAll(".nod, .bob") ?? [])].map((el) => [
+      [...(at?.querySelectorAll(".nod") ?? [])].map((el) => [
         el.className,
         el.getAttribute("data-state"),
       ]);

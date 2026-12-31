@@ -16,6 +16,11 @@
   background: linear-gradient(var(--frost), var(--frost)), var(--glass);
 }
 
+/* A long list comes under the strip that drags the window, and can be pressed there. */
+.mac-app .stairs :is(a, button, input) {
+  -webkit-app-region: no-drag;
+}
+
 .stairs-sheet {
   position: absolute;
   inset: 0;
@@ -106,23 +111,30 @@
 .stairs h1 {
   /* As large as drawn, and smaller where that is too wide for the letters there are. */
   --room: calc((100cqw - var(--inset)) / var(--letters) / 0.52);
+  --most: 52px;
 
-  font: 700 clamp(30px, var(--room), 52px) / 1.0385 var(--font-sans);
+  font: 700 clamp(30px, var(--room), var(--most)) / 1.0385 var(--font-sans);
   letter-spacing: -0.05em;
   outline: none;
 }
 
-.stairs-top {
+.stairs h1 > * {
   display: block;
 }
 
-.stairs-under {
-  display: -webkit-box;
-  margin-bottom: -6px;
-  /* Room for what hangs under the line. */
-  padding: 0 0 6px var(--inset);
-  overflow: hidden;
+.stairs h1 > :last-child {
+  padding-left: var(--inset);
   overflow-wrap: anywhere;
+}
+
+/* A name of three lines is known by them. */
+.stairs h1[data-long] {
+  line-height: 1.15;
+}
+
+.stairs h1[data-long] > :last-child {
+  display: -webkit-box;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
@@ -197,7 +209,7 @@
   outline: none;
 }
 
-.stairs-code:not(:focus-within) > input[data-next],
+.stairs-code:where(:not(:focus-within)) > input[data-next],
 .stairs-code > input:focus {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
@@ -316,6 +328,12 @@ button.stairs-row-says:focus-visible::after {
   border: 0;
 }
 
+/* As wide with the seconds in it, so that what is beside it stays. */
+.stairs-again {
+  min-width: 115px;
+  text-align: start;
+}
+
 .stairs-quiet[aria-disabled="true"] {
   opacity: 0.6;
 }
@@ -375,13 +393,29 @@ button.stairs-row-says:focus-visible::after {
   }
 }
 
-/* The smallest window has the words alone, under the window's own buttons. */
-.stairs[data-size="tiny"] .stairs-brand {
-  top: 32px;
+/* The smallest window has the words alone, and they scroll under the window's own buttons, not behind. */
+.stairs[data-size="tiny"] .stairs-page {
+  top: 36px;
 }
 
 .stairs[data-size="tiny"] .stairs-room {
-  grid-template-rows: minmax(62px, 1fr) auto minmax(0, 1fr);
+  padding-top: 0;
+}
+
+.stairs[data-size="tiny"] .stairs-brand {
+  top: 4px;
+}
+
+.stairs[data-low] h1 {
+  --most: 40px;
+}
+
+.stairs[data-low] .stairs-drawing {
+  display: none;
+}
+
+.stairs[data-low] .stairs-foot {
+  margin-top: 12px;
 }
 
 @container (max-width: 350px) {

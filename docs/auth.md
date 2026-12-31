@@ -78,7 +78,7 @@ under `/eve/v1/auth/`, JSON in and out:
 | Route | Body | Answers |
 | --- | --- | --- |
 | `POST code/start` | `{ email, invitationToken? }` | `200 { ok: true }` always (validates an optional `invitationToken` against the email first). `400 invalid_email`, `403 email_mismatch`, `404 invitation_invalid`, `429 slow_down` |
-| `POST code/verify` | `{ email, code, invitationToken? }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 email_mismatch`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
+| `POST code/verify` | `{ email, code, invitationToken? }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name, role? }]` (and the pending cookie). `400 invalid_code`, `403 email_mismatch`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
 | `POST invite/lookup` | `{ token }` | `200 { ok: true, state: "pending", organizationName, email, expiresAt }` or `200 { ok: true, state: "accepted", organizationName }`. `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
 | `POST invite/accept` | `{ token }` | Needs the session cookie. Verifies the signed-in email matches the invitation, accepts it in WorkOS, switches org and rotates the session cookie: `200 { ok: true, next: "done" }`. `401 sign_in_required`, `401 invalid_token`, `403 email_mismatch`, `404 invitation_invalid`, `503 auth_unavailable` |
 | `POST team` | `{ name }` | Needs the pending cookie (never a `choose_organization` or pending-invite cookie). `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `403 sign_up_closed`, `503 auth_unavailable` |
@@ -113,7 +113,8 @@ Hop by hop:
      `choose_organization` (and cannot create a new team via `POST team`). Only with zero pending
      invitations does `HUB_SIGNUP_ALLOW` decide whether `name_team` or `403 sign_up_closed` follows;
    - in several: WorkOS answers `organization_selection_required` with the organizations; a pending
-     sign-in, and the web app shows them.
+     sign-in, and the web app shows them, with what the person is in each if our database has them there
+     (`rolesIn`; without it for a team that has only invited them).
    An already signed-in person accepting an invitation link uses `POST invite/lookup` to preview
    the invitation and `POST invite/accept` to switch organizations and rotate their session cookie.
    If an invitation was already accepted outside the hub (for instance via WorkOS's own email link
@@ -133,7 +134,7 @@ Hop by hop:
    unset, nobody may sign up. The hub checks it in `code/verify` before asking for a team name, and
    again in `team`, since the list may change while a pending sign-in waits. A refused person has
    already proved they own the address, so `403 sign_up_closed` tells nothing to anyone else; the
-   web app goes back to the email step with "This address cannot sign up yet." No team, person or
+   web app says "Not yet", with the address and the way to another one. No team, person or
    agent is created. Signing in to a team the person already belongs to is not checked.
 4. **Choosing an organization.** `organization` accepts only one of the organizations offered, and
    completes the pending WorkOS sign-in with it.

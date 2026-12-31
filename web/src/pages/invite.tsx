@@ -21,6 +21,7 @@ import {
   Stairs,
   useBackInField,
 } from "../stairs.tsx";
+import { CapButton } from "../ui.tsx";
 import { CODE_LENGTH, CodeStep, normalizeCode, oneAtATime, PickTeam } from "./sign-in.tsx";
 
 export type InviteError =
@@ -249,6 +250,8 @@ export function InvitePage() {
     void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
+      // Off and on again with each, as each has the next one wait.
+      setResent(false);
       try {
         await authApi.startCode(email, requestToken);
         if (currentTokenRef.current !== requestToken) return;
@@ -519,11 +522,7 @@ export function InviteView(props: {
   const resent = screen.kind === "signed-out-code" && screen.resent;
   const step = useBackInField(`${screen.kind} ${busy} ${failed} ${resent}`, code.length);
 
-  const error = failed && (
-    <Bad id={errorId} onRetry={screen.kind === "lookup-error" ? props.onRetryLookup : undefined}>
-      {inviteErrorLines[failed]}
-    </Bad>
-  );
+  const error = failed && <Bad id={errorId}>{inviteErrorLines[failed]}</Bad>;
   const submit = (send: () => void) => (event: FormEvent) => {
     event.preventDefault();
     if (!busy) send();
@@ -582,7 +581,13 @@ export function InviteView(props: {
         <ToTheMac link="oryxa://open">Open Oryxa Hub</ToTheMac>
       )}
       {screen.kind === "open-mac" && <ToTheMac link={screen.macLink}>Open in Oryxa Hub</ToTheMac>}
-      {screen.kind === "lookup-error" && error}
+      {screen.kind === "lookup-error" && (
+        <Foot>
+          <CapButton icon="reload" onClick={props.onRetryLookup}>
+            Try again
+          </CapButton>
+        </Foot>
+      )}
 
       {screen.kind === "signed-out-send" && (
         <form noValidate onSubmit={submit(props.onSendCode)}>
@@ -653,8 +658,12 @@ function wordsFor(
       return { title: ["One", "moment"], drawing: "mail", line: "Checking your invitation." };
     case "lookup-error":
       return screen.error === "slow_down"
-        ? { title: ["Too many", "tries"], drawing: "clock" }
-        : { title: ["No", "answer"], drawing: "loop" };
+        ? {
+            title: ["One", "moment"],
+            drawing: "clock",
+            line: inviteErrorLines.slow_down,
+          }
+        : { title: ["No", "answer"], drawing: "phone", line: inviteErrorLines.unreachable };
     case "invalid":
       return {
         title: ["Not valid", "any more"],

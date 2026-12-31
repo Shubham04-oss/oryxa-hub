@@ -451,6 +451,31 @@ describe("InvitePage inside the Mac app", () => {
     ]);
   });
 
+  it("each new code has the next one wait", async () => {
+    asMacApp();
+    let codes = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/eve/v1/auth/code/start") codes += 1;
+      return Response.json({
+        ...{ ok: true, state: "pending", organizationName: "Acme", email: "new@example.com" },
+        expiresAt: "2026-12-31T00:00:00.000Z",
+      });
+    });
+    const { page } = await openInvite("/invite?token=tok_again");
+    await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await press("button", "Send code", page);
+    for (const sent of [2, 3]) {
+      await press("button", "Send a new code", page);
+      expect(codes).toBe(sent);
+      await press("button", "Again in 30 s", page);
+      expect(codes).toBe(sent);
+      for (let second = 0; second < 30; second++)
+        await act(async () => vi.advanceTimersByTime(1000));
+    }
+  });
+
   it("tells someone removed from the team that they are, and offers another email", async () => {
     asMacApp();
     vi.stubGlobal("fetch", async (url: string) => {

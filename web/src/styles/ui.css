@@ -1264,10 +1264,6 @@ figure.chart :is(td, thead th) {
     animation: shimmer 2s linear infinite;
   }
 
-  .bob {
-    animation: bob 4.8s ease-in-out infinite;
-  }
-
   .spin {
     animation: spin 1.1s linear infinite;
   }
@@ -1285,12 +1281,6 @@ figure.chart :is(td, thead th) {
     }
     to {
       background-position: 0 0;
-    }
-  }
-
-  @keyframes bob {
-    50% {
-      translate: 0 -8px;
     }
   }
 

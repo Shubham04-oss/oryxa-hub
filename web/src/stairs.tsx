@@ -33,6 +33,9 @@ const three = [
   { character: 0, size: 132, sinks: 8, up: 0.47 },
 ] as const;
 
+/** The widest that the words get (`sign-in.css` too). */
+const COLUMN = 440;
+
 /**
  * Where the staircase stands, by "stairs" in the drawings' source, which draws a window of 920 by 680. It
  * is narrower under 900 and gone under 640: both are ours.
@@ -52,9 +55,11 @@ export function stairsOf({ w, h, size }: Pick<Room, "w" | "h" | "size">, count: 
     y: 8 + tops[i] + (sinks - size) * small,
     size: size * small,
   });
+  // Beside the stairs as drawn, and in the middle of what a larger window has there.
+  const beside = Math.max(narrow ? 32 : 52, Math.round((W - wide - COLUMN) / 2));
   return {
     /** Where the words begin, and how much is left beside them. */
-    left: tiny ? 32 : 8 + wide + (narrow ? 32 : 52),
+    left: tiny ? 32 : 8 + wide + beside,
     right: narrow || tiny ? 32 : 56,
     outline: rounded(
       tiny
@@ -98,7 +103,7 @@ export function Stairs(props: {
   const { steps = [], at = 0 } = props;
   const { left, right, outline, on } = stairsOf(room, steps.length);
   return (
-    <div className="stairs" data-size={room.size}>
+    <div className="stairs" data-size={room.size} data-low={room.h < 560 || undefined}>
       <div className="strip" aria-hidden="true" />
       <svg className="stairs-sheet" aria-hidden="true">
         <path d={outline} transform="translate(8 8)" />
@@ -168,6 +173,7 @@ export function Says(props: {
   const about = `${one} ${two}`;
   // A long second line, as a team's name, begins at the edge.
   const inset = two.length > 11 ? 0 : 44;
+  const letters = Math.max(one.length, two.length);
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
   // What was pressed can be gone with what stood here before, and with it the keyboard's place. It goes on
@@ -191,14 +197,10 @@ export function Says(props: {
           id={id}
           ref={title}
           tabIndex={-1}
-          style={
-            {
-              "--inset": `${inset}px`,
-              "--letters": Math.max(one.length, two.length),
-            } as CSSProperties
-          }
+          data-long={letters > 24 || undefined}
+          style={{ "--inset": `${inset}px`, "--letters": letters } as CSSProperties}
         >
-          <span className="stairs-top">{one}</span> <span className="stairs-under">{two}</span>
+          <span>{one}</span> <span>{two}</span>
         </h1>
         {props.line && (
           <p id={`${id}-line`} className="stairs-line">

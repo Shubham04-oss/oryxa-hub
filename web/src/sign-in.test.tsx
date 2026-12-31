@@ -482,9 +482,14 @@ describe("signing in, as a person does it", () => {
     await paste(" 418 207\n");
     expect(code(page)).toBe("418207");
     expect(document.activeElement).toBe(fields(page)[5]);
-    await key(fields(page)[5], "Backspace");
-    await key(fields(page)[4], "Backspace");
+    const erase = () => key(document.activeElement as Element, "Backspace");
+    await erase();
+    await erase();
     expect(code(page)).toBe("4182");
+    // What is typed now goes on from there.
+    expect(document.activeElement).toBe(fields(page)[4]);
+    await keys("99");
+    expect(code(page)).toBe("418299");
   });
 
   it("a code out of Mail comes into the first box whole", async () => {
@@ -501,10 +506,10 @@ describe("signing in, as a person does it", () => {
     await toCode(page);
     await press("button", "Send a new code");
     expect(sent).toHaveLength(2);
-    await press("button", "New code in 30 s");
+    await press("button", "Again in 30 s");
     expect(sent).toHaveLength(2);
     for (let second = 0; second < 29; second++) await act(async () => vi.advanceTimersByTime(1000));
-    expect(page.textContent).toContain("New code in 1 s");
+    expect(page.textContent).toContain("Again in 1 s");
     await act(async () => vi.advanceTimersByTime(1000));
     await press("button", "Send a new code");
     expect(sent).toHaveLength(3);

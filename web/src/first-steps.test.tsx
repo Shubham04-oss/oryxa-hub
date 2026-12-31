@@ -339,6 +339,36 @@ describe("nobody is kept out", () => {
   });
 });
 
+describe("somebody who can't come in now", () => {
+  it("is told that the hub is away, and tries again", async () => {
+    let away = true;
+    hub({ me: usual.me, profile: usual.profile }, (path) =>
+      away && path === "auth/me"
+        ? Promise.resolve(Response.json({ code: "auth_unavailable" }, { status: 503 }))
+        : undefined,
+    );
+    const at = await open("/inbox");
+    await at.asks("No answer");
+    expect(at.page.textContent).toContain("Cannot reach the hub.");
+    away = false;
+    await press("button", "Try again");
+    await at.isIn();
+  });
+
+  it("is told that they were removed, and gets to Sign in with another email", async () => {
+    const { asked } = hub({}, (path) =>
+      path === "auth/me"
+        ? Promise.resolve(Response.json({ code: "person_removed" }, { status: 403 }))
+        : undefined,
+    );
+    const at = await open("/");
+    await at.asks("Not in this team");
+    await press("button", "Use another email");
+    expect(asked.at(-1)?.path).toBe("auth/sign-out");
+    await at.asks("Step inside");
+  });
+});
+
 describe("who answers", () => {
   const toIt = async () => {
     const at = await open("/sign-up");

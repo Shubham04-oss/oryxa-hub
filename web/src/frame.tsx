@@ -98,7 +98,7 @@ export function AppFrame() {
       <Stairs>
         <Says
           title={["No", "answer"]}
-          drawing="loop"
+          drawing="phone"
           line="Cannot reach the hub. Oryxa tries again by itself."
         >
           <Foot>
