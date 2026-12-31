@@ -161,7 +161,7 @@ import { type Around, AroundIt } from "../results/result.tsx";
 import { type Lost, lostIn, Trouble } from "../results/trouble.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
-import { isOnComputer, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
+import { runsThere, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
 import { useOpenTabs } from "../tabs.tsx";
 import {
   actLabel,
@@ -1474,7 +1474,7 @@ export function Conversation(props: {
   const asking = prompts.some((p) => isActing(p.call?.name));
   // Its commands and files there need no page: the last step of the turn that runs says it.
   const lastCall = messages.at(-1)?.parts.findLast((part) => part.type === "tool");
-  const runsThere = working && lastCall?.type === "tool" && isOnComputer(lastCall);
+  const isThere = working && lastCall?.type === "tool" && runsThere(lastCall);
   /** All that was said here and is on this page, for the tools beside the chat. */
   const saidHere = (): SaidIn[] => [
     ...past.flatMap(({ messages = [], timeOf }) => ({
@@ -1731,7 +1731,7 @@ export function Conversation(props: {
         used={usedComputer}
         step={onMac ? undefined : browser?.step}
         using={working}
-        runs={runsThere}
+        runs={isThere}
         work={working && !waits && !isDeaf ? work : undefined}
         did={() => stepsHere().filter(({ isThere }) => isThere)}
         asking={asking && !onMac}

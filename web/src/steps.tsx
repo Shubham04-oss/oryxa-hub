@@ -88,9 +88,13 @@ const isOnMac = ({ output }: EveToolPart) => field(output, "browser") === "mac";
 const siteOf = ({ input, output }: EveToolPart) =>
   site(field(output, "url")) || site(field(input, "url"));
 
-/** Whether a call works on the cloud computer: in its browser, with its files or in its terminal. */
-export const isOnComputer = (call: EveToolPart): boolean =>
-  Object.hasOwn(CLOUD, call.name) || (call.name.startsWith("browser_") && !isOnMac(call));
+/** Whether a call works on the cloud computer: with its files, in its terminal or with its screen. */
+export const runsThere = ({ name }: Pick<EveToolPart, "name">): boolean =>
+  Object.hasOwn(CLOUD, name);
+/** The same, or in its browser. Until a step says which it was in, it is the Mac app's own where there is one. */
+const isOnComputer = (call: EveToolPart): boolean =>
+  runsThere(call) ||
+  (call.name.startsWith("browser_") && (call.output ? !isOnMac(call) : !window.thisMac?.browser));
 
 function placeOf(call: EveToolPart): string | undefined {
   const app = parseAppTool(call.name)?.app;

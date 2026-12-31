@@ -261,7 +261,7 @@
 .mac-page {
   flex: 1;
   min-height: 0;
-  background: none;
+  background: var(--well);
   border: 0;
   border-radius: var(--radius-box);
 }

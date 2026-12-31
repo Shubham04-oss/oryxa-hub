@@ -41,9 +41,11 @@ export function useWatched(which: Small, works: boolean) {
     if (comes && !pip) {
       byItself.current = true;
       setPip(which);
-    } else if (byItself.current && !works) {
+    } else if (pip !== which) {
+      // The next time it is there because somebody asked for it.
       byItself.current = false;
-      if (pip === which) setPip(false);
+    } else if (byItself.current && !works) {
+      setPip(false);
     }
   }, [comes, works, pip, setPip, which]);
   // Whichever of its buttons goes, the keyboard is on the tool's own then.
