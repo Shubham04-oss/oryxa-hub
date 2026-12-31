@@ -83,8 +83,12 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/job.ts: update job", "none: when it was last heard of, which nothing follows from"],
   ["agent/lib/job.ts: update job", "none: the turn's own events say how it ended"],
   ["agent/lib/job.ts: update job", "none: an end that eve never told, which its chat is told of"],
+  [
+    "agent/lib/job.ts: update job",
+    "none: the rest of its turn has come, a turn with its own events",
+  ],
   ["agent/lib/job.ts: update job", "none: the reply that tells of it has paused"],
-  ["agent/lib/job.ts: update job", "none: it was not told, and is told again"],
+  ["agent/lib/job.ts: update job", "none: it was not told, and is told again or with the next"],
   ["agent/lib/job.ts: update conversation", "none: they heard of it, so its chat has no news"],
   ["agent/lib/job.ts: update job", "none: it was told, in a turn with events of its own"],
   ["agent/lib/job.ts: update job", "none: its chat is over, so the main chat hears of it"],

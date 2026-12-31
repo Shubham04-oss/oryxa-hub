@@ -25,11 +25,17 @@ export const MAC = "a1".repeat(32);
 
 export type Turn = Extract<Down, { type: "turn" }>;
 type Told<Event> = Event extends unknown ? Omit<Event, "turn" | "at" | "n"> : never;
+type End = Extract<Up, { type: "end" }>["end"];
+export type Clock = {
+  ScheduleExpression: string;
+  ScheduleExpressionTimezone: string;
+  Target: { Input: string };
+};
 
 export async function until<T>(
   what: string,
   find: () => Promise<T | undefined | false> | T | undefined | false,
-  ms = 20_000,
+  ms = 30_000,
 ): Promise<T> {
   for (const end = Date.now() + ms; Date.now() < end; ) {
     const found = await find();
@@ -65,13 +71,18 @@ export async function eveHub(
   }
 
   /** The clocks set in EventBridge Scheduler: what each sends the queue. */
-  const clocks: { Target: { Input: string } }[] = [];
+  const clocks: Clock[] = [];
+  /** What a clock was changed to. */
+  const moves: Clock[] = [];
+  const stopped: string[] = [];
   const queue: string[] = [];
+  let deleted = 0;
   const aws = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
+    const target = request.headers["x-amz-target"];
     let answer: object = {};
-    if (request.headers["x-amz-target"] === "AmazonSQS.ReceiveMessage") {
+    if (target === "AmazonSQS.ReceiveMessage") {
       const Body = queue.shift();
       // The real one holds the request open; an answer at once would make the poller spin.
       if (!Body) await new Promise((resolve) => setTimeout(resolve, 200));
@@ -79,8 +90,11 @@ export async function eveHub(
         const MD5OfBody = createHash("md5").update(Body).digest("hex");
         answer = { Messages: [{ MessageId: "m", ReceiptHandle: "r", Body, MD5OfBody }] };
       }
-    } else if (request.method === "POST" && request.url?.startsWith("/schedules/")) {
-      clocks.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    } else if (target === "AmazonSQS.DeleteMessage") deleted++;
+    else if (request.method === "DELETE" && request.url) stopped.push(request.url);
+    else if (request.url?.startsWith("/schedules/")) {
+      const to = request.method === "POST" ? clocks : moves;
+      to.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       answer = { ScheduleArn: `arn:aws:scheduler:${AWS}:schedule/hub-test/s` };
     }
     response.writeHead(200, { "content-type": "application/x-amz-json-1.0" });
@@ -89,7 +103,9 @@ export async function eveHub(
 
   /** All that our cloud's model, which costs money, was asked. */
   const asked: string[] = [];
-  // It makes the call that the message has, `CALL{…}END`, and is done.
+  /** What its tools answered, as it was told that. */
+  const answers: string[] = [];
+  // It makes the call that the message has, `CALL{…}END`, or each of several, and is done.
   const gateway = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -101,13 +117,18 @@ export async function eveHub(
       response.write(
         `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
       );
+    if (body.includes('"role":"tool"')) {
+      const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
+      answers.push(JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content));
+    }
     if (!input || body.includes('"role":"tool"')) {
       say({ delta: { role: "assistant", content: "Done." } });
       say({ delta: {}, finish_reason: "stop" });
     } else {
-      const { tool, ...one } = JSON.parse(input);
-      const call = { name: tool, arguments: JSON.stringify(one) };
-      const tool_calls = [{ index: 0, id: "call_0", type: "function", function: call }];
+      const tool_calls = [JSON.parse(input)].flat().map(({ tool, ...one }, index) => ({
+        ...{ index, id: `call_${index}`, type: "function" },
+        function: { name: tool, arguments: JSON.stringify(one) },
+      }));
       say({ delta: { role: "assistant", tool_calls } });
       say({ delta: {}, finish_reason: "tool_calls" });
     }
@@ -207,8 +228,13 @@ export async function eveHub(
     db,
     memory,
     clocks,
+    moves,
+    stopped,
     queue,
+    /** How many were taken off the queue for good. */
+    deleted: () => deleted,
     asked,
+    answers,
     headers,
     url,
     printed: () => printed,
@@ -261,8 +287,11 @@ export async function eveHub(
       ]);
     },
     /** Their Mac app, open: what it is asked, and what its Claude or Codex says to that. */
-    async macOn(key = MAC) {
-      const more = { ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" };
+    async macOn(key = MAC, reminds = false) {
+      const more = {
+        ...{ ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" },
+        ...(reminds && { "x-oryxa-reminder": "notice" }),
+      };
       const line = new AbortController();
       const link = { headers: more, signal: line.signal };
       const { status, body } = await fetch(`${url}/eve/v1/hub/mac/link`, link);
@@ -297,18 +326,22 @@ export async function eveHub(
           taken++;
           return turn;
         },
+        /** How many it was asked to begin which nobody took. */
+        left: () => turns().length - taken,
         /** Takes all that it was asked so far. */
         takeAll() {
           taken = turns().length;
         },
-        async say(step: { turn: string; at: number }, text: string) {
-          assert.equal(
-            await tell(step, [
-              { type: "text", text },
-              { type: "end", end: "done" },
-            ]),
-            200,
-          );
+        /** All it says to a step, or with no `end` its beginning. */
+        async say(
+          step: { turn: string; at: number },
+          text: string,
+          end: End | null = "done",
+          from = 1,
+        ) {
+          const events: Told<Up>[] = [{ type: "text", text }];
+          if (end) events.push({ type: "end", end });
+          assert.equal(await tell(step, events, from), 200);
         },
         async leave() {
           line.abort();

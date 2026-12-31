@@ -24,7 +24,7 @@ export const permissionOf = async (
 /** On the caller of a turn in which the hub tells a chat what came of its jobs (`handOver`, job.ts). */
 export const HANDS_OVER = "hands_over";
 
-/** Whether a turn only tells what came of jobs. Once the person writes in it, it is theirs, with their caller. */
+/** Whether a turn only tells what came of jobs. What the person writes meanwhile waits for its end. */
 export const onlyTells = (auth: SessionAuthContext | null | undefined) =>
   typeof auth?.attributes[HANDS_OVER] === "string";
 

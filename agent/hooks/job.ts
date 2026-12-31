@@ -5,6 +5,7 @@ import {
   answersJob,
   endJob,
   endOf,
+  endOfRest,
   handOverSoon,
   heardOf,
   isOfJob,
@@ -12,12 +13,12 @@ import {
   JOB,
   jobAsks,
   jobBegan,
+  LOST,
   lastOf,
   pausedHandOver,
   restCame,
   settleHandOver,
 } from "#lib/job.ts";
-import { brokeOffBy } from "#lib/mac-model.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 
@@ -32,7 +33,10 @@ async function keep(ctx: HookContext, work: (person: Person, session: string) =>
   }
 }
 
-/** When each session was last written down as heard of: a turn has an event for every few words. */
+/**
+ * When each session was last written down as heard of: a turn can have many events at once. `*` gets none
+ * for single words, which is right here: the hub's own sign that it still waits for the Mac is one.
+ */
 // ponytail: in memory, one short entry for each session until the hub restarts.
 const heard = new Map<string, number>();
 const HEARD_MS = 60_000;
@@ -68,26 +72,31 @@ export default defineHook({
         if (!over || isLateAnswer(view, turnId)) return;
         const end = endOf(view, turnId);
         const batch = over.metadata?.[HANDS_OVER];
-        const isRest = ctx.session.auth.current?.attributes.mac_rest_for !== undefined;
-        /** Whether this chat may be told now: not after a reply on a plan that is used up. */
-        let isWell = end.state !== "failed";
+        const restFor = ctx.session.auth.current?.attributes.mac_rest_for;
+        // What this chat may be told now: nothing after a reply on a plan that is used up.
+        let here: Parameters<typeof handOverSoon>[2] = end.state === "failed" ? "nothing" : "news";
         if (isPosted(view, turnId)) {
+          here = "news";
           // One that came too late was dropped, and is nobody's rest.
-          if (isRest && end.state !== "stopped") {
+          if (typeof restFor === "string" && end.state !== "stopped") {
             const words = lastOf(view, turnId);
-            const why = brokeOffBy(words);
-            isWell = !why;
+            const whole = endOfRest(words);
             const paused = await pausedHandOver(person, session);
-            const whole = why ? ({ state: "failed", why } as const) : ({ state: "done" } as const);
             if (paused) await settleHandOver(person, paused, whole);
-            await restCame(person, session, turnId, words);
-          } else isWell = true;
+            await restCame(person, session, restFor, words);
+            here = whole.why ? "nothing" : paused ? "news" : "all";
+          }
         } else if (typeof batch === "string") {
           await settleHandOver(person, batch, end);
-          // Stopped while it told them, it does not begin again by itself.
-          isWell &&= end.state !== "stopped";
+          if (end.state === "stopped") here = "nothing";
         } else if (isOfJob(view, over)) await endJob(person, session, turnId, end);
-        handOverSoon(person, session, isWell);
+        else {
+          // They went on without the rest of a reply that told them, which is dropped for that.
+          const paused = await pausedHandOver(person, session);
+          if (paused) await settleHandOver(person, paused, LOST);
+          if (end.state === "done" && !ctx.session.schedule) here = "all";
+        }
+        handOverSoon(person, session, here);
       }),
     "*": (_event, ctx) => {
       const now = Date.now();

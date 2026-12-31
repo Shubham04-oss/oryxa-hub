@@ -3,272 +3,31 @@
 // because the poller, the channel and the schedule only work if eve gives them the same provider; only
 // AWS, WorkOS, the AI gateway and the Mac are stand-ins.
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { Client, conversationOf } from "eve/client";
-import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { briefMessage } from "#lib/brief.ts";
-import type { Down } from "#lib/mac-link.ts";
 import { HAND_OVER, REMINDER } from "#lib/session-view.ts";
-import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
-import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
-import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
-
-const WEB = "https://app.test";
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const AWS = "ap-south-1:123456789012";
-
-async function until<T>(what: string, find: () => Promise<T | undefined> | T | undefined) {
-  for (let n = 0; n < 300; n++) {
-    const found = await find();
-    if (found) return found;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return assert.fail(`never: ${what}`);
-}
-
-async function listen(server: Server) {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-}
+import { type Clock, type EveHub, eveHub, until } from "./eve-hub.ts";
+import { needsDatabase } from "./hub-db.ts";
 
 describe("a morning brief", needsDatabase, () => {
-  let db: HubDatabase;
-  let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
-  let memory: Awaited<ReturnType<typeof startAgentCoreMemoryStandIn>>;
-  let eve: ChildProcess | undefined;
-  let said = "";
-  /** eve allows one dev server in a folder, and test/mac-turn.test.ts has the real one. */
-  const folder = mkdtempSync(join(tmpdir(), "hub-brief-"));
-  let headers: Record<string, string>;
-  let env: NodeJS.ProcessEnv;
-  /** The clocks set in EventBridge Scheduler: what each sends the queue. */
-  const clocks: {
-    ScheduleExpression: string;
-    ScheduleExpressionTimezone: string;
-    Target: { Input: string };
-  }[] = [];
-  /** What a clock was changed to. */
-  const moves: { ScheduleExpression: string; ScheduleExpressionTimezone: string }[] = [];
-  const queue: string[] = [];
-  let deleted = 0;
-  const stopped: string[] = [];
-  /** What the morning_brief tool answered, as the model was told it. */
-  const answers: string[] = [];
-  /** How often the cloud's model, which costs money, was asked for a brief. */
-  let briefs = 0;
-  /** All that it was asked. */
-  const asked: string[] = [];
-
-  const aws = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const target = request.headers["x-amz-target"];
-    let answer: object = {};
-    if (target === "AmazonSQS.ReceiveMessage") {
-      const Body = queue.shift();
-      // The real one holds the request open; an answer at once would make the poller spin.
-      if (!Body) await new Promise((resolve) => setTimeout(resolve, 200));
-      else {
-        const MD5OfBody = createHash("md5").update(Body).digest("hex");
-        answer = { Messages: [{ MessageId: "m", ReceiptHandle: "r", Body, MD5OfBody }] };
-      }
-    } else if (target === "AmazonSQS.DeleteMessage") deleted++;
-    else if (request.method === "POST" && request.url?.startsWith("/schedules/")) {
-      clocks.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      answer = { ScheduleArn: `arn:aws:scheduler:${AWS}:schedule/hub-test/s` };
-    } else if (request.method === "PUT" && request.url?.startsWith("/schedules/")) {
-      moves.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      answer = { ScheduleArn: `arn:aws:scheduler:${AWS}:schedule/hub-test/s` };
-    } else if (request.method === "DELETE" && request.url) stopped.push(request.url);
-    response.writeHead(200, { "content-type": "application/x-amz-json-1.0" });
-    response.end(JSON.stringify(answer));
-  });
-
-  const gateway = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const body = Buffer.concat(chunks).toString("utf8");
-    asked.push(body);
-    response.writeHead(200, { "content-type": "text/event-stream" });
-    const say = (choice: object) =>
-      response.write(
-        `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
-      );
-    if (body.includes("scheduled brief")) briefs++;
-    if (body.includes('"role":"tool"')) {
-      const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
-      answers.push(JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content));
-      say({ delta: { role: "assistant", content: "Done." } });
-      say({ delta: {}, finish_reason: "stop" });
-    } else {
-      // The person's message is the call it makes: what a real model would work out from their words.
-      const input = /CALL(.*?)END/.exec(body)?.[1]?.replaceAll("\\", "");
-      const calls = [JSON.parse(input ?? "")]
-        .flat()
-        .map(({ tool = "morning_brief", ...one }, index) => ({
-          ...{ index, id: `call_${index}`, type: "function" },
-          function: { name: tool, arguments: JSON.stringify(one) },
-        }));
-      say({
-        delta: {
-          role: "assistant",
-          tool_calls: calls,
-        },
-      });
-      say({ delta: {}, finish_reason: "tool_calls" });
-    }
-    response.end("data: [DONE]\n\n");
-  });
-
-  async function start() {
-    said = "";
-    // A group of its own, so all of it can be ended.
-    eve = spawn(
-      process.execPath,
-      ["node_modules/eve/bin/eve.js", "dev", "--no-ui", `--port=${env.PORT}`],
-      {
-        cwd: folder,
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env,
-      },
-    );
-    for (const stream of [eve.stdout, eve.stderr])
-      stream?.on("data", (data) => {
-        said += data;
-      });
-    return until("a hub that is ready", () => {
-      if (eve?.exitCode !== null) assert.fail(`the hub ended:\n${said}`);
-      return /ready at (http\S+)/.exec(said)?.[1];
-    });
-  }
-  async function stop() {
-    if (!eve?.pid || eve.exitCode !== null) return;
-    const gone = new Promise((resolve) => eve?.once("exit", resolve));
-    process.kill(-eve.pid, "SIGKILL");
-    await gone;
-  }
-
+  let hub: EveHub;
   before(async () => {
-    for (const name of ["agent", "package.json", "tsconfig.json"])
-      cpSync(join(ROOT, name), join(folder, name), { recursive: true });
-    symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
-    db = await freshHubDatabase();
-    workos = await startWorkosStandIn({ quiet: true });
-    memory = await startAgentCoreMemoryStandIn();
-    const awsUrl = await listen(aws);
-    const gatewayUrl = await listen(gateway);
-    const sessionSecret = "a test secret that is long enough to use";
-    const settings = { clientId: CLIENT_ID, apiKey: API_KEY, apiUrl: workos.url, sessionSecret };
-    const at = await workos.sign({ sub: "user_ada", org_id: "org_01BRIEF", sid: "session_ada" });
-    const { cookies } = sessions({ ...settings, webOrigin: WEB, signUpAllow: ["example.com"] });
-    const sealed = await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" });
-    headers = {
-      cookie: `${SESSION_COOKIE}=${sealed}`,
-      origin: WEB,
-      "content-type": "application/json",
-    };
-    // Known beforehand, as in production: the poller finds its own hub at PORT.
-    const spare = createServer();
-    const PORT = new URL(await listen(spare)).port;
-    await new Promise((resolve) => spare.close(resolve));
-    env = {
-      ...process.env,
-      PORT,
-      EVE_TELEMETRY_DISABLED: "1",
-      HUB_DATABASE_URL: db.url("hub_app"),
-      WORKOS_CLIENT_ID: CLIENT_ID,
-      WORKOS_API_KEY: API_KEY,
-      WORKOS_API_URL: workos.url,
-      HUB_SESSION_SECRET: sessionSecret,
-      HUB_WEB_ORIGIN: WEB,
-      HUB_SIGNUP_ALLOW: "example.com",
-      HUB_MEMORY_ID: MEMORY_ID,
-      HUB_MEMORY_ENDPOINT: memory.url,
-      HUB_MODEL: "dynamic/any-route",
-      HUB_MODEL_CONTEXT_TOKENS: "128000",
-      HUB_AI_GATEWAY_URL: `${gatewayUrl}/compat`,
-      HUB_AI_GATEWAY_KEY: "none",
-      HUB_SCHEDULER_GROUP: "hub-test",
-      HUB_SCHEDULER_QUEUE_ARN: `arn:aws:sqs:${AWS}:hub-test-schedules.fifo`,
-      HUB_SCHEDULER_QUEUE_URL: `${awsUrl}/123456789012/hub-test-schedules.fifo`,
-      HUB_SCHEDULER_ROLE_ARN: "arn:aws:iam::123456789012:role/hub-test-scheduler-delivery",
-      AWS_ENDPOINT_URL_SQS: awsUrl,
-      AWS_ENDPOINT_URL_SCHEDULER: awsUrl,
-      AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
-      AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
-    };
+    hub = await eveHub();
   });
-  after(async () => {
-    await stop();
-    await workos?.close();
-    await memory?.close();
-    for (const server of [aws, gateway]) {
-      server.closeAllConnections();
-      server.close();
-    }
-    await db?.drop();
-    rmSync(folder, { recursive: true, force: true });
-  });
+  after(() => hub?.close());
 
-  /** Their Mac app, open: what it is asked, and what its Claude says to that. */
-  async function macOn(url: string) {
-    const more = { ...headers, "x-oryxa-mac": "a1".repeat(32), "x-oryxa-can": "browse" };
-    const line = new AbortController();
-    const signal = line.signal;
-    const { status, body } = await fetch(`${url}/eve/v1/hub/mac/link`, { headers: more, signal });
-    assert.equal(status, 200);
-    const downs: Down[] = [];
-    const reading = (async () => {
-      const text = new TextDecoder();
-      let rest = "";
-      for await (const chunk of body ?? []) {
-        const frames = (rest + text.decode(chunk, { stream: true })).split("\n\n");
-        rest = frames.pop() ?? "";
-        for (const frame of frames)
-          if (frame.startsWith("data: ")) downs.push(JSON.parse(frame.slice(6)));
-      }
-    })().catch(() => undefined);
-    return {
-      turns: () => downs.filter((down) => down.type === "turn"),
-      /** All it says to a turn, or with no `end` its beginning; `from` counts what it said before. */
-      async say(
-        { turn, at }: Extract<Down, { type: "turn" }>,
-        text: string,
-        end: string | null = "done",
-        from = 1,
-      ) {
-        const events = [
-          { turn, at, n: from, type: "text", text },
-          ...(end ? [{ turn, at, n: from + 1, type: "end", end }] : []),
-        ];
-        const init = { method: "POST", headers: more, body: JSON.stringify({ events }) };
-        assert.equal((await fetch(`${url}/eve/v1/hub/mac/events`, init)).status, 200);
-      },
-      async leave() {
-        line.abort();
-        await reading;
-      },
-    };
-  }
-
-  let url = "";
+  /** The message that has their agent make these calls, of the brief's tool where they name none. */
+  const calling = (input: object) =>
+    `CALL${JSON.stringify([input].flat().map((one) => ({ tool: "morning_brief", ...one })))}END`;
   /** What a tool answers, called by their agent in a new chat. */
   const ask = async (input: object) => {
-    const had = answers.length;
-    const body = JSON.stringify({ message: `CALL${JSON.stringify(input)}END` });
-    const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
+    const had = hub.answers.length;
+    const chat = await hub.write(null, calling(input), "cloud");
     assert.ok(chat.ok, `the chat answered ${chat.status}`);
-    return until("the tool's answer", () => answers[had]);
+    return until("the tool's answer", () => hub.answers[had]);
   };
+  /** How often the cloud's model, which costs money, was asked for a brief. */
+  const briefs = () => hub.asked.filter((body) => body.includes("scheduled brief")).length;
 
   type Told = {
     id: string;
@@ -285,26 +44,16 @@ describe("a morning brief", needsDatabase, () => {
     return (answer.startsWith("{") ? JSON.parse(answer) : { reason: answer }) as Answer;
   };
   /** What a clock puts on the queue at its time. */
-  const tickOf = (clock: (typeof clocks)[number] | undefined, minutesAgo: number) =>
+  const tickOf = (clock: Clock | undefined, minutesAgo: number) =>
     (clock?.Target.Input ?? "").replace(
       "<aws.scheduler.scheduled-time>",
       new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
     );
-  /** A chat as the web app draws it. */
-  const drawn = async (session: string) => {
-    const facts = [];
-    const { sessions: kept } = new Client({ baseUrl: url, headers });
-    for await (const fact of kept.attach(session).stream({ follow: false })) facts.push(fact);
-    return conversationOf(facts).messages.map(({ role, parts }) => [
-      role,
-      parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
-    ]);
-  };
 
   test("asked for in a chat, it comes once, also after a restart", async (t) => {
-    t.after(() => t.passed || console.error(said));
-    url = await start();
-    assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
+    t.after(() => t.passed || console.error(hub.printed()));
+    const { clocks, db, headers, memory, moves, queue, stopped, url } = hub;
+    await hub.start();
     await db.superuser("update agent set permission = 'do_anything'");
     const nine = { action: "set", time: "09:00", days: [5, 1], focus: "invoices" };
     assert.match(await ask(nine), /time zone is not known/);
@@ -347,8 +96,8 @@ describe("a morning brief", needsDatabase, () => {
     );
 
     // A hub that has just started has seen no schedule yet, and must still deliver.
-    await stop();
-    url = await start();
+    await hub.stop();
+    await hub.start();
     // Noon wherever they are, whenever this runs: a brief is only for its own day.
     const east = 12 - new Date().getUTCHours();
     const zone = `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
@@ -370,11 +119,11 @@ describe("a morning brief", needsDatabase, () => {
     // Their Mac is away, so each waits, and yesterday's is dropped. Our cloud's model is never asked.
     const tick = tickOf(2);
     queue.push(tickOf(26), tickOf(3), tick);
-    await until("the ticks to be taken off the queue", () => deleted === 3);
+    await until("the ticks to be taken off the queue", () => hub.deleted() === 3);
     assert.deepEqual(await occurrences(), ["skipped_missed", "waiting", "waiting"]);
 
     // Their Mac app opens: the newest goes to their own Claude there.
-    const mac = await macOn(url);
+    const mac = await hub.macOn();
     const [down] = await until("the brief on their Mac", () => mac.turns()[0] && mac.turns());
     assert.ok(down);
     assert.deepEqual([down.app, down.alone, down.work], ["claude", true, undefined]);
@@ -420,14 +169,14 @@ describe("a morning brief", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
     await db.superuser("delete from inbox_item");
     // Its chat, as the web app draws it: the hub's orders are nobody's message.
-    assert.deepEqual(await drawn(brief.session), [
+    assert.deepEqual(await hub.drawn(brief.session), [
       ["user", title],
       ["assistant", "- Two invoices are due\n- Reply to Grace"],
     ]);
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);
-    await until("the repeat to be taken off the queue", () => deleted === 4);
+    await until("the repeat to be taken off the queue", () => hub.deleted() === 4);
     assert.deepEqual(await occurrences(), ["skipped_missed", "skipped_missed", "dispatched"]);
     assert.equal(mac.turns().length, 1);
     // With the Mac there one comes at once, and is not late.
@@ -445,7 +194,7 @@ describe("a morning brief", needsDatabase, () => {
     await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
     const [today3] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
     assert.equal(today3?.items[0]?.text, "All is well");
-    assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    assert.equal(briefs(), 0, "our cloud's model costs the owner money");
     // Their Mac falls asleep in the middle of the next one. That takes a minute, and the test goes on.
     queue.push(tickOf(-2 / 60));
     const nap = await until("a fourth brief", () => mac.turns()[3]);
@@ -496,7 +245,7 @@ describe("a morning brief", needsDatabase, () => {
         return open.length === n ? open : undefined;
       });
     const both = [{ action: "set", time: "12:00" }, { action: "stop" }];
-    const message = `CALL${JSON.stringify(both)}END`;
+    const message = calling(both);
     const body = JSON.stringify({ message });
     const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
     const { sessionId } = (await chat.json()) as { sessionId: string };
@@ -522,7 +271,7 @@ describe("a morning brief", needsDatabase, () => {
     const asleep = () => db.superuser("select 1 from conversation where turn_state = 'working'");
     for (let n = 0; n < 3 && (await asleep()).length; n++)
       await until("it to pause", async () => !(await asleep()).length).catch(() => {});
-    const awake = await macOn(url);
+    const awake = await hub.macOn();
     await awake.say(out, " it", "signed_out", 2);
     await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
     const [today5] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
@@ -536,7 +285,7 @@ describe("a morning brief", needsDatabase, () => {
       return items?.[0] === "All is well" ? undefined : items;
     });
     assert.deepEqual(whole, ["Pay invoice 42", "Call Ada"]);
-    assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    assert.equal(briefs(), 0, "our cloud's model costs the owner money");
     await awake.leave();
 
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
@@ -545,10 +294,10 @@ describe("a morning brief", needsDatabase, () => {
   });
 
   test("a reminder comes into the main chat, and no model is asked", async (t) => {
-    t.after(() => t.passed || console.error(said));
-    await stop();
-    url = await start();
-    assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
+    t.after(() => t.passed || console.error(hub.printed()));
+    const { asked, clocks, db, headers, moves, queue, url } = hub;
+    await hub.stop();
+    await hub.start();
     const daily = { action: "set", kind: "reminder", text: "Call Ada", cron: "0 9 * * *" };
 
     // Nine is nowhere without a place, but in ten minutes is the same moment everywhere.
@@ -614,8 +363,8 @@ describe("a morning brief", needsDatabase, () => {
 
     // A hub that has just started has seen no reminder yet. Their Mac is away, and the agent is off.
     await db.superuser("update agent set paused_at = now()");
-    await stop();
-    url = await start();
+    await hub.stop();
+    await hub.start();
     const model = asked.length;
     const tick = (minutesAgo: number) => tickOf(clock, minutesAgo);
     type Chat = {
@@ -634,7 +383,7 @@ describe("a morning brief", needsDatabase, () => {
     queue.push(first);
     const chat = await until("the reminder", async () => (await chats())[0]);
     assert.deepEqual([chat.title, chat.kind, chat.main], ["Main chat", "chat", true]);
-    assert.deepEqual(await drawn(chat.session_id), [["assistant", `${REMINDER} Call Ada`]]);
+    assert.deepEqual(await hub.drawn(chat.session_id), [["assistant", `${REMINDER} Call Ada`]]);
     const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
     const { unseen } = frame as { unseen: { conversationId: string }[] };
     const mark = unseen.find(({ conversationId }) => conversationId === chat.id);
@@ -649,9 +398,9 @@ describe("a morning brief", needsDatabase, () => {
       text: " Call   Grace ",
     });
     assert.partialDeepStrictEqual(worded.one, { text: "Call Grace", cron: "0 9 * * *" });
-    const taken = deleted;
+    const taken = hub.deleted();
     queue.push(first, tick(3 * 24 * 60));
-    await until("both to be taken off the queue", () => deleted === taken + 2);
+    await until("both to be taken off the queue", () => hub.deleted() === taken + 2);
     const again = await until("the second", async () => {
       const [one, ...more] = await chats();
       assert.equal(more.length, 0);
@@ -660,7 +409,7 @@ describe("a morning brief", needsDatabase, () => {
     assert.deepEqual([again.id, again.title], [chat.id, "Main chat"]);
     const due = new Date(Date.now() - 3 * 24 * 3_600_000 + 5.5 * 3_600_000);
     const day = due.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-    const [, [, second = ""] = []] = await drawn(chat.session_id);
+    const [, [, second = ""] = []] = await hub.drawn(chat.session_id);
     assert.ok(second.startsWith(`${REMINDER} Call Grace\n\nLate: it was due at `), second);
     assert.ok(second.endsWith(`on ${day}.`), second);
 
@@ -691,14 +440,14 @@ describe("a morning brief", needsDatabase, () => {
     assert.equal((await schedules({ action: "stop", id: set.one.id })).status, "off");
     assert.equal((await schedules({ action: "list" })).on.length, 19);
     // Stopped, it comes no more, though a tick was on its way.
-    const gone = deleted;
+    const gone = hub.deleted();
     queue.push(tick(1));
-    await until("the last to be taken off the queue", () => deleted > gone);
-    assert.equal((await drawn(chat.session_id)).length, 2);
+    await until("the last to be taken off the queue", () => hub.deleted() > gone);
+    assert.equal((await hub.drawn(chat.session_id)).length, 2);
     assert.ok(asked.slice(model).every((body) => !body.includes("Reminder:")));
 
     // They answer in its chat, and whoever answers has read it.
-    const mac = await macOn(url);
+    const mac = await hub.macOn();
     const reply = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
       ...{
         method: "POST",
@@ -720,7 +469,7 @@ describe("a morning brief", needsDatabase, () => {
 
     // One whose chat waits for their yes to something else is not held up by it.
     await db.superuser("update schedule set removed_at = null, state = 'active', enabled = true");
-    const card = `CALL${JSON.stringify({ action: "set", time: "12:00" })}END`;
+    const card = calling({ action: "set", time: "12:00" });
     const asks = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
       ...{ method: "POST", headers, body: JSON.stringify({ message: card }) },
     });
@@ -736,16 +485,16 @@ describe("a morning brief", needsDatabase, () => {
     });
     assert.ok(other);
     assert.deepEqual(
-      [other.title, await drawn(other.session_id)],
+      [other.title, await hub.drawn(other.session_id)],
       ["Call Grace", [["assistant", `${REMINDER} Call Grace`]]],
     );
   });
 
   test("a task is done on their Mac, by itself, in a chat of its own", async (t) => {
-    t.after(() => t.passed || console.error(said));
-    await stop();
-    url = await start();
-    assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
+    t.after(() => t.passed || console.error(hub.printed()));
+    const { asked, clocks, db, headers, queue, url } = hub;
+    await hub.stop();
+    await hub.start();
     await db.superuser("delete from inbox_item");
     await db.superuser("update schedule set removed_at = now()");
     await db.superuser("update agent set permission = 'ask', paused_at = null");
@@ -792,8 +541,8 @@ describe("a morning brief", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(clock), /Sort my notes/);
 
     // A hub that has just started, and their Mac away: each time waits, and our cloud's model is not asked.
-    await stop();
-    url = await start();
+    await hub.stop();
+    await hub.start();
     const model = asked.length;
     const tick = (minutesAgo: number) => tickOf(clock, minutesAgo);
     const statuses = async () =>
@@ -803,13 +552,13 @@ describe("a morning brief", needsDatabase, () => {
             where s.collection = 'task' order by o.scheduled_at`,
         )
       ).map(({ status }) => status);
-    let taken = deleted;
+    let taken = hub.deleted();
     queue.push(tick(180), tick(60));
-    await until("both to be taken off the queue", () => deleted === taken + 2);
+    await until("both to be taken off the queue", () => hub.deleted() === taken + 2);
     assert.deepEqual(await statuses(), ["waiting", "waiting"]);
 
     // The Mac app opens: once, however many were missed, and it says when it was due.
-    const mac = await macOn(url);
+    const mac = await hub.macOn();
     // Their main chat is told of each as well (test/job.test.ts), whenever that comes.
     const work = () => mac.turns().filter(({ text }) => text !== HAND_OVER);
     const first = await until("the task on their Mac", () => work()[0]);
@@ -839,18 +588,25 @@ describe("a morning brief", needsDatabase, () => {
     assert.partialDeepStrictEqual(mark, { failed: false, long: true, reminder: false });
     assert.deepEqual(await statuses(), ["skipped_missed", "dispatched"]);
 
+    // Once their main chat was told of it, the dot is gone, and the next one may take its place.
+    const telling = await until("it to be told", () =>
+      mac.turns().find(({ text }) => text === HAND_OVER),
+    );
+    await mac.say(telling, "Your notes are sorted.");
+    await until("no dot", async () => !(await frameHas(chat.id)));
+
     // On time it is not late, and goes on in the same chat. Given again, it is not done twice.
     const second = tick(0);
     queue.push(second, second);
     const next = await until("the next one", () => work()[1]);
     assert.deepEqual([next.alone, next.text.split("\n").at(-1)], [true, "Sort my notes"]);
     await mac.say(next, "Nothing new.");
-    taken = deleted;
+    taken = hub.deleted();
     queue.push(second);
-    await until("the repeat to be taken off the queue", () => deleted > taken);
+    await until("the repeat to be taken off the queue", () => hub.deleted() > taken);
     assert.equal(work().length, 2);
     assert.equal((await chats()).length, 1);
-    assert.deepEqual(await drawn(chat.session_id), [
+    assert.deepEqual(await hub.drawn(chat.session_id), [
       ["user", `Sort my notes\n\n${first.text.split("\n").at(-1)}`],
       ["assistant", "Sorted 12 notes."],
       ["user", "Sort my notes"],

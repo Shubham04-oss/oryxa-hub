@@ -642,6 +642,7 @@ person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The sam
   brief it is not only for its own day. Opened in quiet hours, it waits for their end.
 - **Its chat is told as done** however short the turn was, as nobody was there to see it.
 - **Never into a chat with a paused answer (call).** It would cut that answer off, so it comes in a new one.
+  Nor into one whose last run is not over, or is still to be told in the main chat: it would take its place.
 - **What came of it is told in the main chat,** as of any job, below.
 
 It is sent to the chat's address and not to its session, as eve takes only the first for scheduled work: the
@@ -658,20 +659,24 @@ has the reasons.
 - **Told once.** As one ends, as a turn of the asking chat does, and as a Mac comes on the line, that chat
   gets all that it was not told of in one message, when it is free and a Mac is there (`handOver`). The rows
   get the message's id before it is sent, so a try after a crash sends the same one. They count as told once
-  that reply is whole: one that broke off or was stopped is told again with the next, and one that paused
-  counts with its rest. The chat of the job then has no dot of its own.
+  that reply is whole, and one that paused counts with its rest. The chat of the job then has no dot of its
+  own. One that failed or was stopped comes again only with the next job, or after the person's next turn
+  there: each try is one more on their plan. One whose rest never came is sent again by itself.
 - **Not told:** one that the person stopped, and one that ended as their plan was used up or signed out, as
   telling would run on the same plan. Nothing is told while the agent is off.
-- **The person first.** What they write before it comes is answered before it, in a turn of its own **(call)**:
-  joined to it, their message would lose its own caller, and with that what they may ask for. What they write
-  in the middle of it joins that reply, is answered first, and can have work done.
+- **Never joined with a turn of theirs.** The hub tells as the person, by an authenticator of its own
+  (`hub-jobs`), and eve joins only what one caller sends. So it waits for the end of a turn that waits for
+  their yes, whose card stays open, and what they write meanwhile waits for its end: a turn of its own, with
+  their rights and the seat of their window, and none of the hub's orders. Those go with no other message
+  either, once the turn they were for was stopped (`withStopped`).
 - **It only tells.** What a job came to can quote anything, so in such a turn every tool is refused but those
   that look (`tellsOnly` in `agent/lib/permission.ts`), and the Mac's agent does nothing by itself. The list
   of tools stays as it was, since with another one that agent begins anew.
 - **Never the person's words:** not for memory, for the addresses that may be opened, for what the Mac asked, nor
   in what the Mac is told. No message of theirs can begin as the hub's does.
 - **A sleep** ends eve's turn, so what the Mac still does has none of the hub's tools. Once that rest has come
-  the job goes on in one more turn, with them, and only that one's end is told.
+  the job goes on in one more turn, with them, and only that one's end is told. Also when the check had given
+  it up by then.
 - **Never quiet.** A check finds the ones that are open though nothing goes on: an end that a hub which went
   down never kept, a paused one whose app was opened anew or whose Mac was away for a day, one that an upgrade
   of eve cut short. It asks eve and the row, as the hub forgets. It runs two minutes after a Mac comes on the

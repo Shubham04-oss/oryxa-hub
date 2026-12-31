@@ -24,6 +24,7 @@ made to keep the plan whole; the owner can overturn any of them.
 | Caller | How eve sees them | Notes |
 | --- | --- | --- |
 | A person in the web app | `principalType: "user"`, `principalId`: their person id, authenticator `workos` | Attributes `org_id`, `person_id` and `role`, from the sealed session's verified token and our database (section 3.2) |
+| The hub, as it tells a person's chat what came of their jobs | As the person, but authenticator `hub-jobs` | So eve never joins it with a turn of theirs. It may only look ([design.md](design.md), section 8) |
 | A person in Slack | `principalType: "user"`, `principalId: "slack:<team>:<user>"`, authenticator `slack-webhook` | We add `org_id`, `person_id` and `role` as attributes. Slack is postponed |
 | A scheduled run (the brief, a reminder, a task) | The person who created the schedule | Their access is checked again each time it fires |
 | An operator | `principalType: "service"`, from a short-lived signed token | For debugging only |

@@ -35,6 +35,25 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       "if (!(await isFree(person, chat))) return;",
       'if (!(await isFree(person, chat))) return; console.error("it is free"); await new Promise((r) => setTimeout(r, 400));',
     ],
+    // Each is sent twice, as by a hub that went down in between: it comes once.
+    [
+      "agent/lib/job.ts",
+      "await sendToChat(person, chat, HAND_OVER, {",
+      "for (const _ of [1, 2]) await sendToChat(person, chat, HAND_OVER, {",
+    ],
+    // One whose words say so is sent as if the person had written it, which eve lets join their turn.
+    [
+      "agent/lib/job.ts",
+      "authenticator: HUB_JOBS",
+      'authenticator: told.some(({ words }) => words.includes("AS THEM")) ? "workos" : HUB_JOBS',
+    ],
+    ["agent/hooks/job.ts", "HEARD_MS = 60_000", "HEARD_MS = 500"],
+    // Slow to be told, so what does not wait for it comes first.
+    [
+      "agent/lib/hub-routes.ts",
+      "tellReminder(person).finally(",
+      "new Promise((r) => setTimeout(r, 1_000)).then(() => tellReminder(person)).finally(",
+    ],
     // What eve takes a turn for, which no line of its says.
     [
       "agent/hooks/job.ts",
@@ -104,8 +123,8 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     /** Their Mac is off the line, for longer than a reply waits before it pauses. */
     sleep: () => mac.leave(),
     /** On the line again: the same run of the app, or one that was opened anew. */
-    async wake(opened: "same" | "anew" = "same") {
-      mac = await hub.macOn(opened === "same" ? MAC : randomUUID().replaceAll("-", ""));
+    async wake(opened: "same" | "anew" = "same", reminds = false) {
+      mac = await hub.macOn(opened === "same" ? MAC : randomUUID().replaceAll("-", ""), reminds);
     },
     /** The hub crashes and comes back; `down` is done while it is gone. Their Mac is not on the line. */
     async restart(down: () => Promise<unknown> = async () => {}) {
@@ -133,6 +152,22 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
         return Object.entries(how).every(([key, value]) => row[key as keyof Row] === value) && row;
       }),
     isTold,
+    /** eve has written down the end of this turn: a hub that goes down before that has it go on. */
+    kept: ({ session, turn }: Turn) =>
+      until("eve to keep its end", async () =>
+        (await hub.facts(session)).some(
+          (fact) => fact.type === "turn.settled" && `${session}.${fact.data.turnId}` === turn,
+        ),
+      ),
+    /** An open page asks again and again how the jobs stand, for longer than a hand-over takes. */
+    async looks(why: string) {
+      const { id } = await main();
+      for (let n = 0; n < 5; n++) {
+        await hub.read(`conversations/${id}/jobs`);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+      assert.equal(mac.left(), 0, why);
+    },
     /** The reply that tells of it has paused: it counts as told, and its batch waits for the rest. */
     tellingPaused: (title: string) =>
       until(`the reply that tells of ${title} to pause`, async () => {
@@ -159,9 +194,8 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     },
     /** Waits for longer than a hand-over takes to come. */
     async nothingComes(why: string) {
-      const had = mac.turns().length;
       await new Promise((resolve) => setTimeout(resolve, 2_000));
-      assert.equal(mac.turns().length, had, why);
+      assert.equal(mac.left(), 0, why);
     },
     /** What their Mac's agent is answered to a call of one of the hub's tools. */
     async call(

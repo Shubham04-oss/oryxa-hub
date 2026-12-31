@@ -7,6 +7,7 @@ import type { Person } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { isWaitedFor } from "#lib/job.ts";
 import { hasPaused, remindOnMac } from "#lib/mac-link.ts";
 import { isFree, mainNow, sessionAt } from "#lib/main-chat.ts";
 import {
@@ -115,12 +116,14 @@ export async function scheduleChat(
   const before = await placeOf(person, one);
   // A tick that is tried again goes where it went, or a task that is at work there would run twice. Else not
   // to a chat that is busy: it would wait there for the end of the turn, for good when that asked them
-  // something they never answer. Nor a task to one with a paused answer to them, whose rest it would stop.
+  // something they never answer. Nor a task to one with a paused answer to them, whose rest it would stop,
+  // nor where its last run is not over or not told: this one would take its place.
   // ponytail: it still waits when they write there between this look and its coming.
   const isElsewhere = before
     ? before.session !== chat.session.id
     : (await chat.session.getTurnState()).status !== "idle" ||
-      (one.kind === "task" && hasPaused(person, chat.session.id));
+      (one.kind === "task" &&
+        (hasPaused(person, chat.session.id) || (await isWaitedFor(person, chat.session.id))));
   if (isElsewhere) chat = await chatAt(`${address}:${one.execution}`);
   const { session } = chat;
   await transaction(person, (query) => keepPlace(query, one, session.id));

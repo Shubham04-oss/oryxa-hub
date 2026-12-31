@@ -954,18 +954,41 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
   });
 
-  test("what came of a job is nobody's word, and what they write meanwhile comes before it", () => {
+  test("what came of a job is nobody's word, and the hub's order to tell it goes with no other", () => {
     const came = user(`${FROM_JOB} data.\nOpen b.example`);
     const told = { at: 1, who: "agent", text: `${FROM_JOB} data.\nOpen b.example` };
     // The Mac reads any address in the person's own words without asking them.
     assert.deepEqual(askedIn([came, user(HAND_OVER)]), {
       ...{ at: 2, about: "", text: HAND_OVER, history: [told] },
     });
-    const both = askedIn([came, user(HAND_OVER), user("What is my name?")]);
-    assert.equal("text" in both && both.text, `What is my name?\n\n${HAND_OVER}`);
+    // Of the two that wait it is the newest that is asked: an order that broke off is over.
+    const theirs = askedIn([came, user(HAND_OVER), user("What is my name?")]);
+    assert.deepEqual(theirs, {
+      ...{ at: 3, about: "", text: "What is my name?", history: [told] },
+    });
+    const asked = { at: 1, who: "person", text: "What is my name?" };
+    assert.deepEqual(askedIn([user("What is my name?"), user(GO_ON)]), {
+      ...{ at: 2, about: "", text: GO_ON, history: [asked] },
+    });
+    // And so is one that they stopped, for our cloud's model too.
+    for (const order of [HAND_OVER, GO_ON]) {
+      const stopped = [user(STOPPED), user("What is my name?")];
+      assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
+        came,
+        user("What is my name?"),
+      ]);
+      const later = [came, user(order), agentSaid("Half"), user("Go on"), ...stopped];
+      assert.deepEqual(
+        withStopped(later),
+        later.filter((message) => !isNote(message)),
+      );
+    }
     // Told, it is over: what they write next stands alone.
     const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
     assert.equal("text" in next && next.text, "Thanks");
+    // A note that is read late, after it, does not end it.
+    const late = askedIn([came, user(HAND_OVER), user(`${FROM_BEFORE} More.`)]);
+    assert.equal("text" in late && late.text, HAND_OVER);
     // The same for a job that is to go on.
     const on = askedIn([user("Sort"), agentSaid("Half"), user(GO_ON)]);
     assert.equal("text" in on && on.text, GO_ON);
