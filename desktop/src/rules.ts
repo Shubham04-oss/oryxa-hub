@@ -117,7 +117,9 @@ export function withMacKey(
   const headers = Object.fromEntries(
     Object.entries(request.headers).filter(([name]) => name.toLowerCase() !== macHeader),
   );
-  const toAgent = to?.origin === origin && /^\/eve\/v1\/session(\/|$)/.test(to.pathname);
+  // Its chats, and what of the Inbox may be the answer to what the agent here asks (`mac_prompt`).
+  const toAgent =
+    to?.origin === origin && /^\/eve\/v1\/(session(\/|$)|hub\/inbox\/)/.test(to.pathname);
   if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
   return headers;
 }
@@ -177,7 +179,11 @@ const systemFolders = [
   ...["/etc", "/var", "/private", "/tmp", "/dev", "/cores"],
 ];
 /** The same in the person's home: their logins, keys and other apps' data. */
-const privateFolders = [".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"];
+const privateFolders = [
+  ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+  // OpenCode's logins. The rest of `.local` is no one's secret, and people keep work there.
+  ".local/share/opencode",
+];
 
 /** Where a path really leads. One that leads nowhere is only itself. */
 function real(path: string): string {

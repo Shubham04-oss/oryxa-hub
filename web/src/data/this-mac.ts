@@ -3,8 +3,9 @@
 import { timeZoneNow } from "./frame.ts";
 import { datesIn } from "./settings.ts";
 
-/** The AI apps the agent can run on, on the person's own plan. */
-export type App = "claude" | "codex";
+/** The AI apps the agent can run on, on the person's own plan. One not here can't be picked anywhere. */
+export const APPS = ["claude", "codex"] as const;
+export type App = (typeof APPS)[number];
 
 /** Whether the person's own app can answer. */
 export type Check = {
@@ -112,9 +113,16 @@ function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
 /** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
 export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
-  return seat === "claude" || seat === "codex" ? seat : "cloud";
+  return APPS.find((app) => app === seat) ?? "cloud";
 }
-export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+/** One picked here that is not offered: the hub is told of it and refuses, until they pick again. */
+export function keptGone(person: string): string | undefined {
+  const { seat } = kept(person);
+  return typeof seat === "string" && seat !== keptSeat(person) ? seat : undefined;
+}
+/** For one that can answer: our cloud never stands in for itself. */
+export const keptLent = (person: string): Lent | undefined =>
+  keptSeat(person) === "cloud" ? undefined : kept(person).lent;
 
 /** A plan that is used up: whose, and until when, if that is known. */
 export type UsedUp = Lent & { app: App };
@@ -227,7 +235,7 @@ export async function check(mac: ThisMac, app: App, told = false): Promise<void>
  */
 export function checkBoth(mac: ThisMac, readyToo = false): void {
   const { asked, looks } = knownOf(mac);
-  for (const app of ["claude", "codex"] as const)
+  for (const app of APPS)
     if (!asked[app] && (readyToo || looks[app].status !== "ready")) void check(mac, app);
 }
 

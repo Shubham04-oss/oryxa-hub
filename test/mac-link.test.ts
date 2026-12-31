@@ -15,6 +15,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { endOfRest } from "#lib/job.ts";
 import {
   ASLEEP_MS,
   askMac,
@@ -30,6 +31,8 @@ import {
   macMark,
   openLink,
   type PostRest,
+  SEATS,
+  type Seat,
   type Step,
   takesSteps,
   turnOver,
@@ -1297,6 +1300,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     body: { ok: false, code: "mac_not_connected", error: "Your Mac app is not connected." },
   };
 
+  const NOT_OFFERED = {
+    status: 409,
+    body: {
+      ok: false,
+      code: "app_not_offered",
+      error: "That AI app can't answer here. Pick Claude or Codex, and send it again.",
+    },
+  };
+
   test("the line opens for a signed-in person's Mac app only, and streams", async () => {
     const { cookie, person } = await newPerson();
     assert.equal((await dial({ "x-oryxa-mac": KEY })).status, 401);
@@ -1650,10 +1662,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const line = await dial({ cookie: ada.cookie, "x-oryxa-mac": KEY });
     for (const path of ["session", "session/:sessionId"]) {
       assert.deepEqual(await say(path, { ...mine, "x-oryxa-mac": OTHER_KEY }), NO_MAC, "wrong key");
-      for (const seat of ["", "gemini", "cloud", "Claude"])
+      for (const seat of ["", "gemini", "cloud", "Claude", "opencode"])
         assert.deepEqual(
           await say(path, { ...mine, "x-oryxa-seat": seat, "x-oryxa-mac": KEY }),
-          NO_MAC,
+          NOT_OFFERED,
           `seat ${seat}`,
         );
       // Ada's Mac is not Grace's, whatever key Grace's request carries.
@@ -1667,6 +1679,18 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.match((await say("session", { cookie: ada.cookie })).body.error, letThrough);
     await line.body?.cancel();
     assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
+  });
+
+  test("a message for OpenCode, which is not offered yet, is refused in plain words from any Mac app", async () => {
+    const { cookie } = await newPerson();
+    const mac = { cookie, "x-oryxa-mac": KEY };
+    const asked = { ...mac, "x-oryxa-seat": "opencode" };
+    assert.deepEqual(await say("session", asked), NOT_OFFERED, "no line");
+    // Also from one that says of itself that it knows it.
+    const line = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
+    for (const path of ["session", "session/:sessionId"])
+      assert.deepEqual(await say(path, asked), NOT_OFFERED, path);
+    await line.body?.cancel();
   });
 
   test("an answer nobody waits for goes nowhere: eve would make it a message", async () => {
@@ -1762,6 +1786,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // Kept from when another app could be asked: neither the cloud nor another app steps in.
+    const once = { ...caller, attributes: { ...caller.attributes, mac_seat: "opencode" } };
+    assert.throws(() => pick(once), /not offered/);
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.
     for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
       void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));
@@ -1773,7 +1800,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   /** The Mac and the model of one turn of a new person's. */
-  async function onTheirMac(browses = true, cloud = false) {
+  async function onTheirMac(browses = true, cloud = false, app: Seat = "claude") {
     const { person } = await newPerson();
     const rests: Parameters<PostRest>[0][] = [];
     const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest), browses));
@@ -1782,7 +1809,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       person,
       agent: null,
       sharedChat: null,
-      app: "claude",
+      app,
       session: "ses_a",
       turn: "turn_1",
       cloud,
@@ -1812,21 +1839,25 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...{ type: "function" as const, name, inputSchema: {} },
   }));
   /** A prompt whose last word is what the hub's tool answered to the Mac's call `c1`. */
-  const answered = (said: string, output: object = { type: "json", value: { successful: true } }) =>
+  const answered = (
+    said: string,
+    output: object = { type: "json", value: { successful: true } },
+    toolName = "eve__tool",
+  ) =>
     [
       user(said),
       {
         role: "assistant",
         content: [
           {
-            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
+            ...{ type: "tool-call", toolCallId: "c1", toolName, input: {} },
             providerOptions: { mac: { call: "c1" } },
           },
         ],
       },
       {
         role: "tool",
-        content: [{ type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output }],
+        content: [{ type: "tool-result", toolCallId: "c1", toolName, output }],
       },
     ] as Prompt;
 
@@ -2117,21 +2148,26 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   test("a tool that ran without the Mac hearing of it is never called a plain failure", async () => {
     const after = (output: object) => answered("Email Bob", output);
     const ran = { type: "json", value: { successful: true } };
-    const words = async (output: object, ...said: Record<string, unknown>[]) => {
+    const wordsTo = async (prompt: Prompt, ...said: Record<string, unknown>[]) => {
       const { mac, model, say, next } = await onTheirMac();
       next(2);
-      const reply = model.doGenerate({ prompt: after(output) });
+      const reply = model.doGenerate({ prompt });
       await waitFor(() => mac.asked().length > 0);
       for (const event of said) say(event);
       return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
     };
+    const words = (output: object, ...said: Record<string, unknown>[]) =>
+      wordsTo(after(output), ...said);
     const failed = { type: "end", end: "failed" };
     // The app was opened again meanwhile, so it knows nothing of the call.
     const lost = await words(ran, failed);
     assert.equal(lost, `Claude could not finish this on your Mac. ${MAY_HAVE_RUN}`);
     // It never ran, or the Mac's agent went on from the answer.
     const said = { type: "text", text: "Sent. " };
+    const goa = { type: "json", value: { kind: "question", answers: { "Which town?": "Goa" } } };
     for (const told of [
+      // An answer of theirs is no action, though their app was opened again before it came.
+      await wordsTo(answered("Book a trip", goa, "mac_prompt"), failed),
       await words({ type: "execution-denied" }, failed),
       await words(ran, said, failed),
       await words(ran, said, { type: "end", end: "done" }),
@@ -2195,6 +2231,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
     ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
+    // No tool of an agent: the hub's own way to show what the app there asks.
+    "mac_prompt",
   ];
 
   test("the Mac is offered only the hub's tools on the list for it", async () => {
@@ -2447,6 +2485,33 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const next = wake();
     await settle();
     assert.deepEqual(next.asked(), []);
+  });
+
+  test("a reply that broke off is known by its words, whichever app and reason: a job is never done by it", async () => {
+    for (const app of SEATS)
+      for (const [end, why] of [
+        [{ end: "limit" }, "limit"],
+        [{ end: "signed_out" }, "signed_out"],
+        [{ end: "stopped" }, "error"],
+        [{ end: "failed" }, "error"],
+        ...["prompt_too_long", "connection_failed", "rules_not_kept", "max_tokens"].map(
+          (reason) => [{ end: "failed", reason }, "error"] as const,
+        ),
+        [
+          { end: "failed", reason: "consumer_terms_accept_on_web", detail: "https://claude.ai" },
+          "error",
+        ],
+      ] as const) {
+        const { model, say } = await onTheirMac(true, false, app);
+        const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+        say({ type: "text", text: "Half of it." });
+        say({ type: "end", ...end });
+        const words = (await reply).flatMap((part) =>
+          part.type === "text-delta" ? [part.delta] : [],
+        );
+        assert.deepEqual(endOfRest(words.join("")), { state: "failed", why }, words.join(""));
+      }
+    assert.deepEqual(endOfRest("Codex could be the better one."), { state: "done" });
   });
 
   test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {

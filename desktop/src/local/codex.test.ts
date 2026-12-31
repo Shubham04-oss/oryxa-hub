@@ -14,9 +14,29 @@ import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 import { setTimeout as nap } from "node:timers/promises";
 import { tempFolder } from "../test-kit.ts";
-import { bare, callsOf, codex, config, oldest, programs, reader } from "./codex.ts";
+import {
+  bare,
+  callsOf,
+  codex,
+  config,
+  errorCodeOf,
+  NO_SECRETS,
+  oldest,
+  permissionsRequestOf,
+  programs,
+  reader,
+} from "./codex.ts";
 import { isOld } from "./common.ts";
-import type { Agent, Answers, Choice, HubTool, Question, TurnEvent } from "./driver.ts";
+import type {
+  Agent,
+  Answers,
+  Choice,
+  HubTool,
+  MacPrompt,
+  MacPromptOutcome,
+  Question,
+  TurnEvent,
+} from "./driver.ts";
 
 const folder = "/Users/ann/Oryxa/Workspace";
 
@@ -142,10 +162,263 @@ describe("reading Codex", () => {
     const page = { id: "p", type: "webSearch", query: "", action: { type: "openPage", url: "u" } };
     assert.equal(callsOf(page as never, folder)[0]?.kind, "page");
   });
+  test("extracts CodexErrorInfo codes from strings and tagged objects", () => {
+    assert.equal(errorCodeOf("usageLimitExceeded"), "usageLimitExceeded");
+    assert.equal(
+      errorCodeOf({ httpConnectionFailed: { httpStatusCode: 503 } }),
+      "httpConnectionFailed",
+    );
+    assert.equal(errorCodeOf({}), undefined);
+    assert.equal(errorCodeOf({ a: 1, b: 2 }), undefined);
+    assert.equal(errorCodeOf(null), undefined);
+    assert.equal(errorCodeOf(["usageLimitExceeded"]), undefined);
+  });
+
+  test("validates permissions requests and fails closed on empty or unknown entries", () => {
+    const netOnly = permissionsRequestOf(
+      { permissions: { network: { enabled: true } }, reason: "\u001b[31mFetch deps\u001b[0m" },
+      folder,
+    );
+    assert.ok(netOnly);
+    assert.equal(netOnly.question.what, "Allow network access for this reply?");
+    assert.equal(netOnly.question.detail, "Network access: enabled");
+    assert.equal(netOnly.question.reason, "Fetch deps");
+    assert.deepEqual(netOnly.granted, { network: { enabled: true } });
+
+    const legacy = permissionsRequestOf(
+      {
+        permissions: {
+          network: { enabled: true },
+          fileSystem: { read: ["/etc/hosts"], write: [`${folder}/out`] },
+          // Unknown future permission keys are never echoed into `granted`.
+          ...({ futureCap: { enabled: true } } as object),
+        },
+        cwd: "/tmp/work",
+      },
+      folder,
+    );
+    assert.ok(legacy);
+    assert.equal(legacy.question.what, "Allow extra network and file access for this reply?");
+    assert.equal(legacy.question.detail, "Network access: enabled\nRead: /etc/hosts\nWrite: out");
+    assert.equal(legacy.question.reason, "Folder: /tmp/work");
+    assert.deepEqual(legacy.granted, {
+      network: { enabled: true },
+      fileSystem: { read: ["/etc/hosts"], write: [`${folder}/out`] },
+    });
+
+    const rootEntry = permissionsRequestOf(
+      {
+        permissions: {
+          fileSystem: {
+            entries: [
+              { path: { type: "special", value: { kind: "root" } }, access: "write" },
+              { path: { type: "glob_pattern", pattern: "**/*.env" }, access: "read" },
+              { path: { type: "special", value: { kind: "tmpdir" } }, access: "write" },
+            ],
+            globScanMaxDepth: 3,
+          },
+        },
+      },
+      folder,
+    );
+    assert.ok(rootEntry);
+    assert.equal(rootEntry.question.defaultToNo, true);
+    assert.equal(rootEntry.question.suppressAlwaysAllow, true);
+    assert.match(rootEntry.question.detail, /Write: whole filesystem \(\/\)/);
+    assert.match(rootEntry.question.detail, /Read \(pattern\): \*\*\/\*\.env/);
+    assert.equal(rootEntry.granted.fileSystem?.globScanMaxDepth, 3);
+
+    // Fail closed on empty, disabled, unknown special path, or malformed entry.
+    for (const bad of [
+      {},
+      { permissions: {} },
+      { permissions: { network: { enabled: false } } },
+      {
+        permissions: {
+          fileSystem: {
+            entries: [
+              {
+                path: { type: "special", value: { kind: "unknown", path: ":magic" } },
+                access: "write",
+              },
+            ],
+          },
+        },
+      },
+      {
+        permissions: {
+          fileSystem: {
+            entries: [{ path: { type: "path", path: "/tmp" }, access: "admin" as never }],
+          },
+        },
+      },
+      { permissions: { fileSystem: { read: [123 as never] } } },
+      // M2: project_roots with absolute or escaping subpath fails closed.
+      {
+        permissions: {
+          fileSystem: {
+            entries: [
+              {
+                path: { type: "special", value: { kind: "project_roots", subpath: "/" } },
+                access: "write",
+              },
+            ],
+          },
+        },
+      },
+      {
+        permissions: {
+          fileSystem: {
+            entries: [
+              {
+                path: { type: "special", value: { kind: "project_roots", subpath: "../../etc" } },
+                access: "read",
+              },
+            ],
+          },
+        },
+      },
+    ]) {
+      assert.equal(permissionsRequestOf(bad as never, folder), undefined);
+    }
+
+    // M2: broad paths and globs (/**, //, /Users/.., home) require explicit defaultToNo.
+    for (const broad of [
+      { fileSystem: { read: ["//"] } },
+      { fileSystem: { write: ["/Users/.."] } },
+      {
+        fileSystem: {
+          entries: [
+            { path: { type: "glob_pattern" as const, pattern: "/**" }, access: "read" as const },
+          ],
+        },
+      },
+    ]) {
+      const parsed = permissionsRequestOf({ permissions: broad }, folder);
+      assert.ok(parsed);
+      assert.equal(parsed.question.defaultToNo, true);
+      assert.equal(parsed.question.suppressAlwaysAllow, true);
+    }
+  });
+
+  test("turns Codex v2 status and plan notifications into TurnEvents", () => {
+    const read = reader(folder);
+    assert.deepEqual(read("item/started", item({ type: "contextCompaction" })), [
+      { type: "status", status: { kind: "compacting" } },
+    ]);
+    assert.deepEqual(read("item/completed", item({ type: "contextCompaction" })), [
+      { type: "status", status: { kind: "clear" } },
+    ]);
+    assert.deepEqual(read("thread/compacted", {}), [{ type: "status", status: { kind: "clear" } }]);
+
+    // Retries increment within a turn and reset on turn/started.
+    assert.deepEqual(read("error", { willRetry: true }), [
+      { type: "status", status: { kind: "retrying", attempt: 1, maxRetries: 5 } },
+    ]);
+    assert.deepEqual(read("error", { willRetry: true }), [
+      { type: "status", status: { kind: "retrying", attempt: 2, maxRetries: 5 } },
+    ]);
+    assert.deepEqual(read("turn/started", {}), []);
+    assert.deepEqual(read("error", { willRetry: true }), [
+      { type: "status", status: { kind: "retrying", attempt: 1, maxRetries: 5 } },
+    ]);
+    // Resuming text after a retry clears the "Retrying…" status.
+    assert.deepEqual(read("item/agentMessage/delta", { itemId: "r1", delta: "Back" }), [
+      { type: "status", status: { kind: "clear" } },
+      { type: "text", text: "Back" },
+    ]);
+    assert.deepEqual(
+      read("error", { willRetry: false, error: { message: "\u001b[31mBoom\u001b[0m" } }),
+      [{ type: "status", status: { kind: "notice", level: "warning", text: "Boom" } }],
+    );
+
+    // Model reroute, plan steps, plan item streaming, warnings, hooks, auth recovery.
+    assert.deepEqual(read("model/rerouted", { toModel: "gpt-5-codex" }), [
+      {
+        type: "status",
+        status: { kind: "notice", level: "info", text: "Switched to gpt-5-codex." },
+      },
+    ]);
+    assert.deepEqual(
+      read("turn/plan/updated", {
+        plan: [
+          { step: "Inspect", status: "completed" },
+          { step: "Patch", status: "inProgress" },
+          { step: "Test", status: "pending" },
+        ],
+      }),
+      [
+        {
+          type: "status",
+          status: {
+            kind: "tasks",
+            tasks: [
+              { id: "plan_0", description: "Inspect", status: "completed" },
+              { id: "plan_1", description: "Patch", status: "running" },
+              { id: "plan_2", description: "Test", status: "pending" },
+            ],
+          },
+        },
+      ],
+    );
+    assert.deepEqual(read("turn/plan/updated", { plan: [] }), [
+      { type: "status", status: { kind: "clear" } },
+    ]);
+
+    assert.deepEqual(read("item/plan/delta", { itemId: "p1", delta: "Step 1" }), [
+      { type: "text", text: "\n\n" },
+      { type: "text", text: "Step 1" },
+    ]);
+    assert.deepEqual(
+      read("item/completed", { item: { id: "p1", type: "plan", text: "Step 1" } }),
+      [],
+    );
+    assert.deepEqual(
+      read("item/completed", { item: { id: "p2", type: "plan", text: "Whole plan" } }),
+      [
+        { type: "text", text: "\n\n" },
+        { type: "text", text: "Whole plan" },
+      ],
+    );
+
+    assert.deepEqual(read("guardianWarning", { message: "Watch out" }), [
+      { type: "status", status: { kind: "notice", level: "warning", text: "Watch out" } },
+    ]);
+    assert.deepEqual(
+      read("hook/completed", {
+        run: {
+          status: "blocked",
+          entries: [{ kind: "stop", text: "Blocked by workspace policy" }],
+        },
+      }),
+      [
+        {
+          type: "status",
+          status: { kind: "notice", level: "warning", text: "Blocked by workspace policy" },
+        },
+      ],
+    );
+    assert.deepEqual(read("hook/completed", { run: { status: "completed", entries: [] } }), []);
+    assert.deepEqual(read("modelProvider/authRecoveryStarted", {}), [
+      {
+        type: "status",
+        status: { kind: "notice", level: "info", text: "Renewing Codex sign-in…" },
+      },
+    ]);
+    assert.deepEqual(read("modelProvider/authRecoveryCompleted", {}), [
+      { type: "status", status: { kind: "clear" } },
+    ]);
+  });
 });
 
 describe("a conversation with Codex", () => {
-  type Sent = { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown };
+  type Sent = {
+    id?: number | string;
+    method?: string;
+    params?: Record<string, unknown>;
+    result?: unknown;
+    error?: unknown;
+  };
   const asks: Agent = { about: "", permission: "ask", paused: false };
 
   /** One started Codex: what it was told, and the means to make it speak or die. */
@@ -174,10 +447,10 @@ describe("a conversation with Codex", () => {
       this.write({ method, params: { threadId: "t1", ...params } });
       await nap(2);
     };
-    async asks(method: string, params: object) {
-      this.write({ id: 900, method, params });
+    async asks(method: string, params: object, id: number | string = 900) {
+      this.write({ id, method, params });
       await nap(2);
-      return () => this.told.findLast((m) => m.id === 900 && !m.method);
+      return () => this.told.findLast((m) => m.id === id && !m.method);
     }
     kill = () => {
       this.killed = true;
@@ -202,9 +475,17 @@ describe("a conversation with Codex", () => {
   }
 
   async function open(
-    answer: (asked: Question | Choice[]) => boolean | Answers | undefined,
+    answer: (
+      asked: Question | Choice[],
+      signal?: AbortSignal,
+    ) => boolean | Answers | undefined | Promise<boolean | Answers | undefined>,
     tools?: () => readonly HubTool[],
     cloud?: boolean,
+    prompt?: (
+      p: MacPrompt,
+      text: string,
+      signal?: AbortSignal,
+    ) => Promise<MacPromptOutcome | undefined>,
   ) {
     const { home, own, at } = install();
     const started: Process[] = [];
@@ -219,15 +500,16 @@ describe("a conversation with Codex", () => {
     assert.deepEqual(await driver.check(), { status: "ready" });
     const events: TurnEvent[] = [];
     const asked: (Question | Choice[])[] = [];
-    const reply = async (question: Question | Choice[]) => {
+    const reply = async (question: Question | Choice[], signal?: AbortSignal) => {
       asked.push(question);
-      return answer(question);
+      return answer(question, signal);
     };
     const session = driver.open({
       folder: at,
       emit: (event) => events.push(event),
-      ask: async (question) => (await reply(question)) === true,
+      ask: async (question, signal) => (await reply(question, signal)) === true,
       choose: async (choices) => (await reply(choices)) as Answers | undefined,
+      ...(prompt && { prompt }),
       ...(tools && { tools }),
       ...(cloud !== undefined && { cloud }),
     });
@@ -367,9 +649,11 @@ describe("a conversation with Codex", () => {
       const answer = await child.asks(method, params);
       assert.deepEqual(answer()?.result, { decision: "decline" });
     }
-    // Wider permissions, forms, sign-ins: nothing this app has a card for.
-    const answer = await child.asks("item/permissions/requestApproval", {});
-    assert.equal(answer()?.result, undefined);
+    // Empty permissions fail closed without asking; unsupported methods return JSON-RPC -32601.
+    const emptyPerms = await child.asks("item/permissions/requestApproval", {});
+    assert.deepEqual(emptyPerms()?.result, { permissions: {}, scope: "turn" });
+    const unsupported = await child.asks("account/chatgptAuthTokens/refresh", {});
+    assert.equal(unsupported()?.result, undefined);
     assert.deepEqual(asked, []);
   });
 
@@ -545,6 +829,36 @@ describe("a conversation with Codex", () => {
     assert.equal(child.of("turn/interrupt").length, 1);
   });
 
+  test("stopped while it asks live, its question has no answer, and it takes the next message", async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const { session, started, send, said, ends } = await open(
+      () => false,
+      undefined,
+      false,
+      // As the line does it: a stop ends the wait with no answer.
+      (_prompt, _text, signal) =>
+        new Promise((done) => {
+          seen.push(signal);
+          signal?.addEventListener("abort", () => done(undefined));
+        }),
+    );
+    const child = await send("go");
+    await begin(child);
+    const questions = [{ id: "db", question: "Which DB?", options: null }];
+    const reply = await child.asks("item/tool/requestUserInput", { questions }, "req-1");
+    assert.deepEqual([seen.length, seen[0]?.aborted, reply()], [1, false, undefined]);
+    session.stop();
+    await finish(child, "interrupted");
+    await nap(5);
+    assert.equal(seen[0]?.aborted, true);
+    assert.doesNotMatch(JSON.stringify(reply() ?? null), /Which DB|accept/);
+    await send("Leave the DB");
+    assert.deepEqual(
+      [started.length, said(child), ends()],
+      [1, ["go", "Leave the DB"], ["stopped"]],
+    );
+  });
+
   test("something it left running that ends later doesn't look like a reply", async () => {
     const { session, send, ends } = await open(() => false);
     const child = await send("start a server");
@@ -614,5 +928,486 @@ describe("a conversation with Codex", () => {
     const answer = await child.asks("item/commandExecution/requestApproval", { command: "ls" });
     assert.equal(answer(), undefined);
     assert.deepEqual([events, asked], [[], []]);
+  });
+
+  test("handles item/tool/requestUserInput via live mac_prompt with exact nested answers shape, and never asks for a secret", async () => {
+    const prompts: { prompt: MacPrompt; text: string }[] = [];
+    const { send } = await open(
+      () => false,
+      undefined,
+      false,
+      async (prompt, text) => {
+        prompts.push({ prompt, text });
+        return {
+          kind: "question",
+          status: "answered",
+          answers: {
+            "Pick environment": "Staging",
+            "Production: Pick environment": "eu",
+          },
+        };
+      },
+    );
+    const child = await send("go");
+    await begin(child);
+    const answer = await child.asks(
+      "item/tool/requestUserInput",
+      {
+        threadId: "t1",
+        turnId: "u1",
+        itemId: "q1",
+        questions: [
+          {
+            id: "env",
+            header: "Target",
+            question: "Pick environment",
+            options: [{ label: "Staging", description: "Safe test env" }],
+          },
+          { id: "key_stg", header: "Staging", question: "API key", isSecret: true, options: null },
+          {
+            id: "env_prd",
+            header: "Production",
+            question: "Pick environment",
+            options: null,
+          },
+        ],
+      },
+      "req-user-input-1",
+    );
+    assert.deepEqual(answer()?.result, {
+      answers: {
+        env: { answers: ["Staging"] },
+        key_stg: { answers: [NO_SECRETS] },
+        env_prd: { answers: ["eu"] },
+      },
+    });
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0]?.prompt.kind, "question");
+    if (prompts[0]?.prompt.kind === "question") {
+      assert.equal(prompts[0].prompt.questions[0]?.header, "Target");
+      assert.equal(prompts[0].prompt.questions[1]?.question, "Production: Pick environment");
+    }
+    assert.doesNotMatch(JSON.stringify(prompts), /API key/);
+    assert.match(NO_SECRETS, /in Codex itself, by running `codex` in Terminal/);
+    // One that asks for nothing else is no card at all.
+    // Nor is one that is not marked, and only says so.
+    for (const [at, alone] of [
+      { header: "", question: "API key", isSecret: true },
+      { header: "Password", question: "What should I use for the database?", options: null },
+      { header: "Deploy", question: "What is your access token?", options: [] },
+    ].entries()) {
+      const given = { questions: [{ id: "k", ...alone }] };
+      const none = await child.asks("item/tool/requestUserInput", given, `req-none-${at}`);
+      assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    }
+    assert.equal(prompts.length, 1);
+    const options = [{ label: "Strict", description: "" }];
+    for (const [at, about] of [
+      { header: "Rules", question: "Which password policy?", options: null },
+      { header: "Where", question: "Where is the API key kept?", options: null },
+      { header: "Password", question: "How strict?", options },
+    ].entries())
+      await child.asks(
+        "item/tool/requestUserInput",
+        { questions: [{ id: "k", ...about }] },
+        `req-about-${at}`,
+      );
+    assert.equal(prompts.length, 4);
+
+    // Local fallback when askPrompt is absent uses choose() and still formats nested answers.
+    const local = await open(() => ({ "Which port?": "8080" }));
+    const localChild = await local.send("go");
+    const localAnswer = await localChild.asks("item/tool/requestUserInput", {
+      questions: [{ id: "port", question: "Which port?", options: null }],
+    });
+    assert.deepEqual(localAnswer()?.result, { answers: { port: { answers: ["8080"] } } });
+  });
+
+  test("handles item/permissions/requestApproval via trusted Mac sheet scoped strictly to turn", async () => {
+    const yesRun = await open(() => true);
+    const child = await yesRun.send("go");
+    await begin(child);
+    const perms = {
+      network: { enabled: true },
+      fileSystem: { read: ["/etc/hosts"] },
+    };
+    const approved = await child.asks("item/permissions/requestApproval", {
+      cwd: "/tmp",
+      reason: "Need hosts file and network",
+      permissions: perms,
+    });
+    assert.deepEqual(approved()?.result, { permissions: perms, scope: "turn" });
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "curl -H 'X-Key: 1234' https://1234.example.com",
+      networkApprovalContext: { host: "1234.example.com", protocol: "https" },
+    });
+    // The chat keeps them: the kind of action, and nothing of the action itself.
+    assert.deepEqual(
+      yesRun.events.flatMap((e) =>
+        e.type === "status" && e.status.kind === "waiting_on_mac" ? [e.status.what] : [],
+      ),
+      ["get more access", "run a command"],
+    );
+    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "clear"));
+
+    const noRun = await open(() => false);
+    const noChild = await noRun.send("go");
+    const declined = await noChild.asks("item/permissions/requestApproval", {
+      permissions: perms,
+    });
+    assert.deepEqual(declined()?.result, { permissions: {}, scope: "turn" });
+
+    // Cloud mode denies without ever prompting locally.
+    const cloudRun = await open(() => true, undefined, true);
+    const cloudChild = await cloudRun.send("go");
+    const cloudDenied = await cloudChild.asks("item/permissions/requestApproval", {
+      permissions: perms,
+    });
+    assert.deepEqual(cloudDenied()?.result, { permissions: {}, scope: "turn" });
+    assert.deepEqual(cloudRun.asked, []);
+  });
+
+  test("handles mcpServer/elicitation/request for form/openaiForm/url and declines unsupported modes", async () => {
+    const seen: MacPrompt[] = [];
+    const { send } = await open(
+      () => false,
+      undefined,
+      false,
+      async (prompt) => {
+        seen.push(prompt);
+        if (prompt.kind === "elicitation" && prompt.mode === "url") {
+          return { kind: "elicitation", action: "accept" };
+        }
+        return {
+          kind: "elicitation",
+          action: "accept",
+          content: { repo: "oryxa/hub", retries: 2, bad: { nested: true } },
+        };
+      },
+    );
+    const child = await send("go");
+
+    const formAnswer = await child.asks("mcpServer/elicitation/request", {
+      serverName: "github",
+      mode: "openai/form",
+      message: "Enter repo",
+      requestedSchema: { type: "object", properties: { repo: { type: "string" } } },
+    });
+    assert.deepEqual(formAnswer()?.result, {
+      action: "accept",
+      content: { repo: "oryxa/hub", retries: 2 },
+      _meta: null,
+    });
+    assert.equal(seen[0]?.kind === "elicitation" && seen[0].mode, "form");
+
+    const urlAnswer = await child.asks("mcpServer/elicitation/request", {
+      serverName: "linear",
+      mode: "url",
+      message: "Authorize",
+      url: "https://linear.app/oauth",
+      elicitationId: "el_1",
+    });
+    assert.deepEqual(urlAnswer()?.result, { action: "accept", content: null, _meta: null });
+
+    // Unsupported hardware userVerification mode fails closed without prompting.
+    const uvAnswer = await child.asks("mcpServer/elicitation/request", {
+      serverName: "auth",
+      mode: "openai/userVerification",
+      title: "Touch ID",
+      description: "Verify",
+    });
+    assert.deepEqual(uvAnswer()?.result, { action: "decline", content: null, _meta: null });
+
+    // Nor is a yes to what a connected tool does asked for in the chat.
+    const toolAnswer = await child.asks("mcpServer/elicitation/request", {
+      serverName: "db",
+      mode: "form",
+      message: "Allow db to run drop_table?",
+      requestedSchema: { type: "object", properties: {} },
+      _meta: { codex_approval_kind: "mcp_tool_call" },
+    });
+    assert.deepEqual(toolAnswer()?.result, { action: "decline", content: null, _meta: null });
+    assert.equal(seen.length, 2);
+
+    // Without askPrompt bridge, elicitation declines cleanly.
+    const noBridge = await open(() => true);
+    const noBridgeChild = await noBridge.send("go");
+    const bridgeDeclined = await noBridgeChild.asks("mcpServer/elicitation/request", {
+      serverName: "github",
+      mode: "form",
+      message: "Enter repo",
+    });
+    assert.deepEqual(bridgeDeclined()?.result, { action: "decline", content: null, _meta: null });
+  });
+
+  test("enriches command/file approvals with humanCommand, network context, patchUpdated diffs and grantRoot", async () => {
+    const { send, asked } = await open(() => true);
+    const child = await send("go");
+    await begin(child);
+
+    await child.asks("item/commandExecution/requestApproval", {
+      kind: "humanCommand",
+      command: "/bin/zsh -lc 'curl https://api.example.com'",
+      cwd: "/tmp/out",
+      reason: "Needs external API",
+      networkApprovalContext: { host: "api.example.com", protocol: "https" },
+    });
+    const cmdQ = asked[0] as Question;
+    assert.equal(cmdQ.what, "Connect to api.example.com and run this?");
+    assert.equal(cmdQ.detail, "curl https://api.example.com");
+    assert.equal(cmdQ.defaultToNo, true);
+    assert.equal(cmdQ.suppressAlwaysAllow, true);
+    assert.match(cmdQ.reason ?? "", /Needs external API/);
+    assert.match(cmdQ.reason ?? "", /Network access: https:\/\/api\.example\.com/);
+
+    // However long Codex's own words are, where it goes and runs is there, and first.
+    const long = { cwd: "/tmp/out", reason: "Because. ".repeat(200) };
+    await child.asks("item/commandExecution/requestApproval", {
+      ...long,
+      command: "make deploy",
+      networkApprovalContext: { host: "api.example.com", protocol: "https" },
+    });
+    const [far, where, why] = (asked.pop() as Question).reason?.split("\n") ?? [];
+    assert.deepEqual(
+      [far, where, why?.length],
+      ["Network access: https://api.example.com", "Folder: /tmp/out", 500],
+    );
+    const more = permissionsRequestOf(
+      { ...long, permissions: { network: { enabled: true } } },
+      "/w",
+    );
+    assert.equal(more?.question.reason?.split("\n")[0], "Folder: /tmp/out");
+
+    // patchUpdated refreshes the diff before fileChange/requestApproval arrives.
+    await child.says("item/started", {
+      item: {
+        id: "f2",
+        type: "fileChange",
+        changes: [{ path: "/etc/hosts", kind: { type: "update" }, diff: "old" }],
+      },
+    });
+    await child.says("item/fileChange/patchUpdated", {
+      itemId: "f2",
+      changes: [{ path: "/etc/hosts", kind: { type: "update" }, diff: "+new line" }],
+    });
+    await child.asks("item/fileChange/requestApproval", {
+      itemId: "f2",
+      reason: "Update host mapping",
+      grantRoot: "/etc",
+    });
+    const fileQ = asked[1] as Question;
+    assert.match(fileQ.detail, /\+new line/);
+    assert.equal(fileQ.blockedPath, "/etc");
+    assert.equal(fileQ.lasts, "conversation");
+    assert.equal(fileQ.defaultToNo, true);
+    assert.equal(fileQ.suppressAlwaysAllow, true);
+    assert.match(fileQ.warning ?? "", /May allow writes anywhere under \/etc/);
+
+    // M5: writeStdin gets its own prompt wording.
+    await child.asks("item/commandExecution/requestApproval", {
+      kind: "writeStdin",
+      command: "yes\n",
+    });
+    assert.equal((asked[2] as Question).what, "Send this input to a running command?");
+
+    // H1: long additionalPermissions list is placed in full in `detail`, never truncated at 500 chars.
+    const longPaths = Array.from({ length: 12 }, (_, i) => `/very/long/path/segment_${i}/config`);
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "run-tool",
+      additionalPermissions: {
+        fileSystem: {
+          read: longPaths,
+          write: ["/"],
+        },
+      },
+    });
+    const extraQ = asked[3] as Question;
+    assert.match(extraQ.detail, /segment_11\/config/);
+    assert.match(extraQ.detail, /Write: \//);
+    assert.equal(extraQ.defaultToNo, true);
+
+    // H2: unrecognized additionalPermissions fails closed without asking; empty profile still asks.
+    const deniedUnk = await child.asks("item/commandExecution/requestApproval", {
+      command: "run-unknown",
+      additionalPermissions: {
+        fileSystem: {
+          entries: [
+            {
+              path: { type: "special", value: { kind: "unknown", path: ":secret" } },
+              access: "write",
+            },
+          ],
+        },
+      },
+    });
+    assert.deepEqual(deniedUnk()?.result, { decision: "decline" });
+    assert.equal(asked.length, 4, "unrecognized extra permissions must not ask");
+
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "run-empty-extra",
+      additionalPermissions: {},
+    });
+    assert.equal(asked.length, 5, "empty additionalPermissions profile behaves as no extra perms");
+  });
+
+  test("disambiguates 3+ identical header+question items and skips non-blocking requestUserInput", async () => {
+    const prompts: MacPrompt[] = [];
+    const { send } = await open(
+      () => false,
+      undefined,
+      false,
+      async (prompt) => {
+        prompts.push(prompt);
+        return {
+          kind: "question",
+          status: "answered",
+          answers: {
+            Region: "first",
+            "Auth: Region": "second",
+            "Auth: Region (2)": "third",
+          },
+        };
+      },
+    );
+    const child = await send("go");
+    const nonBlocking = await child.asks("item/tool/requestUserInput", {
+      isBlocking: false,
+      questions: [{ id: "nb", question: "Notice?", options: null }],
+    });
+    assert.deepEqual(nonBlocking()?.result, { answers: {} });
+    assert.equal(prompts.length, 0);
+
+    const tri = await child.asks("item/tool/requestUserInput", {
+      questions: [
+        { id: "a", header: "Auth", question: "Region", options: null },
+        { id: "b", header: "Auth", question: "Region", options: null },
+        { id: "c", header: "Auth", question: "Region", options: null },
+      ],
+    });
+    assert.deepEqual(tri()?.result, {
+      answers: {
+        a: { answers: ["first"] },
+        b: { answers: ["second"] },
+        c: { answers: ["third"] },
+      },
+    });
+  });
+
+  test("serverRequest/resolved aborts pending sheet and parked prompt and suppresses stale replies", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    let finishAsk: (yes: boolean) => void = () => undefined;
+    let finishPrompt: (o: MacPromptOutcome | undefined) => void = () => undefined;
+    const { send } = await open(
+      (_q, signal) => {
+        signals.push(signal);
+        return new Promise<boolean>((done) => {
+          finishAsk = done;
+        });
+      },
+      undefined,
+      false,
+      (_p, _t, signal) => {
+        signals.push(signal);
+        return new Promise<MacPromptOutcome | undefined>((done) => {
+          finishPrompt = done;
+        });
+      },
+    );
+    const child = await send("go");
+    await begin(child);
+
+    // 1. Pending Electron approval sheet cancelled by serverRequest/resolved
+    const askReply = await child.asks(
+      "item/commandExecution/requestApproval",
+      { command: "ls" },
+      42,
+    );
+    assert.equal(signals[0]?.aborted, false);
+    await child.says("serverRequest/resolved", { requestId: 42 });
+    assert.equal(signals[0]?.aborted, true);
+    finishAsk(true);
+    await nap(5);
+    assert.equal(askReply(), undefined, "no stale JSON-RPC reply after serverRequest/resolved");
+
+    // 2. Pending live-parked prompt with string request id cancelled by serverRequest/resolved
+    const promptReply = await child.asks(
+      "item/tool/requestUserInput",
+      { questions: [{ id: "q1", question: "Continue?", options: null }] },
+      "req-str-7",
+    );
+    assert.equal(signals[1]?.aborted, false);
+    await child.says("serverRequest/resolved", { requestId: "req-str-7" });
+    assert.equal(signals[1]?.aborted, true);
+    finishPrompt({ kind: "question", status: "answered", answers: { "Continue?": "Yes" } });
+    await nap(5);
+    assert.equal(promptReply(), undefined, "no stale reply for resolved string request id");
+
+    // 3. Slow hub tool resolved by serverRequest/resolved STILL sends no stale reply even after turn/completed.
+    let finishTool: () => void = () => undefined;
+    const slowRun = await open(
+      () => false,
+      () => [
+        {
+          name: "eve__slow",
+          description: "Slow",
+          inputSchema: {},
+          run: () =>
+            new Promise((done) => {
+              finishTool = () => done({ output: "late", isError: false });
+            }),
+        },
+      ],
+    );
+    const slowChild = await slowRun.send("go");
+    await begin(slowChild);
+    const slowReply = await slowChild.asks(
+      "item/tool/call",
+      { tool: "eve__slow", arguments: {} },
+      77,
+    );
+    await slowChild.says("serverRequest/resolved", { requestId: 77 });
+    await finish(slowChild);
+    finishTool();
+    await nap(5);
+    assert.equal(slowReply(), undefined, "no stale tool reply after turn/completed");
+  });
+
+  test("maps CodexErrorInfo variants to limit, signed_out, and actionable failed reasons, and warns near rate limits", async () => {
+    const { send, events } = await open(() => false);
+    const child = await send("go");
+    await begin(child);
+
+    // Account-level rate limit >= 90% emits warning while busy.
+    const resetsAt = Math.floor(Date.now() / 1000) + 1800;
+    await child.says("account/rateLimits/updated", {
+      threadId: undefined,
+      rateLimits: {
+        primary: { usedPercent: 92, resetsAt },
+        secondary: { usedPercent: 50, resetsAt: null },
+      },
+    });
+    assert.deepEqual(events.at(-1), {
+      type: "status",
+      status: { kind: "rate_limit_warning", resetsAt: new Date(resetsAt * 1000).toISOString() },
+    });
+
+    // Tagged CodexErrorInfo object maps to connection_failed reason.
+    await finish(child, "failed", { httpConnectionFailed: { httpStatusCode: 503 } });
+    assert.deepEqual(events.at(-1), { type: "end", end: "failed", reason: "connection_failed" });
+
+    // Other actionable codes map to specific reasons / limit.
+    for (const [info, expected] of [
+      ["contextWindowExceeded", { type: "end", end: "failed", reason: "prompt_too_long" }],
+      ["sandboxError", { type: "end", end: "failed", reason: "sandbox_required_unavailable" }],
+      ["serverOverloaded", { type: "end", end: "failed", reason: "server_overloaded" }],
+      ["inferenceHookDenied", { type: "end", end: "failed", reason: "hook_stopped" }],
+      ["tooManyDenials", { type: "end", end: "failed", reason: "too_many_denials" }],
+      ["rateLimitExceeded", { type: "end", end: "limit" }],
+    ] as const) {
+      await send("next");
+      await begin(child);
+      await finish(child, "failed", info);
+      assert.deepEqual(events.at(-1), expected);
+    }
   });
 });

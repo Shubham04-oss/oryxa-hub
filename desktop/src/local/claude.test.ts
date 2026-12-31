@@ -8,6 +8,7 @@ import type {
   Options,
   query,
   SDKMessage,
+  SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -18,14 +19,29 @@ import {
   callOf,
   choicesOf,
   claude,
+  dialogPromptOf,
   hubServer,
+  isHeld,
+  isHubs,
   oldest,
   options,
+  planPromptOf,
   questionOf,
   reader,
+  stripAnsi,
 } from "./claude.ts";
 import { isOld, shellPath } from "./common.ts";
-import type { Agent, Answers, Choice, HubTool, Question, TurnEvent } from "./driver.ts";
+import type {
+  Agent,
+  Answers,
+  Choice,
+  HubTool,
+  MacPrompt,
+  MacPromptOutcome,
+  Opening,
+  Question,
+  TurnEvent,
+} from "./driver.ts";
 
 const folder = "/Users/ann/Oryxa/Workspace";
 const message = (m: Record<string, unknown>) =>
@@ -93,8 +109,17 @@ describe("what Claude Code is allowed", () => {
     assert.deepEqual(o.extraArgs, { "disable-slash-commands": null });
   });
 
-  test("has a shell, files, the web and its own questions, and no other tool", () => {
-    const local = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"];
+  test("has a shell, files, the web, plan mode and its own questions, and no other tool", () => {
+    const local = [
+      "Bash",
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "EnterPlanMode",
+      "ExitPlanMode",
+    ];
     assert.deepEqual(o.tools, [...local, "WebSearch", "WebFetch", "AskUserQuestion"]);
   });
 
@@ -173,8 +198,20 @@ describe("the person's PATH", () => {
 describe("what the person is asked", () => {
   test("shows the whole command, never the agent's own description of it", () => {
     const command = "rm -rf ~/Old\necho done";
+    assert.deepEqual(
+      questionOf(
+        "Bash",
+        { command, description: "Tidy up", dangerouslyDisableSandbox: true },
+        "Tidy up",
+      ),
+      {
+        what: "Run this with access to your whole Mac?",
+        detail: command,
+        lasts: "once",
+      },
+    );
     assert.deepEqual(questionOf("Bash", { command, description: "Tidy up" }, "Tidy up"), {
-      what: "Run this with access to your whole Mac?",
+      what: "Run this command?",
       detail: command,
       lasts: "once",
     });
@@ -205,11 +242,16 @@ describe("what the person is asked", () => {
     assert.deepEqual(questionOf("WebFetch", { url }, undefined), site);
   });
 
-  test("passes on its own questions, without what the page doesn't show", () => {
+  test("passes on its own questions with headers and previews when present", () => {
     const options = [{ label: "A", description: "a", preview: "<b>" }];
     const asked = { question: "Which?", header: "Which", multiSelect: true, options };
     assert.deepEqual(choicesOf({ questions: [asked] }), [
-      { question: "Which?", options: [{ label: "A", description: "a" }], many: true },
+      {
+        question: "Which?",
+        header: "Which",
+        options: [{ label: "A", description: "a", preview: "<b>" }],
+        many: true,
+      },
     ]);
     // What a model leaves out, the hub would refuse the whole reply for.
     assert.deepEqual(
@@ -531,6 +573,7 @@ describe("a conversation, with Claude Code replaced", () => {
     ask: (question: Question) => Promise<boolean> = async () => false,
     choose: (choices: Choice[]) => Promise<Answers | undefined> = async () => undefined,
     tools?: () => readonly HubTool[],
+    prompt?: Opening["prompt"],
   ) {
     install("2.1.355", true);
     const started: Process[] = [];
@@ -543,7 +586,8 @@ describe("a conversation, with Claude Code replaced", () => {
     await driver.check();
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
-    const session = driver.open({ folder, emit, ask, choose, ...(tools && { tools }) });
+    const more = { ...(tools && { tools }), ...(prompt && { prompt }) };
+    const session = driver.open({ folder, emit, ask, choose, ...more });
     const send = async (text: string, agent = asks, before?: string) => {
       session.send(text, agent, before);
       await tick();
@@ -925,6 +969,46 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(ends(), ["stopped"]);
   });
 
+  test("stopped while it asks live, it has a no to that, and takes the next message", async () => {
+    const giveUp: (() => void)[] = [];
+    // As the line does it: a stop ends the wait with no answer.
+    const { session, started, send, may, ends } = await open(
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        return new Promise((done) => giveUp.push(() => done(undefined)));
+      },
+    );
+    const app = await send("go");
+    const options = [{ label: "Postgres", description: "" }];
+    const questions = [{ question: "Which DB?", header: "DB", multiSelect: false, options }];
+    const waiting = [
+      may("AskUserQuestion", { questions }),
+      may("ExitPlanMode", { plan: "1. Look" }),
+      app.options
+        .onElicitation?.(
+          { serverName: "bank", message: "Which account?", mode: "form", requestedSchema: {} },
+          { signal: new AbortController().signal, requestId: "e1" },
+        )
+        .then((said) => said?.action),
+    ];
+    await tick();
+    assert.equal(giveUp.length, 3);
+    session.stop();
+    for (const end of giveUp) end();
+    assert.deepEqual(await Promise.all(waiting), [false, false, "cancel"]);
+    await app.says(
+      ended({
+        subtype: "error_during_execution",
+        is_error: true,
+        terminal_reason: "aborted_tools",
+      }),
+    );
+    await send("Leave the DB");
+    assert.deepEqual([started.length, app.heard, ends()], [1, ["go", "Leave the DB"], ["stopped"]]);
+  });
+
   test("ends a process that won't stop, and carries the conversation on in a new one", async (t) => {
     const { session, started, send, ends } = await open();
     const app = await send("go");
@@ -953,6 +1037,26 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.equal(started.length, 2);
   });
 
+  test("a process that dies while it plans goes on planning in the next one, until the plan is approved", async () => {
+    const { send } = await open();
+    const says = async (app: Process, permissionMode: string) => {
+      const status = { type: "system", subtype: "status", status: null, permissionMode };
+      await app.says({ ...status, session_id: "s1", uuid: "u1" } as never);
+      await app.dies();
+    };
+    const first = await send("go");
+    assert.equal(first.options.permissionMode, "acceptEdits");
+    await says(first, "plan");
+    const second = await send("go on");
+    assert.deepEqual([second.options.resume, second.options.permissionMode], ["s1", "plan"]);
+    // One that dies before it says a word is no way out either.
+    await second.dies();
+    const third = await send("and now?");
+    assert.equal(third.options.permissionMode, "plan");
+    await says(third, "acceptEdits");
+    assert.equal((await send("do it")).options.permissionMode, "acceptEdits");
+  });
+
   test("signs in afresh after a refusal, untouched by the old process dying late", async () => {
     const { started, send, ends } = await open();
     const old = await send("go");
@@ -975,5 +1079,713 @@ describe("a conversation, with Claude Code replaced", () => {
     const answer = await app.options.canUseTool?.("Write", { file_path: "/x" }, about);
     assert.equal(answer?.behavior, "deny");
     assert.deepEqual(events, []);
+  });
+});
+
+describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
+  test("isHeld blocks auto-allowing Bash whenever escalation metadata is present", () => {
+    assert.equal(isHeld("Bash", { command: "ls" }), true);
+    assert.equal(isHeld("Bash", { command: "ls", dangerouslyDisableSandbox: true }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { noSandbox: true }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { blockedPath: "/etc/passwd" }), false);
+    assert.equal(
+      isHeld("Bash", { command: "ls" }, { linkOutside: { path: "a", landing: "/etc" } }),
+      false,
+    );
+    assert.equal(isHeld("Bash", { command: "ls" }, { protectedFile: ".git/config" }), false);
+    assert.equal(
+      isHeld(
+        "Bash",
+        { command: "ls" },
+        { matchedAskRule: { source: "settings", toolName: "Bash" } },
+      ),
+      false,
+    );
+    for (const decisionReasonType of ["safetyCheck", "subcommandResults", "sandboxOverride"]) {
+      assert.equal(isHeld("Bash", { command: "ls" }, { decisionReasonType }), false);
+    }
+    assert.equal(isHeld("Bash", { command: "ls" }, { defaultToNo: true }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { toolWarning: "Careful" }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { autoModeUnchecked: true }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { requiresUserInteraction: true }), false);
+    assert.equal(isHeld("Bash", { command: "ls" }, { decisionReasonType: "rule" }), true);
+  });
+
+  test("isHubs trusts authoritative sdk server provenance and rejects spoofed user servers", () => {
+    assert.equal(isHubs("mcp__oryxa__send", { name: "oryxa", source: "sdk" }), true);
+    assert.equal(isHubs("mcp__oryxa__send", { name: "oryxa", source: "user" }), false);
+    assert.equal(isHubs("mcp__oryxa__send", { name: "other", source: "sdk" }), false);
+    assert.equal(isHubs("mcp__oryxa__send"), true);
+    assert.equal(isHubs("mcp__other__send"), false);
+  });
+
+  test("questionOf strips ANSI escapes and carries escalation metadata", () => {
+    assert.equal(
+      stripAnsi("\u001b[31mRed\u001b[0m \u001b]8;;https://evil\u0007link\u001b]8;;\u0007"),
+      "Red link",
+    );
+    const q = questionOf("Bash", { command: "rm -rf /tmp/x" }, "\u001b[1mTitle\u001b[0m", {
+      blockedPath: "/etc/hosts",
+      commandReason: "\u001b[33mLeaves workspace\u001b[0m",
+      toolWarning: "\u001b[31mCareful\u001b[0m",
+      protectedFile: ".git/hooks/pre-commit",
+      linkOutside: { path: "link", landing: "/etc" },
+      defaultToNo: true,
+      suppressAlwaysAllowRule: true,
+      agentID: "sub-1",
+    });
+    assert.equal(q.tool, "Bash");
+    assert.equal(q.blockedPath, "/etc/hosts");
+    assert.equal(q.reason, "Leaves workspace");
+    assert.match(q.warning ?? "", /Careful/);
+    assert.match(q.warning ?? "", /Protected file: \.git\/hooks\/pre-commit/);
+    assert.match(q.warning ?? "", /Link link leads outside the workspace to \/etc/);
+    assert.equal(q.defaultToNo, true);
+    assert.equal(q.suppressAlwaysAllow, true);
+    assert.equal(q.agentId, "sub-1");
+  });
+
+  test("planPromptOf and dialogPromptOf build structured prompts and ignore unknown dialog kinds", () => {
+    const plan = planPromptOf({
+      plan: "1. Edit file\n2. Run tests",
+      allowedPrompts: [{ tool: "Bash", prompt: "run tests" }, { bad: true }],
+    });
+    assert.deepEqual(plan.prompt, {
+      kind: "plan",
+      plan: "1. Edit file\n2. Run tests",
+      allowedPrompts: [{ tool: "Bash", prompt: "run tests" }],
+    });
+    assert.match(plan.text, /Approve this plan\?/);
+    assert.match(plan.text, /Bash: run tests/);
+
+    const dialog = dialogPromptOf("refusal_fallback_prompt", {
+      original_model: "claude-opus-4",
+      fallback_model: "claude-sonnet-4",
+      explanation: "Content policy refusal.",
+    });
+    assert.ok(dialog && dialog.prompt.kind === "dialog");
+    assert.deepEqual(
+      dialog.prompt.options.map((o) => o.id),
+      ["retry", "sticky"],
+    );
+    assert.equal(dialogPromptOf("unknown_kind", {}), undefined);
+  });
+
+  test("reader translates system, progress, task, rate-limit, auth, and failure reasons", () => {
+    let inited: readonly string[] = [];
+    const completed: string[] = [];
+    const read = reader(folder, new Set(), new Set(), {
+      onInit: ({ capabilities }) => {
+        inited = capabilities;
+      },
+      onElicitationComplete: (id) => completed.push(id),
+    });
+
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "init",
+          capabilities: ["ask_user_question_unanswered_v1"],
+        }),
+      ),
+      [],
+    );
+    assert.deepEqual(inited, ["ask_user_question_unanswered_v1"]);
+
+    assert.deepEqual(read(message({ type: "system", subtype: "status", status: "compacting" })), [
+      { type: "status", status: { kind: "compacting" } },
+    ]);
+    assert.deepEqual(read(message({ type: "system", subtype: "status", status: null })), [
+      { type: "status", status: { kind: "clear" } },
+    ]);
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 2,
+          max_retries: 4,
+          retry_delay_ms: 1500,
+        }),
+      ),
+      [{ type: "status", status: { kind: "retrying", attempt: 2, maxRetries: 4, delayMs: 1500 } }],
+    );
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "notification",
+          priority: "high",
+          text: "\u001b[31mDisk full\u001b[0m",
+        }),
+      ),
+      [{ type: "status", status: { kind: "notice", level: "warning", text: "Disk full" } }],
+    );
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "permission_denied",
+          tool_name: "Bash",
+          message: "Blocked by rule",
+        }),
+      ),
+      [
+        {
+          type: "status",
+          status: { kind: "permission_denied", tool: "Bash", reason: "Blocked by rule" },
+        },
+      ],
+    );
+    assert.deepEqual(
+      read(message({ type: "system", subtype: "elicitation_complete", elicitation_id: "el_1" })),
+      [],
+    );
+    assert.deepEqual(completed, ["el_1"]);
+
+    // tool_progress is throttled: <3s ignored, then at most once every 5s.
+    assert.deepEqual(
+      read(
+        message({
+          type: "tool_progress",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          elapsed_time_seconds: 2,
+        }),
+      ),
+      [],
+    );
+    assert.equal(
+      read(
+        message({
+          type: "tool_progress",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          elapsed_time_seconds: 4,
+        }),
+      ).length,
+      1,
+    );
+    assert.deepEqual(
+      read(
+        message({
+          type: "tool_progress",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          elapsed_time_seconds: 7,
+        }),
+      ),
+      [],
+    );
+    assert.equal(
+      read(
+        message({
+          type: "tool_progress",
+          tool_use_id: "t1",
+          tool_name: "Bash",
+          elapsed_time_seconds: 10,
+        }),
+      ).length,
+      1,
+    );
+
+    // Background tasks skip ambient tasks and remove finished ones.
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "task_started",
+          task_id: "a1",
+          description: "bg",
+          ambient: true,
+        }),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      read(
+        message({ type: "system", subtype: "task_started", task_id: "k1", description: "Build" }),
+      ),
+      [
+        {
+          type: "status",
+          status: { kind: "tasks", tasks: [{ id: "k1", description: "Build", status: "running" }] },
+        },
+      ],
+    );
+    assert.deepEqual(
+      read(
+        message({
+          type: "system",
+          subtype: "task_updated",
+          task_id: "k1",
+          patch: { status: "completed" },
+        }),
+      ),
+      [{ type: "status", status: { kind: "tasks", tasks: [] } }],
+    );
+
+    // Rate limit warning & auth status.
+    const warnReset = Date.parse("2026-12-22T16:00:00Z") / 1000;
+    assert.deepEqual(
+      read(
+        message({
+          type: "rate_limit_event",
+          rate_limit_info: { status: "allowed_warning", resetsAt: warnReset },
+        }),
+      ),
+      [
+        {
+          type: "status",
+          status: { kind: "rate_limit_warning", resetsAt: "2026-12-22T16:00:00.000Z" },
+        },
+      ],
+    );
+    assert.deepEqual(read(message({ type: "auth_status", isAuthenticating: true })), [
+      { type: "status", status: { kind: "notice", level: "info", text: "Signing in to Claude…" } },
+    ]);
+
+    // EnterPlanMode and ExitPlanMode are not emitted as generic tool steps.
+    assert.deepEqual(
+      read(
+        assistant([
+          { type: "tool_use", id: "ep1", name: "EnterPlanMode", input: {} },
+          { type: "tool_use", id: "p1", name: "ExitPlanMode", input: { plan: "hi" } },
+        ]),
+      ),
+      [],
+    );
+
+    // Startup failure reasons and safe claude.ai terms URL extraction.
+    assert.deepEqual(
+      read(
+        ended({
+          subtype: "error_during_execution",
+          is_error: true,
+          startup_failure_reason: "consumer_terms_accept_on_web",
+          errors: ["Visit https://evil.test/terms or https://claude.ai/terms to accept."],
+        }),
+      ),
+      [
+        {
+          type: "end",
+          end: "failed",
+          reason: "consumer_terms_accept_on_web",
+          detail: "https://claude.ai/terms",
+        },
+      ],
+    );
+    assert.deepEqual(
+      read(
+        ended({
+          subtype: "error_during_execution",
+          is_error: true,
+          startup_failure_reason: "org_signin_ended",
+        }),
+      ),
+      [{ type: "end", end: "signed_out", reason: "org_signin_ended" }],
+    );
+    assert.deepEqual(
+      read(
+        ended({
+          subtype: "error_during_execution",
+          is_error: true,
+          terminal_reason: "blocking_limit",
+        }),
+      ),
+      [{ type: "end", end: "failed", reason: "blocking_limit" }],
+    );
+    assert.deepEqual(
+      read(
+        ended({
+          subtype: "error_during_execution",
+          is_error: true,
+          terminal_reason: "five_hour_line_reached",
+        }),
+      ),
+      [{ type: "end", end: "limit", reason: "five_hour_line_reached" }],
+    );
+  });
+
+  test("live prompt callback handles AskUserQuestion, ExitPlanMode, onElicitation, onUserDialog, and hooks", async () => {
+    install("2.1.355", true);
+    let capturedOptions: Options | undefined;
+    const out = new PassThrough({ objectMode: true });
+    const sdk = (({ options: opts }: { prompt: never; options: Options }) => {
+      capturedOptions = opts;
+      return {
+        interrupt: async () => undefined,
+        close: () => undefined,
+        mcpServerStatus: async () => [],
+        [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
+      };
+    }) as unknown as typeof query;
+
+    const events: TurnEvent[] = [];
+    const seenPrompts: { prompt: MacPrompt; text: string; signal?: AbortSignal }[] = [];
+    let nextOutcome:
+      | MacPromptOutcome
+      | undefined
+      | ((signal?: AbortSignal) => Promise<MacPromptOutcome | undefined>);
+
+    const driver = claude(sdk);
+    await driver.check();
+    const session = driver.open({
+      folder,
+      emit: (e) => events.push(e),
+      ask: async (_q, signal) => !signal?.aborted,
+      choose: async () => undefined,
+      prompt: async (prompt, text, signal) => {
+        seenPrompts.push({ prompt, text, signal });
+        return typeof nextOutcome === "function" ? nextOutcome(signal) : nextOutcome;
+      },
+    });
+    session.send("go", { about: "", permission: "ask", paused: false });
+    await tick();
+
+    assert.ok(capturedOptions);
+    assert.deepEqual(capturedOptions.supportedDialogKinds, ["refusal_fallback_prompt"]);
+    const about = { toolUseID: "u1", signal: new AbortController().signal, requestId: "r1" };
+
+    // 1. AskUserQuestion answered with annotations
+    const questions = [
+      {
+        question: "Pick DB?",
+        header: "DB",
+        multiSelect: false,
+        options: [{ label: "Postgres", description: "Relational", preview: "CREATE TABLE..." }],
+      },
+    ];
+    nextOutcome = {
+      kind: "question",
+      status: "answered",
+      answers: { "Pick DB?": "Postgres" },
+      annotations: { "Pick DB?": { preview: "CREATE TABLE..." } },
+    };
+    const answered = await capturedOptions.canUseTool?.("AskUserQuestion", { questions }, about);
+    assert.deepEqual(answered, {
+      behavior: "allow",
+      updatedInput: {
+        questions,
+        answers: { "Pick DB?": "Postgres" },
+        annotations: { "Pick DB?": { preview: "CREATE TABLE..." } },
+      },
+    });
+
+    // 2. AskUserQuestion skipped without capability -> deny; with ask_user_question_unanswered_v1 -> allow
+    nextOutcome = { kind: "question", status: "skipped" };
+    assert.equal(
+      (await capturedOptions.canUseTool?.("AskUserQuestion", { questions }, about))?.behavior,
+      "deny",
+    );
+    out.write(
+      message({
+        type: "system",
+        subtype: "init",
+        capabilities: ["ask_user_question_unanswered_v1"],
+      }),
+    );
+    await tick();
+    const skipped = await capturedOptions.canUseTool?.("AskUserQuestion", { questions }, about);
+    assert.deepEqual(skipped, {
+      behavior: "allow",
+      updatedInput: {
+        questions,
+        answers: { "Pick DB?": "[No preference]" },
+        annotations: { "Pick DB?": { unanswered: "skipped" } },
+      },
+    });
+
+    // 2b. replied_in_chat passes answers WITHOUT unanswered:"replied_in_chat" so the CLI reads them
+    nextOutcome = {
+      kind: "question",
+      status: "replied_in_chat",
+      answers: { "Pick DB?": "Use Postgres please" },
+    };
+    const replied = await capturedOptions.canUseTool?.("AskUserQuestion", { questions }, about);
+    assert.deepEqual(replied, {
+      behavior: "allow",
+      updatedInput: {
+        questions,
+        answers: { "Pick DB?": "Use Postgres please" },
+      },
+    });
+
+    // 3. EnterPlanMode is allowed when askPrompt is wired; ExitPlanMode narrows mode strictly to acceptEdits/default
+    const enterOk = await capturedOptions.canUseTool?.("EnterPlanMode", {}, about);
+    assert.deepEqual(enterOk, { behavior: "allow", updatedInput: {} });
+    nextOutcome = { kind: "plan", status: "approved", mode: "default" };
+    const planOk = await capturedOptions.canUseTool?.("ExitPlanMode", { plan: "Step 1" }, about);
+    assert.deepEqual(planOk, {
+      behavior: "allow",
+      updatedInput: { plan: "Step 1" },
+      updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }],
+    });
+    nextOutcome = {
+      kind: "plan",
+      status: "approved",
+      mode: "bypassPermissions" as unknown as "acceptEdits",
+    };
+    const planClamped = await capturedOptions.canUseTool?.(
+      "ExitPlanMode",
+      { plan: "Step 1" },
+      about,
+    );
+    assert.deepEqual(planClamped, {
+      behavior: "allow",
+      updatedInput: { plan: "Step 1" },
+      updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+    });
+    nextOutcome = { kind: "plan", status: "rejected", feedback: "Add tests" };
+    const planNo = await capturedOptions.canUseTool?.("ExitPlanMode", { plan: "Step 1" }, about);
+    assert.deepEqual(planNo, { behavior: "deny", message: "Add tests" });
+
+    // 4. onElicitation form mode filters non-primitive content values
+    nextOutcome = {
+      kind: "elicitation",
+      action: "accept",
+      content: { apiKey: "secret", retries: 3, enabled: true, tags: ["a"], nested: { bad: 1 } },
+    };
+    const formRes = await capturedOptions.onElicitation?.(
+      {
+        serverName: "github",
+        message: "Provide config",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { apiKey: { type: "string" } } },
+      },
+      { signal: new AbortController().signal, requestId: "e1" },
+    );
+    assert.deepEqual(formRes, {
+      action: "accept",
+      content: { apiKey: "secret", retries: 3, enabled: true, tags: ["a"] },
+    });
+
+    // 5. onElicitation url mode auto-completes when system/elicitation_complete arrives
+    let abortReason: unknown;
+    nextOutcome = (signal) =>
+      new Promise((resolve) => {
+        signal?.addEventListener("abort", () => {
+          abortReason = signal.reason;
+          resolve(undefined);
+        });
+      });
+    const urlPromise = capturedOptions.onElicitation?.(
+      {
+        serverName: "linear",
+        message: "Complete OAuth in browser",
+        mode: "url",
+        url: "https://linear.app/oauth",
+        elicitationId: "el_oauth_1",
+      },
+      { signal: new AbortController().signal, requestId: "e2" },
+    );
+    await tick();
+    out.write(
+      message({ type: "system", subtype: "elicitation_complete", elicitation_id: "el_oauth_1" }),
+    );
+    assert.deepEqual(await urlPromise, { action: "accept" });
+    assert.equal(abortReason, "completed");
+
+    // 6. onUserDialog handles refusal_fallback_prompt and cancels unknown kinds
+    nextOutcome = { kind: "dialog", behavior: "completed", result: { action: "retry" } };
+    const dialogOk = await capturedOptions.onUserDialog?.(
+      {
+        dialogKind: "refusal_fallback_prompt",
+        payload: { original_model: "opus", fallback_model: "sonnet" },
+      },
+      { signal: new AbortController().signal, requestId: "d1" },
+    );
+    assert.deepEqual(dialogOk, { behavior: "completed", result: { action: "retry" } });
+    const dialogUnknown = await capturedOptions.onUserDialog?.(
+      { dialogKind: "future_dialog", payload: {} },
+      { signal: new AbortController().signal, requestId: "d2" },
+    );
+    assert.deepEqual(dialogUnknown, { behavior: "cancelled" });
+
+    // 7. What waits on the Mac is said by its kind alone, as the chat keeps it: no command, no address.
+    const secret = "curl -H 'X-Key: 1234' https://made-up.test/?said=1234";
+    for (const [tool, input, what] of [
+      ["Bash", { command: secret, dangerouslyDisableSandbox: true }, "run a command"],
+      ["WebFetch", { url: "https://1234.made-up.test/" }, "open a site"],
+      ["Edit", { file_path: "/etc/1234" }, "change a file"],
+      ["mcp__notes__send", { text: secret }, "use mcp__notes__send"],
+    ] as const) {
+      events.length = 0;
+      await capturedOptions.canUseTool?.(tool, input, { ...about, title: `Claude: ${secret}` });
+      assert.deepEqual(events, [
+        { type: "status", status: { kind: "waiting_on_mac", what, tool } },
+        { type: "status", status: { kind: "clear" } },
+      ]);
+    }
+
+    // 8. Programmatic hooks emit statuses (without duplicating PermissionDenied)
+    events.length = 0;
+    const preCompact = capturedOptions.hooks?.PreCompact?.[0]?.hooks[0];
+    const postCompact = capturedOptions.hooks?.PostCompact?.[0]?.hooks[0];
+    assert.equal(capturedOptions.hooks?.PermissionDenied, undefined);
+    await preCompact?.({ hook_event_name: "PreCompact" } as never, undefined, {
+      signal: new AbortController().signal,
+    });
+    await postCompact?.({ hook_event_name: "PostCompact" } as never, undefined, {
+      signal: new AbortController().signal,
+    });
+    assert.deepEqual(
+      events.map((e) => (e.type === "status" ? e.status.kind : e.type)),
+      ["compacting", "clear"],
+    );
+
+    // 9. suppressAlwaysAllowRule does NOT cache site approval in `sites`
+    let askCount = 0;
+    const siteDriver = claude(sdk);
+    await siteDriver.check();
+    const askResolvers: { resolve: (yes: boolean) => void; signal?: AbortSignal }[] = [];
+    const siteSession = siteDriver.open({
+      folder,
+      emit: () => undefined,
+      ask: (_q, signal) => {
+        askCount++;
+        return new Promise<boolean>((resolve) => {
+          askResolvers.push({ resolve, signal });
+          signal?.addEventListener("abort", () => resolve(false), { once: true });
+        });
+      },
+      choose: async () => undefined,
+    });
+    siteSession.send("go", { about: "", permission: "ask", paused: false });
+    await tick();
+    const siteCanUse = capturedOptions?.canUseTool;
+    // EnterPlanMode & ExitPlanMode deny cleanly when askPrompt is unavailable (never fall through to local sheet).
+    assert.equal((await siteCanUse?.("EnterPlanMode", {}, about))?.behavior, "deny");
+    assert.equal((await siteCanUse?.("ExitPlanMode", { plan: "Step 1" }, about))?.behavior, "deny");
+    assert.equal(askCount, 0);
+    const once1 = siteCanUse?.("WebFetch", { url: "https://once.test/a" }, {
+      ...about,
+      suppressAlwaysAllowRule: true,
+    } as never);
+    await tick();
+    askResolvers.shift()?.resolve(true);
+    assert.equal((await once1)?.behavior, "allow");
+    const once2 = siteCanUse?.("WebFetch", { url: "https://once.test/b" }, {
+      ...about,
+      suppressAlwaysAllowRule: true,
+    } as never);
+    await tick();
+    askResolvers.shift()?.resolve(false);
+    assert.equal((await once2)?.behavior, "deny");
+    assert.equal(askCount, 2, "suppressAlwaysAllowRule must re-ask on second call");
+
+    // 10. Parallel site reads share a ref-counted abort signal: aborting one does not deny its sibling
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const p1 = siteCanUse?.(
+      "WebFetch",
+      { url: "https://shared.test/1" },
+      {
+        ...about,
+        signal: c1.signal,
+      },
+    );
+    const p2 = siteCanUse?.(
+      "WebFetch",
+      { url: "https://shared.test/2" },
+      {
+        ...about,
+        signal: c2.signal,
+      },
+    );
+    await tick();
+    const sharedAsk = askResolvers.shift();
+    c1.abort();
+    assert.equal((await p1)?.behavior, "deny");
+    assert.equal(sharedAsk?.signal?.aborted, false, "sibling still waiting must keep sheet open");
+    sharedAsk?.resolve(true);
+    assert.equal((await p2)?.behavior, "allow");
+
+    siteSession.close();
+    session.close();
+
+    // M3: cloud work omits EnterPlanMode and ExitPlanMode from options.tools.
+    const cloudOpts = options("/bin/claude", "/usr/bin", folder, "About", true);
+    assert.ok(Array.isArray(cloudOpts.tools));
+    assert.equal(cloudOpts.tools.includes("EnterPlanMode"), false);
+    assert.equal(cloudOpts.tools.includes("ExitPlanMode"), false);
+
+    // M4 & L2: decisionReasonType === "mode" denies hub tools and Bash in plan mode; lost plan prompt says closed.
+    const planDriver = claude(sdk);
+    await planDriver.check();
+    let approves = true;
+    const planSession = planDriver.open({
+      folder,
+      takesPlans: () => approves,
+      emit: () => undefined,
+      ask: async () => true,
+      choose: async () => undefined,
+      prompt: async () => undefined,
+      tools: () => [
+        {
+          name: "write_file",
+          description: "Write file",
+          inputSchema: {},
+          run: async () => ({ output: "ok", isError: false }),
+        },
+      ],
+    });
+    planSession.send("plan", { about: "", permission: "ask", paused: false });
+    await tick();
+    const planCanUse = capturedOptions?.canUseTool;
+    const hubMode = await planCanUse?.("mcp__oryxa__write_file", { path: "a.txt" }, {
+      ...about,
+      decisionReasonType: "mode",
+      mcpServer: { name: "oryxa", source: "sdk" },
+    } as never);
+    assert.equal(hubMode?.behavior, "deny");
+    assert.match(hubMode?.behavior === "deny" ? hubMode.message : "", /plan mode/i);
+    const bashMode = await planCanUse?.("Bash", { command: "touch x" }, {
+      ...about,
+      decisionReasonType: "mode",
+    } as never);
+    assert.equal(bashMode?.behavior, "deny");
+    const lostPlan = await planCanUse?.("ExitPlanMode", { plan: "Step 1" }, about);
+    assert.equal(lostPlan?.behavior, "deny");
+    assert.match(
+      lostPlan?.behavior === "deny" ? lostPlan.message : "",
+      /closed before an answer arrived/i,
+    );
+    // A command that Claude Code allows by itself, or asks about with no word of the mode: refused all the
+    // same until the plan is approved, by the mode it says it is in, and the setting that lets a model
+    // say yes in the person's place is off.
+    const { settings, hooks } = capturedOptions as Options;
+    assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
+    const [bash] = hooks?.PreToolUse ?? [];
+    assert.equal(bash?.matcher, "Bash|EnterPlanMode");
+    const before = async (permission_mode: string, tool_name = "Bash") =>
+      bash?.hooks[0]?.(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name,
+          tool_input: { command: "for f in a b; do echo x > $f; done" },
+          tool_use_id: "b1",
+          permission_mode,
+          session_id: "s",
+          transcript_path: "",
+          cwd: folder,
+        },
+        "b1",
+        { signal: new AbortController().signal },
+      );
+    const isRefused = (answer: unknown) => {
+      const { hookSpecificOutput: said } = answer as SyncHookJSONOutput;
+      return said?.hookEventName === "PreToolUse" && said.permissionDecision === "deny";
+    };
+    assert.equal(isRefused(await before("plan")), true);
+    assert.deepEqual(await before("acceptEdits"), { continue: true });
+    // Nor does it begin a plan that nobody can approve, on an older hub or in a run that a clock began.
+    assert.deepEqual(await before("acceptEdits", "EnterPlanMode"), { continue: true });
+    assert.equal((await planCanUse?.("EnterPlanMode", {}, about))?.behavior, "allow");
+    approves = false;
+    assert.equal(isRefused(await before("acceptEdits", "EnterPlanMode")), true);
+    assert.equal((await planCanUse?.("EnterPlanMode", {}, about))?.behavior, "deny");
+    planSession.close();
   });
 });

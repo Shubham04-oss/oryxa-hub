@@ -2,7 +2,14 @@
 // your agent answers, and Send once there is something to send.
 import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import type { FilePart } from "./data/chats.ts";
-import { canPickWork, type Look, type Seat, type ThisMac, type Work } from "./data/this-mac.ts";
+import {
+  APPS,
+  canPickWork,
+  type Look,
+  type Seat,
+  type ThisMac,
+  type Work,
+} from "./data/this-mac.ts";
 import { Menu } from "./menu.tsx";
 import { AppLogo, useLooks } from "./own-app.tsx";
 import { Icon, Notice } from "./ui.tsx";
@@ -211,7 +218,7 @@ export function SeatPicker(props: {
           <Icon name="chevron" size={11} />
         </button>
       }
-      items={(["claude", "codex", "cloud"] as const).map((one) => ({
+      items={([...APPS, "cloud"] as const).map((one) => ({
         id: one,
         name: seats[one],
         icon: <AppLogo app={one} size={14} />,

@@ -80,6 +80,7 @@ export const HUB_LINES = new Set([
   "jobs not told",
   "memory: unavailable:",
   "memory: wipe failed:",
+  "message not sent",
   "nobody waits for this answer",
   "not known whether they are in the team",
   "reply not kept in memory",

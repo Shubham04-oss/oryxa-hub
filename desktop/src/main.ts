@@ -5,7 +5,6 @@ import {
   app,
   autoUpdater,
   BrowserWindow,
-  dialog,
   type Event,
   globalShortcut,
   Menu,
@@ -20,6 +19,7 @@ import {
   Tray,
   type WebFrameMain,
 } from "electron";
+import { showApprovalSheet } from "./approval-sheet.ts";
 import { macBrowser } from "./browser.ts";
 import type { Question } from "./local/driver.ts";
 import { type LinkState, macLink } from "./local/link.ts";
@@ -264,35 +264,17 @@ const windowNow = () => {
   return { open, focused: open && !!hub?.isFocused() };
 };
 
-/** Longer than this, a question would push its own buttons off the screen. */
-const fits = (detail: string) => detail.length <= 2000 && detail.split("\n").length <= 30;
-
 /**
- * Asks the person whether the agent may leave its workspace, in a sheet macOS draws on this app's
- * window: the web app's page can neither show it nor answer it. "Don't Allow" is what Return and
- * Escape press. One at a time, since a window holds one sheet.
+ * Asks the person whether the agent may leave its workspace, in a trusted scrollable modal sheet
+ * owned by Electron's main process: the web app's page can neither open nor answer it. "Don't
+ * Allow" is focused by default and Escape / stray Enter deny. One at a time per window.
  */
-const ask = oneByOne(async ({ what, detail }: Question, closed: AbortSignal) => {
+const ask = oneByOne(async (question: Question, closed: AbortSignal) => {
   // First, since what follows may wait for them to come.
   if (!windowNow().focused) app.dock?.bounce("critical");
-  // With no window to draw it on, macOS would stop this whole process until it is answered, and
-  // `signal` could not take it back. So it waits for the person to open one, as `notify` asks them to.
+  // Wait for a visible window to attach the sheet to so `closed` can dismiss it at any moment.
   const win = await onScreen(app, () => hub, closed);
-  const whole = fits(detail);
-  const box = {
-    type: "question" as const,
-    message: what,
-    // Never a yes to something not shown in full.
-    detail: whole
-      ? detail
-      : `${detail.slice(0, 500)}…\n\nThis is too long to show here in full, so it is not allowed.`,
-    buttons: whole ? ["Don’t Allow", "Allow"] : ["OK"],
-    defaultId: 0,
-    cancelId: 0,
-    signal: closed,
-  };
-  const { response } = await dialog.showMessageBox(win, box);
-  return whole && response === 1;
+  return showApprovalSheet(win, question, closed);
 });
 
 /** Those on screen, or macOS's list: one that is let go of no longer hears its click. */

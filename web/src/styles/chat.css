@@ -739,6 +739,130 @@ a.tool-call {
   box-shadow: inset 0 0 0 1.5px var(--ink-muted);
 }
 
+/* Optional category tag above a question or elicitation prompt. */
+.pick-header {
+  display: inline-block;
+  width: fit-content;
+  margin-bottom: 4px;
+  padding: 2px 8px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+/* Safe preview panel for the focused/selected option in a question. */
+.pick-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.pick-preview-code {
+  margin: 0;
+  overflow-x: auto;
+  font: var(--type-code);
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pick-preview-md {
+  font: var(--type-label);
+  color: var(--ink-soft);
+}
+
+/* Live-parked Mac plan approval, MCP elicitation forms, and quiet turn status. */
+.mac-plan-body {
+  font: var(--type-label);
+  color: var(--ink-soft);
+}
+
+.mac-plan-cmds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px;
+  font: var(--type-label);
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.mac-plan-cmds ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--ink-muted);
+}
+
+.mac-plan-cmds strong {
+  font: var(--type-code);
+  color: var(--ink);
+}
+
+.mac-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mac-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mac-form-row-bool {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mac-form-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mac-form-label {
+  font: var(--type-label);
+  color: var(--ink);
+}
+
+.mac-form-req {
+  margin-left: 2px;
+  color: var(--ink-muted);
+}
+
+.mac-select {
+  color-scheme: dark;
+  background-color: var(--surface-300);
+}
+
+.mac-url {
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 8px;
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+}
+
+.mac-status {
+  padding: 0 6px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
 /* The box, and above it what waits or went wrong. */
 .chat-foot {
   display: flex;

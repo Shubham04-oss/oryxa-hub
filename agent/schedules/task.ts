@@ -6,6 +6,7 @@ import { transaction } from "#lib/db.ts";
 import { JOB, taskBegins } from "#lib/job.ts";
 import { isOnLine, SEATS } from "#lib/mac-link.ts";
 import { mainChat } from "#lib/main-chat.ts";
+import { closePrompts } from "#lib/open-prompt.ts";
 import { lateWords, MOST_WORDS, scheduleChat } from "#lib/reminder.ts";
 import {
   hubChannel,
@@ -88,12 +89,13 @@ export default defineDynamicSchedules({
       setTimeout(() => void hubScheduleProvider.deliverWaiting(person), ms).unref();
       return mark("waiting");
     }
-    const { there, id } = await scheduleChat(await hubChannel(), person, auth, {
+    const { there, session, id } = await scheduleChat(await hubChannel(), person, auth, {
       ...{ kind: "task", schedule: scheduleId, execution: executionId, words: payload.text, agent },
     });
     // Their main chat is told what comes of it.
     const { id: askedIn } = await mainChat(person);
     await taskBegins(person, { id, askedIn, seat: payload.app });
+    await closePrompts(session);
     // To its address and not to the session, which eve would take for the person's own message: whoever
     // reads a schedule in it, as the approvals do, has to find this one.
     await there.send(payload.text + lateWords(due, now, state?.zone), {

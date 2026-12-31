@@ -1,6 +1,7 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
+import { resumeHook } from "eve/workflow/api";
 import type { Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
 import {
@@ -43,16 +44,20 @@ import {
   deliver,
   deliverPage,
   isLive,
+  lookupPromptClosed,
   MAC_KEY,
   openLink,
   type PostRest,
   pageBody,
+  promptClosedBody,
   SEATS,
   strangers,
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
+import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
@@ -423,11 +428,15 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
+/** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
+const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
-const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+export const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+const NOT_OFFERED = "That AI app can't answer here. Pick Claude or Codex, and send it again.";
+const notOffered = () => refuse(409, "app_not_offered", NOT_OFFERED);
 
 /** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
 export const isFromMac = (request: Request, person: Person) =>
@@ -456,10 +465,15 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 
-/** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
+/**
+ * Refuses a message for a Mac that is not there, or for an app that is not offered: neither the cloud,
+ * which costs money, nor another app ever steps in.
+ */
 export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
+  const asked = request.headers.get(SEAT_HEADER);
+  if (asked !== null && !SEATS.some((seat) => seat === asked)) throw notOffered();
   const { mac_seat, in_job } = caller?.attributes ?? {};
-  if ((request.headers.has(SEAT_HEADER) || in_job) && !mac_seat) throw noMac();
+  if ((asked !== null || in_job) && !mac_seat) throw noMac();
 }
 
 /**
@@ -701,7 +715,8 @@ function answerIn(input: Record<string, unknown>): Given {
   const { optionId } = input;
   if (strictKeys(input, ["optionId"]) && typeof optionId === "string") return { optionId };
   const text = strictKeys(input, ["text"]) && typeof input.text === "string" ? input.text : "";
-  if (!text.trim() || text.length > 4000 || CONTROL_IN_TEXT.test(text)) {
+  // Longer than their own words may be (`answerItem`): a form of their own app's is sent as JSON.
+  if (!text.trim() || text.length > 16_000 || CONTROL_IN_TEXT.test(text)) {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
   return { text: text.trim() };
@@ -1104,12 +1119,16 @@ export function hubHandlers(
 
     inbox: route(async (_request, person) => answer(200, await inboxOf(person))),
 
-    /** The answer goes to the turn that waits for it, whatever page or Mac the turn began on. */
+    /**
+     * The answer goes to the turn that waits for it, whatever page or Mac the turn began on. One to what
+     * the person's own app asks reaches into that Mac, so it comes from the app there (`answerItem`).
+     */
     answerItem: route(async (request, person, { params, attachSession }: SessionContext) => {
       const given = answerIn(await body(request));
       const id = params.id ?? "";
       if (!UUID.test(id)) throw refuse(404, "inbox_item_not_found", "Nothing like that waits.");
-      const status = await answerItem(person, id, given, attachSession, request.signal);
+      const fromMac = isFromMac(request, person);
+      const status = await answerItem(person, id, given, attachSession, request.signal, fromMac);
       return answer(200, { ok: true, status });
     }),
 
@@ -1266,6 +1285,7 @@ export function hubHandlers(
           ...EVENT_STREAM,
           [PERSON_HEADER]: person.personId,
           [CAN_HEADER]: "ask",
+          [SDK_HEADER]: "prompts",
         },
       });
     }),
@@ -1290,6 +1310,30 @@ export function hubHandlers(
       if (!success) throw refuse(400, "invalid_page", "The hub does not take that page.");
       if (!deliverPage(person, request.headers.get(MAC_HEADER), data)) throw noMac();
       return answer(200, { ok: true });
+    }),
+
+    /** Out-of-band notice that a live-parked prompt was cancelled or completed on the Mac. */
+    macPromptClosed: route(async (request, person) => {
+      const { success, data } = promptClosedBody.safeParse(await body(request));
+      if (!success)
+        throw refuse(400, "invalid_prompt", "The hub does not take that prompt notice.");
+      const closed = lookupPromptClosed(person, request.headers.get(MAC_HEADER), data);
+      if (closed === false) throw noMac();
+      const session = closed ? undefined : await sessionOfPrompt(person, data.call);
+      const token = closed ? closed.token : session && macPromptToken(session, data.call);
+      if (!token) return answer(200, { ok: true });
+      // Retry briefly in case this notice beat runMacPrompt registering its hook by a few milliseconds;
+      // only clear tracking once resumeHook succeeds, otherwise return 503 so the Mac retries.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          await resumeHook(token, { reason: data.reason });
+          closed?.clear();
+          return answer(200, { ok: true });
+        } catch {
+          if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+        }
+      }
+      throw refuse(503, "prompt_not_ready", "Prompt cancellation hook is not ready yet.");
     }),
   };
 }

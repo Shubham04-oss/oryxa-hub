@@ -107,6 +107,8 @@ describe("built in", () => {
     left.push("manage_agents", "ask_agent");
     // Reminders, jobs and documents have no row yet.
     left.push("schedules", "jobs", "document");
+    // Internal hub bridge for live-parked interactive prompts from the person's Mac.
+    left.push("mac_prompt");
     for (const file of files.filter((name) => !left.includes(name)))
       expect((await show(says(file))).names("Built in"), file).toHaveLength(1);
   });

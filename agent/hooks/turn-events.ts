@@ -4,7 +4,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { pausedBrief, saveBriefTurnOutcome } from "#lib/brief.ts";
 import { publish, turnEvent } from "#lib/events.ts";
 import { turnOver } from "#lib/mac-link.ts";
-import { beforeSleep, saysAsleep } from "#lib/mac-model.ts";
+import { beforeSleep, saysAsleep, seatOf } from "#lib/mac-model.ts";
 
 /**
  * Keeps a brief once it is whole: one that paused as their Mac fell asleep with its rest, which goes on
@@ -48,9 +48,10 @@ export default defineHook({
       const turnId = event.data.turnId;
       try {
         const person = personOf(ctx.session.auth.current);
-        // Under the name macModel gives it (agent/lib/mac-model.ts).
-        if (person) turnOver(person, `${ctx.session.id}.${turnId}`);
         const observed = turn(ctx.view, turnId);
+        // Under the name macModel gives it (agent/lib/mac-model.ts).
+        const wasCut = observed?.outcome === "cancelled" && !!seatOf(ctx.session.auth.current);
+        if (person) turnOver(person, `${ctx.session.id}.${turnId}`, wasCut);
         const isRest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
         const restFor = isRest && ctx.session.auth.current?.attributes.mac_rest_for;
         const paused = restFor ? pausedBrief.get() : undefined;

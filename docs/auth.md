@@ -465,24 +465,31 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
 - **No page ever has the key.** Main adds it itself, and only to a `POST` that the main window's own top
-  page makes to the session routes on the web app's origin, over whatever a page put there. A frame,
+  page makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
+  put there. A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
   A shared or service worker's requests look to Electron like main's own, so one of those keeps the
   header only when it is the right key, going to the hub. Main follows no redirect with it.
 - **Taking the line** changes something though it is a `GET`, so it needs the web app's `Origin` too.
 - **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
-  Anything less is `409 mac_not_connected`, never the cloud's model.
+  Anything less is `409 mac_not_connected`, and an app that is not offered `409 app_not_offered`: never the
+  cloud's model.
 - **Where it works.** `x-oryxa-work: mac` only ever adds the Mac's own sandboxed shell and files, which a
   page may start anyway (below). Without it the hub writes `mac_work: cloud` beside the seat: the turn is
   offered the cloud workspace's tools, and the app starts its agent without a shell or files.
+- **What the person's own app asks** (`mac_prompt`, [design.md](design.md), section 4) is seen and answered
+  only by the person whose turn it is, also in a chat that works for a shared one, and only with the Mac's
+  key: a browser that is signed in as them can't. No secret is asked for there, as an answer is saved with
+  the conversation.
 - **What the web app's page can start.** Work inside the workspace's sandbox, as the person typing there
-  could. Leaving it (the network, the rest of the Mac) needs a yes on a dialog that the app itself draws,
-  which no page and nothing from the hub can answer. Its default is no, and a command too long to show
-  whole is refused.
+  could. Leaving it (the network, the rest of the Mac) needs a yes on a sheet that the app itself draws,
+  which no page and nothing from the hub can answer. Its default is no, and Allow works only once the sheet
+  has been up for a moment and the end of all it says was there to see. A command over 200,000 characters is
+  refused.
 - **The hub's tools, on the Mac.** The Mac's agent only gets their names, descriptions and inputs. It asks
   for a call up the line; the hub runs it as the turn's verified person, behind the same questions as in
-  the cloud, and sends the result down. No cookie, Composio key or app login reaches Claude Code or Codex.
+  the cloud, and sends the result down. No cookie, Composio key or app login reaches the person's own app.
   Which tools is a closed list, checked again on every call, and also for what a call to `eve__tool` names,
   since that one runs any of the hub's tools by name; the few that no list has (`DEFERRED`,
   `agent/lib/tools.ts`) go only that way. A call to any other runs nothing and stops the turn.

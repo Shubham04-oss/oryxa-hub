@@ -67,7 +67,8 @@ window of its own until the chat became one (ORY-407).
 | --- | --- |
 | `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
 | `claude.ts`, `codex.ts` | The two drivers |
-| `common.ts` | What both need: finding the app, and what the agent is told |
+| `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
+| `common.ts` | What all need: finding the app, and what the agent is told |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 
@@ -83,7 +84,9 @@ What it may do:
   outright. With no sandbox to run in, a turn fails rather than run without one.
 - **It searches the web, and reads what a search or the person named, without asking.** Any other
   address asks, since one it put together itself could carry the workspace's contents out.
-- **It asks when the person should decide,** with choices they can also answer in their own words.
+- **It asks when the person should decide,** with choices they can also answer in their own words. It can
+  show a plan and wait for a yes. Until that comes it runs no command, and where nobody could give one, as in
+  a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
 - **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
   servers, memory), nor the workspace's own settings, which it could write itself.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
@@ -111,8 +114,8 @@ judges the folder by where it really is, links followed, and refuses:
   `/var`, `/private`, `/tmp`, `/dev`, `/cores`), and anything in them;
 - `/Volumes` itself, which holds every drive. A folder on another drive is fine;
 - the person's whole home, and any folder that holds it;
-- their logins, keys and other apps' data (`.ssh`, `.aws`, `.gnupg`, `.config`, `.claude`, `.codex` and
-  `Library` in their home), anything in them, and any folder that holds one.
+- their logins, keys and other apps' data (`.ssh`, `.aws`, `.gnupg`, `.config`, `.claude`, `.codex`,
+  `.local/share/opencode` and `Library` in their home), anything in them, and any folder that holds one.
 
 The change holds from the next message. A reply under way ends in the old folder, and each chat goes on
 in the new one with a new agent, told what was said. What an idle agent had left running ends.
@@ -123,7 +126,8 @@ are checked again at each start. One that is missing, unreadable or no longer al
 ### Claude or Codex
 
 Each keeps its own side of the conversation, so switching costs nothing. One answers at a time: sending to the other stops the first and says no to what it was
-asking. The one switched to is told, ahead of the message, what was said while it was away.
+asking. The one switched to is told, ahead of the message, what was said while it was away. A message for any
+other app is refused in words, by the hub and again here, and nobody else answers it.
 
 What is said above holds for Codex too, with these differences:
 
@@ -137,7 +141,8 @@ What is said above holds for Codex too, with these differences:
   leave the sandbox, and searches use OpenAI's index rather than live pages.
 - **Its card says "It can reach your whole Mac"** for every command it asks about. It also asks about a
   few the sandbox would hold, such as `rm -rf`, and doesn't say which are which.
-- **Its questions don't hold it up.** It goes on, and the answers reach it as the next message.
+- **Its card has the folder and the address first,** then Codex's own reason, cut at 500 characters.
+- **A tool connected to Codex gets no yes** through the chat: such a request is declined.
 - **It doesn't speak up** when something it left running finishes.
 
 Known limits: a Codex login kept in the Mac's keychain, or a Codex folder moved with `CODEX_HOME`,
@@ -145,10 +150,11 @@ looks signed out. Signing in here then keeps a login in `~/.codex`.
 
 ### The hub's chat on this Mac
 
-A message of the hub's own chat can be answered here, by the person's Claude or Codex (ORY-394; the hub's
-side is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while
-someone is signed in. Turns come down it, and the reply and its steps go back up. The person picks who
-answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of it.
+A message of the hub's own chat can be answered here, by the person's own app (ORY-394; the hub's side
+is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while someone
+is signed in. Turns come down it, and the reply and its steps go back up. The person picks who answers
+in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of
+it.
 
 - **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
   each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
@@ -160,9 +166,11 @@ answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` head
 - **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
   restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not
   outlive the app. A step whose log is gone answers that it failed, and never runs again.
-- **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
-  the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
-  it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
+- **Its cards are the app's own.** What would leave the workspace waits on a sheet that main draws, shows
+  the whole command, and says no by default (`src/approval-sheet.ts`). Allow works once the sheet has been up
+  for 0.8 seconds, so that a second click is no yes to the next one, and once the end of all it says was there
+  to see: by scrolling, or with the button that goes there. One over 200,000 characters is refused.
+  The web app's page can neither show nor answer it. They show one at a time, on
   the hub's window; while that is closed, hidden or in the Dock they wait until it is back, and a
   notification asks the person to come. A reply that was stopped can't ask: that is a no at once.
 - **It has the hub's tools too** (ORY-404), such as the person's connected apps. `Opening.tools` hands
@@ -175,7 +183,8 @@ answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` head
   told what was said. What it had left running ends.
 - **An action is never run twice by a lost answer.** The agent is then told that it may already have run,
   and to check before trying again.
-- **Its questions are part of the reply,** which ends there. The person answers in the chat.
+- **Its questions, plans and forms are cards in the chat** (ORY-433), and it waits for the answer, which only
+  this app may send. With an older hub a question ends the reply instead, and the answer is the next message.
 - **The line closes** when the Mac sleeps and when the person signs out, which also ends every agent it
   started, as does signing in as someone else or into another organization. It opens again when the Mac
   wakes, when the window comes to the front, and by itself after a drop, waiting longer after each
