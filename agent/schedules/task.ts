@@ -4,7 +4,7 @@ import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { JOB, taskBegins } from "#lib/job.ts";
-import { isOnLine, SEATS } from "#lib/mac-link.ts";
+import { isOnLine, JOB_SEATS } from "#lib/mac-link.ts";
 import { mainChat } from "#lib/main-chat.ts";
 import { lateWords, MOST_WORDS, scheduleChat } from "#lib/reminder.ts";
 import {
@@ -37,7 +37,7 @@ export default defineDynamicSchedules({
   inputSchema: z.strictObject({
     text: z.string().min(1).max(MOST_WORDS),
     agent: z.uuid().nullable(),
-    app: z.enum(SEATS),
+    app: z.enum(JOB_SEATS),
   }),
   preparePayload(input, { session }) {
     const person = personOf(session.auth.current);

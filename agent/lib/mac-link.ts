@@ -28,6 +28,11 @@ export {
 /** The person's own AI apps that can answer in the model's place. */
 export const SEATS = ["claude", "codex", "opencode"] as const;
 export type Seat = (typeof SEATS)[number];
+/** Those that work beside the chat, in a job or a scheduled task (`job.seat` in the database). */
+// ponytail: OpenCode has neither until that column's check takes it, which is a migration.
+export const JOB_SEATS = ["claude", "codex"] as const satisfies readonly Seat[];
+export type JobSeat = (typeof JOB_SEATS)[number];
+export const hasJobs = (seat: Seat): seat is JobSeat => seat !== "opencode";
 
 /** Under the 120 seconds of silence after which Cloudflare cuts a connection. */
 export const HEARTBEAT_MS = 25_000;

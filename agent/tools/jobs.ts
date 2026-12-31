@@ -7,6 +7,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { agentsOf, meantAgent, noSuchAgent } from "#lib/hub-routes.ts";
 import { JobRefused, lookAtJob, namesOf, startJob, stopHere, tellJob } from "#lib/job.ts";
+import { hasJobs } from "#lib/mac-link.ts";
 import { saidIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { jsonLine } from "#lib/session-view.ts";
@@ -80,6 +81,9 @@ const request: ApprovalPolicy<Input> = async ({ session, toolInput }) => {
   if (sharedIn(current))
     return denied("Not in a chat that works for a shared one: do the work here.");
   const { action, id: job = "", agent, title, browser = false } = toolInput ?? {};
+  // It may still stop, correct or look at those that another of their apps began here.
+  const seat = seatOf(current);
+  if (action === "start" && seat && !hasJobs(seat)) return denied(NOT_ON_OPENCODE);
   const told = action === "tell" ? await namesOf(person, job) : undefined;
   // Its own work, or none that there is, which the call itself says.
   if (action === "tell" && (!told || told.agent === agentIn(current))) return "not-applicable";
@@ -102,6 +106,8 @@ const request: ApprovalPolicy<Input> = async ({ session, toolInput }) => {
     ? "user-approval"
     : "not-applicable";
 };
+
+const NOT_ON_OPENCODE = "OpenCode has no jobs yet: do the work here, in this chat.";
 
 const LABELS = {
   start: ["Starting a job", "Started a job"],
@@ -149,6 +155,7 @@ const jobs = defineTool({
       if (action === "look") return await lookAtJob(person, session, id);
       if (action === "stop")
         return { stopped: await stopHere(person, session, all ? undefined : id) };
+      if (!hasJobs(seat)) throw new JobRefused(NOT_ON_OPENCODE);
       const whose = agent?.id ?? agentIn(current);
       const work = { title: cleanText(title, 80), brief, browser, agent: whose };
       return await startJob(person, asking, { seat, cloud: worksInCloud(current) }, work);

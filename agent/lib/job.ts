@@ -28,7 +28,15 @@ import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
 import { askedOnMac, isChatOver, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
-import { ASLEEP_MS, browsesAt, hasPaused, isOnLine, type Seat, wentOn } from "#lib/mac-link.ts";
+import {
+  ASLEEP_MS,
+  browsesAt,
+  hasPaused,
+  isOnLine,
+  type JobSeat,
+  type Seat,
+  wentOn,
+} from "#lib/mac-link.ts";
 import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
@@ -162,7 +170,7 @@ export async function jobIn(query: Query, chat: string) {
 }
 
 /** Keeps that a scheduled task runs in this chat of its own, and which chat is told of it. */
-export const taskBegins = (person: Person, task: { id: string; askedIn: string; seat: Seat }) =>
+export const taskBegins = (person: Person, task: { id: string; askedIn: string; seat: JobSeat }) =>
   transaction(person, (query) =>
     // How it stands is for its turn to say (`jobBegan`): a tick that comes twice begins none.
     query(
@@ -988,7 +996,7 @@ type Start = { title: string; brief: string; browser: boolean; agent: string | n
 export function startJob(
   person: Person,
   asking: Asking,
-  caller: { seat: Seat; cloud: boolean },
+  caller: { seat: JobSeat; cloud: boolean },
   { title, brief, browser, agent }: Start,
 ) {
   return outside(async () => {
