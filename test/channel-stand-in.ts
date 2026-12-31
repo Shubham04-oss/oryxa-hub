@@ -51,6 +51,7 @@ export class ChannelStandIn {
     return {
       id,
       getTurnState: async () => ({ status: this.states.get(id) ?? "idle" }),
+      cancel: async () => {},
       send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: id, text, options });
         return { sessionId: id };

@@ -318,7 +318,7 @@ export function seatedAs(
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 
-/** The seat of a job's own chat. `own` is false for a scheduled task's, which is a chat like any other. */
+/** The seat of a job's own chat. `own` is false for a scheduled task's, which is in the list of chats. */
 type Seated = { id: string; seat: Seat; work: Work; browser: boolean; own: boolean };
 const SEATED = "j.conversation_id as id, j.seat, j.work, j.browser, c.kind = 'job' as own";
 const IN_CHAT = "from job j join conversation c on c.id = j.conversation_id";
@@ -332,9 +332,9 @@ function inJob(person: Person, { id, own, ...seat }: Seated) {
 
 /**
  * The caller of a message that comes from one of the person's windows. In a job's own chat, and in a
- * task's while that goes on, it sits where the job does: a window that is set to our cloud would have the
- * owner pay for work that was given to the person's own plan. No seat while no Mac of theirs is there, and
- * then `refuseWithoutMac` refuses it.
+ * task's, it sits where the job does, also once that is over: a window that is set to our cloud would have
+ * the owner pay for work that was given to the person's own plan. No seat while no Mac of theirs is there,
+ * and then `refuseWithoutMac` refuses it.
  */
 export async function atJobsSeat<Caller extends SessionAuthContext>(
   caller: Caller,
@@ -345,15 +345,14 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
   const [row] = await transaction(person, (query) =>
     query<Seated>(
       `select ${SEATED} ${IN_CHAT}
-        where (c.session_id = $1 or ($1::text is null and c.id = $2))
-          and (c.kind = 'job' or j.state in ('working', 'asking', 'paused'))`,
+        where c.session_id = $1 or ($1::text is null and c.id = $2)`,
       [session, chat],
     ),
   );
   if (!row) return caller;
   const { mac_seat: _, mac_work: __, mac_browser, ...theirs } = caller.attributes;
   const here = isOnLine(person) ? inJob(person, row).attributes : { in_job: row.id };
-  // A task is shown pages in the window it is answered from, as any other chat is.
+  // A task's shows pages in the window it is answered from, as any other chat does.
   const shows = !row.own && mac_browser && { mac_browser };
   return { ...caller, attributes: { ...theirs, ...here, ...shows } };
 }

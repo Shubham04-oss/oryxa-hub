@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { DO_JOB, FROM_AGENT } from "#lib/session-view.ts";
 import type { Turn } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
-import { type JobHub, jobHub, NOTES } from "./job-hub.ts";
+import { HOTELS, type JobHub, jobHub, NOTES } from "./job-hub.ts";
 
 const START = { action: "start", title: "Three hotels in Lisbon", brief: "Compare three hotels." };
 const toolsOf = (turn: Turn) => turn.tools.map(({ name }) => name);
@@ -152,7 +152,11 @@ describe("the tool jobs", needsDatabase, () => {
     }
     await jobs.mac.say(step, "On three of them.");
     await jobs.nothingComes("there is no place for it");
+    // Two that a clock began make it five, the most there are for everyone.
+    const tasks = [await jobs.run(NOTES), await jobs.run(HOTELS)];
     await jobs.mac.say(await jobs.asks("Are you there?"), "I am.");
+    for (const task of tasks) await jobs.mac.say(task, "Nothing new.");
+    await jobs.told(NOTES, HOTELS);
     const [one, two, three] = works;
     assert.ok(one && two && three);
     // One that asks holds no place.

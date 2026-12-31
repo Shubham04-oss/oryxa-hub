@@ -130,6 +130,14 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     assert.deepEqual([more.app, more.text.includes("By the sea")], ["claude", true]);
     await jobs.mac.say(more, "One hotel.");
     await jobs.told(HOTELS);
+    // Also once it is over.
+    assert.equal((await jobs.hub.write(session, "Thanks", "cloud")).status, 202);
+    const thanks = await jobs.mac.next("their thanks");
+    assert.deepEqual([thanks.app, thanks.text], ["claude", "Thanks"]);
+    await jobs.mac.say(thanks, "You are welcome.");
+    await jobs.sleep();
+    assert.equal((await jobs.hub.write(session, "And in May?", "cloud")).status, 409);
+    await jobs.wake();
     assert.deepEqual(jobs.hub.asked, []);
   });
 

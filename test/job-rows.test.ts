@@ -8,7 +8,16 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
-import { checkJobs, endJob, handOver, jobBegan, settleHandOver, taskBegins } from "#lib/job.ts";
+import {
+  checkJobs,
+  endJob,
+  handOver,
+  jobBegan,
+  moveOn,
+  settleHandOver,
+  stopJobs,
+  taskBegins,
+} from "#lib/job.ts";
 import { openLink } from "#lib/mac-link.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
 import { keepChannel } from "#lib/scheduler.ts";
@@ -69,6 +78,47 @@ describe("the row of a job", needsDatabase, () => {
     await db.superuser(`update job set batch = '${batch}' where person_id = '${ada.personId}'`);
     return batch;
   };
+
+  // The first, as the hub counts all that are at work, also what a test leaves behind.
+  test("five are at work for everyone, tasks included, and whoever waits for a place has the next", async () => {
+    const bea = await personFor("org_01JOBS", "user_bea");
+    const lines = [ada, bea].map((who) => openLink(who, "a1".repeat(32)).getReader());
+    const inLine = async (who: Person, titles: string[]) => {
+      for (const title of titles)
+        await transaction(who, async (query) => {
+          const [own, asked] = [randomUUID(), randomUUID()];
+          for (const id of [own, asked])
+            await query(
+              "insert into conversation (org_id, person_id, id, title) values ($1, $2, $3, $4)",
+              [who.orgId, who.personId, id, title],
+            );
+          await query(
+            `insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work, brief)
+             values ($1, $2, $3, $4, 'in_line', 'claude', 'mac', $5)`,
+            [who.orgId, who.personId, own, asked, `${title}\u001e`],
+          );
+        });
+    };
+    const begun = () => eve.sent.map(({ text }) => text.split("\n").at(-1));
+    try {
+      // Her task is one of the three that one person has.
+      await jobBegan(ada, session, true);
+      await inLine(ada, ["A1", "A2", "A3"]);
+      await inLine(bea, ["B1", "B2", "B3"]);
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["A1", "A2"]);
+      await moveOn(bea);
+      assert.deepEqual(begun(), ["A1", "A2", "B1", "B2"]);
+      await moveOn(ada);
+      assert.equal(begun().length, 4);
+      await endJob(ada, session, "turn_0", { state: "done" });
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["A1", "A2", "B1", "B2", "B3"]);
+    } finally {
+      for (const line of lines) await line.cancel();
+      for (const who of [ada, bea]) await stopJobs(who, {});
+    }
+  });
 
   test("an end that comes twice counts once, also while it is being told", async () => {
     await endJob(ada, session, "turn_0", { state: "done" });
