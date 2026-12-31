@@ -202,7 +202,7 @@ other tables:
 | Column | What |
 | --- | --- |
 | `conversation_id` | its own chat, which has the title, agent, session and last summary (`kind = 'job'`) |
-| `asked_in`, `asked_turn` | the chat and turn that asked, so its card has a place |
+| `asked_in`, `asked_session`, `asked_turn` | the chat, its session then and the turn that asked, so its card has a place: eve numbers turns anew in each session |
 | `state` | `in_line`, `working`, `paused`, `asking`, `done`, `failed`, `stopped` |
 | `why` | for `failed`: `limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error` |
 | `seat`, `work` | Claude or Codex, and the cloud computer or the Mac, as in the turn that asked |
