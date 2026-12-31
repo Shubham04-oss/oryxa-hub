@@ -428,17 +428,20 @@ describe("the start page", () => {
 });
 
 describe("among the other chats", () => {
-  it("stands first, as Main chat, though another was written in since", async () => {
+  it("stands first, by its agent's name, though another was written in since", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
     // Its tab says whose chat it is.
     expect(openTab()).toBe("Your agent");
     await press("button", "Chats");
-    const list = document.querySelector(".sessions") as HTMLElement;
-    const titles = [...list.querySelectorAll(".session-title")].map((e) => e.textContent);
-    expect(titles).toEqual(["Main chat", "Acme renewal"]);
-    // Above the days, which fold.
-    expect(list.querySelector("section")?.textContent).not.toContain("Main chat");
+    const list = document.querySelector(".chats-list") as HTMLElement;
+    const groups = [...list.querySelectorAll("section")].map((el) => [
+      el.getAttribute("aria-label"),
+      ...[...el.querySelectorAll(".chat-row-words")].map(({ textContent }) => textContent),
+    ]);
+    expect(groups[0]).toEqual(["Always here", "Your agentYour one long chat"]);
+    expect(groups[1]?.[1]).toBe("Acme renewal");
+    expect(groups).toHaveLength(2);
   });
 
   it("New chat begins a separate one", async () => {
@@ -865,12 +868,11 @@ describe("Earlier", () => {
     await reads("The 07:10.");
     await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
     await reads("Said first.");
-    const cards = [...document.querySelectorAll(".thread-earlier .ask")];
-    expect(cards.map((card) => card.querySelector("h2")?.textContent)).toEqual([
-      "Three trains",
-      "fares.xlsx",
-    ]);
-    expect(cards[0].textContent).toContain("Version 2");
+    const given = document.querySelector(".thread-earlier");
+    expect(given?.querySelector(".doc-row")?.textContent).toBe(
+      "Three trains A document, version 2",
+    );
+    expect(given?.querySelector(".ask h2")?.textContent).toBe("fares.xlsx");
   });
 
   it("can be tried again when it did not load", async () => {

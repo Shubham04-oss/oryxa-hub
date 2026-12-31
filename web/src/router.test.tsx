@@ -88,7 +88,8 @@ describe("the chats past the newest page", () => {
   const chat = (id: string, day: number) => ({
     ...{ id, title: `Chat ${id}`, agent: "a1", lastActive: `2026-12-0${day}T10:00:00Z` },
   });
-  const listed = () => [...document.querySelectorAll(".session-title")].map((e) => e.textContent);
+  const listed = () =>
+    [...document.querySelectorAll(".chat-row-words > :first-child")].map((e) => e.textContent);
   /** The hub's list, each page once it is let through. */
   function pages(answers: Record<string, () => object | Promise<object>>) {
     const usual = globalThis.fetch;

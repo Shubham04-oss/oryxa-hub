@@ -14,7 +14,7 @@ import { Ring } from "./parts/controls.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import type { Unseen } from "./seen.ts";
-import { Face, sharedAt, useShared } from "./shared.tsx";
+import { Face, sharedAt, useNew, useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { Button, Icon, IconButton, Wrong } from "./ui.tsx";
 
@@ -157,8 +157,16 @@ export function ChatsTool(props: {
   const told = useTold();
   const shared = useShared();
   const openShared = sharedAt(useLocation().pathname);
+  const fresh = useNew(shared.chats, openShared);
+  // Whose the open one is, until the person looks at another's, and again once they open another one.
+  const usual = openShared ? TEAM : open.id;
   const [picked, setPicked] = useState<string>();
-  const whose = picked ?? (openShared ? TEAM : open.id);
+  const [was, setWas] = useState(usual);
+  if (was !== usual) {
+    setWas(usual);
+    setPicked(undefined);
+  }
+  const whose = picked ?? usual;
   const [words, setWords] = useState("");
   const seeks = words.trim().toLowerCase();
   const [older, setOlder] = useState<"idle" | "loading" | "failed">("idle");
@@ -232,6 +240,14 @@ export function ChatsTool(props: {
     ...mates.map(({ id, title, lastActive, asked }) => ({ id, title, lastActive, asked })),
   ].sort((a, b) => Date.parse(b.lastActive) - Date.parse(a.lastActive));
   const isBare = !isMainShown && !atWork.length && !rows.length;
+  // One that is looked for by its name may be among those that are not read yet.
+  const looksOn = isBare && !!seeks && !!onOlder && older === "idle";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each word, and for each page of them.
+  useEffect(() => {
+    if (!looksOn) return;
+    const soon = setTimeout(showOlder, 300);
+    return () => clearTimeout(soon);
+  }, [looksOn, seeks]);
   const content = (
     <>
       {isMainShown && main && (
@@ -268,6 +284,7 @@ export function ChatsTool(props: {
                 title={one.title}
                 line={one.asked ? "Asks your agent" : undefined}
                 loud={one.asked}
+                dot={fresh.has(one.id) ? "Something new" : undefined}
                 at={one.at}
                 isOpen={one.id === openShared}
               />
@@ -275,7 +292,7 @@ export function ChatsTool(props: {
           })}
         </Group>
       ))}
-      {isBare && !(onOlder && older === "loading") && (
+      {isBare && (isTeam || !onOlder) && (
         <p className="chats-none">
           {seeks
             ? `No chat is called “${words.trim()}”.`
@@ -292,7 +309,7 @@ export function ChatsTool(props: {
           waiting={older === "loading"}
           onClick={showOlder}
         >
-          {seeks ? "Look further back" : "Show older"}
+          {older === "loading" && seeks ? "Looking further back…" : "Show older"}
         </Button>
       )}
     </>

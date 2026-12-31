@@ -191,7 +191,10 @@ export function Face({ id, name, size = 20 }: { id: string; name: string; size?:
 
 /** Which have something new since they were last on this page. */
 // ponytail: in this page's memory, so a reload marks none; the hub would have to keep what was read.
-function useNew(chats: readonly SharedChat[] | undefined, open?: string): ReadonlySet<string> {
+export function useNew(
+  chats: readonly SharedChat[] | undefined,
+  open?: string,
+): ReadonlySet<string> {
   const seen = useRef<Map<string, string>>(undefined);
   return useMemo(() => {
     const fresh = new Set<string>();
