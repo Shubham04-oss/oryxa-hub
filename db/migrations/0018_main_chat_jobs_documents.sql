@@ -15,8 +15,10 @@ create table job (
   person_id       uuid not null,
   -- Its own chat, which has the title, the agent, eve's session and the last summary.
   conversation_id uuid not null,
-  -- The chat that is told of it, and the turn there that asked; none for a scheduled task.
+  -- The chat that is told of it, and the turn there that asked, which eve numbers anew in each of the main
+  -- chat's sessions; none for a scheduled task.
   asked_in        uuid not null,
+  asked_session   text check (asked_session ~ '^[A-Za-z0-9_-]{1,128}$'),
   asked_turn      text check (asked_turn ~ '^[A-Za-z0-9_-]{1,128}$'),
   state           text not null default 'in_line'
     check (state in ('in_line', 'working', 'paused', 'asking', 'done', 'failed', 'stopped')),
@@ -39,6 +41,7 @@ create table job (
   foreign key (person_id, org_id) references person (id, org_id),
   foreign key (person_id, conversation_id) references conversation (person_id, id),
   foreign key (person_id, asked_in) references conversation (person_id, id),
+  constraint job_asked_both check ((asked_session is null) = (asked_turn is null)),
   constraint job_failed_why check ((state = 'failed') = (why is not null)),
   constraint job_in_line_brief check ((state = 'in_line') = (brief is not null))
 );

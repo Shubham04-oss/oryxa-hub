@@ -339,6 +339,9 @@ describe("the hub's database", needsDatabase, () => {
     await assert.rejects(set("state = 'working'"), /job_in_line_brief/);
     await assert.rejects(set("state = 'failed', brief = null"), /job_failed_why/);
     await assert.rejects(set("why = 'limit'"), /job_failed_why/);
+    // eve numbers the turns of each session from the start, so one alone says nothing.
+    await assert.rejects(set("asked_turn = 'turn_0'"), /job_asked_both/);
+    await set("asked_session = 'wrun_1', asked_turn = 'turn_0'");
     await set("state = 'failed', why = 'limit', brief = null");
     await set("state = 'in_line', why = null, brief = 'Compare them'");
   });
