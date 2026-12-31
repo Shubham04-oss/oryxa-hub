@@ -173,6 +173,25 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
   });
 }
 
+/**
+ * Takes the look of focus out of every style: the drawings show nothing in focus, and taking the focus
+ * itself away would close a menu. It runs in the page too.
+ */
+export function hideFocus(): void {
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSStyleRule && rule.selectorText.includes(":focus"))
+        rule.selectorText = rule.selectorText.replace(/:focus(-visible|-within)?/g, ":not(*)");
+      if ("cssRules" in rule) walk(rule.cssRules as CSSRuleList);
+    }
+  };
+  for (const sheet of document.styleSheets) walk(sheet.cssRules);
+  // The browser has a ring of its own.
+  const none = document.createElement("style");
+  none.textContent = ":focus { outline: none !important; }";
+  document.head.append(none);
+}
+
 /** Over the app's own styles: the drawing's frost for the Mac's, nothing that moves, and no caret. */
 export const styles = (frost: string | null) => `
   *, *::before, *::after {

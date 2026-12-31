@@ -1,0 +1,75 @@
+# The measuring stand
+
+Draws the real web app in Chromium, against a stand-in hub that has the drawings' sample people, chats,
+day and time, and says how far it is from the drawings ([docs/redesign](../../docs/redesign/README.md)).
+
+```sh
+node web/visual/shoot.ts Home MainTalk             # both looks
+node web/visual/shoot.ts HomeDark --out /tmp/look  # one look, by the drawing's own name
+node web/visual/shoot.ts --all --look light
+node web/visual/shoot.ts Home --size 390x640       # any other size: the picture and the checks alone
+node web/visual/shoot.ts --list                    # every screen, its address, and what it waits for
+```
+
+| | |
+| --- | --- |
+| `--look dark\|light\|both` | `both` unless said |
+| `--size WxH` | Another window. Nothing is compared then |
+| `--out DIR` | Where the pictures go: a folder of the system for short-lived files unless said |
+| `--ref DIR`, or `VISUAL_REF` | The exact drawn pictures, `HomeDark.png` and so on. Without it, those of `docs/redesign/pictures` are cut to the window: they are compressed, so a little always differs |
+| `--built` | Takes `web/dist`, as `pnpm build` left it, and not the sources |
+
+It needs Node 26, `pnpm install`, and Playwright with its Chromium, which this project does not install:
+
+```sh
+npm install --global playwright && playwright install chromium
+```
+
+## What it says
+
+```
+Home               dark    0.31%  744,336 96x40 (972)  1080,48 96x88 (334)
+    /tmp/look/HomeDark.png
+```
+
+The share of pixels that differ, then the five places with the most of them: x,y, width x height, and how
+many. The picture is ours, the drawn one and the difference side by side. Under it stands what went wrong on
+the way, a route that the stand has no answer to, and what these checks found, at any size:
+
+- words that stick out of their box, or leave the window;
+- words that are cut without an ellipsis, also a field's hint;
+- buttons and fields that leave the window.
+
+**What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
+differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another
+way, so there only the places say something, not the share.
+
+The stand holds still what moves: the clock is at the drawing's moment, animations and transitions are off,
+and nothing looks focused, as the drawings show no focus. The Mac's part of the window (its frost, its three
+buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
+`data-look="light"` on `<html>`.
+
+## What is where
+
+| File | What it holds |
+| --- | --- |
+| `screens.ts` | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
+| `world.ts` | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works |
+| `chats.ts` | What was said and done in each drawn chat |
+| `events.ts` | `chat([...])` makes eve's events of a list of what was said, done and asked |
+| `page.ts` | What is put into the page before the app |
+| `compare.ts`, `check.ts` | The difference, and the checks |
+
+A chat more is a few lines:
+
+```ts
+export const lunch = chat([
+  { you: "Book a table for six.", at: "10:31" },
+  searched("lunch near the office", "10:31"),
+  { says: "Which one?" },
+  { asks: approval("Book Corner Café?"), about: { tool: "browser_act", label: "Book" }, id: "book" },
+]);
+```
+
+A route more is a `case` in `answer`; until then the line under a picture names it. A step finds things by the
+name that a person hears (`press("New agent")`), so a step that stops is often a name that is not as drawn.

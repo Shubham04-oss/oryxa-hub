@@ -12,7 +12,7 @@ import { createServer, preview } from "vite";
 import { faults } from "./check.ts";
 import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
-import { type Given, prepare, styles } from "./page.ts";
+import { type Given, hideFocus, prepare, styles } from "./page.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
 import { answer, linesOf, RIYA, usual, type World, world } from "./world.ts";
 
@@ -219,6 +219,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
     if (missing.size) notes.add(`the stand has no answer to ${[...missing].join(", ")}`);
+    await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
     return { picture, faults: await page.evaluate(faults), notes: [...notes] };
   } finally {
