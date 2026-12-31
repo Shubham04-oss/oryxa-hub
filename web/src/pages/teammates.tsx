@@ -127,9 +127,11 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
   // The newest last, where it comes in.
   const waiting = guests.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   const guest = waiting.find((one) => one.id === id);
+  // One that the address names may be on its way still, as an invitation is.
+  const isComing = !!id && (!team || invited.state === "loading");
   const mate = guest
     ? undefined
-    : (mates.find((one) => one.id === id) ?? (id && !team ? undefined : mates[0]));
+    : (mates.find((one) => one.id === id) ?? (isComing ? undefined : mates[0]));
   const nobody = !!team && !mates.length && !waiting.length;
   const picked = guest ?? mate ?? waiting[0];
   const shown = guest ?? (mate ? undefined : waiting[0]);
@@ -168,7 +170,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
     revokeInvitation(one.id).then(
       () => {
         gone();
-        say(`The link for ${one.email} works no more`);
+        say(`The link that ${one.email} got no longer works`);
       },
       (error) => {
         if (isCode(error, "invitation_not_found")) return gone();
@@ -212,45 +214,35 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
     })),
   ];
   const onCards = () => show(!out);
-  const words: Word[] = isNew
-    ? [
-        { says: "Invite someone. " },
-        { says: "They get an agent of their own, linked to yours.", quiet: true },
-      ]
-    : !team
-      ? reachable
-        ? []
-        : [
-            { says: "Your team is out of reach. " },
-            { says: "This page has them as soon as the hub answers.", quiet: true },
-          ]
-      : nobody
-        ? [
-            { says: "It is just you here. " },
-            {
-              says: canInvite
-                ? "A teammate gets an agent of their own, linked to yours."
-                : "An owner or an admin can invite the others.",
-              quiet: true,
-            },
-          ]
-        : shown
-          ? [
-              { says: short(name), onPick: onCards },
-              { says: " has not joined yet. " },
-              {
-                says:
-                  fresh.current.get(shown.id) === "sent"
-                    ? "You invited them just now."
-                    : worksFor(shown, now),
-                quiet: true,
-              },
-            ]
-          : mate
-            ? aboutMate({
-                ...{ name, mate, main: mainName, asked, chats: shares, on, zone, now, onCards },
-              })
-            : [];
+  const wordsNow = (): Word[] => {
+    const both = (loud: string, quiet: string): Word[] => [
+      { says: `${loud} ` },
+      { says: quiet, quiet: true },
+    ];
+    if (isNew) return both("Invite someone.", "They get an agent of their own, linked to yours.");
+    if (!team && !reachable)
+      return both("Your team is out of reach.", "This page has them as soon as the hub answers.");
+    if (nobody)
+      return both(
+        "It is just you here.",
+        canInvite
+          ? "A teammate gets an agent of their own, linked to yours."
+          : "An owner or an admin can invite the others.",
+      );
+    if (shown) {
+      const isFresh = fresh.current.get(shown.id) === "sent";
+      return [
+        { says: short(name), onPick: onCards },
+        ...both(
+          " has not joined yet.",
+          isFresh ? "You invited them just now." : worksFor(shown, now),
+        ),
+      ];
+    }
+    if (!mate) return [];
+    const facts = { name, mate, main: mainName, asked, chats: shares, on, zone, now, onCards };
+    return aboutMate(facts);
+  };
   const both = shares.find(({ people }) => people.length === 2);
   const toInvite = canInvite && !!team && (
     <ToInvite
@@ -315,7 +307,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
             rest={(more) => <span className="who-seat">{more}</span>}
           />
         )}
-        <Sentence words={words} />
+        <Sentence words={wordsNow()} />
       </Desk>
       {mate && on && !shown ? (
         <ToMate

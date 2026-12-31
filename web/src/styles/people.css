@@ -353,6 +353,10 @@
     margin-top: 18px;
   }
 
+  & .fill-top + .segments {
+    margin-top: 20px;
+  }
+
   & .wrong {
     margin-top: 14px;
   }

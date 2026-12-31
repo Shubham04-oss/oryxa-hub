@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 // Agents and Teammates, in the whole app and against the stand-in hub of web/visual: what each page says of
 // somebody, what can be set and done there, and what is written to them.
-import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ASHA,
   ATLAS,
@@ -18,15 +17,13 @@ import {
   world,
 } from "../visual/world.ts";
 import type { AgentView } from "./agents.tsx";
-import { type Session, SessionProvider } from "./auth.tsx";
-import { forgetChats } from "./data/chats.ts";
 import type { OpenShared } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { type AgentFacts, aboutAgent, jobIn } from "./pages/agents.tsx";
 import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
-import { router } from "./router.tsx";
-import { asMacApp, key, named, press, type } from "./test-kit.tsx";
+import { forStand, open as openAt, settled } from "./stand-kit.tsx";
+import { key, named, press, type } from "./test-kit.tsx";
 import { quoted } from "./who.tsx";
 
 // It would open a line to the computer.
@@ -36,66 +33,33 @@ type Call = { method: string; path: string; body: Record<string, unknown> };
 /** The hub's own answer in the place of the stand's, for what a test has otherwise. */
 type Instead = (call: Call) => { status: number; body: unknown } | undefined;
 
+const stand = forStand();
 let hub: World;
-let calls: string[];
 let instead: Instead;
 beforeEach(() => {
-  forgetChats();
   vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("innerHeight", 820);
-  localStorage.clear();
-  sessionStorage.clear();
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T05:20:00Z") });
   hub = world();
-  calls = [];
+  stand.hub = hub;
   instead = () => undefined;
-  vi.stubGlobal(
-    "EventSource",
-    class {
-      static CLOSED = 2;
-      close() {}
-    },
-  );
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
-    const path = String(url).replace("/eve/v1/", "");
-    const method = init.method ?? "GET";
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    if (method !== "GET")
-      calls.push([method, path, body && JSON.stringify(body)].filter(Boolean).join(" "));
-    const { status, body: said } =
-      instead({ method, path, body: body ?? {} }) ?? answer(hub, method, path, body);
-    return Response.json(said, { status });
-  });
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  stand.says = (route, body) => {
+    const [method, path] = route.split(" ");
+    const said = instead({ method, path, body: (body ?? {}) as Call["body"] });
+    return said && Response.json(said.body, { status: said.status });
+  };
 });
 const refuses = (code: string, status = 409) => ({ status, body: { ok: false, code } });
+/** Every write to the hub, with what it brought. */
+const calls = () =>
+  stand.sent.map(([route, body]) => (body ? `${route} ${JSON.stringify(body)}` : route));
 
-type Role = "owner" | "admin" | "member";
-async function open(path: string, role: Role = "owner") {
-  asMacApp();
-  const app = createRouter({
-    routeTree: router.routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
-  }) as unknown as typeof router;
-  const person = { id: RIYA, email: "riya@example.com", organizationName: "Sample Studio", role };
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
-  await act(async () =>
-    root.render(
-      <SessionProvider value={{ status: "signed-in", person } as unknown as Session}>
-        <RouterProvider router={app} />
-        <Toasts />
-      </SessionProvider>,
-    ),
-  );
-  return () => app.state.location.pathname;
+async function open(path: string, role: "owner" | "admin" | "member" = "owner") {
+  const { where } = await openAt(path, { role });
+  // What is said at the foot of the window is drawn beside the app (main.tsx).
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  onTestFinished(async () => act(async () => root.unmount()));
+  await act(async () => root.render(<Toasts />));
+  return () => where().split("?")[0];
 }
 const main = () => document.querySelector("main") as HTMLElement;
 const says = () => main().querySelector("h1")?.textContent;
@@ -275,11 +239,11 @@ describe("Agents", () => {
   it("goes to where it works, and stops it: a chat by eve, a job by the hub", async () => {
     const where = await open(`/agents/${JUNO}`);
     await press("button", "Stop");
-    expect(calls).toEqual(["POST session/s-receipts/cancel {}"]);
+    expect(calls()).toEqual(["POST session/s-receipts/cancel {}"]);
     expect(cards()[0]).toBe("*It asks you first");
     await pick("Atlas");
     await press("button", "Stop");
-    expect(calls.at(-1)).toBe('POST hub/jobs/stop {"id":"hotels"}');
+    expect(calls().at(-1)).toBe('POST hub/jobs/stop {"id":"hotels"}');
     hub.working = [{ agent: ATLAS, conversationId: "hotels", askedIn: "main", title: "Prices" }];
     await act(async () => void dispatchEvent(new Event("focus")));
     await press("button", "Open");
@@ -301,13 +265,13 @@ describe("Agents", () => {
     await press("button", "It asks you first");
     await press("button", "Let it act alone");
     expect(page()).toContain("Let it do anything?");
-    expect(calls).toEqual([]);
+    expect(calls()).toEqual([]);
     await press("button", "Allow");
     await act(async () => new Promise((done) => setTimeout(done, 0)));
-    expect(calls).toEqual([`PATCH hub/agents/${MILA} {"permission":"do_anything"}`]);
+    expect(calls()).toEqual([`PATCH hub/agents/${MILA} {"permission":"do_anything"}`]);
     expect(cards()).toContain("*It does anything");
     await press("button", "Make it ask");
-    expect(calls.at(-1)).toBe(`PATCH hub/agents/${MILA} {"permission":"ask"}`);
+    expect(calls().at(-1)).toBe(`PATCH hub/agents/${MILA} {"permission":"ask"}`);
   });
 
   it("changes how it works on the card that makes one, and comes back to that", async () => {
@@ -320,7 +284,7 @@ describe("Agents", () => {
     expect(document.querySelector('[aria-label="Its face"]')).toBeNull();
     await type(field("How it should work"), "By month only.");
     await send("Its name");
-    expect(calls).toEqual([
+    expect(calls()).toEqual([
       `PATCH hub/agents/${JUNO} {"name":"Juno","job":"Receipts","instructions":"By month only.","permission":"ask"}`,
     ]);
     expect(cards()).toContain("*By month only.");
@@ -365,7 +329,7 @@ describe("Agents", () => {
     expect(named("button", "Yellow")?.getAttribute("aria-pressed")).toBe("true");
     await press("button", "Pink");
     await send("Its name");
-    expect(calls).toEqual([
+    expect(calls()).toEqual([
       'POST hub/agents {"name":"Lumi"}',
       'PATCH hub/agents/a7 {"job":"Hiring","instructions":"","permission":"ask","look":4}',
     ]);
@@ -412,7 +376,7 @@ describe("Agents", () => {
     await type(field("Its name"), "Lumi");
     await type(field("One or two words"), "Hiring");
     await send("Its name");
-    expect(calls.at(-1)).toBe(
+    expect(calls().at(-1)).toBe(
       'PATCH hub/agents/a7 {"job":"Hiring","instructions":"","permission":"ask"}',
     );
   });
@@ -447,12 +411,12 @@ describe("Agents", () => {
   });
 
   it("without the hub it says so, and has them once that answers", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     instead = () => refuses("http_error", 503);
     await open("/agents");
     expect(says()).toMatch(/^Your agents are out of reach\./);
     instead = () => undefined;
-    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await settled();
     expect(row()).toHaveLength(4);
   });
 
@@ -494,10 +458,10 @@ describe("Teammates", () => {
       "The price page is on Asha’s list for Wednesday.",
       "Design",
     ]);
-    expect(calls).toEqual([]);
+    expect(calls()).toEqual([]);
     await press("button", "Let it answer");
     expect(where()).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
-    expect(calls.some((call) => call.startsWith("PUT hub/shared/launch/agent"))).toBe(true);
+    expect(calls().some((call) => call.startsWith("PUT hub/shared/launch/agent"))).toBe(true);
   });
 
   it("puts off what one asks, and says how they stand", async () => {
@@ -541,12 +505,13 @@ describe("Teammates", () => {
     await send("Message");
     expect(page()).toContain("Could not send it to Dev. Try again.");
     expect(field("Message").value).toBe("Can you look at the prices?");
-    const [, begun] = calls.splice(0);
+    const [, begun] = calls();
+    stand.sent = [];
     await send("Message");
     const { id, conversation, title } = JSON.parse(begun.replace("POST hub/shared ", ""));
     expect(title).toBe("Can you look at the prices?");
     // Tried again, it is the same chat and the same words.
-    const [touch, begin, letIn, say] = calls;
+    const [touch, begin, letIn, say] = calls();
     expect(touch).toContain(`PUT hub/conversations/${conversation} `);
     expect(begin).toBe(begun);
     expect(letIn).toBe(`PUT hub/shared/${id}/people/${DEV}`);
@@ -564,8 +529,8 @@ describe("Teammates", () => {
     expect(field("Message").placeholder).toBe("Ask Dev’s agent. Dev lets it answer");
     await type(field("Message"), "When is he back?");
     await send("Message");
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain(`"text":"When is he back?","asks":"${DEV}"`);
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]).toContain(`"text":"When is he back?","asks":"${DEV}"`);
     expect(where()).toBe("/shared/prices");
   });
 
@@ -608,7 +573,7 @@ describe("Teammates", () => {
     await press("radio", "Admin");
     expect(page()).toContain("Can also invite and remove people.");
     await press("button", "Send it");
-    expect(calls).toEqual([
+    expect(calls()).toEqual([
       'POST hub/team/invitations {"email":"maya@example.com","role":"admin"}',
     ]);
     expect(where()).toBe("/teammates/v2");
@@ -620,7 +585,7 @@ describe("Teammates", () => {
     await open("/teammates/v1", "admin");
     await type(field("Their work email"), "maya@example.com");
     await send("Their work email");
-    expect(calls).toEqual(['POST hub/team/invitations {"email":"maya@example.com"}']);
+    expect(calls()).toEqual(['POST hub/team/invitations {"email":"maya@example.com"}']);
     await pick("Invite");
     expect(named("radio", "Admin")).toBeUndefined();
   });
@@ -652,7 +617,7 @@ describe("Teammates", () => {
     expect(page()).toContain("Sent again just now");
     expect(says()).toBe("Sam has not joined yet. The invitation works for seven more days.");
     await press("button", "Take it back");
-    expect(calls).toEqual([
+    expect(calls()).toEqual([
       "POST hub/team/invitations/v1/resend",
       "DELETE hub/team/invitations/v1",
     ]);
@@ -668,7 +633,6 @@ describe("Teammates", () => {
       "It is just you here. A teammate gets an agent of their own, linked to yours.",
     );
     expect(field("Their work email").placeholder).toBe("Their work email");
-    document.body.replaceChildren();
     await open("/teammates", "member");
     expect(row()).toEqual(["You"]);
     expect(says()).toContain("An owner or an admin can invite the others.");
