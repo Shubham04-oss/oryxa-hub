@@ -187,11 +187,7 @@ describe("this Mac's end of the line", () => {
         hub.renewals++;
         return hub.renews;
       },
-      drivers: {
-        claude: driver("claude"),
-        codex: driver("codex"),
-        opencode: driver("opencode"),
-      },
+      drivers: { claude: driver("claude"), codex: driver("codex") },
       folder,
       onState: (state) => states.push(state),
       onNotify: (kind) => notified.push(kind),
@@ -229,6 +225,32 @@ describe("this Mac's end of the line", () => {
   const PAGE = { url: "https://example.com/", title: "Example", text: "Hi", truncated: false };
   const browse = (id: string): Down => ({
     ...{ type: "browse", id, session: "ses_a", step: { do: "look" } },
+  });
+
+  test("a message for an app that is not offered is refused in words, and nobody else answers it", async () => {
+    const { link, lines, events, opened, did } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    // `toString` is none of ours either, though every object has one.
+    for (const [n, app] of ["opencode", "antigravity", "toString"].entries()) {
+      const down = turn({ turn: `ses_a.turn_${n}`, at: n + 1, app: app as App });
+      lines[0]?.down(down);
+      const told = () => events().filter(({ turn }) => turn === `ses_a.turn_${n}`);
+      await until(() => told().at(-1)?.type === "end");
+      assert.deepEqual(
+        told().map((up) => (up.type === "text" ? up.text : up.type === "end" && up.end)),
+        [
+          "The Oryxa Hub app on this Mac can't use that AI app. Pick Claude or Codex, and send it again.",
+          "failed",
+        ],
+        app,
+      );
+    }
+    assert.deepEqual([opened, did], [[], []]);
+    // The chat goes on with one that is.
+    lines[0]?.down(turn({ turn: "ses_a.turn_3", at: 4 }));
+    await until(() => did.length > 0);
+    assert.deepEqual([opened.length, opened[0]?.app], [1, "claude"]);
   });
 
   test("a page step is done here, and what it saw goes back once", async () => {

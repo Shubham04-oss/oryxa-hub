@@ -61,6 +61,10 @@ export async function* messages(
   }
 }
 
+/** To a message for an app that is not in `drivers`. The hub refuses it first (`refuseWithoutMac`). */
+const NOT_OFFERED =
+  "The Oryxa Hub app on this Mac can't use that AI app. Pick Claude or Codex, and send it again.";
+
 type Turn = Extract<Down, { type: "turn" }>;
 /** An event before it is numbered. */
 type News = Up extends infer Event
@@ -809,6 +813,11 @@ export function macLink({
     chat.asks = false;
     chat.alone = turn.alone;
     tellState();
+    if (!Object.hasOwn(drivers, turn.app)) {
+      add(run, { type: "text", text: NOT_OFFERED });
+      add(run, { type: "end", end: "failed" });
+      return finished(turn.session, chat, run, "failed");
+    }
     if (!found.has(turn.app)) {
       const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));
       // Closed meanwhile.

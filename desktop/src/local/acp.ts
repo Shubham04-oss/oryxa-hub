@@ -71,7 +71,7 @@ export type AcpToolCall = {
 };
 
 export type AcpProvider = {
-  /** Seat id in `SEATS` / `App` (e.g. `"opencode"`, `"antigravity"`). */
+  /** What would be its seat (`App`), once it is offered: `"opencode"`, `"antigravity"`. */
   id: string;
   /** Human-readable vendor name used in prompts and statuses. */
   name: string;
