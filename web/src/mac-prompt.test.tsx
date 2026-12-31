@@ -16,9 +16,8 @@ import {
 } from "./data/mac-prompt.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { ChatView } from "./pages/chat.tsx";
-import { InboxView, OpenItemCard } from "./pages/inbox.tsx";
-import { draw, named, noop, press, ready, type } from "./test-kit.tsx";
+import { ChatView, ItemQuestion } from "./pages/chat.tsx";
+import { draw, named, noop, press, type } from "./test-kit.tsx";
 import { toolRow } from "./tool-row.tsx";
 import type { Answer } from "./ui.tsx";
 
@@ -672,8 +671,8 @@ describe("ChatView with mac_prompt and live mac-status", () => {
   });
 });
 
-describe("InboxView and OpenItemCard with macPrompt", () => {
-  it("renders item.macPrompt in InboxView and OpenItemCard and forwards wire answers", async () => {
+describe("an item of the Inbox with macPrompt", () => {
+  it("is drawn as the chat has it, and forwards wire answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const item: OpenItem = {
       id: "inbox-mac-1",
@@ -693,12 +692,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
     };
     const answered: [OpenItem, Answer][] = [];
     const page = await draw(
-      <InboxView
-        load={ready({ open: [item], decided: [] })}
-        retry={noop}
-        states={{}}
-        onAnswer={(openItem, ans) => answered.push([openItem, ans])}
-      />,
+      <ItemQuestion item={item} onAnswer={(ans) => answered.push([item, ans])} />,
     );
 
     await act(async () => void vi.advanceTimersByTime(1000));
@@ -716,7 +710,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       mode: "acceptEdits",
     });
 
-    // Standalone OpenItemCard with a question macPrompt.
+    // The same with a question macPrompt.
     let singleAnswer: Answer | undefined;
     const questionItem: OpenItem = {
       ...item,
@@ -736,7 +730,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       },
     };
     const cardPage = await draw(
-      <OpenItemCard
+      <ItemQuestion
         item={questionItem}
         onAnswer={(a) => {
           singleAnswer = a;

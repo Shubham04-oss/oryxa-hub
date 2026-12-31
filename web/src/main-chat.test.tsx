@@ -407,14 +407,14 @@ describe("the start page", () => {
     expect(app.history.location.pathname).toBe("/chat/m1");
     expect(document.querySelector(".box")?.contains(box())).toBe(true);
     expect(box().disabled).toBe(false);
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(document.querySelector(".your-day")).not.toBeNull();
+    expect(box().placeholder).toBe("What do you need?");
+    expect(document.querySelector("h1")?.textContent).toContain("Nothing needs you.");
     expect(document.body.textContent).not.toContain("The 07:10.");
     const field = box();
     await write("Move lunch.");
     await reads("Heard: Move lunch.");
     expect(start()).toBeNull();
-    expect(document.querySelector(".your-day")).toBeNull();
+    expect(document.querySelector("h1")?.textContent).toBe("Chat");
     expect(mine()).toEqual(["A train to Goa?", "Move lunch."]);
     expect(said).toEqual(["s1: Move lunch."]);
     expect(app.history.location.href).toBe("/chat/m1");

@@ -64,6 +64,8 @@ export type Tabs = {
   talkTo(agent: AgentView): void;
   /** The same with something to say, which goes as that chat opens. */
   tell(agent: AgentView, message: Message): void;
+  /** The same in this one of their own chats. */
+  tellIn(chat: string, message: Message): void;
 };
 
 const TabsContext = createContext<Tabs | undefined>(undefined);
@@ -176,6 +178,10 @@ export function TabsProvider(props: {
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
     };
+    const tellIn = (id: string, message: Message) => {
+      leave(id, message);
+      open({ id, shared: false });
+    };
     /** The chat of the person's with this agent that is open, or else the last one. */
     const chatWith = (agent: AgentView): string | undefined => {
       // The main one's is the main chat, or a new one where the hub is too old to have that.
@@ -215,9 +221,9 @@ export function TabsProvider(props: {
       tell: (agent, message) => {
         const id = chatWith(agent);
         if (!id) return begin(agent.id, message);
-        leave(id, message);
-        open({ id, shared: false });
+        tellIn(id, message);
       },
+      tellIn,
     };
   }, [all, at, here, chats, agents, navigate, open, person]);
   return <TabsContext.Provider value={value}>{props.children}</TabsContext.Provider>;

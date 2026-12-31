@@ -337,19 +337,24 @@ describe("chat", () => {
     call: { callId: "c4", name: "change_profile", input: {} },
   } as const;
 
-  it("starts with the box, ready, and the day under it, which goes with the first message", async () => {
-    const day = <p>Your day</p>;
-    const html = await chat({ day, mascot: true });
+  it("starts with the box, ready, which has the place of what Home says once something is said", async () => {
+    const html = await chat({ mascot: true });
     expect(html).toContain("What do you need?");
     expect(html).toMatch(/<textarea(?![^>]*disabled)/);
-    expect(html.indexOf("Your day")).toBeGreaterThan(html.indexOf("<textarea"));
     expect(html).not.toContain("<img");
     // Catching up on one that is there already is not a new one.
-    for (const props of [{ resuming: true }, { messages: [sent] }]) {
-      const begun = await chat({ day, ...props });
-      expect(begun).not.toContain("What do you need?");
-      expect(begun).not.toContain("Your day");
-    }
+    for (const props of [{ resuming: true }, { messages: [sent] }])
+      expect(await chat(props)).not.toContain("What do you need?");
+    // As Home it is only that, whatever was said, and takes a message at once.
+    const home = await chat({
+      start: true,
+      day: <h1>Good morning.</h1>,
+      messages: [sent],
+      resuming: true,
+    });
+    expect(home).toContain("<h1>Good morning.</h1>");
+    expect(home).not.toContain("message-mine");
+    expect(home).toMatch(/<textarea(?![^>]*disabled)[^>]*placeholder="What do you need\?"/);
   });
 
   it("keeps the box, and what has the keyboard, when the first message makes it a conversation", async () => {

@@ -138,7 +138,8 @@ export const LETTER_ASKS = [
   "Send an email?",
   `Recipient email: ${LETTER.to}`,
   `Subject: ${LETTER.subject}`,
-  `Body: ${LETTER.body}`,
+  // Every line but the first of an argument is indented, so that none passes for another.
+  `Body: ${LETTER.body.replaceAll("\n", "\n  ")}`,
 ].join("\n");
 const sendLetter = {
   tool: "gmail__GMAIL_SEND_EMAIL",

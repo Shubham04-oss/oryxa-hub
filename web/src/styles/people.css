@@ -172,7 +172,12 @@
   border-radius: var(--radius-card);
   opacity: 0;
 
-  & > .post {
+  & > .two-sides {
+    height: 100%;
+    pointer-events: none;
+  }
+
+  & .post {
     position: relative;
     height: 100%;
     min-height: 0;
@@ -186,6 +191,11 @@
   & .btn {
     pointer-events: auto;
   }
+}
+
+/* Its two sides have the shadow, and turn with it. */
+.pile-card .side-up > .post {
+  box-shadow: none;
 }
 
 .pile[data-out] > .pile-card {
@@ -265,7 +275,7 @@
   }
 }
 
-.pile-card > .postcard h3 {
+.pile-card .postcard h3 {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -273,11 +283,11 @@
   -webkit-line-clamp: 3;
 }
 
-.pile-card > .postcard h3:has(+ .postcard-line) {
+.pile-card .postcard h3:has(+ .postcard-line) {
   -webkit-line-clamp: 2;
 }
 
-.pile-card > .postcard .postcard-line {
+.pile-card .postcard .postcard-line {
   display: -webkit-box;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -285,7 +295,7 @@
   -webkit-line-clamp: 2;
 }
 
-.pile-card > .postcard .postcard-acts {
+.pile-card .postcard .postcard-acts {
   flex-wrap: nowrap;
   padding: 0;
 }

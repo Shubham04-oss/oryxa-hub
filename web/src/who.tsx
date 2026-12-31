@@ -99,20 +99,33 @@ export type Word = {
   quiet?: boolean;
   /** It has a line under it, and does this. */
   onPick?: () => void;
+  /** Whether what it shows is there, where it shows something. */
+  open?: boolean;
+  /** Stands before it: the stamp of whom it names. */
+  before?: ReactNode;
 };
 
 /** Has the keyboard go to the words that can be pressed, once what it was on is gone. */
 export const toWords = () => document.querySelector<HTMLElement>(".sentence > .said")?.focus();
 
-export const Sentence = ({ words }: { words: readonly Word[] }) => (
-  <h1 className="sentence">
-    {words.map(({ says, quiet, onPick }, i) => {
+export const Sentence = ({ words, id }: { words: readonly Word[]; id?: string }) => (
+  <h1 className="sentence" id={id}>
+    {words.map(({ says, quiet, onPick, open, before }, i) => {
       const what = { "data-quiet": quiet || undefined, children: says };
       return (
         // biome-ignore lint/suspicious/noArrayIndexKey: a word is nothing but its place in the sentence.
         <Fragment key={i}>
+          {before}
+          {/* A word joiner: the stamp stays with the name it stands for. */}
+          {before && "\u2060"}
           {onPick ? (
-            <button type="button" className="said" onClick={onPick} {...what} />
+            <button
+              type="button"
+              className="said"
+              aria-expanded={open}
+              onClick={onPick}
+              {...what}
+            />
           ) : (
             <span {...what} />
           )}
