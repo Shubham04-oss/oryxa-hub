@@ -851,11 +851,12 @@ a.tool-call {
   background-color: var(--surface-300);
 }
 
-.mac-url-host {
+.mac-url {
   width: fit-content;
   margin-top: 4px;
   padding: 2px 8px;
   font: var(--type-code);
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
   background: var(--wash-soft);
   border-radius: var(--radius-box);

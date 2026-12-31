@@ -927,6 +927,36 @@ describe("a conversation with Codex", () => {
     assert.equal(child.of("turn/interrupt").length, 1);
   });
 
+  test("stopped while it asks live, its question has no answer, and it takes the next message", async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const { session, started, send, said, ends } = await open(
+      () => false,
+      undefined,
+      false,
+      // As the line does it: a stop ends the wait with no answer.
+      (_prompt, _text, signal) =>
+        new Promise((done) => {
+          seen.push(signal);
+          signal?.addEventListener("abort", () => done(undefined));
+        }),
+    );
+    const child = await send("go");
+    await begin(child);
+    const questions = [{ id: "db", question: "Which DB?", options: null }];
+    const reply = await child.asks("item/tool/requestUserInput", { questions }, "req-1");
+    assert.deepEqual([seen.length, seen[0]?.aborted, reply()], [1, false, undefined]);
+    session.stop();
+    await finish(child, "interrupted");
+    await nap(5);
+    assert.equal(seen[0]?.aborted, true);
+    assert.doesNotMatch(JSON.stringify(reply() ?? null), /Which DB|accept/);
+    await send("Leave the DB");
+    assert.deepEqual(
+      [started.length, said(child), ends()],
+      [1, ["go", "Leave the DB"], ["stopped"]],
+    );
+  });
+
   test("something it left running that ends later doesn't look like a reply", async () => {
     const { session, send, ends } = await open(() => false);
     const child = await send("start a server");
@@ -1058,10 +1088,29 @@ describe("a conversation with Codex", () => {
     assert.doesNotMatch(JSON.stringify(prompts), /API key/);
     assert.match(NO_SECRETS, /in Codex itself, by running `codex` in Terminal/);
     // One that asks for nothing else is no card at all.
-    const alone = { questions: [{ id: "k", header: "", question: "API key", isSecret: true }] };
-    const none = await child.asks("item/tool/requestUserInput", alone, "req-user-input-2");
-    assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    // Nor is one that is not marked, and only says so.
+    for (const [at, alone] of [
+      { header: "", question: "API key", isSecret: true },
+      { header: "Password", question: "What should I use for the database?", options: null },
+      { header: "Deploy", question: "What is your access token?", options: [] },
+    ].entries()) {
+      const given = { questions: [{ id: "k", ...alone }] };
+      const none = await child.asks("item/tool/requestUserInput", given, `req-none-${at}`);
+      assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    }
     assert.equal(prompts.length, 1);
+    const options = [{ label: "Strict", description: "" }];
+    for (const [at, about] of [
+      { header: "Rules", question: "Which password policy?", options: null },
+      { header: "Where", question: "Where is the API key kept?", options: null },
+      { header: "Password", question: "How strict?", options },
+    ].entries())
+      await child.asks(
+        "item/tool/requestUserInput",
+        { questions: [{ id: "k", ...about }] },
+        `req-about-${at}`,
+      );
+    assert.equal(prompts.length, 4);
 
     // Local fallback when askPrompt is absent uses choose() and still formats nested answers.
     const local = await open(() => ({ "Which port?": "8080" }));
@@ -1086,7 +1135,17 @@ describe("a conversation with Codex", () => {
       permissions: perms,
     });
     assert.deepEqual(approved()?.result, { permissions: perms, scope: "turn" });
-    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "waiting_on_mac"));
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "curl -H 'X-Key: 1234' https://1234.example.com",
+      networkApprovalContext: { host: "1234.example.com", protocol: "https" },
+    });
+    // The chat keeps them: the kind of action, and nothing of the action itself.
+    assert.deepEqual(
+      yesRun.events.flatMap((e) =>
+        e.type === "status" && e.status.kind === "waiting_on_mac" ? [e.status.what] : [],
+      ),
+      ["get more access", "run a command"],
+    );
     assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "clear"));
 
     const noRun = await open(() => false);
@@ -1301,9 +1360,9 @@ describe("a conversation with Codex", () => {
           kind: "question",
           status: "answered",
           answers: {
-            "API key": "first",
-            "Auth: API key": "second",
-            "Auth: API key (2)": "third",
+            Region: "first",
+            "Auth: Region": "second",
+            "Auth: Region (2)": "third",
           },
         };
       },
@@ -1318,9 +1377,9 @@ describe("a conversation with Codex", () => {
 
     const tri = await child.asks("item/tool/requestUserInput", {
       questions: [
-        { id: "a", header: "Auth", question: "API key", options: null },
-        { id: "b", header: "Auth", question: "API key", options: null },
-        { id: "c", header: "Auth", question: "API key", options: null },
+        { id: "a", header: "Auth", question: "Region", options: null },
+        { id: "b", header: "Auth", question: "Region", options: null },
+        { id: "c", header: "Auth", question: "Region", options: null },
       ],
     });
     assert.deepEqual(tri()?.result, {

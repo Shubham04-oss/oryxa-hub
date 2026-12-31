@@ -25,11 +25,12 @@ import {
   seated,
   sessionOf,
 } from "#lib/hub-routes.ts";
-import { answerAsk, putBack } from "#lib/inbox.ts";
+import { answerAsk, putBack, unreadable } from "#lib/inbox.ts";
 import { atJobsSeat, stopByWord } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
-import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
+import { isUnreadable, MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
+import { closePrompts } from "#lib/open-prompt.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { newsFor } from "#lib/shared-chat.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
@@ -123,6 +124,13 @@ const NOT_ASKED = {
   error: "Nothing waits for this answer any more.",
 };
 
+/** To a message while a card waits that does not close: sent all the same, it would be lost as its answer. */
+const NOT_SENT = {
+  ok: false,
+  code: "message_not_sent",
+  error: "Your message did not go through. Try again.",
+};
+
 /** To summing up a job's own chat, which our cloud's model would do for money. */
 const NOT_SUMMED = {
   ok: false,
@@ -158,11 +166,11 @@ async function peekJsonObject(request: Request): Promise<Record<string, unknown>
 /**
  * What keeps these answers from the turn, if anything does: each has to target an open non-sign-in
  * interaction on an already-open turn, as eve would convert a stale one into a new user turn, and what the
- * person's own app asks takes an answer only `fromMac`. Fails closed on read errors.
+ * person's own app asks takes an answer only `fromMac`, and one that can be read. Fails closed on read errors.
  */
 async function refusedAnswers(
   session: Pick<Session, "stream">,
-  answers: readonly { readonly interactionId: string }[],
+  answers: readonly { readonly interactionId: string; readonly text?: string }[],
   fromMac: boolean,
   signal?: AbortSignal,
 ): Promise<Response | undefined> {
@@ -174,7 +182,9 @@ async function refusedAnswers(
     if (!answers.every(({ interactionId }) => open.has(interactionId))) return stale();
     const isTheirApps = ({ interactionId }: { interactionId: string }) =>
       interaction(view, interactionId)?.call?.name === MAC_PROMPT_TOOL;
-    return answers.some(isTheirApps) && !fromMac ? noMac().response : undefined;
+    const theirApps = answers.filter(isTheirApps);
+    if (theirApps.length && !fromMac) return noMac().response;
+    return theirApps.some(({ text }) => isUnreadable(text)) ? unreadable().response : undefined;
   } catch {
     return stale();
   }
@@ -289,14 +299,26 @@ export function guardEveRoutes(
                       metadata: { ...options.metadata, sent },
                     };
                     const item = request.headers.get(ANSWERS_HEADER);
-                    if (item === null) return target.send(message, whole);
                     const person = personOf(caller);
+                    if (item === null) {
+                      try {
+                        const isTheirs = person !== null && isFromMac(request, person);
+                        await closePrompts(target, isTheirs);
+                      } catch (error) {
+                        const name = error instanceof Error ? error.name : typeof error;
+                        console.error("message not sent", { session: sessionId, error: name });
+                        refused = Response.json(NOT_SENT, { status: 503 });
+                        return { sessionId, deliveryId: "" } as never;
+                      }
+                      return target.send(message, whole);
+                    }
                     const words = typeof message === "string" ? message : "";
                     if (!person || !(await answerAsk(person, sessionId, words, item))) {
                       refused = Response.json(NOT_ASKED, { status: 409 });
                       return { sessionId, deliveryId: "" } as never;
                     }
                     try {
+                      await closePrompts(target);
                       // The same for the same answer on another try, so one that did arrive goes once.
                       const idempotencyKey = eventId("inbox.answer", item, words);
                       return await target.send(message, { ...whole, idempotencyKey });

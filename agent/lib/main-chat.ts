@@ -13,6 +13,7 @@ import { eventId, publish } from "#lib/events.ts";
 import { ASLEEP_MS, hasPaused } from "#lib/mac-link.ts";
 import { isFromOthers, saysAsleep, unfinished } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
+import { closePrompts } from "#lib/open-prompt.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import { FROM_BEFORE, jsonLine, stoppedNotes, TAKEN_BACK } from "#lib/session-view.ts";
 
@@ -141,6 +142,7 @@ export async function sendToChat(
   if (!there) throw new Error("They have no such chat, or it has not begun.");
   const session = await hubSession(there.session);
   const notes = await stoppedNotes(session).catch(() => []);
+  await closePrompts(session);
   const to = there.main ? (await hubChannel())(addressOf(person)) : session;
   return to.send(text, {
     ...options,
