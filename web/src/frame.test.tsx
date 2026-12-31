@@ -11,18 +11,7 @@ import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
 import { isAppPath, router } from "./router.tsx";
-import {
-  draw,
-  key,
-  loading,
-  named,
-  noop,
-  openTab,
-  press,
-  ready,
-  render,
-  type,
-} from "./test-kit.tsx";
+import { draw, key, loading, named, noop, openTab, press, ready, render } from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -290,32 +279,6 @@ describe("app frame", () => {
     expect([app.dataset.size, app.hasAttribute("data-still")]).toEqual(["small", true]);
     await act(async () => vi.advanceTimersByTime(1000));
     expect(app.hasAttribute("data-still")).toBe(false);
-  });
-
-  it("Search finds a chat, an agent or a teammate by name, and goes there", async () => {
-    const chats = [
-      { id: "c1", title: "Notes", lastActive: "2026-12-31T10:00:00Z" },
-      { id: "c2", title: "Invoice reminder", lastActive: "2026-12-31T10:00:00Z" },
-    ];
-    await draw(frame({ children: <Seen />, chats }), "/chat/c1");
-    const field = () => document.querySelector(".find-field") as HTMLInputElement;
-    const found = () =>
-      [...document.querySelectorAll("[aria-label=Found] li")].map((el) => el.textContent);
-    await act(async () => {
-      document.body.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }),
-      );
-    });
-    await type(field(), "passport");
-    expect(found()).toEqual(["Nothing is called that."]);
-    await type(field(), "invoice");
-    expect(found()).toEqual(["Invoice reminderChat"]);
-    await act(async () => field().form?.requestSubmit());
-    expect(openTab()).toBe("Invoice reminder");
-    await vi.waitFor(() => expect(field()).toBeNull());
-    // The Mac app's own menu asks for it so.
-    await act(async () => void dispatchEvent(new Event("oryxa-hub:search")));
-    expect(field().value).toBe("");
   });
 });
 

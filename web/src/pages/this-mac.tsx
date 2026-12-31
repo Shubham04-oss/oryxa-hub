@@ -150,7 +150,7 @@ function Workspace({ mac }: { mac: ThisMac }) {
   );
 }
 
-/** The shortcut that opens a new chat from any app. An app that has none shows no row. */
+/** The shortcut to ask from any app. An app that has none shows no row. */
 function QuickAsk({ mac }: { mac: ThisMac }) {
   const [now, setNow] = useState<Shortcut>();
   const [failed, save] = useSave();
@@ -163,7 +163,12 @@ function QuickAsk({ mac }: { mac: ThisMac }) {
     <div className="settings-row two-lines">
       <span className="settings-what">
         <strong>Quick ask</strong>
-        <span className="caption">Opens a new chat from any app.</span>
+        <span className="caption">
+          {/* An app from before 0.7.0 has no small window, and opens a new chat. */}
+          {mac.menuBar
+            ? "Opens a small window to ask in, from any app."
+            : "Opens a new chat from any app."}
+        </span>
         {now.taken && (
           <span className="error" role="alert">
             Another app uses {name}. Pick another one.

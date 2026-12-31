@@ -7,7 +7,7 @@ import { type AgentView, useAgents } from "./agents.tsx";
 import type { ChatSummary, ReadOlder } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { isOpen, type Job, useJobs, useListed, useTold } from "./data/jobs.ts";
-import { datesIn } from "./data/settings.ts";
+import { dateIn, datesIn } from "./data/settings.ts";
 import { lineOf } from "./job-card.tsx";
 import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
 import { Ring } from "./parts/controls.tsx";
@@ -29,11 +29,9 @@ export function byDay<Chat extends { id: string; title: string; lastActive: stri
   now: number,
   timeZone?: string,
 ): { day: Day; sessions: (Chat & { at: string })[] }[] {
-  // Swedish writes a date as 2026-12-22, which sorts and is read back as it stands.
-  const date = new Intl.DateTimeFormat("sv", { timeZone });
   const weekday = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short" });
   const their = datesIn(timeZone, now);
-  const today = date.format(now);
+  const today = dateIn(timeZone, now);
   // The six days before today: each has a name of its own, and no other day has the same.
   const week = new Date(Date.parse(today) - 6 * 86_400_000).toISOString().slice(0, 10);
   const days: { day: Day; sessions: (Chat & { at: string })[] }[] = [
@@ -43,7 +41,7 @@ export function byDay<Chat extends { id: string; title: string; lastActive: stri
   ];
   for (const chat of chats) {
     const when = Date.parse(chat.lastActive);
-    const on = date.format(when);
+    const on = dateIn(timeZone, when);
     // A hub whose clock runs ahead of this one is still today.
     const n = on >= today ? 0 : on >= week ? 1 : 2;
     const at = [

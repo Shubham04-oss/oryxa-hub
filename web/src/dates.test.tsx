@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
-import { datesIn } from "./data/settings.ts";
+import { datesIn, daysIn } from "./data/settings.ts";
 import { comesBack } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
@@ -44,6 +44,20 @@ describe("a date", () => {
     expect(when("2026-12-31T12:00:00Z")).toBe("23 Dec 2026, 09:14");
     expect(datesIn(zone).day(Date.parse(at))).toBe("23 Dec");
     expect(datesIn(zone).time(Date.parse("2026-12-22T11:05:00Z"))).toBe("00:05");
+  });
+
+  it("says a day as someone would, by their own midnight", () => {
+    const day = daysIn(zone, Date.parse(at));
+    const said = (iso: string) => day(Date.parse(iso));
+    // Midnight there is 11:00 UTC.
+    expect(said("2026-12-22T11:00:00Z")).toBe("Today");
+    expect(said("2026-12-22T10:59:00Z")).toBe("Yesterday");
+    expect(said("2026-12-23T11:00:00Z")).toBe("Tomorrow");
+    expect(said("2026-12-20T00:00:00Z")).toBe("Sunday");
+    expect(said("2026-12-28T00:00:00Z")).toBe("Monday");
+    expect(said("2026-12-16T00:00:00Z")).toBe("16 December");
+    expect(said("2027-01-03T00:00:00Z")).toBe("3 January 2027");
+    expect(said("")).toBe("");
   });
 
   it("keeps to the clock on the wall when summer time starts and ends", () => {

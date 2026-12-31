@@ -1,50 +1,15 @@
 // The days that a chat goes on for: a line where one begins, and at the end of the tabs the day that is read,
 // with the way to another.
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { datesIn } from "./data/settings.ts";
+import { dateIn, datesIn, daysIn } from "./data/settings.ts";
 import { Icon } from "./ui.tsx";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Kept: a long chat asks for the day of every message each time that it is drawn. */
-const clocks = new Map<string | undefined, Intl.DateTimeFormat>();
-function clockOf(zone?: string) {
-  const known = clocks.get(zone);
-  if (known) return known;
-  const how = { dateStyle: "short" } as const;
-  let made = new Intl.DateTimeFormat("sv-SE", how);
-  try {
-    made = new Intl.DateTimeFormat("sv-SE", { ...how, timeZone: zone });
-  } catch {
-    // One that this browser does not know: the computer's own.
-  }
-  clocks.set(zone, made);
-  return made;
-}
-
-/** The day as "2026-12-31" on a clock of that zone. */
-export const dayOf = (at: number, zone?: string): string => clockOf(zone).format(at);
-
-/** "Today", "Yesterday", "Monday" of the last week, or "24 Dec". */
-export function dayName(at: number, zone?: string): string {
-  const ago = Math.round(
-    (Date.parse(dayOf(Date.now(), zone)) - Date.parse(dayOf(at, zone))) / DAY_MS,
-  );
-  if (ago === 0) return "Today";
-  if (ago === 1) return "Yesterday";
-  if (ago < 0 || ago > 6) return datesIn(zone).day(at);
-  return new Date(Date.parse(dayOf(at, zone))).toLocaleDateString("en-GB", {
-    weekday: "long",
-    timeZone: "UTC",
-  });
-}
 
 /** A chat that goes on for days says the day alone, and any other when it began. */
 export function DayLine(props: { at: number; zone?: string; time?: boolean }) {
   const { at, zone, time } = props;
-  const name = dayName(at, zone);
+  const name = daysIn(zone)(at);
   return (
-    <p className="day-begins" data-day={dayOf(at, zone)} data-time={time || undefined}>
+    <p className="day-begins" data-day={dateIn(zone, at)} data-time={time || undefined}>
       {time ? `${name}, ${datesIn(zone).time(at)}` : name}
     </p>
   );

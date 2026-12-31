@@ -8,7 +8,7 @@ import { defaultShortcut, isShortcut, type Shortcut } from "./tray.ts";
 export type Settings = {
   /** Everything the agent makes. A folder of the person's own, so it outlives the app. */
   workspace: string;
-  /** What opens a new chat from any app. */
+  /** What opens the small window under the menu bar's icon from any app. */
   shortcut: Shortcut;
   /** What the window, its frost and the Mac's own menus look like. */
   look: Look;

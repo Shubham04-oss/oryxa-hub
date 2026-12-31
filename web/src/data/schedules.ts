@@ -3,6 +3,7 @@
 import { NotAvailable } from "../ui.tsx";
 import { HubError, hubFetch, isCode } from "./auth.ts";
 import { hub, signedIn } from "./hub.ts";
+import { dateIn } from "./settings.ts";
 
 /** A reminder only says its words. A task is done by an agent, and so is the morning brief. */
 export type ScheduleKind = "reminder" | "task" | "brief";
@@ -194,15 +195,6 @@ export function whenOf(rule: Rule): { at: string } | { cron: string } | undefine
     every
   ];
   return { cron: `${minute} ${hour} ${every === "month" ? day : "*"} * ${on}` };
-}
-
-/** The date there at that moment, YYYY-MM-DD; by this browser's clock in a zone that it does not know. */
-export function dateIn(zone: string, at: number): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone: zone || undefined }).format(at);
-  } catch {
-    return new Intl.DateTimeFormat("en-CA").format(at);
-  }
 }
 
 /** The date so many days after another. */

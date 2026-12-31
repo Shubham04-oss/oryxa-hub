@@ -6,17 +6,7 @@ import { touchChat } from "./chats.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
 import { encodeMacPromptAnswer, MAC_PROMPT_WIRE_TAG, type MacPrompt } from "./mac-prompt.ts";
-import {
-  answering,
-  keptGone,
-  keptLent,
-  keptLikes,
-  keptSeat,
-  keptWork,
-  likedOf,
-  ownOf,
-  seatHeaders,
-} from "./this-mac.ts";
+import { keptHeaders } from "./this-mac.ts";
 
 /** A choice drawn as a ticket: a train, a room, a table. Its label and description still say it in words. */
 export type Ticket = {
@@ -108,13 +98,10 @@ export async function answer(
   // The next message answers it, as in the chat: to whoever the person picked to answer here. A job's goes
   // to the one that runs it, whom the hub knows.
   const person = (await authApi.me())?.id ?? "";
-  const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
-  const like =
-    seat === "cloud" ? {} : likedOf(ownOf(window.thisMac, seat).models, keptLikes(person)[seat]);
   const headers = {
     "x-oryxa-answers": id,
     ...(conversationId && { "x-oryxa-chat": conversationId }),
-    ...(!job && seatHeaders({ ...like, seat, work: keptWork(person) }, keptGone(person))),
+    ...(!job && keptHeaders(person)),
   };
   try {
     if (conversationId) await touchChat(conversationId, given.text);

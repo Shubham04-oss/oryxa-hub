@@ -22,6 +22,9 @@ const thisMac = {
   usage: (app: App): Promise<PlanUse | null> => ipcRenderer.invoke("mac:usage", app),
   /** Light, dark, or the Mac's own: the frost, the controls and the menus. Kept for the next start. */
   setLook: (look: Look): Promise<void> => ipcRenderer.invoke("mac:set-look", look),
+  /** Where the page draws the window's three buttons, from its corner. */
+  placeButtons: (at: { x: number; y: number }): Promise<void> =>
+    ipcRenderer.invoke("mac:place-buttons", at),
   /** The Mac's own menu, at the pointer or at a place in this page. The id that was picked, or null. */
   menu: (items: readonly PageItem[], at?: { x: number; y: number }): Promise<string | null> =>
     ipcRenderer.invoke("mac:menu", items, at),
@@ -40,7 +43,7 @@ const thisMac = {
   /** Has the person pick another in the Mac's own dialog. Null when they cancel; the page picks none. */
   chooseWorkspace: (): Promise<{ path: string } | { error: string } | null> =>
     ipcRenderer.invoke("mac:choose-workspace"),
-  /** The shortcut that opens a new chat from any app. */
+  /** The shortcut that opens the small window under the menu bar's icon from any app. */
   shortcut: (): Promise<ShortcutNow> => ipcRenderer.invoke("mac:shortcut"),
   /** Takes only one of `choices`. */
   setShortcut: (value: string): Promise<ShortcutNow> =>

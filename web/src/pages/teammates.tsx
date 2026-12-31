@@ -62,16 +62,6 @@ export function namesOf(team: readonly TeamMember[]): ReadonlyMap<string, string
   );
 }
 
-/** "29 December", and the year where it is another one. */
-function dayOf(iso: string, timeZone: string | undefined, now: number): string {
-  const part = (at: number, options: Intl.DateTimeFormatOptions) =>
-    new Date(at).toLocaleDateString("en-GB", { ...options, timeZone });
-  const at = Date.parse(iso);
-  const year = { year: "numeric" } as const;
-  const isThis = part(at, year) === part(now, year);
-  return part(at, { day: "numeric", month: "long", ...(!isThis && year) });
-}
-
 /** "The invitation works for five more days." */
 export function worksFor({ expiresAt }: Pick<TeamInvitation, "expiresAt">, now: number): string {
   const left = Date.parse(expiresAt) - now;
@@ -185,6 +175,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
 
   const name = mate ? (names.get(mate.id) ?? "") : shown ? nameIn(shown.email) : "";
   const now = Date.now();
+  const dates = datesIn(zone, now);
   const isMine = shown?.invitedBy === person;
   const sender = shown && (isMine ? "You" : (names.get(shown.invitedBy) ?? "Somebody"));
   const mainName = main?.named ? main.name : "your agent";
@@ -344,8 +335,8 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
                   : fresh.current.get(shown.id) === "sent"
                     ? "Sent just now"
                     : isMine
-                      ? `Sent on ${dayOf(shown.createdAt, zone, now)}`
-                      : `From ${sender}, ${dayOf(shown.createdAt, zone, now)}`,
+                      ? `Sent on ${dates.long(Date.parse(shown.createdAt))}`
+                      : `From ${sender}, ${dates.long(Date.parse(shown.createdAt))}`,
               title: `${isMine ? "Your" : "An"} invitation${shown.role === "admin" ? ", as an admin" : ""}`,
               line: <span className="pile-address selectable cut">{shown.email}</span>,
               acts: (
@@ -475,7 +466,7 @@ export function aboutMate(facts: {
         ? `It is ${theirs} there now.`
         : on
           ? "What you write to them begins a chat that you share."
-          : `They joined on ${dayOf(mate.joinedAt, zone, now)}.`,
+          : `They joined on ${datesIn(zone, now).long(Date.parse(mate.joinedAt))}.`,
     ),
   ];
 }
@@ -595,7 +586,7 @@ function MateCards(props: {
       : theirs),
     acts: button("Open", () => goTo("/shared/$id", said.chat.id)),
   };
-  const joined = dayOf(mate.joinedAt, zone, now);
+  const joined = dates.long(Date.parse(mate.joinedAt));
   const card: PileCard = {
     ...{ id: "mate", ...drawn("person"), title: mate.title.trim() || ROLE_LABELS[mate.role] },
     from: mate.title.trim() ? `${ROLE_LABELS[mate.role]}, since ${joined}` : `Since ${joined}`,

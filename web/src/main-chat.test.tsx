@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
+import { askMain } from "./data/ask.ts";
 import { boxOf, forgetChats } from "./data/chats.ts";
 import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
@@ -19,7 +20,7 @@ type Line = { path: string; body?: Record<string, unknown>; headers: Headers };
 type Kept = {
   facts: Fact[];
   readers: Set<ReadableStreamDefaultController<Uint8Array>>;
-  over?: "session_stranded" | "session_not_active";
+  over?: "session_stranded" | "session_not_active" | "agent_paused";
 };
 
 let sessions: Record<string, Kept>;
@@ -396,6 +397,78 @@ describe("whom the box writes to", () => {
     await reads("Heard: Four");
     expect(last()).toEqual([null, null, null]);
     expect(keptLikes("u1")).toEqual({ ...likes, claude: { model: "haiku", effort: "high" } });
+  });
+});
+
+describe("asked from elsewhere", () => {
+  it("Search gives it the words, from the start page and with it open, and it sends them", async () => {
+    const app = await open("/");
+    await until(() => expect(start()).not.toBeNull());
+    for (const words of ["Where is my passport?", "And Bo’s?"]) {
+      await act(async () => void dispatchEvent(new Event("oryxa-hub:search")));
+      const field = document.querySelector(".find-field") as HTMLInputElement;
+      await type(field, words);
+      await key(field, "Enter");
+      await reads(`Heard: ${words}`);
+      expect(app.history.location.href).toBe("/chat/m1");
+    }
+    expect(said).toEqual(["s1: Where is my passport?", "s1: And Bo’s?"]);
+    expect(mine()).toEqual(["A train to Goa?", "Where is my passport?", "And Bo’s?"]);
+    expect(box().value).toBe("");
+  });
+
+  it("the small window under the menu bar says it to the one they picked, by itself", async () => {
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    const likes = { claude: { model: "opus", effort: "high" }, codex: { effort: "low" } };
+    keepSeat("u1", "claude", "mac", undefined, likes);
+    expect(await askMain("u1", "Move lunch.")).toBe("m1");
+    expect(said).toEqual(["s1: Move lunch."]);
+    expect(sent.map(({ path }) => path)).toEqual([
+      "hub/main",
+      "hub/conversations/m1",
+      "session/s1",
+    ]);
+    const headers = sent.at(-1)?.headers;
+    expect(
+      ["chat", "seat", "work", "model", "effort"].map((name) => headers?.get(`x-oryxa-${name}`)),
+    ).toEqual(["m1", "claude", "mac", "opus", "high"]);
+    // eve writes it down a moment later.
+    await aWhile();
+  });
+
+  it("tells the hub of one they had picked that is offered no more, and of no place to work", async () => {
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    keepSeat("u1", "opencode" as never, "mac");
+    await askMain("u1", "Move lunch.");
+    const headers = sent.at(-1)?.headers;
+    expect(headers?.get("x-oryxa-seat")).toBe("opencode");
+    expect(headers?.get("x-oryxa-work")).toBeNull();
+    await aWhile();
+  });
+
+  it("goes on in the next session where eve takes nothing more in this one, and once", async () => {
+    sessions.s1.over = "session_not_active";
+    expect(await askMain("u1", "Move lunch.")).toBe("m1");
+    expect(said).toEqual(["s1: Move lunch.", "s2: Move lunch."]);
+    sessions.s2.over = "agent_paused";
+    await expect(askMain("u1", "And dinner.")).rejects.toMatchObject({ code: "agent_paused" });
+    expect(said).toHaveLength(3);
+    await aWhile();
+  });
+
+  it("begins a chat where the hub has no main one", async () => {
+    main = undefined;
+    const id = await askMain("u1", "Move lunch.");
+    expect(sent.at(-2)?.path).toBe(`hub/conversations/${id}`);
+    expect(said).toEqual(["new: Move lunch."]);
+    expect(sent.at(-1)?.headers.get("x-oryxa-seat")).toBeNull();
+    await aWhile();
   });
 });
 

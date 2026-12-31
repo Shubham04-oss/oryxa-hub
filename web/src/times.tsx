@@ -8,7 +8,6 @@ import {
   addSchedule,
   changeSchedule,
   DAYS,
-  dateIn,
   dayAfter,
   dayOf,
   type Every,
@@ -24,7 +23,7 @@ import {
   type Times as TimesNow,
   whenOf,
 } from "./data/schedules.ts";
-import { loadSettings, type Profile, saveProfile, timeIn } from "./data/settings.ts";
+import { dateIn, loadSettings, type Profile, saveProfile, timeIn } from "./data/settings.ts";
 import { keptSeat } from "./data/this-mac.ts";
 import { Select } from "./menu.tsx";
 import { catchFocus, ToolSheet } from "./panel.tsx";

@@ -16,7 +16,7 @@ import { Composer } from "../composer.tsx";
 import { HubError, isCode } from "../data/auth.ts";
 import { type Box, boxOf, newChatId, putBack } from "../data/chats.ts";
 import { useTimeZone } from "../data/frame.ts";
-import { datesIn } from "../data/settings.ts";
+import { dateIn, datesIn } from "../data/settings.ts";
 import {
   letIn,
   type OpenShared,
@@ -25,7 +25,7 @@ import {
   sayShared,
   takeOut,
 } from "../data/shared.ts";
-import { DayLine, dayOf } from "../days.tsx";
+import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
 import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
@@ -221,7 +221,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
           {messages.map((message, index) => {
             const before = messages[index - 1];
             const at = Date.parse(message.at);
-            const isNewDay = !before || dayOf(Date.parse(before.at), zone) !== dayOf(at, zone);
+            const isNewDay = !before || dateIn(zone, Date.parse(before.at)) !== dateIn(zone, at);
             return (
               <Fragment key={message.n}>
                 {isNewDay && <DayLine at={at} zone={zone} time />}

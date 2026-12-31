@@ -81,7 +81,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 
 | What | Where | Gone when |
 | --- | --- | --- |
-| A message sent while the agent is off, until it is turned on, or while another one is still being stopped | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
+| A message sent while the agent is off, until it is turned on, or while another one is still being stopped, and one from Search until its chat has it | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
@@ -222,6 +222,8 @@ later one may lean on an earlier one:
 | `sign-in.css` | Sign in and Sign up |
 | `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
+| `find.css` | Search, and how the window steps back behind it |
+| `menu-bar.css` | What is in the small window under the Mac's menu bar icon |
 
 No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css` and
 `sign-in.css`, which join it when they are redone.
@@ -273,8 +275,8 @@ Oryxa Hub runs inside its macOS Electron app (`desktop/`). The app's window adds
 `src/main.tsx` marks `<html class="mac-app">`, and `isMacApp()` in `src/data/this-mac.ts` detects
 the Mac app from either `.mac-app` or `window.thisMac`. The top 48px drag the window, every control in
 them excepted, and `planOf` leaves the room of the window's buttons there (`Plan.buttons`), none in full
-screen (`<html data-full>`). An app from 0.7.0 on puts the buttons where they are drawn, and would move them
-with the page through `thisMac.placeButtons`, which none has yet; one before it leaves them a little higher
+screen (`<html data-full>`). An app from 0.7.0 on puts the buttons where they are drawn, and moves them
+with the page through `thisMac.placeButtons`; one before it leaves them a little higher
 (`isOldMac`, `<html class="mac-old">`). Sign in and Sign up, which have no strip, get a thin one along the
 top to drag by.
 
@@ -301,9 +303,17 @@ badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/
 checks it). The app's menu sends events, which the same keys do in a browser: `oryxa-hub:toggle-sidebar`
 (in an app before 0.7.0 its item says Panel, and it shows or hides the tool), `oryxa-hub:tab` with 1 to 9,
 `next` or `previous`, `oryxa-hub:close-tab`, whose default is prevented when there was a tab to close and
-which closes the window otherwise, `oryxa-hub:search` and `oryxa-hub:address`. A page the menu or an
+which closes the window otherwise, `oryxa-hub:search` and `oryxa-hub:address`. For a notification of its own
+the app asks for a picture with `oryxa-hub:notice-picture`, and is given the agent's stamp as a PNG. A right
+click on what has a menu shows the Mac's own (`thisMac.menu`). A page the menu or an
 `oryxa://` link opens arrives as `oryxa-hub:navigate`, query included, which a click on a notification
 sends too. See `desktop/README.md`.
+
+The small window under the menu bar's icon is a page of its own, `/menu-bar` (`src/pages/menu-bar.tsx`), outside
+the frame and 372 wide. The Mac draws the window, frost and all, as high as the page says with
+`thisMac.menuBar.fit`. It reads the hub as it opens and every ten seconds while it is there to see. One yes at a
+time can be given in it, with all that it covers on the card; what a card can't show, such as a command on this
+Mac, opens the chat. What is typed in its box goes straight to the main chat (`src/data/ask.ts`).
 
 The message box has a pick of who answers (`SeatPicker` in `src/seat.tsx`): Claude, Codex or our
 cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
@@ -361,7 +371,8 @@ src/write-to.tsx       the box of such a page: to one's own agent, about what it
                        agent, or to somebody who is not there yet
 src/now.ts             what the frame knows of this moment, for the pages in it
 src/live-screen.tsx    the cloud computer as a small picture in a card, to look at alone
-src/find.tsx           finding a chat, an agent or a teammate by name
+src/find.tsx           Search: what was said, work and chats, people and agents, files, what to do, and
+                       asking the main agent
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
@@ -394,7 +405,8 @@ src/day.tsx            the day dial in Settings
 src/look.ts            light, dark or as the Mac is
 src/native.ts          what a Mac app never does and a page would
 src/parts/             what screens are made of (see "Where to restyle")
-src/notify.ts          the browser's notifications: a yes is needed, a task is done
+src/notify.ts          the browser's notifications: a yes is needed, a task is done; notice-picture.tsx paints
+                       the stamp beside them, also for the Mac app's own
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
 src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it; stand-kit.tsx is the whole

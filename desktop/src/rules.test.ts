@@ -9,6 +9,8 @@ import {
   devOrigin,
   isBarPage,
   isSession,
+  lights,
+  lightsAt,
   minSize,
   oneByOne,
   onScreen,
@@ -297,6 +299,22 @@ describe("the menu's pages", () => {
       settings: "/settings",
     });
   });
+});
+
+test("the page may move the window's buttons about in its corner, and nowhere else", () => {
+  assert.deepEqual(lightsAt(lights), lights);
+  assert.deepEqual(lightsAt({ x: 44.4, y: 26.5 }), { x: 44, y: 27 });
+  assert.deepEqual(lightsAt({ x: 0, y: 80 }), { x: 0, y: 80 });
+  for (const at of [
+    ...[undefined, null, 7, "18,17", [], {}, { x: 18 }, { x: "18", y: 17 }],
+    ...[
+      { x: -1, y: 17 },
+      { x: 18, y: 81 },
+      { x: Number.NaN, y: 17 },
+      { x: 18, y: Infinity },
+    ],
+  ])
+    assert.equal(lightsAt(at), undefined, JSON.stringify(at));
 });
 
 describe("the small window under the menu bar's icon", () => {

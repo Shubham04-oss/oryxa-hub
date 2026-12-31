@@ -113,6 +113,14 @@ function saved(): { place?: Rect; full: boolean } {
 /** The web app's window, the app's only one. */
 let hub: BrowserWindow | undefined;
 
+/** Where its buttons stand, as its page last said. */
+let buttons: { x: number; y: number } = lights;
+/** In full screen macOS has them in a bar of its own, so there they wait until the window is back. */
+function standButtons() {
+  // Only a Mac has them.
+  if (hub && !hub.isFullScreen()) hub.setWindowButtonPosition?.(buttons);
+}
+
 /** Whether a frame is the web app's own page in that window: not a frame in it, or a page elsewhere. */
 const isWebApp = (frame: WebFrameMain | null | undefined) =>
   !!frame && frame === hub?.webContents.mainFrame && route(frame.url, origin) === "window";
@@ -162,6 +170,7 @@ function createWindow(url = origin) {
     },
   });
   hub = win;
+  buttons = lights;
   win.on("closed", () => {
     hub = undefined;
     // Nobody is left to hear the Browser's page.
@@ -180,6 +189,7 @@ function createWindow(url = origin) {
   page.on("blur", tellHow);
   win.on("enter-full-screen", tellHow);
   win.on("leave-full-screen", tellHow);
+  win.on("leave-full-screen", standButtons);
 
   page.setWindowOpenHandler(({ url }) => {
     const to = route(url, origin);
@@ -202,6 +212,9 @@ function createWindow(url = origin) {
     if (next === mode) return;
     mode = next;
     if (mode === "popup") {
+      // The next page has them where they always are, unless it says otherwise.
+      buttons = lights;
+      standButtons();
       if (win.isFullScreen()) win.setFullScreen(false);
       appPlace = win.getNormalBounds();
       win.setMinimumSize(popup.width, popup.height);
@@ -622,6 +635,10 @@ void app.whenReady().then(() => {
     isBar,
     window: () => hub,
     windowNow: windowLooks,
+    onButtons(at) {
+      buttons = at;
+      standButtons();
+    },
     onWorkspace: link.setFolder,
     onShortcut: quickAsk,
     browser,

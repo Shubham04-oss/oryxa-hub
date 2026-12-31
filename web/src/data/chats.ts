@@ -332,8 +332,8 @@ export type Box = {
   session?: string;
   /** Over once the last message sent is on its way: the next one goes after it. */
   line?: Promise<unknown>;
-  /** Said on another page, to go as this chat opens. */
-  said?: Message;
+  /** Written elsewhere (`giveTo`), and not taken by the chat's page yet. */
+  said?: Message[];
   /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
   unsent?: { key: string; text: string; why: string; asks?: string };
   /** Whose agent the words for a shared chat are for; unset, they are for everyone. */
@@ -511,6 +511,19 @@ export const hasGone = ({ id }: Held) => gone().includes(id);
 
 /** Only the person can say whether to send it: the hub may have it, or a file of it was too big to keep. */
 export const isTheirs = (one: Held) => hasGone(one) || one.files.some((file) => !file.data);
+
+const gifts = new EventTarget();
+/** A message for a chat that was written elsewhere in the app: it goes as that opens, or at once where it is open. */
+export function giveTo(person: string, id: string, message: Message): void {
+  const box = boxOf(person, id, false);
+  box.said = [...(box.said ?? []), message];
+  gifts.dispatchEvent(new Event(id));
+}
+/** Calls back when this chat was given one; returns the way to stop listening. */
+export function onGiven(id: string, hear: () => void): () => void {
+  gifts.addEventListener(id, hear);
+  return () => gifts.removeEventListener(id, hear);
+}
 
 /** Called as it goes. */
 export const markGone = ({ id }: Held) =>

@@ -16,7 +16,7 @@ export type Check = {
   until?: string;
 };
 
-/** The shortcut that opens a new chat from any app, and those to pick from. */
+/** The shortcut for Quick ask from any app, and those to pick from. */
 export type Shortcut = {
   value: string;
   /** Another app holds it, so it does nothing. */
@@ -85,7 +85,7 @@ export type ThisMac = {
    * `prefers-color-scheme` here. Kept for the next start; dark until it was said once.
    */
   setLook?(look: Appearance): Promise<void>;
-  /** Where the window's three buttons stand, from its corner. In no app yet: 0.7.0 keeps them at 18, 17. */
+  /** 0.7.0: where this page draws the window's three buttons, from its corner; 18, 17 until it was said. */
   placeButtons?(at: { x: number; y: number }): Promise<void>;
   /** 0.7.0: what the person's own app can answer with, its default first. */
   models?(app: App): Promise<readonly Model[]>;
@@ -318,6 +318,17 @@ export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).
 const nothing: Own = {};
 export const ownOf = (mac: ThisMac | undefined, app: App | undefined): Own =>
   (mac && app && knownOf(mac).own[app]) || nothing;
+
+/** For a message from a page that has no chat of its own: to whoever they picked last, as they picked it. */
+export function keptHeaders(person: string): Record<string, string> | undefined {
+  const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
+  const like = seat === "cloud" ? {} : keptLikes(person)[seat];
+  const { model, effort } = likedOf(
+    seat === "cloud" ? undefined : ownOf(window.thisMac, seat).models,
+    like,
+  );
+  return seatHeaders({ seat, work: keptWork(person), model, effort }, keptGone(person));
+}
 
 /**
  * Has the app say what it can answer with, and with `use` what is used of the plan. It is started for

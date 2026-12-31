@@ -441,7 +441,7 @@ describe("a shared chat", () => {
       "UUnnamed 10:42 Bye",
     ]);
     const days = [...document.querySelectorAll(".day-begins")].map((el) => el.textContent);
-    expect(days).toEqual(["1 Mar 2020, 10:42", "Today, 10:42"]);
+    expect(days).toEqual(["1 March 2020, 10:42", "Today, 10:42"]);
     expect(people()).toEqual(["You", "b@x.y", "Unnamed away"]);
   });
 

@@ -16,8 +16,8 @@ import {
 } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
 import {
-  boxOf,
   type ChatSummary,
+  giveTo,
   keepTabs,
   keptTabs,
   loadChat,
@@ -166,20 +166,16 @@ export function TabsProvider(props: {
   const last = all.findIndex(({ id }) => id === here);
   const at = Math.max(0, last);
   const value = useMemo<Tabs>(() => {
-    /** As the chat opens it goes (`Conversation` in pages/chat.tsx). */
-    const leave = (id: string, message?: Message) => {
-      if (message) boxOf(person, id, false).said = message;
-    };
     const begin = (agent?: string, message?: Message) => {
       const empty = all.find((one) => one.isNew);
       const id = empty && empty.agent.id === agent ? empty.id : newChatId();
-      leave(id, message);
+      if (message) giveTo(person, id, message);
       // One that nothing was said in makes room for the one with another agent.
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
     };
     const tellIn = (id: string, message: Message) => {
-      leave(id, message);
+      giveTo(person, id, message);
       open({ id, shared: false });
     };
     /** The chat of the person's with this agent that is open, or else the last one. */

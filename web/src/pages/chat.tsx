@@ -66,6 +66,7 @@ import {
   moveBox,
   newChatId,
   type Out,
+  onGiven,
   putBack,
   putBackOnce,
   type SavedChat,
@@ -94,7 +95,7 @@ import {
   type MacStatus,
   macPromptIn,
 } from "../data/mac-prompt.ts";
-import { datesIn } from "../data/settings.ts";
+import { dateIn, datesIn, daysIn } from "../data/settings.ts";
 import {
   APPS,
   type App,
@@ -122,7 +123,7 @@ import {
   type To,
   type Work,
 } from "../data/this-mac.ts";
-import { type Day, DayLine, DayPick, dayName, dayOf } from "../days.tsx";
+import { type Day, DayLine, DayPick } from "../days.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { FilesTool, filesOf } from "../files.tsx";
@@ -576,7 +577,8 @@ export function Conversation(props: {
       const title = `${other.name} is done`;
       // eve's turn ids are a session's own, so with others before this one the hub adds how many (unseen.ts).
       const turnId = past.length ? `${last.turnId}.${past.length}` : last.turnId;
-      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${turnId}` });
+      const what = { title, path: `/chat/${id}`, id: `${id} ${turnId}`, agent: other.id };
+      notify({ kind: "finished", ...what });
     },
   });
   // Until the hub has it, or something of it waits here.
@@ -1113,13 +1115,18 @@ export function Conversation(props: {
     keepHeld(person, id, [...heldIn(person, id), next]);
   };
 
-  // Said on another page, to go as this one opens.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens.
+  // Written elsewhere in the app, as on Home or in Search.
+  const sayNow = useRef(say);
+  sayNow.current = say;
   useEffect(() => {
-    const { said } = box;
-    box.said = undefined;
-    if (said) void say(said);
-  }, []);
+    const take = () => {
+      const { said = [] } = box;
+      box.said = undefined;
+      for (const message of said) void sayNow.current(message);
+    };
+    take();
+    return onGiven(id, take);
+  }, [box, id]);
 
   // Whom the start page writes to in place of the main one: in a chat of their own, which opens then.
   const [wantedId, setWantedId] = useState<string>();
@@ -2592,21 +2599,21 @@ export function ChatView(props: ChatViewProps) {
   const look = (message: EveMessage, saidAt: ChatViewProps["saidAt"]) => {
     const at = Date.parse(saidAt?.(message) ?? "");
     if (Number.isNaN(at)) return;
-    const id = dayOf(at, zone);
+    const id = dateIn(zone, at);
     const now = days.find((day) => day.id === id);
     const isTheirs = message.role === "user" && !isPassedOn(message);
     if (!now) {
       begins.set(message, at);
-      days.push({ id, name: dayName(at, zone), what: isTheirs ? firstLine(message) : "" });
+      days.push({ id, name: daysIn(zone)(at), what: isTheirs ? firstLine(message) : "" });
     } else if (!now.what && isTheirs) now.what = firstLine(message);
   };
   for (const { shown, saidAt } of before) for (const one of shown) look(one, saidAt);
   for (const { message } of lines) look(message, props.saidAt);
-  const today = dayOf(Date.now(), zone);
+  const today = dateIn(zone, Date.now());
   // Only under the one of today: what waited in the days before says nothing of now.
   const briefed = lines.findLast(({ message }) => {
     const at = Date.parse(props.saidAt?.(message) ?? "");
-    if (Number.isNaN(at) || dayOf(at, zone) !== today) return false;
+    if (Number.isNaN(at) || dateIn(zone, at) !== today) return false;
     return isBrief(message, messages);
   })?.message;
   const dayLine = (message: EveMessage) => {
@@ -3206,9 +3213,9 @@ function PassedOn(props: { text: string; by?: AgentView; at?: string; zone?: str
     </article>
   );
 }
-/** "this morning", "yesterday", "on 22 Dec". */
+/** "this morning", "yesterday", "on 22 December". */
 function whenWas(at: number, zone?: string): string {
-  const day = dayName(at, zone);
+  const day = daysIn(zone)(at);
   if (day === "Yesterday") return "yesterday";
   if (day !== "Today") return `on ${day}`;
   const hour = Number(datesIn(zone).time(at).slice(0, 2));

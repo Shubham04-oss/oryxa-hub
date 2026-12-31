@@ -7,6 +7,7 @@ import * as chats from "./chats.ts";
 import { at } from "./events.ts";
 import {
   ATLAS,
+  COMPARES,
   FLIGHTS,
   HOTELS,
   JUNO,
@@ -103,6 +104,11 @@ const seesComputer = (page: Page) =>
   });
 const write = (name: string | RegExp, words: string) => (page: Page) =>
   page.getByRole("textbox", { name, exact: true }).first().fill(words);
+/** Opens Search, whose field also has a list, and types there. */
+const finds = (words: string) => async (page: Page) => {
+  await page.keyboard.press("Meta+k");
+  await page.getByRole("combobox", { name: "Search, or ask Atlas" }).fill(words);
+};
 /** The message box, which can say whom it writes to. */
 const says = (words: string) => write(/^Message/, words);
 /** Goes back to the first line of what was written, which the drawings show. */
@@ -229,6 +235,9 @@ const HOTELS_DONE = {
   askedTurn: "turn_1",
   documents: [{ id: "d1", title: "Three hotels in Lisbon", version: 2 }],
 };
+/** A line that an agent wrote in a job's own chat, as the hub's search gives it. */
+const saidIn = ({ id, title, agent }: typeof KIRAN, time: string, text: string) =>
+  ({ conversationId: id, title, agent, who: "agent", text, at: at(time) }) as const;
 const KIRAN_DONE = {
   ...KIRAN,
   state: "done" as const,
@@ -731,26 +740,44 @@ const screens: Record<string, Screen> = {
   // ---- Over the page
   Find: {
     path: "/",
-    world: home,
+    world: { working: [{ ...COMPARES, title: "Three hotels in Lisbon" }] },
     steps: (page) => page.keyboard.press("Meta+k"),
     buttons: HOME,
-    later: PAGES,
   },
   FindSome: {
     path: "/",
     world: {
-      ...home,
-      chats: withMain(mainChat(chats.talk, HOTELS, OCTOBER, KIRAN_DONE)),
+      working: [{ ...PACKS, title: OCTOBER.title, conversationId: OCTOBER.id, askedIn: MAIN }],
+      // The drawing has no chat with that word in its name.
+      chats: withMain(mainChat(chats.talk, HOTELS, OCTOBER, KIRAN_DONE)).filter(
+        ({ id }) => id !== LETTER.conversationId,
+      ),
+      found: [
+        saidIn(KIRAN, "10:47", "Mila sent the invoice reminder"),
+        saidIn(OCTOBER, "10:45", "Juno packs the receipts and invoices"),
+        ...usual.found,
+      ],
+      documents: [
+        ...usual.documents,
+        {
+          ...{
+            id: "d2",
+            title: "October invoices.zip",
+            version: 1,
+            updated: at("10:30"),
+            body: "",
+          },
+          versions: [],
+        },
+      ],
     },
-    steps: then((page) => page.keyboard.press("Meta+k"), write("Search, or ask Atlas", "invoice")),
+    steps: finds("invoice"),
     buttons: HOME,
-    later: PAGES,
   },
   FindNone: {
     path: `/chat/${MAIN}`,
-    steps: then((page) => page.keyboard.press("Meta+k"), write("Search, or ask Atlas", "passport")),
+    steps: finds("passport"),
     buttons: SIDE,
-    later: PAGES,
   },
   Make: { path: "/agents", steps: makes, buttons: SIDE },
   MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE },
@@ -920,11 +947,20 @@ const screens: Record<string, Screen> = {
   // ---- Outside the window
   OutBar: {
     path: "/menu-bar",
-    world: { working: [{ ...PACKS, title: "October for the accountant" }] },
+    world: {
+      working: [{ ...PACKS, title: "October for the accountant" }],
+      // Both ask for a yes here, and neither has more to it than its own line.
+      open: [
+        { ...LETTER, prompt: "" },
+        {
+          ...{ ...LETTER, id: TRAIN.id, title: "Book the 08:10 to Mumbai?", prompt: "" },
+          ...{ tool: "browser_act", since: TRAIN.since, conversationId: TRAIN.conversationId },
+        },
+      ],
+    },
     size: [372, 486],
     from: { x: 860, y: 40 },
     behind: "bar",
-    later: "the menu bar's own page",
   },
 };
 
