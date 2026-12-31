@@ -1238,7 +1238,7 @@ export function Conversation(props: {
   const sendBox = () => {
     const message = { text: draft.trim(), files };
     box.put(() => ({ draft: "", files: [] }));
-    if (wanted && tabs) return tabs.talkTo(wanted, message);
+    if (wanted && tabs) return tabs.tell(wanted, message);
     void say(message);
   };
 

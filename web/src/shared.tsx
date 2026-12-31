@@ -36,6 +36,8 @@ export type Shared = {
   listen(chat: string, changed: () => void): () => void;
   /** Notes one as its page has read it. */
   know(open: OpenShared): void;
+  /** One as it was read last; unset until it was. */
+  openOf(chat: string): OpenShared | undefined;
   /** Who is in one, as far as this page knows. */
   peopleIn(chat: string): readonly Mate[];
   /** The chat in which this teammate asks the person's agent. */
@@ -51,6 +53,7 @@ const SharedContext = createContext<Shared>({
   refresh: () => {},
   listen: () => () => {},
   know: () => {},
+  openOf: () => undefined,
   peopleIn: () => [],
   askedBy: () => undefined,
 });
@@ -170,6 +173,7 @@ export function SharedProvider(props: {
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
       know,
+      openOf: (chat) => known.get(chat),
       peopleIn: (chat) =>
         (known.get(chat)?.people ?? []).map(({ id, name }) => ({ id, name, ...faces.get(id) })),
       askedBy: (mate) =>

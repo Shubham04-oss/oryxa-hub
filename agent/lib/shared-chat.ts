@@ -98,13 +98,14 @@ export function saidIn(
 }
 
 /**
- * What it is called: the first thing the person asked there. Not the private chat's title, which may be
- * the name of a file of theirs.
+ * What it is called: the first thing the person asked there, or, where nothing was said yet, what they
+ * begin it with. Not the private chat's title, which may be the name of a file of theirs.
  */
-const titleOf = (words: readonly Words[]) => {
-  const first = words.find(({ byAgent }) => !byAgent)?.text.split("\n")[0] ?? "";
+const titleOf = (words: readonly Words[], given = "") => {
+  const first = words.find(({ byAgent }) => !byAgent)?.text ?? (words.length ? "" : given.trim());
   return (
     first
+      .split("\n")[0]
       .replace(/[\s\p{Cc}]+/gu, " ")
       .slice(0, 80)
       // Half of a character that takes two places.
@@ -199,11 +200,12 @@ async function add(query: Query, person: Person, chat: string, last: number, wor
 
 /**
  * Begins one from a private chat of the person's, with what was said there. Their agent goes on working
- * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed.
+ * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed. `title`
+ * is for one from a chat in which nothing was said, as they write to a teammate first.
  */
 export async function begin(
   person: Person,
-  { id, conversation }: { id: string; conversation: string },
+  { id, conversation, title }: { id: string; conversation: string; title?: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<HubEvent | undefined> {
@@ -236,7 +238,7 @@ export async function begin(
       const own = [person.orgId, id, person.personId];
       await query(
         "insert into shared_chat (org_id, id, started_by, title) values ($1, $2, $3, $4)",
-        [...own, titleOf(words)],
+        [...own, titleOf(words, title)],
       );
       await query(
         "insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)",

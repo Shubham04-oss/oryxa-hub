@@ -3,8 +3,9 @@
 // to any browser or the Mac app, and signing out leaves none of it behind.
 import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
-import { HubError, isCode } from "./auth.ts";
-import { hub } from "./hub.ts";
+import { HubError, hubFetch, isCode } from "./auth.ts";
+import { frameChanged } from "./frame.ts";
+import { hub, signedIn } from "./hub.ts";
 import type { To } from "./this-mac.ts";
 
 export type ChatSummary = {
@@ -193,6 +194,15 @@ export const titleOf = (firstLine: string) =>
 export async function touchChat(id: string, firstLine: string, agent?: string): Promise<void> {
   await hub("PUT", path(id), { title: titleOf(firstLine), agent }).catch(unlisted(undefined));
   chatsChanged();
+}
+
+/** Stops what its agent does there now, as Stop in the chat itself does. */
+export async function stopChat(id: string): Promise<void> {
+  const { session } = await loadChat(id);
+  if (!session) return;
+  const path = `/eve/v1/session/${encodeURIComponent(session.sessionId)}/cancel`;
+  await signedIn(() => hubFetch("POST", path, {}));
+  frameChanged();
 }
 
 /** Records eve's session for the conversation, once its first message is accepted. */

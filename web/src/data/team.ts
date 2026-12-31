@@ -108,7 +108,10 @@ export async function reactivateMember(
 /** Pending invitations for the organization (owner and admin only). */
 export async function listInvitations(): Promise<TeamInvitation[]> {
   try {
-    const { invitations } = await hub<{ invitations: TeamInvitation[] }>("GET", "team/invitations");
+    const { invitations = [] } = await hub<{ invitations?: TeamInvitation[] }>(
+      "GET",
+      "team/invitations",
+    );
     return invitations;
   } catch (error) {
     if (roleDenied(error)) throw new NotAvailable();

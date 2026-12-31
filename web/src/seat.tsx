@@ -7,8 +7,15 @@ import { useRef, useState } from "react";
 import {
   APPS,
   type App,
+  answering,
   canPickWork,
   check,
+  keepSeat,
+  keptLent,
+  keptLikes,
+  keptSeat,
+  keptWork,
+  type Lent,
   type Like,
   type Likes,
   type Look,
@@ -130,6 +137,30 @@ export function SeatPicker(props: SeatPickerProps) {
         <OwnSeat {...props} key={shown} app={shown} looks={looks} onDone={() => setOpen(false)} />
       )}
     </Popover>
+  );
+}
+
+/** The same on a page where no chat is open that has a say in it, as Agents: what is picked is kept. */
+export function KeptSeatPicker({ person }: { person: string }) {
+  const [now, setNow] = useState<{ seat: Seat; work: Work; lent?: Lent; likes: Likes }>(() => ({
+    ...{ seat: keptSeat(person), work: keptWork(person) },
+    ...{ lent: keptLent(person), likes: keptLikes(person) },
+  }));
+  const mac = window.thisMac;
+  if (!mac) return null;
+  const keep = (next: typeof now) => {
+    setNow(next);
+    keepSeat(person, next.seat, next.work, next.lent, next.likes);
+  };
+  const { work, likes, lent } = now;
+  return (
+    <SeatPicker
+      {...{ mac, seat: answering(now), work, likes }}
+      // Our cloud picked while it stands in goes on standing in, as in a chat.
+      onPick={(seat, work) => (seat === "cloud" && lent) || keep({ seat, work, likes })}
+      onLike={(app, like) => keep({ ...now, likes: { ...likes, [app]: like } })}
+      onLend={(until) => keep({ ...now, lent: { until } })}
+    />
   );
 }
 

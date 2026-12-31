@@ -153,6 +153,16 @@ const useOne = () => ({
 const Agents = () => <AgentsPage {...useOne()} />;
 const Teammates = () => <TeammatesPage {...useOne()} />;
 
+// One page for all of them and for each, so that picking another one draws nothing anew.
+const agents = createRoute({
+  ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
+  component: Agents,
+});
+const teammates = createRoute({
+  ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
+  component: Teammates,
+});
+
 /** With the agent of the conversation that was open, as the plus beside the tabs. */
 function NewChat() {
   const { id: agent } = useAgent();
@@ -189,16 +199,8 @@ const routes = [
   createRoute({ getParentRoute: () => app, path: "/shared/$id", component: Shared }),
   // The start page shows the day. Older links, and an older Mac app's menu, still open this.
   createRoute({ getParentRoute: () => app, path: "/today", component: Start }),
-  createRoute({
-    ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
-    component: Agents,
-  }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: Agents }),
-  createRoute({
-    ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
-    component: Teammates,
-  }),
-  createRoute({ getParentRoute: () => app, path: "/teammates/$id", component: Teammates }),
+  agents.addChildren([createRoute({ getParentRoute: () => agents, path: "$id" })]),
+  teammates.addChildren([createRoute({ getParentRoute: () => teammates, path: "$id" })]),
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),

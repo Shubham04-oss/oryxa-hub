@@ -60,8 +60,10 @@ export type Tabs = {
   order(ids: readonly string[]): void;
   /** A new chat with this agent, or the one of before where nothing was said yet. */
   begin(agent?: string): void;
-  /** Opens the chat with this agent that is open, or else the last one, or else a new one, and says this. */
-  talkTo(agent: AgentView, message?: Message): void;
+  /** Opens the chat with this agent that is open, or else the last one, or else a new one. */
+  talkTo(agent: AgentView): void;
+  /** The same with something to say, which goes as that chat opens. */
+  tell(agent: AgentView, message: Message): void;
 };
 
 const TabsContext = createContext<Tabs | undefined>(undefined);
@@ -174,6 +176,15 @@ export function TabsProvider(props: {
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
     };
+    /** The chat of the person's with this agent that is open, or else the last one. */
+    const chatWith = (agent: AgentView): string | undefined => {
+      // The main one's is the main chat, or a new one where the hub is too old to have that.
+      const mine = (one: { main?: boolean }) => (agent.main ? !!one.main : !one.main);
+      const chat =
+        all.find((one) => !one.shared && !one.isNew && mine(one) && one.agent.id === agent.id) ??
+        chats?.find((one) => mine(one) && agents.of(one.id).id === agent.id);
+      return chat?.id;
+    };
     return {
       all,
       at,
@@ -196,18 +207,19 @@ export function TabsProvider(props: {
           }),
         ),
       begin: (agent) => begin(agent),
-      talkTo: (agent, message) => {
-        // The main one's is the main chat, or a new one where the hub is too old to have that.
-        const mine = (one: { main?: boolean }) => (agent.main ? !!one.main : !one.main);
-        const chat =
-          all.find((one) => !one.shared && !one.isNew && mine(one) && one.agent.id === agent.id) ??
-          chats?.find((one) => mine(one) && agents.of(one.id).id === agent.id);
-        if (!chat) return begin(agent.id, message);
-        leave(chat.id, message);
-        open({ id: chat.id, shared: false });
+      talkTo: (agent) => {
+        const id = chatWith(agent);
+        if (id) open({ id, shared: false });
+        else begin(agent.id);
+      },
+      tell: (agent, message) => {
+        const id = chatWith(agent);
+        if (!id) return begin(agent.id, message);
+        leave(id, message);
+        open({ id, shared: false });
       },
     };
-  }, [person, all, at, here, chats, agents, navigate, open]);
+  }, [all, at, here, chats, agents, navigate, open, person]);
   return <TabsContext.Provider value={value}>{props.children}</TabsContext.Provider>;
 }
 
