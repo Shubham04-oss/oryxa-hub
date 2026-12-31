@@ -244,8 +244,14 @@ export type Box = {
   session?: string;
   /** Over once the last message sent is on its way: the next one goes after it. */
   line?: Promise<unknown>;
-  /** The last one that did not go to a shared chat, whose words are in the box again, and why. */
-  unsent?: { key: string; text: string; why: string };
+  /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
+  unsent?: { key: string; text: string; why: string; asks?: string };
+  /** Whose agent the words for a shared chat are for; unset, they are for everyone. */
+  to?: string;
+  /** The answer of the person's own agent that the words in it were made of, and whether they typed there. */
+  answer?: { conversation: string; turn: string; text: string; isTouched?: boolean };
+  /** The last message of a shared chat that "Let it answer" was pressed for, in the private one's box. */
+  letUpTo?: number;
 };
 
 // ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was
@@ -405,6 +411,9 @@ const gone = (): string[] => {
 };
 
 export const hasGone = ({ id }: Held) => gone().includes(id);
+
+/** Only the person can say whether to send it: the hub may have it, or a file of it was too big to keep. */
+export const isTheirs = (one: Held) => hasGone(one) || one.files.some((file) => !file.data);
 
 /** Called as it goes. */
 export const markGone = ({ id }: Held) =>

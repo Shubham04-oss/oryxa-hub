@@ -1,5 +1,6 @@
 // The chats that people share (ORY-430): each has only what was said. What each one's own agent does
 // for it stays in a conversation of that person's, as any other.
+import { touchChat } from "./chats.ts";
 import { hub } from "./hub.ts";
 
 export type SharedChat = {
@@ -8,6 +9,8 @@ export type SharedChat = {
   lastActive: string;
   /** The person's own conversation where their agent works for it, if there is one yet. */
   agent: string | null;
+  /** Somebody there asks their agent, and neither has said anything since. */
+  asked: boolean;
 };
 export type SharedMessage = {
   /** Its place in the chat, from 1. */
@@ -16,6 +19,8 @@ export type SharedMessage = {
   person: string;
   name: string;
   byAgent: boolean;
+  /** Whose agent it asks. */
+  asks: { id: string; name: string } | null;
   text: string;
   /** What this person's own page called it as it was sent; null for all others. */
   key: string | null;
@@ -27,6 +32,21 @@ export type OpenShared = {
   people: readonly { id: string; name: string; here: boolean }[];
   messages: readonly SharedMessage[];
 };
+
+/** How the person's own agent stands in its private chat for a shared one, which nobody else learns. */
+export type Standing = {
+  /** That private chat, if there is one yet. */
+  conversation?: string;
+  /** The last message of the shared one that it was told of. */
+  heard: number;
+} & (
+  | {
+      /** `asks` when it waits for the person, `stopped` when it ended before it had a whole answer. */
+      state: "idle" | "working" | "asks" | "stopped";
+    }
+  /** A whole answer that they have not sent, by eve's id of its turn. */
+  | { state: "draft"; turn: string; text: string }
+);
 
 /** Held open by each window: the id of a chat of theirs, whenever something in it changed. */
 export const LIVE = "/eve/v1/hub/live";
@@ -50,9 +70,14 @@ export async function readShared(id: string, had?: OpenShared): Promise<OpenShar
 export const beginShared = (id: string, conversation: string) =>
   hub("POST", "shared", { id, conversation });
 
-/** Says something in it, and gives its place. `key` is the page's, so one sent twice is one message. */
-export const sayShared = async (id: string, message: { key: string; text: string }) =>
-  (await hub<{ n: number }>("POST", at(id, "/messages"), message)).n;
+/**
+ * Says something in it, and gives its place. `key` is the page's, so one sent twice is one message.
+ * `asks` is whose agent it asks: that starts nothing until that one lets it.
+ */
+export const sayShared = async (
+  id: string,
+  message: { key: string; text: string; asks?: string },
+) => (await hub<{ n: number }>("POST", at(id, "/messages"), message)).n;
 
 export const letIn = (id: string, person: string) =>
   hub("PUT", at(id, `/people/${encodeURIComponent(person)}`));
@@ -60,3 +85,24 @@ export const letIn = (id: string, person: string) =>
 /** Takes a teammate out, or the person themselves. */
 export const takeOut = (id: string, person: string) =>
   hub("DELETE", at(id, `/people/${encodeURIComponent(person)}`));
+
+/**
+ * The person's private chat with their agent for this one. If there is none it is begun, with nothing in
+ * it, as `conversation`: the page's, so one tried again is the same chat.
+ */
+export async function privateFor(chat: OpenShared["chat"], conversation: string): Promise<string> {
+  if (chat.agent) return chat.agent;
+  await touchChat(conversation, chat.title);
+  // Another window may have been first: then it is that one's.
+  return (await hub<{ conversation: string }>("PUT", at(chat.id, "/agent"), { conversation }))
+    .conversation;
+}
+
+export const standingIn = async (id: string) =>
+  (await hub<{ agent: Standing }>("GET", at(id, "/agent"))).agent;
+
+/** Puts what their agent answered there into the chat, `text` where the person changed it. */
+export const sendAnswer = (
+  id: string,
+  answer: { conversation: string; turn: string; text?: string },
+) => hub("POST", at(id, "/answers"), answer);

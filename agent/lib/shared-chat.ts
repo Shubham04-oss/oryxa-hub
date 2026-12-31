@@ -245,10 +245,13 @@ export const say = (person: Person, chat: string, words: Words) =>
   changing(person, chat, async (query) => {
     const { last } = await held(query, chat);
     const people = await peopleIn(query, chat);
-    const [before] = await query<{ n: number }>(
-      "select n from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3",
-      [chat, person.personId, words.key],
+    const [before] = await query<{ n: number; is_same: boolean }>(
+      `select n, text = $4 as is_same from shared_chat_message
+        where chat_id = $1 and person_id = $2 and key = $3`,
+      [chat, person.personId, words.key, words.text],
     );
+    // Or the person would take for said what they changed in it since.
+    if (before && !before.is_same) throw refuse(409, "already_said", "That is there already.");
     if (before) return { people, result: before.n };
     // Their own agent they ask in private.
     const others = people.filter(({ id }) => id !== person.personId);

@@ -497,6 +497,10 @@ describe("a chat that people share", needsDatabase, () => {
     const key = randomUUID();
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
+    assert.equal((await say(ada, chat, "Hello all", key)).code, "already_said");
+    // Half a character is no other word, though the database keeps it as a sign of its own.
+    const other = await shared([]);
+    for (const _again of [1, 2]) assert.equal((await say(ada, other, "Hi \ud83d", key)).n, 1);
     assert.equal((await say(ben, chat, "Hello", key)).n, 4, "another person's is another one");
     const seen = await ada.call("read", [`${chat}?after=2`]);
     assert.equal(seen.chat?.last, 4);
@@ -711,8 +715,12 @@ describe("a chat that people share", needsDatabase, () => {
       ok: true,
       n: 3,
     });
-    // The page cannot put words in the agent's mouth, nor send the same draft again in others.
-    assert.deepEqual(await send("turn_0", "Never."), { status: 200, ok: true, n: 3 });
+    // Again, as when the page never heard that it went.
+    assert.equal((await send("turn_0", "Friday, after lunch.")).n, 3);
+    // The page cannot put words in the agent's mouth, nor send the same draft again in others, and hears so.
+    const already = { status: 409, code: "already_said" };
+    for (const text of ["Friday, after lunch. Or later.", undefined])
+      assert.deepEqual(refusal(await send("turn_0", text)), already);
     assert.deepEqual(await send("turn_1", "Saturday."), { status: 200, ok: true, n: 4 });
     const seen = await ada.call("read", [chat]);
     assert.deepEqual(said(seen).slice(2), ["Ben: Friday, after lunch.", "Ben's agent: Saturday."]);

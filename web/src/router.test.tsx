@@ -321,6 +321,8 @@ describe("the chats that people share", () => {
     serve(true);
     const app = await open("/chat/c1");
     expect(document.body.textContent).toContain("Only you see this. Your agent works here for");
+    // The shared one has the same name, so the box says which of the two this is.
+    expect(box()?.placeholder).toBe("Message your agent, in private");
     await act(async () => app.history.push("/shared/s1"));
     expect(title()).toBe("The launch");
     expect(document.querySelector("main h1")?.textContent).toBe("The launch");

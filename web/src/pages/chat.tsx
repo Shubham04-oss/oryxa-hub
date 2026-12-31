@@ -49,6 +49,7 @@ import {
   heldIn,
   isIn,
   isKept,
+  isTheirs,
   joined,
   keepHeld,
   loadChat,
@@ -101,6 +102,7 @@ import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { sawChat } from "../seen.ts";
+import { useShared } from "../shared.tsx";
 import {
   actLabel,
   ChangeWords,
@@ -423,6 +425,8 @@ export function Conversation(props: {
   const navigate = useNavigate();
   // Whom this conversation is with. eve's own part of it is `agent`.
   const other = useAgents().of(id);
+  // It works for a chat that people share, which has the same name.
+  const isPrivate = useShared().chats?.some(({ agent }) => agent === id);
   const panel = usePanel();
   const agent = useEveAgent({
     // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
@@ -453,7 +457,7 @@ export function Conversation(props: {
   // was too big to keep, only the person can say what to send: all of it is in the box again.
   const [kept] = useState(() => {
     const held = heldIn(person, id);
-    if (!held.some((m) => hasGone(m) || m.files.some((f) => !f.data))) return held;
+    if (!held.some(isTheirs)) return held;
     // But for one that the page before this gave to eve: that one still learns what became of it.
     const isOut = ({ id }: Held) => box.now().out.some(({ key, by }) => by && key === id);
     const back = held.filter((m) => !isOut(m));
@@ -1199,7 +1203,7 @@ export function Conversation(props: {
     <>
       <ChatView
         name={other.name}
-        to={other.named ? other.name : other.main ? "your agent" : "your new agent"}
+        to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
         messages={messages}
         working={working}
         work={working && !waits && !isDeaf ? work : undefined}
