@@ -7,6 +7,7 @@ import { isMacApp } from "./data/this-mac.ts";
 import { followLook } from "./look.ts";
 import { actNative } from "./native.ts";
 import { StampInks } from "./parts/stamp.tsx";
+import { Toasts } from "./parts/toast.tsx";
 import { openAppPath, router } from "./router.tsx";
 import "@fontsource-variable/inter/index.css";
 import "./styles/tokens.css";
@@ -47,5 +48,6 @@ createRoot(root).render(
     <Auth>
       <RouterProvider router={router} />
     </Auth>
+    <Toasts />
   </StrictMode>,
 );

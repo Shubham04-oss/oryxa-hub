@@ -80,6 +80,15 @@ export function Paper(props: {
   );
 }
 
+/** Where a stamp will be: a dashed place, with a plus or a person in it. */
+export function StampPlace(props: { size?: "xs" | "s" | "m"; children?: ReactNode }) {
+  return (
+    <span className="stamp-place" data-size={props.size ?? "m"} aria-hidden="true">
+      {props.children}
+    </span>
+  );
+}
+
 /** The round postmark with its waves, over a stamp or by itself. */
 export function Postmark({ className = "postmark" }: { className?: string }) {
   return (
@@ -153,7 +162,7 @@ export function StampBack(props: {
   const { w, h } = sizes.l;
   return (
     <span
-      className="stamp-back"
+      className="stamp-back paper"
       data-size="l"
       data-tint={tintOf(props.agent, props.state ?? "Idle")}
     >

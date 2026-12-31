@@ -13,7 +13,8 @@ import {
 } from "react";
 import { LIVE, listShared, type SharedChat } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
-import { initial, memberDisplayName, tones } from "./pages/team.tsx";
+import { memberDisplayName, tones } from "./pages/team.tsx";
+import { initial } from "./parts/people.tsx";
 import { Icon, useAgain } from "./ui.tsx";
 
 export type Shared = {

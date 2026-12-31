@@ -251,10 +251,16 @@
   --blur-window: blur(60px) saturate(1.5);
   --blur-pop: blur(36px) saturate(1.6);
   /* What can't be undone, and the ink on it. */
-  --danger: #c9332c;
+  --danger: #c8321f;
   --danger-ink: #ffffff;
   --postmark-boss: #ff6242;
   --stamp-shade: #00000038;
+  /* The knob of a switch that is off, and its shadow. */
+  --knob-off: #ffffff;
+  --knob-shade: #00000040;
+  /* Around the black word that names a button. */
+  --tip-edge: #0000001f;
+  --tip-shade: #00000047;
   /* On the chief of staff's black. */
   --stamp-silver: #d6d8e2;
   --stamp-rim: #c9ccd880;
@@ -394,7 +400,7 @@ textarea {
 }
 
 ::placeholder {
-  color: var(--mute);
+  color: var(--fmute);
   opacity: 1;
 }
 

@@ -18,6 +18,7 @@ import {
 } from "../data/settings.ts";
 import { Day } from "../day.tsx";
 import { type Notification, turn, turnedOn } from "../notify.ts";
+import { initial } from "../parts/people.tsx";
 import {
   Button,
   Icon,
@@ -34,7 +35,7 @@ import { ActivityTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
 import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
-import { initial, TeamTab } from "./team.tsx";
+import { TeamTab } from "./team.tsx";
 import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {

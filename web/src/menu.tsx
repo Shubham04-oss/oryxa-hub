@@ -1,8 +1,10 @@
-// The app's two menus, as the design canvas draws them (Menu): a short list of things to do, and a
-// long list to search and pick one from. Each opens from what was pressed, and nothing dims.
+// What opens from a button and floats, on frost: a short list of things to do, a long list to find and
+// pick one in, the button that says what is picked, and a pop-over with more in it. Nothing dims.
 import { Combobox } from "@base-ui/react/combobox";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { Fragment, type ReactElement, useMemo, useState } from "react";
+import { Popover as BasePopover } from "@base-ui/react/popover";
+import { Fragment, type ReactElement, type ReactNode, useMemo, useState } from "react";
+import type { Side } from "./parts/tip.tsx";
 import { Icon, type IconName } from "./ui.tsx";
 
 export type MenuItem = {
@@ -26,7 +28,7 @@ export function Menu(props: {
   /** A second pick under the first, with its own name above it. */
   also?: { name: string; items: readonly MenuItem[] };
   width: number;
-  side?: "top" | "bottom" | "right";
+  side?: Side;
   align?: "start" | "end";
 }) {
   const row = (item: MenuItem) => (
@@ -44,7 +46,7 @@ export function Menu(props: {
         {typeof item.icon === "string" ? <Icon name={item.icon} /> : item.icon}
         <span className="menu-name">{item.name}</span>
         {item.more && <span className="menu-more">{item.more}</span>}
-        {item.picked && <Icon name="check" size={13} />}
+        {item.picked && <Icon name="check" pen={2.6} />}
       </BaseMenu.Item>
     </Fragment>
   );
@@ -64,7 +66,7 @@ export function Menu(props: {
           className="popup"
           side={props.side}
           align={props.align ?? "end"}
-          sideOffset={4}
+          sideOffset={6}
         >
           <BaseMenu.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
             {props.items.map(row)}
@@ -125,9 +127,8 @@ export function SearchMenu(props: {
           <Combobox.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
             <div className="menu-search">
               <Icon name="search" />
-              <Combobox.Input aria-label="Search" placeholder="Search" />
+              <Combobox.Input aria-label="Find in the list" placeholder="Find" />
             </div>
-            <div className="menu-rule" />
             <Combobox.Empty className="menu-none">Nothing found</Combobox.Empty>
             <Combobox.List className="menu-list" data-keys={byKeys || undefined}>
               {(item: (typeof props.items)[number]) => (
@@ -137,7 +138,7 @@ export function SearchMenu(props: {
                   {/* Kept on every row, so the times stand in one column. */}
                   <span className="menu-tick">
                     <Combobox.ItemIndicator>
-                      <Icon name="check" size={13} />
+                      <Icon name="check" pen={2.6} />
                     </Combobox.ItemIndicator>
                   </span>
                 </Combobox.Item>
@@ -147,5 +148,82 @@ export function SearchMenu(props: {
         </Combobox.Positioner>
       </Combobox.Portal>
     </Combobox.Root>
+  );
+}
+
+/** The button that says what is picked, with the menu to pick another. `find` for a long list. */
+export function Select(props: {
+  /** What is picked here: "Time zone". */
+  label: string;
+  value: string;
+  options: readonly { id: string; name: string; more?: string }[];
+  onPick(id: string): void;
+  find?: boolean;
+  width?: number;
+  side?: "top" | "bottom";
+  disabled?: boolean;
+}) {
+  const { label, value, options, onPick, width = 220, side = "bottom" } = props;
+  const name = options.find((option) => option.id === value)?.name ?? "";
+  const trigger = (
+    <button
+      type="button"
+      className="pick"
+      aria-label={name ? `${label}: ${name}` : label}
+      disabled={props.disabled}
+    >
+      <span className="cut">{name || label}</span>
+      <Icon name="up-down" size={12} />
+    </button>
+  );
+  if (props.find)
+    return (
+      <SearchMenu {...{ label, trigger, value, onPick, width, side }} items={options} align="end" />
+    );
+  return (
+    <Menu
+      {...{ label, trigger, width, side }}
+      items={options.map((option) => ({
+        ...option,
+        picked: option.id === value,
+        onPick: () => onPick(option.id),
+      }))}
+    />
+  );
+}
+
+/** A frosted pop-over with anything in it, for settings that are changed where they stand. */
+export function Popover(props: {
+  label: string;
+  trigger: ReactElement;
+  children: ReactNode;
+  width: number;
+  side?: Side;
+  align?: "start" | "center" | "end";
+  /** For who opens it from elsewhere too; otherwise it opens itself. */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
+}) {
+  return (
+    <BasePopover.Root open={props.open} onOpenChange={props.onOpenChange}>
+      <BasePopover.Trigger render={props.trigger} />
+      <BasePopover.Portal>
+        <BasePopover.Positioner
+          className="popup"
+          side={props.side ?? "bottom"}
+          align={props.align ?? "start"}
+          sideOffset={8}
+          collisionPadding={8}
+        >
+          <BasePopover.Popup
+            className="pop"
+            style={{ width: props.width }}
+            aria-label={props.label}
+          >
+            {props.children}
+          </BasePopover.Popup>
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
   );
 }

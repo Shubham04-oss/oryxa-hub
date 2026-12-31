@@ -195,12 +195,14 @@ export function Drawing(props: {
   size?: number;
   /** The width of the line where a screen draws it with another. */
   pen?: number;
+  /** Only its line, as an icon beside a word or in a round place. */
+  plain?: boolean;
 }) {
   const { name, size = 21, pen = penAt(size) } = props;
   const { tone, pen: line, spot } = drawings[name];
   return (
     <svg className="drawing" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      {spot && <path className="drawing-spot" data-tone={tone} d={spot} />}
+      {spot && !props.plain && <path className="drawing-spot" data-tone={tone} d={spot} />}
       <path className="drawing-pen" d={line} strokeWidth={pen} />
     </svg>
   );

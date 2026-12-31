@@ -1,5 +1,5 @@
-// One question for the whole app, as the design canvas draws it (Question): the safe answer first,
-// the act last, red only when it can't be undone.
+// One question for the whole app, for what can't be undone: the safe answer first, the act last, red
+// only when nothing brings it back.
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Button } from "./ui.tsx";
@@ -67,8 +67,14 @@ export function Question(props: {
             </label>
           )}
           <div className="question-buttons">
-            <AlertDialog.Close render={<Button>{props.no}</Button>} />
-            <Button type="submit" kind={props.danger ? "danger" : "do"} waiting={waiting}>
+            <AlertDialog.Close
+              render={
+                <Button kind="quiet" size={36}>
+                  {props.no}
+                </Button>
+              }
+            />
+            <Button type="submit" size={36} kind={props.danger ? "danger" : "do"} waiting={waiting}>
               {props.yes}
             </Button>
           </div>

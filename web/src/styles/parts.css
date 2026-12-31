@@ -1,4 +1,5 @@
-/* The parts that screens are made of: stamps, drawings, faces, cards (src/parts). Drawn once, here. */
+/* The parts that screens are made of (src/parts): drawings, stamps, faces, cards, paper and the glass on
+   a card's back. Drawn once, here, and only placed elsewhere. */
 
 /* Our own drawings: one pen, and the spot of colour a little beside the line. */
 .drawing {
@@ -337,5 +338,617 @@
 
   .turn-stamp-sides {
     transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+}
+
+/* A person. */
+.person {
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+}
+
+.person-face {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font: 700 calc(var(--size) * 0.36) / 1 var(--font-sans);
+  color: var(--face-ink);
+  letter-spacing: -0.03em;
+  background: var(--tone, var(--on));
+  border-radius: 50%;
+}
+
+.person:not([data-tone]) > .person-face {
+  color: inherit;
+}
+
+.person[data-tone="0"] {
+  --tone: var(--tone-coral);
+}
+
+.person[data-tone="1"] {
+  --tone: var(--tone-mint);
+}
+
+.person[data-tone="2"] {
+  --tone: var(--tone-lilac);
+}
+
+.person[data-tone="3"] {
+  --tone: var(--tone-rose);
+}
+
+.person[data-tone="4"] {
+  --tone: var(--tone-green);
+}
+
+.person[data-open] > .person-face {
+  color: var(--mute);
+  background: none;
+  border: max(1.5px, calc(var(--size) * 0.026)) dashed var(--mute);
+}
+
+.person-agent {
+  position: absolute;
+  top: calc(var(--size) * 0.62);
+  left: calc(var(--size) - 20px);
+  transform: rotate(7deg);
+}
+
+/* Post: dashed until it has happened, then solid. */
+.post {
+  position: relative;
+  background: var(--raised);
+  border: 1.5px solid var(--line);
+  border-radius: 20px;
+}
+
+.post[data-open="true"] {
+  border: 1.5px dashed var(--mute);
+}
+
+.post[data-open="true"]:not([data-raised]) {
+  background: none;
+}
+
+.post-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px 12px 12px;
+}
+
+.post-stamp {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+
+.post-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.post-words > h3 {
+  font: 600 15px / 21px var(--font-sans);
+}
+
+.post-words > p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+.post-row.slim {
+  gap: 13px;
+  height: 64px;
+  padding: 0 18px 0 14px;
+  border-radius: 22px;
+}
+
+.slim > .post-stamp {
+  width: 34px;
+}
+
+.slim h3 {
+  font: 600 14px / 18px var(--font-sans);
+  letter-spacing: -0.008em;
+}
+
+.slim p {
+  margin: 0;
+  font: 400 12px / 16px var(--font-sans);
+}
+
+/* Something waits for the person. Always beside its words. */
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--ink);
+  border-radius: 50%;
+}
+
+.postcard {
+  display: flex;
+  gap: 12px;
+  min-height: 176px;
+  padding: 17px 17px 16px 20px;
+  border-radius: var(--radius-card);
+}
+
+.postcard-says {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.postcard-from {
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.postcard h3 {
+  margin-top: 4px;
+  font: 600 18px / 23px var(--font-sans);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.postcard-line {
+  margin-top: 4px;
+  font: 400 14px / 19px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.postcard-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.postcard.addressed {
+  gap: 0;
+  min-height: 172px;
+  padding: 0;
+  border-radius: 24px;
+}
+
+.addressed > .postcard-says {
+  padding: 20px 18px 18px 22px;
+}
+
+.addressed h3 {
+  font: 700 20px / 26px var(--font-sans);
+  letter-spacing: -0.028em;
+}
+
+.postcard-address {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 128px;
+  padding: 18px 18px 18px 18px;
+}
+
+.postcard-address::before {
+  position: absolute;
+  inset: 22px auto 22px 0;
+  content: "";
+  border-left: 2px dotted var(--on);
+}
+
+.postcard-address > ul {
+  width: 100%;
+  margin: auto 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.postcard-address li {
+  font: 500 12px / 24px var(--font-sans);
+  border-bottom: 1px solid var(--line);
+}
+
+/* The glass on the other side, with our Comet cut into it. */
+.glass {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--glass);
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px var(--rimlow),
+    inset 0 1.5px 1px var(--rimlit),
+    inset 1.5px 0 1px var(--rimlow),
+    inset 0 -14px 26px var(--rimlow);
+}
+
+.glass-comet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: 96%;
+  aspect-ratio: 1;
+  background: url("../parts/comet-dark.webp") center / contain no-repeat;
+  transform: translate(-50%, -50%);
+}
+
+:root[data-look="light"] .glass-comet {
+  background-image: url("../parts/comet-light.webp");
+}
+
+.glass-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 18%,
+    var(--sheen) 30%,
+    transparent 42%,
+    transparent 60%,
+    var(--sheen) 66%,
+    transparent 72%
+  );
+  border-radius: inherit;
+}
+
+.two-sides {
+  position: relative;
+  border-radius: var(--radius-card);
+}
+
+.two-sides > * {
+  height: 100%;
+  border-radius: inherit;
+  box-shadow:
+    0 1px 2px var(--dropsoft),
+    0 8px 24px var(--dropsoft);
+  backface-visibility: hidden;
+}
+
+.side-up > .post {
+  height: 100%;
+  border-radius: inherit;
+}
+
+.side-down {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.two-sides[data-down="false"] > .side-up,
+.two-sides[data-down="true"] > .side-down {
+  transform: perspective(1400px) rotateY(0deg);
+}
+
+.two-sides[data-down="true"] > .side-up {
+  transform: perspective(1400px) rotateY(180deg);
+}
+
+.two-sides[data-down="false"] > .side-down {
+  transform: perspective(1400px) rotateY(-180deg);
+}
+
+/* A plain card, and its rows. */
+.card-part {
+  min-width: 0;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin: 0 2px 8px;
+}
+
+.card-head > h3 {
+  flex: 1;
+  min-width: 0;
+  font: 600 14px / 20px var(--font-sans);
+  letter-spacing: -0.008em;
+}
+
+.card {
+  background: var(--raised);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.card-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 50px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.card-row:first-child {
+  border-top-color: transparent;
+}
+
+.card-row > .field {
+  width: min(300px, 46%);
+}
+
+.card-row-says {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-row-name {
+  font: 500 14px / 20px var(--font-sans);
+}
+
+.card-row-line {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.round-place {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: var(--well);
+  border-radius: 50%;
+}
+
+.card-top-says {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-top-says > h3 {
+  font: 600 15px / 20px var(--font-sans);
+  letter-spacing: 0;
+}
+
+.card-top-says > p {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.standing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px 0 10px;
+  font: 600 13px / 18px var(--font-sans);
+  background: var(--well);
+  border-radius: var(--radius-pill);
+}
+
+/* Paper: a folded note, a small postcard, a sheet. */
+.paper-sheet {
+  fill: var(--raised);
+  stroke: var(--line);
+}
+
+.paper-fold {
+  fill: var(--well);
+  stroke: var(--line);
+}
+
+.note {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+
+.note > svg:first-child {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1.5px var(--drop));
+}
+
+.note > .drawing {
+  position: relative;
+  margin: -3px 3px 0 0;
+}
+
+.small-postcard {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 74px;
+  height: 48px;
+  background: var(--raised);
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 3px var(--drop);
+}
+
+.small-postcard > .drawing {
+  position: absolute;
+  top: 7px;
+  left: 6px;
+}
+
+/* The line between its two sides, and the two lines of an address. */
+.small-postcard::before {
+  position: absolute;
+  top: 8px;
+  left: 46px;
+  width: 1px;
+  height: 32px;
+  content: "";
+  background: var(--on);
+}
+
+.small-postcard::after {
+  position: absolute;
+  top: 33px;
+  right: 6px;
+  width: 16px;
+  height: 6.5px;
+  content: "";
+  border: solid var(--on);
+  border-width: 1.5px 0;
+}
+
+.small-postcard-stamp {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 21px;
+}
+
+.small-postcard-stamp > .stamp {
+  transform: scale(0.6);
+  transform-origin: 0 0;
+}
+
+.file-sheet {
+  position: relative;
+  display: block;
+  width: 128px;
+  padding: 0;
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: 14px;
+}
+
+.file-sheet-paper {
+  position: relative;
+  display: block;
+}
+
+.file-sheet-paper > svg:first-child {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 6px 12px var(--drop));
+}
+
+.file-sheet-lines {
+  fill: none;
+  stroke: var(--on);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.file-sheet-paper > .drawing {
+  position: absolute;
+  top: 14px;
+  left: 12px;
+}
+
+.file-sheet-paper > .drawing[width="96"] {
+  top: 36px;
+  left: 16px;
+}
+
+.file-sheet-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  fill: none;
+  stroke: var(--ink);
+}
+
+.file-sheet-name {
+  display: block;
+  margin-top: 10px;
+  font: 600 13px / 18px var(--font-sans);
+}
+
+.file-sheet-line {
+  display: block;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+/* The ring around a round button. */
+.ring-around {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  stroke-linecap: butt;
+}
+
+.ring-around > circle:last-child {
+  stroke-linecap: round;
+}
+
+/* How things come and go. `pop-in` comes from the right, `rise-in` from below, `press-in` as a postmark is
+   pressed on. */
+@media (prefers-reduced-motion: no-preference) {
+  .two-sides > * {
+    transition: transform 0.55s cubic-bezier(0.3, 0.7, 0.2, 1) var(--wait, 0ms);
+  }
+
+  .post {
+    transition:
+      background-color 0.3s ease,
+      border-color 0.3s ease;
+  }
+
+  .pop-in {
+    animation: pop-in 0.42s var(--ease-out);
+  }
+
+  .rise-in {
+    animation: rise-in 0.36s var(--ease-out) both;
+  }
+
+  .press-in {
+    animation: press-in 0.4s cubic-bezier(0.3, 1.3, 0.5, 1) both;
+  }
+
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateX(64px);
+    }
+  }
+
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+  }
+
+  @keyframes press-in {
+    from {
+      opacity: 0;
+      scale: 1.7;
+      rotate: 12deg;
+    }
   }
 }

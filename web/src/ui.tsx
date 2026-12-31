@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type Side, Tip } from "./parts/tip.tsx";
 
 /** The panel covers the page on a narrow screen, so it starts closed there. */
 export const narrow = () =>
@@ -161,10 +162,17 @@ export function NotSaved() {
 }
 
 /** An on/off setting. It shows `on` as given: the owner of the setting says whether it changed. */
-export function Switch(props: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Switch(props: {
+  label: string;
+  on: boolean;
+  /** The one that turns an agent on or off, beside its name. */
+  large?: boolean;
+  onChange: (on: boolean) => void;
+}) {
   return (
     <BaseSwitch.Root
       className="switch"
+      data-large={props.large || undefined}
       aria-label={props.label}
       checked={props.on}
       onCheckedChange={(on) => props.onChange(on)}
@@ -275,8 +283,8 @@ export function Mascot(props: {
   );
 }
 
-// One path each on a 24 by 24 grid, copied from the canvas; only `back`, `apps` and the app marks
-// are ours.
+// One path each on a 24 by 24 grid, copied from the drawings; only `back`, `apps` and the app marks
+// are ours. What is drawn as one of our 35 (a bell, a page) stands without its spot too: `Drawing`, `plain`.
 const icons = {
   activity: "M3 12h4l3-7 4 14 3-7h4",
   alert: "M12 8v5M12 16.5h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
@@ -290,15 +298,21 @@ const icons = {
   card: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM3 10h18M7 15h4",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  checklist: "M4 7l1.5 1.5L8 6M4 16l1.5 1.5L8 15M12 7.5h8M12 16.5h8",
   chevron: "M6 9l6 6 6-6",
   close: "M6 6l12 12M18 6L6 18",
   cloud: "M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11.6 3.5 3.5 0 0 0 7 18.5z",
   cross: "M7 7l10 10M17 7L7 17",
+  down: "M12 5v14M5 12l7 7 7-7",
+  enter: "M19 6v5a3 3 0 0 1-3 3H6M10 9.5 5.5 14 10 18.5",
   expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
   forward: "M9 6l6 6-6 6",
+  gauge: "M4.5 18.5a9 9 0 1 1 15 0M12 13.5L15.5 9",
   globe:
     "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
+  guard: "M12 3l7.5 2.8v5.7c0 4.6-3.1 7.9-7.5 9.5-4.4-1.6-7.5-4.9-7.5-9.5V5.8L12 3Z",
   job: "M6 8h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8M4 13h16",
+  key: "M8.5 11.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11.4 12.6L19.5 4.5M16 8l3 3",
   keys: "M4 7h16v10H4zM8 14h8M8 10.5h.01M12 10.5h.01M16 10.5h.01",
   linear: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM6.5 14.5l3 3M5.5 11l7.5 7.5M8.5 8.5l7 7",
   mac: "M5 6h14v10H5zM2 19h20",
@@ -313,9 +327,15 @@ const icons = {
   org: "M4 20h16M6 20V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v15M9 8h1M14 8h1M9 12h1M14 12h1M10 20v-4h4v4",
   page: "M7 3h7l5 5v13H7zM14 3v5h5",
   panel: "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM14.5 4v16",
+  pen: "M5 19l.8-3.6L16.5 4.7a1.7 1.7 0 0 1 2.4 0l.4.4a1.7 1.7 0 0 1 0 2.4L8.6 18.2Z",
   pencil: "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z",
   person: "M12 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM5 20c1.2-3.5 3.9-5 7-5s5.8 1.5 7 5",
+  "person-add":
+    "M10 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM3 20.5v-.5a5.5 5.5 0 0 1 5.5-5.5h2.5M18 14v7M14.5 17.5h7",
+  photo:
+    "M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5ZM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 8.5h.01",
   pip: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM12.5 12H18v4h-5.5z",
+  play: "M6 3.5v17a1 1 0 0 0 1.5.9l14-8.5a1 1 0 0 0 0-1.8l-14-8.5A1 1 0 0 0 6 3.5Z",
   plus: "M12 5v14M5 12h14",
   power: "M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0",
   reload: "M20 12a8 8 0 1 1-2.4-5.7M20 4v4h-4",
@@ -335,21 +355,29 @@ const icons = {
   tap: "M9 4l10 8-4.5 1L17 18l-2.5 1.2L12 14.5 9 17z",
   team: "M16 20c0-3-2.5-4.5-6-4.5S4 17 4 20M10 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM20 20c0-2.3-1.4-3.7-3.5-4.2M15.5 5.4a3.5 3.5 0 0 1 0 6.2",
   terminal: "M5 7l5 5-5 5M12.5 17H19",
+  ticket:
+    "M4 6.5h16V9.3a2.8 2.8 0 0 0 0 5.4v2.8H4v-2.8a2.8 2.8 0 0 0 0-5.4ZM14 6.5v2M14 11v2M14 15.5v2",
   "up-down": "M7 9l5-5 5 5M7 15l5 5 5-5",
 };
 export type IconName = keyof typeof icons;
 
 /** A line icon, always beside words (visible or for screen readers), never alone. */
-export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
+export function Icon(props: {
+  name: IconName;
+  size?: number;
+  /** How wide its line is, on the grid of 24. */
+  pen?: number;
+}) {
+  const { name, size = 14, pen = size < 16 ? 2 : 1.7 } = props;
   return (
     <svg
       className={name === "spinner" ? "icon spin" : "icon"}
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
+      fill={name === "play" ? "currentColor" : "none"}
+      stroke={name === "play" ? "none" : "currentColor"}
+      strokeWidth={pen}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -359,22 +387,36 @@ export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
   );
 }
 
-/** White does it, a line is the other way, red can't be undone, quiet red asks before that. */
-export type ButtonKind = "do" | "other" | "danger" | "danger-quiet";
+/**
+ * `do` is the one to press, one of them in sight; `other` the way beside it, on a card. `quiet` lies in
+ * a well, `frost` on the window's frost, and `bare` shows no ground until it is pointed at. `danger`
+ * can't be undone, and `danger-quiet` asks before that.
+ */
+export type ButtonKind = "do" | "other" | "quiet" | "frost" | "bare" | "danger" | "danger-quiet";
+/** How high it is. What it has at the sides belongs to that. */
+export type ButtonSize = 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 48;
 
-/** `waiting` is grey and does nothing, but keeps the keyboard's place, which `disabled` drops. */
+/** `waiting` is faint and does nothing, but keeps the keyboard's place, which `disabled` drops. */
 export function Button({
   kind = "other",
+  size,
   small,
   waiting,
   className,
   onClick,
   ...rest
-}: ComponentProps<"button"> & { kind?: ButtonKind; small?: boolean; waiting?: boolean }) {
-  const classes = ["btn", waiting ? "waiting" : kind, small && "small", className];
+}: ComponentProps<"button"> & {
+  kind?: ButtonKind;
+  size?: ButtonSize;
+  /** 28 high, as `size={28}` is. */
+  small?: boolean;
+  waiting?: boolean;
+}) {
+  const classes = ["btn", kind, waiting && "waiting", small && "small", className];
   return (
     <button
       type="button"
+      data-size={size}
       {...rest}
       className={classes.filter(Boolean).join(" ")}
       aria-disabled={waiting || undefined}
@@ -384,23 +426,68 @@ export function Button({
   );
 }
 
+/** The long button of Sign in, with a ball at its end that says what kind of step it is. */
+export function CapButton({
+  icon = "send",
+  quiet,
+  className,
+  children,
+  ...rest
+}: ComponentProps<"button"> & { icon?: IconName; quiet?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      className={["cap", quiet && "quiet", className].filter(Boolean).join(" ")}
+    >
+      {children}
+      <span className="cap-ball">
+        <Icon name={icon} size={16} pen={2.2} />
+      </span>
+    </button>
+  );
+}
+
 /** A round button with an icon alone: `label` is its name, and what pointing at it says. */
 export function IconButton({
   label,
   icon,
+  size,
+  iconSize,
+  pen,
+  kind = "bare",
+  tip = "top",
   className,
   ...rest
-}: ComponentProps<"button"> & { label: string; icon: IconName }) {
-  return (
+}: ComponentProps<"button"> & {
+  label: string;
+  icon: IconName;
+  /** Across: 30 where it is not said. */
+  size?: 20 | 22 | 28 | 30 | 32 | 36 | 40 | 44 | 48;
+  iconSize?: number;
+  pen?: number;
+  kind?: "do" | "quiet" | "frost" | "bare";
+  /** Where the word for it comes up; false where the same word stands beside it. */
+  tip?: Side | false;
+}) {
+  const button = (
     <button
       type="button"
-      title={label}
+      data-kind={kind}
+      data-size={size}
       {...rest}
       aria-label={label}
       className={["icon-button", className].filter(Boolean).join(" ")}
     >
-      <Icon name={icon} />
+      <Icon name={icon} size={iconSize} pen={pen} />
     </button>
+  );
+  return tip ? (
+    <Tip says={label} side={tip}>
+      {button}
+    </Tip>
+  ) : (
+    button
   );
 }
 

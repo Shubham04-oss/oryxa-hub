@@ -1,5 +1,6 @@
-/* The shared pieces, copied from the design canvas: words, icons, buttons, a field, the switch, a
-   notice, the card that asks, the menus and the question. */
+/* The shared controls, copied from the drawings: words, icons, buttons, fields, the switch, what picks
+   one of a few, tabs, a notice, the card that asks, menus, pop-overs, the question and the toast. Every
+   colour comes from tokens.css. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -9,7 +10,7 @@
   white-space: nowrap;
 }
 
-.trunc {
+:is(.trunc, .cut) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -23,11 +24,15 @@
 
 .error {
   font: var(--type-label);
-  color: var(--status-refused);
+  color: var(--bad);
+  text-wrap: pretty;
 }
 
+/* Nothing here yet, and what would come. */
 .empty {
-  color: var(--ink-muted);
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
 }
 
 .stand-in {
@@ -58,17 +63,8 @@
   flex-shrink: 0;
 }
 
-/* Something waits for the person. Always beside its words. */
-.dot {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  background: var(--ink);
-  border-radius: 50%;
-}
-
-/* Buttons. White does it, a line is the other way, red can't be undone, grey waits for you. A link
-   that does a button's work takes the same classes: "btn do small". */
+/* Buttons. The black one does it, in dark the white one; a line or a well is the other way, red can't be
+   undone. A link that does a button's work takes the same classes: "btn do small". */
 .btn {
   display: inline-flex;
   flex-shrink: 0;
@@ -77,37 +73,85 @@
   gap: 6px;
   height: 30px;
   padding: 0 14px;
-  font: var(--type-label);
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--ink);
   text-decoration: none;
   white-space: nowrap;
+  background: none;
   border: 0;
   border-radius: var(--radius-pill);
 }
 
-.btn.small {
+.btn:is(.small, [data-size="28"]) {
   height: 28px;
   padding: 0 12px;
 }
 
-.btn.do {
-  font-weight: 600;
-  color: var(--ink-on-accent);
-  background: var(--ink);
+.btn[data-size="32"] {
+  height: 32px;
 }
 
-.btn:is(.other, .danger-quiet) {
-  color: var(--ink);
-  background: #ffffff0d;
-  box-shadow: inset 0 0 0 1px #ffffff24;
+.btn[data-size="34"] {
+  height: 34px;
+  padding: 0 16px;
+}
+
+.btn[data-size="36"] {
+  height: 36px;
+  padding: 0 17px;
+}
+
+.btn[data-size="38"] {
+  height: 38px;
+  padding: 0 20px;
+}
+
+.btn[data-size="40"] {
+  height: 40px;
+  padding: 0 20px;
+}
+
+.btn[data-size="42"] {
+  height: 42px;
+  padding: 0 20px;
+}
+
+.btn[data-size="48"] {
+  height: 48px;
+  padding: 0 24px;
+}
+
+.btn.do {
+  color: var(--btnink);
+  background: var(--btn);
+}
+
+.btn.other {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.btn:is(.quiet, .danger-quiet) {
+  background: var(--well);
+}
+
+.btn.frost {
+  color: var(--fink);
+  background: var(--fcard);
+  box-shadow: inset 0 0 0 1px var(--fline);
+}
+
+.btn.bare {
+  padding: 0 13px;
+  color: var(--mute);
 }
 
 .btn.danger-quiet {
-  color: var(--status-refused);
+  color: var(--bad);
 }
 
 .btn.danger {
-  font-weight: 600;
-  color: #ffffff;
+  color: var(--danger-ink);
   background: var(--danger);
 }
 
@@ -116,95 +160,483 @@
   display: inline-grid;
   flex-shrink: 0;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  color: var(--ink-muted);
+  color: inherit;
   background: none;
   border: 0;
   border-radius: var(--radius-pill);
 }
 
-:is(.btn, .icon-button) {
-  transition:
-    background-color 0.12s ease,
-    box-shadow 0.12s ease,
-    color 0.12s ease,
-    scale 0.12s ease;
+.icon-button[data-size="20"] {
+  width: 20px;
+  height: 20px;
 }
 
-/* Those of a question that has just come wait too (`useHeld`): a press on them does nothing yet. */
-.btn:is(.waiting, :disabled),
-.icon-button:is(:disabled, [aria-disabled="true"]),
+.icon-button[data-size="22"] {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-button[data-size="28"] {
+  width: 28px;
+  height: 28px;
+}
+
+.icon-button[data-size="32"] {
+  width: 32px;
+  height: 32px;
+}
+
+.icon-button[data-size="36"] {
+  width: 36px;
+  height: 36px;
+}
+
+.icon-button[data-size="40"] {
+  width: 40px;
+  height: 40px;
+}
+
+.icon-button[data-size="44"] {
+  width: 44px;
+  height: 44px;
+}
+
+.icon-button[data-size="48"] {
+  width: 48px;
+  height: 48px;
+}
+
+.icon-button[data-kind="do"] {
+  color: var(--btnink);
+  background: var(--btn);
+}
+
+.icon-button[data-kind="quiet"] {
+  background: var(--well);
+}
+
+.icon-button[data-kind="frost"] {
+  color: var(--fink);
+}
+
+/* The long one of Sign in, with its ball. */
+.cap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  height: 46px;
+  padding: 0 5px 0 18px;
+  font: 600 14px / 20px var(--font-sans);
+  color: var(--btnink);
+  white-space: nowrap;
+  background: var(--btn);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.cap-ball {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--btn);
+  background: var(--btnink);
+  border-radius: 50%;
+}
+
+.cap.quiet {
+  color: var(--ink);
+  background: var(--well);
+}
+
+.cap.quiet > .cap-ball {
+  color: var(--ink);
+  background: var(--raised);
+}
+
+/* What waits is faint, and so are those of a question that has just come (`useHeld`): a press on them
+   does nothing yet. */
+:is(.btn, .cap, .icon-button):is(.waiting, :disabled, [aria-disabled="true"]),
 .composer-ask[inert] .btn {
-  color: var(--ink-muted);
-  background: var(--wash-hover);
-  box-shadow: none;
+  opacity: 0.4;
 }
 
 @media (hover: hover) {
-  .btn.do:not(:disabled):hover {
-    background: #ffffff;
+  .btn.do:not(.waiting, :disabled):hover,
+  .icon-button[data-kind="do"]:not(:disabled):hover {
+    opacity: 0.88;
   }
 
-  .btn:is(.other, .danger-quiet):not(:disabled):hover {
-    background: #ffffff1a;
-    box-shadow: inset 0 0 0 1px #ffffff3d;
+  .btn.danger:not(.waiting, :disabled):hover {
+    opacity: 0.88;
   }
 
-  .btn.danger:not(:disabled):hover {
-    background: var(--danger-hover);
+  .btn:is(.other, .bare):not(.waiting, :disabled):hover,
+  .icon-button[data-kind="bare"]:not(:disabled, [aria-disabled="true"]):hover {
+    background: var(--hover);
   }
 
-  .icon-button:not(:disabled):hover {
-    color: var(--ink);
-    background: var(--wash-hover);
+  .btn:is(.quiet, .danger-quiet):not(.waiting, :disabled):hover,
+  .icon-button[data-kind="quiet"]:not(:disabled):hover {
+    background: var(--on);
+  }
+
+  .btn.frost:not(.waiting, :disabled):hover {
+    background: var(--fon);
+  }
+
+  .icon-button[data-kind="frost"]:not(:disabled):hover {
+    background: var(--fhover);
   }
 }
 
-/* A field on a card or in a question. */
+/* A field to type in: on a page, a card or in a question. */
 .field {
   width: 100%;
-  height: 30px;
-  padding: 0 12px;
-  font: 400 13px / 18px var(--font-sans);
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  font: 400 14px / 32px var(--font-sans);
   color: var(--ink);
-  background: #ffffff0f;
+  background: var(--page);
   border: 0;
-  border-radius: var(--radius-pill);
-  outline: none;
-  box-shadow: inset 0 0 0 1px #ffffff1f;
+  border-radius: 9px;
+  outline: 0;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+textarea.field {
+  height: auto;
+  padding: 8px 11px;
+  line-height: 20px;
+  resize: none;
 }
 
 .field:focus {
-  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+/* A field that finds: on the frost, on a page, and at the top of a menu. */
+.seek {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--mute);
+  background: var(--page);
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.seek:focus-within {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.seek.frost {
+  color: var(--fmute);
+  background: var(--fcard);
+  box-shadow: 0 0 0 1px var(--fline);
+}
+
+.seek.frost:focus-within {
+  box-shadow: 0 0 0 2px var(--fink);
+}
+
+:is(.seek, .menu-search) input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  font: 400 var(--find, 13px) / 30px var(--font-sans);
+  color: var(--ink);
+  appearance: none;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+
+.seek.frost input {
+  color: var(--fink);
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  display: none;
 }
 
 /* An on/off setting. */
 .switch {
-  display: flex;
-  flex-shrink: 0;
-  width: 36px;
-  height: 22px;
-  padding: 2px;
-  background: var(--wash-strong);
+  --knob: 20px;
+
+  position: relative;
+  display: block;
+  flex: none;
+  width: 42px;
+  height: 26px;
+  padding: 3px;
+  background: var(--on);
+  border: 0;
   border-radius: var(--radius-pill);
 }
 
+.switch[data-large] {
+  --knob: 22px;
+
+  width: 46px;
+  height: 28px;
+}
+
 .switch[data-checked] {
-  background: var(--ink);
+  background: var(--btn);
 }
 
 .switch-knob {
-  width: 18px;
-  height: 18px;
-  background: var(--ink-muted);
+  display: block;
+  width: var(--knob);
+  height: var(--knob);
+  background: var(--knob-off);
   border-radius: 50%;
+  box-shadow: 0 1px 2px var(--knob-shade);
 }
 
 .switch-knob[data-checked] {
-  background: #171717;
-  translate: 14px 0;
+  background: var(--btnink);
+  transform: translateX(16px);
+}
+
+.switch[data-large] > .switch-knob[data-checked] {
+  transform: translateX(18px);
+}
+
+/* For who asked their Mac for more contrast: what is off has an edge. */
+@media (prefers-contrast: more) {
+  :is(.switch, .segments, .pick, .field, .btn.quiet) {
+    box-shadow: inset 0 0 0 1px var(--mute);
+  }
+}
+
+/* One of a few, all in sight: a pill in a well (`pill`), or a card that is lifted out of it (`lift`). */
+.segments {
+  display: inline-flex;
+  flex: none;
+  height: 32px;
+  padding: 2px;
+  background: var(--well);
+  border-radius: var(--radius-pill);
+}
+
+.segment {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 13px;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--ink);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.segment[data-checked] {
+  color: var(--btnink);
+  background: var(--btn);
+}
+
+.segments[data-size="38"] {
+  height: 38px;
+}
+
+.segments[data-size="38"] > .segment {
+  height: 34px;
+  padding: 0 15px;
+}
+
+.segments[data-size="46"] {
+  height: 46px;
+}
+
+.segments[data-size="46"] > .segment {
+  height: 42px;
+  padding: 0 17px;
+  font: 600 14px / 20px var(--font-sans);
+}
+
+.segments[data-kind="lift"] {
+  display: flex;
+  height: 40px;
+  padding: 3px;
+  border-radius: 13px;
+}
+
+.segments[data-kind="lift"] > .segment {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  color: var(--ink);
+  border-radius: 10px;
+}
+
+.segments[data-kind="lift"] > .segment[data-checked] {
+  background: var(--thumb);
+  box-shadow: 0 1px 3px var(--drop);
+}
+
+.segments:is([data-size="38"], [data-size="46"]) > .segment:not([data-checked]) {
+  color: var(--mute);
+}
+
+/* Two views of one page, and what can be added at the end of the row. */
+.tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tabs-list {
+  position: relative;
+  display: flex;
+  flex: 1;
+  height: 44px;
+  background: var(--well);
+  border-radius: var(--radius-pill);
+}
+
+.tabs-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: calc(var(--active-tab-width) - 6px);
+  height: 36px;
+  background: var(--thumb);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 1px 3px var(--drop),
+    0 0 0 1px var(--line);
+  transform: translateX(var(--active-tab-left));
+}
+
+/* As far from the end of the row at one side as at the other. */
+.tabs-list:has(> .tabs-tab:last-child[data-active]) > .tabs-thumb {
+  left: 2px;
+}
+
+.tabs-tab {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0;
+  font: 600 14px / 20px var(--font-sans);
+  color: var(--mute);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.tabs-tab[data-active] {
+  color: var(--ink);
+}
+
+/* The button that says what is picked, and opens the menu to pick another. */
+.pick {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 9px 0 12px;
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--ink);
+  background: var(--well);
+  border: 0;
+  border-radius: 9px;
+}
+
+.pick > .icon {
+  color: var(--mute);
+}
+
+.pick[data-popup-open] {
+  background: var(--on);
+}
+
+@media (hover: hover) {
+  .pick:hover {
+    background: var(--on);
+  }
+}
+
+/* How far something is, and how much of a plan is used. */
+.progress {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 4px;
+}
+
+.progress.thin {
+  height: 6px;
+  border-radius: 3px;
+}
+
+.progress-done {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: inherit;
+}
+
+/* The quarter of a ring that turns while something is at work. */
+.ring {
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.ring-track {
+  stroke: var(--on);
+}
+
+/* The black word for a button that has only an icon. */
+.tip-place,
+.popup {
+  z-index: 40;
+  outline: 0;
+}
+
+.tip-place {
+  z-index: 50;
+  pointer-events: none;
+}
+
+.tip {
+  height: 28px;
+  padding: 0 13px;
+  font: 600 13px / 28px var(--font-sans);
+  color: var(--btnink);
+  white-space: nowrap;
+  background: var(--btn);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 0 0 1px var(--tip-edge),
+    0 6px 20px var(--tip-shade);
 }
 
 /* A notice: one line, and what to do about it. The corners are half its height, so a line that
@@ -218,13 +650,13 @@
   min-height: 38px;
   padding: 5px 6px 5px 13px;
   font: var(--type-label);
-  background: var(--card);
+  background: var(--raised);
   border-radius: 19px;
-  box-shadow: var(--line-card);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .notice-line > .icon {
-  color: var(--ink-muted);
+  color: var(--mute);
 }
 
 .notice-line > svg {
@@ -247,9 +679,9 @@
   flex-direction: column;
   gap: 13px;
   padding: 16px;
-  background: var(--card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--line-card);
+  background: var(--raised);
+  border: 1.5px dashed var(--mute);
+  border-radius: 20px;
 }
 
 .ask-head {
@@ -264,8 +696,8 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  color: var(--ink-soft);
-  background: var(--wash-hover);
+  color: var(--ink);
+  background: var(--well);
   border-radius: 50%;
 }
 
@@ -275,14 +707,14 @@
 }
 
 .ask-words h2 {
-  font: var(--type-h3);
-  letter-spacing: var(--track-h3);
+  font: 600 15px / 21px var(--font-sans);
+  letter-spacing: -0.01em;
 }
 
 /* As it was written: what a yes sends has lines of its own, and a long word must not run off. */
 .ask-words p {
   font: 400 13px / 18px var(--font-sans);
-  color: var(--ink-muted);
+  color: var(--mute);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -293,7 +725,7 @@
   font: var(--type-code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: var(--wash-soft);
+  background: var(--well);
   border-radius: var(--radius-box);
 }
 
@@ -310,53 +742,56 @@
 }
 
 /* Menus: a list of things to do, or a list to search and pick one from. Nothing dims behind them. */
-.popup {
-  z-index: 40;
+.menu,
+.pop {
+  color: var(--ink);
+  background: var(--pop);
+  border-radius: 13px;
   outline: 0;
+  -webkit-backdrop-filter: var(--blur-pop);
+  backdrop-filter: var(--blur-pop);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 16px 44px var(--drop);
+  transform-origin: var(--transform-origin);
 }
 
 .menu {
   padding: 5px;
-  font: var(--type-label);
-  color: var(--ink);
-  background: var(--menu);
-  border-radius: 12px;
-  outline: 0;
-  box-shadow: var(--line-float);
-  transform-origin: var(--transform-origin);
+  font: 500 14px / 20px var(--font-sans);
 }
 
-:is(.menu, .question) {
-  --ink-muted: var(--ink-on-frost);
-  --ink-faint: var(--ink-on-frost);
-  -webkit-backdrop-filter: var(--blur-pop);
-  backdrop-filter: var(--blur-pop);
+/* A pop-over with more in it than rows. */
+.pop {
+  padding: 14px;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 50px var(--dim);
 }
 
 .menu-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: 32px;
   padding: 0 9px;
-  border-radius: var(--radius-field);
+  border-radius: 8px;
   outline: 0;
-  cursor: default;
 }
 
-.menu-row > .icon,
+.menu-row > .icon:first-child,
 .menu-more,
-.menu-search,
 .menu-none {
-  color: var(--ink-muted);
+  color: var(--mute);
 }
 
 .menu-row[data-highlighted] {
-  background: var(--wash-hover);
+  background: var(--hover);
 }
 
 .menu-row:active {
-  background: var(--wash-strong);
+  background: var(--on);
 }
 
 /* In a searched list the box keeps the focus, so the row the arrow keys reach wears the ring. */
@@ -380,49 +815,44 @@
 
 .menu-heading {
   padding: 4px 9px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
+  font: 600 12px / 16px var(--font-sans);
+  color: var(--mute);
 }
 
 .menu-tick {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 .menu-rule {
   height: 1px;
   margin: 5px 9px;
-  background: #ffffff14;
+  background: var(--line);
 }
 
+/* The find line reaches the menu's edges, whatever room the rows have. */
 .menu-search {
+  --find: 14px;
+
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  padding: 0 9px;
+  height: 38px;
+  margin: -5px -5px 5px;
+  padding: 0 12px;
+  color: var(--mute);
+  border-bottom: 1px solid var(--line);
 }
 
-.menu-search input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  color: var(--ink);
-  background: none;
-  border: 0;
-  outline: none;
-}
-
-/* Five rows, as drawn; the rest scroll. */
 .menu-list {
-  max-height: min(140px, var(--available-height));
+  max-height: min(258px, var(--available-height));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .menu-none:not(:empty) {
-  padding: 5px 9px;
+  padding: 6px 9px;
 }
 
 /* The question: one choice, with everything behind it dimmed. */
@@ -439,27 +869,34 @@
   z-index: 40;
   display: flex;
   flex-direction: column;
-  width: min(380px, calc(100vw - 32px));
+  width: min(400px, calc(100vw - 32px));
   height: fit-content;
   max-height: calc(100dvh - 32px);
   margin: auto;
-  padding: 20px;
+  padding: 22px;
   overflow-y: auto;
-  font: 400 13px / 18px var(--font-sans);
-  background: var(--question);
-  border-radius: var(--radius-card);
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--ink);
+  background: var(--pop);
+  border-radius: 20px;
   outline: 0;
-  box-shadow: var(--line-float);
+  -webkit-backdrop-filter: var(--blur-pop);
+  backdrop-filter: var(--blur-pop);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 30px 80px var(--drop);
 }
 
 .question h2 {
-  font: var(--type-h3);
-  letter-spacing: var(--track-h3);
+  font: 700 18px / 24px var(--font-sans);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 .question-line {
-  margin-top: 4px;
-  color: var(--ink-muted);
+  margin-top: 8px;
+  color: var(--soft);
+  text-wrap: pretty;
 }
 
 .question-facts {
@@ -470,7 +907,7 @@
 }
 
 .question-facts dt {
-  color: var(--ink-muted);
+  color: var(--mute);
 }
 
 .question-facts dd {
@@ -482,12 +919,7 @@
   flex-direction: column;
   gap: 6px;
   margin-top: 14px;
-  color: var(--ink-muted);
-}
-
-.question .field {
-  height: 32px;
-  border-radius: var(--radius-field);
+  color: var(--mute);
 }
 
 .question-buttons {
@@ -497,13 +929,48 @@
   margin-top: 20px;
 }
 
-/* Until the word is typed the button keeps its own weight, so nothing moves when it lights up. */
-.question-buttons .btn.waiting {
-  font-weight: 600;
+/* What was done, and the way back from it. sonner moves and times them; it brings no look here. */
+.toasts {
+  --width: max-content;
+
+  z-index: 60;
+}
+
+/* In the middle of the page and not of the window: whoever draws a sidebar says how far that is. */
+.toasts[data-sonner-toaster][data-x-position="center"] {
+  left: calc(50% + var(--toast-shift, 0px));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 46px;
+  padding: 0 18px;
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--page);
+  white-space: nowrap;
+  background: var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px var(--drop);
+}
+
+.toast:has(.toast-undo) {
+  padding-right: 7px;
+}
+
+.toast-undo {
+  height: 32px;
+  padding: 0 14px;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--ink);
+  background: var(--page);
+  border: 0;
+  border-radius: var(--radius-pill);
 }
 
 /* A chart in a reply or a document. Its four colours stay apart for colour-blind people too, and
-   stand 3:1 on the card and on white. */
+   stand 3:1 on the card in both looks. */
 .chart {
   display: flex;
   flex-direction: column;
@@ -513,13 +980,13 @@
   min-height: 320px;
   margin: 0;
   padding: 14px 16px 10px;
-  background: var(--card);
-  border-radius: var(--radius-card);
-  box-shadow: var(--line-card);
+  background: var(--raised);
+  border-radius: 18px;
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .chart [data-series="0"] {
-  --series: #1d64cc;
+  --series: #3b7ee0;
 }
 
 .chart [data-series="1"] {
@@ -528,7 +995,7 @@
 }
 
 .chart [data-series="2"] {
-  --series: #c1335e;
+  --series: #d9466f;
   --dash: 2 3;
 }
 
@@ -667,38 +1134,97 @@ figure.chart :is(td, thead th) {
   white-space: nowrap;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .composer-ask .btn {
-    transition: none;
-  }
-}
-
 /* Motion, only for those who have not asked for less. */
 @media (prefers-reduced-motion: no-preference) {
-  .btn:not(:disabled, .waiting):active,
-  .icon-button:not(:disabled):active {
+  :is(.btn, .cap, .icon-button, .segment, .pick, .tabs-tab) {
+    transition:
+      background-color 0.16s ease,
+      box-shadow 0.16s ease,
+      color 0.16s ease,
+      opacity 0.16s ease,
+      scale 0.16s ease;
+  }
+
+  /* It gives way as it is pressed, not once it is let go. */
+  :is(.btn, .cap, .icon-button, .segment, .pick):not(:disabled, .waiting):active {
+    scale: 0.985;
+  }
+
+  .cap-ball {
+    transition: scale 0.2s var(--ease-out);
+  }
+
+  .cap:hover > .cap-ball {
+    scale: 1.06;
+  }
+
+  /* What pops up is there at once: it only comes to rest. */
+  .menu,
+  .pop {
+    transition:
+      opacity 0.14s ease-out,
+      scale 0.14s ease-out;
+  }
+
+  :is(.menu, .pop):is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
     scale: 0.97;
   }
 
-  .menu {
+  .tip {
     transition:
-      opacity 0.14s var(--ease-out),
-      scale 0.14s var(--ease-out);
+      opacity 0.14s ease,
+      translate 0.14s ease;
   }
 
-  .question,
-  .dim {
-    transition:
-      opacity 0.18s var(--ease-out),
-      scale 0.18s var(--ease-out);
-  }
-
-  :is(.menu, .question, .dim):is([data-starting-style], [data-ending-style]) {
+  .tip:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
   }
 
-  :is(.menu, .question):is([data-starting-style], [data-ending-style]) {
-    scale: 0.97;
+  .tip[data-side="top"]:is([data-starting-style], [data-ending-style]) {
+    translate: 0 5px;
+  }
+
+  .tip[data-side="left"]:is([data-starting-style], [data-ending-style]) {
+    translate: 5px 0;
+  }
+
+  /* From one tip to the next there is nothing to come up again. */
+  .tip[data-instant] {
+    transition: none;
+  }
+
+  .dim {
+    transition: opacity 0.22s ease-out;
+  }
+
+  .question {
+    transition:
+      opacity 0.22s var(--ease-out),
+      translate 0.22s var(--ease-out);
+  }
+
+  :is(.question, .dim):is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+
+  .question[data-starting-style] {
+    translate: 0 10px;
+  }
+
+  .ring {
+    animation: spin 2.4s linear infinite;
+  }
+
+  .progress-done {
+    transition: width 0.42s var(--ease-out);
+  }
+
+  .tabs-thumb {
+    transition:
+      transform 0.28s var(--ease-out),
+      left 0.28s var(--ease-out),
+      width 0.28s var(--ease-out);
   }
 
   .loading::before {
@@ -725,8 +1251,8 @@ figure.chart :is(td, thead th) {
   .switch,
   .switch-knob {
     transition:
-      background-color 0.15s ease,
-      translate 0.15s ease;
+      background-color 0.2s ease,
+      transform 0.2s var(--ease-out);
   }
 
   @keyframes shimmer {

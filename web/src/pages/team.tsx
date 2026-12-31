@@ -26,6 +26,7 @@ import {
 import { cityOf } from "../day.tsx";
 import { Menu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
+import { initial } from "../parts/people.tsx";
 import { Question } from "../question.tsx";
 import {
   Button,
@@ -52,10 +53,6 @@ export const roleLabel = (role: Role | string): string =>
 
 export const memberDisplayName = (member: Pick<TeamMember, "displayName" | "email">): string =>
   member.displayName.trim() || member.email || "Unnamed";
-
-/** What stands in someone's face: the first of their name, whole where that is an emoji. */
-export const initial = (name: string) =>
-  [...new Intl.Segmenter().segment(name)][0]?.segment.toUpperCase();
 
 /** Each one's colour, by when they joined, so everyone sees one person in one colour everywhere. */
 export const tones = (team: readonly TeamMember[]) =>
