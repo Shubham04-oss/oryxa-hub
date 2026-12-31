@@ -56,6 +56,11 @@
   position: relative;
 }
 
+/* With the title of a job, which may be one long word. */
+.deck + .caption {
+  overflow-wrap: anywhere;
+}
+
 .deck > .ask {
   position: relative;
   z-index: 1;

@@ -56,8 +56,10 @@ export type Agents = {
   open: AgentView;
   /** The one a conversation is with, and not `ready` until that is known. */
   of(chatId?: string): AgentView;
-  /** Notes whom a conversation is with, for one the list does not have. */
-  learn(chatId: string, agent?: string): void;
+  /** Notes whom a conversation is with, for one the list does not have, and what it is called. */
+  learn(chatId: string, agent?: string, title?: string): void;
+  /** What the open conversation is called, where the list does not have it. */
+  title?: string;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** It is the main chat, and shows the start page: nothing that was said in it. */
@@ -206,14 +208,16 @@ export function AgentsProvider(props: {
 
   // Kept for each: the address changes a moment before the page does, and what waits in the
   // conversation that is going must not be taken for the next one's.
-  const [told, setTold] = useState<Readonly<Record<string, string | undefined>>>({});
+  const [told, setTold] = useState<Readonly<Record<string, { agent?: string; title?: string }>>>(
+    {},
+  );
   const learn = useCallback(
-    (chatId: string, agent?: string) =>
-      setTold((now) => (agent || !(chatId in now) ? { ...now, [chatId]: agent } : now)),
+    (chatId: string, agent?: string, title?: string) =>
+      setTold((now) => (agent || !(chatId in now) ? { ...now, [chatId]: { agent, title } } : now)),
     [],
   );
   const chat = useOpenChat();
-  if (chat.id && chat.agent && !told[chat.id]) learn(chat.id, chat.agent);
+  if (chat.id && chat.agent && !told[chat.id]?.agent) learn(chat.id, chat.agent);
   const { id: chatId, isStart } = chat;
   const value = useMemo<Agents>(() => {
     const characters = charactersOf(rows ?? []);
@@ -239,7 +243,8 @@ export function AgentsProvider(props: {
     const owner = (agent?: string) =>
       all ? (all.find(({ id }) => id === agent) ?? all.find(({ main }) => main))?.id : agent;
     const of = (chatId?: string): AgentView => {
-      const wanted = chatId && (chats?.find(({ id }) => id === chatId)?.agent ?? told[chatId]);
+      const wanted =
+        chatId && (chats?.find(({ id }) => id === chatId)?.agent ?? told[chatId]?.agent);
       const unsure = chatId !== undefined && !wanted && !chats && !(chatId in told);
       const known = !unsure && all?.find(({ id }) => id === owner(wanted));
       return (
@@ -260,7 +265,9 @@ export function AgentsProvider(props: {
         }
       );
     };
-    return { all, open: of(chatId), of, learn, chatId, isStart, owner, add, justMade, remove };
+    const title = chatId && told[chatId]?.title;
+    const open = of(chatId);
+    return { all, open, of, learn, title, chatId, isStart, owner, add, justMade, remove };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }

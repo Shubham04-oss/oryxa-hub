@@ -193,6 +193,70 @@
   margin-top: 16px;
 }
 
+/* A job's card, its edge dashed until it has ended. */
+.job[data-open] {
+  padding: 15px;
+  border: 1px dashed var(--ink-faint);
+  box-shadow: none;
+}
+
+.job-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  justify-content: space-between;
+}
+
+.job-head > .ask-words {
+  flex: 1 1 200px;
+}
+
+/* With what it does now, which may be a long command, on the one line. */
+.job-line {
+  display: flex;
+  gap: 4px;
+}
+
+.job-buttons,
+.job-documents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* What it asks is a part of it, not a card in a card. */
+.job .ask {
+  padding: 13px 0 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 #ffffff14;
+}
+
+.job-documents {
+  margin: 0;
+  padding: 0;
+  font: var(--type-label);
+  list-style: none;
+}
+
+.job-documents > li,
+.job-document {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* From a job's own chat. */
+.job-back {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+}
+
 .message-body {
   display: flex;
   flex-direction: column;
@@ -795,6 +859,21 @@ a.tool-call {
   position: absolute;
   right: 16px;
   bottom: 19px;
+}
+
+/* The same question above the message box, where it can't scroll out of sight. */
+.job-ask {
+  background: var(--card);
+  border: 1px dashed var(--ink-faint);
+  border-radius: var(--radius-card);
+}
+
+.job-ask > .caption {
+  padding: 10px 16px 0;
+}
+
+.job-ask > .composer-ask > .ask {
+  box-shadow: none;
 }
 
 .composer-files {

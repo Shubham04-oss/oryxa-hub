@@ -23,6 +23,9 @@ export type SavedChat = {
   agent?: string;
   /** eve's sessions before this one, oldest first: only the main chat has more than one. */
   earlier?: readonly string[];
+  /** Of a job's own chat, which is on no list: its title, and the chat that asked for it. */
+  title?: string;
+  askedIn?: string;
 };
 
 const listeners = new Set<() => void>();
@@ -106,14 +109,17 @@ export function newChatId(): string {
 
 type OneChat = {
   id: string;
+  title: string;
+  askedIn?: string;
   session: string | null;
   agent?: string;
   main?: true;
   earlier?: readonly string[];
 };
 
-const savedOf = ({ session, agent, main, earlier = [] }: OneChat): SavedChat => ({
+const savedOf = ({ session, agent, main, earlier = [], title, askedIn }: OneChat): SavedChat => ({
   agent,
+  ...(askedIn && { title, askedIn }),
   // From the start: eve replays the whole conversation.
   ...(session && { session: { sessionId: session, streamIndex: 0 } }),
   ...(main && { earlier }),

@@ -2,9 +2,14 @@
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { inWords, Questions } from "../choice.tsx";
-import { frameChanged, useTimeZone } from "../data/frame.ts";
-import { answer, type DecidedItem, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { useTimeZone } from "../data/frame.ts";
+import {
+  type DecidedItem,
+  type Inbox,
+  loadInbox,
+  type OpenItem,
+  useAnswers,
+} from "../data/inbox.ts";
 import { datesIn } from "../data/settings.ts";
 import { useFocusKept } from "../panel.tsx";
 import { actLabel } from "../tool-row.tsx";
@@ -19,29 +24,7 @@ import {
   useHeld,
   waited,
 } from "../ui.tsx";
-import { type Asked, PromptCard, wordsOf } from "./chat.tsx";
-
-/**
- * Answering, shared by Inbox and the day under a new chat: busy while sending, then the list and the
- * count follow.
- */
-export function useAnswers(refresh: () => void) {
-  const [states, setStates] = useState<Record<string, AnswerState>>({});
-  const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));
-  const respond = (item: OpenItem, given: Answer) => {
-    const { id } = item;
-    set(id, "sending");
-    answer(item, given).then(
-      (result) => {
-        set(id, result === "already" ? "already" : "sent");
-        refresh();
-        frameChanged();
-      },
-      () => set(id, "failed"),
-    );
-  };
-  return { states, respond };
-}
+import { askedBy, ItemQuestion, wordsOf } from "./chat.tsx";
 
 /**
  * The item in front: the one picked, or else the newest. It stays until it is gone, so a newer one
@@ -62,12 +45,6 @@ export function useKeyboardKept() {
   return [place, useFocusKept(() => place.current?.focus())] as const;
 }
 
-/** An item as the chat has it, so both say the same. */
-const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem): Asked => ({
-  request: { kind, title: title || undefined, prompt, options, allowFreeform: freeform },
-  call: tool ? { callId: id, name: tool } : undefined,
-});
-
 /** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
 const chosen = ({ choice, tool }: DecidedItem) =>
   tool === "ask_question" ? choice : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
@@ -83,24 +60,19 @@ export function OpenItemCard(props: {
   onAnswer: (answer: Answer) => void;
 }) {
   const { item } = props;
+  // A job's card is in the chat that asked for it.
+  const chat = item.job?.askedIn ?? item.conversationId;
   const held = useHeld(props.moved);
   return (
     <div className="section">
       <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} {...held}>
-        {item.ask ? (
-          <Questions
-            asks={item.ask.questions}
-            state={props.state}
-            onAnswer={(said) => props.onAnswer({ text: inWords(item.ask?.questions ?? [], said) })}
-          />
-        ) : (
-          <PromptCard prompt={askedBy(item)} state={props.state} onAnswer={props.onAnswer} />
-        )}
+        <ItemQuestion item={item} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
+        {item.job && `For “${item.job.title}”. `}
         {props.state !== "already" && `Waiting ${waited(item.since)}. `}
-        {item.conversationId && (
-          <Link to="/chat/$id" params={{ id: item.conversationId }} className="see-all">
+        {chat && (
+          <Link to="/chat/$id" params={{ id: chat }} className="see-all">
             Open the chat
           </Link>
         )}
