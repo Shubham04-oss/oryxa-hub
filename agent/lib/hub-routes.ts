@@ -55,7 +55,9 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
+import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
@@ -1317,13 +1319,15 @@ export function hubHandlers(
         throw refuse(400, "invalid_prompt", "The hub does not take that prompt notice.");
       const closed = lookupPromptClosed(person, request.headers.get(MAC_HEADER), data);
       if (closed === false) throw noMac();
-      if (!closed) return answer(200, { ok: true });
+      const session = closed ? undefined : await sessionOfPrompt(person, data.call);
+      const token = closed ? closed.token : session && macPromptToken(session, data.call);
+      if (!token) return answer(200, { ok: true });
       // Retry briefly in case this notice beat runMacPrompt registering its hook by a few milliseconds;
       // only clear tracking once resumeHook succeeds, otherwise return 503 so the Mac retries.
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
-          await resumeHook(closed.token, { reason: data.reason });
-          closed.clear();
+          await resumeHook(token, { reason: data.reason });
+          closed?.clear();
           return answer(200, { ok: true });
         } catch {
           if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));

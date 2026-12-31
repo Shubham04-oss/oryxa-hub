@@ -2,6 +2,8 @@
 import { openInteractions } from "eve/events";
 import type { Session } from "eve/sessions";
 import { resumeHook } from "eve/workflow/api";
+import type { Person } from "#lib/auth-person.ts";
+import { transaction } from "#lib/db.ts";
 import { MAC_PROMPT_TOOL, macPromptInputSchema, macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { viewOf } from "#lib/session-view.ts";
 
@@ -43,3 +45,15 @@ export async function closePrompts(
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+/** Where this call of their Mac's waits, by the card it has in their Inbox: after a restart nothing else says. */
+export const sessionOfPrompt = async (person: Person, call: string): Promise<string | undefined> =>
+  (
+    await transaction(person, (query) =>
+      query<{ session: string }>(
+        `select session_id as session from inbox_item
+          where status = 'open' and tool_name = $1 and tool_input->>'call' = $2`,
+        [MAC_PROMPT_TOOL, call],
+      ),
+    )
+  )[0]?.session;

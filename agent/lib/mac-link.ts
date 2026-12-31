@@ -540,11 +540,12 @@ function tellToStop(link: LiveLink, turn: string) {
 
 /**
  * A turn is over. If its agent on the Mac still waits for an answer, none is coming: the turn was
- * stopped while the person was asked, or they went on in the cloud.
+ * stopped while the person was asked, or they went on in the cloud. Of a turn from before a restart this
+ * hub knows no such thing, so the Mac is told of every one that `wasCut`.
  */
-export function turnOver(person: Owner, turn: string) {
-  const link = links.get(keyOf(person));
-  if (!link?.called.delete(turn)) return;
+export function turnOver(person: Owner, turn: string, wasCut = false) {
+  const link = wasCut ? linkOf(person) : links.get(keyOf(person));
+  if (!link || !(link.called.delete(turn) || (wasCut && !link.known.has(turn)))) return;
   const owner = keyOf(person);
   for (const [key, entry] of openPrompts) {
     if (entry.owner === owner && entry.turn === turn) openPrompts.delete(key);
