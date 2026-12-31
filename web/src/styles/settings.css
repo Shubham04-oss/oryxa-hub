@@ -560,7 +560,7 @@
 /* The steps have 152 of it, however many an app has. */
 .set-row .seat-steps {
   gap: 3px;
-  width: 215px;
+  width: 214.6px;
   margin: 0;
 }
 

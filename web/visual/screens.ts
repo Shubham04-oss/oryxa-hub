@@ -737,9 +737,16 @@ const screens: Record<string, Screen> = {
   },
   SetModelsThird: {
     path: "/settings?tab=models",
-    world: mac({ checks: { ...usual.mac.checks, codex: { status: "ready" } } }),
+    // Codex as the one that says less, as only Claude and Codex are offered.
+    world: {
+      ...mac({
+        checks: { ...usual.mac.checks, codex: { status: "ready" } },
+        models: { ...usual.mac.models, codex: [{ id: "auto", name: "Auto", efforts: [] }] },
+      }),
+      seat: { seat: "codex", work: "mac" },
+    },
     buttons: SIDE,
-    later: "a third app: the page knows Claude and Codex, and the drawing has Gemini",
+    later: "a third app: the drawing has Gemini, which is not offered",
   },
   SetMemory: { path: "/settings?tab=memory", buttons: SIDE },
   SetMemoryEdit: {
