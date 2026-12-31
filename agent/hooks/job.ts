@@ -1,4 +1,4 @@
-import { openInteractions, turn } from "eve/events";
+import { activeTurn, openInteractions, turn } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import {
@@ -97,7 +97,13 @@ export default defineHook({
       const now = Date.now();
       if (now - (heard.get(ctx.session.id) ?? 0) < HEARD_MS) return;
       heard.set(ctx.session.id, now);
-      return keep(ctx, heardOf);
+      return keep(ctx, async (person, session) => {
+        if ((await heardOf(person, session)).length) return;
+        // A hub that went down in the middle of a stop had not told eve, which goes on with it.
+        const going = activeTurn(ctx.view);
+        if (going && isOfJob(ctx.view, going) && (await isStopped(person, session)))
+          ctx.cancel("stopped");
+      });
     },
   },
 });

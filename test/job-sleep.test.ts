@@ -145,6 +145,50 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     assert.match(await jobs.told(NOTES), /\nThree new ones\.\n/);
   });
 
+  it("one that was stopped while it paused stays so, whatever its Mac still says", async () => {
+    const task = await jobs.run(NOTES);
+    await jobs.mac.tell(task, [...half]);
+    await jobs.sleep();
+    const { id } = await jobs.jobIs(NOTES, { state: "paused" });
+    const stopped = await jobs.hub.post("jobs/stop", { id });
+    assert.deepEqual(await stopped.json(), { ok: true, stopped: [id] });
+    await jobs.wake();
+    assert.equal(await jobs.mac.tell(task, [...rest(" are sorted.")], 2), 200);
+    await jobs.nothingComes("it was stopped");
+    await jobs.jobIs(NOTES, { state: "stopped", why: null });
+  });
+
+  it("one that is in line begins once a Mac is there", async () => {
+    const asked = await jobs.asks("Look for trains, then sleep");
+    await jobs.mac.leave();
+    // The reply pauses, so nothing more is asked of it. Its job was put in line without a Mac.
+    const main = await jobs.main();
+    await jobs.hub.db.superuser(
+      `with own as (select org_id, person_id from conversation where id = '${main.id}'),
+            chat as (insert into conversation (org_id, person_id, id, title, kind)
+                     select org_id, person_id, gen_random_uuid(), 'Trains', 'job' from own
+                     returning org_id, person_id, id)
+       insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work, brief)
+       select org_id, person_id, id, '${main.id}', 'in_line', 'claude', 'mac',
+              'Find a train.' || chr(30) || 'Look for trains' from chat`,
+    );
+    await jobs.wake();
+    const again = await jobs.mac.next("the paused step again");
+    assert.equal(again.turn, asked.turn);
+    const work = await jobs.mac.next("the job");
+    assert.equal(work.session, (await jobs.jobIs("Trains", { state: "working" })).session);
+    assert.deepEqual(
+      work.history.map(({ who, text }) => [who, text]),
+      [
+        ["person", "Look for trains"],
+        ["agent", "From the main agent:\n\nFind a train."],
+      ],
+    );
+    await jobs.mac.say(again, "On it.");
+    await jobs.mac.say(work, "At nine.");
+    await jobs.told("Trains");
+  });
+
   it("one whose Mac app was opened anew has broken off, and that is told", async () => {
     const task = await jobs.run(NOTES);
     await jobs.mac.tell(task, [...half]);

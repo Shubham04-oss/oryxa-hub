@@ -110,6 +110,61 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     assert.match(await jobs.told(NOTES), /their Mac was away for over a day">\nHalf of them\n/);
   });
 
+  it("what was stopped stays so over a restart, and what is in line begins once", async () => {
+    // Paused, so that eve has nothing to go on with, and only their Mac still speaks of it.
+    const task = await jobs.run(NOTES);
+    await jobs.mac.tell(task, [{ type: "text", text: "Half of them" }]);
+    await jobs.sleep();
+    const { id } = await jobs.jobIs(NOTES, { state: "paused" });
+    assert.equal((await jobs.hub.post("jobs/stop", { id })).status, 200);
+    await jobs.restart();
+    await jobs.wake();
+    const late = [
+      { type: "text", text: " are sorted." },
+      { type: "end", end: "done" },
+    ] as const;
+    assert.equal(await jobs.mac.tell(task, [...late], 2), 200);
+    await jobs.nothingComes("it was stopped");
+    await jobs.jobIs(NOTES, { state: "stopped" });
+
+    let step: { turn: string; at: number } = await jobs.asks("Four things");
+    for (const title of ["One", "Two", "Three", "Four"]) {
+      step = await jobs.call(step, "jobs", { action: "start", title, brief: "Do it." });
+      if (title !== "Four") await jobs.mac.next(title);
+    }
+    await jobs.mac.say(step, "On three of them.");
+    await jobs.nothingComes("the fourth waits in line");
+    // The hub went down with the stop, before eve was told of it.
+    await jobs.restart(() =>
+      sql(
+        "update job set state = 'stopped' where conversation_id = (select id from conversation where title = 'One')",
+      ),
+    );
+    await jobs.jobIs("Four", { state: "in_line" });
+    await jobs.wake();
+    const works = ["Two", "Three", "Four"];
+    for (let left = works.length; left > 0; ) {
+      const turn = await jobs.mac.next("what goes on, and the one in line");
+      if (turn.session === (await jobs.jobOf("One")).session) continue;
+      left--;
+      await jobs.mac.say(turn, "Done it.");
+    }
+    let given = "";
+    while (!works.every((title) => given.includes(`"${title}"`))) {
+      const told = await jobs.mac.next("the main chat to be told");
+      given += resultsIn(told);
+      await jobs.mac.say(told, "Told.");
+    }
+    assert.ok(!given.includes('"One"'));
+    for (const title of works) await jobs.isTold(title);
+    const { session } = await jobs.jobIs("One", { state: "stopped" });
+    const last = (await jobs.hub.facts(session)).at(-1) as { type: string; data: object };
+    assert.deepEqual(
+      [last.type, "outcome" in last.data && last.data.outcome],
+      ["turn.settled", "cancelled"],
+    );
+  });
+
   it("after an upgrade of eve the main chat hears of what broke off, and of another chat's", async () => {
     // As if another version had begun all that is there.
     const upgrade = () =>
