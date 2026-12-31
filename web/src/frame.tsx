@@ -403,6 +403,7 @@ export function FrameView(props: {
         name={name}
         inboxCount={openCount}
         stateOf={stateOf}
+        chats={chats}
         team={props.team}
         onSignOut={props.onSignOut}
       />

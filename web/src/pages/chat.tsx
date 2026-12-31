@@ -349,11 +349,12 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
 const isReminder = ({ parts: [first] }: EveMessage) =>
   first?.type === "text" && first.text.startsWith("\u2063Reminder:");
 
-/** How the hub's message with the results of jobs begins (`FROM_JOB`, agent/lib/session-view.ts). */
-const FROM_JOB = "From a job of theirs:";
-/** Without what the hub said to the agent: nothing here may take that for the person's words. */
+/** The hub's message to the agent with the results of jobs (`FROM_JOB`, agent/lib/session-view.ts). */
+const isHandOver = (message: EveMessage) =>
+  message.role === "user" && textOf(message).startsWith("\u2063From a job of theirs:");
+/** Without those: nothing here may take one for the person's words. */
 const withoutHandOvers = (messages: readonly EveMessage[]) =>
-  messages.filter((one) => one.role !== "user" || !textOf(one).startsWith(FROM_JOB));
+  messages.filter((one) => !isHandOver(one));
 
 /** All of one of eve's sessions as it stands, one that takes nothing more included. */
 const readSession = async (sessionId: string) =>
@@ -363,12 +364,15 @@ type Read = Awaited<ReturnType<typeof readSession>>;
 type Past = { id: string; messages?: readonly EveMessage[] };
 const pastOf = (id: string, { view, messages }: Read): Past => ({
   id,
-  messages: withoutTakenBack(withoutHandOvers(messages), takenBackIn(view), new Set()),
+  messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
 });
 /** How long the main chat has to last in one session before this page has the hub begin another. */
 const RENEWED_MS = 30_000;
 
-/** A reply that paused and its rest, which eve keeps as two turns, as the one reply they are. */
+/**
+ * The messages to show. A reply that paused and its rest, which eve keeps as two turns, are the one reply
+ * they are. What the hub said to the agent goes last: the reply to that is no rest of the one before.
+ */
 export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   const whole: EveMessage[] = [];
   for (const message of messages) {
@@ -387,7 +391,7 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
         : [...before, ...message.parts];
     whole[whole.length - 1] = { ...paused, parts };
   }
-  return whole;
+  return withoutHandOvers(whole);
 }
 
 /**
@@ -494,8 +498,9 @@ export function Conversation(props: {
       const said = messages.at(-1);
       if (withAsks(messages).open || (said && isReminder(said))) return;
       const title = `${other.name} is done`;
-      // eve's turn ids are a session's own.
-      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${last.turnId}` });
+      // eve's turn ids are a session's own, so with others before this one the hub adds how many (unseen.ts).
+      const turnId = past.length ? `${last.turnId}.${past.length}` : last.turnId;
+      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${turnId}` });
     },
   });
   // Until the hub has it, or something of it waits here.
@@ -569,16 +574,16 @@ export function Conversation(props: {
   }));
   // What eve was given and could not send, by its words: all of it is in the box again.
   const [returned, setReturned] = useState<readonly string[]>([]);
-  const shown = withoutHandOvers(agent.messages);
-  const messages = withoutTakenBack(
-    withoutReturned(shown, returned),
+  const shown = withoutTakenBack(
+    withoutReturned(agent.messages, returned),
     takenBackIn(agent.view),
     box.given,
   );
+  const messages = withoutHandOvers(shown);
   const viewRef = useRef(agent.view);
   viewRef.current = agent.view;
-  const shownRef = useRef(shown);
-  shownRef.current = shown;
+  const shownRef = useRef(agent.messages);
+  shownRef.current = withoutHandOvers(agent.messages);
   const sent = useRef<Sent>(undefined);
   const writing = () => writerOf(viewRef.current, sent.current);
   const writer = writing();
@@ -665,7 +670,14 @@ export function Conversation(props: {
       if (to !== over) {
         recorded.current = to;
         bringOver(to, whole);
-        setPast((all) => [...all, whole ? pastOf(over, whole) : { id: over }]);
+        // As the hub has them: other windows may have gone through more than one meanwhile.
+        const had = (all: readonly Past[], id: string) =>
+          all.find((one) => one.id === id) ?? { id };
+        setPast((all) =>
+          (now.earlier ?? []).map((id) =>
+            id === over && whole ? pastOf(id, whole) : had(all, id),
+          ),
+        );
       }
       if (left.current) return;
       // One that can't be read now says so as any other does.
@@ -718,13 +730,13 @@ export function Conversation(props: {
     );
   }, []);
   const [earlierIs, setEarlierIs] = useState<"idle" | "loading" | "failed">("idle");
+  const unread = past.findLast(({ messages }) => !messages);
   const readEarlier = () => {
-    const last = past.findLast(({ messages }) => !messages);
-    if (!last || earlierIs === "loading") return;
+    if (!unread || earlierIs === "loading") return;
     setEarlierIs("loading");
-    void authed(() => readSession(last.id)).then(
+    void authed(() => readSession(unread.id)).then(
       (whole) => {
-        setPast((all) => all.map((one) => (one.id === last.id ? pastOf(last.id, whole) : one)));
+        setPast((all) => all.map((one) => (one.id === unread.id ? pastOf(one.id, whole) : one)));
         setEarlierIs("idle");
       },
       () => setEarlierIs("failed"),
@@ -732,11 +744,14 @@ export function Conversation(props: {
   };
   // Nothing was said yet since eve's last update: the session before shows that it is the same chat.
   const isBare =
-    !start && agent.status === "idle" && !agent.messages.length && past.every((p) => !p.messages);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it turns out to be so.
+    agent.status === "idle" && !agent.messages.length && past.every((p) => !p.messages);
+  // Nor is one left out between two that are shown.
+  const isGap = past.some((p, at) => p.messages && past.slice(at).some((next) => !next.messages));
+  const byItself = !start && earlierIs === "idle" && (isBare || isGap) ? unread?.id : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each.
   useEffect(() => {
-    if (isBare) readEarlier();
-  }, [isBare]);
+    if (byItself) readEarlier();
+  }, [byItself]);
 
   const stopping = useRef<Promise<void>>(undefined);
   const [isStopping, setIsStopping] = useState(false);
@@ -990,6 +1005,10 @@ export function Conversation(props: {
     seat: answering(pickRef.current, writing()),
     work: pickRef.current.work,
   });
+  /** Something is said in the main chat, so it is open now. */
+  const leaveStart = () => {
+    if (start) void navigate({ to: "/chat/$id", params: { id }, replace: true });
+  };
   /** Sends a message, or keeps it here while the agent is off, or something else has to be over first. */
   const say = async (message: Message) => {
     const to = picked();
@@ -997,7 +1016,7 @@ export function Conversation(props: {
     // The start page takes one while the chat is still being read.
     const isReading = agent.status === "resuming";
     const later = off || held.length || stopping.current || isReading || (who && who !== to.seat);
-    if (start) void navigate({ to: "/chat/$id", params: { id }, replace: true });
+    leaveStart();
     setSendFailure(undefined);
     beginBox(person, id, box);
     box.put(() => ({ lost: [], maybeSent: false }));
@@ -1382,7 +1401,7 @@ export function Conversation(props: {
       <ChatView
         name={other.name}
         to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
-        messages={messages}
+        messages={shown}
         start={start}
         earlier={
           past.length > 0 && (
@@ -1527,6 +1546,7 @@ export function Conversation(props: {
           void navigate({ to: "/chat/$id", params: { id: next }, search: { agent: other.id } });
         }}
         onAnswer={(interactionId, answer) => {
+          leaveStart();
           setAnswers((a) => ({ ...a, [interactionId]: "sending" }));
           authed(() => agent.respond([{ interactionId, ...answer }])).then(
             () => setAnswers((a) => ({ ...a, [interactionId]: "idle" })),
@@ -1708,7 +1728,10 @@ function withoutTakenBack(
       .slice(at + 1)
       .some(
         (m) =>
-          m.role === "user" && !dropped.has(m.metadata?.turnId) && isIn(saidIn(message), saidIn(m)),
+          m.role === "user" &&
+          !isHandOver(m) &&
+          !dropped.has(m.metadata?.turnId) &&
+          isIn(saidIn(message), saidIn(m)),
       );
     if (isSaid) return [];
     return { ...message, metadata: { ...message.metadata, status: "failed" as const } };
