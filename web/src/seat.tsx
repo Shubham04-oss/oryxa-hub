@@ -3,7 +3,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   APPS,
   type App,
@@ -62,8 +62,15 @@ export function SeatPicker(props: SeatPickerProps) {
   const looks = useLooks(mac);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  // One that is not on this Mac is only looked at.
-  const [seen, setSeen] = useState<Seat>();
+  // One that is not on this Mac is only looked at, and picked once it is there: they pressed it.
+  const [seen, setSeen] = useState<App>();
+  const came = open && seen && looks[seen].status === "ready" ? seen : undefined;
+  const { onPick } = props;
+  useEffect(() => {
+    if (!came) return;
+    setSeen(undefined);
+    onPick(came, work);
+  }, [came, onPick, work]);
   const shown = seen ?? seat;
   const app = seat === "cloud" ? undefined : seat;
   const { models } = useOwn(mac, app, app && looks[app], false);

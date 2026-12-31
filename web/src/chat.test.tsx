@@ -1956,13 +1956,17 @@ describe("who answers", () => {
     expect(seatSays()).toBe(why);
   });
 
-  it("one that is not on this Mac is shown with what helps, and not picked", async () => {
-    onMac().check.mockResolvedValue({ status: "not_installed" } as never);
+  it("one that is not on this Mac is shown with what helps, and picked once it is there", async () => {
+    const mac = onMac();
+    mac.check.mockResolvedValue({ status: "not_installed" } as never);
     const { at } = await open();
     await pickSeat(at, "Our cloud", "Codex");
     expect(seatSays()).toBe("Codex isn’t on this Mac.");
     expect(document.querySelector(".seat-ways")?.textContent).toBe("Get CodexCheck again");
     expect(pill(at)).toBe("Our cloud");
+    mac.check.mockResolvedValue({ status: "ready" });
+    await press("button", "Check again");
+    expect([pill(at), seatSays()]).toEqual(["Codex", undefined]);
   });
 
   it("opens at once, though the Mac takes its time or will not say", async () => {
