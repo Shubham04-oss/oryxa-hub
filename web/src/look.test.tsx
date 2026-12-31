@@ -101,7 +101,7 @@ it("light says every colour that dark does", () => {
 });
 
 // The others join with the builder who redoes them.
-it.each(["ui", "parts", "frame", "tools"])("%s.css names colours and writes none out", (file) => {
+it.each(["ui", "parts", "frame", "tools", "box"])("%s.css names colours and writes none out", (file) => {
   const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");
   // A mask has no colour, only what it lets through, and the four of a chart are the chart's own.
   const own = lines.filter((line) => !/--series:|mask/.test(line));

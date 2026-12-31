@@ -317,7 +317,7 @@ export const FILES = {
     size: 12 * 1024,
   },
   lunch: { name: "Lunch wishes.pdf", type: "application/pdf", size: 40 * 1024 },
-  film: { name: "Walkthrough.mov", type: "video/quicktime", size: 41 * 1024 * 1024 },
+  film: { name: "Walkthrough.mov", type: "video/quicktime", size: 9 * 1024 * 1024 },
 } as const;
 /** One is booked. Files went both ways: hers with the first message, and two of Atlas's. */
 export const officeDone = chat([
