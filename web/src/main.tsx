@@ -15,6 +15,8 @@ import "./styles/ui.css";
 import "./styles/parts.css";
 import "./styles/frame.css";
 import "./styles/tools.css";
+import "./styles/agent.css";
+import "./styles/times.css";
 import "./styles/chat.css";
 import "./styles/shared.css";
 import "./styles/settings.css";

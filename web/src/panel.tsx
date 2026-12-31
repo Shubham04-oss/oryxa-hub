@@ -39,7 +39,7 @@ export type Who = { seat: Seat; work: Work; answers: boolean };
 export type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
 
 /** Places in the window that others draw into. */
-type Slot = "browser" | "box" | "above" | "beside" | "end" | "rail";
+type Slot = "browser" | "box" | "above" | "beside" | "end" | "rail" | "seat";
 
 export type Panel = {
   sides: Sides;

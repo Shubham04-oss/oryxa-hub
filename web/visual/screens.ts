@@ -92,6 +92,7 @@ const says = (words: string) => write(/^Message/, words);
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
+  await page.locator("[role=menu], [role=listbox]").first().waitFor();
   const role = (kind: string): Locator => page.getByRole(kind, { name });
   for (const kind of ["menuitemradio", "menuitem", "option"])
     if (await role(kind).count()) return role(kind).first().click();
@@ -542,7 +543,9 @@ const screens: Record<string, Screen> = {
   ToolAgentRule: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37") },
-    steps: then(tool("Atlas"), press(/^Before it changes something/)),
+    steps: then(tool("Atlas"), press(/^Before it changes something/), (page) =>
+      page.getByRole("radio", { name: "Do anything" }).click(),
+    ),
     buttons: BARE,
     later: TOOLS,
   },
@@ -585,6 +588,8 @@ const screens: Record<string, Screen> = {
       choose(/^Which day/, /^Friday/),
       write("What", "Tell me which invoices are due"),
       write("At", "16:00"),
+      // Off the row that lies where the menu was.
+      (page) => page.mouse.move(1, 1),
     ),
     buttons: BARE,
     later: TOOLS,

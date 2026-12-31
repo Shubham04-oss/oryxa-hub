@@ -279,19 +279,20 @@ describe("the agents", () => {
 
   it("what is typed about one is saved to it, though another is picked at once", async () => {
     await open({}, "/chat/c1?agent=s1", "agent");
-    const job = () => document.querySelector("aside label input") as HTMLInputElement;
-    await act(async () => job().focus());
+    const job = () => document.querySelector("aside [aria-label=Job] input") as HTMLInputElement;
+    await press("button", "Edit");
+    expect(document.activeElement).toBe(job());
     await type(job(), "Finds trains");
     await press("button", "Your agent Chief of staff", side());
-    expect(job().value).toBe("");
+    expect(job()).toBeNull();
     await act(async () => void (await new Promise((done) => setTimeout(done, 900))));
     expect(sent).toEqual(['PATCH s1 {"job":"Finds trains"}']);
   });
 
   it("says so when it did not save, though another is open by then", async () => {
     await open({}, "/chat/c1?agent=s1", "agent");
-    const job = () => document.querySelector("aside label input") as HTMLInputElement;
-    await act(async () => job().focus());
+    const job = () => document.querySelector("aside [aria-label=Job] input") as HTMLInputElement;
+    await press("button", "Edit");
     await type(job(), "Finds trains");
     refuses = "http_error";
     await act(async () => job().blur());
@@ -310,10 +311,11 @@ describe("the agents", () => {
 
   it("a question about one is not answered for another", async () => {
     await open({}, "/chat/c1?agent=s1", "agent");
-    await act(async () => document.querySelectorAll<HTMLElement>("[role=radio]")[1]?.click());
-    expect(document.body.textContent).toContain("Let it do anything?");
+    await press("button", "Before it changes something: Asks you first");
+    await press("radio", "Do anything");
+    expect(document.body.textContent).toContain("Let Scout do anything?");
     await act(async () => named("button", "Your agent Chief of staff", side())?.click());
-    expect(document.body.textContent).not.toContain("Let it do anything?");
+    expect(document.body.textContent).not.toContain("Let Scout do anything?");
     expect(sent).toEqual([]);
   });
 });
@@ -327,7 +329,8 @@ describe("what each is doing", () => {
   const waiting = (...items: ReturnType<typeof asks>[]) =>
     ready({ displayName: "Ada", inboxCount: items.length, waiting: items });
   const says = () => rows();
-  const inPanel = () => document.querySelector(".face-state")?.textContent;
+  /** After what it is for: "Chief of staff, ready". */
+  const inPanel = () => document.querySelector(".agent-state > :last-child")?.textContent?.slice(2);
   const drawn = (at: ParentNode | null) =>
     [...(at?.querySelectorAll("img[data-state]") ?? [])].map((el) => el.getAttribute("data-state"));
   const tell = (doing?: Panel["doing"], of = "c1") =>
@@ -339,13 +342,13 @@ describe("what each is doing", () => {
     await open({ chats, frame: waiting(asks("Scout", "c2")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Your agent Chief of staff", "Scout Needs your yes", "Ledger Off"]);
     expect(drawn(side())).toEqual(["Idle", "Needs you", "Off"]);
-    for (const [name, says, state] of [
-      ["Scout", "Needs your yes", "Needs you"],
-      ["Ledger", "Off", "Off"],
-      ["Your agent", "Chief of staff", "Idle"],
+    for (const [name, says, state, word] of [
+      ["Scout", "Needs your yes", "Needs you", "needs you"],
+      ["Ledger", "Off", "Off", "off"],
+      ["Your agent", "Chief of staff", "Idle", "ready"],
     ]) {
       await press("button", `${name} ${says}`, side());
-      expect([face(), inPanel()]).toEqual([name, state]);
+      expect([face(), inPanel()]).toEqual([name, word]);
       expect(drawn(document.querySelector("aside"))).toEqual([state]);
     }
   });
@@ -395,12 +398,12 @@ describe("what each is doing", () => {
     await open({ chats, frame: waiting(asks("Your agent", "c1")) }, "/chat/c1", "agent");
     // Until it has caught up, what the hub said last holds.
     expect(says()[0]).toBe("Your agent Needs your yes");
-    for (const [doing, word, line = word] of [
-      ["working", "Working"],
-      ["idle", "Idle", "Chief of staff"],
-      ["failed", "Did not work"],
-      ["waiting", "Needs you", "Needs your yes"],
-      [undefined, "Needs you", "Needs your yes"],
+    for (const [doing, word, line] of [
+      ["working", "working", "Working"],
+      ["idle", "ready", "Chief of staff"],
+      ["failed", "did not work", "Did not work"],
+      ["waiting", "needs you", "Needs your yes"],
+      [undefined, "needs you", "Needs your yes"],
     ] as const) {
       await tell(doing);
       expect([says()[0], inPanel()]).toEqual([`Your agent ${line}`, word]);
@@ -417,7 +420,7 @@ describe("what each is doing", () => {
     // The address is there already, and the page is still the one before.
     await tell("working", "c1");
     expect(says()).toEqual(["Your agent Working", "Scout Finds things"]);
-    expect(inPanel()).toBe("Idle");
+    expect(inPanel()).toBe("ready");
   });
 
   const busy = (...working: { agent: string; conversationId: string | null }[]) =>
@@ -430,7 +433,7 @@ describe("what each is doing", () => {
     expect(says()).toEqual(["Your agent Chief of staff", "Scout Working"]);
     expect(drawn(side())).toEqual(["Idle", "Working"]);
     await press("button", "Scout Working", side());
-    expect(inPanel()).toBe("Working");
+    expect(inPanel()).toBe("working");
     document.body.replaceChildren();
     // The main one goes on with the chats of one that was removed.
     await open(
@@ -449,25 +452,20 @@ describe("what each is doing", () => {
     expect(says()[1]).toBe("Scout Off");
   });
 
-  it("a ring turns on the row of one that works, and its picture moves on its own page", async () => {
+  it("a ring turns on the row of one that works, and its stamp shows it at work on its own page", async () => {
     const rings = () =>
       [...side().querySelectorAll(".ring")].map((el) => el.closest("li")?.textContent);
-    const moving = (at: ParentNode | null) =>
-      [...(at?.querySelectorAll(".nod, .bob") ?? [])].map((el) => [
-        el.className,
-        el.getAttribute("data-state"),
-      ]);
     const aside = () => document.querySelector("aside");
     const chats = [chat("c1", "a1"), chat("c2", "s1")];
     const frame = busy({ agent: "s1", conversationId: "c2" });
     await open({ chats, frame }, "/chat/c1", "agent");
     expect(rings()).toEqual(["Scout Working"]);
-    expect(moving(aside())).toEqual([]);
+    expect(drawn(aside())).toEqual(["Idle"]);
     await press("button", "Scout Working", side());
-    expect(moving(aside())).toEqual([["mascot nod", "Working"]]);
+    expect(drawn(aside())).toEqual(["Working"]);
     document.body.replaceChildren();
     await open({ chats, frame, reachable: false }, "/chat/c1", "agent");
-    expect([rings(), moving(document)]).toEqual([[], []]);
+    expect([rings(), drawn(aside())]).toEqual([[], ["Cannot be reached"]]);
   });
 
   it("the open chat hears first that its reply is over, and speaks for itself alone", async () => {
@@ -476,7 +474,7 @@ describe("what each is doing", () => {
     // Until it has caught up, what the hub said last holds.
     expect(says()[0]).toBe("Your agent Working");
     await tell("idle");
-    expect([says()[0], inPanel()]).toEqual(["Your agent Chief of staff", "Idle"]);
+    expect([says()[0], inPanel()]).toEqual(["Your agent Chief of staff", "ready"]);
     await tell("failed");
     expect(says()[0]).toBe("Your agent Did not work");
     document.body.replaceChildren();
@@ -567,7 +565,7 @@ describe("what each is doing", () => {
     agents.push({ ...scout, id: "s3", name: "Ledger", state: "paused" });
     await open({ reachable: false, frame: waiting(asks("Scout", "old")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Your agent", "Scout", "Ledger"].map((n) => `${n} Cannot be reached`));
-    expect(inPanel()).toBe("Cannot be reached");
+    expect(inPanel()).toBe("cannot be reached");
   });
 });
 

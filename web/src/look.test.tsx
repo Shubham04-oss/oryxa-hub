@@ -101,12 +101,15 @@ it("light says every colour that dark does", () => {
 });
 
 // The others join with the builder who redoes them.
-it.each(["ui", "parts", "frame", "tools"])("%s.css names colours and writes none out", (file) => {
-  const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");
-  // A mask has no colour, only what it lets through, and the four of a chart are the chart's own.
-  const own = lines.filter((line) => !/--series:|mask/.test(line));
-  expect(own.filter((line) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(line))).toEqual([]);
-});
+it.each(["ui", "parts", "frame", "tools", "agent", "times"])(
+  "%s.css names colours and writes none out",
+  (file) => {
+    const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");
+    // A mask has no colour, only what it lets through, and the four of a chart are the chart's own.
+    const own = lines.filter((line) => !/--series:|mask/.test(line));
+    expect(own.filter((line) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(line))).toEqual([]);
+  },
+);
 
 /** A Mac that is light or dark, and an app on it that can follow a pick. */
 function mac({ light = false, follows = true }) {

@@ -2,26 +2,42 @@
 // what each agent is doing, as every place says it.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { useEffect, useId, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
+import {
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
+import { soonest } from "./data/schedules.ts";
+import { loadMyUsage } from "./data/usage.ts";
 import { type Draft, useDraft } from "./draft.ts";
+import { Popover } from "./menu.tsx";
 import { catchFocus, type Panel, ToolSheet, usePanel, useSlot } from "./panel.tsx";
+import { Drawing } from "./parts/drawing.tsx";
+import { TurnStamp } from "./parts/stamp.tsx";
 import { Question } from "./question.tsx";
 import type { Unseen } from "./seen.ts";
-import { Tools } from "./tools.tsx";
+import { useTabs } from "./tabs.tsx";
+import { isIdle, nameOf, Paper, showFirst, useSchedules, useWhose, whenWords } from "./times.tsx";
+import { Kit } from "./tools.tsx";
 import {
   type AgentState,
+  Button,
   Icon,
   IconButton,
   inView,
-  Mascot,
   Notice,
-  NotSaved,
   Switch,
+  useLoad,
+  Wrong,
 } from "./ui.tsx";
 
 /** What an agent is doing. When two are true, the one that the person has to know of. */
@@ -96,8 +112,7 @@ export function useAgentDrafts() {
   };
 }
 
-/** The agent of the open chat: who it is, what it may do, its job and what it can use. */
-// The drawn page of it (ToolAgent) is for who builds the tools: this has the parts of before, one under the other.
+/** The agent of the open chat: who it is, who answers, what it may do, what comes up and its job. */
 export function AgentTool(props: {
   drafts: ReturnType<typeof useAgentDrafts>;
   /** What the open conversation's agent is doing. */
@@ -105,7 +120,16 @@ export function AgentTool(props: {
 }) {
   const agent = useAgent();
   const { all } = useAgents();
+  const seat = useSlot("seat");
+  const removal = useRemoval();
   const { name, job, instructions } = props.drafts;
+  /** What did not save: whether it is on, or what it may do. */
+  const [failed, setFailed] = useState<string>();
+  const change = (next: Parameters<AgentView["change"]>[0]) =>
+    agent.change(next).then(
+      () => setFailed(undefined),
+      () => setFailed(agent.id),
+    );
   const unsaved = all?.find(({ id = "" }) =>
     [name, job, instructions].some((draft) => draft.elsewhere.includes(id)),
   )?.name;
@@ -120,20 +144,88 @@ export function AgentTool(props: {
   );
   return (
     <ToolSheet title="Your agent">
-      <aside className="panel" aria-label={agent.name}>
-        <Face agent={agent} state={props.state} name={name} />
+      <aside className="agent-page" aria-label={agent.name}>
         {unsaved && (
-          <p className="error panel-unsaved" role="alert">
+          <Wrong>
             {`Could not save what you wrote about ${unsaved}. Pick ${unsaved} to try again.`}
-          </p>
+          </Wrong>
         )}
         {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
-        <Permissions key={`may ${agent.id}`} agent={agent} />
-        <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
-        <Tools />
+        <Who key={`who ${agent.id}`} agent={agent} state={props.state} name={name}>
+          {agent.ready && (
+            <Switch
+              large
+              label={`${agent.name} is ${agent.off ? "off" : "on"}`}
+              on={!agent.off}
+              onChange={(on) => void change({ state: on ? "idle" : "paused" })}
+            />
+          )}
+        </Who>
+        <div className="agent-tiles">
+          {/* The open chat draws who answers here, as it knows (pages/chat.tsx). */}
+          <div className="agent-seat" ref={seat} />
+          <Rule
+            key={`may ${agent.id}`}
+            agent={agent}
+            onPick={(permission) => change({ permission })}
+          />
+        </div>
+        {failed !== undefined && failed === agent.id && <Wrong>Could not save. Try again.</Wrong>}
+        <ComingUp agent={agent} />
+        <Kit name={agent.name} />
+        <Job key={agent.id} agent={agent} job={job} instructions={instructions} />
+        {agent.ready && !agent.main && (
+          <div className="agent-foot">
+            <Button kind="danger-quiet" size={32} onClick={() => removal.ask(agent)}>
+              Remove <span className="cut">{agent.name}</span>
+            </Button>
+            {removal.failed && <Wrong>Could not remove it. Try again.</Wrong>}
+          </div>
+        )}
+        {removal.question}
       </aside>
     </ToolSheet>
   );
+}
+
+/** Asks before one is removed, and leaves its chat where that was open. */
+export function useRemoval() {
+  const { all, open, isStart, remove } = useAgents();
+  const { begin } = useTabs();
+  const { pathname } = useLocation();
+  const [leaving, setLeaving] = useState<AgentView>();
+  const [failed, setFailed] = useState(false);
+  const go = ({ id }: AgentView) => {
+    setLeaving(undefined);
+    if (!id) return;
+    // Its conversation goes on with the main agent, which is not what the person had open.
+    const isOpen = pathname.startsWith("/chat/") && !isStart && open.id === id;
+    remove(id).then(
+      () => (isOpen ? begin() : undefined),
+      () => setFailed(true),
+    );
+  };
+  return {
+    failed,
+    ask: (agent: AgentView) => {
+      setFailed(false);
+      setLeaving(agent);
+    },
+    question: leaving && (
+      <Question
+        title={`Remove ${leaving.name}?`}
+        facts={[
+          ["Now", "It stops, and leaves your list."],
+          ["Stays", `Its chats. ${all?.find(({ main }) => main)?.name} goes on with them.`],
+        ]}
+        no="Keep it"
+        yes="Remove"
+        danger
+        onNo={() => setLeaving(undefined)}
+        onYes={() => go(leaving)}
+      />
+    ),
+  };
 }
 
 /** The person's computer in the cloud. browser-pane.tsx draws it here, and knows who has it. */
@@ -147,10 +239,32 @@ export function ComputerTool() {
   );
 }
 
-function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
+/** Its state after what it is for: "Chief of staff, ready". */
+const STATES: Record<AgentState, string> = {
+  Idle: "ready",
+  Finished: "ready",
+  Working: "working",
+  "Needs you": "needs you",
+  Off: "off",
+  "Did not work": "did not work",
+  "Cannot be reached": "cannot be reached",
+};
+
+const MOST_LED = 5;
+const list = new Intl.ListFormat("en-GB");
+const ledBy = (names: readonly string[]) =>
+  list.format(
+    names.length > MOST_LED
+      ? [...names.slice(0, MOST_LED - 1), `${names.length - MOST_LED + 1} more`]
+      : names,
+  );
+
+/** Its stamp, which turns over, its name and how it is doing. */
+function Who(props: { agent: AgentView; state: AgentState; name: Draft; children: ReactNode }) {
   const { agent, state, name } = props;
-  const { justMade } = useAgents();
-  const { who } = usePanel();
+  const { all, justMade } = useAgents();
+  const [turned, setTurned] = useState(false);
+  const [usage] = useLoad(loadMyUsage);
   const pencil = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   // A new one has no name to show, so it asks for one.
@@ -161,73 +275,98 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
     justMade.current = undefined;
     field.current?.focus();
   }, [name.held, agent.id, justMade]);
+  const rename = () => (name.held ? name.send() : name.hold(name.text));
+
+  // An older hub does not say on which days it worked.
+  const days = usage.state === "ready" ? usage.data.agents[agent.id ?? ""] : undefined;
+  const worked = days?.filter(Boolean).length;
+  const others = all?.filter(({ main }) => !main).map((one) => one.name) ?? [];
+  const back = [
+    ...(days
+      ? [worked ? `Worked on ${worked} of the last 7 days` : "Has not worked this week"]
+      : []),
+    ...(agent.main && others.length ? [`Leads ${ledBy(others)}`] : []),
+  ];
+  const at = all?.findIndex(({ id }) => id === agent.id) ?? 0;
+  const isBad = state === "Did not work" || state === "Cannot be reached";
+  const wrong = isCode(name.why, "name_taken")
+    ? "Another of your agents has that name."
+    : name.failed && "Could not save. Try again.";
+  const role = agent.main ? "Chief of staff" : agent.job;
   return (
-    <>
-      <div className="face">
-        <Mascot
-          character={agent.character}
-          state={state}
-          size={84}
-          className={`mascot ${state === "Working" ? "nod" : ""}`}
-        />
-        <IconButton
-          label="Rename"
-          icon="pencil"
-          ref={pencil}
-          disabled={!agent.ready}
-          onClick={() => (name.held ? name.send() : name.hold(name.text))}
-        />
-      </div>
-      {naming ? (
-        <form
-          className="face-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            // Leaving the field is what saves it.
-            pencil.current?.focus();
-          }}
-        >
-          <input
-            ref={field}
-            aria-label="Name"
-            placeholder={agent.main ? "Your agent" : "Name it"}
-            maxLength={40}
-            value={name.text}
-            onChange={(event) => name.hold(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              name.hold(undefined);
-              pencil.current?.focus();
-            }}
-            {...name.field}
-          />
-          {isCode(name.why, "name_taken") ? (
-            <span className="error" role="alert">
-              Another of your agents has that name.
-            </span>
+    <header className="agent-who">
+      <TurnStamp
+        agent={agent}
+        state={state}
+        number={Math.max(0, at) + 1}
+        days={days}
+        turned={turned}
+        label={turned ? "Turn the stamp to its front" : "Turn the stamp over"}
+        onTurn={setTurned}
+      />
+      <div className="agent-says">
+        <div className="agent-name">
+          {naming ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                // Leaving the field is what saves it.
+                pencil.current?.focus();
+              }}
+            >
+              <input
+                ref={field}
+                aria-label="Name"
+                placeholder={agent.main ? "Your agent" : "Name it"}
+                maxLength={40}
+                autoComplete="off"
+                value={name.text}
+                onChange={(event) => name.hold(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
+                  // Nothing else closes with it.
+                  event.preventDefault();
+                  name.hold(undefined);
+                  pencil.current?.focus();
+                }}
+                {...name.field}
+              />
+            </form>
           ) : (
-            name.failed && <NotSaved />
+            // biome-ignore lint/a11y/useKeyWithClickEvents: for the pointer; the keyboard has the pencil.
+            <h2 className="cut" onClick={agent.ready ? rename : undefined}>
+              {agent.name}
+            </h2>
           )}
-        </form>
-      ) : (
-        <h2 className="face-name trunc" title={agent.name}>
-          {agent.name}
-        </h2>
-      )}
-      <p className="face-state" data-state={state}>
-        <span>{state}</span>
-        {/* Only the Mac app has the person's own plan to tell our cloud from. */}
-        {window.thisMac && who?.answers && state !== "Cannot be reached" && (
-          <>
-            <span className="face-dot" aria-hidden="true">
-              ·
-            </span>
-            {who.seat === "cloud" && <Icon name="cloud" size={13} />}
-            {who.seat === "cloud" ? "Our cloud" : "Your plan"}
-          </>
+          <IconButton
+            label="Rename"
+            icon="pencil"
+            size={28}
+            iconSize={14}
+            tip="bottom"
+            ref={pencil}
+            disabled={!agent.ready}
+            onClick={rename}
+          />
+        </div>
+        {wrong ? (
+          <Wrong>{wrong}</Wrong>
+        ) : (
+          <p className="agent-state" data-bad={isBad || undefined}>
+            {role && <span className="cut">{role}</span>}
+            <span>{role ? `, ${STATES[state]}` : STATES[state]}</span>
+          </p>
         )}
-      </p>
-    </>
+        {turned && back.length > 0 && (
+          <ul className="agent-back rise-in">
+            {back.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {props.children}
+    </header>
   );
 }
 
@@ -277,130 +416,292 @@ function ComputerActs() {
   );
 }
 
-function Permissions({ agent }: { agent: AgentView }) {
-  const [asking, setAsking] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const id = useId();
-  const change = (next: Parameters<AgentView["change"]>[0]) =>
-    agent.change(next).then(
-      () => setFailed(false),
-      () => setFailed(true),
-    );
-  const on = !agent.off;
-  const mac = document.documentElement.classList.contains("mac-app");
-  const choice = (value: AgentView["permission"], label: string, lines: string[]) => (
-    <Radio.Root
-      value={value}
-      className="permission"
-      aria-labelledby={`${id}-${value}`}
-      aria-describedby={`${id}-${value}-line`}
-    >
-      <span className="permission-words">
-        <span id={`${id}-${value}`}>{label}</span>
-        <span id={`${id}-${value}-line`} className="caption">
-          {lines.map((line) => (
-            <span key={line}>{line} </span>
-          ))}
-        </span>
-      </span>
-      <span className="permission-tick">
-        <Icon name="check" size={12} />
-      </span>
-    </Radio.Root>
-  );
+/** One of the two quick settings under its name: what is picked, and more of it once pressed. */
+export function Tile(
+  props: ComponentProps<"button"> & { icon: ReactElement; name: string; line: string },
+) {
+  const { icon, name, line, ...button } = props;
   return (
-    <>
-      <h3 id={id}>Before it changes something</h3>
-      <RadioGroup
-        className="permissions"
-        aria-labelledby={id}
-        disabled={!agent.ready}
-        value={agent.ready ? agent.permission : null}
-        // More freedom is asked about first; less is given at once.
-        onValueChange={(value) =>
-          value === "do_anything" ? setAsking(true) : void change({ permission: "ask" })
-        }
-      >
-        {choice("ask", "Ask me first", ["It waits for your yes."])}
-        {choice("do_anything", "Do anything", [
-          "It acts without asking you.",
-          ...(mac ? ["On this Mac it still asks before leaving its folder."] : []),
-        ])}
-      </RadioGroup>
-      {agent.ready && (
-        <div className="on-off">
-          <span className="on-off-says trunc">{`${agent.name} is ${on ? "on" : "off"}`}</span>
-          <Switch
-            label={agent.name}
-            on={on}
-            onChange={(turnOn) => void change({ state: turnOn ? "idle" : "paused" })}
-          />
-        </div>
-      )}
-      {failed && (
-        <p className="panel-line">
-          <NotSaved />
-        </p>
-      )}
-      {asking && (
-        <Question
-          title="Let it do anything?"
-          line="It will make changes without asking you first."
-          no="Keep asking"
-          yes="Allow"
-          onNo={() => setAsking(false)}
-          onYes={() => {
-            setAsking(false);
-            void change({ permission: "do_anything" });
-          }}
-        />
-      )}
-    </>
+    <button type="button" {...button} className="tile">
+      <span className="tile-icon">{icon}</span>
+      <span className="tile-says">
+        <span className="cut">{name}</span>
+        <span className="cut">{line}</span>
+      </span>
+      <Icon name="up-down" size={13} pen={2} />
+    </button>
   );
 }
 
-function Job(props: { ready: boolean; job: Draft; instructions: Draft }) {
-  const { ready, job, instructions } = props;
-  // Closed until the hub has said what is there: a box that only looks empty would be typed over.
-  const field = (draft: Draft) => ({
-    disabled: !ready,
-    value: draft.text,
-    onChange: (event: { target: { value: string } }) => draft.type(event.target.value),
-    ...draft.field,
-  });
+const BEFORE = "Before it changes something";
+
+/** Whether it asks before it changes something. More freedom is asked about first; less is given at once. */
+function Rule({
+  agent,
+  onPick,
+}: {
+  agent: AgentView;
+  onPick: (may: AgentView["permission"]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const { ready, permission } = agent;
+  const isFree = permission === "do_anything";
+  const mac = document.documentElement.classList.contains("mac-app");
+  const pick = (may: AgentView["permission"]) => {
+    if (may === "do_anything" && !isFree) return setAsking(true);
+    setOpen(false);
+    if (may !== permission) onPick(may);
+  };
+  const says = isFree
+    ? { name: "Does anything", line: "Without asking you" }
+    : { name: "Asks you first", line: "Waits for your yes" };
+  const choice = (may: AgentView["permission"], name: string, line: string) => (
+    // The one that is picked closes it too, as in any menu.
+    <Radio.Root
+      value={may}
+      className="rule"
+      aria-label={name}
+      onClick={() => may === permission && pick(may)}
+    >
+      <span>
+        <span>{name}</span>
+        <span>{line}</span>
+      </span>
+      <Radio.Indicator>
+        <Icon name="check" size={15} pen={2.6} />
+      </Radio.Indicator>
+    </Radio.Root>
+  );
   return (
-    <>
-      <label className="job">
-        Job
-        <input placeholder="In a few words" maxLength={500} {...field(job)} />
-      </label>
-      <label className="job">
-        Instructions
-        <textarea
-          spellCheck
-          rows={6}
-          placeholder="How you like things done"
-          maxLength={20_000}
-          {...field(instructions)}
+    <Popover
+      label={BEFORE}
+      width={300}
+      align="end"
+      open={open}
+      onOpenChange={(isOpen) => {
+        setOpen(isOpen);
+        if (isOpen) setAsking(false);
+      }}
+      trigger={
+        <Tile
+          icon={<Icon name={isFree ? "bolt" : "guard"} size={18} pen={1.8} />}
+          // It claims nothing before the hub has answered.
+          {...(ready ? says : { name: BEFORE, line: "" })}
+          aria-label={ready ? `${BEFORE}: ${says.name}` : BEFORE}
+          disabled={!ready}
         />
-      </label>
-      {job.failed || instructions.failed ? (
-        <Notice
-          role="alert"
-          ref={inView}
-          loud={{
-            label: "Try again",
-            onPick: () => {
-              job.send();
-              instructions.send();
-            },
-          }}
-        >
-          Could not save.
+      }
+    >
+      {asking ? (
+        <div className="rule-sure">
+          <h4>Let {agent.name} do anything?</h4>
+          <p>
+            It will make changes without asking you first.
+            {mac && " On this Mac it still asks before it leaves its folder."}
+          </p>
+          <div>
+            <Button kind="quiet" size={32} ref={catchFocus} onClick={() => setOpen(false)}>
+              Keep asking
+            </Button>
+            <Button
+              kind="do"
+              size={32}
+              onClick={() => {
+                setOpen(false);
+                onPick("do_anything");
+              }}
+            >
+              Allow
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <RadioGroup className="rules" aria-label={BEFORE} value={permission} onValueChange={pick}>
+          {choice("ask", "Ask me first", "It waits for your yes")}
+          {choice("do_anything", "Do anything", "It acts without asking you")}
+        </RadioGroup>
+      )}
+    </Popover>
+  );
+}
+
+/** The next that comes by itself and is its own, and the way to all of them. */
+function ComingUp({ agent }: { agent: AgentView }) {
+  const [load, retry] = useSchedules();
+  const { show } = usePanel();
+  const whose = useWhose();
+  // An older hub has none.
+  if (load.state === "not-available") return null;
+  const { clock = true, schedules = [] } = load.state === "ready" ? load.data : {};
+  const comes = soonest(schedules).filter(
+    (one) => whose(one)?.id === agent.id && !isIdle(one, agent),
+  );
+  const [next] = clock ? comes : [];
+  const more = comes.length - 1;
+  const words = next
+    ? [nameOf(next), `${whenWords(next)}${more > 0 ? `, and ${more} more` : ""}`]
+    : !clock
+      ? ["Nothing comes yet", "The clock of your hub is not switched on"]
+      : [
+          agent.off ? `Nothing while ${agent.name} is off` : "Nothing yet",
+          "Reminders and routines",
+        ];
+  return (
+    <section aria-label="Coming up">
+      <div className="agent-head">
+        <h3>Coming up</h3>
+      </div>
+      {load.state === "unreachable" ? (
+        <Notice role="alert" loud={{ label: "Try again", onPick: retry }}>
+          Could not load what comes up.
         </Notice>
       ) : (
-        <p className="panel-line caption">A change holds from your next message.</p>
+        <button
+          type="button"
+          className="agent-next"
+          aria-label={`${words.join(", ")}. Open reminders and routines`}
+          aria-busy={load.state === "loading" || undefined}
+          onClick={() => {
+            if (next) showFirst(next);
+            show("times");
+          }}
+        >
+          {load.state === "ready" && (
+            <>
+              {next ? (
+                <Paper kind={next.kind} text={next.text} agent={agent} />
+              ) : (
+                <Drawing name="clock" size={34} pen={1.6} />
+              )}
+              <span className="agent-next-says">
+                {words.map((line) => (
+                  <span key={line} className="cut">
+                    {line}
+                  </span>
+                ))}
+              </span>
+              <Icon name="forward" size={14} pen={2.2} />
+            </>
+          )}
+        </button>
       )}
-    </>
+    </section>
+  );
+}
+
+/** What it is for, in words, and edited where they stand. It saves as they go. */
+function Job(props: { agent: AgentView; job: Draft; instructions: Draft }) {
+  const { agent, job, instructions } = props;
+  const drafts = [job, instructions];
+  const [open, setOpen] = useState(false);
+  /** As it was before the person began, for Cancel: it may have been saved over since. */
+  const before = useRef([agent.job, agent.instructions]);
+  const field = useRef<HTMLInputElement>(null);
+  // What did not save is there again with its field, so that nothing is lost.
+  const editing = open || drafts.some(({ held }) => held);
+  useEffect(() => {
+    if (open) field.current?.focus();
+  }, [open]);
+  /** Leaving a field is what saves it. */
+  const leave = () => {
+    for (const draft of drafts) draft.field.onBlur();
+    setOpen(false);
+  };
+  const says = agent.job.trim();
+  return (
+    <section aria-label="Job">
+      <div className="agent-head">
+        <h3>Job</h3>
+        {!editing && (
+          <Button
+            kind="bare"
+            className="agent-edit"
+            disabled={!agent.ready}
+            ref={catchFocus}
+            onClick={() => {
+              before.current = [agent.job, agent.instructions];
+              setOpen(true);
+            }}
+          >
+            Edit
+          </Button>
+        )}
+      </div>
+      {editing ? (
+        <form
+          className="agent-write"
+          onSubmit={(event) => {
+            event.preventDefault();
+            leave();
+          }}
+        >
+          <input
+            ref={field}
+            className="field"
+            aria-label="Job"
+            placeholder="In a few words"
+            maxLength={500}
+            autoComplete="off"
+            value={job.text}
+            onChange={(event) => job.type(event.target.value)}
+            {...job.field}
+          />
+          <textarea
+            className="field"
+            aria-label="How it should work"
+            spellCheck
+            rows={3}
+            placeholder="How you like things done"
+            maxLength={20_000}
+            value={instructions.text}
+            onChange={(event) => instructions.type(event.target.value)}
+            {...instructions.field}
+          />
+          {drafts.some((draft) => draft.failed) && (
+            <Notice
+              role="alert"
+              ref={inView}
+              loud={{
+                label: "Try again",
+                onPick: () => {
+                  for (const draft of drafts) draft.send();
+                },
+              }}
+            >
+              Could not save.
+            </Notice>
+          )}
+          <div className="agent-acts">
+            <p>A change holds from your next message.</p>
+            <Button
+              kind="quiet"
+              size={32}
+              onClick={() => {
+                drafts.forEach((draft, i) => {
+                  draft.hold(before.current[i]);
+                });
+                leave();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" kind="do" size={32}>
+              Save
+            </Button>
+          </div>
+        </form>
+      ) : (
+        agent.ready && (
+          <p className="agent-job selectable">
+            {says && <strong>{/[.!?…]$/.test(says) ? says : `${says}.`}</strong>}{" "}
+            {agent.instructions.trim()}
+            {!says &&
+              !agent.instructions.trim() &&
+              `Nothing yet. Say what ${agent.name} looks after.`}
+          </p>
+        )
+      )}
+    </section>
   );
 }

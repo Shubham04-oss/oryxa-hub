@@ -2,6 +2,7 @@
 // teammates, and the person at the foot. The smallest window has it in its drawer (drawer.tsx).
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { useRemoval } from "./agent-panel.tsx";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
 import { isAdminRole } from "./data/auth.ts";
@@ -15,7 +16,6 @@ import { Ring } from "./parts/controls.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
 import { Stamp } from "./parts/stamp.tsx";
-import { Question } from "./question.tsx";
 import { useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, preload } from "./ui.tsx";
@@ -156,22 +156,15 @@ export function lineOf(
 
 function Agents({ stateOf, frame, chats }: SideProps) {
   const agents = useAgents();
-  const { talkTo, begin } = useTabs();
+  const { talkTo } = useTabs();
   const { pathname } = useLocation();
   const [failed, setFailed] = useState(false);
-  const [leaving, setLeaving] = useState<AgentView>();
+  const removal = useRemoval();
   const { all = [agents.open], owner } = agents;
   const isChat = pathname.startsWith("/chat/") && !agents.isStart;
-  const run = (act: Promise<unknown>) => {
+  const turn = (agent: AgentView) => {
     setFailed(false);
-    act.catch(() => setFailed(true));
-  };
-  const remove = ({ id }: AgentView) => {
-    setLeaving(undefined);
-    if (!id) return;
-    // Its conversation goes on with the main agent, which is not what the person had open.
-    const open = isChat && agents.open.id === id;
-    run(agents.remove(id).then(() => (open ? begin() : undefined)));
+    agent.change({ state: agent.off ? "idle" : "paused" }).catch(() => setFailed(true));
   };
   return (
     <>
@@ -190,31 +183,18 @@ function Agents({ stateOf, frame, chats }: SideProps) {
               })}
               on={isChat && agent.id === agents.open.id}
               onPick={() => talkTo(agent)}
-              onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
-              onRemove={() => setLeaving(agent)}
+              onTurn={() => turn(agent)}
+              onRemove={() => removal.ask(agent)}
             />
           );
         })}
-        {failed && (
+        {(failed || removal.failed) && (
           <li className="error side-error" role="alert">
             Could not save. Try again.
           </li>
         )}
       </ul>
-      {leaving && (
-        <Question
-          title={`Remove ${leaving.name}?`}
-          facts={[
-            ["Now", "It stops, and leaves your list."],
-            ["Stays", `Its chats. ${all.find(({ main }) => main)?.name} goes on with them.`],
-          ]}
-          no="Keep it"
-          yes="Remove"
-          danger
-          onNo={() => setLeaving(undefined)}
-          onYes={() => remove(leaving)}
-        />
-      )}
+      {removal.question}
     </>
   );
 }
