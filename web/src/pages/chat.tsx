@@ -33,11 +33,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useAgents } from "../agents.tsx";
+import { type AgentView, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice, inWords, type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
-import { Composer, SeatPicker } from "../composer.tsx";
+import { Composer, SeatPicker, type Whom } from "../composer.tsx";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
@@ -65,7 +65,6 @@ import {
   type SavedChat,
   saveChat,
   sessionIn,
-  type To,
   touchChat,
   unbeginBox,
 } from "../data/chats.ts";
@@ -99,14 +98,20 @@ import {
   hasCome,
   keepSeat,
   keptLent,
+  keptLikes,
   keptSeat,
   keptWork,
   type Lent,
+  type Likes,
   type Look,
+  likedOf,
   momentOf,
   noteUsedUp,
+  ownOf,
   type Seat,
+  seatHeaders,
   type ThisMac,
+  type To,
   type Work,
 } from "../data/this-mac.ts";
 import { BesideSheet, DeskWords } from "../desk.tsx";
@@ -115,11 +120,15 @@ import { FileCard, filesIn } from "../file-card.tsx";
 import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
 import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
+import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
+import { NewChat } from "../new-chat.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import { Beside, MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { bytesIn } from "../parts/file.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
+import { useOpenTabs } from "../tabs.tsx";
 import {
   actLabel,
   ChangeWords,
@@ -135,6 +144,7 @@ import {
   unfinished,
 } from "../tool-row.tsx";
 import {
+  type AgentState,
   type Answer,
   type AnswerState,
   AskCard,
@@ -478,7 +488,7 @@ export function Conversation(props: {
   const person = session.person?.id ?? "";
   const navigate = useNavigate();
   // Whom this conversation is with. eve's own part of it is `agent`.
-  const { of, isStart } = useAgents();
+  const { of, isStart, all: agents, learn } = useAgents();
   const other = of(id);
   // It goes on when eve ends its session, and is the start page until something is said there.
   const isMain = !!saved.earlier;
@@ -486,7 +496,9 @@ export function Conversation(props: {
   // The start page shows none of them, and a job asks for none.
   const jobs = useJobs(start || saved.askedIn ? undefined : id);
   // It works for a chat that people share, which has the same name.
-  const isPrivate = useShared().chats?.some(({ agent }) => agent === id);
+  const { chats: sharedChats, team, faces } = useShared();
+  const mate = team?.find((one) => one.id !== person);
+  const isPrivate = sharedChats?.some(({ agent }) => agent === id);
   const panel = usePanel();
   const agent = useEveAgent({
     // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
@@ -578,6 +590,7 @@ export function Conversation(props: {
     seat: keptSeat(person),
     work: keptWork(person),
     lent: keptLent(person),
+    likes: keptLikes(person),
   }));
   // What eve was given and could not send, by its words: all of it is in the box again.
   const [returned, setReturned] = useState<readonly string[]>([]);
@@ -597,10 +610,11 @@ export function Conversation(props: {
   const seat = answering(pick, writer);
   // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
   const pickRef = useRef(pick);
-  const keep = (next: Picked) => {
+  const keep = (now: Picked) => {
+    const next = { likes: pickRef.current.likes, ...now };
     pickRef.current = next;
     setPick(next);
-    keepSeat(person, next.seat, next.work, next.lent);
+    keepSeat(person, next.seat, next.work, next.lent, next.likes);
     if (answering(next) === "cloud") settle("no-mac");
   };
   const pickSeat = (next: Seat, work = pickRef.current.work) => {
@@ -896,7 +910,7 @@ export function Conversation(props: {
     });
     const what = contentOf(message);
     // With a signal of its own, a send asks for the answer alone, not for the stream along with it.
-    const more = { headers: headersFor(to), signal: new AbortController().signal };
+    const more = { headers: seatHeaders(to), signal: new AbortController().signal };
     // The box's first: it knows of the main chat's next one.
     const sessionId = box.session ?? agent.session?.sessionId;
     if (sessionId) return sessions.attach(sessionId).send(what, more);
@@ -955,7 +969,7 @@ export function Conversation(props: {
           sent.current = mine;
           hasLeft = true;
           note({ by: me, message });
-          const headers = headersFor(to);
+          const headers = seatHeaders(to);
           const going = agent.send(contentOf(message), ...(headers ? [{ headers }] : []));
           answered.current = going;
           // In the main chat it waits for the answer: refused, this one goes again, and first.
@@ -1008,10 +1022,13 @@ export function Conversation(props: {
   }
 
   /** Whoever is shown as this is asked, a pick made just before included. */
-  const picked = (): To => ({
-    seat: answering(pickRef.current, writing()),
-    work: pickRef.current.work,
-  });
+  const picked = (): To => {
+    const { work, likes = {} } = pickRef.current;
+    const seat = answering(pickRef.current, writing());
+    if (seat === "cloud") return { seat, work };
+    const { model, effort } = likedOf(ownOf(window.thisMac, seat).models, likes[seat]);
+    return { seat, work, ...(model && { model }), ...(effort && { effort }) };
+  };
   /** Something is said in the main chat, so it is open now. */
   const leaveStart = () => {
     if (start) void navigate({ to: "/chat/$id", params: { id }, replace: true });
@@ -1037,6 +1054,29 @@ export function Conversation(props: {
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
     keepHeld(person, id, [...heldIn(person, id), next]);
+  };
+
+  // Said on another page, to go as this one opens.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens.
+  useEffect(() => {
+    const { said } = box;
+    box.said = undefined;
+    if (said) void say(said);
+  }, []);
+
+  // Whom the start page writes to in place of the main one: in a chat of their own, which opens then.
+  const [wantedId, setWantedId] = useState<string>();
+  const wanted = start ? agents?.find((one) => one.id === wantedId) : undefined;
+  const tabs = useOpenTabs();
+  // A hub from before the main chat has no other page for the day than a new chat.
+  const isHome = start || (tabs?.all[tabs.at]?.isNew && !tabs.all.some((one) => one.main));
+  const pickAgent = (one: AgentView) => {
+    if (start) return setWantedId(one.main ? undefined : one.id);
+    learn(id, one.id);
+    void navigate({
+      ...{ to: "/chat/$id", params: { id }, search: { agent: one.id } },
+      replace: true,
+    });
   };
 
   /** Stop: whoever writes, and all that was sent and is not heard yet is in the box again. */
@@ -1103,9 +1143,11 @@ export function Conversation(props: {
           return props.reopen();
         }
         markGone(first);
-        const { seat, work } = { ...picked(), ...first };
+        // One kept by an earlier version does not say to whom.
+        const { seat, work = "cloud", model, effort } = first.seat ? first : picked();
         // Unless Stop has put it in the box meanwhile.
-        if (!box.given.has(first.id)) await send(first, { seat, work });
+        if (!box.given.has(first.id))
+          await send(first, { seat: seat ?? "cloud", work, model, effort });
         sending.current = false;
         const rest = heldIn(person, id).filter((m) => m.id !== first.id);
         keepHeld(person, id, rest);
@@ -1194,8 +1236,10 @@ export function Conversation(props: {
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
+    const message = { text: draft.trim(), files };
     box.put(() => ({ draft: "", files: [] }));
-    say({ text: draft.trim(), files });
+    if (wanted && tabs) return tabs.tell(wanted, message);
+    void say(message);
   };
 
   function authed<T>(run: () => Promise<T>): Promise<T> {
@@ -1411,6 +1455,14 @@ export function Conversation(props: {
     <>
       <ChatView
         name={other.name}
+        whom={{
+          agent: wanted ?? other,
+          others: agents,
+          // The one written to there needs the row of tabs to open in.
+          onPick: start && !tabs ? undefined : pickAgent,
+          onLook: start ? undefined : () => panel.pick("agent"),
+        }}
+        mate={faces.get(mate?.id ?? "")?.name.split(" ")[0]}
         to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
         messages={shown}
         start={start}
@@ -1487,7 +1539,21 @@ export function Conversation(props: {
             },
           );
         }}
-        seat={mac && <SeatPicker mac={mac} seat={seat} work={pick.work} onPick={pickSeat} />}
+        seat={
+          mac && (
+            <SeatPicker
+              {...{ mac, seat, work: pick.work, likes: pick.likes ?? {} }}
+              onPick={pickSeat}
+              onLike={(app, like) =>
+                keep({
+                  ...pickRef.current,
+                  likes: { ...pickRef.current.likes, [app]: like },
+                })
+              }
+              onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
+            />
+          )
+        }
         onOurCloud={() => {
           pickSeat("cloud");
           goOn(beforeSleep(last));
@@ -1515,7 +1581,7 @@ export function Conversation(props: {
         }
         failure={failure}
         mascot={!panel.open}
-        day={props.day}
+        day={isHome ? props.day : undefined}
         onWatch={watch}
         draft={draft}
         onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
@@ -1592,7 +1658,7 @@ export function Conversation(props: {
 }
 
 /** Who the person picked, where that one works, and whether our cloud answers in its place. */
-type Picked = { seat: Seat; work: Work; lent?: Lent };
+type Picked = { seat: Seat; work: Work; lent?: Lent; likes?: Likes };
 
 type OwnLine = {
   is: "lent" | "needs" | "limit" | "back";
@@ -1685,12 +1751,6 @@ const saidIn = (message: EveMessage): Message => ({
 /** A message as eve takes it: it refuses words that are empty, so files alone go alone. */
 const contentOf = ({ text, files }: Message) =>
   files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text;
-
-/** Who answers it, for the hub. For our cloud nothing is said. */
-const headersFor = ({ seat, work }: To) =>
-  seat === "cloud"
-    ? undefined
-    : { "x-oryxa-seat": seat, ...(work === "mac" && { "x-oryxa-work": work }) };
 
 /** The words eve shows of a message that it has not sent, with its files among them. */
 const asUnsent = ({ text, files }: Message) =>
@@ -2278,6 +2338,10 @@ export function ChatView(props: {
   name: string;
   /** How the box's hint says whom a message goes to. */
   to?: string;
+  /** Whom it is with, for the box and for a new one. */
+  whom?: Omit<Whom, "state">;
+  /** Somebody of the team, by the name they go by. */
+  mate?: string;
   messages: readonly EveMessage[];
   /** The start page: the box alone, whatever was said, until something is said here. */
   start?: boolean;
@@ -2349,7 +2413,7 @@ export function ChatView(props: {
   failure?: Failure;
   /** The panel that shows the agent is hidden, so its mascot stands here. */
   mascot: boolean;
-  /** Under the box, until something is said. */
+  /** Until something is said: beside the start page, or all of a new chat where there is none. */
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
@@ -2589,10 +2653,34 @@ export function ChatView(props: {
       )}
     </div>
   );
+  const hint = canSayInstead
+    ? "Or say what to do instead"
+    : props.start
+      ? "What do you need?"
+      : props.askedIn
+        ? "Write in this job"
+        : `Message ${props.to ?? "your agent"}`;
+  const pose: AgentState | undefined = props.start
+    ? undefined
+    : front
+      ? "Needs you"
+      : props.off
+        ? "Off"
+        : props.working
+          ? "Working"
+          : undefined;
   const composer = (
     <Composer
       box={box}
-      hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
+      hint={hint}
+      whom={
+        props.whom && {
+          ...props.whom,
+          // It is settled with the first message.
+          onPick: isNew ? props.whom.onPick : undefined,
+          state: pose,
+        }
+      }
       draft={props.draft}
       onDraft={props.onDraft}
       files={props.files}
@@ -2601,6 +2689,7 @@ export function ChatView(props: {
       onSend={props.onSend}
       canStop={props.canStop}
       onStop={props.onStop}
+      time={work && <WorkTime work={work} />}
       seat={props.seat}
       blocked={blocked}
       // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
@@ -2644,7 +2733,20 @@ export function ChatView(props: {
       aria-labelledby="chat-heading"
       {...kept}
     >
-      {props.start ? <DeskWords>{title}</DeskWords> : title}
+      {props.start ? (
+        <DeskWords>{title}</DeskWords>
+      ) : isNew && props.whom && !props.day ? (
+        <NewChat
+          whom={props.whom}
+          mate={props.mate}
+          onBegin={(words) => {
+            props.onDraft(words);
+            box.current?.focus();
+          }}
+        />
+      ) : (
+        title
+      )}
       {props.askedIn && (
         <Link to="/chat/$id" params={{ id: props.askedIn }} className="see-all job-back">
           <Icon name="back" size={12} />
@@ -2666,9 +2768,7 @@ export function ChatView(props: {
                   key={message.id}
                   answered={rows.get(message)}
                   text={textOf(message)}
-                  files={message.parts.flatMap((p) =>
-                    p.type === "file" ? [p.filename ?? p.mediaType] : [],
-                  )}
+                  files={filesSent(message)}
                   failed={message.metadata?.status === "failed"}
                 />
               ) : (
@@ -2721,7 +2821,7 @@ export function ChatView(props: {
                 key={index}
                 answered={rows.get(message)}
                 text={message.text}
-                files={message.files.map((f) => f.filename)}
+                files={message.files.map((file) => ({ ...file, size: bytesIn(file.data) }))}
               />
             ))}
             {props.hears && (
@@ -2824,7 +2924,7 @@ function Earlier(
                 key={message.id}
                 answered={rows.get(message)}
                 text={textOf(message)}
-                files={saidIn(message).files.map(({ filename }) => filename)}
+                files={filesSent(message)}
                 failed={message.metadata?.status === "failed"}
               />
             ) : (
@@ -2929,10 +3029,15 @@ function FailureNotice(props: {
   }
 }
 
-/** What the person said, in a soft box at the right, with its files under it. */
+const filesSent = ({ parts }: EveMessage): SentFile[] =>
+  parts.flatMap((part) =>
+    part.type === "file" ? [{ ...part, filename: part.filename ?? part.mediaType }] : [],
+  );
+
+/** What the person said, in a soft box at the right, with its files over it. */
 function Mine(props: {
   text: string;
-  files: readonly string[];
+  files: readonly SentFile[];
   failed?: boolean;
   /** It answered a card: a row that says so, in its place. */
   answered?: Row;
@@ -2946,18 +3051,8 @@ function Mine(props: {
   return (
     <article className="message" data-role="user">
       <span className="sr-only">You</span>
-      {props.text && <p className="message-mine selectable">{props.text}</p>}
-      {props.files.length > 0 && (
-        <ul className="message-files" aria-label="Attached">
-          {props.files.map((name, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: two files can have one name.
-            <li key={`${index} ${name}`}>
-              <Icon name="page" size={12} />
-              <span className="trunc">{name}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {props.files.length > 0 && <MineFiles files={props.files} />}
+      {props.text && <MineWords text={props.text} />}
       {props.failed && <span className="error">Not sent</span>}
     </article>
   );

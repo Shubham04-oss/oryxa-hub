@@ -167,9 +167,32 @@ export type Work = "mac" | "cloud";
 /** Our cloud in the place of the one they picked, whose plan is used up: until then, if it is known. */
 export type Lent = { until?: string };
 
+/** What they picked of one app: which of its models, and how long that thinks. Unset, the app decides. */
+export type Like = { model?: string; effort?: string };
+export type Likes = Partial<Record<App, Like>>;
+
+/** Who answers a message, where that one works, and with what, as picked when Send was pressed. */
+export type To = { seat: Seat; work: Work } & Like;
+
+/** The same for the hub. For our cloud nothing is said. */
+export const seatHeaders = ({
+  seat,
+  work,
+  model,
+  effort,
+}: To): Record<string, string> | undefined =>
+  seat === "cloud"
+    ? undefined
+    : {
+        "x-oryxa-seat": seat,
+        ...(work === "mac" && { "x-oryxa-work": work }),
+        ...(model && { "x-oryxa-model": model }),
+        ...(effort && { "x-oryxa-effort": effort }),
+      };
+
 const KEY = "oryxa.seat";
 
-function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
+function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent; likes?: Likes } {
   if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -185,6 +208,23 @@ export function keptSeat(person: string): Seat {
   return APPS.find((app) => app === seat) ?? "cloud";
 }
 export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+export const keptLikes = (person: string): Likes => kept(person).likes ?? {};
+
+/**
+ * What an app answers with, of the models that it has: the one they picked and else its first, `now`, and
+ * what of the pick goes along with a message. While its models are not known the Mac looks at the pick
+ * itself; one that has gone since is not sent.
+ */
+export function likedOf(
+  models: readonly Model[] | undefined,
+  like: Like = {},
+): Like & { now?: Model } {
+  if (!models?.length) return { ...like };
+  const picked = models.find(({ id }) => id === like.model);
+  const now = picked ?? models[0];
+  const effort = now.efforts.find((one) => one === like.effort);
+  return { now, ...(picked && { model: picked.id }), ...(effort && { effort }) };
+}
 
 /** A plan that is used up: whose, and until when, if that is known. */
 export type UsedUp = Lent & { app: App };
@@ -214,9 +254,15 @@ export const keptWork = (person: string): Work =>
   canPickWork() && kept(person).work === "mac" ? "mac" : "cloud";
 
 /** A browser that keeps nothing forgets them with the page: the picks still count until then. */
-export function keepSeat(person: string, seat: Seat, work: Work, lent?: Lent): void {
+export function keepSeat(
+  person: string,
+  seat: Seat,
+  work: Work,
+  lent?: Lent,
+  likes: Likes = keptLikes(person),
+): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent, likes }));
   } catch {}
 }
 
@@ -236,8 +282,11 @@ const unknown: Looks = {
   codex: { status: "checking" },
   opencode: { status: "checking" },
 };
+/** What an app says of itself. Unset until it has, and always in a Mac app before 0.7.0. */
+export type Own = { models?: readonly Model[]; use?: PlanUse };
 type Known = {
   looks: Looks;
+  own: Partial<Record<App, Own>>;
   /** The newest look at each that is still under way. */
   asked: Partial<Record<App, symbol>>;
   usedUp?: UsedUp;
@@ -247,12 +296,52 @@ type Known = {
 const known = new WeakMap<ThisMac, Known>();
 
 function knownOf(mac: ThisMac): Known {
-  const now = known.get(mac) ?? { looks: unknown, asked: {}, tell: new Set() };
+  const now = known.get(mac) ?? { looks: unknown, own: {}, asked: {}, tell: new Set() };
   known.set(mac, now);
   return now;
 }
 
 export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).looks : unknown);
+
+const nothing: Own = {};
+export const ownOf = (mac: ThisMac | undefined, app: App | undefined): Own =>
+  (mac && app && knownOf(mac).own[app]) || nothing;
+
+/**
+ * Has the app say what it can answer with, and with `use` what is used of the plan. It is started for
+ * that, so the models alone are asked for once; the Mac keeps an answer for a minute.
+ */
+export async function learnOwn(mac: ThisMac, app: App, use = false): Promise<void> {
+  const note = (more: Own) => {
+    const now = knownOf(mac);
+    now.own = { ...now.own, [app]: { ...now.own[app], ...more } };
+    for (const listener of now.tell) listener();
+  };
+  await Promise.all([
+    (use || !ownOf(mac, app).models) && mac.models?.(app).then((models) => note({ models })),
+    // One that does not say it now may have said it before, and that is old.
+    use && mac.usage?.(app).then((use) => note({ use: use ?? undefined })),
+  ]).catch(() => undefined);
+}
+
+/** The part of the plan that is nearest to its end. That of one model alone counts while it answers. */
+export function nearestEnd(
+  use: PlanUse | undefined,
+  model?: Model,
+): (PlanPart & { name: string }) | undefined {
+  const { session, week, models = [] } = use ?? {};
+  const parts = [
+    ...(session ? [{ ...session, name: "Session" }] : []),
+    ...(week ? [{ ...week, name: "Week" }] : []),
+    ...models.flatMap((one) =>
+      model?.name.startsWith(one.name) ? [{ ...one, name: `Week, ${one.name}` }] : [],
+    ),
+  ];
+  return parts.reduce<(typeof parts)[number] | undefined>(
+    (most, one) => (most && most.used >= one.used ? most : one),
+    undefined,
+  );
+}
 
 export const usedUpOf = (mac: ThisMac | undefined) => mac && knownOf(mac).usedUp;
 
@@ -350,4 +439,20 @@ export function comesBack(until: string | undefined, now = Date.now()): string |
   // Six days, less the hour that is not there when summer time starts on one of them.
   if (at - now >= (6 * 24 - 1) * 3_600_000) return when(at);
   return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
+}
+
+/**
+ * When it starts again, in words that go on from there: "at 15:10", "on Monday at 09:00", or "on 5 Jan at
+ * 09:00" where a day's name could mean today. Null when it isn't a time.
+ */
+export function startsAgain(until: string | undefined, now = Date.now()): string | null {
+  const at = Date.parse(until ?? "");
+  if (Number.isNaN(at)) return null;
+  const timeZone = timeZoneNow();
+  const { time, day } = datesIn(timeZone, now);
+  if (day(at) === day(now)) return `at ${time(at)}`;
+  // As in `comesBack`.
+  const isSoon = at - now < (6 * 24 - 1) * 3_600_000;
+  const name = new Date(at).toLocaleDateString("en-GB", { weekday: "long", timeZone });
+  return `on ${isSoon ? name : day(at)} at ${time(at)}`;
 }

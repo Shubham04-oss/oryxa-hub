@@ -395,6 +395,27 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal(await titleOf(""), "Shared chat");
   });
 
+  test("one that begins with a message to a teammate is called as that begins", async () => {
+    const begun = async (title: unknown, turns: Turn[] = []) => {
+      const [id, conversation] = [randomUUID(), await conversationOf(ada, turns)];
+      // One that nobody spoke in has no session either.
+      if (!turns.length)
+        await db.superuser(
+          `update conversation set session_id = null where id = '${conversation}'`,
+        );
+      const { status, code } = await ada.call("begin", [], { id, conversation, title });
+      return status === 200 ? (await ada.call("read", [id])).chat?.title : code;
+    };
+    assert.equal(
+      await begun(" Can you look\tat the plan?\nIt is short."),
+      "Can you look at the plan?",
+    );
+    assert.equal(await begun(" "), "Shared chat");
+    // What was said there says it better.
+    assert.equal(await begun("Other", [{ asked: "When is it?", told: ["Soon."] }]), "When is it?");
+    assert.equal(await begun(7), "invalid_shared_chat");
+  });
+
   test("work that their main agent gave is not shared as the person's words", async () => {
     const work = `${FROM_AGENT}\n\nSum up the lease.`;
     const chat = await shared([

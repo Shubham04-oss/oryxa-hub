@@ -1,5 +1,5 @@
-/* The chat, copied from the design canvas (Main, Composer, ToolRow, Choice): the thread, then the box
-   under it, or in a new one the box and the day under that. */
+/* The chat, copied from the design canvas (Main, ToolRow, Choice): the thread, and what stands on the message
+   box under it, which box.css has. */
 .chat {
   display: flex;
   flex: 1;
@@ -90,56 +90,11 @@
 .message[data-role="user"] {
   align-items: flex-end;
   align-self: flex-end;
-  max-width: 78%;
+  max-width: 82%;
 }
 
 .message[data-role="agent"] {
   margin-left: 16px;
-}
-
-.message-mine {
-  max-width: 100%;
-  padding: 8px 13px;
-  white-space: pre-wrap;
-  background: #1f1f1f;
-  border-radius: 14px 14px 6px 14px;
-}
-
-.message-files,
-.composer-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.message-files {
-  justify-content: flex-end;
-}
-
-:is(.message-files, .composer-files) {
-  font: var(--type-label);
-}
-
-:is(.message-files, .composer-files) > li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-:is(.message-files, .composer-files) > li > .icon {
-  color: var(--ink-muted);
-}
-
-.message-files > li {
-  height: 26px;
-  padding: 0 11px 0 9px;
 }
 
 /* The agent's mascot, by the newest line while the panel is hidden. */
@@ -867,7 +822,7 @@ a.tool-call {
   color: var(--ink-muted);
 }
 
-/* The box, and above it what waits or went wrong. */
+/* What waits or went wrong, on the message box (box.css). */
 .chat-foot {
   display: flex;
   flex-direction: column;
@@ -875,26 +830,6 @@ a.tool-call {
   gap: 10px;
   /* Its own, since the panel sets smaller type and holds this while the browser fills the page. */
   font: var(--type-body);
-}
-
-.composer {
-  display: flex;
-  flex-direction: column;
-  background: #171717;
-  border-radius: 22px;
-  box-shadow: var(--line-card);
-  transition: box-shadow 0.15s ease;
-}
-
-/* ponytail: in the window's own pill, which has the ground and the edge, until the box is the drawn one. */
-.box-in > .composer {
-  background: none;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.composer:not(.box-in > *):has(> form:focus-within) {
-  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
 }
 
 /* The open question is the top of the message box. The box stands on the page's bottom edge and the
@@ -1007,123 +942,6 @@ a.tool-call {
   box-shadow: none;
 }
 
-.composer-files {
-  padding: 10px 10px 0;
-}
-
-.composer-files > li {
-  height: 28px;
-  padding: 0 2px 0 10px;
-}
-
-.composer-line {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 7px;
-}
-
-.composer textarea {
-  flex: 1;
-  min-width: 0;
-  max-height: 188px;
-  margin: 0;
-  padding: 5px 4px;
-  resize: none;
-  background: none;
-  border: 0;
-  outline: none;
-  field-sizing: content;
-}
-
-/* One line, or typing would move the buttons above it. */
-.composer-ask + form > .composer-line {
-  padding-top: 6px;
-}
-
-.composer-ask + form textarea {
-  max-height: 30px;
-}
-
-.composer-acts {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-}
-
-.box-in > .composer .composer-line {
-  align-items: center;
-  padding: 8px;
-}
-
-/* Who answers: only in the Mac app. */
-.composer-seat {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px 0 10px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-  white-space: nowrap;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
-}
-
-.composer-seat[data-popup-open] {
-  background: var(--wash-strong);
-}
-
-.composer-button {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  color: var(--ink-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    scale 0.15s ease;
-}
-
-.composer-files .composer-button {
-  width: 24px;
-  height: 24px;
-  stroke-width: 2.4;
-}
-
-.composer-button.stop {
-  color: var(--ink);
-  background: #ffffff0d;
-  box-shadow: inset 0 0 0 1px #ffffff24;
-}
-
-.composer-button.stop > span {
-  width: 11px;
-  height: 11px;
-  background: currentColor;
-  border-radius: 3px;
-}
-
-.composer-button.send {
-  color: var(--ink-on-accent);
-  stroke-width: 2.2;
-  background: var(--ink);
-}
-
-.composer-button.send[aria-disabled="true"] {
-  color: var(--ink-faint);
-  background: var(--wash);
-}
-
 /* What happens now, its words lit from left to right. */
 .shimmer {
   color: transparent;
@@ -1140,11 +958,6 @@ a.tool-call {
 
   .pick-row:hover {
     background: #ffffff0d;
-  }
-
-  .composer-seat:hover,
-  .composer-button:not(.send, :disabled):hover {
-    background: var(--wash-strong);
   }
 }
 
@@ -1177,10 +990,6 @@ a.tool-call {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .composer-button:not(:disabled, [aria-disabled="true"]):active {
-    scale: 0.94;
-  }
-
   .shimmer {
     animation: shimmer 2s linear infinite;
   }

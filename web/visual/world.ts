@@ -17,6 +17,7 @@ import type { TeamInvitation, TeamMember } from "../src/data/team.ts";
 import type {
   App,
   Check,
+  Likes,
   MacPage,
   Model,
   PlanUse,
@@ -97,7 +98,7 @@ export type World = {
   computer: { on: boolean; control: "agent" | "person" };
   mac: Mac;
   /** Who answers, as this browser keeps it. */
-  seat: { seat: Seat; work: Work };
+  seat: { seat: Seat; work: Work; likes?: Likes };
   /** More that this browser keeps, by its key. */
   storage: Record<string, unknown>;
   /** What the sign-in routes answer. */
@@ -258,6 +259,7 @@ export const PACKS = {
   agent: JUNO,
   conversationId: "receipts",
   progress: { done: 31, of: 37 },
+  computer: true as const,
 };
 const works = {
   hotels: { ...COMPARES, title: "Comparing hotels" },
@@ -699,7 +701,7 @@ const base: World = {
     opensAtLogin: true,
     page: null,
   },
-  seat: { seat: "claude", work: "mac" },
+  seat: { seat: "claude", work: "mac", likes: { claude: { effort: "high" } } },
   storage: {
     "oryxa.notifications": { person: RIYA, kinds: ["needs-yes", "brief"] },
   },
@@ -852,6 +854,10 @@ export function answer(w: World, method: string, path: string, given?: unknown):
   if (area === "auth") return signIn(w, method, parts.join("/"), body);
   if (area === "session") {
     const [id] = parts;
+    if (parts[1] === "cancel") {
+      w.working = w.working.filter(({ conversationId }) => `s-${conversationId}` !== id);
+      return ok({ deliveryId: "stop" });
+    }
     if (id) return hear(w, id, wordsIn(body.message));
     // A new chat: its row is made by the PUT before it, and gets its session here.
     const chat = w.chats.find(({ lines }) => !lines?.length);
@@ -890,7 +896,9 @@ function hubAnswer(
     case "agents": {
       const one = w.agents.find((agent) => agent.id === id);
       if (isRead)
-        return ok({ agents: w.agents.map((agent) => ({ ...agent, state: stateOf(w, agent) })) });
+        return ok({
+          agents: w.agents.map((agent) => ({ look: null, ...agent, state: stateOf(w, agent) })),
+        });
       if (method === "POST") {
         const agent: Agent = {
           // The next mascot, as the drawing gives it.
@@ -967,7 +975,7 @@ function hubAnswer(
     case "org":
       return org(w, method, id, query, body);
     case "shared":
-      return shared(w, method, id, more, query, body);
+      return shared(w, method, id, more, last, query, body);
   }
   return no(404, "not_found");
 }
@@ -1108,10 +1116,23 @@ function shared(
   method: string,
   id: string,
   what: string,
+  who: string,
   query: URLSearchParams,
   body: Body,
 ): Answer {
-  if (!id) return ok({ chats: w.shared.list });
+  if (!id && method === "GET") return ok({ chats: w.shared.list });
+  if (!id) {
+    const [chat, agent] = [text(body, "id"), text(body, "conversation")];
+    const title = text(body, "title") || "Shared chat";
+    w.shared.open[chat] = {
+      chat: { id: chat, title, startedBy: RIYA, last: 0, agent },
+      people: [{ id: RIYA, name: w.profile.name, here: true }],
+      messages: [],
+    };
+    const one = { id: chat, title, lastActive: nowIn(w), agent, asked: false };
+    w.shared.list = [one, ...w.shared.list];
+    return ok();
+  }
   const open = w.shared.open[id];
   if (!open) return no(404, "shared_chat_not_found");
   if (!what) {
@@ -1123,6 +1144,12 @@ function shared(
     const conversation = text(body, "conversation");
     open.chat.agent ??= conversation;
     return ok({ conversation: open.chat.agent });
+  }
+  if (what === "people" && method === "PUT") {
+    const one = w.members.find((member) => member.id === who);
+    if (!one) return no(404, "member_not_found");
+    open.people = [...open.people, { id: one.id, name: one.displayName, here: false }];
+    return ok();
   }
   if (what === "messages") {
     const n = open.chat.last + 1;
