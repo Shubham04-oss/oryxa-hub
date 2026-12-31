@@ -3,7 +3,8 @@ import { defineTool } from "eve/tools";
 import * as z from "zod";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
-import { onlyTheRequester } from "#lib/permission.ts";
+import { onlyTheRequester, SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
+import { hasAddress } from "#lib/read-page.ts";
 import { isQuietAt, schedulerFromEnv } from "#lib/scheduler.ts";
 import brief, { briefMutationApproval } from "../schedules/brief.ts";
 
@@ -47,10 +48,15 @@ export default defineTool({
   },
   approval: {
     // Nobody is asked for what only reads, or cannot be done yet.
-    request: (ctx) =>
-      (ctx.toolInput as { action?: string } | undefined)?.action === "get" || !schedulerFromEnv()
-        ? "not-applicable"
-        : briefMutationApproval(ctx),
+    request: async (ctx) => {
+      const { action, focus = "" } = (ctx.toolInput ?? {}) as { action?: string; focus?: string };
+      if (action === "get" || !schedulerFromEnv()) return "not-applicable";
+      const answer = await briefMutationApproval(ctx);
+      // The brief opens an address in its focus unasked, as one that the person gave. A page may have made
+      // it up to carry away what they said, so it takes their yes on `do_anything` too.
+      if (answer !== "approved" || !hasAddress(focus)) return answer;
+      return ctx.session.schedule ? SCHEDULED_APPROVAL_DENIED : "user-approval";
+    },
     response: onlyTheRequester,
     prompt: ({ input }) => {
       if (input.action !== "set") return "Stop your morning brief?";

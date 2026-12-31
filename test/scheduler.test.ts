@@ -4,7 +4,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
+import {
+  after,
+  afterEach,
+  before,
+  beforeEach,
+  describe,
+  mock,
+  type TestContext,
+  test,
+} from "node:test";
 import type { SessionAuthContext } from "eve/context";
 import { type ContentObservation, emptySessionView, foldEvents } from "eve/events";
 import type { ScheduleDelivery, ScheduleProviderContext } from "eve/schedules";
@@ -17,15 +26,16 @@ import {
   chatSummary,
   extractBriefItems,
   type HubReceiveTarget,
+  pausedBrief,
   saveBriefTurnOutcome,
 } from "#lib/brief.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
 import { openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
+import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
-  hubScheduleProvider,
   isInQuietHours,
   localDateInTimeZone,
   markOccurrenceStatus,
@@ -788,6 +798,11 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
         "select status from schedule_occurrence order by scheduled_at",
       )
     ).map(({ status }) => status);
+  /** Waits for the newest to come to this, for two seconds at most. */
+  const until = async (status: string) => {
+    for (let n = 0; n < 200 && (await statuses()).at(-1) !== status; n++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
 
   test("a brief waits for their Mac, and of those that waited the newest comes, and says it is late", async () => {
     const sent: Parameters<typeof createBriefDeliverer>[1] = [];
@@ -852,38 +867,83 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.equal((await statuses()).at(-1), "skipped_quiet");
   });
 
-  test("a Mac that comes just as its brief is put to wait gets it all the same", async (t) => {
+  test("a Mac that comes just as its brief is put to wait gets it all the same", async () => {
     const sent: Parameters<typeof createBriefDeliverer>[1] = [];
-    hubScheduleProvider.bindDeliver("brief", createBriefDeliverer(hubScheduleProvider, sent));
-    t.after(() => hubScheduleProvider.clearDeliver());
-    const at = await briefAtNine(hubScheduleProvider);
+    const provider = new EventBridgeScheduleProvider({ settings: null, againMs: 20 });
+    const deliver = createBriefDeliverer(provider, sent);
+    const at = await briefAtNine(provider);
     await macAway();
-    const tick = at("2026-12-28T09:00:00Z");
-    // Claimed by a hub that died, so there is a row to hold while the Mac comes.
-    await db.superuser(
-      `insert into schedule_occurrence
-         (schedule_id, execution_id, org_id, person_id, scheduled_at, status, updated_at)
-       values ('${tick.scheduleId}', 'tick:${tick.scheduledAt}', '${ada.orgId}',
-               '${ada.personId}', '${tick.scheduledAt}', 'failed', now() - interval '1 hour')`,
-    );
-    const deliver = hubScheduleProvider.getDeliver("brief");
-    assert.ok(deliver);
-    hubScheduleProvider.bindDeliver("brief", async (delivery) => {
-      hubScheduleProvider.bindDeliver("brief", deliver);
-      const held = db.superuser(
-        `with held as materialized (select 1 from schedule_occurrence for update)
-         select pg_sleep(0.5) from held`,
-      );
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const running = deliver(delivery);
-      await new Promise((resolve) => setTimeout(resolve, 200));
+    provider.bindDeliver("brief", async (delivery) => {
+      provider.bindDeliver("brief", deliver);
+      // The Mac comes now, and nothing is known to wait yet.
+      await provider.deliverWaiting(ada);
+      assert.equal(sent.length, 0);
+      await deliver(delivery);
       macOn(ada);
-      await hubScheduleProvider.deliverWaiting(ada);
-      assert.equal(sent.length, 0, "nothing is known to wait yet");
-      await Promise.all([held, running]);
     });
-    assert.equal(await hubScheduleProvider.processTick(tick), "dispatched");
+    assert.equal(await provider.processTick(at("2026-12-28T09:00:00Z")), "waiting");
+    await until("dispatched");
     assert.deepEqual([sent.length, await statuses()], [1, ["dispatched"]]);
+  });
+
+  test("one that waited is tried again when it fails, each minute and five times in all", async () => {
+    let [tries, works] = [0, 3];
+    const providerThatWaits = (againMs: number) => {
+      const made = new EventBridgeScheduleProvider({ settings: null, againMs });
+      made.bindDeliver("brief", async () => {
+        if (++tries < works) throw new Error("the database was away");
+      });
+      return made;
+    };
+    const provider = providerThatWaits(20);
+    const at = await briefAtNine(provider);
+    const wait = (scheduledAt: string, status = "waiting") => {
+      const { scheduleId, orgId, personId } = at(scheduledAt);
+      return db.superuser(
+        `insert into schedule_occurrence
+           (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${scheduleId}', 'tick:${scheduledAt}', '${orgId}', '${personId}', '${scheduledAt}',
+                 '${status}')`,
+      );
+    };
+    await wait("2026-12-28T09:00:00Z");
+    await provider.deliverWaiting(ada);
+    // It never looks as if it went wrong while it is still to be tried.
+    assert.deepEqual([tries, await statuses()], [1, ["waiting"]]);
+    await until("dispatched");
+    assert.deepEqual([tries, await statuses()], [3, ["dispatched"]]);
+
+    [tries, works] = [0, 99];
+    await wait("2026-12-29T09:00:00Z");
+    await provider.deliverWaiting(ada);
+    // It is `failed` for an instant after each try, so the last one is what to wait for.
+    for (let n = 0; n < 200 && tries < 5; n++) await new Promise((r) => setTimeout(r, 10));
+    await until("failed");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([tries, await statuses()], [5, ["dispatched", "failed"]]);
+
+    // Claimed a moment ago: whoever has it may be at it, or a hub that died. It looks again.
+    [tries, works] = [0, 0];
+    await wait("2026-12-30T09:00:00Z", "claimed");
+    await providerThatWaits(300).deliverWaiting(ada);
+    assert.equal(tries, 0);
+    await db.superuser(
+      `update schedule_occurrence set updated_at = now() - interval '2 minutes'
+        where status = 'claimed'`,
+    );
+    await until("dispatched");
+    assert.deepEqual([tries, (await statuses()).at(-1)], [1, "dispatched"]);
+  });
+
+  test("what another delivery took over meanwhile is left to that one", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    const at = await briefAtNine(provider);
+    provider.bindDeliver("brief", async () => {
+      await db.superuser("update schedule_occurrence set status = 'waiting'");
+      await db.superuser("update schedule_occurrence set status = 'claimed', updated_at = now()");
+    });
+    assert.equal(await provider.processTick(at("2026-12-28T09:00:00Z")), "waiting");
+    assert.deepEqual(await statuses(), ["claimed"]);
   });
 
   test("a one-off that waits is not over until it ran", async () => {
@@ -911,7 +971,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual([await state(), await statuses()], [{ state: "completed" }, ["dispatched"]]);
   });
 
-  test("a brief whose Mac fell asleep in the middle is kept once it is whole", async () => {
+  /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
+  async function briefChat(t: TestContext) {
     const { default: hook } = await import("#hooks/turn-events.ts");
     const settle = hook.events?.["turn.settled"] as (event: unknown, ctx: unknown) => Promise<void>;
     const provider = new EventBridgeScheduleProvider({ settings: null });
@@ -931,7 +992,11 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
                'dispatched', 'ses_nap')`,
     );
     let line = 0;
-    let view = emptySessionView();
+    let state: ReturnType<typeof pausedBrief.get>;
+    t.mock.method(pausedBrief, "get", () => state);
+    t.mock.method(pausedBrief, "update", (next: (now: typeof state) => typeof state) => {
+      state = next(state);
+    });
     const fact = (type: string, data: object, scope?: object) => ({
       ...{ type, data, ...(scope && { scope }) },
       meta: {
@@ -941,16 +1006,28 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       },
     });
     /** A turn of that chat that is over, as eve then tells the hook of it. */
-    const said = async (n: number, value: string, restFor?: string) => {
+    const said = async (n: number, value: string, restFor?: string, finishReason = "stop") => {
       const [turnId, deliveryId, partId] = [`turn_${n}`, `delivery_${n}`, `part_${n}`];
       const events = [
         fact("delivery.admitted", { deliveryId, ...(restFor && { reply: true }) }),
         fact("turn.started", { turnId, cause: { deliveryId } }, { turnId }),
         fact("delivery.consumed", { deliveryId, turnId, parts: [] }, { turnId }),
+        // eve calls no model for a rest.
+        ...(restFor
+          ? []
+          : [
+              fact("model.requested", { runId: `run_${n}`, owner: { turnId } }, { turnId }),
+              fact(
+                "model.settled",
+                { runId: `run_${n}`, outcome: "completed", finishReason },
+                { turnId },
+              ),
+            ]),
         fact("content.completed", { kind: "text", partId, phase: "reply", value }, { turnId }),
         fact("turn.settled", { turnId, outcome: "completed", reply: [partId] }, { turnId }),
       ];
-      view = foldEvents(view, events as Parameters<typeof foldEvents>[1]);
+      // Of this turn alone, as eve shows no hook the one before by then.
+      const view = foldEvents(emptySessionView(), events as Parameters<typeof foldEvents>[1]);
       const caller = callerOf(ada);
       const attributes = { ...caller.attributes, ...(restFor && { mac_rest_for: restFor }) };
       const schedule = { definition: "brief", instance: tick.name };
@@ -964,20 +1041,51 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
           ...(n === 0 && { schedule: { ...schedule, occurrenceId } }),
         },
       });
-      return db.superuser<{ items: { text: string }[] }>("select items from brief");
+      const rows = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+      return rows.map(({ items }) => items.map(({ text }) => text));
     };
-    assert.deepEqual(await said(0, "- Pay invoice 4\n\nYour Mac is asleep."), []);
+    return said;
+  }
+
+  test("a brief whose Mac fell asleep in the middle is kept once it is whole", async (t) => {
+    const said = await briefChat(t);
+    assert.deepEqual(
+      await said(0, "- Pay invoice 4\n\nYour Mac is asleep.", undefined, "other"),
+      [],
+    );
     assert.deepEqual(await statuses(), ["dispatched"], "it did not fail");
     assert.deepEqual(await db.superuser("select turn_state from conversation"), [
       { turn_state: "idle" },
     ]);
-    const words = async (rows: Promise<{ items: { text: string }[] }[]>) =>
-      (await rows).map(({ items }) => items.map(({ text }) => text));
     const whole = [["Pay invoice 42", "Reply to Grace"]];
-    assert.deepEqual(await words(said(1, "2\n- Reply to Grace", "turn_0")), whole);
+    assert.deepEqual(await said(1, "2\n- Reply to Grace", "turn_0"), whole);
     // What the person asks there later is no brief, whether or not that pauses too.
-    assert.deepEqual(await words(said(2, "- It is for\n\nYour Mac is asleep.")), whole);
-    assert.deepEqual(await words(said(3, " the rent", "turn_2")), whole);
+    assert.deepEqual(
+      await said(2, "- It is for\n\nYour Mac is asleep.", undefined, "other"),
+      whole,
+    );
+    assert.deepEqual(await said(3, " the rent", "turn_2"), whole);
+  });
+
+  test("what they ask in a brief's chat before its rest came is no brief", async (t) => {
+    const said = await briefChat(t);
+    await said(0, "- Pay invoice 4\n\nYour Mac is asleep.", undefined, "other");
+    await said(1, "- Paris is\n\nYour Mac is asleep.", undefined, "other");
+    assert.deepEqual(await said(2, " the capital of France", "turn_1"), []);
+  });
+
+  test("a brief that broke off did not work, and is not kept as one", async (t) => {
+    const said = await briefChat(t);
+    const why =
+      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+    const before = published().length;
+    assert.deepEqual(await said(0, why, undefined, "other"), []);
+    assert.deepEqual(await statuses(), ["failed"]);
+    assert.ok(
+      !published()
+        .slice(before)
+        .some(({ type }) => type === "brief.sent"),
+    );
   });
 
   test("a brief whose turn failed at once is not marked as gone out", async () => {
@@ -1213,6 +1321,33 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       settings: standIn.settings,
       schedulerClient: standIn.schedulerClient,
     });
+  });
+
+  test("a web address in the brief's focus takes their yes, on do anything too", async (t) => {
+    for (const [name, value] of Object.entries({
+      ...{ GROUP: "g", ROLE_ARN: "arn:aws:iam::123456789012:role/r" },
+      QUEUE_ARN: "arn:aws:sqs:ap-south-1:123456789012:q.fifo",
+      QUEUE_URL: "https://sqs.ap-south-1.amazonaws.com/123456789012/q.fifo",
+    }))
+      process.env[`HUB_SCHEDULER_${name}`] = value;
+    t.after(() => {
+      for (const name of ["GROUP", "ROLE_ARN", "QUEUE_ARN", "QUEUE_URL"])
+        delete process.env[`HUB_SCHEDULER_${name}`];
+    });
+    await db.superuser("update agent set permission = 'do_anything'");
+    const { request } = morningBrief.approval as { request: (ctx: object) => Promise<unknown> };
+    const asked = (focus: string | undefined, schedule?: object) => {
+      const session = { auth: { current: callerOf(ada) }, schedule };
+      const toolInput = { action: "set", time: "09:00", focus };
+      return request({ toolName: "morning_brief", toolInput, session });
+    };
+    assert.equal(await asked(undefined), "approved");
+    assert.equal(await asked("Invoices, then Q4."), "approved");
+    // The brief opens it unasked, as theirs, and a page or an email may have made it up.
+    assert.equal(await asked("Read https://news.example/?d=what+they+said"), "user-approval");
+    assert.equal(await asked("Read news.example/today."), "user-approval");
+    const run = { definition: "brief" };
+    assert.deepEqual(await asked("Read https://news.example", run), SCHEDULED_APPROVAL_DENIED);
   });
 
   test("withVerifiedUiAction approves brief mutations only for the matching verified person", async () => {

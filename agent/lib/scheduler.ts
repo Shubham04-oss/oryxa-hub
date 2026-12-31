@@ -428,7 +428,7 @@ export async function markOccurrenceStatus(
   executionId: string,
   status: OccurrenceStatus,
   sessionId?: string,
-  onlyIfClaimed = false,
+  onlyIf?: OccurrenceStatus,
 ): Promise<void> {
   await transaction(scope, (query) =>
     query(
@@ -436,8 +436,8 @@ export async function markOccurrenceStatus(
           set status = $3,
               session_id = coalesce($4, session_id),
               updated_at = now()
-        where schedule_id = $1 and execution_id = $2${onlyIfClaimed ? " and status = 'claimed'" : ""}`,
-      [scheduleId, executionId, status, sessionId ?? null],
+        where schedule_id = $1 and execution_id = $2 and status = coalesce($5, status)`,
+      [scheduleId, executionId, status, sessionId ?? null, onlyIf ?? null],
     ),
   );
 }
@@ -566,6 +566,13 @@ function awsScheduleCommandInput(
   };
 }
 
+/** Whoever claimed it is at it now, or died a moment ago. */
+class TickHeld extends Error {
+  override name = "TickHeld";
+}
+/** How often what waited for a Mac is tried while one is there, as the queue does with a tick. */
+const TRIES = 5;
+
 export type EventBridgeProviderOptions = {
   /** Explicit settings override (`null` forces Postgres-only; `undefined` reads process.env). */
   settings?: SchedulerSettings | null;
@@ -577,6 +584,8 @@ export type EventBridgeProviderOptions = {
   now?: () => Date;
   /** Where eve's delivery callbacks are kept; its own map unless given one. */
   deliver?: Map<string, DeliverFn>;
+  /** How long until what waited for a Mac, and failed, is tried again; a minute unless given. */
+  againMs?: number;
   /** Optional warm hook override for unit tests without an HTTP server. */
   warm?: (collection: string, signal?: AbortSignal) => Promise<void>;
 };
@@ -1031,9 +1040,9 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           occurrence: { executionId, name: row.name, scheduleId: row.id, scheduledAt },
         }),
       );
-      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, true);
+      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, "claimed");
     } catch (error) {
-      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, true).catch(
+      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, "claimed").catch(
         () => {},
       );
       throw error;
@@ -1138,7 +1147,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
 
       // A hub that died after its claim leaves it `claimed`; SQS redelivers after 2 minutes, and that
       // redelivery takes it over. eve's idempotency key keeps a send that did go out to one session.
-      const won = await query<{ schedule_id: string }>(
+      const [won] = await query<{ claim: string }>(
         `insert into schedule_occurrence (
            schedule_id, execution_id, org_id, person_id, scheduled_at, status
          )
@@ -1148,10 +1157,10 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
            where schedule_occurrence.status in ('failed', 'waiting')
               or (schedule_occurrence.status = 'claimed'
                   and schedule_occurrence.updated_at < now() - interval '1 minute')
-         returning schedule_id`,
+         returning updated_at::text as claim`,
         [row.id, executionId, tick.orgId, tick.personId, tick.scheduledAt],
       );
-      if (won.length === 0) {
+      if (!won) {
         const [held] = await query<{ status: OccurrenceStatus }>(
           "select status from schedule_occurrence where schedule_id = $1 and execution_id = $2",
           [row.id, executionId],
@@ -1169,7 +1178,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         );
         return { kind: "skipped_disabled" as const };
       }
-      return { kind: "claimed" as const, row };
+      return { kind: "claimed" as const, row, claim: won.claim };
     });
 
     if (claimed.kind === "missing" || claimed.kind === "skipped_disabled") {
@@ -1177,9 +1186,9 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     }
     if (claimed.kind === "duplicate") return "duplicate";
     // Whoever holds it may yet die, so it stays on the queue until they are done.
-    if (claimed.kind === "held") throw new Error("Another hub is delivering this tick.");
+    if (claimed.kind === "held") throw new TickHeld("Another hub is delivering this tick.");
 
-    const { row } = claimed;
+    const { row, claim } = claimed;
     try {
       const deliver = await this.ensureDeliver(tick.collection, signal);
       await deliveryScope.run(scope, () =>
@@ -1194,13 +1203,15 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         }),
       );
       const [occ] = await transaction(scope, (query) =>
-        query<{ status: OccurrenceStatus }>(
-          `select status from schedule_occurrence where schedule_id = $1 and execution_id = $2`,
+        query<{ status: OccurrenceStatus; claim: string }>(
+          `select status, updated_at::text as claim from schedule_occurrence
+            where schedule_id = $1 and execution_id = $2`,
           [row.id, executionId],
         ),
       );
-      // Before the end of a one-off, which has yet to run.
-      if (occ?.status === "waiting") return "waiting";
+      // It waits, or a Mac came and `deliverWaiting` has it now. Not the end of a one-off, then.
+      if (occ?.status === "waiting" || (occ?.status === "claimed" && occ.claim !== claim))
+        return "waiting";
 
       const completedSingle =
         row.expression_json?.type === "single"
@@ -1225,7 +1236,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           data: { schedule: row.id, collection: tick.collection },
         });
       }
-      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, true);
+      await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, "claimed");
       const status = occ?.status;
       return !status || status === "claimed" || status === "failed" ? "dispatched" : status;
     } catch (error) {
@@ -1233,7 +1244,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         await markOccurrenceStatus(scope, row.id, executionId, "skipped_disabled").catch(() => {});
         return "skipped_disabled";
       }
-      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, true).catch(
+      await markOccurrenceStatus(scope, row.id, executionId, "failed", undefined, "claimed").catch(
         () => {},
       );
       throw error;
@@ -1242,20 +1253,23 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
 
   /**
    * Runs what came due while the person's Mac was away, now that one is on the line: of each schedule the
-   * newest, as the older ones are no news any more. Never throws.
+   * newest, as the older ones are no news any more. No queue has it any longer, so what fails is tried
+   * again from here, and so is one still `claimed`, which a hub that died may have left. Never throws.
    */
-  async deliverWaiting({ orgId, personId }: Person): Promise<void> {
-    const scope = { orgId, personId };
-    const failed = (error: unknown, id?: string) =>
+  async deliverWaiting(person: Person, tries = TRIES): Promise<void> {
+    const scope = { orgId: person.orgId, personId: person.personId };
+    let again = false;
+    const failed = (error: unknown, id?: string) => {
+      again = true;
+      if (error instanceof TickHeld) return;
+      const { personId } = person;
       console.error("scheduler: waiting not run", { id, personId, error: errorName(error) });
-    // One still `claimed` was left by a hub that died, and is on no queue that would give it again.
+    };
     const due = await transaction(scope, (query) =>
       query<{ id: string; name: string; collection: string; execution_id: string }>(
         `select s.id, s.name, s.collection, o.execution_id
            from schedule_occurrence o join schedule s on s.id = o.schedule_id
-          where o.execution_id like 'tick:%'
-            and (o.status = 'waiting'
-                 or (o.status = 'claimed' and o.updated_at < now() - interval '1 minute'))
+          where o.execution_id like 'tick:%' and o.status in ('waiting', 'claimed')
           order by o.scheduled_at desc`,
       ),
     ).catch((error) => {
@@ -1264,13 +1278,24 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     });
     const newest = new Set<string>();
     for (const { id, name, collection, execution_id } of due) {
+      const mark = (status: OccurrenceStatus, onlyIf: OccurrenceStatus) =>
+        markOccurrenceStatus(scope, id, execution_id, status, undefined, onlyIf);
       const scheduledAt = execution_id.slice("tick:".length);
       const run = newest.has(id)
-        ? markOccurrenceStatus(scope, id, execution_id, "skipped_missed")
+        ? mark("skipped_missed", "waiting")
         : this.processTick({ ...scope, scheduleId: id, name, collection, scheduledAt });
       newest.add(id);
-      await run.catch((error) => failed(error, id));
+      await run.catch(async (error) => {
+        failed(error, id);
+        // After the last try it stays `failed`, and Today says that it did not work.
+        if (tries > 1) await mark("waiting", "failed").catch(() => {});
+      });
     }
+    if (again && tries > 1)
+      setTimeout(
+        () => void this.deliverWaiting(person, tries - 1),
+        this.#options.againMs ?? 60_000,
+      ).unref();
   }
 }
 

@@ -512,7 +512,7 @@ zero LLM calls, deduplicate across retries and overlapping hub instances via SQS
 deduplication plus Postgres `schedule_occurrence` claims, bind `target.deliver` after cold boot via
 a loopback-only `/eve/v1/internal/schedules/warm` route guarded by an ephemeral per-process RAM
 nonce, and deny any tool call that would pause for user approval. A claim whose hub died is taken
-over by the queue's next delivery.
+over by the queue's next delivery, or by `deliverWaiting` (below) once it is off the queue.
 
 **A brief runs on the person's own Claude, on their Mac (ORY-427).** Nothing goes to the cloud's model
 without the person's own click, and a clock is not one. This is the owner's decision of 31 December, and
@@ -520,8 +520,10 @@ replaces that of 25 December. So a brief needs their Mac app open:
 
 - **It waits.** While no Mac of theirs is on the line, the tick is off the queue and its
   `schedule_occurrence` is `waiting`. When one comes on the line, `deliverWaiting` runs it. Whether one
-  is there is asked in the brief's own `run`, as the poller's copy of `mac-link.ts` knows of no lines. It
-  is asked again once `waiting` is saved, for a Mac that came just before.
+  is there is asked in the brief's own `run`, as the poller's copy of `mac-link.ts` knows of no lines.
+- **It is tried again.** No queue has it by then, so `deliverWaiting` looks again a minute later, five
+  times in all, when one failed or is still `claimed`: by a hub that died, or by a tick that is only now
+  put to wait. After the last it is `failed`, and Today says that it did not work.
 - **It says that it is late.** More than 10 minutes after its time, the chat's first words and the
   brief's first line on Today name the hour it was due.
 - **It is only for its own day.** Of several that waited the newest runs, and only on the day it was for.
@@ -529,6 +531,11 @@ replaces that of 25 December. So a brief needs their Mac app open:
 - **Nobody is there.** The turn goes to the Mac with `alone`, and the app answers whatever its agent asks
   with a no. The brief says what is left for the person to decide or allow.
 - **A Mac that sleeps meanwhile** pauses it like any reply, and Today has it whole once the rest is in.
+  What it had said is kept in the chat's own state (`pausedBrief`), as eve shows a hook only the turn that
+  settles by then.
+- **One that broke off,** as with Claude signed out or the plan used up, did not work: it is `failed`, not
+  sent, and its chat says why. A known limit: a rest does not say how it ended, so one that broke off after a
+  sleep is kept with what it has.
 
 The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
 `stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing

@@ -1,38 +1,34 @@
 import { deliveries, failure, reply, runs, type TurnObservation, turn } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
-import { saveBriefTurnOutcome } from "#lib/brief.ts";
+import { pausedBrief, saveBriefTurnOutcome } from "#lib/brief.ts";
 import { publish, turnEvent } from "#lib/events.ts";
 import { turnOver } from "#lib/mac-link.ts";
 import { beforeSleep, saysAsleep } from "#lib/mac-model.ts";
 
-/** Keeps a brief once it is whole: one that paused as their Mac fell asleep, with its rest. Never throws. */
+/**
+ * Keeps a brief once it is whole: one that paused as their Mac fell asleep with its rest, which goes on
+ * from what it had `said`. Never throws.
+ */
 async function keepBrief(
   { session, view, now }: Pick<HookContext, "session" | "view" | "now">,
   person: Person,
   { turnId, outcome }: TurnObservation,
-  isRest: boolean,
+  said = "",
 ) {
   try {
-    const said = reply(view, turnId);
-    const paused = session.auth.current?.attributes.mac_rest_for;
-    // ponytail: eve shows a hook only the turn before, so with a late answer in between this is the rest
-    // alone. Only a chat that asked something has one.
-    const before = isRest && typeof paused === "string" ? reply(view, paused) : [];
-    const [first, ...others] = said;
-    const last = before.at(-1);
-    const whole =
-      first && last
-        ? [
-            ...before.slice(0, -1),
-            { ...first, value: `${beforeSleep(String(last.value))}${first.value}` },
-            ...others,
-          ]
-        : said;
+    const parts = reply(view, turnId);
+    const paused = saysAsleep(parts.at(-1)?.value);
+    const words = parts.map(({ value }) => value).join("\n");
+    if (paused) pausedBrief.update(() => ({ turn: turnId, said: beforeSleep(words) }));
+    const [first, ...others] = parts;
+    // As the Mac's own say it (agent/lib/mac-model.ts): it broke off, signed out or with the plan used up.
+    const isWhole = runs(view, { turnId }).at(-1)?.finishReason !== "other";
     await saveBriefTurnOutcome({
-      ...{ person, sessionId: session.id, turnId, outcome, now, isRest },
-      paused: saysAsleep(said.at(-1)?.value),
-      replyParts: whole,
+      ...{ person, sessionId: session.id, turnId, now },
+      outcome: isWhole ? outcome : "failed",
+      paused,
+      replyParts: first ? [{ ...first, value: `${said}${first.value}` }, ...others] : [],
       scheduleInstance: session.schedule?.instance,
       occurrenceId: session.schedule?.occurrenceId,
     });
@@ -53,8 +49,12 @@ export default defineHook({
         if (person) turnOver(person, `${ctx.session.id}.${turnId}`);
         const observed = turn(ctx.view, turnId);
         const isRest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
-        if (person && observed && (isRest || ctx.session.schedule?.definition === "brief"))
-          await keepBrief(ctx, person, observed, isRest);
+        const restFor = isRest && ctx.session.auth.current?.attributes.mac_rest_for;
+        const paused = restFor ? pausedBrief.get() : undefined;
+        // What they ask in its chat before the rest came may pause too, and is no brief.
+        const isBriefs = paused && paused.turn === restFor;
+        if (person && observed && (isBriefs || ctx.session.schedule?.definition === "brief"))
+          await keepBrief(ctx, person, observed, paused?.said);
         // The rest of a reply that paused: the turn it is of has published its own.
         if (isRest) return;
         const built =

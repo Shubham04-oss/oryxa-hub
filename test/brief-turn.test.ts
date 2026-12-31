@@ -233,10 +233,16 @@ describe("a morning brief", needsDatabase, () => {
     })().catch(() => undefined);
     return {
       turns: () => downs.filter((down) => down.type === "turn"),
-      async say({ turn, at }: Extract<Down, { type: "turn" }>, text: string) {
+      /** All it says to a turn, or with no `end` its beginning; `from` counts what it said before. */
+      async say(
+        { turn, at }: Extract<Down, { type: "turn" }>,
+        text: string,
+        end: string | null = "done",
+        from = 1,
+      ) {
         const events = [
-          { turn, at, n: 1, type: "text", text },
-          { turn, at, n: 2, type: "end", end: "done" },
+          { turn, at, n: from, type: "text", text },
+          ...(end ? [{ turn, at, n: from + 1, type: "end", end }] : []),
         ];
         const init = { method: "POST", headers: more, body: JSON.stringify({ events }) };
         assert.equal((await fetch(`${url}/eve/v1/hub/mac/events`, init)).status, 200);
@@ -400,7 +406,17 @@ describe("a morning brief", needsDatabase, () => {
       const [row] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
       return row?.items[0]?.text === "All is well";
     });
+    // One that broke off did not work, and what Today has stays. A minute on, or it is a repeat.
+    queue.push(tickOf(-1 / 60));
+    await mac.say(await until("a third brief", () => mac.turns()[2]), "- Half of", "signed_out");
+    await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
+    const [today3] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+    assert.equal(today3?.items[0]?.text, "All is well");
     assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    // Their Mac falls asleep in the middle of the next one. That takes a minute, and the test goes on.
+    queue.push(tickOf(-2 / 60));
+    const nap = await until("a fourth brief", () => mac.turns()[3]);
+    await mac.say(nap, "- Pay invoice 4", null);
     await mac.leave();
     await db.superuser("update person set time_zone = 'Asia/Kolkata'");
 
@@ -464,6 +480,23 @@ describe("a morning brief", needsDatabase, () => {
     assert.deepEqual(await yes.json(), { ok: true, status: "ok" });
     await until("the brief both answers leave", async () => (await schedule())?.time === "12:00");
     await waiting(0);
+
+    // Awake again, the Mac says the rest, and Today has the brief whole.
+    const asleep = () => db.superuser("select 1 from conversation where turn_state = 'working'");
+    for (let n = 0; n < 3 && (await asleep()).length; n++)
+      await until("it to pause", async () => !(await asleep()).length).catch(() => {});
+    const awake = await macOn(url);
+    await awake.say(nap, "2\n- Call Ada", "done", 2);
+    const whole = await until("all of the brief", async () => {
+      const rows = await db.superuser<{ items: { text: string }[] }>(
+        "select items from brief order by updated_at desc limit 1",
+      );
+      const items = rows[0]?.items.map(({ text }) => text);
+      return items?.[0] === "All is well" ? undefined : items;
+    });
+    assert.deepEqual(whole, ["Pay invoice 42", "Call Ada"]);
+    assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    await awake.leave();
 
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });

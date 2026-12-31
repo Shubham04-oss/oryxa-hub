@@ -151,6 +151,9 @@ function addressKey(text: string): string | undefined {
 const BEFORE = new Set(["(", "[", "*", "_"]);
 const AFTER = new Set([".", ",", ";", ":", "!", "?", "*", "_", "]", ")"]);
 
+/** Whether a text has any web address in it, as `seenAddress` would find it. */
+export const hasAddress = (text: string) => keysIn(text).size > 0;
+
 /** The addresses in a piece of the person's text, bare (example.com/a) or in a Markdown link. */
 function keysIn(text: string): Set<string> {
   const keys = new Set<string>();

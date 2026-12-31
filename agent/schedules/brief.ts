@@ -154,12 +154,8 @@ export default defineDynamicSchedules({
       isInQuietHours(at, state?.time_zone, state?.quiet_start, state?.quiet_end);
     if (isQuiet(tickTime) || isQuiet(now)) return mark("skipped_quiet");
 
-    if (!isOnLine(person)) {
-      await mark("waiting");
-      // One that came on the line just before that was written found nothing waiting.
-      if (isOnLine(person)) await hubScheduleProvider.deliverWaiting(person);
-      return;
-    }
+    // One that comes on the line just before this is written looks again (`deliverWaiting`).
+    if (!isOnLine(person)) return mark("waiting");
 
     const conversationId = briefConversationId(occurrence.scheduleId, occurrence.executionId);
     const title = briefTitle(briefDate, occurrence.displayName);
@@ -186,7 +182,7 @@ export default defineDynamicSchedules({
       occurrence.executionId,
       "dispatched",
       delivery.sessionId,
-      true,
+      "claimed",
     );
   },
 });

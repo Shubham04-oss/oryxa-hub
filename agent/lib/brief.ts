@@ -1,3 +1,4 @@
+import { defineState } from "eve/context";
 import type { ContentObservation, TurnOutcome } from "eve/events";
 import type { Person } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
@@ -47,6 +48,15 @@ export function briefTitle(briefDate: string, displayName?: string): string {
 /** What the brief's chat shows as the person's message; the hub's orders go beside it, as context. */
 export const briefMessage = (briefDate: string, lateSince?: string) =>
   `My brief for ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(briefDate))}${lateSince ? `, late: it was due at ${lateSince}` : ""}`;
+
+/**
+ * A brief that paused as their Mac fell asleep: its turn, and what it had said. Kept here, as eve no longer
+ * shows a hook that turn once its rest is in.
+ */
+export const pausedBrief = defineState<{ turn: string; said: string } | undefined>(
+  "hub.paused-brief",
+  () => undefined,
+);
 
 const MAX_WAITING_TOLD = 10;
 
@@ -206,8 +216,6 @@ export async function saveBriefTurnOutcome(input: {
   outcome: TurnOutcome | undefined;
   /** Their Mac fell asleep in the middle of it: it is not whole, and its rest comes on waking. */
   paused?: boolean;
-  /** The rest of one that paused, with what it said before. It has no `occurrenceId`. */
-  isRest?: boolean;
   replyParts: readonly ContentObservation[];
   scheduleInstance?: string;
   occurrenceId?: string;
@@ -215,7 +223,7 @@ export async function saveBriefTurnOutcome(input: {
 }): Promise<{ items: number } | null> {
   const { person, sessionId, turnId, outcome, replyParts, scheduleInstance, occurrenceId, now } =
     input;
-  const { paused = false, isRest = false } = input;
+  const { paused = false } = input;
   const replyText = replyParts
     .filter((part) => part.kind === "text" && typeof part.value === "string")
     .map((part) => part.value as string)
@@ -223,14 +231,9 @@ export async function saveBriefTurnOutcome(input: {
     .trim();
 
   const saved = await transaction(person, async (query) => {
-    // A rest may be of any chat's reply: only a brief that was not kept yet is wanted here.
     let [conv] = await query<{ id: string; created_at: Date }>(
-      `select id, created_at from conversation
-        where session_id = $1
-          and (not $2 or (kind = 'brief'
-                          and not exists (select 1 from brief where session_id = $1)))
-        limit 1`,
-      [sessionId, isRest],
+      "select id, created_at from conversation where session_id = $1 limit 1",
+      [sessionId],
     );
     // Fallback if turn.settled raced ahead of session_id linkage in an in-process mock run.
     if (!conv && scheduleInstance && occurrenceId) {

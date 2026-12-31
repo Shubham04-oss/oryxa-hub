@@ -323,7 +323,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   brief instead **(call)**. It runs on the person's own Claude, while their Mac app is open, and never
   on the cloud's model, which nothing reaches without their own click: the schedule's `auth` writes
   `mac_seat: claude`, and it waits while no Mac is on the line ([design.md](design.md), section 8). The
-  Mac is told that nobody is there (`alone`), so whatever its agent asks is a no at once.
+  Mac is told that nobody is there (`alone`), so whatever its agent asks is a no at once. The brief's
+  focus goes there as the person's own words, whose web addresses open unasked, so setting one that has an
+  address takes their yes on `do_anything` too (`agent/tools/morning_brief.ts`).
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only
   `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
   headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked
