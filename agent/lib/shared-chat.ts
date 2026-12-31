@@ -11,6 +11,7 @@ import {
   awaited,
   FROM_AGENT,
   FROM_CHAT,
+  FROM_JOB,
   jsonLine,
   lastReply,
   TAKEN_BACK,
@@ -73,7 +74,10 @@ export function saidIn(
   for (const { turnId, reply, parts = [] } of deliveries(view)) {
     // Nobody said anything in the rest of a paused reply, nor in an answer that came too late.
     if (!turnId || reply || parts.length === 0) continue;
-    const words = parts.flatMap((part) => (part.kind === "text" ? part.text : []));
+    // The hub's order to tell what came of a job is nobody's word.
+    const words = parts.flatMap((part) =>
+      part.kind === "text" && !part.text.startsWith(FROM_JOB) ? part.text : [],
+    );
     brought.set(turnId, [...(brought.get(turnId) ?? []), ...words]);
   }
   for (const { turnId } of data(view, { kind: TAKEN_BACK })) brought.delete(turnId ?? "");
