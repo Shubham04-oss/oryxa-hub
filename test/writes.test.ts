@@ -78,6 +78,10 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
   ["agent/lib/main-chat.ts: insert into conversation", "conversation.started"],
   ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
+  [
+    "agent/lib/main-chat.ts: update inbox_item",
+    "none: closes what an earlier session asked, as the main chat goes on in the next",
+  ],
   ["agent/lib/reminder.ts: update conversation", "none: marks the main chat active"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [

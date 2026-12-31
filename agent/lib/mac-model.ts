@@ -106,8 +106,8 @@ const textIn = (parts: readonly { type: string; text?: string }[]) =>
 
 /**
  * What was said in a chat with teammates, by their main agent or earlier in the main chat, or waits in their
- * Inbox, which comes among the person's messages (shared-chat.ts, ask_agent.ts, main-chat.ts, brief.ts). A person who begins with these very words
- * is not read as themselves; the other way round would be the harm.
+ * Inbox, which comes among the person's messages (shared-chat.ts, ask_agent.ts, main-chat.ts, brief.ts).
+ * A person who begins with these very words is not read as themselves; the other way round would be the harm.
  */
 export const isFromOthers = (text: string) =>
   [FROM_CHAT, FROM_AGENT, FROM_BEFORE, FROM_INBOX].some((from) => text.startsWith(from));
@@ -390,11 +390,6 @@ export function askedIn(
         orders = text;
         continue;
       }
-      if (text.startsWith(FROM_BEFORE)) {
-        // It can come after the message that it is told for, which still waits for its answer.
-        said.push({ at, who: "agent", text });
-        continue;
-      }
       if (latest) said.push(latest);
       latest = undefined;
       for (const note of notes) said.push({ at, who: "agent", text: note });
@@ -515,6 +510,11 @@ export const saysAsleep = (text: unknown) =>
 /** What such a reply had said before it paused, just as it was: its rest goes on from there. */
 export const beforeSleep = (text: string) =>
   text.slice(0, Math.max(0, text.lastIndexOf(`\n\n${ASLEEP}`)));
+/** Such a reply where its rest can come no more: only what it says of the Mac goes, not of what may have run. */
+export const unfinished = (text: string) => {
+  const at = text.lastIndexOf(ASLEEP);
+  return `${text.slice(0, at)}(This reply was not finished when their Mac fell asleep. If more of it came, it is told below.)${text.slice(at + ASLEEP.length)}`;
+};
 const OTHER_MAC =
   "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */

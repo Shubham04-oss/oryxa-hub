@@ -348,7 +348,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
-| `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
+| `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
 | `GET shared` | `{ chats: [{ id, title, lastActive, agent, asked }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id`, and `asked` when a message there asks their agent and neither has said anything since | |
 | `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed, or their own agent stands otherwise there. What changed they ask for with `GET shared/:id` and `GET shared/:id/agent` | |
@@ -570,12 +570,19 @@ first `POST main` or the first reminder, whichever comes first, and begins the n
 takes nothing more in the one it had. The web app then writes in that session as in any other.
 
 - **Once,** however many ask at the same time: one call waits for the other, and the database holds one main
-  chat for each person. A hub that stops in the middle finds eve's new session at the address next time.
-- **The next session is told what was said** (`agent/instructions/before.ts`): the newest 30,000 characters
-  of the one before, and of up to five before it while there is room **(call)**, as an upgrade can come soon
-  after another. It is told as data, one line of JSON for each message, and never as the person's own words,
-  to their own Claude or Codex neither. What tools did there is not in it.
-- **Never shared,** nor does their agent work there for a chat with teammates.
+  chat for each person, whose row a second copy of the hub takes as its own. A hub that stops in the middle
+  finds eve's new session at the address next time.
+- **The next session is told what was said** (`agent/instructions/before.ts`): the newest 28,000 characters
+  or so of the one before, and of up to five before it while there is room **(call)**, as an upgrade can come
+  soon after another. A Mac takes 30,000 in all, with the words on what it is and a reminder that comes first.
+  It is told as data, one line of JSON for each message, and never as the person's own words, to their own
+  Claude or Codex neither. What tools did there is not in it. eve adds it again once it has summed up a long
+  chat, so it says itself that all else was said after it.
+- **What was open in the session before is over.** Its questions leave the Inbox, as nothing there takes an
+  answer. The rest of a reply that paused with the Mac does not come any more, and the next session is told
+  that the reply was not finished.
+- **Never shared,** nor does their agent work there for a chat with teammates. No other chat takes one of its
+  sessions.
 - **Free** is a chat where nothing runs or waits, nothing is asked in the Inbox, by eve or by the Mac's
   agent, and no reply is paused (`isFree`). The hub says something there by itself only then.
 - Any other chat goes on ending at an upgrade.
@@ -594,11 +601,13 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 - **In the main chat while that is free,** whichever agent it was set with. Else in a chat of its own, so it
   is never late: the same one each time, with the agent it was set with, and its name follows its words. While
   that one is busy too it comes in a new one **(call)**: there it could wait for good. One that is tried again
-  goes where it went.
+  goes to the chat of its own where it went. In the main chat it is not said again, and where it was not said
+  yet, the hub looks again whether that is free.
 - **In quiet hours it comes without a notification,** and the agent says so as it sets one.
 - **Late:** more than 10 minutes after its time, it says when it was due.
-- **A known limit:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
-  told.
+- **Known limits:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
+  told. And one comes twice when the hub stops right after it said it in the main chat, before it has kept
+  that, and eve is upgraded or the chat is busy by the next try.
 - **With the Mac app's window closed,** the hub tells the app of those not looked at, as one comes and each
   time the app comes back on the line, as after a sleep. The app tells the person once of what is new. Neither
   does so in quiet hours, or later of one that came in them. With the app and every window closed nobody is

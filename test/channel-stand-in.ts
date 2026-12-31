@@ -16,7 +16,11 @@ export class ChannelStandIn {
   states = new Map<string, "idle" | "running" | "paused">();
   /** A session's stream, or why it cannot be read. */
   lines = new Map<string, unknown[] | Error>();
+  /** How many lines were read of all streams. */
+  read = 0;
   sent: Said[] = [];
+  /** It takes no message, as while it cannot be reached. */
+  isDown = false;
   begun = 0;
 
   channel = {
@@ -52,15 +56,24 @@ export class ChannelStandIn {
         return { sessionId: id };
       },
       reply: async (text: string, options: Said["options"]) => {
+        if (this.isDown) throw new Error("eve cannot be reached");
         // eve takes the same one once.
         if (!this.sent.some((one) => one.to === id && isSame(one.options, options)))
           this.sent.push({ to: id, text, options });
         return { sessionId: id };
       },
-      stream: async function* (this: ChannelStandIn) {
+      stream: async function* (
+        this: ChannelStandIn,
+        { startIndex = 0, signal }: { startIndex?: number; signal?: AbortSignal } = {},
+      ) {
         const lines = this.lines.get(id) ?? [];
         if (lines instanceof Error) throw lines;
-        yield* lines;
+        // As eve's: a start below 0 counts from the end, and one that is cut short ends without a word.
+        for (const line of lines.slice(startIndex)) {
+          if (signal?.aborted) return;
+          this.read++;
+          yield line;
+        }
       }.bind(this),
     };
   }

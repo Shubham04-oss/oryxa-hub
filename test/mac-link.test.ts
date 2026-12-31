@@ -926,6 +926,9 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1", { type: "text", value: "Connected" });
     const mid = askedIn([user("One"), call("c1", "c1"), done, before(1)]);
     assert.equal("call" in mid && mid.output, "Connected");
+    // Nor does it hide what was done for that message already, by whoever had it before.
+    const taken = askedIn([user("One"), call("c1"), done, before(1)]);
+    assert.match(taken.about, /- change_profile: done/);
     // Nor is it a message of theirs when they take one back.
     assert.deepEqual(withStopped([before(1), user("One"), user(`${UNREAD} 1`)]), [before(1)]);
   });

@@ -12,6 +12,7 @@ import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { askMac } from "#lib/mac-link.ts";
+import { askedIn } from "#lib/mac-model.ts";
 import { isFree, mainChat, renewMain, saidBefore, sendToChat } from "#lib/main-chat.ts";
 import { keepChannel } from "#lib/scheduler.ts";
 import { FROM_BEFORE, FROM_INBOX, REMINDER, TAKEN_BACK } from "#lib/session-view.ts";
@@ -75,6 +76,29 @@ describe("the main chat", needsDatabase, () => {
   test("it is found again when the hub stopped after eve began it and before it was kept", async () => {
     eve.at.set(address(), "session_before");
     assert.equal((await mainChat(ada)).session, "session_before");
+  });
+
+  test("one that another copy of the hub begins at the same time is theirs", async () => {
+    const id = randomUUID();
+    const { from } = eve.channel;
+    const other = async () => {
+      await db.superuser(
+        `insert into conversation (org_id, person_id, id, session_id, title, main)
+         values ('${ada.orgId}', '${ada.personId}', '${id}', 'session_1', 'Main chat', true)`,
+      );
+    };
+    keepChannel({
+      ...eve.channel,
+      from: (address: string) => ({
+        ...from(address),
+        create: async () => {
+          await other();
+          return from(address).create({ auth: callerOf(ada) });
+        },
+      }),
+    } as unknown as Parameters<typeof keepChannel>[0]);
+    assert.deepEqual(await mainChat(ada), { id, session: "session_1" });
+    assert.deepEqual(published("conversation.started"), [], "the one that began it says so");
   });
 
   test("each person has their own", async () => {
@@ -170,6 +194,29 @@ describe("the main chat", needsDatabase, () => {
   const settled = () =>
     db.superuser("update inbox_item set status = 'settled', settled_at = now()");
 
+  test("what was open in the session before leaves the Inbox, and nothing else does", async () => {
+    const { session } = await mainChat(ada);
+    await asks(session, null);
+    await asks(session, "mac_ask");
+    await asks("session_trip", null);
+    const items = () =>
+      db.superuser(
+        `select session_id, status, outcome, settled_at is null as waits from inbox_item
+          where person_id = '${ada.personId}' order by session_id`,
+      );
+    await renewMain(ada, session);
+    assert.deepEqual(
+      (await items()).map(({ status }) => status),
+      ["open", "open", "open"],
+      "it still works there",
+    );
+    upgrade();
+    await renewMain(ada, session);
+    const over = { session_id: session, status: "settled", outcome: "abandoned", waits: false };
+    const open = { session_id: "session_trip", status: "open", outcome: null, waits: true };
+    assert.deepEqual(await items(), [over, over, open]);
+  });
+
   test("a chat is not free while a turn runs there or waits", async () => {
     const { id, session } = await mainChat(ada);
     assert.equal(await isFree(ada, id), true);
@@ -221,6 +268,15 @@ describe("the main chat", needsDatabase, () => {
     assert.equal(await isFree(ada, id), true, "a day later nobody waits for it");
     says("All of it.");
     assert.equal(await isFree(ada, id), true);
+
+    // A long chat: only its end is read, and that has the last reply with what eve keeps after it.
+    says("Your Mac is asleep.");
+    const [reply, end] = eve.lines.get(session) as unknown[];
+    const more = (n: number) => Array.from({ length: n }, () => ({ type: "model.settled" }));
+    eve.lines.set(session, [...more(5_000), reply, ...more(10), end]);
+    eve.read = 0;
+    assert.equal(await isFree(ada, id), false);
+    assert.ok(eve.read < 100, `${eve.read} lines`);
   });
 
   test("the main chat is asked in its next session when eve was upgraded", async () => {
@@ -301,6 +357,45 @@ describe("the main chat", needsDatabase, () => {
     assert.deepEqual(await listed(), ["Main chat", "Tea"]);
   });
 
+  test("a reminder that failed before it was said looks again whether the main chat is free", async () => {
+    const { session } = await mainChat(ada);
+    const tea = await aReminder("Tea");
+    const fails = async (execution: string) => {
+      eve.isDown = true;
+      await assert.rejects(tea(execution));
+      eve.isDown = false;
+    };
+    await fails("one");
+    await tea("one");
+    assert.deepEqual(said(), [[session, `${REMINDER} Tea`]]);
+
+    await fails("two");
+    await asks(session, null);
+    await tea("two");
+    await settled();
+    // And once it was said there, not in the main chat as well.
+    await tea("two");
+    assert.deepEqual(
+      said().map(([to]) => to),
+      [session, "session_2"],
+    );
+    assert.deepEqual(await listed(), ["Main chat", "Tea"]);
+  });
+
+  test("a reminder brings the main chat up to now", async () => {
+    await mainChat(ada);
+    const tea = await aReminder("Tea");
+    await db.superuser(
+      `update conversation set last_active_at = '2026-01-01' where person_id = '${ada.personId}'`,
+    );
+    await tea("one");
+    const [row] = await db.superuser<{ now: boolean }>(
+      `select last_active_at > now() - interval '1 minute' as now from conversation
+        where person_id = '${ada.personId}'`,
+    );
+    assert.equal(row?.now, true);
+  });
+
   test("a reminder that comes as the web app begins the main chat comes into that one", async () => {
     const tea = await aReminder("Tea");
     const [{ session }] = await Promise.all([mainChat(ada), tea("one")]);
@@ -315,11 +410,11 @@ describe("the main chat", needsDatabase, () => {
     await tea("one");
     upgrade();
     await tea("two");
-    // Tried again, it is still the main chat's, though it went into the session before.
+    // Tried again, it is not said a second time, though it went into the session before.
     await tea("one");
     assert.deepEqual(
       said().map(([to]) => to),
-      [session, "session_2", "session_2"],
+      [session, "session_2"],
     );
     assert.deepEqual((await rows())[0]?.past_sessions, [session]);
     assert.deepEqual(await listed(), ["Main chat"]);
@@ -402,7 +497,7 @@ describe("the main chat", needsDatabase, () => {
     assert.equal(await saidBefore(ada, session), null, "nor the session that it is about");
   });
 
-  test("the next session is told the newest 30,000 characters, also of a very long message", async () => {
+  test("the next session is told the newest 28,000 characters or so, also of a very long message", async () => {
     const { session } = await mainChat(ada);
     const page = (n: number) => `${n}: ${"é\n".repeat(2_000)}`;
     eve.lines.set(session, talk(...Array.from({ length: 20 }, (_, n) => ({ them: page(n) }))));
@@ -410,7 +505,7 @@ describe("the main chat", needsDatabase, () => {
     const next = await renewMain(ada, session);
     const text = (await saidBefore(ada, next.session)) ?? "";
     const lines = text.slice(text.indexOf("\n\n") + 2);
-    assert.ok(lines.length <= 30_000 && lines.length > 29_900, `${lines.length}`);
+    assert.ok(lines.length < 28_200 && lines.length > 27_000, `${lines.length}`);
     const [oldest, ...rest] = told(text);
     assert.deepEqual(
       rest,
@@ -422,6 +517,84 @@ describe("the main chat", needsDatabase, () => {
     const [one, ...more] = told(await saidBefore(ada, next.session));
     assert.deepEqual(more, []);
     assert.match(one?.text ?? "", /^…(😀)+ The end$/u);
+  });
+
+  test("their Mac is told all of it too, after a very long message and with a reminder first", async () => {
+    const { session } = await mainChat(ada);
+    upgrade();
+    const next = await renewMain(ada, session);
+    const says = (role: "user" | "assistant", text: string) =>
+      ({ role, content: [{ type: "text", text }] }) as Parameters<typeof askedIn>[0][number];
+    const long = { them: `${"a".repeat(35_000)} The end` };
+    for (const [had, since] of [
+      [
+        [long, { them: "Short", you: "Yes." }],
+        [says("user", "Hi"), says("assistant", "Hello.")],
+      ],
+      [
+        [long],
+        [says("assistant", `${REMINDER} ${"b".repeat(1_000)}\n\nLate: it was due at 09:00.`)],
+      ],
+    ] as const) {
+      eve.lines.set(session, talk(...had));
+      const text = (await saidBefore(ada, next.session)) ?? assert.fail();
+      const asked = askedIn([says("user", text), ...since, says("user", "Go on")]);
+      assert.ok("history" in asked);
+      assert.equal(asked.history[0]?.text, text);
+      assert.equal(asked.history.length, 1 + since.length);
+      assert.ok(text.includes(`${"a".repeat(20_000)} The end`));
+    }
+  });
+
+  test("a reply that paused before the next session is told as not finished", async () => {
+    const { session } = await mainChat(ada);
+    const mayHaveRun = "The last action may have run.";
+    eve.lines.set(
+      session,
+      talk(
+        { them: "Write it", you: `Half of it.\n\nYour Mac is asleep. ${mayHaveRun}` },
+        { them: "And that", you: "\n\nYour Mac is asleep." },
+        { them: "Why?", you: "Your Mac is asleep.\n\nThat is what it said." },
+      ),
+    );
+    upgrade();
+    const next = await renewMain(ada, session);
+    const [, half, , none, , quoted] = told(await saidBefore(ada, next.session));
+    for (const reply of [half, none]) {
+      assert.doesNotMatch(reply?.text ?? "", /is asleep/);
+      assert.match(reply?.text ?? "", /not finished/);
+    }
+    assert.match(half?.text ?? "", /^Half of it\.\n\n/);
+    assert.ok(half?.text.endsWith(mayHaveRun), "what it may have done stays said");
+    assert.equal(quoted?.text, "Your Mac is asleep.\n\nThat is what it said.");
+  });
+
+  test("the note says that all else was said after it, as it comes again when eve sums up the chat", async () => {
+    const { session } = await mainChat(ada);
+    eve.lines.set(session, talk({ them: "Hi" }));
+    upgrade();
+    const next = await renewMain(ada, session);
+    const [how] = String(await saidBefore(ada, next.session)).split("\n\n");
+    assert.match(
+      how ?? "",
+      /Everything else in this chat was said after it, wherever this note stands\./,
+    );
+  });
+
+  test("of a very long session only the end is read, and none of one whose reading was cut short", async (t) => {
+    const { session } = await mainChat(ada);
+    const words = Array.from({ length: 20_000 }, () => ({ type: "content.delta", data: {} }));
+    eve.lines.set(session, [...words, ...talk({ them: "The newest" })]);
+    upgrade();
+    const next = await renewMain(ada, session);
+    assert.deepEqual(told(await saidBefore(ada, next.session)), [
+      { who: "them", text: "The newest" },
+    ]);
+    assert.ok(eve.read <= 10_000, `${eve.read} lines`);
+
+    // Kept as read, it would be all that the chat ever knows of what came before.
+    t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+    await assert.rejects(saidBefore(ada, next.session), { name: "AbortError" });
   });
 
   test("what was said two sessions ago is told too while there is room", async () => {

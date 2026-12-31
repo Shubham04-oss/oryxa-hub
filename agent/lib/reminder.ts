@@ -3,10 +3,9 @@
 // there. A task (agent/schedules/task.ts) has a chat of its own too.
 import type { RouteHandlerArgs } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
-import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
-import { transaction } from "#lib/db.ts";
+import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { hasPaused, remindOnMac } from "#lib/mac-link.ts";
 import { isFree, mainNow, sessionAt } from "#lib/main-chat.ts";
@@ -48,7 +47,7 @@ type Tick = {
   agent: string | null;
 };
 
-/** Where a tick went, for when it is tried again. */
+/** Where a tick went, for when it is tried again: in the main chat, once it was said there. */
 async function placeOf(person: Person, { schedule, execution }: Tick) {
   const [tick] = await transaction(person, (query) =>
     query<{ session: string | null; main: boolean }>(
@@ -61,33 +60,40 @@ async function placeOf(person: Person, { schedule, execution }: Tick) {
   );
   return tick?.session ? { session: tick.session, main: tick.main } : undefined;
 }
-const keepPlace = (person: Person, { schedule, execution }: Tick, session: string) =>
-  transaction(person, (query) =>
-    query(
-      "update schedule_occurrence set session_id = $3 where schedule_id = $1 and execution_id = $2",
-      [schedule, execution, session],
-    ),
+const keepPlace = (query: Query, { schedule, execution }: Tick, session: string) =>
+  query(
+    "update schedule_occurrence set session_id = $3 where schedule_id = $1 and execution_id = $2",
+    [schedule, execution, session],
   );
 
 /**
- * Where a reminder is said: the main chat, begun if they have none, or a chat of its own while something else
- * has to be answered there first, so that it is never late. One that is tried again goes where it went.
+ * Says a reminder, once however often its tick comes: in the main chat, begun if they have none, or in a chat
+ * of its own while something else has to be answered there first, so that it is never late.
  */
-export async function reminderSession(
+export async function sayReminder(
   person: Person,
   auth: SessionAuthContext,
   one: Omit<Tick, "kind">,
-): Promise<Session> {
+  text: string,
+): Promise<void> {
   const tick = { ...one, kind: "reminder" as const };
+  const options = { auth, idempotencyKey: `reminder:${tick.execution}` };
   const before = await placeOf(person, tick);
+  if (before?.main) return;
   const main = await mainNow(person);
-  if (!(before ? before.main : await isFree(person, main.id)))
-    return (await scheduleChat(await hubChannel(), person, auth, tick)).session;
-  await keepPlace(person, tick, main.session);
-  await transaction(person, (query) =>
-    query("update conversation set last_active_at = now() where id = $1", [main.id]),
-  );
-  return hubSession(main.session);
+  if (before || !(await isFree(person, main.id))) {
+    const { session } = await scheduleChat(await hubChannel(), person, auth, tick);
+    await session.reply(text, options);
+    return;
+  }
+  await (await hubSession(main.session)).reply(text, options);
+  // Only now: a next try looks again whether the main chat is free, unless it was said there.
+  // ponytail: a hub that stops right here says it twice, when eve is upgraded or they write there before the
+  // next try. Once for sure needs a column that says it was tried there.
+  await transaction(person, async (query) => {
+    await keepPlace(query, tick, main.session);
+    await query("update conversation set last_active_at = now() where id = $1", [main.id]);
+  });
 }
 
 /**
@@ -117,7 +123,7 @@ export async function scheduleChat(
       (one.kind === "task" && hasPaused(person, chat.session.id));
   if (isElsewhere) chat = await chatAt(`${address}:${one.execution}`);
   const { session } = chat;
-  await keepPlace(person, one, session.id);
+  await transaction(person, (query) => keepPlace(query, one, session.id));
   // By the session: one chat is one session for life.
   const id = eventId(`${one.kind}.conversation`, person.personId, session.id);
   const [row] = await transaction(person, (query) =>
