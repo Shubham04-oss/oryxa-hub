@@ -222,6 +222,8 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
     if (missing.size) notes.add(`the stand has no answer to ${[...missing].join(", ")}`);
+    // What was pressed last is not pointed at any more.
+    await page.mouse.move(-1, -1);
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
     return { picture, faults: await page.evaluate(faults), notes: [...notes] };
