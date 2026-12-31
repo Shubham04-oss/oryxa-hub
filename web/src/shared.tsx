@@ -42,6 +42,8 @@ export type Shared = {
   peopleIn(chat: string): readonly Mate[];
   /** The chat in which this teammate asks the person's agent. */
   askedBy(person: string): string | undefined;
+  /** What somebody asks the person's agent in that chat, as long as it waits. */
+  asksIn(chat: string): (Mate & { text: string }) | undefined;
 };
 export type Mate = { id: string; name: string; tone?: number };
 
@@ -56,6 +58,7 @@ const SharedContext = createContext<Shared>({
   openOf: () => undefined,
   peopleIn: () => [],
   askedBy: () => undefined,
+  asksIn: () => undefined,
 });
 export const useShared = () => useContext(SharedContext);
 
@@ -167,8 +170,10 @@ export function SharedProvider(props: {
       live = false;
     };
   }, [askingNow, know]);
-  const value = useMemo<Shared>(
-    () => ({
+  const value = useMemo<Shared>(() => {
+    const last = (chat: string) =>
+      known.get(chat)?.messages.findLast(({ asks }) => asks?.id === person);
+    return {
       ...{ on, person, chats, team, faces, refresh, listen },
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
@@ -176,15 +181,15 @@ export function SharedProvider(props: {
       openOf: (chat) => known.get(chat),
       peopleIn: (chat) =>
         (known.get(chat)?.people ?? []).map(({ id, name }) => ({ id, name, ...faces.get(id) })),
-      askedBy: (mate) =>
-        chats?.find(
-          ({ id, asked }) =>
-            asked &&
-            known.get(id)?.messages.findLast(({ asks }) => asks?.id === person)?.person === mate,
-        )?.id,
-    }),
-    [on, person, chats, team, faces, own, refresh, listen, know, known],
-  );
+      askedBy: (mate) => chats?.find(({ id, asked }) => asked && last(id)?.person === mate)?.id,
+      asksIn: (chat) => {
+        const asks = chats?.some(({ id, asked }) => asked && id === chat) && last(chat);
+        if (!asks) return;
+        const { person: id, name, text } = asks;
+        return { id, name, ...faces.get(id), text };
+      },
+    };
+  }, [on, person, chats, team, faces, own, refresh, listen, know, known]);
   return <SharedContext.Provider value={value}>{props.children}</SharedContext.Provider>;
 }
 

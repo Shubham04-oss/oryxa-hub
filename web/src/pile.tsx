@@ -2,7 +2,7 @@
 // wait there unseen, a little further to the right, until the person asks for them.
 import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { Beside, placed, useFocusKept, usePlan } from "./panel.tsx";
-import { Postcard, PostRow } from "./parts/cards.tsx";
+import { Postcard, PostRow, TwoSides } from "./parts/cards.tsx";
 import { Ring } from "./parts/controls.tsx";
 import { Paper } from "./parts/stamp.tsx";
 import { Button } from "./ui.tsx";
@@ -22,8 +22,12 @@ export type PileCard = {
   open?: "goes on" | "waits";
   /** In place of the large picture, one that moves. The card is as wide as that then. */
   live?: ReactNode;
-  /** The buttons. */
+  /** The buttons. Without any there is "Open", for `onPick`. */
   acts?: ReactNode;
+  /** What a press on the card does once it is open. */
+  onPick?(): void;
+  /** Its glass back is up: it was answered, and the next one takes its place. */
+  down?: boolean;
 };
 
 /** An icon as a card has it: round in a line, and on paper once that is open. */
@@ -42,18 +46,59 @@ export function Pile(props: {
   cards: readonly PileCard[];
   /** They are asked for. */
   out: boolean;
+  /**
+   * Set where the cards have a glass back. While nothing needs the person they come in with that up, and
+   * turn over one after the other.
+   */
+  isCalm?: boolean;
+  /** One stamp stands over the page's words, and not a row of faces. */
+  hasStamp?: boolean;
   /** Which of them is open. */
   at: number;
   onAt(at: number): void;
-  onHide(): void;
+  /** Unset for one that comes and goes by itself. */
+  onHide?(): void;
 }) {
-  const { cards, out } = props;
+  const { cards, out, isCalm } = props;
   const { desk, room } = usePlan() ?? {};
   const { x: left = 0, y: top = 0 } = desk?.beside ?? {};
   const at = Math.min(props.at, cards.length - 1);
   const isLive = !!cards[at]?.live && at === 0;
   // Put away, they leave the keyboard on the words that bring them back.
   const kept = useFocusKept(toWords);
+  const face = (card: PileCard, i: number, high?: number) => {
+    if (i !== at)
+      return (
+        <PostRow
+          as="div"
+          slim
+          raised
+          open={!!card.open}
+          title={card.title}
+          line={card.from}
+          stamp={card.small}
+        >
+          {card.open === "waits" && <span className="dot" />}
+        </PostRow>
+      );
+    if (card.live && !i) return <LiveCard card={card} high={high && high - 115} />;
+    return (
+      <Postcard
+        open={!!card.open}
+        from={card.from}
+        title={card.title}
+        line={card.line}
+        stamp={card.large}
+      >
+        {card.acts ??
+          (card.onPick && (
+            <Button kind="quiet" size={34} onClick={card.onPick}>
+              Open
+            </Button>
+          ))}
+      </Postcard>
+    );
+  };
   return (
     <Beside
       label={props.label}
@@ -61,7 +106,7 @@ export function Pile(props: {
       cards={cards.length}
       open={at}
       live={isLive}
-      faces
+      faces={!props.hasStamp}
     >
       <ul
         className="pile"
@@ -71,7 +116,7 @@ export function Pile(props: {
         style={desk && placed(desk.beside)}
         {...kept}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) props.onHide();
+          if (event.key === "Escape" && !event.defaultPrevented) props.onHide?.();
         }}
       >
         {cards.map((card, i) => {
@@ -95,38 +140,20 @@ export function Pile(props: {
                 className="pile-press"
                 aria-label={card.title}
                 aria-expanded={i === at}
-                onClick={() => props.onAt(i)}
+                onClick={() => (i === at && card.onPick ? card.onPick() : props.onAt(i))}
               />
-              {i !== at ? (
-                <PostRow
-                  as="div"
-                  slim
-                  raised
-                  open={!!card.open}
-                  title={card.title}
-                  line={card.from}
-                  stamp={card.small}
-                >
-                  {card.open === "waits" && <span className="dot" />}
-                </PostRow>
-              ) : card.live && i === 0 ? (
-                <LiveCard card={card} high={h && h - 115} />
+              {isCalm === undefined ? (
+                face(card, i, h)
               ) : (
-                <Postcard
-                  open={!!card.open}
-                  from={card.from}
-                  title={card.title}
-                  line={card.line}
-                  stamp={card.large}
-                >
-                  {card.acts}
-                </Postcard>
+                <TwoSides down={!!card.down || (isCalm && !out)} wait={isCalm ? 260 + i * 70 : 0}>
+                  {face(card, i, h)}
+                </TwoSides>
               )}
             </li>
           );
         })}
       </ul>
-      {out && cards.length > 0 && (
+      {out && cards.length > 0 && props.onHide && (
         <Button
           kind="bare"
           className="pile-hide pop-in"

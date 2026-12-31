@@ -180,6 +180,7 @@ const browsing = {
   conversationId: OFFICE.id,
   askedIn: MAIN,
   title: "Reading page 3",
+  computer: true as const,
 };
 const dayOffice: Partial<World> = {
   chats: withMain(mainChat(chats.rooms, OFFICE)),
@@ -313,7 +314,8 @@ const screens: Record<string, Screen> = {
     world: {
       ...home,
       ...reads,
-      working: [{ ...PACKS, title: "October for the accountant" }, browsing],
+      // Only Atlas has a page open, so that it is sure whose it is.
+      working: [{ ...PACKS, title: "October for the accountant", computer: undefined }, browsing],
     },
     buttons: HOME,
   },
@@ -322,7 +324,6 @@ const screens: Record<string, Screen> = {
     world: home,
     steps: press("Two things need you."),
     buttons: HOME,
-    later: PAGES,
   },
   Mates: { path: "/teammates", buttons: SIDE },
   // The face's button, then the name in the sentence.
@@ -342,7 +343,7 @@ const screens: Record<string, Screen> = {
     buttons: SIDE,
   },
   Inbox: { path: "/inbox", buttons: SIDE },
-  InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE, later: PAGES },
+  InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE },
   InboxNone: { path: "/inbox", world: { open: [] }, buttons: SIDE },
 
   // ---- The main chat

@@ -1455,6 +1455,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       options: APPROVE,
       freeform: false,
       conversationId: chat,
+      agent: ada.main,
     });
     assert.deepEqual(decided, []);
     assert.equal((await ada.call("GET", "frame")).body.inboxCount, 1);
@@ -1879,8 +1880,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { open, decided } = (await ada.call("GET", "inbox")).body;
       assert.deepEqual(open, []);
       assert.deepEqual(
-        decided?.map(({ title, tool, choice }) => [title, tool, choice]),
-        [["Send an email with Gmail?", "gmail__GMAIL_SEND_EMAIL", "Approve"]],
+        decided?.map(({ id: _, at: __, ...one }) => one),
+        [
+          {
+            ...{ title: "Send an email with Gmail?", tool: "gmail__GMAIL_SEND_EMAIL" },
+            // Whose it was and where, so that it can be opened again.
+            ...{ choice: "Approve", conversationId: chat, agent },
+          },
+        ],
       );
     }
   });

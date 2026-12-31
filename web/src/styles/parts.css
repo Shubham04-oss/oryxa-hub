@@ -467,6 +467,215 @@
   font: 400 12px / 16px var(--font-sans);
 }
 
+.ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  padding: 12px 14px 12px 12px;
+  border-radius: var(--radius-card);
+}
+
+.ask-row-says {
+  display: flex;
+  flex: 1 1 210px;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ask-row-says > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-row h3 {
+  font: 600 16px / 22px var(--font-sans);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.ask-row p {
+  margin-top: 2px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.ask-row-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ask-row-acts > .btn.other {
+  padding: 0 16px;
+}
+
+.ask-row-acts > .btn.do {
+  padding: 0 18px;
+}
+
+/* Tickets to choose from: a journey with its stub, or a place with its price. */
+.tickets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr));
+  gap: 10px;
+}
+
+.ticket,
+.place {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  color: var(--ink);
+  text-align: start;
+  background: none;
+  border: 0;
+}
+
+.ticket {
+  height: 128px;
+  border-radius: 18px;
+  filter: drop-shadow(0 4px 12px var(--drop));
+}
+
+.ticket > svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+.ticket-paper {
+  fill: var(--raised);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.ticket[data-checked] .ticket-paper {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.ticket-tear {
+  fill: none;
+  stroke: var(--on);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 7;
+}
+
+.ticket-says {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 17px 0 0 20px;
+}
+
+:is(.ticket-over, .ticket-under) {
+  font: 500 13px / 18px var(--font-sans);
+}
+
+:is(.ticket-over, .ticket-note, .ticket-seat) {
+  color: var(--mute);
+}
+
+:is(.ticket-note, .ticket-seat) {
+  font: 400 13px / 18px var(--font-sans);
+}
+
+.ticket-big {
+  margin-top: 3px;
+  font: 700 27px / 32px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.ticket-under {
+  margin-top: 3px;
+}
+
+.ticket-stub {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  padding: 0 4px;
+}
+
+.ticket-stub > .cut {
+  max-width: 100%;
+}
+
+.ticket-price {
+  font: 700 16px / 22px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 7px;
+  color: var(--btnink);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--mute);
+}
+
+.ticket[data-checked] .ticket-mark {
+  background: var(--btn);
+  box-shadow: none;
+}
+
+.place {
+  align-items: flex-end;
+  gap: 12px;
+  padding: 14px 17px;
+  background: var(--raised);
+  border-radius: 22px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 3px var(--drop);
+}
+
+.place > .ticket-says {
+  padding: 0;
+}
+
+.place .ticket-big {
+  margin: 0;
+  font: 600 16px / 22px var(--font-sans);
+  letter-spacing: -0.012em;
+}
+
+.place .ticket-under {
+  margin: 0;
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.place-price {
+  flex: none;
+  font: 600 15px / 20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Settled: only the one that was taken still counts. */
+.tickets[data-settled] > :not([data-checked]) {
+  opacity: 0.5;
+}
+
 /* Something waits for the person. Always beside its words. */
 .dot {
   flex: none;

@@ -356,13 +356,14 @@ it("the Inbox opens from the sidebar, and under no conversation's name", async (
   await open("/chat/c1");
   expect(title()).toBe("Acme renewal");
   await act(async () => document.querySelector<HTMLElement>('nav a[href="/inbox"]')?.click());
-  expect(document.querySelector("h1")?.textContent).toBe("Inbox");
-  expect(document.querySelector("main")?.textContent).toContain("Nothing is waiting.");
+  expect(document.querySelector(".desk-head")?.textContent).toBe("Inbox");
+  expect(document.querySelector("h1")?.textContent).toContain("All answered.");
   expect(title()).toBeUndefined();
 });
 
-describe("the start page", () => {
-  const day = () => document.querySelector(".your-day");
+// Of a hub that has no main chat, as this one: a new chat stands in for it. home.test.tsx has the others.
+describe("Home", () => {
+  const says = () => document.querySelector("h1.sentence")?.textContent;
   const item = {
     ...{ id: "i1", kind: "approval", title: "", prompt: "Pay the bill?", tool: null },
     ...{ options: [{ id: "approve", label: "Yes" }], freeform: false, conversationId: "c1" },
@@ -381,17 +382,14 @@ describe("the start page", () => {
   }
   const waits = () => Response.json({ ...hub["hub/today"], waiting: [item] });
 
-  it("is a new chat with the day before its box, and no chat that has begun shows it", async () => {
+  it("is a new chat that says how the day is, and no chat that has begun does", async () => {
     const app = await open("/");
-    expect(title()).toBe("New chat");
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(day()?.textContent).toContain("No morning brief is set.");
-    const [form] = document.querySelectorAll(".composer");
-    expect(form?.compareDocumentPosition(day() as Element)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    expect(says()).toMatch(/^Good \w+, Ada\. Nothing needs you\.$/);
+    expect(box()?.placeholder).toBe("What do you need?");
     hub["hub/conversations/c1"] = { conversation: { id: "c1", agent: "a1", session: "s1" } };
     onTestFinished(() => void delete hub["hub/conversations/c1"]);
     await act(async () => app.navigate({ to: "/chat/c1" }));
-    expect(day()).toBeNull();
+    expect(says()).toBeUndefined();
   });
 
   it("takes what is typed before the day is there, and the day takes nothing from it", async () => {
@@ -401,23 +399,11 @@ describe("the start page", () => {
     await act(async () => field.focus());
     await type(field, "half a tho");
     await act(async () => held[0]?.(waits()));
-    expect(day()?.textContent).toContain("Pay the bill?");
+    expect(says()).toContain("One thing needs you.");
     expect([box(), document.activeElement, field.value]).toEqual([field, field, "half a tho"]);
   });
 
-  it("works though the day cannot be read, which can be tried again", async () => {
-    const held = holdDay();
-    await open("/");
-    await act(async () => held[0]?.(Response.json({ code: "unexpected" }, { status: 500 })));
-    expect(day()?.textContent).toContain("Could not load your day.");
-    await type(box() as HTMLTextAreaElement, "Hello");
-    await press("button", "Try again", day() as Element);
-    await act(async () => held[1]?.(waits()));
-    expect(day()?.textContent).toContain("Pay the bill?");
-    expect(box()?.value).toBe("Hello");
-  });
-
-  it("goes as the first message is sent, and is there to try again when that fails", async () => {
+  it("goes as the first message is sent, whose words are there to try again when that fails", async () => {
     await open("/");
     await type(box() as HTMLTextAreaElement, "A train to Goa");
     let fail = () => {};
@@ -432,12 +418,9 @@ describe("the start page", () => {
     const field = box();
     await act(async () => field?.focus());
     await press("button", "Send");
-    expect(day()).toBeNull();
-    expect(document.querySelector("h1")?.textContent).toBe("Chat");
+    expect(says()).toBeUndefined();
     expect(document.querySelector(".thread")?.textContent).toContain("A train to Goa");
     await act(async () => fail());
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(day()).not.toBeNull();
     expect(document.querySelector(".chat-foot")?.textContent).toContain("Try again");
     // The same box all along, with the words and the keyboard in it.
     expect([box(), document.activeElement]).toEqual([field, field]);
@@ -447,9 +430,10 @@ describe("the start page", () => {
   it("opens at the address the Today page had, from which Back leads on", async () => {
     const app = await open("/chat/c1");
     await act(async () => openAppPath("/today", app.history));
-    expect(app.history.location.pathname).toMatch(/^\/chat\/(?!c1$)/);
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(title()).toBe("New chat");
+    expect(app.history.location.href).toMatch(/^\/chat\/(?!c1\b).*\?start=true$/);
+    expect(says()).toContain("Nothing needs you.");
+    // It has no tabs.
+    expect(title()).toBeUndefined();
     await act(async () => app.history.back());
     expect(app.history.location.pathname).toBe("/chat/c1");
   });
@@ -688,7 +672,7 @@ describe("with more than one agent", () => {
 
   it("the agent's page works though the list did not load", async () => {
     listFails = 1;
-    await open("/");
+    await open("/chat/c7");
     expect([hint(), face()]).toEqual(["Message your agent", "Your agent"]);
     await press("button", "Your agent", document.querySelector("[role=toolbar]") ?? undefined);
     expect((named("button", "Rename") as HTMLButtonElement).disabled).toBe(false);
@@ -749,9 +733,9 @@ describe("with more than one agent", () => {
     // Also to another with the same one: nothing else would lead back to it.
     await press("button", "New chat");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
-    // The Mac app's New Chat is the same thing.
+    // The Mac app's New Chat leads to Home.
     await act(async () => app.navigate({ to: "/" }));
-    expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
+    expect([hint(), box()?.value]).toEqual(["What do you need?", "A train to Goa"]);
   });
 
   it("the teammates are in the sidebar", async () => {

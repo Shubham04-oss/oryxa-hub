@@ -6,7 +6,8 @@ import type { AgentView } from "./agents.tsx";
 import { useSession } from "./auth.tsx";
 import { Composer } from "./composer.tsx";
 import { isCode } from "./data/auth.ts";
-import { boxOf, newChatId } from "./data/chats.ts";
+import { boxOf, type Message, newChatId } from "./data/chats.ts";
+import { answerIn, type OpenItem } from "./data/inbox.ts";
 import { beginWith, sayShared } from "./data/shared.ts";
 import { errorId, type InviteRole, sendInvitation, type TeamInvitation } from "./data/team.ts";
 import { MessageBox, usePlan } from "./panel.tsx";
@@ -17,34 +18,96 @@ import { KeptSeatPicker } from "./seat.tsx";
 import { useShared } from "./shared.tsx";
 import { NOT_TAKEN } from "./shared-agent.tsx";
 import { useTabs } from "./tabs.tsx";
-import { Button, IconButton, Notice } from "./ui.tsx";
+import {
+  type AgentState,
+  type Answer,
+  type AnswerState,
+  Button,
+  IconButton,
+  Notice,
+} from "./ui.tsx";
 
 /** To one of their own agents: it goes on in the chat with that one. */
 export function ToAgent({ agent }: { agent: AgentView }) {
-  const person = useSession().person?.id ?? "";
   const { tell } = useTabs();
-  // Kept while they look at another one, and gone when they sign out.
-  const [box] = useState(() => boxOf(person, `agent:${agent.id}`, false));
+  const name = agent.named || !agent.main ? agent.name : "your agent";
+  return (
+    <Writes
+      kept={`agent:${agent.id}`}
+      {...{ agent, hint: `Message ${name}`, blocked: !agent.ready }}
+      onSend={(message, clear) => {
+        tell(agent, message);
+        clear();
+      }}
+    />
+  );
+}
+
+/**
+ * To the agent that asks, about what it asks: words that can be the answer are, and any others are said in
+ * the chat that asks, which opens. Key it by its item.
+ */
+export function ToAsker(props: {
+  item: OpenItem;
+  agent: AgentView;
+  state?: AnswerState;
+  onAnswer(answer: Answer): void;
+}) {
+  const { item, agent, state } = props;
+  const { tell, tellIn } = useTabs();
+  return (
+    <Writes
+      kept={`item:${item.id}`}
+      {...{ agent, hint: "Or change it", pose: "Needs you" }}
+      blocked={state === "sent" || state === "already"}
+      waits={state === "sending"}
+      onSend={(message, clear) => {
+        const answer = message.files.length ? undefined : answerIn(item, message.text);
+        // The words stay until it is gone, as they may not arrive.
+        if (answer) return props.onAnswer(answer);
+        if (item.conversationId) tellIn(item.conversationId, message);
+        else tell(agent, message);
+        clear();
+      }}
+    />
+  );
+}
+
+/** The box itself. Its words are `kept` by that name while they look at another page, until they sign out. */
+function Writes(props: {
+  agent: AgentView;
+  pose?: AgentState;
+  kept: string;
+  hint: string;
+  blocked: boolean;
+  waits?: boolean;
+  onSend(message: Message, clear: () => void): void;
+}) {
+  const { agent } = props;
+  const person = useSession().person?.id ?? "";
+  const [box] = useState(() => boxOf(person, props.kept, false));
   const { draft, files } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
   return (
     <MessageBox>
       <Composer
         box={field}
-        whom={{ agent }}
+        whom={{ agent, state: props.pose }}
         seat={<KeptSeatPicker person={person} />}
-        hint={`Message ${agent.named || !agent.main ? agent.name : "your agent"}`}
+        hint={props.hint}
         draft={draft}
         onDraft={(text) => box.put(() => ({ draft: text }))}
         files={files}
         onAttach={(more) => box.put((now) => ({ files: [...now.files, ...more] }))}
         onRemove={(index) => box.put((now) => ({ files: now.files.filter((_, i) => i !== index) }))}
-        onSend={() => {
-          tell(agent, { text: draft.trim(), files });
-          box.put(() => ({ draft: "", files: [] }));
-        }}
+        onSend={() =>
+          props.onSend({ text: draft.trim(), files }, () =>
+            box.put(() => ({ draft: "", files: [] })),
+          )
+        }
         canStop={false}
-        blocked={!agent.ready}
+        blocked={props.blocked}
+        waits={props.waits}
       />
     </MessageBox>
   );

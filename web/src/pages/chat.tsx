@@ -114,7 +114,6 @@ import {
   type To,
   type Work,
 } from "../data/this-mac.ts";
-import { BesideSheet, DeskWords } from "../desk.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
@@ -124,7 +123,7 @@ import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
 import { NewChat } from "../new-chat.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
-import { Beside, MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { bytesIn } from "../parts/file.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
@@ -411,11 +410,14 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return withoutHandOvers(whole);
 }
 
+/** Home, which the main chat is until something is said there. `isUnused`: nothing ever was. */
+type Day = (isUnused: boolean) => ReactNode;
+
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
  */
-export function ChatPage({ day }: { day: ReactNode }) {
+export function ChatPage({ day }: { day: Day }) {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
@@ -439,7 +441,7 @@ function NotInTeam(props: { onSignOut: () => void }) {
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id, day }: { id: string; day: ReactNode }) {
+function OpenChat({ id, day }: { id: string; day: Day }) {
   const { learn } = useAgents();
   const { person: { id: person = "" } = {}, signOut } = useSession();
   const [load, retry] = useLoad(async () => {
@@ -479,8 +481,8 @@ export function Conversation(props: {
   reopen: () => void;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
-  /** What a new one shows under its box. */
-  day?: ReactNode;
+  /** What the main one shows in place of what was said, as the start page. */
+  day?: Day;
 }) {
   const { id, saved } = props;
   const openUrl = props.openUrl ?? ((url: string) => window.location.assign(url));
@@ -490,9 +492,10 @@ export function Conversation(props: {
   // Whom this conversation is with. eve's own part of it is `agent`.
   const { of, isStart, all: agents, learn } = useAgents();
   const other = of(id);
-  // It goes on when eve ends its session, and is the start page until something is said there.
+  // It goes on when eve ends its session, and is Home until something is said there. With an older hub, which
+  // has none, a new chat is that.
   const isMain = !!saved.earlier;
-  const start = isMain && isStart;
+  const start = isStart && (isMain || !saved.session);
   // The start page shows none of them, and a job asks for none.
   const jobs = useJobs(start || saved.askedIn ? undefined : id);
   // It works for a chat that people share, which has the same name.
@@ -1068,8 +1071,6 @@ export function Conversation(props: {
   const [wantedId, setWantedId] = useState<string>();
   const wanted = start ? agents?.find((one) => one.id === wantedId) : undefined;
   const tabs = useOpenTabs();
-  // A hub from before the main chat has no other page for the day than a new chat.
-  const isHome = start || (tabs?.all[tabs.at]?.isNew && !tabs.all.some((one) => one.main));
   const pickAgent = (one: AgentView) => {
     if (start) return setWantedId(one.main ? undefined : one.id);
     learn(id, one.id);
@@ -1581,7 +1582,7 @@ export function Conversation(props: {
         }
         failure={failure}
         mascot={!panel.open}
-        day={isHome ? props.day : undefined}
+        day={start ? props.day?.(!saved.session && !past.length && !here.length) : undefined}
         onWatch={watch}
         draft={draft}
         onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
@@ -2413,7 +2414,7 @@ export function ChatView(props: {
   failure?: Failure;
   /** The panel that shows the agent is hidden, so its mascot stands here. */
   mascot: boolean;
-  /** Until something is said: beside the start page, or all of a new chat where there is none. */
+  /** Home, in place of what was said. */
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
@@ -2733,9 +2734,9 @@ export function ChatView(props: {
       aria-labelledby="chat-heading"
       {...kept}
     >
-      {props.start ? (
-        <DeskWords>{title}</DeskWords>
-      ) : isNew && props.whom && !props.day ? (
+      {props.day ? (
+        props.day
+      ) : isNew && props.whom ? (
         <NewChat
           whom={props.whom}
           mate={props.mate}
@@ -2865,15 +2866,6 @@ export function ChatView(props: {
         </div>
       )}
       <MessageBox above={notices}>{composer}</MessageBox>
-      {isNew &&
-        props.day &&
-        (props.start ? (
-          <Beside label="Your day" beside="cards">
-            <BesideSheet>{props.day}</BesideSheet>
-          </Beside>
-        ) : (
-          props.day
-        ))}
     </section>
   );
 }

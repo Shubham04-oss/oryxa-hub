@@ -167,17 +167,19 @@ export const LETTER: OpenItem = {
   freeform: false,
   since: at("10:38"),
   conversationId: "reminder",
+  agent: MILA,
 };
 export const TRAIN: OpenItem = {
   id: "i2",
   kind: "question",
-  title: "",
+  title: "Book the 08:10 to Mumbai?",
   prompt: chats.WHICH_TRAIN,
   tool: "ask_question",
   options: chats.TRAINS.map((one) => ({ id: one.label, ...one })),
   freeform: true,
   since: at("10:20"),
   conversationId: "train",
+  agent: ATLAS,
 };
 
 // ---- The jobs of the main chat
@@ -421,13 +423,18 @@ const base: World = {
   unseen: [],
   open: [LETTER, TRAIN],
   decided: [
-    { id: "d1", title: "Deskhouse for Tuesday", tool: null, choice: "Hold it", at: at("09:50") },
+    {
+      ...{ id: "d1", title: "Deskhouse for Tuesday", tool: null, choice: "Hold it" },
+      ...{ at: at("09:50"), conversationId: MAIN, agent: ATLAS },
+    },
     {
       id: "d2",
       title: "The notes to Asha",
       tool: "gmail__GMAIL_SEND_EMAIL",
       choice: "Send",
       at: at("05:50"),
+      conversationId: "notes",
+      agent: ATLAS,
     },
   ],
   today: {
@@ -775,7 +782,10 @@ function settle(w: World, id: string, choice: string): Answer {
   if (!item) return ok({ status: "already" });
   w.open = w.open.filter((one) => one !== item);
   w.decided = [
-    { id, title: item.title || item.prompt.split("\n")[0], tool: item.tool, choice, at: nowIn(w) },
+    {
+      ...{ id, title: item.title || item.prompt.split("\n")[0], tool: item.tool, choice },
+      ...{ at: nowIn(w), conversationId: item.conversationId, agent: item.agent },
+    },
     ...w.decided,
   ];
   return ok({ status: "ok" });
