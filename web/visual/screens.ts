@@ -246,13 +246,17 @@ const nobody = (auth: World["auth"], more: Partial<World> = {}): Partial<World> 
   auth,
   ...more,
 });
-const email = (address: string) => then(write("Your work email", address), press("Send code"));
-const code = (digits: string) => (page: Page) =>
-  page
-    .getByLabel(/^Your code/)
-    .last()
-    .fill(digits);
-const signsUp = then(email("riya@example.com"), code("417529"), press(/^(Go on|Sign in)$/));
+const email = (address: string) => then(write(/work email/i, address), press("Send code"));
+const code = (digits: string) => async (page: Page) => {
+  // One field or one for each digit: typing goes on from one to the next.
+  await page.getByRole("textbox", { name: /code/i }).first().focus();
+  await page.keyboard.type(digits);
+};
+const signsUp = then(
+  email("riya@example.com"),
+  code("417529"),
+  press(/^(Go on|Sign in|Continue)$/),
+);
 const namesTeam = then(signsUp, write("Team or company name", "Sample Studio"));
 const saysName = then(namesTeam, press("Create"), write("Your name", "Riya"));
 const newTeam: World["auth"] = { next: { next: "name_team" } };
