@@ -16,6 +16,28 @@ export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "lim
 /** `plan` is the person's own, such as "Max". `until` is when a used-up one comes back. */
 export type Check = { status: Status; plan?: string; until?: string };
 
+/** A model the AI app can answer with, by the app's own name for it. */
+export type Model = {
+  id: string;
+  name: string;
+  /** How long it may think, from the least to the most; empty where that can't be picked. */
+  efforts: string[];
+};
+
+/** `used` from 0 to 100, and when it starts again. */
+export type PlanPart = { used: number; until?: string };
+export type PlanUse = {
+  session?: PlanPart;
+  week?: PlanPart;
+  /** The week of one model alone, where the plan counts it apart. */
+  models?: (PlanPart & { name: string })[];
+  /** When the app said so. */
+  at: string;
+};
+
+/** What the person picked for one message. What is left out is the app's own default. */
+export type Pick = { model?: string; effort?: string };
+
 /** Why a turn ended. `limit` is the person's own plan used up; `off`, that it never began. */
 export type End = "done" | "stopped" | "limit" | "signed_out" | "failed" | "off";
 
@@ -129,9 +151,10 @@ export type { MacPrompt, MacPromptOutcome, MacStatus };
 export type Session = {
   /**
    * May come while a reply is still being written: the agent reads it and carries on from there.
-   * `before` goes ahead of the text and is not the person's own words.
+   * `before` goes ahead of the text and is not the person's own words. A pick is for this message: one
+   * the app does not have is its default, and it says so.
    */
-  send: (text: string, agent: Agent, before?: string) => void;
+  send: (text: string, agent: Agent, before?: string, pick?: Pick) => void;
   /** Cuts the reply short. What it left running on purpose, such as a server, goes on. */
   stop: () => void;
   /** Ends the conversation and everything it left running. Nothing is emitted after. */
@@ -142,6 +165,10 @@ export type Driver = {
   check: () => Promise<Check>;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
   signIn: () => Promise<void>;
+  /** What it can answer with, its default first; none while it can't say. Uses nothing of the plan. */
+  models?: () => Promise<Model[]>;
+  /** What is used of the person's plan, as the app itself says it. */
+  usage?: () => Promise<PlanUse | null>;
   /** Its conversations keep the hub tools they began with: others need a new conversation. */
   keepsTools?: true;
   open: (opening: Opening) => Session;

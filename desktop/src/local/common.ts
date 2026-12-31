@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
+import type { PlanPart } from "./driver.ts";
 
 export const run = promisify(execFile);
 
@@ -75,3 +76,28 @@ export const stripAnsi = (text: string): string =>
 /** A message that comes with a change the person made to their agent since the last one. */
 export const changedTo = (about: string, text: string) =>
   `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;
+
+/** Waits so long for an answer, and then goes on without one. */
+export const within = <T>(ms: number, answer: Promise<T>): Promise<T | undefined> => {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((done) => {
+    timer = setTimeout(done, ms, undefined);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+};
+
+/** Long enough for the app to start and ask its own service. */
+export const ASKING_MS = 15_000;
+
+/** A part of a plan as the page draws it, or none when the app does not know how much is used. */
+export const planPart = (used: unknown, until: number | undefined): PlanPart | undefined =>
+  typeof used === "number" && Number.isFinite(used)
+    ? {
+        used: Math.min(100, Math.max(0, used)),
+        ...(until && Number.isFinite(until) && { until: new Date(until).toISOString() }),
+      }
+    : undefined;
+
+/** What the person reads when their pick is not there. */
+export const notThere = (app: string, model: string) =>
+  `${app} doesn’t have the model ${model} here. It answers with its usual one.`;

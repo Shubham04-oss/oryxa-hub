@@ -420,11 +420,24 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
     ),
   );
   if (!row) return caller;
-  const { mac_seat: _, mac_work: __, mac_browser, ...theirs } = caller.attributes;
+  const {
+    mac_seat,
+    mac_work: _,
+    mac_browser,
+    mac_model,
+    mac_effort,
+    ...theirs
+  } = caller.attributes;
   const here = fromMac ? inJob(person, row).attributes : { in_job: row.id };
+  // What they picked is a model of that window's app, and says nothing to another.
+  const picked = fromMac &&
+    mac_seat === row.seat && {
+      ...(mac_model && { mac_model }),
+      ...(mac_effort && { mac_effort }),
+    };
   // A task's shows pages in the window it is answered from, as any other chat does.
   const shows = !row.own && mac_browser && { mac_browser };
-  return { ...caller, attributes: { ...theirs, ...here, ...shows } };
+  return { ...caller, attributes: { ...theirs, ...here, ...picked, ...shows } };
 }
 
 /** In place of what is to be done, for one in line that has only to go on after a sleep. */

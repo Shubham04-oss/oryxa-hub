@@ -14,6 +14,7 @@ import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
 import {
+  atJobsSeat,
   checkJobs,
   endJob,
   handOver,
@@ -311,6 +312,22 @@ describe("the row of a job", needsDatabase, () => {
       await handOver(ada, main.id, "codex");
       assert.deepEqual(seats(), ["codex", "claude", "codex"]);
     }));
+
+  test("a message in its chat is for the app the job has, with what was picked for that one alone", async () => {
+    const caller = (seat: string) => {
+      const mine = callerOf(ada);
+      const picked = { mac_model: "big", mac_effort: "high", mac_work: "cloud" };
+      return { ...mine, attributes: { ...mine.attributes, mac_seat: seat, ...picked } };
+    };
+    const at = async (seat: string, fromMac: boolean) => {
+      const { attributes } = await atJobsSeat(caller(seat), { session, chat: null }, fromMac);
+      const { mac_seat, mac_model, mac_effort } = attributes as Record<string, unknown>;
+      return [mac_seat, mac_model, mac_effort];
+    };
+    assert.deepEqual(await at("claude", true), ["claude", "big", "high"]);
+    assert.deepEqual(await at("codex", true), ["claude", undefined, undefined]);
+    assert.deepEqual(await at("claude", false), [undefined, undefined, undefined]);
+  });
 
   test("one that is given up after its last end was tried has that told, as an end of its own", async () => {
     await endJob(ada, session, "turn_0", { state: "done" });
