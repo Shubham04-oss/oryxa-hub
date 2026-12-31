@@ -496,7 +496,7 @@ function Said(props: {
   return (
     <article className="message" data-role={byAgent ? "agent" : "mate"}>
       {!goesOn && (
-        <span className="said-face">
+        <span className="shared-face">
           {byAgent ? (
             <Mascot
               character={agentLook(faces, message.person, person)}
@@ -509,8 +509,8 @@ function Said(props: {
           )}
         </span>
       )}
-      <div className="said">
-        <header className={goesOn ? "sr-only" : "said-by"}>
+      <div className="shared-said">
+        <header className={goesOn ? "sr-only" : "shared-by"}>
           <b>{byAgent ? (isMine ? "Your agent" : `${name}’s agent`) : name}</b>{" "}
           <time dateTime={message.at}>{dates.time(when)}</time>{" "}
         </header>

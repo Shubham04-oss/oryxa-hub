@@ -1,7 +1,7 @@
 // An app or a page that did not work: what, why in the agent's own words, and the two ways on.
 import type { EveMessage, EveToolPart } from "eve/react";
 import { useState } from "react";
-import { describeAppTool, howIs, siteOf, why } from "../tool-row.tsx";
+import { describeAppTool, FAILED, howIs, siteOf, why } from "../tool-row.tsx";
 import { Button, type IconName } from "../ui.tsx";
 import { Result } from "./result.tsx";
 
@@ -46,7 +46,7 @@ export function lostIn(parts: readonly Part[]): Lost | undefined {
     call,
     title,
     where: site || undefined,
-    why: its ? (all ? text.slice(all.length) : text) : `${why(call)}.`,
+    why: its ? (all ? text.slice(all.length) : text) : why(call) === FAILED ? "" : `${why(call)}.`,
     words: its,
   };
 }
@@ -63,7 +63,7 @@ export function Trouble({ lost, onAgain }: { lost: Lost; onAgain?: () => void })
       line={lost.where}
       word={left ? "Left it" : "Did not work"}
     >
-      <p className="result-why selectable">{lost.why}</p>
+      {lost.why && <p className="result-why selectable">{lost.why}</p>}
       {onAgain && !left && (
         <div className="result-acts">
           <Button kind="do" size={34} onClick={onAgain}>

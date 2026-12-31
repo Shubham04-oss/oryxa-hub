@@ -395,6 +395,29 @@ describe("chat", () => {
     expect(html).toContain('<span class="sr-only">Pluto</span>');
   });
 
+  it("a reply with no words shows what came of its one tool all the same", async () => {
+    const alone = (part: object) =>
+      ({ id: "m9", role: "assistant", parts: [{ ...reply.parts[0], ...part }] }) as never;
+    const sentIt = {
+      ...{ name: "gmail__GMAIL_SEND_EMAIL", state: "completed", output: { successful: true } },
+      input: { recipient_email: "ada@example.com", subject: "Hello", body: "Hi" },
+      interaction: { status: "settled", outcome: "accepted" },
+    };
+    expect(await chat({ messages: [sent, alone(sentIt)] })).toContain(">Hello</h2>");
+    // While it is on its way its card says so, and nothing else says that it works.
+    const goes = { ...sentIt, state: "running", output: undefined };
+    const html = await chat({ messages: [sent, alone(goes)], working: true });
+    expect(html).toContain("Sending");
+    expect(html).not.toContain("Working");
+    const lost = {
+      name: "read_page",
+      state: "failed",
+      output: undefined,
+      error: { message: "status 503" },
+    };
+    expect(await chat({ messages: [sent, alone(lost)] })).toContain("Did not work");
+  });
+
   it("keeps the tool row once the reply is done", async () => {
     const html = await chat({ messages: [sent, reply] });
     expect(html).toContain('class="tool-row"');

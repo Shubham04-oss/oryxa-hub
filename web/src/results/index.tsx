@@ -1,7 +1,7 @@
 // Which card a call has, while it asks and once it is over.
 import type { EveToolPart } from "eve/react";
 import type { ReactNode } from "react";
-import { field, howIs, parseAppTool, why } from "../tool-row.tsx";
+import { FAILED, field, howIs, parseAppTool, why } from "../tool-row.tsx";
 import { CalendarChange, isCalendar } from "./calendar.tsx";
 import { Command } from "./command.tsx";
 import { isLetter, Letter } from "./letter.tsx";
@@ -37,7 +37,8 @@ export function doingOf(
   return {
     ...{ id: call.callId, name: call.name, input: call.input, output: call.output, is },
     ...times,
-    why: is === "failed" && call.name !== "bash" ? `${why(call)}.` : undefined,
+    why:
+      is === "failed" && call.name !== "bash" && why(call) !== FAILED ? `${why(call)}.` : undefined,
   };
 }
 

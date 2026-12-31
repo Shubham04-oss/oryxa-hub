@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../agents.tsx";
 import type { OpenItem } from "../data/inbox.ts";
 import { draw, named, press } from "../test-kit.tsx";
-import { eventsIn, howLong, timeOf } from "./calendar.tsx";
+import { eventsIn, howLong, shortTitle, timeOf } from "./calendar.tsx";
 import { CardOf, inputIn, keepsCard } from "./index.tsx";
 import { writtenBy } from "./letter.tsx";
 import { Mails } from "./mails.tsx";
@@ -165,6 +165,11 @@ describe("a change in the calendar", () => {
     expect(utc("2026-07-01T09:00:00", "America/New_York")).toBe("2026-07-01T13:00:00.000Z");
     expect(utc("2026-12-01T09:00:00", "America/New_York")).toBe("2026-12-01T14:00:00.000Z");
     expect(timeOf("soon")).toBeNaN();
+  });
+
+  it("has a word for a block as wide as an hour", () => {
+    const words = ["Lunch", "Design review", "Lunch with Asha", "Call the bank about the lease"];
+    expect(words.map(shortTitle)).toEqual(["Lunch", "Review", "Lunch", "Bank"]);
   });
 
   it("says how long in words", () => {

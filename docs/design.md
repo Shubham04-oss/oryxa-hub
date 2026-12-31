@@ -502,15 +502,15 @@ waits for something else as well. So one is only sent to an item that eve still 
 answered; one that eve has ended, or can never go on with after an upgrade, is closed here instead. Our
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
-place there cannot be pressed for its first 0.7 seconds, nor can a question that comes on the message box,
-whose buttons are grey until then.
+place there cannot be pressed for its first 0.7 seconds, nor can a question that comes in a chat.
 
 **A yes says what it does (ORY-424).** Wherever the web app shows an approval, its buttons name the act of
 the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx`), and so does what is
 listed as decided. The words never come from the title or the model. A tool that no one word is true of
 has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
 "Deny".
-While an approval waits on the message box, the box says that the person can write instead: eve takes the
+A question stands at the end of its chat, or on the message box while a tool covers the chat and on the start
+page. While an approval waits, the box says that the person can write what to change: eve takes the
 approval back, runs nothing and reads the message, in our cloud and on the person's own app. It does
 not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
 agent's state is "Needs you" for as long as anything waits.

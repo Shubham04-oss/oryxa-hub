@@ -163,6 +163,27 @@ hears of Send; the window draws the pill around it.
 - **A new chat** (`src/new-chat.tsx`) has the stamps of all agents, what the one it is with does, and a
   few ways to begin, which are put in the box and not sent.
 
+## The conversation
+
+`ChatView` in `src/pages/chat.tsx` draws one. Its thread is turned round (`column-reverse`), so it begins at
+its end: the newest stays in sight while the agent writes, and what is read stays where it is, with no code for
+either. A letter typed in the box draws the box alone (`Typing`), and a message that is over is worked out and
+drawn once (`useKept`), so a chat of a thousand messages types like a short one.
+
+- **A result is a card**, from the call itself (`src/results/`): `CardOf` picks one by the tool. `Letter`,
+  `CalendarChange` and `Command` have their own, and every other tool of an app has `Plain`. The edge is dashed
+  until it has happened. Only what the person was asked for stays as a card; the rest is in the row.
+- **Before a yes a card hides nothing.** What it does not say in a way of its own, it lists (`ArgRows`): add an
+  argument to `shown` only where the card says it. Long text is folded only once it is over.
+- **A card knows its chat** through `AroundIt`: whose it is, what else was called, the time zone, and how to put
+  words in the message box. In the Inbox there is nothing around it, and it leaves out what it can't know.
+- **What waits for the person** stands at the end of the thread, or on the message box where that alone is in
+  sight: on the start page, and while a tool fills the window. The oldest comes first and keeps its place.
+- **Under the brief** stands what waits in other chats (`Posts`). A yes that covers more than its title says
+  shows the whole question first.
+- **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
+  the picked one.
+
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
@@ -190,16 +211,17 @@ later one may lean on an earlier one:
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
 | `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer, the small window, files, the steps |
-| `chat.css` | The thread and the tool row |
+| `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
+| `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
-| `shared.css` | Chats that people share |
+| `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 
-No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css`,
-`tools.css` and `box.css` to that, and each other file joins it when it is redone.
+No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css` and
+`sign-in.css`, which join it when they are redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
@@ -348,8 +370,11 @@ src/browser-pane.tsx   the cloud computer, one live picture moved between the to
 src/mac-browser.tsx    the Mac app's own Browser: its bar, the place of its page, and that page small
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
+src/days.tsx           the days of a chat: the line where one begins, and the button that goes to one
+src/results/           what came of a tool, as cards (see "The conversation")
 src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, new-chat.tsx what stands over
-                       it in a new chat, mine.tsx what was sent, and choice.tsx a question with its choices
+                       it in a new chat, mine.tsx what was sent, and choice.tsx a question with its choices;
+                       mac-prompt.tsx is what the person's own Claude or Codex waits for
 src/shared.tsx         the chats that people share: the list, and the line that says when one changed;
                        shared-bar.tsx lets a teammate into one, pages/shared.tsx is one
 src/shared-agent.tsx   one's own agent in such a chat: who asked it, how it stands, its answer to send

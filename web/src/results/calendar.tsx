@@ -267,9 +267,12 @@ const moves = (options: readonly { id: string; label: string }[]) =>
 /** What the hub was told that the event is called: "Google Calendar named ev1 “Team lunch”." */
 const titleIn = (line = "") => /named \S+ “([^”]+)”/.exec(line)?.[1];
 
-/** The name on a block as wide as an hour: all of it, or its last word. */
-const short = (title: string) =>
-  title.length <= 9 ? title : upper(title.trim().split(/\s+/).at(-1) ?? "");
+/** The name on a block as wide as an hour: all of it, or what it is: "Lunch" with somebody, a "Review". */
+export function shortTitle(title: string): string {
+  if (title.length <= 9) return title;
+  const [what] = title.trim().split(/\s+(?:with|for|about|at|in|on|and)\s+/i, 1);
+  return upper(what.split(/\s+/).at(-1) ?? "");
+}
 
 type Span = { from: number; to: number };
 
@@ -351,12 +354,12 @@ function DayLine(props: {
         ))}
         {was && (
           <Block is={isThere ? "ghost" : "here"} style={place(was)}>
-            {!isThere && short(title)}
+            {!isThere && shortTitle(title)}
           </Block>
         )}
         {!(was && is === "left") && (
           <Block is={isThere && !isGone ? "here" : "ghost"} style={place(goes)}>
-            {isGone ? "" : isThere ? short(title) : "Here"}
+            {isGone ? "" : isThere ? shortTitle(title) : "Here"}
           </Block>
         )}
       </div>

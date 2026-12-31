@@ -20,7 +20,7 @@ export function Command({ doing }: { doing: Doing }) {
   const [title, word] = {
     asks: ["Run this command?", "Not run yet"],
     works: ["Running a command", "Running"],
-    done: ["Ran a command", took === undefined ? "Done" : `Done in ${lasted(took)}`],
+    done: ["Ran a command", took === undefined || took < 1000 ? "Done" : `Done in ${lasted(took)}`],
     failed: ["The command stopped", howBad(output) ?? "Did not work"],
     left: ["The command did not run", "Not run"],
   }[is];

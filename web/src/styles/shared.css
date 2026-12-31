@@ -52,15 +52,15 @@
   align-items: flex-end;
 }
 
-.said-face {
+.shared-face {
   flex: none;
 }
 
-.said-face .person-face {
+.shared-face .person-face {
   font-size: 13px;
 }
 
-.said {
+.shared-said {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -70,17 +70,17 @@
 }
 
 /* What the same one says next stands nearer, and has no face again. */
-.shared .message:not(:has(> .said-face), [data-role="user"]) {
+.shared .message:not(:has(> .shared-face), [data-role="user"]) {
   margin-top: -14px;
   padding-left: 44px;
 }
 
-.said-by {
+.shared-by {
   font: 400 13px / 18px var(--font-sans);
   color: var(--mute);
 }
 
-.said-by > b {
+.shared-by > b {
   font-weight: 600;
   color: var(--ink);
 }
@@ -94,7 +94,7 @@
   border-radius: 6px 18px 18px;
 }
 
-.said > .message-body {
+.shared-said > .message-body {
   max-width: 100%;
   line-height: 22px;
 }

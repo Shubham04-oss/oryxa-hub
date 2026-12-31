@@ -2562,10 +2562,10 @@ export function ChatView(props: ChatViewProps) {
         endedAt: props.endedAt,
       }),
     );
-    const { row, says, missed, given, onSite } = said;
+    const { row, says, missed, given, onSite, hasCards } = said;
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     // Nothing to show yet, or only what the question on the box says.
-    const hasCard = connectCards.length || heldBrowserCard || given.length;
+    const hasCard = hasCards || connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const goesOn = turnId !== undefined && turnId === props.liveTurn && !front;
@@ -2688,7 +2688,10 @@ export function ChatView(props: ChatViewProps) {
   const waitingOnMac = liveStatus?.kind === "waiting_on_mac";
   // The row's own words, or the question, replace "Working". Waiting on Mac pauses the shimmer.
   const thinking =
-    props.working && !prompts.length && !waitingOnMac && !lines.some(({ row }) => row?.live);
+    props.working &&
+    !prompts.length &&
+    !waitingOnMac &&
+    !lines.some(({ row, said }) => row?.live || said.works);
   const { work } = props;
   const timed = lines.findLast(({ row }) => row?.live);
   // A step that no row shows runs too, and words that are being written are not nothing.
@@ -3038,6 +3041,12 @@ function partsOf(
       hasCard: (callId) => cards.includes(callId),
     }),
     says: parts.some((p) => (p.type === "text" ? p.text : p.type === "file")),
+    /** What runs now has a card, which says so. */
+    works: its.live && callsIn([message]).some((one) => keepsCard(one) && unfinished(one)),
+    // Said by a card alone: what was sent, tickets, a job, what did not work.
+    hasCards:
+      !!lost ||
+      callsIn([message]).some((one) => keepsCard(one) || startsJob(one) || !!settledTickets(one)),
     missed: missedFiles(message, its.name),
     given: givenIn(message),
     onSite: parts.some(isOnScreen),

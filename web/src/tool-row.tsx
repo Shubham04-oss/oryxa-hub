@@ -1004,11 +1004,14 @@ const doing = (call: EveToolPart) => {
 const saidMidway = (call: EveToolPart) =>
   SAID.has(call.name) && ownWords(call) ? doing(call) : lower(doing(call));
 
+/** All that is known of what broke, which a card that did not work says already. */
+export const FAILED = "It didn’t work";
+
 export function why({ name, error }: EveToolPart): string {
   if (/longer than|too long/.test(error?.message ?? "")) return "It took too long to answer";
   if (name === "web_search") return "No answer from the search service";
   if (onMac(name) && error?.message === "refused") return "It wasn’t allowed";
-  return PAGES.has(name) ? "It didn’t load" : "It didn’t work";
+  return PAGES.has(name) ? "It didn’t load" : FAILED;
 }
 
 /** One thing it did on a page or on the screen. */
