@@ -1,5 +1,5 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { wrapLanguageModel } from "ai";
+import { type LanguageModel, wrapLanguageModel } from "ai";
 import { withPicture } from "#lib/computer.ts";
 import { requireEnv } from "#lib/env.ts";
 import { withoutMacSteps, withStopped } from "#lib/mac-model.ts";
@@ -10,6 +10,18 @@ export function contextTokens(value: string): number {
     throw new Error("HUB_MODEL_CONTEXT_TOKENS is not a whole number of tokens");
   }
   return Number(value);
+}
+
+type Prompt = Parameters<
+  Extract<LanguageModel, { specificationVersion: "v4" }>["doStream"]
+>[0]["prompt"];
+/** A reminder begins its chat, as the agent's words, and some models take no chat that begins with those. */
+export function personFirst(prompt: Prompt): Prompt {
+  const first = prompt.findIndex(({ role }) => role !== "system");
+  if (prompt[first]?.role !== "assistant") return prompt;
+  const text = "(What they asked to be reminded of came at its time.)";
+  const theirs = { role: "user" as const, content: [{ type: "text" as const, text }] };
+  return [...prompt.slice(0, first), theirs, ...prompt.slice(first)];
 }
 
 /**
@@ -37,7 +49,7 @@ export function gatewayModel(session: string) {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({
         ...params,
-        prompt: withPicture(withoutMacSteps(withStopped(params.prompt)), session),
+        prompt: personFirst(withPicture(withoutMacSteps(withStopped(params.prompt)), session)),
       }),
     },
   });

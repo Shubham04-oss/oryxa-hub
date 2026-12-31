@@ -16,6 +16,7 @@ import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { briefMessage } from "#lib/brief.ts";
 import type { Down } from "#lib/mac-link.ts";
+import { REMINDER } from "#lib/session-view.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -617,7 +618,9 @@ describe("a morning brief", needsDatabase, () => {
       last_summary: string;
     };
     const chats = () =>
-      db.superuser<Chat>("select * from conversation where last_summary like 'Reminder:%'");
+      db.superuser<Chat>(
+        `select * from conversation where last_summary like '${REMINDER}%' order by created_at`,
+      );
     const { sessions: kept } = new Client({ baseUrl: url, headers });
     const drawn = async ({ session_id }: Chat) => {
       const facts = [];
@@ -631,7 +634,7 @@ describe("a morning brief", needsDatabase, () => {
     queue.push(first);
     const chat = await until("the reminder", async () => (await chats())[0]);
     assert.deepEqual([chat.title, chat.kind], ["Call Ada", "chat"]);
-    assert.deepEqual(await drawn(chat), [["assistant", "Reminder: Call Ada"]]);
+    assert.deepEqual(await drawn(chat), [["assistant", `${REMINDER} Call Ada`]]);
     const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
     const { unseen } = frame as { unseen: { conversationId: string }[] };
     const mark = unseen.find(({ conversationId }) => conversationId === chat.id);
@@ -658,7 +661,7 @@ describe("a morning brief", needsDatabase, () => {
     const due = new Date(Date.now() - 3 * 24 * 3_600_000 + 5.5 * 3_600_000);
     const day = due.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
     const [, [, second = ""] = []] = await drawn(chat);
-    assert.match(second, /^Reminder: Call Grace\n\nLate: it was due at \d\d:\d\d on /);
+    assert.ok(second.startsWith(`${REMINDER} Call Grace\n\nLate: it was due at `), second);
     assert.ok(second.endsWith(`on ${day}.`), second);
 
     // They move: one that comes again and again goes along, one for a moment does not.
@@ -709,10 +712,32 @@ describe("a morning brief", needsDatabase, () => {
     assert.deepEqual(
       down?.history.map(({ at, who, text }) => [at, who, text.split("\n")[0]]),
       [
-        [1, "agent", "Reminder: Call Ada"],
-        [2, "agent", "Reminder: Call Grace"],
+        [1, "agent", `${REMINDER} Call Ada`],
+        [2, "agent", `${REMINDER} Call Grace`],
       ],
     );
     await mac.leave();
+
+    // One whose chat waits for their yes to something else is not held up by it.
+    await db.superuser("update schedule set removed_at = null, state = 'active', enabled = true");
+    const card = `CALL${JSON.stringify({ action: "set", time: "12:00" })}END`;
+    const asks = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ message: card }) },
+    });
+    assert.equal(asks.status, 202);
+    await until("the card", async () => {
+      const open = await db.superuser("select 1 from inbox_item where status = 'open'");
+      return open.length > 0;
+    });
+    queue.push(tick(2));
+    const [, other] = await until("one in another chat", async () => {
+      const both = await chats();
+      return both.length > 1 ? both : undefined;
+    });
+    assert.ok(other);
+    assert.deepEqual(
+      [other.title, await drawn(other)],
+      ["Call Grace", [["assistant", `${REMINDER} Call Grace`]]],
+    );
   });
 });

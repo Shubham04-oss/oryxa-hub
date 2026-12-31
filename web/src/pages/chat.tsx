@@ -328,7 +328,7 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
 
 /** How a reminder begins (`REMINDER`, agent/lib/session-view.ts): the hub posts it as it does a rest. */
 const isReminder = ({ parts: [first] }: EveMessage) =>
-  first?.type === "text" && first.text.startsWith("Reminder:");
+  first?.type === "text" && first.text.startsWith("\u2063Reminder:");
 
 /** A reply that paused and its rest, which eve keeps as two turns, as the one reply they are. */
 export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {

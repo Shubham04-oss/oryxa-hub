@@ -571,9 +571,12 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 - **When:** in so many minutes, once at a time, or again and again by a cron of five fields.
 - **The hub holds the limits:** 20 on at once, each at most once an hour, 500 characters.
 - **One chat each,** for as long as it is on. Its name follows its words. They can write there as in any
-  chat, to the agent it was set with, and that agent then knows what it said.
+  chat, to the agent it was set with, and that agent then knows what it said. While that chat is at work, or
+  waits for their answer, the reminder comes in a new one **(call)**: there it could wait for good.
 - **In quiet hours it comes without a notification,** and the agent says so as it sets one.
 - **Late:** more than 10 minutes after its time, it says when it was due.
+- **A known limit:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
+  told.
 - **It comes while the agent is off** too, as it is the clock's work and not the agent's **(call)**.
 
 eve lets a schedule's run begin only new sessions, whatever the address, so a reminder could not come back to

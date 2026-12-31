@@ -1230,7 +1230,14 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         return { kind: "duplicate" as const };
       }
 
-      if (row.removed_at !== null || row.state !== "active" || !row.enabled) {
+      // Moved to later since this was sent: one that failed comes again, and one can wait for a Mac.
+      const { expression_json: when } = row;
+      const due = new Date(tick.scheduledAt);
+      const isMoved =
+        when?.type === "single" &&
+        `${localDateInTimeZone(due, when.timezone)}T${localTimeInTimeZone(due, when.timezone)}` <
+          when.at;
+      if (row.removed_at !== null || row.state !== "active" || !row.enabled || isMoved) {
         await query(
           `update schedule_occurrence
               set status = 'skipped_disabled', updated_at = now()
@@ -1280,9 +1287,10 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
               query<{ changed_at: string }>(
                 `update schedule
                     set state = 'completed', enabled = false, updated_at = now()
-                  where id = $1 and state = 'active'
+                  where id = $1 and state = 'active' and expression_json = $2::jsonb
                  returning (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
-                [row.id],
+                // Moved as it came, it comes again.
+                [row.id, JSON.stringify(row.expression_json)],
               ),
             )
           : [];

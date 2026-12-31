@@ -4,12 +4,7 @@ import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { MOST_WORDS, postReminder, reminderText } from "#lib/reminder.ts";
-import {
-  hubChannel,
-  hubScheduleProvider,
-  markOccurrenceStatus,
-  scheduleOwner,
-} from "#lib/scheduler.ts";
+import { hubChannel, hubScheduleProvider, scheduleOwner } from "#lib/scheduler.ts";
 
 /** Words at a time the person chose: the hub posts them as they are, and no model runs. */
 export default defineDynamicSchedules({
@@ -37,21 +32,17 @@ export default defineDynamicSchedules({
   async run({ payload, occurrence, auth }) {
     const person = personOf(auth);
     if (!person) return;
-    // One that is off, or removed, does not keep a reminder from them: no agent works for it.
+    // An agent that is off, or removed, does not keep a reminder from them: none works for it.
     const [row] = await transaction(person, (query) =>
-      query<{ zone: string | null; agent: string | null }>(
-        `select time_zone as zone,
-                (select id from agent where id = $2 and removed_at is null) as agent
-           from person where id = $1`,
-        [person.personId, payload.agent],
-      ),
+      query<{ zone: string | null }>("select time_zone as zone from person where id = $1", [
+        person.personId,
+      ]),
     );
     const { scheduleId, executionId, scheduledAt } = occurrence;
-    const sessionId = await postReminder(await hubChannel(), person, auth, {
+    await postReminder(await hubChannel(), person, auth, {
       ...{ schedule: scheduleId, execution: executionId, words: payload.text },
-      agent: row?.agent ?? null,
+      agent: payload.agent,
       text: reminderText(payload.text, new Date(scheduledAt), new Date(), row?.zone),
     });
-    await markOccurrenceStatus(person, scheduleId, executionId, "dispatched", sessionId, "claimed");
   },
 });

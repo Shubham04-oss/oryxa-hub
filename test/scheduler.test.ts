@@ -48,7 +48,7 @@ import {
   warmHeaders,
   withVerifiedUiAction,
 } from "#lib/scheduler.ts";
-import { FROM_INBOX, FROM_SCHEDULE } from "#lib/session-view.ts";
+import { FROM_INBOX, FROM_SCHEDULE, REMINDER } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import morningBrief from "#tools/morning_brief.ts";
@@ -978,6 +978,46 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual([await state(), await statuses()], [{ state: "completed" }, ["dispatched"]]);
   });
 
+  test("a one-off that is moved comes at its new time, though the old one was on its way", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    const came: string[] = [];
+    let moveTo = "";
+    const name = `one-off--${randomUUID()}`;
+    const ctx = () => ({ ...providerCtx(`user:${ada.personId}`), operationId: randomUUID() });
+    const move = (at: string) =>
+      withVerifiedUiAction(ada, () =>
+        provider.update(ctx(), name, {
+          expression: { type: "single", at, timezone: "Asia/Kolkata" },
+        }),
+      );
+    provider.bindDeliver("brief", async ({ occurrence }) => {
+      came.push(occurrence.scheduledAt);
+      if (moveTo) await move(moveTo);
+    });
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(ctx(), {
+        name,
+        expression: { type: "single", at: "2026-12-28T17:00", timezone: "Asia/Kolkata" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    const state = async () => (await db.superuser("select state from schedule"))[0];
+    const ids = { orgId: ada.orgId, personId: ada.personId, scheduleId, name };
+    const tick = (scheduledAt: string) =>
+      provider.processTick({ ...ids, collection: "brief", scheduledAt });
+    await move("2026-12-28T17:30");
+    assert.equal(await tick("2026-12-28T11:30:00Z"), "skipped_disabled");
+    assert.deepEqual([came, await state()], [[], { state: "active" }]);
+    // And one that is moved just as it comes.
+    moveTo = "2026-12-28T18:00";
+    assert.equal(await tick("2026-12-28T12:00:00Z"), "dispatched");
+    assert.deepEqual(await state(), { state: "active" });
+    moveTo = "";
+    assert.equal(await tick("2026-12-28T12:30:00Z"), "dispatched");
+    assert.deepEqual(came, ["2026-12-28T12:00:00Z", "2026-12-28T12:30:00Z"]);
+    assert.deepEqual(await state(), { state: "completed" });
+  });
+
   /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
   async function briefChat(t: TestContext) {
     const { default: hook } = await import("#hooks/turn-events.ts");
@@ -1509,7 +1549,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       create: async () => {
         if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
         const reply = async (text: string) => said.push(`${address} ${session}: ${text}`);
-        return { created: true, session: { id: session, reply } };
+        const getTurnState = async () => ({ status: "idle" });
+        return { created: true, session: { id: session, reply, getTurnState } };
       },
       end: async () => {
         [stranded, session] = [false, "session_2"];
@@ -1573,11 +1614,11 @@ test("a reminder says its words, and when it was due if it comes late", () => {
   const due = new Date("2026-12-30T21:00:00Z");
   const said = (minutes: number, zone?: string) =>
     reminderText("Call Ada", due, new Date(due.getTime() + minutes * 60_000), zone);
-  assert.equal(said(9), "Reminder: Call Ada");
-  assert.equal(said(60), "Reminder: Call Ada\n\nLate: it was due at 21:00.");
-  assert.equal(said(240), "Reminder: Call Ada\n\nLate: it was due at 21:00 on 30 December.");
+  assert.equal(said(9), `${REMINDER} Call Ada`);
+  assert.equal(said(60), `${REMINDER} Call Ada\n\nLate: it was due at 21:00.`);
+  assert.equal(said(240), `${REMINDER} Call Ada\n\nLate: it was due at 21:00 on 30 December.`);
   // By their own midnight.
-  assert.equal(said(240, "Asia/Kolkata"), "Reminder: Call Ada\n\nLate: it was due at 02:30.");
+  assert.equal(said(240, "Asia/Kolkata"), `${REMINDER} Call Ada\n\nLate: it was due at 02:30.`);
 });
 
 test("the morning brief card says it all, and nobody is asked while briefs are off", async () => {
