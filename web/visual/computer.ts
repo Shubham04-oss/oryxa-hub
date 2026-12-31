@@ -52,4 +52,11 @@ export async function serveComputer(browser: Browser, context: Context) {
     });
     socket.send(hello);
   });
+  // noVNC looks for what a socket can do on its class itself, and Playwright's has it one class up.
+  await context.addInitScript(() => {
+    const own = WebSocket.prototype;
+    const above = Object.getOwnPropertyDescriptors(Object.getPrototypeOf(own));
+    for (const [name, what] of Object.entries(above))
+      if (!Object.hasOwn(own, name)) Object.defineProperty(own, name, what);
+  }, null);
 }

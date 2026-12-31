@@ -173,6 +173,25 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
   });
 }
 
+/**
+ * Takes the look of focus out of every style: the drawings show nothing in focus, and taking the focus
+ * itself away would close a menu. It runs in the page too.
+ */
+export function hideFocus(): void {
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSStyleRule && rule.selectorText.includes(":focus"))
+        rule.selectorText = rule.selectorText.replace(/:focus(-visible|-within)?/g, ":not(*)");
+      if ("cssRules" in rule) walk(rule.cssRules as CSSRuleList);
+    }
+  };
+  for (const sheet of document.styleSheets) walk(sheet.cssRules);
+  // The browser has a ring of its own.
+  const none = document.createElement("style");
+  none.textContent = ":focus { outline: none !important; }";
+  document.head.append(none);
+}
+
 /** Over the app's own styles: the drawing's frost for the Mac's, nothing that moves, and no caret. */
 export const styles = (frost: string | null) => `
   *, *::before, *::after {
@@ -181,7 +200,7 @@ export const styles = (frost: string | null) => `
     caret-color: transparent !important;
   }
   ${frost ? `html { background: url("${frost}") 0 0 / 100% 100% no-repeat !important; } body { background: transparent !important; }` : ""}
-  #stand-buttons { position: fixed; z-index: 2147483647; display: flex; gap: 8px; pointer-events: none; }
+  #stand-buttons { position: fixed; z-index: 1; display: flex; gap: 8px; pointer-events: none; }
   #stand-buttons i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000024; background: #ff5f57; }
   #stand-buttons i:nth-child(2) { background: #febc2e; }
   #stand-buttons i:nth-child(3) { background: #28c840; }

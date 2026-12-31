@@ -73,21 +73,24 @@ export type Ticket = {
   price?: string;
   seat?: string;
 };
-type TicketOption = { id: string; label: string; description?: string; ticket: Ticket };
-/** eve's own type of an option has no ticket yet: the hub's question tool passes it on. */
-const pick = (prompt: string, options: readonly TicketOption[]): InteractionRequest => ({
-  kind: "question",
-  prompt,
-  options,
-  allowFreeform: true,
-  display: "select",
+type Choice = { label: string; description: string; ticket: Ticket };
+/** As the hub's tool asks: eve gives back the label, and the tickets stay in the call's input. */
+const question = (words: string, options: readonly Choice[]) => ({
+  request: {
+    kind: "question",
+    prompt: words,
+    options: options.map(({ label, description }) => ({ id: label, label, description })),
+    allowFreeform: true,
+    display: "select",
+  } satisfies InteractionRequest,
+  call: { tool: "ask_question", label: "Asking you", input: { question: words, options } },
 });
 
-export const TRAINS: readonly TicketOption[] = [
+const FREE = "You can cancel until this evening.";
+export const TRAINS: readonly Choice[] = [
   {
-    id: "t1",
     label: "Book the 08:10 for ₹1,240",
-    description: "You can cancel until this evening.",
+    description: FREE,
     ticket: {
       over: "Friday, 1 January",
       big: "08:10",
@@ -98,9 +101,8 @@ export const TRAINS: readonly TicketOption[] = [
     },
   },
   {
-    id: "t2",
     label: "Book the 09:35 for ₹980",
-    description: "You can cancel until this evening.",
+    description: FREE,
     ticket: {
       over: "Friday, 1 January",
       big: "09:35",
@@ -111,18 +113,20 @@ export const TRAINS: readonly TicketOption[] = [
     },
   },
 ];
-const ROOMS: readonly TicketOption[] = [
+export const WHICH_TRAIN = "Which train to Mumbai?\nBoth leave on Friday morning.";
+const TRAIN_ASKS = question(WHICH_TRAIN, TRAINS);
+const ROOM_ASKS = question("Which room?", [
   {
-    id: "r1",
-    label: "Deskhouse",
+    label: "Hold Deskhouse for Tuesday",
+    description: "₹9,500. Free to cancel until Monday.",
     ticket: { big: "Deskhouse", under: "Koregaon Park, closest to you", price: "₹9,500" },
   },
   {
-    id: "r2",
-    label: "Cutting Room",
+    label: "Hold Cutting Room for Tuesday",
+    description: "₹11,200. Free to cancel until Monday.",
     ticket: { big: "Cutting Room", under: "Baner, lunch can be added", price: "₹11,200" },
   },
-];
+]);
 
 export const LETTER = {
   to: "Kiran Stores",
@@ -268,48 +272,36 @@ export const rooms = chat(
   { from: "09:12" },
 );
 
+const FIND_OFFICE =
+  "Find me a day office in Pune for Tuesday. Six people, a projector, under ₹12,000.";
 const OFFICE: Step[] = [
-  {
-    you: "Find me a day office in Pune for Tuesday. Six people, a projector, under ₹12,000.",
-    at: "09:12",
-  },
-  { says: "I will look at three places near your office. Do you need parking?" },
-  { you: "Yes, for two cars." },
+  { you: "Yes, for two cars.", at: "09:12" },
   searched("day office Pune, six people", "09:12"),
   read("deskhouse.example", "09:13"),
   read("cuttingroom.example", "09:13"),
   read("loftworks.example", "09:14"),
+  {
+    says: "## Two of the three have a room for six on Tuesday.\n\nBoth have a projector and parking for two. Deskhouse is the closest to you.",
+  },
 ];
-const TWO_ROOMS =
-  "## Two of the three have a room for six on Tuesday.\n\nBoth have a projector and parking for two. Deskhouse is the closest to you.";
-const ROOM_ASKS = pick("Which room?", ROOMS);
-const pickedRoom: Tool = {
-  tool: "ask_question",
-  label: "Asked you",
-  input: { prompt: "Which room?", options: ROOMS },
-  asked: ROOM_ASKS,
-  output: { optionId: "r1" },
-  at: "09:18",
-};
-const holdRoom = approval("Hold Deskhouse for Tuesday?\n₹9,500. Free to cancel until Monday.");
+const PARKING: Step[] = [
+  { you: FIND_OFFICE, at: "09:12" },
+  { says: "I will look at three places near your office. Do you need parking?" },
+];
+const answered = (answer: string, time: string): Tool => ({
+  ...ROOM_ASKS.call,
+  asked: ROOM_ASKS.request,
+  output: { status: "answered", answer },
+  at: time,
+});
 
-/** Two rooms to pick from. */
-export const office = chat([...OFFICE, { says: TWO_ROOMS }, { asks: ROOM_ASKS, id: "rooms" }]);
-/** One is picked, and holding it needs a yes. */
+/** Two rooms, and none is held yet. */
+export const office = chat([...PARKING, ...OFFICE, answered("Not yet", "09:16")]);
+/** The same while it asks. */
 export const officeAsks = chat([
+  ...PARKING,
   ...OFFICE,
-  { says: TWO_ROOMS },
-  pickedRoom,
-  { asks: holdRoom, about: { tool: "browser_act", label: "Hold Deskhouse" }, id: "hold" },
-]);
-/** It is booked, and the file is there. */
-export const officeDone = chat([
-  ...OFFICE,
-  { says: TWO_ROOMS },
-  pickedRoom,
-  { tool: "browser_act", label: "Held Deskhouse", asked: holdRoom, at: "09:20" },
-  gave("Booking at Deskhouse.pdf", 84, "09:21"),
-  gave("Three places compared.xlsx", 18, "09:21"),
+  { asks: ROOM_ASKS.request, about: ROOM_ASKS.call, id: "hold" },
 ]);
 
 /** The long message with four questions, in the box and then sent. */
@@ -327,9 +319,19 @@ export const FILES = {
   lunch: { name: "Lunch wishes.pdf", type: "application/pdf", size: 40 * 1024 },
   film: { name: "Walkthrough.mov", type: "video/quicktime", size: 41 * 1024 * 1024 },
 } as const;
-export const officeSent = chat([
+/** One is booked. Files went both ways: hers with the first message, and two of Atlas's. */
+export const officeDone = chat([
+  { you: FIND_OFFICE, files: [FILES.list], at: "09:12" },
+  gave("Three places compared.xlsx", 18, "09:12"),
+  { says: "I will look at three places near your office. Do you need parking?" },
   ...OFFICE,
-  { says: TWO_ROOMS },
+  answered("Hold Deskhouse for Tuesday", "09:20"),
+  gave("Booking at Deskhouse.pdf", 84, "09:21"),
+]);
+export const officeSent = chat([
+  ...PARKING,
+  ...OFFICE,
+  answered("Not yet", "09:16"),
   {
     you: LONG,
     files: [FILES.photo, FILES.layout, FILES.plan, FILES.list, FILES.lunch],
@@ -346,7 +348,7 @@ export const train = chat(
     searched("Pune to Mumbai, Friday morning", "08:40"),
     calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
     { says: "Two trains fit your morning." },
-    { asks: pick("Which train to Mumbai?\nBoth leave on Friday morning.", TRAINS), id: "i2" },
+    { asks: TRAIN_ASKS.request, about: TRAIN_ASKS.call, id: "i2" },
   ],
   { from: "08:40" },
 );

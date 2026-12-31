@@ -26,11 +26,8 @@ export type Step =
   | { you: string | null; files?: readonly SentFile[]; at?: string }
   | { says: string; at?: string }
   | Tool
-  /** What waits for the person: a question, or a yes to the tool it is `about`. It ends the list. */
-  | { asks: InteractionRequest; about?: Pick<Tool, "tool" | "label" | "input">; id: string };
-
-/** A question is a tool's too, which runs until it is answered. */
-const QUESTION = { tool: "ask_question", label: "Asking you" };
+  /** What waits for the person: a yes to the tool it is about, or the question of one. It ends the list. */
+  | { asks: InteractionRequest; about: Pick<Tool, "tool" | "label" | "input">; id: string };
 
 export type Line = CommitLine<Fact>;
 
@@ -152,7 +149,7 @@ export function chat(
       write(
         {
           type: "turn.started",
-          data: { ...ofTurn(), cause: { deliveryId }, follows: n > first ? `turn_${n - 1}` : null },
+          data: { ...ofTurn(), cause: { deliveryId }, follows: n ? `turn_${n - 1}` : null },
           scope: ofTurn(),
         },
         {
@@ -186,10 +183,12 @@ export function chat(
         scope: ofRun(),
       });
     } else if ("asks" in step) {
-      const callId = callTool(step.about ?? QUESTION);
+      const callId = callTool(step.about);
       endRun();
       const interactionId = step.id;
-      if (!step.about) write({ type: "call.started", data: { callId }, scope: ofTurn() });
+      // The tool that asks runs until it is answered; any other begins with the yes.
+      if (step.asks.kind === "question")
+        write({ type: "call.started", data: { callId }, scope: ofTurn() });
       write(
         {
           type: "interaction.opened",

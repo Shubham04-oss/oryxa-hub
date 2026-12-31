@@ -31,10 +31,19 @@ export function faults(): string[] {
     const said = node.textContent ?? "";
     if (!el || !said.trim() || /^(script|style|noscript)$/.test(el.localName) || isHidden(el))
       continue;
+    // Word by word: the space where a line breaks hangs over its end, and nobody sees it.
     const range = document.createRange();
-    range.selectNodeContents(node);
-    const at = range.getBoundingClientRect();
-    if (!at.width || !at.height) continue;
+    const at = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    for (const word of said.matchAll(/\S+/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      for (const { left, top, right, bottom, width } of range.getClientRects()) {
+        if (!width) continue;
+        [at.left, at.top] = [Math.min(at.left, left), Math.min(at.top, top)];
+        [at.right, at.bottom] = [Math.max(at.right, right), Math.max(at.bottom, bottom)];
+      }
+    }
+    if (at.right <= at.left) continue;
     // The box of its own line, then every box around it until one that scrolls.
     let [isFirst, dots] = [true, false];
     let [scrollsX, scrollsY] = [false, false];
@@ -52,7 +61,7 @@ export function faults(): string[] {
         else if (x === "shown" && isFirst) note(box, `words stick out ${px(wide)}`, said);
       }
       // A line's letters may be higher than the line.
-      if (!scrollsY && high > at.height / 4 && y === "cut" && !dots && !fades)
+      if (!scrollsY && high > (at.bottom - at.top) / 4 && y === "cut" && !dots && !fades)
         note(box, `cuts ${px(high)} of a line`, said);
       scrollsX ||= x === "scrolls" || (x === "cut" && wide > 1);
       scrollsY ||= y === "scrolls" || (y === "cut" && high > 1);
@@ -61,6 +70,15 @@ export function faults(): string[] {
     }
     if (!scrollsX && (at.right > width + 1 || at.left < -1))
       note(el, `leaves the window by ${px(Math.max(at.right - width, -at.left))}`, said);
+  }
+  const pen = document.createElement("canvas").getContext("2d");
+  for (const field of document.querySelectorAll<HTMLInputElement>("input[placeholder]")) {
+    const style = getComputedStyle(field);
+    if (!pen || field.value || isHidden(field) || style.textOverflow === "ellipsis") continue;
+    pen.font = style.font;
+    const room = field.clientWidth - Number.parseFloat(style.paddingLeft) * 2;
+    const wide = pen.measureText(field.placeholder).width - room;
+    if (wide > 1) note(field, `cuts ${px(wide)} of its hint`, field.placeholder);
   }
   const PRESSED = "button, a[href], input, textarea, select, [role=button], [role=tab]";
   for (const el of document.querySelectorAll(PRESSED)) {
