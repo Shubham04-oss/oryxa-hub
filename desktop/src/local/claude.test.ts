@@ -1647,8 +1647,10 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     // M4 & L2: decisionReasonType === "mode" denies hub tools and Bash in plan mode; lost plan prompt says closed.
     const planDriver = claude(sdk);
     await planDriver.check();
+    let approves = true;
     const planSession = planDriver.open({
       folder,
+      takesPlans: () => approves,
       emit: () => undefined,
       ask: async () => true,
       choose: async () => undefined,
@@ -1689,12 +1691,12 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     const { settings, hooks } = capturedOptions as Options;
     assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
     const [bash] = hooks?.PreToolUse ?? [];
-    assert.equal(bash?.matcher, "Bash");
-    const before = async (permission_mode: string) =>
+    assert.equal(bash?.matcher, "Bash|EnterPlanMode");
+    const before = async (permission_mode: string, tool_name = "Bash") =>
       bash?.hooks[0]?.(
         {
           hook_event_name: "PreToolUse",
-          tool_name: "Bash",
+          tool_name,
           tool_input: { command: "for f in a b; do echo x > $f; done" },
           tool_use_id: "b1",
           permission_mode,
@@ -1705,10 +1707,18 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
         "b1",
         { signal: new AbortController().signal },
       );
-    const planning = (await before("plan")) as SyncHookJSONOutput | undefined;
-    const { hookSpecificOutput: said } = planning ?? {};
-    assert.equal(said?.hookEventName === "PreToolUse" && said.permissionDecision, "deny");
+    const isRefused = (answer: unknown) => {
+      const { hookSpecificOutput: said } = answer as SyncHookJSONOutput;
+      return said?.hookEventName === "PreToolUse" && said.permissionDecision === "deny";
+    };
+    assert.equal(isRefused(await before("plan")), true);
     assert.deepEqual(await before("acceptEdits"), { continue: true });
+    // Nor does it begin a plan that nobody can approve, on an older hub or in a run that a clock began.
+    assert.deepEqual(await before("acceptEdits", "EnterPlanMode"), { continue: true });
+    assert.equal((await planCanUse?.("EnterPlanMode", {}, about))?.behavior, "allow");
+    approves = false;
+    assert.equal(isRefused(await before("acceptEdits", "EnterPlanMode")), true);
+    assert.equal((await planCanUse?.("EnterPlanMode", {}, about))?.behavior, "deny");
     planSession.close();
   });
 });

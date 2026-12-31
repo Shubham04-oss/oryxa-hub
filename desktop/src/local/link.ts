@@ -471,6 +471,7 @@ export function macLink({
         () => chat.tools,
         cloud,
         (prompt, text, signal) => askPrompt(chat, prompt, text, signal),
+        () => takesPrompts && !chat.alone,
       ),
       folder,
       cloud,

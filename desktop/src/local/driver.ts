@@ -112,6 +112,8 @@ export type Opening = {
     text: string,
     signal?: AbortSignal,
   ) => Promise<MacPromptOutcome | undefined>;
+  /** Whether a plan shown now would find someone to approve it. Without it: whenever `prompt` is there. */
+  takesPlans?: () => boolean;
   /** The hub's tools, as they are at this message. None in the app's own window. */
   tools?: () => readonly HubTool[];
   /** Its commands and files are the cloud computer's, by the hub's tools: it gets none of this Mac's. */

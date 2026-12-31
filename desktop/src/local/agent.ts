@@ -123,6 +123,7 @@ export function localAgent(
   tools?: () => readonly HubTool[],
   cloud = false,
   onPrompt?: Opening["prompt"],
+  takesPlans?: Opening["takesPlans"],
 ) {
   /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
   const sides = new Map<App, { session: Session; seen: number; offered: string }>();
@@ -195,6 +196,7 @@ export function localAgent(
           said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
         return answers;
       },
+      ...(takesPlans && { takesPlans }),
       ...(onPrompt && {
         async prompt(prompt: MacPrompt, text: string, signal?: AbortSignal) {
           if (signal?.aborted) return undefined;

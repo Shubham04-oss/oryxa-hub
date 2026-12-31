@@ -835,7 +835,7 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud }: Opening) {
+    open({ folder, emit, ask, choose, prompt: askPrompt, takesPlans, tools, cloud }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
       // at once, and what the agent leaves running lives on between them.
       type Live = {
@@ -884,6 +884,7 @@ export function claude(sdk: typeof query = query): Driver {
       }
 
       const emitStatus = (status: MacStatus) => tell({ type: "status", status });
+      const canPlan = () => !cloud && !!askPrompt && (takesPlans?.() ?? true);
 
       async function listen(session: { query: Query }) {
         const read = reader(folder, refused, given, {
@@ -1008,23 +1009,31 @@ export function claude(sdk: typeof query = query): Driver {
           }
           return { continue: true };
         };
-        // Here and not in `canUseTool`, which is not told the mode, nor asked of a command that the
-        // sandbox holds: a plan still to be approved is no time for either to change files.
+        // Here and not in `canUseTool`, which is not told the mode, nor asked about planning or a command
+        // that the sandbox holds. A plan still to be approved is no time to change files, and one that
+        // nobody can approve would never end.
         const planHook: HookCallback = async (input) => {
-          if (input.hook_event_name !== "PreToolUse" || input.permission_mode !== "plan")
-            return { continue: true };
+          if (input.hook_event_name !== "PreToolUse") return { continue: true };
+          const permissionDecisionReason =
+            input.tool_name === "EnterPlanMode"
+              ? canPlan()
+                ? undefined
+                : "Nobody can approve a plan here. Do the work without one."
+              : input.permission_mode === "plan"
+                ? "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode)."
+                : undefined;
+          if (!permissionDecisionReason) return { continue: true };
           refused.add(input.tool_use_id);
           return {
             hookSpecificOutput: {
               hookEventName: "PreToolUse",
               permissionDecision: "deny",
-              permissionDecisionReason:
-                "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode).",
+              permissionDecisionReason,
             },
           };
         };
         return {
-          PreToolUse: [{ matcher: "Bash", hooks: [planHook] }],
+          PreToolUse: [{ matcher: "Bash|EnterPlanMode", hooks: [planHook] }],
           Notification: [{ hooks: [noticeHook] }],
           PreCompact: [{ hooks: [preCompactHook] }],
           PostCompact: [{ hooks: [postCompactHook] }],
@@ -1219,7 +1228,7 @@ export function claude(sdk: typeof query = query): Driver {
                 }
 
                 if (tool === "EnterPlanMode") {
-                  if (cloud || !askPrompt) {
+                  if (!canPlan()) {
                     return {
                       behavior: "deny",
                       message: "Plan mode is not available in this chat.",

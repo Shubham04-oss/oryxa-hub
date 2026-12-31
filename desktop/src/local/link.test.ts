@@ -1669,6 +1669,19 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(events(), []);
     });
 
+    test("a plan is taken only where the hub shows it and somebody is there to approve it", async () => {
+      for (const [sdk, alone, takes] of [
+        ["prompts", false, true],
+        ["", false, false],
+        ["prompts", true, false],
+      ] as const) {
+        const { begin, opened, hub } = setUp();
+        hub.sdk = sdk;
+        await begin(alone ? { alone } : {});
+        assert.equal(opened[0]?.opening.takesPlans?.(), takes, `${sdk} ${alone}`);
+      }
+    });
+
     test("never downgrades secret questions to legacy unmasked ask cards on older hubs", async () => {
       const { begin, opened, events, hub } = setUp();
       hub.sdk = "";
