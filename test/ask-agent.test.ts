@@ -5,10 +5,13 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import type { SessionAuthContext } from "eve/context";
 import type { ApprovalConfiguration, ApprovalContext } from "eve/tools/approval";
+import hub from "#channels/hub.ts";
+import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { type AgentRow, agentsOf, changeAgent, makeAgent } from "#lib/hub-routes.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import askAgent from "#tools/ask_agent.ts";
+import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
 type Input = { id: string; agent: string; task: string };
@@ -87,6 +90,27 @@ describe("on the person's own rows", needsDatabase, () => {
       await may(clerk.id, its);
       assert.equal(await asked(), needs, `${mine}, ${its}`);
     }
+  });
+
+  test("its chat is known by its session before the work is sent: the answer can be that fast", async () => {
+    const eve = new ChannelStandIn();
+    const chat = randomUUID();
+    let session: string | null | undefined;
+    const from = (address: string) => ({
+      ...eve.channel.from(address),
+      send: async () => {
+        const [row] = await db.superuser<{ session: string | null }>(
+          `select session_id as session from conversation where id = '${chat}'`,
+        );
+        session = row?.session;
+        return { sessionId: eve.at.get(address) ?? "session_late" };
+      },
+    });
+    const target = { chat, agent: clerk.id, title: "Sum it up." };
+    const work = { message: "Sum it up.", target, auth: callerOf(ada) };
+    await hub.receive?.(work as never, { from } as never);
+    assert.ok(session);
+    assert.equal(session, eve.at.get(`asked:${chat}`));
   });
 
   test("only the main agent may, alone with the person, and only one of theirs that is on", async () => {

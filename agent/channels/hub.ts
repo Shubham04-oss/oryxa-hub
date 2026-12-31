@@ -73,9 +73,10 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
         target.agent,
       );
       if (started) await publish(started);
-      const delivery = await there.send(message, send);
-      await saveSession(person, target.chat, delivery.sessionId, (work) => void work);
-      return delivery;
+      // And found by its session, as its end is kept (agent/hooks/asked.ts).
+      const { session } = await there.create({ auth: send.auth });
+      await saveSession(person, target.chat, session.id, (work) => void work);
+      return there.send(message, send);
     }
     if (!person || person.orgId !== target.orgId || person.personId !== target.personId) {
       throw new Error("Brief delivery target does not match verified session auth.");

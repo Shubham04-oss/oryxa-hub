@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { DO_JOB, FROM_AGENT, FROM_JOB, JOBS_NOW } from "#lib/session-view.ts";
-import { type Turn, until } from "./eve-hub.ts";
+import { MAC, type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, resultsIn } from "./job-hub.ts";
 
@@ -382,18 +382,105 @@ describe("a job that goes on", needsDatabase, () => {
     await jobs.mac.say(await jobs.mac.next("their thanks"), "You are welcome.");
 
     const { url, headers } = jobs.hub;
-    const compact = { method: "POST", headers, body: "{}" };
-    assert.equal((await fetch(`${url}/eve/v1/session/${session}/compact`, compact)).status, 409);
+    // Sent by their Mac's app, so that its key is not what these want for.
+    const compact = { method: "POST", headers: { ...headers, "x-oryxa-mac": MAC }, body: "{}" };
+    const refused = await fetch(`${url}/eve/v1/session/${session}/compact`, compact);
+    assert.partialDeepStrictEqual(await refused.json(), { code: "job_not_compacted" });
     await jobs.hub.db.superuser(`update conversation set session_id = null where id = '${id}'`);
-    const first = { ...compact, headers: { ...headers, "x-oryxa-chat": id } };
+    const first = { ...compact, headers: { ...compact.headers, "x-oryxa-chat": id } };
     const body = JSON.stringify({ message: "Begin" });
-    assert.equal((await fetch(`${url}/eve/v1/session`, { ...first, body })).status, 409);
+    const begun = await fetch(`${url}/eve/v1/session`, { ...first, body });
+    assert.partialDeepStrictEqual(await begun.json(), { code: "session_recorded" });
     const own = { method: "PATCH", headers, body: JSON.stringify({ session: "session_other" }) };
     assert.equal((await fetch(`${url}/eve/v1/hub/conversations/${id}`, own)).status, 409);
     await jobs.hub.db.superuser(
       `update conversation set session_id = '${session}' where id = '${id}'`,
     );
     assert.deepEqual(jobs.hub.asked, []);
+  });
+
+  it("a chat is read from its address as eve reads it", async () => {
+    const [work] = await begin("Rome");
+    const { session: own } = await jobs.jobOf("Rome");
+    const { id, session: shared } = await jobs.chat();
+    await jobs.shares(id);
+    jobs.hub.asked.length = 0;
+    const { url, headers } = jobs.hub;
+    const code = (text: string) => `%${text.charCodeAt(0).toString(16)}${text.slice(1)}`;
+    const routes = [
+      ["POST", "", { message: "Go on" }],
+      ["POST", "/compact", {}],
+      ["POST", "/cancel", {}],
+      ["GET", "/stream", undefined],
+    ] as const;
+    for (const session of [own, shared]) {
+      const had = (await jobs.hub.facts(session)).length;
+      for (const at of [
+        `session/${code(session)}`,
+        `${code("session")}/${session}`,
+        `session/${code(session).replace("%", "%25")}`,
+        `session/x%2F${session}`,
+      ])
+        for (const [method, route, body] of routes) {
+          const init = { method, headers, ...(body && { body: JSON.stringify(body) }) };
+          const answer = await fetch(`${url}/eve/v1/${at}${route}`, init);
+          assert.equal(answer.status, 400, `${method} ${at}${route}`);
+          assert.partialDeepStrictEqual(await answer.json(), { code: "invalid_address" });
+        }
+      assert.equal((await jobs.hub.facts(session)).length, had);
+    }
+    assert.deepEqual(jobs.hub.asked, []);
+    await jobs.jobIs("Rome", { state: "working" });
+    await jobs.mac.say(work, "In Rome.");
+    await jobs.told("Rome");
+  });
+
+  it("one whose chat eve has ended takes no more, and of one that such a chat asked for the main one is told", async () => {
+    const end = async (session: string) => {
+      const init = { method: "POST", headers: jobs.hub.headers, body: "{}" };
+      assert.ok((await fetch(`${jobs.hub.url}/eve/v1/session/${session}/end`, init)).ok);
+      await until("eve to end it", async () =>
+        (await jobs.hub.facts(session)).some(({ type }) => type === "session.ended"),
+      );
+    };
+    const [work] = await begin("Museums");
+    await jobs.mac.say(work, "Two museums.");
+    await jobs.told("Museums");
+    const { id, session } = await jobs.jobOf("Museums");
+    await end(session);
+    const no = await ask("And parking", { action: "tell", id, words: "Parking too." });
+    assert.partialDeepStrictEqual(no, { status: "refused" });
+    assert.match(String(no.reason), /takes nothing more.+Start a new job/);
+    await jobs.jobIs("Museums", { state: "done" });
+
+    const trip = await jobs.chat();
+    assert.equal((await jobs.hub.write(trip.session, "Look for ferries")).status, 202);
+    const input = { action: "start", title: "Ferries", brief: "Find a ferry." };
+    const asked = await jobs.call(await jobs.mac.next("their message there"), "jobs", input);
+    const ferries = await jobs.mac.next("its job");
+    await jobs.mac.say(asked, "On it.");
+    await end(trip.session);
+    await jobs.mac.say(ferries, "One ferry.");
+    assert.match(await jobs.told("Ferries"), /\nOne ferry\.\n/);
+  });
+
+  it("told twice while they talk to it, it answers them first, and then has both as one", async () => {
+    const [work] = await begin("Tours");
+    await jobs.mac.say(work, "Two tours.");
+    await jobs.told("Tours");
+    const { id, session } = await jobs.jobOf("Tours");
+    assert.equal((await jobs.hub.write(session, "Which is shorter?")).status, 202);
+    const theirs = await jobs.mac.next("their question there");
+    await ask("By car", { action: "tell", id, words: "Look at cars." });
+    await ask("No, by bike", { action: "tell", id, words: "Not cars. Bikes." });
+    assert.ok(!stopsOf(theirs));
+    await jobs.mac.say(theirs, "The first.");
+    const next = await jobs.mac.next("what it was told");
+    const both = ["Look at cars.", "Not cars. Bikes."].map((words) => `${FROM_AGENT}\n\n${words}`);
+    assert.equal(saidIn(next).at(-1), `agent: ${both.join("\n\n")}`);
+    await jobs.mac.say(next, "By bike there is one.");
+    assert.match(await jobs.told("Tours"), /\nBy bike there is one\.\n/);
+    await jobs.nothingComes("they were one");
   });
 
   it("a yes to what a job would do is theirs to give from any browser, and its own plan goes on", async () => {

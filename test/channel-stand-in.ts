@@ -32,6 +32,8 @@ export class ChannelStandIn {
   /** How many lines were read of all streams. */
   read = 0;
   sent: Said[] = [];
+  /** Why a session takes no message, by its id. */
+  refuses = new Map<string, Error>();
   /** It takes no message, as while it cannot be reached. */
   isDown = false;
   begun = 0;
@@ -76,6 +78,8 @@ export class ChannelStandIn {
         if (!turnId || turnId === this.turns.get(id)) this.turns.delete(id);
       },
       send: async (text: string, options: Said["options"]) => {
+        const refused = this.refuses.get(id);
+        if (refused) throw refused;
         this.sent.push({ to: id, text, options });
         return { sessionId: id };
       },

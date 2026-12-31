@@ -148,6 +148,8 @@ Hop by hop:
    sign-in 10 minutes. Both are `HttpOnly; Secure; SameSite=Strict; Path=/` with no `Domain`;
    the `__Host-` prefix makes the browser enforce host-only and HTTPS.
 7. **Every request to the agent** (`agent/channels/eve.ts`): `[workosAuth(), localDev()]`.
+   - Its address is plain, as the ids in it are, so that eve and the hub read the same chat from it. Any
+     other is `400 invalid_address`.
    - No session cookie: `workosAuth` skips. Deployed, nothing else accepts: `401`. Under
      `eve dev`, `localDev()` lets the stand-in local caller in, so development needs no WorkOS.
    - A state-changing request (anything but `GET`, `HEAD`, `OPTIONS`) whose `Origin` is not

@@ -35,6 +35,9 @@ const BEGIN_PATH = "/eve/v1/session";
 const SESSION_PATH = "/eve/v1/session/:sessionId";
 const COMPACT_PATH = "/eve/v1/session/:sessionId/compact";
 
+/** An address of ours, which eve and the hub read alike: every id in one is plain. */
+const PLAIN_PATH = /^\/eve\/v1(\/[\w-]+)+\/?$/;
+
 /** Caches one authenticator per Request so route wrappers and eveChannel never verify twice. */
 function oncePerRequest(auth: EveAuthFn): EveAuthFn {
   const seen = new WeakMap<Request, Promise<EveAuthResult | null | undefined>>();
@@ -49,12 +52,15 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
 }
 
 /**
- * `auth`, whose caller also has the seat at their Mac that the request asks for and, for anything
- * that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
+ * `auth`, for an address that is plain, whose caller also has the seat at their Mac that the request asks
+ * for and, for anything that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
  */
 const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
   async (request) => {
+    // Every route of eve's sessions comes through here, before anything goes by the chat it names.
+    if (!PLAIN_PATH.test(new URL(request.url).pathname))
+      throw refuse(400, "invalid_address", "There is no such address.");
     const caller = await auth(request);
     if (!caller) return caller;
     const sitting = seated(request, caller);

@@ -61,6 +61,8 @@ export default defineHook({
         if (turn(view, turnId)?.metadata?.[JOB] !== undefined) {
           const began = await jobBegan(person, session, ctx.session.schedule !== undefined);
           // Stopped after it was sent, and before eve took it up.
+          // ponytail: when it was told to go on by then too, this step runs to its end, and the new one after
+          // it: eve joins the two only while both wait.
           if (!began.length && (await isStopped(person, session))) ctx.cancel("stopped");
           return;
         }

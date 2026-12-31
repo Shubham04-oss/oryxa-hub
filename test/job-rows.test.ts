@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
+import { SessionNotActiveError } from "eve/sessions";
 import hook from "#hooks/job.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
@@ -131,9 +132,12 @@ describe("the row of a job", needsDatabase, () => {
   const begun = () => eve.sent.map(({ text }) => text.split("\n").at(-1));
   const stands = async (id: string) =>
     (
-      await db.superuser<{ state: string; ended_turn: string | null; brief: string | null }>(
-        `select state, ended_turn, brief from job where conversation_id = '${id}'`,
-      )
+      await db.superuser<{
+        state: string;
+        why: string | null;
+        ended_turn: string | null;
+        brief: string | null;
+      }>(`select state, why, ended_turn, brief from job where conversation_id = '${id}'`)
     )[0];
 
   test("five are at work for everyone, tasks included, and whoever waits for a place has the next", async () => {
@@ -464,6 +468,42 @@ describe("the row of a job", needsDatabase, () => {
     assert.deepEqual(eve.sent, []);
   });
 
+  test("a correction to one that ends meanwhile waits in line, and takes nothing from the next", () =>
+    online(async () => {
+      const id = await ownId();
+      await db.superuser(`update job set browser = true where conversation_id = '${id}'`);
+      const next = await add(ada, "Table", { browser: true, ago: 1 });
+      const told = tellJob(ada, asking(), id, "In Porto.");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await endJob(ada, session, "turn_0", { state: "done" });
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["Table"]);
+      assert.equal((await told).state, "in_line");
+      assert.equal((await stands(next))?.state, "working");
+      assert.deepEqual(begun(), ["Table"]);
+      await stopJobs(ada, { id: next });
+      await until("it to go on", () => begun().length === 2);
+      assert.equal(begun().at(-1), "In Porto.");
+      await until("it to work", async () => (await stands(id))?.state === "working");
+    }));
+
+  test("one whose chat eve has ended is given up, and one whose chat is not ready waits", () =>
+    online(async () => {
+      const [over, soon] = [`${session}_a`, `${session}_b`];
+      eve.refuses.set(over, new SessionNotActiveError());
+      eve.refuses.set(soon, new SessionNotActiveError({ retryable: true }));
+      const [first, second] = [
+        await add(ada, "A month old", { at: over }),
+        await add(ada, "Room", { at: soon }),
+      ];
+      await moveOn(ada);
+      assert.partialDeepStrictEqual(await stands(first), { state: "failed", why: "error" });
+      assert.equal((await stands(second))?.state, "in_line");
+      eve.refuses.clear();
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["Room"]);
+    }));
+
   test("stopped and told to go on in one breath, it goes on: the stop cuts short only what ran", () =>
     online(async () => {
       const id = await ownId();
@@ -585,6 +625,11 @@ describe("the row of a job", needsDatabase, () => {
     // One that no more fits with is refused, before anything of it is there.
     await assert.rejects(tellJob(ada, asked, id, long(900)), /No more fits/);
     assert.equal((await stands(id))?.brief, brief);
+    // Words that hold no space are cut anywhere, and not left out whole.
+    const kana = { ...asking(), call: "c3", said: `${"\u3042".repeat(9_000)}\n` };
+    const { id: three } = await startJob(ada, kana, caller, { ...start, brief: "Write it." });
+    const { said } = JSON.parse((await stands(three))?.brief ?? "") as { said: string };
+    assert.ok(said.length > 7_000, String(said.length));
     // Told more in the same reply, it has the message that asked for both once.
     const again = { ...asking(), call: "c2" };
     const { id: two } = await startJob(ada, again, caller, { ...start, brief: "Write it." });

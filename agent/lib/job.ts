@@ -27,7 +27,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
-import { askedOnMac, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
+import { askedOnMac, isChatOver, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { ASLEEP_MS, browsesAt, hasPaused, isOnLine, type Seat, wentOn } from "#lib/mac-link.ts";
 import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
@@ -551,8 +551,9 @@ export function handOver(person: Person, chat: string, theirs?: Seat): Promise<v
       ),
     );
     if (!there?.session) return;
-    if (!there.main && (await isStranded(await hubSession(there.session)))) {
-      // Any other chat is over once eve is upgraded, so the main one hears of them, and has their cards.
+    if (!there.main && (await overBy(await hubSession(there.session)))) {
+      // Any other chat is over once eve is upgraded or has ended it, so the main one hears of them, and has
+      // their cards.
       const { id } = await mainChat(person);
       await transaction(person, (query) =>
         query(
@@ -698,14 +699,24 @@ type Open = {
   late: boolean;
 };
 
-/** Whether eve takes nothing more there, as after an upgrade: only a read that waits for more tells. */
-async function isStranded(session: Session): Promise<boolean> {
+/** Why a job ends when eve takes nothing more in its chat, if this is how it says so. */
+const whyOver = (error: unknown): Why | undefined => {
+  if (!isChatOver(error)) return undefined;
+  return SessionStrandedError.is(error) ? "updated" : "error";
+};
+/** The same where nothing is to be sent, or none if it takes more: only a read that waits for more tells. */
+async function overBy(session: Session): Promise<Why | undefined> {
   try {
-    for await (const _ of session.stream({ startIndex: -1, signal: AbortSignal.timeout(5_000) }))
-      break;
-    return false;
+    const last = { startIndex: -1, signal: AbortSignal.timeout(5_000) };
+    // One line can hold several facts, and an end is the last of its line.
+    for await (const { type, meta } of session.stream(last)) {
+      if (type === "session.ended") return "error";
+      if (meta.endOfLine) break;
+    }
+    return undefined;
   } catch (error) {
-    if (SessionStrandedError.is(error)) return true;
+    const why = whyOver(error);
+    if (why) return why;
     throw error;
   }
 }
@@ -715,10 +726,10 @@ async function settle(person: Person, { id, session: name, state, ended, late }:
   if (!name) return giveUp(person, id, "error");
   const session = await hubSession(name);
   const view = await viewOf(session);
-  const stranded = await isStranded(session);
+  const over = await overBy(session);
   const running = activeTurn(view);
   // eve goes on with it by itself, also after a restart of the hub.
-  if (!stranded && (running || queue(view).length)) return;
+  if (!over && (running || queue(view).length)) return;
   const last = turns(view)
     .filter((one) => one.outcome && isOfJob(view, one))
     .at(-1);
@@ -726,7 +737,7 @@ async function settle(person: Person, { id, session: name, state, ended, late }:
   const missed = last && last.turnId !== ended ? endOf(view, last.turnId) : undefined;
   if (last && missed && !running) await endJob(person, name, last.turnId, missed);
   const now = missed?.state ?? state;
-  if (stranded) return giveUp(person, id, "updated", running?.turnId);
+  if (over) return giveUp(person, id, over, running?.turnId);
   if (now === "paused") {
     const rest = last && restAfter(view, last.turnId);
     if (rest) return restCame(person, name, last.turnId, lastOf(view, rest));
@@ -828,7 +839,8 @@ function given(brief: string, said: string, cut = false): Given {
   let end = said.slice(-MOST_SAID);
   // JSON writes up to six characters for one.
   while (size(end) > MOST_SAID) end = end.slice(Math.ceil((size(end) - MOST_SAID) / 6));
-  return { brief, said: end.replace(/^\S*\s*/, ""), cut: true };
+  // Words without a space, as Japanese has none, are cut anywhere.
+  return { brief, said: end.replace(/^\S*\s+(?=\S)/, ""), cut: true };
 }
 
 /** The turn that gives a job work, the call there, and what the person wrote in it (`saidIn`, mac-model.ts). */
@@ -948,8 +960,9 @@ async function beginJob(person: Person, row: Waits) {
         metadata: { [JOB]: row.id },
       });
   } catch (error) {
-    if (!SessionStrandedError.is(error)) throw error;
-    return void (await giveUp(person, row.id, "updated"));
+    const why = whyOver(error);
+    if (!why) throw error;
+    return void (await giveUp(person, row.id, why));
   }
   await changed(
     person,
@@ -1083,16 +1096,20 @@ export function tellJob(person: Person, asking: Asking, id: string, words: strin
     oneAtATime(`tell ${id}`, async () => {
       const chat = await chatIn(person, asking.session);
       const more = given(words, asking.said);
-      const goesOn = await inLine(() => putInLine(person, chat, id, more));
-      if (goesOn) await interrupt(person, goesOn, more, asking);
-      else await moveOn(person);
+      const put = (again = false) => inLine(() => putInLine(person, chat, id, more, again));
+      let goesOn = await put();
+      while (goesOn && !(await interrupt(person, goesOn, more, asking))) goesOn = await put(true);
+      if (!goesOn) await moveOn(person);
       return stands(person, id);
     }),
   );
 }
 
-/** Adds words to one that is in line, or puts one there that has ended. Gives back one that goes on. */
-async function putInLine(person: Person, chat: string, id: string, more: Given) {
+/**
+ * Adds words to one that is in line, or puts one there that has ended. Gives back one that goes on. `again`
+ * is for one that ended while it was told: if they stopped it meanwhile, that holds.
+ */
+async function putInLine(person: Person, chat: string, id: string, more: Given, again: boolean) {
   const [job] = await transaction(person, (query) =>
     query<Told>(
       `select j.conversation_id as id, j.state, j.brief, c.session_id as session
@@ -1118,9 +1135,11 @@ async function putInLine(person: Person, chat: string, id: string, more: Given) 
     return undefined;
   }
   if (!isOver(job.state)) return job.session ? { id, session: job.session } : undefined;
-  if (job.session && (await isStranded(await hubSession(job.session))))
+  if (again && job.state === "stopped") return undefined;
+  const over = job.session && (await overBy(await hubSession(job.session)));
+  if (over)
     throw new JobRefused(
-      "It ended, and the hub was updated since, so its chat takes nothing more. Start a new job, with what it needs to know of this one.",
+      `It ended, and ${over === "updated" ? "the hub was updated since" : "that was too long ago"}, so its chat takes nothing more. Start a new job, with what it needs to know of this one.`,
     );
   await changed(
     person,
@@ -1131,12 +1150,13 @@ async function putInLine(person: Person, chat: string, id: string, more: Given) 
   return undefined;
 }
 
+/** Whether it could: not one that has ended, or was put in line, by the time that this has looked. */
 async function interrupt(
   person: Person,
   { id, session: name }: { id: string; session: string },
   more: Given,
   asking: Asking,
-) {
+): Promise<boolean> {
   const session = await hubSession(name);
   const [row] = await transaction(person, (query) =>
     query<Seated & { state: State }>(
@@ -1144,22 +1164,26 @@ async function interrupt(
       [id],
     ),
   );
-  if (!row) return;
+  if (!row) return true;
   // What was sent to it just now may be about to begin.
-  const running = await within(row.state === "working" ? BEGIN_MS : 0, () => turnIn(session));
+  const now = await within(row.state === "working" ? BEGIN_MS : 0, () => turnIn(session));
+  // They may be talking to it there. What it was told waits for that, and eve joins this to it.
+  const view = now ? await viewOf(session).catch(() => undefined) : undefined;
+  const seen = view && now ? turn(view, now) : undefined;
+  const running = view && seen && !isOfJob(view, seen) ? undefined : now;
   const [goesOn] = await changed(
     person,
     // That turn's end is no end of the job's: `endJob` leaves the one that is kept here alone.
     `update job set state = 'working', why = null, brief = null, batch = null,
                     ended_turn = coalesce($2, ended_turn), heard_at = now(), updated_at = now()
-      where conversation_id = $1 and state <> 'stopped' ${NOW}`,
+      where conversation_id = $1 and state in ('working', 'asking', 'paused') ${NOW}`,
     [id, running ?? null],
     closeAsks,
   );
-  // They stopped it meanwhile, and that holds.
-  if (!goesOn) return;
+  if (!goesOn) return false;
   await cutShort(person, name, running);
   await toJob(person, row, more, eventId("job.tell", asking.session, asking.call));
+  return true;
 }
 
 /**

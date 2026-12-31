@@ -707,8 +707,8 @@ has the reasons.
   down never kept, a paused one whose app was opened anew or whose Mac was away for a day, one that an upgrade
   of eve cut short. It asks eve and the row, as the hub forgets. It runs two minutes after a Mac comes on the
   line, and as a chat is opened, once the hub has been up that long.
-- **After an upgrade** any other chat than the main one is over. The main chat then hears of what that one had
-  asked for, and has its cards **(call)**.
+- **After an upgrade** any other chat than the main one is over, as is one that eve has ended after 30 idle
+  days. The main chat then hears of what that one had asked for, and has its cards **(call)**.
 
 An agent on the person's own plan begins jobs itself, with the tool `jobs` (`agent/tools/jobs.ts`): `start`,
 `tell`, `stop` and `look`, each only for the jobs of its own chat. Our cloud's model has no such tool, and is
@@ -730,7 +730,8 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   meanwhile, and told which job has it (`oneBrowser`), but not which where it works for a shared chat.
 - **`tell` interrupts.** The Mac's agent hears a second message only once its reply is over. So the hub cuts the
   turn short, waits for its end and sends the change. A question that was open closes. One in line gets it with
-  its brief, and one that is over goes on.
+  its brief, and one that is over goes on, also when it ended just then: from the line. What the person is
+  talking about with it there is not cut short, and comes first.
 - **Stop is for good.** The row says `stopped`, and what the job asks is closed with it, before anything is cut
   short. That decides, also over a `tell` that was on its way: nothing of a stopped one is told, sent on after a
   sleep, or taken up again by eve after a crash (`agent/hooks/job.ts`). Only a new `tell` begins it again. The word "stop" alone in a chat with open jobs stops them all, or in a job's own

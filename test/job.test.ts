@@ -10,6 +10,10 @@ import { until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
 
+test("where a file is that it shared is said for one without a card in this chat too", () => {
+  assert.match(HAND_OVER, /on its card, or in its own chat/);
+});
+
 test("what came of jobs is shared out evenly, and cannot end its own quote", () => {
   const long = "x".repeat(30_000);
   const came = cameOf([
