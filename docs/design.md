@@ -139,7 +139,7 @@ things, and none of them tells the hub anything:
   or signed out.
 - **Quick ask,** a shortcut the person picks from a short list, opens a new chat from any app.
 - **Notifications from the app's main process** say that a reply made on the Mac is over or needs an
-  answer, while the window is closed; while it is open, the web app's own do. A command that would leave
+  answer, or that a reminder came, while the window is closed; while it is open, the web app's own do. A command that would leave
   the workspace waits for the window to be on screen, rather than being refused, and says so whenever the
   window is not in front. They never say what about.
 
@@ -376,7 +376,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
@@ -577,6 +577,10 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 - **Late:** more than 10 minutes after its time, it says when it was due.
 - **A known limit:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
   told.
+- **With the Mac app's window closed,** the hub tells the app of those not looked at, as one comes and each
+  time the app comes back on the line, as after a sleep. The app tells the person once of what is new. Neither
+  does so in quiet hours, or later of one that came in them. With the app and every window closed nobody is
+  told until one opens.
 - **It comes while the agent is off** too, as it is the clock's work and not the agent's **(call)**.
 
 eve lets a schedule's run begin only new sessions, whatever the address, so a reminder could not come back to

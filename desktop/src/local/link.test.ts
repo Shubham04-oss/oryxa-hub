@@ -267,6 +267,17 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(pages, []);
   });
 
+  test("a reminder is told once, however often the hub sends it, and is no turn", async () => {
+    const { link, lines, notified, did } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    for (const ids of [["a 0"], ["a 0"], ["c 0", "b 0", "a 0"], ["b 0"]])
+      lines[0]?.down({ type: "reminder", ids });
+    await until(() => notified.length === 2);
+    await settle();
+    assert.deepEqual([notified, did], [["reminder", "reminder"], []]);
+  });
+
   test("another Mac taking the line ends the page steps on this one", async () => {
     const { link, lines, looking } = setUp();
     link.wake();

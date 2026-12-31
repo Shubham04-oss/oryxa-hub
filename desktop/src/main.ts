@@ -353,6 +353,8 @@ const link = macLink({
         "x-oryxa-can": "browse",
         // Else it sends them one step at a time, and none that goes back or scrolls.
         "x-oryxa-browse": "steps",
+        // Else it says nothing of a reminder: an older app would take that for a turn.
+        "x-oryxa-reminder": "notice",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",

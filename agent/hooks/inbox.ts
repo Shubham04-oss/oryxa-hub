@@ -12,6 +12,7 @@ import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
+import { tellReminder } from "#lib/reminder.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 import { turnBegan, turnEnded } from "#lib/unseen.ts";
 
@@ -144,6 +145,7 @@ export default defineHook({
             [ctx.session.id, summary],
           ),
         );
+        if (posted === "reminder") await tellReminder(person);
       }),
   },
 });

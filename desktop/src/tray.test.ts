@@ -47,7 +47,7 @@ test("the app tells them only what the web app's own notifications can't", () =>
   const closed = { open: false, focused: false };
   const behind = { open: true, focused: false };
   const front = { open: true, focused: true };
-  for (const kind of ["done", "question"] as const)
+  for (const kind of ["done", "question", "reminder"] as const)
     assert.deepEqual(
       [closed, behind, front].map((window) => tells(kind, window)),
       [true, false, false],
