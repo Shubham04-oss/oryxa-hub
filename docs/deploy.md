@@ -550,7 +550,8 @@ aws sesv2 get-account --query ProductionAccessEnabled
 
 2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy.
 3. **Sign in once and test an invitation.** Two emails arrive, WorkOS's and ours, with the same code
-   (and link for invitations). Check that ours is not in spam. If it does not arrive, the hub's log
+   (and link for invitations). Check that ours is not in spam, and that the invitation has its stamp: without
+   it, SES refused the pictures and the hub sent the email without them. If it does not arrive, the hub's log
    says `a one-time code was not sent` or `an invitation email was not sent`, and why.
 4. **Turn WorkOS's off:** in its dashboard, in the environment the hub uses, Emails, Configuration,
    turn off **both** sign-in (Magic Auth) emails and **invitation emails** so teammates do not

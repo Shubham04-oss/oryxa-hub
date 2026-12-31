@@ -96,10 +96,13 @@ Hop by hop:
 1. **A code.** The person types their email. `code/start` checks its shape and the limits, answers
    `200`, and only then asks WorkOS to create a Magic Auth code. WorkOS emails it, or, once our own
    email is set up (`HUB_EMAIL_FROM` and `HUB_EMAIL_SET_ARN`, ORY-397), the hub does: WorkOS's answer
-   holds the code, and `agent/lib/email.ts` sends it through Amazon SES, in plain text. It publishes
-   no event, as nobody is known yet. A known and an unknown address get the same answer in the same
+   holds the code, and `agent/lib/email.ts` sends it through Amazon SES, as plain text and as HTML that
+   says the same. It publishes no event, as nobody is known yet. A known and an unknown address get the same answer in the same
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
+   Neither the code's email nor an invitation's tells anybody that it was opened: the HTML names nothing from
+   elsewhere but the invitation's own link, and its small pictures go along in the email. Should SES refuse
+   those, the hub sends it without them.
 2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
    sign-in or sign-up). What comes back decides the next step:
    - with an explicit `invitationToken`: validates the token and email, accepts the invitation in
@@ -575,6 +578,9 @@ The operator public key is configuration, not a secret.
   remove them can try it again, never for someone active or of another organization
   (`test/team-routes.test.ts`).
 - With row-level security on, a query run as person A returns none of person B's rows.
+- A search finds a person's own words alone: none of a teammate's, of another organization's, of a shared chat's
+  that they are out of, and none of the hub's own notes. Removing them deletes what it searches, and the end of
+  a turn that still ran brings none of it back (`test/said.test.ts`).
 - A web request is refused with no session cookie, a changed cookie, one sealed with another
   secret, a pending sign-in, a bearer token, and a cookie whose token is expired, from another
   issuer, signed by another key, unsigned, for another WorkOS application, with no organization,
@@ -593,6 +599,8 @@ The operator public key is configuration, not a secret.
 - Code requests and checks are limited per address and per caller, and code requests in all.
 - With our own email set up, the hub sends the very code WorkOS made, to the address that asked; an
   SES failure changes no answer (`test/email.test.ts`).
+- An email's two parts say the same, a name in one is only ever words, and it asks nothing of any server
+  (`test/email.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong

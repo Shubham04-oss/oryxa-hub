@@ -1019,6 +1019,7 @@ export function teamHandlers(
         organizationName: orgContext.orgName,
         inviterName: orgContext.actorName,
         token: created.token,
+        expiresAt: created.expiresAt,
       });
 
       waitUntil(
@@ -1145,6 +1146,7 @@ export function teamHandlers(
           organizationName: found.orgName,
           inviterName: found.actorName,
           token: resent.token,
+          expiresAt: resent.expiresAt,
         });
 
         waitUntil(
