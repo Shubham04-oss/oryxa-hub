@@ -73,21 +73,24 @@ export type Ticket = {
   price?: string;
   seat?: string;
 };
-type TicketOption = { id: string; label: string; description?: string; ticket: Ticket };
-/** eve's own type of an option has no ticket yet: the hub's question tool passes it on. */
-const pick = (prompt: string, options: readonly TicketOption[]): InteractionRequest => ({
-  kind: "question",
-  prompt,
-  options,
-  allowFreeform: true,
-  display: "select",
+type Choice = { label: string; description: string; ticket: Ticket };
+/** As the hub's tool asks: eve gives back the label, and the tickets stay in the call's input. */
+const question = (words: string, options: readonly Choice[]) => ({
+  request: {
+    kind: "question",
+    prompt: words,
+    options: options.map(({ label, description }) => ({ id: label, label, description })),
+    allowFreeform: true,
+    display: "select",
+  } satisfies InteractionRequest,
+  call: { tool: "ask_question", label: "Asking you", input: { question: words, options } },
 });
 
-export const TRAINS: readonly TicketOption[] = [
+const FREE = "You can cancel until this evening.";
+export const TRAINS: readonly Choice[] = [
   {
-    id: "t1",
     label: "Book the 08:10 for ₹1,240",
-    description: "You can cancel until this evening.",
+    description: FREE,
     ticket: {
       over: "Friday, 1 January",
       big: "08:10",
@@ -98,9 +101,8 @@ export const TRAINS: readonly TicketOption[] = [
     },
   },
   {
-    id: "t2",
     label: "Book the 09:35 for ₹980",
-    description: "You can cancel until this evening.",
+    description: FREE,
     ticket: {
       over: "Friday, 1 January",
       big: "09:35",
@@ -111,18 +113,20 @@ export const TRAINS: readonly TicketOption[] = [
     },
   },
 ];
-const ROOMS: readonly TicketOption[] = [
+export const WHICH_TRAIN = "Which train to Mumbai?\nBoth leave on Friday morning.";
+const TRAIN_ASKS = question(WHICH_TRAIN, TRAINS);
+const ROOM_ASKS = question("Which room?", [
   {
-    id: "r1",
     label: "Deskhouse",
+    description: "Koregaon Park, closest to you",
     ticket: { big: "Deskhouse", under: "Koregaon Park, closest to you", price: "₹9,500" },
   },
   {
-    id: "r2",
     label: "Cutting Room",
+    description: "Baner, lunch can be added",
     ticket: { big: "Cutting Room", under: "Baner, lunch can be added", price: "₹11,200" },
   },
-];
+]);
 
 export const LETTER = {
   to: "Kiran Stores",
@@ -282,19 +286,20 @@ const OFFICE: Step[] = [
 ];
 const TWO_ROOMS =
   "## Two of the three have a room for six on Tuesday.\n\nBoth have a projector and parking for two. Deskhouse is the closest to you.";
-const ROOM_ASKS = pick("Which room?", ROOMS);
 const pickedRoom: Tool = {
-  tool: "ask_question",
-  label: "Asked you",
-  input: { prompt: "Which room?", options: ROOMS },
-  asked: ROOM_ASKS,
-  output: { optionId: "r1" },
+  ...ROOM_ASKS.call,
+  asked: ROOM_ASKS.request,
+  output: { answer: "Deskhouse" },
   at: "09:18",
 };
 const holdRoom = approval("Hold Deskhouse for Tuesday?\n₹9,500. Free to cancel until Monday.");
 
 /** Two rooms to pick from. */
-export const office = chat([...OFFICE, { says: TWO_ROOMS }, { asks: ROOM_ASKS, id: "rooms" }]);
+export const office = chat([
+  ...OFFICE,
+  { says: TWO_ROOMS },
+  { asks: ROOM_ASKS.request, about: ROOM_ASKS.call, id: "rooms" },
+]);
 /** One is picked, and holding it needs a yes. */
 export const officeAsks = chat([
   ...OFFICE,
@@ -346,7 +351,7 @@ export const train = chat(
     searched("Pune to Mumbai, Friday morning", "08:40"),
     calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
     { says: "Two trains fit your morning." },
-    { asks: pick("Which train to Mumbai?\nBoth leave on Friday morning.", TRAINS), id: "i2" },
+    { asks: TRAIN_ASKS.request, about: TRAIN_ASKS.call, id: "i2" },
   ],
   { from: "08:40" },
 );

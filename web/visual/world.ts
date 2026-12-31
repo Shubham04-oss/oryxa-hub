@@ -171,9 +171,9 @@ export const TRAIN: OpenItem = {
   id: "i2",
   kind: "question",
   title: "",
-  prompt: "Which train to Mumbai?\nBoth leave on Friday morning.",
+  prompt: chats.WHICH_TRAIN,
   tool: "ask_question",
-  options: chats.TRAINS,
+  options: chats.TRAINS.map((one) => ({ id: one.label, ...one })),
   freeform: true,
   since: at("10:20"),
   conversationId: "train",
@@ -552,7 +552,7 @@ const base: World = {
     timeZone: "Asia/Kolkata",
     schedules: [
       timed("call", "reminder", "Call Priya about the lease", "Today", "17:00", at("17:00"), {
-        at: at("17:00"),
+        at: "2026-12-31T17:00",
       }),
       timed(
         "prices",
@@ -562,7 +562,7 @@ const base: World = {
         "09:00",
         january(1, "09:00"),
         {
-          at: january(1, "09:00"),
+          at: "2027-01-01T09:00",
         },
       ),
       timed(

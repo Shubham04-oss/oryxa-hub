@@ -200,7 +200,7 @@ export const styles = (frost: string | null) => `
     caret-color: transparent !important;
   }
   ${frost ? `html { background: url("${frost}") 0 0 / 100% 100% no-repeat !important; } body { background: transparent !important; }` : ""}
-  #stand-buttons { position: fixed; z-index: 2147483647; display: flex; gap: 8px; pointer-events: none; }
+  #stand-buttons { position: fixed; z-index: 1; display: flex; gap: 8px; pointer-events: none; }
   #stand-buttons i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000024; background: #ff5f57; }
   #stand-buttons i:nth-child(2) { background: #febc2e; }
   #stand-buttons i:nth-child(3) { background: #28c840; }
