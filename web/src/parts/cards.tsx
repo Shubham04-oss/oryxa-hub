@@ -71,6 +71,31 @@ export function PostRow(props: {
   );
 }
 
+/** What is asked in one line, its buttons beside it, or under it where there is no room. */
+export function AskRow(props: {
+  /** Who asks, for a screen reader: "Atlas asks you". */
+  label: string;
+  title: string;
+  line?: ReactNode;
+  stamp?: ReactNode;
+  /** The buttons, 36 high, the one that does it last. */
+  children?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Post as="section" open className={names("ask-row", props.className)} aria-label={props.label}>
+      <div className="ask-row-says">
+        {props.stamp}
+        <div>
+          <h3>{props.title}</h3>
+          {props.line && <p>{props.line}</p>}
+        </div>
+      </div>
+      {props.children && <div className="ask-row-acts">{props.children}</div>}
+    </Post>
+  );
+}
+
 /**
  * A whole postcard: who asks, what, and the buttons. With an `address` it has a second side, where the
  * stamp is and under it to whom it goes and by what.
