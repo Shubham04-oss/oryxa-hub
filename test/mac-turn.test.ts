@@ -635,6 +635,26 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.ok(down.type === "turn");
     assert.match(down.about, /the reply they stopped .+\n- computer: done/);
     assert.doesNotMatch(down.about, /They_said_yes/);
+    // Left open, it would be one more that waits for the Mac.
+    await hub("POST", `session/${sessionId}/cancel`, {});
+  });
+
+  test("an email they stopped before their yes is never told to Claude as sent", async () => {
+    const began = await hub("POST", "session", { message: MAIL });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    await until("a question", () => facts.find(({ type }) => type === "interaction.opened"));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Is it sent?" }, seat);
+    const down = await until("the Mac's step", () =>
+      downs.find((one) => one.type === "turn" && one.session === sessionId),
+    );
+    assert.ok(down.type === "turn");
+    assert.match(down.about, /\n- gmail__GMAIL_SEND_EMAIL: stopped, and may or may not have run$/);
+    assert.equal(composio.used.length, 0);
+    await hub("POST", `session/${sessionId}/cancel`, {});
   });
 
   test("our cloud's model sees the computer's screen right after its step, and never again", async () => {

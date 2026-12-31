@@ -137,6 +137,8 @@ function sinceAsked(prompt: Prompt) {
 
 /** How eve answers a call that it did not run: no tool has that name, or takes what it was given. */
 const NEVER_RAN = /^AI_(NoSuchTool|InvalidToolInput)Error: /;
+/** And one that a stop cut off, though it may only have waited for their yes: as plain text, no error. */
+const CUT_OFF = "The turn was cancelled before this call finished.";
 
 /** The tool a call is to. The model wrote a name, so only what can be one goes among the hub's words. */
 function toolIn({ toolName, input }: { toolName: string; input: unknown }) {
@@ -170,7 +172,9 @@ function usedIn(whole: Prompt) {
           ? "not run, since the answer was no"
           : type.startsWith("error")
             ? "failed, and may have run all the same"
-            : "done";
+            : part.output.type === "text" && part.output.value === CUT_OFF
+              ? "stopped, and may or may not have run"
+              : "done";
       used.push(`- ${names.get(part.toolCallId) ?? part.toolName}: ${how}`);
     }
   }
