@@ -8,10 +8,14 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
+import { transaction } from "#lib/db.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { askMac } from "#lib/mac-link.ts";
 import { isFree, mainChat, renewMain, sendToChat } from "#lib/main-chat.ts";
 import { keepChannel } from "#lib/scheduler.ts";
+import { REMINDER } from "#lib/session-view.ts";
+import { unseenOf } from "#lib/unseen.ts";
+import reminder from "#schedules/reminder.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -229,5 +233,111 @@ describe("the main chat", needsDatabase, () => {
   test("a chat that has no session, or is not theirs, is not free", async () => {
     assert.equal(await isFree(ada, await another(null)), false);
     assert.equal(await isFree(ada, randomUUID()), false);
+  });
+
+  /** A reminder of theirs, and what the hub does as one of its times comes, again and again. */
+  const aReminder = async (text: string) => {
+    const [row] = await db.superuser<{ id: string }>(
+      `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone,
+                             enabled, payload, creator, clock_name)
+       values ('${ada.orgId}', '${ada.personId}', 'reminder', 'reminder', 'reminder--${randomUUID()}',
+               '0 9 * * *', 'UTC', true, '{}', '{}', 'clock-${randomUUID()}')
+       returning id`,
+    );
+    const scheduleId = row?.id ?? assert.fail();
+    const { orgId, personId } = ada;
+    return async (executionId: string) => {
+      await db.superuser(
+        `insert into schedule_occurrence
+           (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${scheduleId}', '${executionId}', '${orgId}', '${personId}', now(), 'claimed')
+         on conflict do nothing`,
+      );
+      await reminder.run({
+        payload: { orgId, personId, text, agent: null },
+        occurrence: { scheduleId, executionId, scheduledAt: new Date().toISOString() },
+        auth: callerOf(ada),
+      } as never);
+    };
+  };
+  const said = () => eve.sent.map(({ to, text }) => [to, text]);
+  const listed = async () =>
+    (
+      await db.superuser<{ title: string }>(
+        `select title from conversation where person_id = '${ada.personId}' order by created_at`,
+      )
+    ).map(({ title }) => title);
+
+  test("a reminder comes into the main chat when it is free, and once when it is tried again", async () => {
+    const { session } = await mainChat(ada);
+    const tea = await aReminder("Tea");
+    await tea("one");
+    await tea("one");
+    assert.deepEqual(said(), [[session, `${REMINDER} Tea`]]);
+    // Tried again while they write there: a second one elsewhere would tell them twice.
+    eve.states.set(session, "running");
+    await tea("one");
+    assert.equal(eve.sent.length, 1);
+    assert.deepEqual(await listed(), ["Main chat"]);
+  });
+
+  test("a reminder has a chat of its own while the main chat is busy or asks, and goes there again", async () => {
+    const { session } = await mainChat(ada);
+    const tea = await aReminder("Tea");
+    eve.states.set(session, "running");
+    await tea("one");
+    eve.states.set(session, "idle");
+    await tea("one");
+    assert.deepEqual(said(), [["session_2", `${REMINDER} Tea`]]);
+    await asks(session, "mac_ask");
+    await tea("two");
+    await settled();
+    await tea("three");
+    assert.deepEqual(
+      said().map(([to]) => to),
+      ["session_2", "session_2", session],
+    );
+    assert.deepEqual(await listed(), ["Main chat", "Tea"]);
+  });
+
+  test("a reminder that comes as the web app begins the main chat comes into that one", async () => {
+    const tea = await aReminder("Tea");
+    const [{ session }] = await Promise.all([mainChat(ada), tea("one")]);
+    assert.deepEqual(said(), [[session, `${REMINDER} Tea`]]);
+    assert.deepEqual(await listed(), ["Main chat"]);
+    assert.equal(eve.begun, 1);
+  });
+
+  test("a reminder after an upgrade comes into the main chat's next session", async () => {
+    const { session } = await mainChat(ada);
+    const tea = await aReminder("Tea");
+    await tea("one");
+    upgrade();
+    await tea("two");
+    // Tried again, it is still the main chat's, though it went into the session before.
+    await tea("one");
+    assert.deepEqual(
+      said().map(([to]) => to),
+      [session, "session_2", "session_2"],
+    );
+    assert.deepEqual((await rows())[0]?.past_sessions, [session]);
+    assert.deepEqual(await listed(), ["Main chat"]);
+  });
+
+  test("a turn that ends in the next session is told of, though eve counts its turns anew", async () => {
+    const { session } = await mainChat(ada);
+    const ends = () =>
+      db.superuser(
+        `update conversation set ended_at = now(), ended_turn = 'turn_0', ended_failed = false,
+                                 ended_long = true
+          where person_id = '${ada.personId}'`,
+      );
+    const told = async () => (await transaction(ada, unseenOf)).map(({ turn }) => turn);
+    await ends();
+    assert.deepEqual(await told(), ["turn_0"]);
+    upgrade();
+    await renewMain(ada, session);
+    await ends();
+    assert.deepEqual(await told(), ["turn_0.1"]);
   });
 });

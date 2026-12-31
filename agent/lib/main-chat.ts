@@ -100,6 +100,10 @@ export const renewMain = (person: Person, over: string): Promise<Main> =>
     return { id: main.id, session };
   });
 
+/** Their main chat in a session that takes messages now, begun if they have none. */
+export const mainNow = async (person: Person) =>
+  renewMain(person, (await mainChat(person)).session);
+
 /** One of their chats that has begun. The main one is in a session that takes messages. */
 async function chatOf(person: Person, chat: string) {
   const [row] = await transaction(person, (query) =>

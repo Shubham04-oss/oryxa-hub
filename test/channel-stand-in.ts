@@ -3,7 +3,10 @@
 import { SessionStrandedError } from "eve/channels";
 import type { keepChannel } from "#lib/scheduler.ts";
 
-type Said = { to: string; text: string; options: unknown };
+type Said = { to: string; text: string; options: { idempotencyKey?: string } };
+
+const isSame = (one: Said["options"], other: Said["options"]) =>
+  one.idempotencyKey !== undefined && one.idempotencyKey === other.idempotencyKey;
 
 /** At most one session at an address, and each found by its id. */
 export class ChannelStandIn {
@@ -32,7 +35,7 @@ export class ChannelStandIn {
         await new Promise((resolve) => setTimeout(resolve, 5));
         this.at.delete(address);
       },
-      send: async (text: string, options: unknown) => {
+      send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: address, text, options });
         return { sessionId: this.at.get(address) };
       },
@@ -44,8 +47,14 @@ export class ChannelStandIn {
     return {
       id,
       getTurnState: async () => ({ status: this.states.get(id) ?? "idle" }),
-      send: async (text: string, options: unknown) => {
+      send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: id, text, options });
+        return { sessionId: id };
+      },
+      reply: async (text: string, options: Said["options"]) => {
+        // eve takes the same one once.
+        if (!this.sent.some((one) => one.to === id && isSame(one.options, options)))
+          this.sent.push({ to: id, text, options });
         return { sessionId: id };
       },
       stream: async function* (this: ChannelStandIn) {

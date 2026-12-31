@@ -45,6 +45,13 @@ export const turnEnded = (
     ),
   );
 
+/**
+ * eve's id of the turn that ended in a chat `c`. eve counts them anew in each session, so once the main chat
+ * has gone on in another, the id says in which: else that turn would count as told of already.
+ */
+export const ENDED_TURN = `c.ended_turn || case when c.past_sessions = '{}' then ''
+  else '.' || cardinality(c.past_sessions) end`;
+
 /** The marks, newest first, with what a notification may say: ids and the agent's name alone. */
 export const unseenOf = (query: Query) =>
   query<{
@@ -58,7 +65,7 @@ export const unseenOf = (query: Query) =>
     reminder: boolean;
   }>(
     `select c.id as "conversationId", coalesce(c.agent_id, ${MAIN}) as agent, ${CALLED} as name,
-            c.ended_turn as turn, c.ended_at as at, c.ended_failed as failed, c.ended_long as long,
+            ${ENDED_TURN} as turn, c.ended_at as at, c.ended_failed as failed, c.ended_long as long,
             coalesce(c.ended_reminder, false) as reminder
        from conversation c
       where c.ended_at > coalesce(c.seen_at, '-infinity')

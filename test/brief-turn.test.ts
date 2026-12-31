@@ -544,7 +544,7 @@ describe("a morning brief", needsDatabase, () => {
     assert.equal(warm.status, 403);
   });
 
-  test("a reminder comes into a chat of its own, and no model is asked", async (t) => {
+  test("a reminder comes into the main chat, and no model is asked", async (t) => {
     t.after(() => t.passed || console.error(said));
     await stop();
     url = await start();
@@ -623,6 +623,7 @@ describe("a morning brief", needsDatabase, () => {
       session_id: string;
       title: string;
       kind: string;
+      main: boolean;
       last_summary: string;
     };
     const chats = () =>
@@ -632,7 +633,7 @@ describe("a morning brief", needsDatabase, () => {
     const first = tick(0);
     queue.push(first);
     const chat = await until("the reminder", async () => (await chats())[0]);
-    assert.deepEqual([chat.title, chat.kind], ["Call Ada", "chat"]);
+    assert.deepEqual([chat.title, chat.kind, chat.main], ["Main chat", "chat", true]);
     assert.deepEqual(await drawn(chat.session_id), [["assistant", `${REMINDER} Call Ada`]]);
     const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
     const { unseen } = frame as { unseen: { conversationId: string }[] };
@@ -641,7 +642,7 @@ describe("a morning brief", needsDatabase, () => {
 
     await db.superuser("update agent set paused_at = null");
 
-    // The next one goes in the same chat, under the words it has by then. The first, given again, does not.
+    // The next one goes there too, with the words it has by then. The first, given again, does not.
     const worded = await schedules({
       action: "change",
       id: set.one.id,
@@ -656,7 +657,7 @@ describe("a morning brief", needsDatabase, () => {
       assert.equal(more.length, 0);
       return one?.last_summary.includes("Grace") ? one : undefined;
     });
-    assert.deepEqual([again.id, again.title], [chat.id, "Call Grace"]);
+    assert.deepEqual([again.id, again.title], [chat.id, "Main chat"]);
     const due = new Date(Date.now() - 3 * 24 * 3_600_000 + 5.5 * 3_600_000);
     const day = due.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
     const [, [, second = ""] = []] = await drawn(chat.session_id);

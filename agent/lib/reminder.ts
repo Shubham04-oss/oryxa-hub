@@ -1,16 +1,24 @@
-// A reminder: words that the person chose, posted into a chat of its own by the hub
-// (agent/schedules/reminder.ts). No model runs for it, and nobody's Mac has to be there. A task
-// (agent/schedules/task.ts) has such a chat too.
+// A reminder: words that the person chose, posted by the hub into their main chat, or into a chat of its own
+// while that one is busy (agent/schedules/reminder.ts). No model runs for it, and nobody's Mac has to be
+// there. A task (agent/schedules/task.ts) has a chat of its own too.
 import type { RouteHandlerArgs } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
+import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { hasPaused, remindOnMac } from "#lib/mac-link.ts";
-import { sessionAt } from "#lib/main-chat.ts";
-import { isInQuietHours, lateSince, localDateInTimeZone } from "#lib/scheduler.ts";
+import { isFree, mainNow, sessionAt } from "#lib/main-chat.ts";
+import {
+  hubChannel,
+  hubSession,
+  isInQuietHours,
+  lateSince,
+  localDateInTimeZone,
+} from "#lib/scheduler.ts";
 import { REMINDER } from "#lib/session-view.ts";
+import { ENDED_TURN } from "#lib/unseen.ts";
 
 /** The most characters that one has, or a task. */
 export const MOST_WORDS = 1_000;
@@ -27,9 +35,60 @@ export function lateWords(due: Date, now: Date, timeZone?: string | null) {
   return `\n\nLate: it was due at ${at}${on}.`;
 }
 
-/** What its chat says when it comes. */
+/** What it says when it comes. */
 export const reminderText = (words: string, due: Date, now: Date, timeZone?: string | null) =>
   `${REMINDER} ${words}${lateWords(due, now, timeZone)}`;
+
+/** One of the times that a reminder or task comes. */
+type Tick = {
+  kind: "reminder" | "task";
+  schedule: string;
+  execution: string;
+  words: string;
+  agent: string | null;
+};
+
+/** Where a tick went, for when it is tried again. */
+async function placeOf(person: Person, { schedule, execution }: Tick) {
+  const [tick] = await transaction(person, (query) =>
+    query<{ session: string | null; main: boolean }>(
+      `select session_id as session,
+              exists (select 1 from conversation c
+                       where c.main and o.session_id = any(c.past_sessions || c.session_id)) as main
+         from schedule_occurrence o where schedule_id = $1 and execution_id = $2`,
+      [schedule, execution],
+    ),
+  );
+  return tick?.session ? { session: tick.session, main: tick.main } : undefined;
+}
+const keepPlace = (person: Person, { schedule, execution }: Tick, session: string) =>
+  transaction(person, (query) =>
+    query(
+      "update schedule_occurrence set session_id = $3 where schedule_id = $1 and execution_id = $2",
+      [schedule, execution, session],
+    ),
+  );
+
+/**
+ * Where a reminder is said: the main chat, begun if they have none, or a chat of its own while something else
+ * has to be answered there first, so that it is never late. One that is tried again goes where it went.
+ */
+export async function reminderSession(
+  person: Person,
+  auth: SessionAuthContext,
+  one: Omit<Tick, "kind">,
+): Promise<Session> {
+  const tick = { ...one, kind: "reminder" as const };
+  const before = await placeOf(person, tick);
+  const main = await mainNow(person);
+  if (!(before ? before.main : await isFree(person, main.id)))
+    return (await scheduleChat(await hubChannel(), person, auth, tick)).session;
+  await keepPlace(person, tick, main.session);
+  await transaction(person, (query) =>
+    query("update conversation set last_active_at = now() where id = $1", [main.id]),
+  );
+  return hubSession(main.session);
+}
 
 /**
  * The chat of one reminder or task, as this person: the same each time it comes. It is listed as the first
@@ -39,13 +98,7 @@ export async function scheduleChat(
   from: RouteHandlerArgs["from"],
   person: Person,
   auth: SessionAuthContext,
-  one: {
-    kind: "reminder" | "task";
-    schedule: string;
-    execution: string;
-    words: string;
-    agent: string | null;
-  },
+  one: Tick,
 ) {
   const chatAt = async (address: string) => ({
     there: from(address),
@@ -53,29 +106,18 @@ export async function scheduleChat(
   });
   const address = `${one.kind}:${one.schedule}`;
   let chat = await chatAt(address);
-  const tick = [one.schedule, one.execution];
-  const [before] = await transaction(person, (query) =>
-    query<{ session_id: string | null }>(
-      "select session_id from schedule_occurrence where schedule_id = $1 and execution_id = $2",
-      tick,
-    ),
-  );
+  const before = await placeOf(person, one);
   // A tick that is tried again goes where it went, or a task that is at work there would run twice. Else not
   // to a chat that is busy: it would wait there for the end of the turn, for good when that asked them
   // something they never answer. Nor a task to one with a paused answer to them, whose rest it would stop.
   // ponytail: it still waits when they write there between this look and its coming.
-  const isElsewhere = before?.session_id
-    ? before.session_id !== chat.session.id
+  const isElsewhere = before
+    ? before.session !== chat.session.id
     : (await chat.session.getTurnState()).status !== "idle" ||
       (one.kind === "task" && hasPaused(person, chat.session.id));
   if (isElsewhere) chat = await chatAt(`${address}:${one.execution}`);
   const { session } = chat;
-  await transaction(person, (query) =>
-    query(
-      "update schedule_occurrence set session_id = $3 where schedule_id = $1 and execution_id = $2",
-      [...tick, session.id],
-    ),
-  );
+  await keepPlace(person, one, session.id);
   // By the session: one chat is one session for life.
   const id = eventId(`${one.kind}.conversation`, person.personId, session.id);
   const [row] = await transaction(person, (query) =>
@@ -108,7 +150,7 @@ export async function scheduleChat(
 export async function tellReminder(person: Pick<Person, "orgId" | "personId">): Promise<void> {
   const rows = await transaction(person, (query) =>
     query<{ id: string; at: Date; zone: string | null; from: string | null; to: string | null }>(
-      `select c.id || ' ' || c.ended_turn as id, c.ended_at as at, p.time_zone as zone,
+      `select c.id || ' ' || ${ENDED_TURN} as id, c.ended_at as at, p.time_zone as zone,
               to_char(pr.quiet_start, 'HH24:MI') as "from", to_char(pr.quiet_end, 'HH24:MI') as "to"
          from conversation c join person p on p.id = c.person_id
          left join profile pr on pr.person_id = p.id
