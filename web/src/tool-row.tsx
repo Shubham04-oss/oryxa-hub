@@ -805,16 +805,14 @@ function macPromptSummary(call: EveToolPart): { says: string; stepText: string; 
         meta: "cancelled",
       };
     }
-    const hasSecret =
-      prompt?.kind === "question" && prompt.questions.some((q) => q.secret === true);
     const answersObj = field(out, "answers");
     const values =
-      !hasSecret && typeof answersObj === "object" && answersObj !== null
+      typeof answersObj === "object" && answersObj !== null
         ? Object.values(answersObj as Record<string, unknown>).filter(
             (v): v is string => typeof v === "string" && v.trim().length > 0,
           )
         : [];
-    const meta = hasSecret ? "Answered" : values.join(", ") || words(out, "text") || "Answered";
+    const meta = values.join(", ") || words(out, "text") || "Answered";
     return {
       says: "Answered your agent’s prompt",
       stepText: first || "Answered your agent’s prompt",

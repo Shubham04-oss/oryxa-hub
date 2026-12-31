@@ -1682,19 +1682,24 @@ describe("this Mac's end of the line", () => {
       }
     });
 
-    test("never downgrades secret questions to legacy unmasked ask cards on older hubs", async () => {
+    test("a form with a field for a password is not shown: what is typed stays in the record", async () => {
       const { begin, opened, events, hub } = setUp();
-      hub.sdk = "";
+      hub.sdk = "prompts";
       await begin();
-      const res = await opened[0]?.opening.prompt?.(
-        {
-          kind: "question",
-          questions: [{ question: "API key?", options: [], many: false, secret: true }],
-        },
-        "API key?",
-      );
-      assert.equal(res, undefined);
+      const { opening } = opened[0] ?? {};
+      const form = (key: object) =>
+        opening?.prompt?.(
+          {
+            ...{ kind: "elicitation", serverName: "db", message: "Sign in", mode: "form" },
+            requestedSchema: { type: "object", properties: { key: { type: "string", ...key } } },
+          } as Parameters<NonNullable<Opening["prompt"]>>[0],
+          "Sign in",
+        );
+      assert.equal(await form({ format: "password" }), undefined);
+      assert.equal(await form({ writeOnly: true }), undefined);
       assert.deepEqual(events(), []);
+      void form({ format: "email" });
+      await until(() => events().some((e) => e.type === "prompt"));
     });
 
     test("streams status events with coalescing for progress and forwards end reason/detail", async () => {

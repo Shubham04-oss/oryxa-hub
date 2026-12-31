@@ -206,34 +206,6 @@ describe("MacPromptCard", () => {
       kind: "question",
       answers: { "Which checks?": "Lint, Tests", "Extra note?": "Run quickly" },
     });
-
-    // Secret questions render masked password input and flag hasSecret on the wire answer.
-    const secretPrompt: MacPrompt = {
-      kind: "question",
-      questions: [{ question: "API key?", many: false, secret: true, options: [] }],
-    };
-    sent = undefined;
-    const secretPage = await draw(
-      <MacPromptCard
-        prompt={secretPrompt}
-        onAnswer={(a) => {
-          sent = a;
-        }}
-      />,
-    );
-    const secretInput = secretPage.querySelector<HTMLInputElement>(
-      'input[aria-label="Your own answer to: API key?"]',
-    );
-    expect(secretInput?.type).toBe("password");
-    expect(secretInput?.getAttribute("autocomplete")).toBe("off");
-    if (secretInput) await type(secretInput, "sk-12345");
-    await press("button", "Answer", secretPage);
-    expect(parseWire(sent)).toEqual({
-      [MAC_PROMPT_WIRE_TAG]: 1,
-      kind: "question",
-      hasSecret: true,
-      answers: { "API key?": "sk-12345" },
-    });
   });
 
   it("renders plan prompt with markdown, allowedPrompts, approve modes, and reject with feedback", async () => {
@@ -837,21 +809,6 @@ describe("toolRow for mac_prompt", () => {
       says: "Answered your agent’s prompt",
       steps: [expect.objectContaining({ text: "Which env?", meta: "Staging" })],
     });
-
-    const secretAnswered = makeCall(
-      "completed",
-      {
-        kind: "question",
-        questions: [{ question: "API key?", many: false, secret: true, options: [] }],
-      },
-      { kind: "question", status: "answered", answers: { "API key?": "sk-hidden" } },
-    );
-    const secretRow = toolRow([secretAnswered], false);
-    expect(secretRow).toMatchObject({
-      says: "Answered your agent’s prompt",
-      steps: [expect.objectContaining({ text: "API key?", meta: "Answered" })],
-    });
-    expect(JSON.stringify(secretRow)).not.toContain("sk-hidden");
 
     const formSubmitted = makeCall(
       "completed",

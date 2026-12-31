@@ -777,6 +777,10 @@ function connect(
 /** How long Codex gets to stop by itself before its process is ended. */
 const patience = 5_000;
 
+/** What Codex hears in place of a secret: the answer to a question stays in the chat's record. */
+export const NO_SECRETS =
+  "They did not see this question: what is typed in this chat stays in its record, so no secret goes through it. Tell them to give it in Codex itself, by running `codex` in Terminal, and not to type it here.";
+
 /** `home` is a folder of ours for Codex. Tests replace `spawn` and where the person's own is. */
 export function codex(
   home: string,
@@ -1047,7 +1051,12 @@ export function codex(
         signal: AbortSignal,
       ): Promise<{ answers: Record<string, { answers: string[] }> }> {
         if (params.isBlocking === false) return { answers: {} };
-        const raw = Array.isArray(params.questions) ? params.questions : [];
+        const asked = Array.isArray(params.questions) ? params.questions : [];
+        const isSecret = (q: unknown) => isPlainObject(q) && q.isSecret === true;
+        const answers: Record<string, { answers: string[] }> = {};
+        for (const q of asked)
+          if (isSecret(q) && typeof q.id === "string") answers[q.id] = { answers: [NO_SECRETS] };
+        const raw = asked.filter((q) => !isSecret(q));
         const seenQuestions = new Set<string>();
         const mapped = raw.slice(0, 10).flatMap((q) => {
           if (!isPlainObject(q)) return [];
@@ -1081,7 +1090,6 @@ export function codex(
               },
             ];
           });
-          const secret = q.isSecret === true;
           return [
             {
               id,
@@ -1090,12 +1098,11 @@ export function codex(
                 ...(header && { header }),
                 options,
                 many: false,
-                ...(secret && { secret: true }),
               },
             },
           ];
         });
-        if (mapped.length === 0 || closed || signal.aborted) return { answers: {} };
+        if (mapped.length === 0 || closed || signal.aborted) return { answers };
 
         const macQuestions = mapped.map(({ macQuestion }) => macQuestion);
         if (askPrompt) {
@@ -1109,7 +1116,6 @@ export function codex(
             (outcome.status === "answered" || outcome.status === "replied_in_chat") &&
             outcome.answers
           ) {
-            const answers: Record<string, { answers: string[] }> = {};
             for (const { id, macQuestion } of mapped) {
               const rawVal = Object.hasOwn(outcome.answers, macQuestion.question)
                 ? outcome.answers[macQuestion.question]
@@ -1117,9 +1123,8 @@ export function codex(
               const trimmed = typeof rawVal === "string" ? rawVal.trim() : "";
               if (trimmed) answers[id] = { answers: [trimmed] };
             }
-            return { answers };
           }
-          return { answers: {} };
+          return { answers };
         }
 
         // Local Electron window fallback (no hub prompt bridge): abort resolves to empty answers.
@@ -1137,8 +1142,7 @@ export function codex(
             },
           );
         });
-        if (!chosen || signal.aborted) return { answers: {} };
-        const answers: Record<string, { answers: string[] }> = {};
+        if (!chosen || signal.aborted) return { answers };
         for (const { id, macQuestion } of mapped) {
           const rawVal = Object.hasOwn(chosen, macQuestion.question)
             ? chosen[macQuestion.question]

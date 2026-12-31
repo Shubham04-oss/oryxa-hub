@@ -2165,7 +2165,7 @@ export const askedBy = (item: OpenItem): Asked => ({
     allowFreeform: item.freeform,
   },
   call: item.tool
-    ? // What their own app asks live is drawn from all of it: a plan, a form, a secret (`PromptCard`).
+    ? // What their own app asks live is drawn from all of it: a plan, a form (`PromptCard`).
       {
         callId: item.id,
         name: item.tool,

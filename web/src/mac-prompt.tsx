@@ -77,13 +77,7 @@ function QuestionPrompt(
       if (value) answers[q.question] = value;
     }
     // Previews are reconstructed server-side from the stored prompt so answers stay compact for Inbox.
-    const hasSecret = prompt.questions.some((q) => q.secret === true);
-    send({
-      [MAC_PROMPT_WIRE_TAG]: 1,
-      kind: "question",
-      ...(hasSecret && { hasSecret: true }),
-      answers,
-    });
+    send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "question", answers });
   };
   return (
     <Questions

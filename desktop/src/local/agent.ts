@@ -217,18 +217,8 @@ export function localAgent(
             prompts.delete(localAbort);
           }
           if (outcome?.kind === "question" && outcome.answers) {
-            const secretQuestions = new Set(
-              prompt.kind === "question"
-                ? prompt.questions.filter((q) => q.secret).map((q) => q.question)
-                : [],
-            );
-            // A plain-text chat reply copies the full text to every question; drop all if any is secret.
-            if (!(secretQuestions.size > 0 && outcome.status === "replied_in_chat")) {
-              for (const [q, a] of Object.entries(outcome.answers)) {
-                if (!secretQuestions.has(q))
-                  said.push({ who: "person", text: `(Asked: ${q}) ${a}` });
-              }
-            }
+            for (const [q, a] of Object.entries(outcome.answers))
+              said.push({ who: "person", text: `(Asked: ${q}) ${a}` });
           } else if (outcome?.kind === "plan") {
             if (outcome.status === "approved") {
               said.push({ who: "person", text: "Approved the plan." });

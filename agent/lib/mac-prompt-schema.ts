@@ -24,7 +24,6 @@ export const macQuestionSchema = z.strictObject({
   header: z.string().max(100).optional(),
   options: z.array(macQuestionOptionSchema).max(20),
   many: z.boolean(),
-  secret: z.boolean().optional(),
 });
 export type MacQuestion = z.infer<typeof macQuestionSchema>;
 
@@ -194,7 +193,6 @@ export const macPromptWireAnswerSchema = z.discriminatedUnion("kind", [
     [MAC_PROMPT_WIRE_TAG]: z.literal(1),
     kind: z.literal("question"),
     skipped: z.literal(true).optional(),
-    hasSecret: z.literal(true).optional(),
     answers: z.record(z.string().max(40_000), z.string().max(10_000)).optional(),
     annotations: z
       .record(
@@ -526,14 +524,8 @@ export function summarizeMacPromptAnswer(
     const tail = cut.charCodeAt(cut.length - 1);
     return tail >= 0xd800 && tail <= 0xdbff ? cut.slice(0, -1) : cut;
   };
-  const hasSecretQuestion =
-    prompt?.kind === "question" && prompt.questions.some((q) => q.secret === true);
   const wire = decodeMacPromptAnswer(text);
   if (!wire) {
-    if (hasSecretQuestion) {
-      if (text && /^you decide\.?$/i.test(text.trim())) return "You left it to your agent";
-      return text || optionLabel ? "Answered" : null;
-    }
     if (prompt?.kind === "elicitation") {
       if (optionLabel) return safe(optionLabel);
       if (!text?.trim() || /^cancel$/i.test(text.trim())) return "Cancelled";
@@ -544,7 +536,6 @@ export function summarizeMacPromptAnswer(
   }
   if (wire.kind === "question") {
     if (wire.skipped) return "You left it to your agent";
-    if (wire.hasSecret || hasSecretQuestion) return "Answered";
     const values = Object.values(wire.answers ?? {}).filter(
       (v) => typeof v === "string" && v.trim(),
     );

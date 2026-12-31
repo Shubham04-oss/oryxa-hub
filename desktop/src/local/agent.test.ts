@@ -620,26 +620,9 @@ describe("signal-aware asks and live prompts", () => {
       { kind: "elicitation", serverName: "github", message: "Key?", mode: "form" },
       "Key?",
     );
-    // H3: mixed secret + non-secret prompt answered via replied_in_chat must not leak under non-secret key.
-    promptReturn = {
-      kind: "question",
-      status: "replied_in_chat",
-      answers: { "Region?": "eu, sk-LEAK-IN-CHAT", "API key?": "eu, sk-LEAK-IN-CHAT" },
-    };
-    await opened[0]?.prompt?.(
-      {
-        kind: "question",
-        questions: [
-          { question: "Region?", options: [], many: false },
-          { question: "API key?", options: [], many: false, secret: true },
-        ],
-      },
-      "Region?\nAPI key?",
-    );
     agent.send("codex", "continue");
     assert.match(heard[1] ?? "", /\(Asked: Color\?\) Blue/);
     assert.doesNotMatch(heard[1] ?? "", /TOP_SECRET_KEY/);
-    assert.doesNotMatch(heard[1] ?? "", /sk-LEAK-IN-CHAT/);
 
     // Stopping aborts any live-parked prompt immediately.
     promptReturn = (signal) =>

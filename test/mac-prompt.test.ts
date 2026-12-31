@@ -368,29 +368,6 @@ describe("mac-prompt schemas and pure helpers", () => {
       ),
       "Submitted",
     );
-    // Secret question answers are never echoed by summarizeMacPromptAnswer (wire or plain text).
-    const secretPrompt: MacPrompt = {
-      kind: "question",
-      questions: [{ question: "API key?", options: [], many: false, secret: true }],
-    };
-    assert.equal(
-      summarizeMacPromptAnswer(
-        encodeMacPromptAnswer({
-          [MAC_PROMPT_WIRE_TAG]: 1,
-          kind: "question",
-          hasSecret: true,
-          answers: { "API key?": "sk-top-secret" },
-        }),
-        undefined,
-        secretPrompt,
-      ),
-      "Answered",
-    );
-    assert.equal(summarizeMacPromptAnswer("sk-plain-secret", undefined, secretPrompt), "Answered");
-    assert.equal(
-      summarizeMacPromptAnswer("You decide.", undefined, secretPrompt),
-      "You left it to your agent",
-    );
   });
 });
 
@@ -623,98 +600,6 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
       { role: "user", content: [{ type: "text", text: "Which DB?\nPostgres" }] },
       { role: "user", content: [{ type: "text", text: "Continue on cloud" }] },
     ]);
-
-    // Secret mac_prompt answers are redacted when folding into cloud history.
-    const withSecret = withoutMacSteps([
-      {
-        role: "assistant" as const,
-        content: [
-          {
-            type: "tool-call" as const,
-            toolCallId: "tc_sec",
-            toolName: MAC_PROMPT_TOOL,
-            input: {
-              call: "p_sec",
-              text: "Env?\nToken?",
-              prompt: {
-                kind: "question",
-                questions: [
-                  { question: "Env?", options: [], many: false },
-                  { question: "Token?", options: [], many: false, secret: true },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        role: "tool" as const,
-        content: [
-          {
-            type: "tool-result" as const,
-            toolCallId: "tc_sec",
-            toolName: MAC_PROMPT_TOOL,
-            output: {
-              type: "json" as const,
-              value: {
-                kind: "question",
-                status: "answered",
-                answers: { "Env?": "Prod", "Token?": "sk-secret-value" },
-              },
-            },
-          },
-        ],
-      },
-    ]);
-    const serialized = JSON.stringify(withSecret);
-    assert.doesNotMatch(serialized, /sk-secret-value/);
-    assert.match(serialized, /Env\?\\nProd/);
-    assert.match(serialized, /Token\?\\n\[redacted\]/);
-
-    // H3: plain-text replied_in_chat on a mixed secret prompt redacts ALL answers (not just the secret key).
-    const withChatLeak = withoutMacSteps([
-      {
-        role: "assistant" as const,
-        content: [
-          {
-            type: "tool-call" as const,
-            toolCallId: "tc_mix",
-            toolName: MAC_PROMPT_TOOL,
-            input: {
-              call: "p_mix",
-              text: "Region?\nAPI key?",
-              prompt: {
-                kind: "question",
-                questions: [
-                  { question: "Region?", options: [], many: false },
-                  { question: "API key?", options: [], many: false, secret: true },
-                ],
-              },
-            },
-          },
-        ],
-      },
-      {
-        role: "tool" as const,
-        content: [
-          {
-            type: "tool-result" as const,
-            toolCallId: "tc_mix",
-            toolName: MAC_PROMPT_TOOL,
-            output: {
-              type: "json" as const,
-              value: {
-                kind: "question",
-                status: "replied_in_chat",
-                answers: { "Region?": "eu, sk-LEAK", "API key?": "eu, sk-LEAK" },
-                text: "eu, sk-LEAK",
-              },
-            },
-          },
-        ],
-      },
-    ]);
-    assert.doesNotMatch(JSON.stringify(withChatLeak), /sk-LEAK/);
   });
 
   test("macModel formats Codex failure reasons cleanly", async () => {

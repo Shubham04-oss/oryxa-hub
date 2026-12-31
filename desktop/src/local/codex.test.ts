@@ -20,6 +20,7 @@ import {
   codex,
   config,
   errorCodeOf,
+  NO_SECRETS,
   oldest,
   permissionsRequestOf,
   programs,
@@ -899,7 +900,7 @@ describe("a conversation with Codex", () => {
     assert.deepEqual([events, asked], [[], []]);
   });
 
-  test("handles item/tool/requestUserInput via live mac_prompt with exact nested answers shape and secret flag", async () => {
+  test("handles item/tool/requestUserInput via live mac_prompt with exact nested answers shape, and never asks for a secret", async () => {
     const prompts: { prompt: MacPrompt; text: string }[] = [];
     const { send } = await open(
       () => false,
@@ -912,8 +913,7 @@ describe("a conversation with Codex", () => {
           status: "answered",
           answers: {
             "Pick environment": "Staging",
-            "API key": "sk-secret-123",
-            "Production: API key": "sk-prod-456",
+            "Production: Pick environment": "eu",
           },
         };
       },
@@ -935,10 +935,9 @@ describe("a conversation with Codex", () => {
           },
           { id: "key_stg", header: "Staging", question: "API key", isSecret: true, options: null },
           {
-            id: "key_prd",
+            id: "env_prd",
             header: "Production",
-            question: "API key",
-            isSecret: true,
+            question: "Pick environment",
             options: null,
           },
         ],
@@ -948,17 +947,23 @@ describe("a conversation with Codex", () => {
     assert.deepEqual(answer()?.result, {
       answers: {
         env: { answers: ["Staging"] },
-        key_stg: { answers: ["sk-secret-123"] },
-        key_prd: { answers: ["sk-prod-456"] },
+        key_stg: { answers: [NO_SECRETS] },
+        env_prd: { answers: ["eu"] },
       },
     });
     assert.equal(prompts.length, 1);
     assert.equal(prompts[0]?.prompt.kind, "question");
     if (prompts[0]?.prompt.kind === "question") {
       assert.equal(prompts[0].prompt.questions[0]?.header, "Target");
-      assert.equal(prompts[0].prompt.questions[1]?.secret, true);
-      assert.equal(prompts[0].prompt.questions[2]?.question, "Production: API key");
+      assert.equal(prompts[0].prompt.questions[1]?.question, "Production: Pick environment");
     }
+    assert.doesNotMatch(JSON.stringify(prompts), /API key/);
+    assert.match(NO_SECRETS, /in Codex itself, by running `codex` in Terminal/);
+    // One that asks for nothing else is no card at all.
+    const alone = { questions: [{ id: "k", header: "", question: "API key", isSecret: true }] };
+    const none = await child.asks("item/tool/requestUserInput", alone, "req-user-input-2");
+    assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    assert.equal(prompts.length, 1);
 
     // Local fallback when askPrompt is absent uses choose() and still formats nested answers.
     const local = await open(() => ({ "Which port?": "8080" }));
@@ -1172,7 +1177,7 @@ describe("a conversation with Codex", () => {
           answers: {
             "API key": "first",
             "Auth: API key": "second",
-            "Auth: API key (2)": "third-secret",
+            "Auth: API key (2)": "third",
           },
         };
       },
@@ -1189,14 +1194,14 @@ describe("a conversation with Codex", () => {
       questions: [
         { id: "a", header: "Auth", question: "API key", options: null },
         { id: "b", header: "Auth", question: "API key", options: null },
-        { id: "c", header: "Auth", question: "API key", isSecret: true, options: null },
+        { id: "c", header: "Auth", question: "API key", options: null },
       ],
     });
     assert.deepEqual(tri()?.result, {
       answers: {
         a: { answers: ["first"] },
         b: { answers: ["second"] },
-        c: { answers: ["third-secret"] },
+        c: { answers: ["third"] },
       },
     });
   });

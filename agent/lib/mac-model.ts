@@ -543,10 +543,8 @@ const ASK = `${STEP}ask`;
  * exchanges are folded into plain assistant/user context so the cloud model still sees what was asked
  * and answered.
  */
-export const withoutMacSteps = (prompt: Prompt): Prompt => {
-  // Remember which mac_prompt calls asked secret questions so their answers never leak to cloud history.
-  const secretCalls = new Map<string, Set<string>>();
-  return prompt.flatMap((message): Prompt => {
+export const withoutMacSteps = (prompt: Prompt): Prompt =>
+  prompt.flatMap((message): Prompt => {
     if (message.role !== "assistant" && message.role !== "tool") return [message];
     const parts = message.content as {
       type: string;
@@ -560,39 +558,18 @@ export const withoutMacSteps = (prompt: Prompt): Prompt => {
     for (const part of parts) {
       if (part.toolName === MAC_PROMPT_TOOL) {
         if (message.role === "assistant" && part.type === "tool-call") {
-          const input = part.input as
-            | {
-                text?: unknown;
-                prompt?: {
-                  kind?: unknown;
-                  questions?: { question?: unknown; secret?: unknown }[];
-                };
-              }
-            | undefined;
-          if (part.toolCallId && input?.prompt?.kind === "question" && input.prompt.questions) {
-            const secretQs = new Set(
-              input.prompt.questions.flatMap((q) =>
-                q.secret === true && typeof q.question === "string" ? [q.question] : [],
-              ),
-            );
-            if (secretQs.size > 0) secretCalls.set(part.toolCallId, secretQs);
-          }
-          const text = input?.text;
+          const { text } = (part.input ?? {}) as { text?: unknown };
           if (typeof text === "string" && text.trim()) notes.push(text.trim());
         } else if (message.role === "tool" && part.type === "tool-result") {
           const val = part.output?.value as Record<string, unknown> | undefined;
-          const secretQs = part.toolCallId ? secretCalls.get(part.toolCallId) : undefined;
           if (val && typeof val === "object") {
             const answers = val.answers as Record<string, string> | undefined;
-            const repliedInChat = val.status === "replied_in_chat";
             if (answers && Object.keys(answers).length > 0) {
-              // When a plain-text chat reply answers a mixed prompt with a secret question, every
-              // question receives the same raw reply text, so redact all entries to prevent leaks.
-              const redactAll = Boolean(secretQs && repliedInChat);
-              const entries = Object.entries(answers).map(([q, a]) =>
-                redactAll || secretQs?.has(q) ? `${q}\n[redacted]` : `${q}\n${a}`,
+              notes.push(
+                Object.entries(answers)
+                  .map(([q, a]) => `${q}\n${a}`)
+                  .join("\n\n"),
               );
-              notes.push(entries.join("\n\n"));
             } else if (val.kind === "plan") {
               notes.push(
                 val.status === "approved"
@@ -602,9 +579,7 @@ export const withoutMacSteps = (prompt: Prompt): Prompt => {
                     : `Requested changes to the plan${typeof val.feedback === "string" ? `: ${val.feedback}` : "."}`,
               );
             } else if (typeof val.text === "string" && val.text.trim()) {
-              notes.push(
-                secretQs ? "Answered." : (summarizeMacPromptAnswer(val.text) ?? val.text.trim()),
-              );
+              notes.push(summarizeMacPromptAnswer(val.text) ?? val.text.trim());
             }
           }
         }
@@ -628,7 +603,6 @@ export const withoutMacSteps = (prompt: Prompt): Prompt => {
     }
     return kept.length > 0 ? [{ ...message, content: kept } as typeof message] : [];
   });
-};
 
 /** A moment as the person reads it, or none: not every saved time zone is one this Node knows. */
 function clock(at: string, timeZone: string): string | undefined {

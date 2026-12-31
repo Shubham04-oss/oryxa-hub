@@ -20,7 +20,6 @@ export type Ask = {
   /** More than one may be picked. */
   many?: boolean;
   /** Masks the freeform input (e.g. Codex `isSecret` questions). */
-  secret?: boolean;
 };
 const keyOf = ({ question, options, many }: Ask) => JSON.stringify([question, options, many]);
 /** What the person says to one question: the options picked, by their place, and their own words. */
@@ -150,8 +149,6 @@ export function Questions(props: {
           {!strict && (
             <input
               className="pick-own"
-              type={ask.secret ? "password" : undefined}
-              autoComplete={ask.secret ? "off" : undefined}
               aria-label={`Your own answer to: ${question}`}
               placeholder={options.length ? "Or say it in your own words" : "Your answer"}
               value={own}

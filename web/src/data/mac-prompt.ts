@@ -19,7 +19,6 @@ export type MacQuestion = {
   header?: string;
   options: readonly MacQuestionOption[];
   many: boolean;
-  secret?: boolean;
 };
 
 export type MacPrompt =
@@ -82,7 +81,6 @@ export type MacPromptWireAnswer =
       [MAC_PROMPT_WIRE_TAG]: 1;
       kind: "question";
       skipped?: true;
-      hasSecret?: true;
       answers?: Record<string, string>;
       annotations?: Record<string, { notes?: string }>;
     }
@@ -123,7 +121,6 @@ const isQuestion = (value: unknown): value is MacQuestion =>
   isRecord(value) &&
   typeof value.question === "string" &&
   (value.header === undefined || typeof value.header === "string") &&
-  (value.secret === undefined || typeof value.secret === "boolean") &&
   typeof value.many === "boolean" &&
   Array.isArray(value.options) &&
   value.options.every(isQuestionOption);

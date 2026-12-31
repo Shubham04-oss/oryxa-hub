@@ -88,6 +88,11 @@ type Run = {
   onSent?: { n: number; fire: () => void }[];
 };
 
+/** A form with a field for a password: what is typed in one stays in the chat's record, so it is not shown. */
+const wantsPassword = (prompt: MacPrompt) =>
+  prompt.kind === "elicitation" &&
+  /"(format":"password|writeOnly":true)/.test(JSON.stringify(prompt.requestedSchema ?? {}));
+
 /** Clamps a prompt and its fallback text to hub schema limits so `upBody` never rejects them. */
 export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPrompt; text: string } {
   const safeText = (text.trim() || "Needs your input").slice(0, MOST_TEXT);
@@ -105,7 +110,6 @@ export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPromp
             ...(o.preview && { preview: o.preview.slice(0, 20_000) }),
           })),
           many: q.many,
-          ...(q.secret && { secret: true }),
         })),
         ...(prompt.previewFormat && { previewFormat: prompt.previewFormat }),
         ...(prompt.tracksUnanswered && { tracksUnanswered: true }),
@@ -588,8 +592,6 @@ export function macLink({
     if (chat.alone || signal?.aborted) return Promise.resolve(undefined);
     if (!takesPrompts) {
       if (rawPrompt.kind === "question") {
-        // Never downgrade secret questions to unmasked legacy chat cards on older hubs.
-        if (rawPrompt.questions.some((q) => q.secret)) return Promise.resolve(undefined);
         const { run } = chat;
         if (!goesOn(run)) return Promise.resolve(undefined);
         // Strip header/preview on older hubs whose strict Zod schema only accepts base question fields.
@@ -618,6 +620,7 @@ export function macLink({
       return Promise.resolve(undefined);
     }
 
+    if (wantsPassword(rawPrompt)) return Promise.resolve(undefined);
     const { prompt, text } = boundPrompt(rawPrompt, rawText);
     let startedId: string | undefined;
     let startedRun: Run | undefined;
