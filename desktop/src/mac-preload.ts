@@ -66,6 +66,8 @@ const thisMac = {
     place: (at: Rect | null): Promise<void> => ipcRenderer.invoke("mac:browser-place", at),
     /** Shows the person's own page, or their agent's. */
     show: (whose: Whose): Promise<void> => ipcRenderer.invoke("mac:browser-show", whose),
+    /** How the agent's page looks now, as the address of a small picture; null without one. */
+    picture: (): Promise<string | null> => ipcRenderer.invoke("mac:browser-picture"),
   },
 };
 export type ThisMac = typeof thisMac;

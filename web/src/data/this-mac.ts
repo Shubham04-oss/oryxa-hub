@@ -43,7 +43,10 @@ export type MacPage = {
   agent?: { session: string; url: string; busy: boolean } | null;
 };
 
-/** The app's own Browser. Its page is drawn by the app, over this one, and never read here. */
+/**
+ * The app's own Browser. Its page is drawn by the app, over this one, and never read here. Of the agent's
+ * there is a small picture.
+ */
 export type MacBrowserBridge = {
   /** Tells of the page now and at every change, until the function it gives back is called. */
   watch(tell: (now: MacPage | null) => void): () => void;

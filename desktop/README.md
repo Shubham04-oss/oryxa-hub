@@ -82,7 +82,10 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   also searches, Back, Forward, Reload, "Open in your browser" and Expand. Links in the chat open in it; with ⌘
   held they open in the person's own browser. One page for the person and one for their agent, on this Mac,
   with nothing in the cloud. The web app draws the bar and says where there is room; the app draws the page there, over the web
-  app, so the page steps aside while a menu, a question or Settings lies over it. Sign-ins made in it are
+  app, with corners as round as its place (`RADIUS`), so the page steps aside while a menu, a question or Settings lies
+  over it. While no tool is open, the web app shows what the agent does small, over the chat:
+  `browser.picture()` is how the agent's page looks now, never the person's, and `agent` in what `browser.watch` tells
+  says which chat it is for and whether it is at work there. Sign-ins made in it are
   kept, apart for each person who signs in to the hub on this Mac. The agent's `browser_open`,
   `browser_look` and `browser_act` work in it for a chat sent from this app (`src/agent-page.ts`): on a page
   of its own, out of sight until the person looks, and never in the one they are using. [Its rules](#rules-srcrulests-tested-in-srcrulestestts)
