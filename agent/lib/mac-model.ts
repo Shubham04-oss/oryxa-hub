@@ -711,9 +711,17 @@ const OTHER_MAC =
 export function brokeOffBy(text: string) {
   const end = text.split("\n\n").at(-1)?.trimStart() ?? "";
   if (end.startsWith(OTHER_MAC)) return "mac_closed";
-  if (/^Your (Claude|Codex) plan is used up /.test(end)) return "limit";
-  if (/^(Claude|Codex) is signed out on your Mac\./.test(end)) return "signed_out";
-  if (/^(Claude|Codex) (was stopped|could not finish this) on your Mac\./.test(end)) return "error";
+  for (const name of Object.values(NAMES)) {
+    if (end.startsWith(`Your ${name} plan is used up `)) return "limit";
+    if (end.startsWith(`${name} is signed out on your Mac.`)) return "signed_out";
+    const others = [
+      `${name} was stopped on your Mac.`,
+      `${name} could not finish this on your Mac.`,
+      // Their beginning: an address may follow it.
+      ...Object.values(REASONS).map((says) => says(name).slice(0, 30)),
+    ];
+    if (others.some((words) => end.startsWith(words))) return "error";
+  }
   return undefined;
 }
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */

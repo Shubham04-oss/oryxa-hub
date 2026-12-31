@@ -15,6 +15,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { endOfRest } from "#lib/job.ts";
 import {
   ASLEEP_MS,
   askMac,
@@ -30,6 +31,8 @@ import {
   macMark,
   openLink,
   type PostRest,
+  SEATS,
+  type Seat,
   type Step,
   takesSteps,
   turnOver,
@@ -2447,6 +2450,33 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const next = wake();
     await settle();
     assert.deepEqual(next.asked(), []);
+  });
+
+  test("a reply that broke off is known by its words, whichever app and reason: a job is never done by it", async () => {
+    for (const app of SEATS)
+      for (const [end, why] of [
+        [{ end: "limit" }, "limit"],
+        [{ end: "signed_out" }, "signed_out"],
+        [{ end: "stopped" }, "error"],
+        [{ end: "failed" }, "error"],
+        ...["prompt_too_long", "connection_failed", "cwd_unavailable", "max_tokens"].map(
+          (reason) => [{ end: "failed", reason }, "error"] as const,
+        ),
+        [
+          { end: "failed", reason: "consumer_terms_accept_on_web", detail: "https://claude.ai" },
+          "error",
+        ],
+      ] as const) {
+        const { model, say } = await onTheirMac(true, false, app);
+        const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+        say({ type: "text", text: "Half of it." });
+        say({ type: "end", ...end });
+        const words = (await reply).flatMap((part) =>
+          part.type === "text-delta" ? [part.delta] : [],
+        );
+        assert.deepEqual(endOfRest(words.join("")), { state: "failed", why }, words.join(""));
+      }
+    assert.deepEqual(endOfRest("Codex could be the better one."), { state: "done" });
   });
 
   test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {
