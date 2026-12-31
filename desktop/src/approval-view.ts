@@ -169,6 +169,8 @@ export function approvalSheetHtml(nonce: string): string {
   #allow.danger { background: #b84233; }
   #allow.danger:hover:not(:disabled) { background: #cc4c3c; }
   #allow:disabled { opacity: 0.45; cursor: not-allowed; }
+  #to-end { margin-right: auto; padding-left: 0; background: transparent; color: #9dbcff; }
+  pre:focus-visible { outline: 2px solid #5b9bff; outline-offset: -2px; }
   .hidden { display: none; }
 </style>
 </head>
@@ -183,11 +185,12 @@ export function approvalSheetHtml(nonce: string): string {
       <span id="lasts"></span>
       <span id="stats"></span>
     </div>
-    <pre id="detail"></pre>
+    <pre id="detail" tabindex="0" role="region" aria-label="What it would do"></pre>
   </div>
   <footer>
+    <button id="to-end" class="hidden" type="button">Scroll to the end to allow</button>
     <button id="deny" type="button">Don’t Allow</button>
-    <button id="allow" type="button" disabled>Allow</button>
+    <button id="allow" type="button" disabled aria-describedby="to-end">Allow</button>
   </footer>
   <script nonce="${safeNonce}">
     (async () => {
@@ -237,6 +240,8 @@ export function approvalSheetHtml(nonce: string): string {
 
       const denyBtn = byId("deny");
       const allowBtn = byId("allow");
+      const toEndBtn = byId("to-end");
+      const detail = byId("detail");
       let decided = false;
       const choose = (allow) => {
         if (decided) return;
@@ -249,7 +254,26 @@ export function approvalSheetHtml(nonce: string): string {
         denyBtn.textContent = "OK";
       } else {
         if (data.defaultToNo) allowBtn.classList.add("danger");
-        void armed.then(() => { allowBtn.disabled = false; });
+        // The last line of a long command may be the one that matters, so its end has to have been there
+        // to see. The button gets there too, for someone who listens to it instead.
+        let isUp = false;
+        let seen = false;
+        const look = () => {
+          const { scrollTop, clientHeight, scrollHeight } = detail;
+          seen ||= clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 2;
+          toEndBtn.classList.toggle("hidden", seen);
+          if (seen) allowBtn.removeAttribute("aria-describedby");
+          allowBtn.disabled = !(seen && isUp);
+        };
+        look();
+        void armed.then(() => { isUp = true; look(); });
+        detail.addEventListener("scroll", look);
+        window.addEventListener("resize", look);
+        toEndBtn.addEventListener("click", () => {
+          detail.scrollTop = detail.scrollHeight;
+          detail.focus();
+          look();
+        });
         allowBtn.addEventListener("click", () => {
           if (!allowBtn.disabled) choose(true);
         });
@@ -261,7 +285,7 @@ export function approvalSheetHtml(nonce: string): string {
         if (event.key === "Escape") {
           event.preventDefault();
           choose(false);
-        } else if (event.key === "Enter" && document.activeElement !== allowBtn) {
+        } else if (event.key === "Enter" && document.activeElement !== allowBtn && document.activeElement !== toEndBtn) {
           // Never approve on an accidental Enter keypress unless Allow is explicitly focused.
           event.preventDefault();
           choose(false);

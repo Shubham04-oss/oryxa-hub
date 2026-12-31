@@ -75,12 +75,23 @@ describe("a sheet over the window", () => {
   });
 
   /** The page of a sheet, as far as its own script needs one. */
-  async function page(view: ApprovalSheetPayload) {
+  async function page(view: ApprovalSheetPayload, height = 200) {
     class Part extends EventEmitter {
       textContent = "";
       className = "";
       disabled = false;
-      classList = { add: () => undefined, remove: () => undefined };
+      hidden = false;
+      classList = {
+        add: () => undefined,
+        remove: () => undefined,
+        toggle: (_: string, on: boolean) => {
+          this.hidden = on;
+        },
+      };
+      removeAttribute = () => undefined;
+      scrollTop = 0;
+      clientHeight = 200;
+      scrollHeight = 200;
       childElementCount = 0;
       addEventListener = this.on;
       appendChild = () => undefined;
@@ -111,6 +122,7 @@ describe("a sheet over the window", () => {
     });
     const html = approvalSheetHtml("n");
     const allow = document.getElementById("allow");
+    document.getElementById("detail").scrollHeight = height;
     allow.disabled = /<button id="allow"[^>]* disabled/.test(html);
     runInNewContext(/<script[^>]*>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "", { window, document });
     await nap(0);
@@ -129,6 +141,37 @@ describe("a sheet over the window", () => {
     await arm();
     allow.click();
     assert.deepEqual(said, [true]);
+  });
+
+  test("Allow is dead until the end of a long command was there to see, by mouse or by keyboard", async () => {
+    const view = approvalViewModel({ ...asked, detail: "echo step\n".repeat(60) });
+    const byHand = await page(view, 1_000);
+    const [text, toEnd] = [byHand.part("detail"), byHand.part("to-end")];
+    await byHand.arm();
+    for (const [scrollTop, isDead] of [
+      [0, true],
+      [700, true],
+      [800, false],
+      // It was seen, so going back up to read changes nothing.
+      [0, false],
+    ] as const) {
+      text.scrollTop = scrollTop;
+      text.emit("scroll");
+      assert.deepEqual([byHand.allow.disabled, toEnd.hidden], [isDead, !isDead], `${scrollTop}`);
+    }
+    // Enter on the button that goes there is that, and not a no.
+    const byKey = await page(view, 1_000);
+    const button = byKey.part("to-end");
+    button.focus();
+    byKey.window.emit("keydown", { key: "Enter", preventDefault: () => assert.fail() });
+    button.click();
+    assert.equal(byKey.allow.disabled, true, "not before it has been up long enough");
+    await byKey.arm();
+    byKey.allow.click();
+    assert.deepEqual(byKey.said, [true]);
+    const html = approvalSheetHtml("n");
+    assert.match(html, /<pre id="detail" tabindex="0" role="region" aria-label="[^"]+">/);
+    assert.match(html, /<button id="allow"[^>]* aria-describedby="to-end"/);
   });
 });
 
