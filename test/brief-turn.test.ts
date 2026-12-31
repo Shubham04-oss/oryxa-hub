@@ -439,6 +439,21 @@ describe("a morning brief", needsDatabase, () => {
     assert.match((await schedules(daily)).reason ?? "", /20 are on/);
     assert.equal((await schedules({ action: "stop", id: set.one.id })).status, "off");
     assert.equal((await schedules({ action: "list" })).on.length, 19);
+    // One that began before the other, and is written down after it, is counted too.
+    await db.superuser(
+      `create function late() returns trigger language plpgsql as $$
+         begin new.created_at = now() - interval '1 second'; perform pg_sleep(1); return new; end $$;
+       create trigger late before insert on schedule for each row
+         when (new.payload #>> '{envelope,payload,text}' = 'Slow') execute function late()`,
+    );
+    await ask(
+      ["Slow", "Quick"].map((text) => ({
+        ...{ tool: "eve__tool", name: "schedules" },
+        input: { action: "set", kind: "reminder", text, cron: "0 10 * * *" },
+      })),
+    );
+    await db.superuser("drop function late cascade");
+    assert.equal((await schedules({ action: "list" })).on.length, 20);
     // Stopped, it comes no more, though a tick was on its way.
     const gone = hub.deleted();
     queue.push(tick(1));
