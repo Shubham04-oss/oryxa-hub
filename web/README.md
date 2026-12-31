@@ -88,13 +88,32 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 
 ## The design
 
-The owner's design canvas, [Oryxa Hub: web and Mac](https://claude.ai/artifact/3YuEm6S9brzxcUqK9tvrwT),
-is the design truth: sizes, colours, words and icon paths are copied from its source, not judged by
-eye. This app follows version `1797951402-7b7b`, and the sidebar version `1798315903-2a19`. What the canvas draws with no data behind it is left
-out, never filled with samples. The Mac app's sign-in screens are not built yet and keep the look
-they have, whose values and rules stay in `src/styles/sign-in.css`.
+The owner's drawings are the design truth: 112 screens, each in dark and light, with their
+[pictures and the way to them](../docs/redesign/README.md). Sizes, colours, words and icon paths are
+copied from their source, not judged by eye, and `web/visual/` measures how far the app is from them.
+What is drawn with no data behind it is left out, never filled with samples.
 
-The next look is drawn and not built: [the redesign](../docs/redesign/README.md).
+What holds everywhere:
+
+- **Post.** What is asked, handed on or sent is a card with a dashed edge until it has happened, and a
+  solid one after. An agent is always a postage stamp, and the chief of staff's is black. A person is
+  always round.
+- **One black button** in sight, the one to press. In dark it is white. Red is only for what can't be
+  undone or went wrong.
+- **Two looks.** `tokens.css` holds every colour under the drawing's own name, dark on `:root` and light
+  on `:root[data-look="light"]`. `src/look.ts` shows what the person picked (Light, Dark, As the Mac) and
+  tells the Mac app; without `thisMac.setLook`, in an older one, it is always dark and there is nothing to
+  pick. The small script in `index.html` does the same before anything is drawn.
+- **A part can be turned round** in either look: `.inv` is the other look, `.night` is dark in both,
+  `.paper` stays light at night, and `.onfrost` is for what lies on the window's frost. A colour variable
+  used inside one is that part's own.
+- **A Mac app and no page.** Words are not caught in a selection and the pointer stays an arrow. What a
+  person would copy (messages, documents, code, addresses) has the class `selectable`; fields and `pre`
+  are so by themselves. `src/native.ts` settles what CSS can't: zoom, dropped files, ⌘A, links with a key
+  held, and the window that is not in front (`<html data-behind>`). Spelling is only checked where a text
+  asks for it with `spellCheck`. No `title` on a control: its word is a `Tip`.
+- Text has at least 4.5 to 1 and a line that carries meaning 3 to 1, in both looks
+  (`src/look.test.tsx`). Motion runs only when the person has not asked for less.
 
 ## Dependencies beyond React and the router
 
@@ -104,8 +123,10 @@ The next look is drawn and not built: [the redesign](../docs/redesign/README.md)
 - `react-resizable-panels`: the panel's edge, dragged or moved by keys. A splitter that also works for
   touch, the keyboard and screen readers is much more than a pointer handler.
 - `motion`: dragging the browser's small window, held inside the app's own.
+- `sonner`: what was just done, said at the foot of the window with Undo. It stacks, times and moves
+  them, and holds them while they are pointed at; the look is ours (`.toast` in `ui.css`).
 - `@novnc/novnc`: lazy-loaded RFB/WebSocket client for the agent's live browser (`src/live-view.tsx`).
-- `@fontsource-variable/inter`: Inter, the canvas's typeface, served with the app, so no third party
+- `@fontsource-variable/inter`: Inter, the drawings' typeface, served with the app, so no third party
   sees a visit.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
   They never render raw HTML, and links are limited to http and https.
@@ -117,21 +138,47 @@ later one may lean on an earlier one:
 
 | File | What |
 | --- | --- |
-| `tokens.css` | The one home for design values: grounds, ink, hairlines, type, radii; and plain elements |
-| `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
+| `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
+| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast, charts |
+| `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The header, the sidebar, the page, the panel beside it, the cloud computer and its small window |
 | `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
-| `shared.css` | Chats that people share: a beta, until the owner designs it |
+| `shared.css` | Chats that people share |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
 
-Dark only, in neutral greys and black. Red is for what can't be undone or went wrong; only agents
-and teammates' faces have another colour, and what needs the person says so in words. A hairline marks what floats, never a shadow.
-Motion runs only when the person has not asked for less.
+No colour is written out but in `tokens.css`; a test holds `ui.css` and `parts.css` to that, and each
+other file joins it when it is redone.
 
-The shared pieces are in `src/ui.tsx` (buttons, icons, notices, the card that asks), `src/menu.tsx`
-and `src/question.tsx`. A link that does a button's work takes the button's classes, `btn do small`.
+**See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
+`?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
+`node web/visual/shoot.ts Kit KitArt KitStamp CardBack` measures.
+
+| From | Part | What |
+| --- | --- | --- |
+| `src/ui.tsx` | `Button` | `do` the one to press, `other` a line, `quiet` a well, `frost` on the frost, `bare` no ground, `danger`, `danger-quiet`; `size` is its height. A link takes the classes, `btn do small` |
+| | `IconButton` | A round one with an icon alone, and its word as a tip |
+| | `CapButton` | The long one of Sign in, with a ball |
+| | `Switch` | On or off; `large` beside an agent's name |
+| | `Icon`, `Mascot` | A line icon on the grid of 24; an agent's picture without its stamp |
+| | `Notice`, `Unreachable`, `Empty`, `Loading`, `AskCard` | How things stand, and the card that asks |
+| `src/menu.tsx` | `Select` | The button that says what is picked, with its menu; `find` for a long one |
+| | `Menu`, `SearchMenu`, `Popover` | What opens from any other button |
+| `src/question.tsx` | `Question` | Asks before what can't be undone |
+| `src/parts/stamp.tsx` | `Stamp` | An agent, in `xs`, `s`, `m`, `l`; `marked` once it is done |
+| | `StampBack`, `TurnStamp` | Its other side, and the one that turns over by a press |
+| | `Paper`, `StampPlace`, `Postmark`, `StampInks` | The same paper with anything on it, a dashed place for one, the postmark alone, and the black and silver, once on the page |
+| `src/parts/drawing.tsx` | `Drawing` | Our 35 drawings; `plain` without the spot of colour, as an icon |
+| `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
+| `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
+| | `TwoSides`, `Glass` | A card that turns to its glass back |
+| | `Card`, `CardRow`, `CardTop`, `Standing` | A plain card, its rows, the top of a result, and how it stands in a word |
+| | `FoldedNote`, `SmallPostcard`, `FileSheet` | A reminder, a routine, a file |
+| `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
+| | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
+| `src/parts/tip.tsx` | `Tip` | The word for a button |
+| `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back |
 
 `public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
 "Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
@@ -140,7 +187,7 @@ How the agents look is newer than the canvas, and lives in `mascot/`: six charac
 states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and
 the little ball beside it (`drop.webp`). `mascot/render.py` draws them all and says how to run it: by
 hand, when a state or a character is new, never in the build. `src/agents.tsx` gives each agent its
-character, and `Mascot` in `src/ui.tsx` shows the picture for what it is doing.
+character, and `Stamp` shows the picture for what it is doing, on that character's colour.
 
 ## Inside the Mac app
 
@@ -226,6 +273,9 @@ src/shared.tsx         the chats that people share: the list, and the line that 
                        shared-bar.tsx lets a teammate into one, pages/shared.tsx is one
 src/shared-agent.tsx   one's own agent in such a chat: who asked it, how it stands, its answer to send
 src/day.tsx            the day dial in Settings
+src/look.ts            light, dark or as the Mac is
+src/native.ts          what a Mac app never does and a page would
+src/parts/             what screens are made of (see "Where to restyle")
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
