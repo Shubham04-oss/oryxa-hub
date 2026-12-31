@@ -424,6 +424,9 @@ own API (`composioUrl`), follows no redirect, and is never part of what eve save
   changes without asking, so a yes would be blind. The agent can write drafts; the person sends them from
   Gmail, or the agent sends the text as a new email, whose card shows all of it.
 - If the connections cannot be loaded, the turn goes on without them, and the model is told of none.
+- **The hub itself reads one thing:** today's events in the person's own Google Calendar, for their own Today
+  (`agent/lib/calendar.ts`, ORY-434). It goes through the same session, which is pinned to their account, with a
+  tool that only lists. No model sees the answer, and nothing of it is kept or logged.
 
 **Disconnecting** deletes the account at Composio first. If that fails, the row stays and the person
 is told (`502 apps_unavailable`), so the page never says "disconnected" while a token still works.

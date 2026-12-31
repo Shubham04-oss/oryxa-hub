@@ -23,6 +23,7 @@ import {
   liveView,
   turnComputer,
 } from "#lib/browser.ts";
+import { calendarOf } from "#lib/calendar.ts";
 import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
@@ -1133,7 +1134,14 @@ export function hubHandlers(
       return answer(200, { ok: true, status });
     }),
 
-    today: route(async (_request, person) => answer(200, await todayOf(person))),
+    today: route(async (_request, person) => {
+      // Beside it, so that no query waits for the calendar, nor longer for both than for one.
+      const [today, calendar] = await Promise.all([
+        todayOf(person),
+        composio ? calendarOf(person, composio) : undefined,
+      ]);
+      return answer(200, { ...today, ...(calendar && { calendar }) });
+    }),
 
     usage: route(async (_request, person) => answer(200, await usageOf(person))),
 

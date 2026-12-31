@@ -66,6 +66,7 @@ export const HUB_LINES = new Set([
   "brief not saved",
   "brief turn failed",
   "browser site not remembered",
+  "calendar not read",
   "composio: accounts not deleted:",
   "composio: unavailable:",
   "connections not loaded",
