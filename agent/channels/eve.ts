@@ -25,10 +25,10 @@ import {
   seated,
   sessionOf,
 } from "#lib/hub-routes.ts";
-import { answerAsk, putBack } from "#lib/inbox.ts";
+import { answerAsk, putBack, unreadable } from "#lib/inbox.ts";
 import { atJobsSeat, stopByWord } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
-import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
+import { isUnreadable, MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
@@ -166,11 +166,11 @@ async function peekJsonObject(request: Request): Promise<Record<string, unknown>
 /**
  * What keeps these answers from the turn, if anything does: each has to target an open non-sign-in
  * interaction on an already-open turn, as eve would convert a stale one into a new user turn, and what the
- * person's own app asks takes an answer only `fromMac`. Fails closed on read errors.
+ * person's own app asks takes an answer only `fromMac`, and one that can be read. Fails closed on read errors.
  */
 async function refusedAnswers(
   session: Pick<Session, "stream">,
-  answers: readonly { readonly interactionId: string }[],
+  answers: readonly { readonly interactionId: string; readonly text?: string }[],
   fromMac: boolean,
   signal?: AbortSignal,
 ): Promise<Response | undefined> {
@@ -182,7 +182,9 @@ async function refusedAnswers(
     if (!answers.every(({ interactionId }) => open.has(interactionId))) return stale();
     const isTheirApps = ({ interactionId }: { interactionId: string }) =>
       interaction(view, interactionId)?.call?.name === MAC_PROMPT_TOOL;
-    return answers.some(isTheirApps) && !fromMac ? noMac().response : undefined;
+    const theirApps = answers.filter(isTheirApps);
+    if (theirApps.length && !fromMac) return noMac().response;
+    return theirApps.some(({ text }) => isUnreadable(text)) ? unreadable().response : undefined;
   } catch {
     return stale();
   }

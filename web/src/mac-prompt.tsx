@@ -7,6 +7,8 @@ import {
   MAC_PROMPT_WIRE_TAG,
   type MacPrompt,
   type MacPromptWireAnswer,
+  MOST_ANSWER,
+  MOST_FEEDBACK,
 } from "./data/mac-prompt.ts";
 import { AgentText } from "./markdown.tsx";
 import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon, Switch } from "./ui.tsx";
@@ -83,6 +85,7 @@ function QuestionPrompt(
     <Questions
       asks={prompt.questions}
       previewFormat={prompt.previewFormat}
+      most={MOST_ANSWER}
       waits={props.waits}
       onBox={props.onBox}
       state={props.state}
@@ -195,6 +198,7 @@ function PlanPrompt(
               className="field"
               aria-label="Feedback for changes"
               placeholder="Optional feedback for changes"
+              maxLength={MOST_FEEDBACK}
               value={feedback}
               onChange={(event) => setFeedback(event.target.value)}
             />
@@ -507,7 +511,7 @@ function FormElicitationPrompt(
               min={asNumber(prop.minimum)}
               max={asNumber(prop.maximum)}
               minLength={asNumber(prop.minLength)}
-              maxLength={asNumber(prop.maxLength)}
+              maxLength={Math.min(asNumber(prop.maxLength) ?? MOST_ANSWER, MOST_ANSWER)}
               required={isReq}
               value={typeof val === "string" ? val : ""}
               onChange={(event) => setValues((now) => ({ ...now, [key]: event.target.value }))}

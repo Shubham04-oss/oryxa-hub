@@ -37,6 +37,8 @@ export function Questions(props: {
   initial?: readonly Said[];
   /** Only a choice will do: no words of their own, and no leaving it to the agent. */
   strict?: boolean;
+  /** The most characters of their own words that will be taken. */
+  most?: number;
   /** Whoever is to hear the answer can't yet, and a line above the box says why. */
   waits?: boolean;
   onBox?: OnBox;
@@ -151,6 +153,7 @@ export function Questions(props: {
               className="pick-own"
               aria-label={`Your own answer to: ${question}`}
               placeholder={options.length ? "Or say it in your own words" : "Your answer"}
+              maxLength={props.most}
               value={own}
               onChange={(event) => put(n, { picked: many ? picked : [], own: event.target.value })}
             />

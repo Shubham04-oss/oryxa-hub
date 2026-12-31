@@ -247,6 +247,12 @@ export function decodeMacPromptAnswer(text: string | undefined): MacPromptWireAn
   return undefined;
 }
 
+/** Whether it is a card's answer that nobody can read, such as one that is too long, and no words of theirs. */
+export const isUnreadable = (text: string | undefined): boolean =>
+  !!text?.startsWith("{") &&
+  text.includes(`"${MAC_PROMPT_WIRE_TAG}"`) &&
+  !decodeMacPromptAnswer(text);
+
 /** Human-readable title, prompt and fallback options for `ctx.ask()` (used in Inbox, notifications and Slack). */
 export function describeMacPrompt(
   prompt: MacPrompt,

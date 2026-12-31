@@ -2,7 +2,7 @@
 // scheduled task and in the main chat, and that no other app is asked.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { MacPrompt } from "#lib/mac-prompt-schema.ts";
+import { encodeMacPromptAnswer, type MacPrompt } from "#lib/mac-prompt-schema.ts";
 import { HAND_OVER } from "#lib/session-view.ts";
 import { MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
@@ -206,6 +206,37 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
       "Go",
     ],
   ];
+
+  it("an answer that is too long to read is refused where it is given, and the card stays", async () => {
+    const [[form] = []] = CARDS;
+    assert.ok(form);
+    const { session } = await jobs.main();
+    const { call, item } = await asksLive(await jobs.asks("Look at my bank"), form);
+    const [{ asked } = { asked: "" }] = await jobs.hub.db.superuser<{ asked: string }>(
+      `select interaction_id as asked from inbox_item where id = '${item.id}'`,
+    );
+    const accept = (account: string) =>
+      encodeMacPromptAnswer({
+        ...{ __oryxa_prompt__: 1, kind: "elicitation", action: "accept" },
+        content: { account },
+      });
+    const inChat = (text: string) =>
+      fetch(`${jobs.hub.url}/eve/v1/session/${session}`, {
+        method: "POST",
+        headers: { ...jobs.hub.headers, "x-oryxa-mac": MAC },
+        body: JSON.stringify({ answers: [{ interactionId: asked, text }] }),
+      });
+    const tooLong = accept("1".repeat(10_001));
+    const no = await inChat(tooLong);
+    assert.deepEqual([no.status, (await no.json()).code], [400, "invalid_answer"]);
+    assert.equal(await answers(item.id, { text: tooLong }, true), "400 invalid_answer");
+    assert.deepEqual(await open(), [item]);
+    const yes = await inChat(accept("1".repeat(10_000)));
+    assert.ok(yes.ok, await yes.text());
+    const result = await resultOf(call);
+    assert.partialDeepStrictEqual(result.output, { action: "accept" });
+    await jobs.mac.say(result, "It is open.");
+  });
 
   it("words in the message box are no answer to a form, an address or a dialog: they are read next", async () => {
     const { session } = await jobs.main();

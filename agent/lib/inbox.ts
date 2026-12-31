@@ -8,6 +8,7 @@ import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId } from "#lib/events.ts";
 import {
+  isUnreadable,
   MAC_PROMPT_TOOL,
   type MacPrompt,
   summarizeMacPromptAnswer,
@@ -202,6 +203,10 @@ export type Given = { optionId: string } | { text: string };
 export const isChatOver = (error: unknown) =>
   SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
 
+/** To an answer to what their own app asks that the hub can't read: taken, it would count as a no. */
+export const unreadable = () =>
+  refuse(400, "invalid_answer", "That answer is too long. Make it shorter, and send it again.");
+
 /**
  * Answers one item as this person, in the turn that waits for it: "already" when it was answered or
  * ended elsewhere. eve says what waits; our row says who answers it, so two windows send one answer.
@@ -238,6 +243,8 @@ export async function answerItem(
   // As a message to that agent: a session alone, used elsewhere, says yes to nothing on their Mac.
   if (item.tool_name === MAC_PROMPT_TOOL && !fromMac)
     throw refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+  if (item.tool_name === MAC_PROMPT_TOOL && "text" in given && isUnreadable(given.text))
+    throw unreadable();
   const isLong = "text" in given && given.text.length > 4000 && item.tool_name !== MAC_PROMPT_TOOL;
   const choice =
     "text" in given

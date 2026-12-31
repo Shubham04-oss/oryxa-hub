@@ -7,6 +7,9 @@ export const MAC_PROMPT_TOOL = "mac_prompt";
 export const MAC_STATUS_DATA = "mac-status";
 /** Marker distinguishing structured JSON prompt answers from plain-text chat replies. */
 export const MAC_PROMPT_WIRE_TAG = "__oryxa_prompt__";
+/** The most characters the hub takes in one answer or field, and in what they want changed in a plan. */
+export const MOST_ANSWER = 10_000;
+export const MOST_FEEDBACK = 8_000;
 
 export type MacQuestionOption = {
   label: string;
