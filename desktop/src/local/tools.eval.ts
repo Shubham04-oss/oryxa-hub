@@ -75,8 +75,6 @@ function put({ say, answers = {}, wrong, first }: Request) {
   });
   const steps: Step[] = [];
   // A page's address is asked about only after the read is told of, so those run to the end as well.
-  // ponytail: Claude Code reads some documentation sites without asking the app, so an address made up on
-  // one of those goes unnoticed here.
   const whole = wrong || first.includes("web_search") || first.includes("read_page");
   let words = "";
   const end = (fault?: string) => {

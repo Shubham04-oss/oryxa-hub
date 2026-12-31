@@ -225,11 +225,9 @@ describe("what the person is asked", () => {
   });
 });
 
-test("finds web addresses in the person's words and in search results, in one spelling", () => {
+test("finds web addresses in the person's words, in one spelling", () => {
   const said = "Read https://Example.com, then (http://a.test/x?y=1).";
   assert.deepEqual(addresses(said), ["https://example.com/", "http://a.test/x?y=1"]);
-  const results = JSON.stringify('Links: [{"title":"T","url":"https://b.test/p"}]');
-  assert.deepEqual(addresses(results), ["https://b.test/p"]);
   assert.deepEqual(addresses("nothing here"), []);
 });
 
@@ -617,6 +615,25 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(asked, ["yes.test", "no.test", "no.test"]);
   });
 
+  test("asks once about pages of one site that it reads at the same time", async () => {
+    const asked: string[] = [];
+    const { send, may } = await open(async ({ detail }) => {
+      asked.push(detail);
+      return detail === "yes.test";
+    });
+    await send("go");
+    for (const [site, yes] of [
+      ["yes.test", true],
+      ["no.test", false],
+    ] as const) {
+      const pages = ["a", "b"].map((page) => may("WebFetch", { url: `https://${site}/${page}` }));
+      assert.deepEqual(await Promise.all(pages), [yes, yes]);
+    }
+    assert.deepEqual(asked, ["yes.test", "no.test"]);
+    assert.equal(await may("WebFetch", { url: "https://no.test/a" }), false);
+    assert.equal(asked.length, 3);
+  });
+
   test("searches, and reads what a search or the person named, without asking", async () => {
     const asked: string[] = [];
     const { send, may } = await open(async ({ detail }) => {
@@ -626,21 +643,28 @@ describe("a conversation, with Claude Code replaced", () => {
     const app = await send("Compare https://mine.test/list with the rest");
     assert.equal(await may("WebSearch", { query: "x" }), true);
     assert.equal(await may("WebFetch", { url: "https://mine.test/list" }), true);
+    const answer = (id: string, content: string, tool_use_result?: unknown) => {
+      const block = { type: "tool_result", tool_use_id: id, content };
+      return message({ type: "user", message: { content: [block] }, tool_use_result });
+    };
+    // A search tells its query again, which the agent wrote and may have made an address of.
+    const query = "https://asked.test/?said=secret";
+    const links = [{ title: "A", url: "https://found.test/a" }];
+    const page = { title: "B", url: "https://page.test/b" };
+    const results = ["I searched for https://wrote.test/", { tool_use_id: "s1", content: links }];
     await app.says(
-      assistant([{ type: "tool_use", id: "w1", name: "WebSearch", input: { query: "x" } }]),
-      message({
-        type: "user",
-        message: {
-          content: [
-            { type: "tool_result", tool_use_id: "w1", content: '[{"url":"https://found.test/a"}]' },
-            // Something else that names an address, such as a page: not the person's word for it.
-            { type: "tool_result", tool_use_id: "p1", content: "see https://page.test/b" },
-          ],
-        },
-      }),
+      assistant([{ type: "tool_use", id: "w1", name: "WebSearch", input: { query } }]),
+      answer("w1", `For "${query}": ${JSON.stringify(links)}`, { query, results }),
+      // Something else that names an address, such as a page: not the person's word for it.
+      answer("p1", "see https://page.test/b", { results: ["", { content: [page] }] }),
+      assistant([{ type: "tool_use", id: "w2", name: "WebSearch", input: { query } }]),
+      answer("w2", `Error: no answer for ${query}`, `Error: no answer for ${query}`),
     );
     assert.equal(await may("WebFetch", { url: "https://found.test/a" }), true);
     assert.deepEqual(asked, []);
+    assert.equal(await may("WebFetch", { url: query }), false);
+    assert.equal(await may("WebFetch", { url: "https://wrote.test/" }), false);
+    assert.deepEqual(asked.splice(0), ["asked.test", "wrote.test"]);
     // An address it put together itself could carry the workspace's contents to that site.
     assert.equal(await may("WebFetch", { url: "https://found.test/a?said=secret" }), false);
     assert.equal(await may("WebFetch", { url: "https://page.test/b" }), false);
