@@ -640,8 +640,15 @@
   flex-shrink: 0;
   gap: 4px;
   align-items: center;
+  width: fit-content;
   margin-left: var(--column-x);
   padding: 8px 0;
+  font: var(--type-label);
+  color: var(--mute);
+}
+
+.job-back:hover {
+  color: var(--ink);
 }
 
 /* What waits or went wrong, on the message box (box.css). */

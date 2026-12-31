@@ -2,7 +2,7 @@
 // The Inbox as a person uses it, in the whole app: what is in front, all of it before its buttons, what an
 // answer does, and the keyboard.
 import { act } from "react";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, MILA, TRAIN } from "../visual/world.ts";
 import { answerIn, type DecidedItem, type OpenItem } from "./data/inbox.ts";
@@ -232,13 +232,12 @@ describe("what the page keeps in place", () => {
   });
 
   it("the one that is picked is brought into view, whole", async () => {
-    const inView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
-    onTestFinished(() => inView.mockRestore());
     stand.hub = morning({ open: [bill, erase] });
     await open("/inbox");
-    expect(inView).not.toHaveBeenCalled();
+    const sheet = stack()?.parentElement as HTMLElement;
+    sheet.scrollTop = 300;
     await press("button", "Delete everything?");
-    expect(inView.mock.contexts).toEqual([stack()]);
+    expect(sheet.scrollTop).toBe(0);
     expect(stack()?.textContent).toContain("Delete everything?");
   });
 

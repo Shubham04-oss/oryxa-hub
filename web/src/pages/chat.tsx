@@ -2767,7 +2767,7 @@ export function ChatView(props: ChatViewProps) {
         title
       )}
       {props.askedIn && (
-        <Link to="/chat/$id" params={{ id: props.askedIn }} className="see-all job-back">
+        <Link to="/chat/$id" params={{ id: props.askedIn }} className="job-back">
           <Icon name="back" size={12} />
           Back to the chat
         </Link>

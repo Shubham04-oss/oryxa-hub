@@ -26,7 +26,7 @@ import { inputIn } from "../results/index.tsx";
 import { AroundIt } from "../results/result.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, field } from "../tool-row.tsx";
-import { type Answer, type AnswerState, inView, type Load, useHeld, waited } from "../ui.tsx";
+import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui.tsx";
 import { quoted, Sentence, type Word } from "../who.tsx";
 import { ToAgent, ToAsker } from "../write-to.tsx";
 import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
@@ -125,7 +125,8 @@ export function InboxView(props: {
       show(one);
       setPicks(picks + 1);
     });
-    inView(place.current);
+    // The page of it, which is under the rows in a small window, begins with what is asked.
+    place.current?.parentElement?.scrollTo(0, 0);
   };
 
   const agent = item ? agentOf(item) : main;

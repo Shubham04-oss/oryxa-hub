@@ -168,7 +168,7 @@ later one may lean on an earlier one:
 | `shared.css` | Chats that people share |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
-| `pages.css` | The day under a new chat, and Inbox |
+| `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 
 No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css` and
@@ -292,8 +292,10 @@ src/rail.tsx           the strip of tools, and what each says; drawer.tsx has al
 src/desk.tsx           the parts of a page that is one sheet: its strip, its words, what stands beside
 src/who.tsx            who such a page is about: the row of stamps or faces, and the sentence whose words can
                        be pressed; pile.tsx is the cards on its right, one of them open
-src/write-to.tsx       the box of such a page: to one's own agent, to a teammate or their agent, or to
-                       somebody who is not there yet
+src/home-words.ts      what Home says, as one pure function of what the hub knows
+src/last.ts            what the hub said last of a page, shown while it is asked again
+src/write-to.tsx       the box of such a page: to one's own agent, about what it asks, to a teammate or their
+                       agent, or to somebody who is not there yet
 src/now.ts             what the frame knows of this moment, for the pages in it
 src/live-screen.tsx    the cloud computer as a small picture in a card, to look at alone
 src/find.tsx           finding a chat, an agent or a teammate by name
@@ -319,7 +321,8 @@ src/parts/             what screens are made of (see "Where to restyle")
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
-src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it
+src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it; stand-kit.tsx is the whole
+                       app against the stand-in hub of visual/
 mascot/                how the agents look, and what draws it (see "Where to restyle")
 public/                the comet mark
 ```
@@ -341,7 +344,7 @@ without the bridge, has no such tab.
 | The agents: making and removing one; each one's name, job, instructions, permission, look, on or off | Real: the hub keeps them (an older one no look, so it is not asked for), and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
-| The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the sidebar | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
+| Home (`/`, and `/today` as before) and Inbox (`/inbox`) | Real. What the hub does not know is left out of the sentence and the cards: the calendar without Google Calendar, how far a job is, what an agent does in the Browser without Mac app 0.7.0. A yes is on a card of Home only where all that it covers is on it; else its button leads to the Inbox, which has all of it. A brief that was not read, or will not come, is a card; when it comes is set in Reminders and routines, and the first time on Home |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |

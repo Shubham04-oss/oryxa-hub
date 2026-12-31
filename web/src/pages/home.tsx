@@ -423,7 +423,7 @@ function dayOf(zone: string, now: number) {
     large: (
       <Paper size="m" fill="var(--well)">
         <span className="stamp-inner home-leaf">
-          <span>{part({ weekday: "short" })}</span>
+          <span className="home-leaf-day">{part({ weekday: "short" })}</span>
           {day}
         </span>
       </Paper>

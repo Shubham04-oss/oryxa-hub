@@ -21,7 +21,6 @@ import "./styles/results.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
 import "./styles/sign-in.css";
-import "./styles/pages.css";
 import "./styles/people.css";
 import "./styles/home.css";
 
