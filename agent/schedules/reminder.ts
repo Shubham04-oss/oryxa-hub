@@ -3,7 +3,7 @@ import * as z from "zod";
 import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
-import { MOST_WORDS, postReminder, reminderText } from "#lib/reminder.ts";
+import { MOST_WORDS, reminderText, scheduleChat } from "#lib/reminder.ts";
 import { hubChannel, hubScheduleProvider, scheduleOwner } from "#lib/scheduler.ts";
 
 /** Words at a time the person chose: the hub posts them as they are, and no model runs. */
@@ -39,10 +39,12 @@ export default defineDynamicSchedules({
       ]),
     );
     const { scheduleId, executionId, scheduledAt } = occurrence;
-    await postReminder(await hubChannel(), person, auth, {
-      ...{ schedule: scheduleId, execution: executionId, words: payload.text },
-      agent: payload.agent,
-      text: reminderText(payload.text, new Date(scheduledAt), new Date(), row?.zone),
+    const { session } = await scheduleChat(await hubChannel(), person, auth, {
+      ...{ kind: "reminder", schedule: scheduleId, execution: executionId },
+      ...{ words: payload.text, agent: payload.agent },
     });
+    const text = reminderText(payload.text, new Date(scheduledAt), new Date(), row?.zone);
+    // A tick that comes twice says it once.
+    await session.reply(text, { auth, idempotencyKey: `reminder:${executionId}` });
   },
 });

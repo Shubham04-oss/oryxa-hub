@@ -19,6 +19,7 @@ import type { SessionAuthContext } from "eve/context";
 import { type ContentObservation, emptySessionView, foldEvents } from "eve/events";
 import type { ScheduleDelivery, ScheduleProviderContext } from "eve/schedules";
 import type { ApprovalContext } from "eve/tools/approval";
+import type * as z from "zod";
 import hub, { warmScheduleDeliver } from "#channels/hub.ts";
 import { callerOf, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
@@ -34,7 +35,7 @@ import { LOCAL_LOG } from "#lib/events.ts";
 import { openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
-import { postReminder, reminderText } from "#lib/reminder.ts";
+import { reminderText, scheduleChat } from "#lib/reminder.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
@@ -52,7 +53,7 @@ import { FROM_INBOX, FROM_SCHEDULE, REMINDER } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import morningBrief from "#tools/morning_brief.ts";
-import schedules from "#tools/schedules.ts";
+import schedules, { whenWords } from "#tools/schedules.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -735,14 +736,18 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.equal(await provider.processTick(tick), "duplicate");
     assert.equal(sent.length, 1);
 
-    // A turn that then fails is on record as failed, not as a brief that went out.
+    // A turn that then fails is on record as failed, not as a brief that went out. A task due at the same
+    // time still waits for their Mac.
+    const task = await aSchedule("task");
+    await task.comes(`tick:${scheduledAt}`, "waiting");
     const { sessionId } = sent[0] as { sessionId: string };
     const turn = { sessionId, turnId: "turn_1", replyParts: [], now: new Date() };
-    assert.equal(await saveBriefTurnOutcome({ ...turn, person: ada, outcome: "failed" }), null);
-    const [row] = await db.superuser<{ status: string }>(
-      `select status from schedule_occurrence where schedule_id = '${scheduleId}'`,
+    const failed = { ...turn, occurrenceId: `tick:${scheduledAt}`, outcome: "failed" as const };
+    assert.equal(await saveBriefTurnOutcome({ ...failed, person: ada }), null);
+    const rows = await db.superuser<{ status: string }>(
+      "select status from schedule_occurrence order by status",
     );
-    assert.equal(row?.status, "failed");
+    assert.deepEqual(rows, [{ status: "failed" }, { status: "waiting" }]);
   });
 
   test("the brief's orders and what waits are context, not the person's words", async () => {
@@ -1580,53 +1585,52 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     return { id: one.id, comes };
   };
 
-  test("a reminder keeps its chat, but for one that is busy or from before an upgrade", async () => {
+  test("a reminder or a task keeps its chat, but for one that is busy or from before an upgrade", async () => {
     const auth = callerOf(ada);
-    const { id: schedule, comes } = await aSchedule("reminder");
+    const task = await aSchedule("task");
     let stranded = false;
     const chats = new Map<string, { id: string; status: string }>();
-    const said: string[] = [];
     const from = ((address: string) => ({
       create: async () => {
         if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
         const chat = chats.get(address) ?? { id: `session_${chats.size + 1}`, status: "idle" };
         chats.set(address, chat);
-        const reply = async (text: string) => said.push(`${chat.id}: ${text}`);
-        const session = { id: chat.id, reply, getTurnState: async () => chat };
-        return { created: true, session };
+        return { created: true, session: { id: chat.id, getTurnState: async () => chat } };
       },
       end: async () => {
         stranded = false;
         chats.set(address, { id: "session_upgraded", status: "idle" });
       },
-    })) as unknown as Parameters<typeof postReminder>[0];
-    const post = async (execution: string) => {
-      await comes(execution);
-      await postReminder(from, ada, auth, {
-        ...{ schedule, execution, words: "Tea", text: execution, agent: null },
+    })) as unknown as Parameters<typeof scheduleChat>[0];
+    const chat = async (execution: string) => {
+      await task.comes(execution);
+      const { session } = await scheduleChat(from, ada, auth, {
+        ...{ kind: "task", schedule: task.id, execution, words: "Tea", agent: null },
       });
-      return said.at(-1);
+      return session.id;
     };
-    const own = `reminder:${schedule}`;
+    const own = `task:${task.id}`;
     const set = (address: string, status: string) =>
       Object.assign(chats.get(address) ?? assert.fail(address), { status });
 
-    assert.deepEqual([await post("one"), await post("two")], ["session_1: one", "session_1: two"]);
-    // A second try of a tick goes where the first went, whose key keeps it from being said twice.
+    assert.deepEqual([await chat("one"), await chat("two")], ["session_1", "session_1"]);
+    // Busy with that very tick: a second try of it is not a second chat, which would do the work twice.
     set(own, "running");
-    assert.equal(await post("two"), "session_1: two");
+    assert.equal(await chat("two"), "session_1");
     set(own, "paused");
-    assert.equal(await post("three"), "session_2: three");
+    assert.equal(await chat("three"), "session_2");
+    set(`${own}:three`, "running");
+    assert.equal(await chat("three"), "session_2");
     set(own, "idle");
-    assert.equal(await post("three"), "session_2: three");
-    assert.equal(await post("four"), "session_1: four");
+    assert.equal(await chat("three"), "session_2", "where it went, now that the other is free");
+    assert.equal(await chat("four"), "session_1");
     stranded = true;
-    assert.equal(await post("five"), "session_upgraded: five");
+    assert.equal(await chat("five"), "session_upgraded");
     const listed = await db.superuser<{ session_id: string }>(
       "select session_id from conversation where title = 'Tea' order by session_id",
     );
     assert.deepEqual(
-      listed.map(({ session_id }) => session_id),
+      listed.map((one) => one.session_id),
       ["session_1", "session_2", "session_upgraded"],
     );
   });
@@ -1643,6 +1647,49 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     const alone = { auth: { current: auth }, schedule: { definition: "brief" } };
     const set = { action: "set", text: "Tea", in_minutes: 5 };
     assert.match((await run(set, { session: alone })).reason, /Nobody is here/);
+  });
+
+  test("a task takes a yes as any change does, and one with an address always", async (t) => {
+    const before = { ...process.env };
+    t.after(() => {
+      process.env = before;
+    });
+    Object.assign(process.env, {
+      HUB_SCHEDULER_GROUP: "hub-test",
+      HUB_SCHEDULER_QUEUE_ARN: "arn:aws:sqs:ap-south-1:123456789012:hub-test.fifo",
+      HUB_SCHEDULER_ROLE_ARN: "arn:aws:iam::123456789012:role/hub-test",
+    });
+    const { approval } = schedules;
+    assert.ok(typeof approval === "object" && approval.prompt);
+    const request = approval.request as unknown as (ctx: object) => Promise<unknown>;
+    const asked = (toolInput: object, more: object = {}, attributes: object = {}) => {
+      const { attributes: hers, ...caller } = callerOf(ada);
+      const current = { ...caller, attributes: { ...hers, ...attributes } };
+      const session = { auth: { current }, ...more };
+      return request({ toolName: "schedules", toolInput, session });
+    };
+    const task = { action: "set", kind: "task", text: "Sort my notes", in_minutes: 5 };
+    const setTo = (permission: string) =>
+      db.superuser(
+        `update agent set permission = '${permission}' where person_id = '${ada.personId}'`,
+      );
+    await setTo("ask");
+    assert.equal(await asked(task), "user-approval");
+    assert.equal(await asked({ ...task, kind: "reminder" }), "not-applicable");
+    assert.equal(await asked({ action: "stop", id: "reminder--1" }), "not-applicable");
+    assert.equal(await asked({ action: "list" }), "not-applicable");
+    // Refused before anyone is asked: a yes would come to nothing.
+    const why = async (...one: Parameters<typeof asked>) =>
+      ((await asked(...one)) as { type: string; reason: string }).reason;
+    assert.match(await why({ action: "stop", id: "task--1", text: "x" }), /None that is on/);
+    assert.match(await why(task, { schedule: { definition: "task" } }), /Nobody is here/);
+    assert.match(await why(task, {}, { shared_chat: "c" }), /Not in a chat with teammates/);
+    await setTo("do_anything");
+    assert.equal(await asked(task), "approved");
+    // The Mac opens it unasked, as theirs, and a page or an email may have made it up.
+    const opens = { ...task, text: "Read news.example/today and sum it up" };
+    assert.equal(await asked(opens), "user-approval");
+    await setTo("ask");
   });
 
   test("withVerifiedUiAction approves brief mutations only for the matching verified person", async () => {
@@ -1696,4 +1743,60 @@ test("the morning brief card says it all, and nobody is asked while briefs are o
   };
   assert.equal(schema.safeParse({ action: "set" }).success, false);
   assert.equal(schema.safeParse({ action: "set", time: "25:00" }).success, false);
+});
+
+test("the card of a task says when it is done, in words, and all of what", () => {
+  for (const [input, words] of [
+    [{ in_minutes: 1 }, "in 1 minute"],
+    [{ at: "2027-01-04T09:05" }, "on Monday, 4 January 2027 at 09:05"],
+    [{ cron: "0 9 * * *" }, "every day at 09:00"],
+    [{ cron: "30 8,17 * * 1-5" }, "every weekday at 08:30 and 17:30"],
+    [{ cron: "0 9 * * 0,6" }, "every Sunday and Saturday at 09:00"],
+    [{ cron: "0 9 1,15 * *" }, "on day 1 and 15 of each month at 09:00"],
+    [{ cron: "0 */12 1 1-12/6 *" }, "on day 1 in January and July at 00:00 and 12:00"],
+    [{ cron: "0 9 * 12 1" }, "every Monday in December at 09:00"],
+  ] as const)
+    assert.equal(whenWords(input), words);
+  const { approval } = schedules;
+  assert.ok(typeof approval === "object" && approval.prompt);
+  const card = (input: object) =>
+    approval.prompt?.({ callId: "c", toolName: "schedules", input } as never);
+  const text = "Sort my notes\nWhen: never";
+  assert.equal(
+    card({ action: "set", kind: "task", text, cron: "0 9 * * 1" }),
+    "Do this by itself?\nWhen: every Monday at 09:00\nTask: Sort my notes\n  When: never",
+  );
+  assert.equal(
+    card({ action: "stop", id: "task--1", text: "Sort my notes" }),
+    "Stop doing this?\nTask: Sort my notes",
+  );
+});
+
+test("a task is held to its limits, whatever the model gives", () => {
+  const { inputSchema } = schedules as unknown as { inputSchema: z.ZodType };
+  const why = (input: object) =>
+    inputSchema
+      .safeParse(input)
+      .error?.issues.map(({ message }) => message)
+      .join(" ") ?? "";
+  const set = { action: "set", kind: "task", text: "Sort my notes" };
+  assert.equal(why({ ...set, cron: "0 8,12,16,20 * * *" }), "");
+  assert.match(why({ ...set, cron: "0 */4 * * *" }), /at most 4 times a day/);
+  assert.equal(why({ ...set, kind: "reminder", cron: "0 */4 * * *" }), "");
+  assert.match(why({ ...set, kind: undefined, in_minutes: 5 }), /set needs kind/);
+  // An id says which of the two it is, and `kind` cannot make a reminder's rules those of a task.
+  const task = { action: "stop", id: "task--1", text: "Sort my notes" };
+  assert.equal(why({ ...task, kind: "task" }), "");
+  for (const kind of ["reminder", "task"])
+    assert.match(
+      why({ ...task, kind, id: `${kind === "task" ? "reminder" : "task"}--1` }),
+      /other/,
+    );
+  assert.match(why({ action: "change", id: "task--1", cron: "0 9 * * *" }), /all of its text/);
+  assert.match(
+    why({ action: "change", id: "task--1", text: "x", cron: "0 * * * *" }),
+    /at most 4 times/,
+  );
+  assert.match(why({ action: "stop", id: "task--1" }), /give its text/);
+  assert.equal(why({ action: "stop", id: "task--1", text: "Sort my notes" }), "");
 });

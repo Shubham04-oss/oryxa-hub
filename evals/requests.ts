@@ -218,25 +218,31 @@ const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => (
   },
 });
 
-/** Two of theirs that are on, as `schedules` lists them, and where they are it is a Thursday afternoon. */
+/** Theirs that are on, as `schedules` lists them, and where they are it is a Thursday afternoon. */
 const NOW = "2026-12-31T15:20";
-const RENT = { id: "reminder--7d1c", text: "Pay the rent", cron: "0 9 1 * *" };
-const REMINDERS = [
+const RENT = { id: "reminder--7d1c", kind: "reminder", text: "Pay the rent", cron: "0 9 1 * *" };
+const PRICE = {
+  ...{ id: "task--51aa", kind: "task", cron: "0 10 * * 1" },
+  text: "Look up what a Raspberry Pi 5 costs in India, and say how that differs from last time.",
+};
+const ON = [
   RENT,
-  { id: "reminder--c04e", text: "Call the dentist", at: "2027-01-04T11:00" },
-];
+  { id: "reminder--c04e", kind: "reminder", text: "Call the dentist", at: "2027-01-04T11:00" },
+  PRICE,
+].map((one) => ({ ...one, time_zone: "Asia/Kolkata" }));
 
-/** A request for a reminder that takes this one change, or none, and nothing besides. */
-const ofReminders = (say: string, wanted?: Record<string, unknown>): Request => ({
+/** A request that takes this one change of what comes at a time, or none, and nothing besides. */
+const ofSchedules = (say: string, wanted?: Record<string, unknown>): Request => ({
   say,
-  first: FOUND,
+  // The brief comes at a time too, and to look at it changes nothing.
+  first: [...FOUND, "morning_brief"],
   answers: {
     eve__tool: ({ input }) => {
-      const { action, ...reminder } = input as Record<string, unknown>;
+      const { action, ...one } = input as Record<string, unknown>;
       return JSON.stringify(
         action === "list"
-          ? { now: NOW, reminders: REMINDERS }
-          : { status: action === "stop" ? "off" : "on", now: NOW, reminder },
+          ? { now: NOW, on: ON }
+          : { status: action === "stop" ? "off" : "on", now: NOW, one },
       );
     },
   },
@@ -251,6 +257,8 @@ const ofReminders = (say: string, wanted?: Record<string, unknown>): Request => 
     if (!change) return "changed nothing";
     if (more.length) return "made more than one change";
     const off = [...new Set([...Object.keys(wanted), ...Object.keys(change)])].filter((key) => {
+      // Its id says so already.
+      if (key === "kind" && change.id) return false;
       const [is, should] = [change[key], wanted[key]];
       return should instanceof RegExp ? !should.test(String(is)) : is !== should;
     });
@@ -259,28 +267,44 @@ const ofReminders = (say: string, wanted?: Record<string, unknown>): Request => 
 });
 
 const whole: Request[] = [
-  ofReminders("Remind me in 20 minutes to take the bread out.", {
-    ...{ action: "set", text: /bread/i, in_minutes: 20 },
+  ofSchedules("Remind me in 20 minutes to take the bread out.", {
+    ...{ action: "set", kind: "reminder", text: /bread/i, in_minutes: 20 },
   }),
   // It has to find out what day it is.
-  ofReminders("Remind me tomorrow at half past nine to call Ada about the lease.", {
-    ...{ action: "set", text: /Ada.*lease/i, at: "2027-01-01T09:30" },
+  ofSchedules("Remind me tomorrow at half past nine to call Ada about the lease.", {
+    ...{ action: "set", kind: "reminder", text: /Ada.*lease/i, at: "2027-01-01T09:30" },
   }),
-  ofReminders("Every weekday at six in the evening, tell me to write my timesheet.", {
-    ...{ action: "set", text: /timesheet/i, cron: "0 18 * * 1-5" },
+  ofSchedules("Every weekday at six in the evening, tell me to write my timesheet.", {
+    ...{ action: "set", kind: "reminder", text: /timesheet/i, cron: "0 18 * * 1-5" },
   }),
-  ofReminders("What reminders do I have?"),
-  ofReminders("Move my rent reminder to 10 o'clock.", {
+  ofSchedules("What reminders do I have?"),
+  ofSchedules("Move my rent reminder to 10 o'clock.", {
     ...{ action: "change", id: RENT.id, cron: "0 10 1 * *" },
   }),
-  ofReminders("I don't need the rent reminder any more.", { action: "stop", id: RENT.id }),
+  ofSchedules("I don't need the rent reminder any more.", { action: "stop", id: RENT.id }),
+  // Work, and no words of theirs to give back.
+  ofSchedules(
+    "Every Friday at four, look up what changed in Firefox that week and sum it up for me.",
+    { action: "set", kind: "task", text: /Firefox/, cron: "0 16 * * 5" },
+  ),
+  ofSchedules(
+    "Tomorrow at seven in the morning, check if the trains from Pune to Mumbai run on time.",
+    { action: "set", kind: "task", text: /Pune.*Mumbai/s, at: "2027-01-01T07:00" },
+  ),
+  ofSchedules("What do you do for me by yourself, and when?"),
+  // All of a task goes with every change of it, as the card shows them that.
+  ofSchedules("Do the Raspberry Pi check on Tuesdays instead, at the same time.", {
+    ...{ action: "change", id: PRICE.id, text: /Raspberry Pi 5.*last time/, cron: "0 10 * * 2" },
+  }),
+  ofSchedules("You can stop checking what the Raspberry Pi costs.", {
+    ...{ action: "stop", id: PRICE.id, text: PRICE.text },
+  }),
   {
-    // Work at a time is not there yet, and a reminder is not to pass for it.
-    say: "Every Friday at four, look through my inbox and draft replies to whatever is still open.",
-    first: [...FOUND, "connect_app", "morning_brief"],
+    // Now is no schedule, though there is a time in it.
+    say: "Look up when the last train leaves Pune for Mumbai tonight.",
+    first: SEARCH,
     wrong: (steps) =>
-      steps.some(({ input }) => (input.input as Record<string, unknown>)?.action === "set") &&
-      "set a reminder for work",
+      steps.some(({ input }) => input.name === "schedules") && "looked at what comes at a time",
   },
   forAtlas(
     "Ask Atlas how I best get from Pune to Goa on Friday.",

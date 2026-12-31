@@ -108,13 +108,13 @@ test("another agent's work is given to that one, once, with all it has to know",
     assert.ok(wrong(/^Ask Atlas/, ...steps), JSON.stringify(steps));
 });
 
-test("a reminder is the one they asked for, at its time, and only that", () => {
+test("a reminder or a task is the one they asked for, at its time, and only that", () => {
   const schedules = (input: object): Step => ({
     ...{ tool: "eve__tool", input: { name: "schedules", input } },
   });
   const brief = (action: string): Step => ({ tool: "morning_brief", input: { action } });
   const list = schedules({ action: "list" });
-  const bread = { action: "set", text: "Take the bread out", in_minutes: 20 };
+  const bread = { action: "set", kind: "reminder", text: "Take the bread out", in_minutes: 20 };
   assert.ok(!wrong(/bread/, schedules(bread)));
   assert.ok(!wrong(/bread/, list, schedules(bread)));
   assert.ok(wrong(/bread/, list), "changed nothing");
@@ -127,6 +127,10 @@ test("a reminder is the one they asked for, at its time, and only that", () => {
   const stop = { action: "stop", id: "reminder--7d1c" };
   assert.ok(!wrong(/need the rent/, list, schedules(stop)));
   assert.ok(wrong(/need the rent/, list, schedules({ ...stop, id: "reminder--c04e" })), "other");
-  assert.ok(!wrong(/^Every Friday at four/, list));
-  assert.ok(wrong(/^Every Friday at four/, schedules({ ...bread, cron: "0 16 * * 5" })));
+  const friday = { action: "set", text: "What changed in Firefox?", cron: "0 16 * * 5" };
+  assert.ok(!wrong(/^Every Friday at four/, schedules({ ...friday, kind: "task" })));
+  assert.ok(wrong(/^Every Friday at four/, schedules({ ...friday, kind: "reminder" })), "work");
+  const tuesday = { action: "change", id: "task--51aa", cron: "0 10 * * 2" };
+  assert.ok(wrong(/on Tuesdays/, list, schedules(tuesday)), "without its words");
+  assert.ok(wrong(/last train/, list));
 });

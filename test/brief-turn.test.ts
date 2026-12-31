@@ -270,6 +270,37 @@ describe("a morning brief", needsDatabase, () => {
     return until("the tool's answer", () => answers[had]);
   };
 
+  type Told = {
+    id: string;
+    kind: string;
+    text: string;
+    at?: string;
+    cron?: string;
+    quiet?: string;
+  };
+  type Answer = { status?: string; reason?: string; now: string; one: Told; on: Told[] };
+  /** What the agent's tool for reminders and tasks answers. */
+  const schedules = async (input: object) => {
+    const answer = JSON.parse(await ask({ tool: "eve__tool", name: "schedules", input })) as string;
+    return (answer.startsWith("{") ? JSON.parse(answer) : { reason: answer }) as Answer;
+  };
+  /** What a clock puts on the queue at its time. */
+  const tickOf = (clock: (typeof clocks)[number] | undefined, minutesAgo: number) =>
+    (clock?.Target.Input ?? "").replace(
+      "<aws.scheduler.scheduled-time>",
+      new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
+    );
+  /** A chat as the web app draws it. */
+  const drawn = async (session: string) => {
+    const facts = [];
+    const { sessions: kept } = new Client({ baseUrl: url, headers });
+    for await (const fact of kept.attach(session).stream({ follow: false })) facts.push(fact);
+    return conversationOf(facts).messages.map(({ role, parts }) => [
+      role,
+      parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
+    ]);
+  };
+
   test("asked for in a chat, it comes once, also after a restart", async (t) => {
     t.after(() => t.passed || console.error(said));
     url = await start();
@@ -389,14 +420,7 @@ describe("a morning brief", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
     await db.superuser("delete from inbox_item");
     // Its chat, as the web app draws it: the hub's orders are nobody's message.
-    const facts = [];
-    const { sessions: kept } = new Client({ baseUrl: url, headers });
-    for await (const fact of kept.attach(brief.session).stream({ follow: false })) facts.push(fact);
-    const drawn = conversationOf(facts).messages.map(({ role, parts }) => [
-      role,
-      parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
-    ]);
-    assert.deepEqual(drawn, [
+    assert.deepEqual(await drawn(brief.session), [
       ["user", title],
       ["assistant", "- Two invoices are due\n- Reply to Grace"],
     ]);
@@ -525,38 +549,24 @@ describe("a morning brief", needsDatabase, () => {
     await stop();
     url = await start();
     assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
-    type Told = { id: string; text: string; at?: string; cron?: string; quiet?: string };
-    type Answer = {
-      status?: string;
-      reason?: string;
-      now: string;
-      reminder: Told;
-      reminders: Told[];
-    };
-    const parsed = (answer: string) => {
-      const said = JSON.parse(answer) as string;
-      return (said.startsWith("{") ? JSON.parse(said) : { reason: said }) as Answer;
-    };
-    const reminders = async (input: object) =>
-      parsed(await ask({ tool: "eve__tool", name: "schedules", input }));
-    const daily = { action: "set", text: "Call Ada", cron: "0 9 * * *" };
+    const daily = { action: "set", kind: "reminder", text: "Call Ada", cron: "0 9 * * *" };
 
     // Nine is nowhere without a place, but in ten minutes is the same moment everywhere.
     await db.superuser("update person set time_zone = null");
     await db.superuser("update profile set quiet_start = null, quiet_end = null");
-    assert.match((await reminders(daily)).reason ?? "", /time zone is not known/);
+    assert.match((await schedules(daily)).reason ?? "", /time zone is not known/);
     // On an agent that asks before a change: a reminder takes no card.
     await db.superuser("update agent set permission = 'ask'");
     const soon = clocks.length;
-    const tea = await reminders({ action: "set", text: "Tea", in_minutes: 10 });
+    const tea = await schedules({ action: "set", kind: "reminder", text: "Tea", in_minutes: 10 });
     const inMinutes = Date.parse(
       `${/at\((.*)\)/.exec(clocks[soon]?.ScheduleExpression ?? "")?.[1]}Z`,
     );
-    assert.ok(Math.abs(inMinutes - Date.now() - 10.5 * 60_000) <= 31_000, tea.reminder.at);
+    assert.ok(Math.abs(inMinutes - Date.now() - 10.5 * 60_000) <= 31_000, tea.one.at);
 
     await db.superuser("update person set time_zone = 'Asia/Kolkata'");
     await db.superuser("update profile set quiet_start = '22:00', quiet_end = '08:00'");
-    const { now, reminders: listed } = await reminders({ action: "list" });
+    const { now, on: listed } = await schedules({ action: "list" });
     const here = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 16);
     assert.ok([here(Date.now()), here(Date.now() - 60_000)].includes(now), now);
     assert.deepEqual(
@@ -568,32 +578,34 @@ describe("a morning brief", needsDatabase, () => {
       [{ ...daily, cron: "0,30 9 * * *" }, /at most hourly/],
       [{ ...daily, cron: "0 25 * * *" }, /hour value 25/],
       [{ ...daily, at: "2027-03-01T09:00" }, /Only one of/],
-      [{ action: "set", text: "Late", at: now }, /has passed/],
-      [{ action: "set", text: "Never", at: "2027-02-30T09:00" }, /calendar date/],
+      [{ ...daily, cron: undefined, at: now }, /has passed/],
+      [{ ...daily, cron: undefined, at: "2027-02-30T09:00" }, /calendar date/],
       [{ action: "stop", id: "reminder--of-somebody" }, /Call list/],
     ] as const;
     for (const [input, why] of refusals) {
-      const { status, reason = "" } = await reminders(input);
+      const { status, reason = "" } = await schedules(input);
       assert.notEqual(status, "on");
       assert.match(reason, why);
     }
     // It may come in their quiet hours, and says how.
-    const late = await reminders({ action: "set", text: "Lights", at: "2027-03-01T23:00" });
-    assert.match(late.reminder.quiet ?? "", /22:00 and 08:00 it comes without/);
+    const late = await schedules({
+      ...{ action: "set", kind: "reminder", text: "Lights", at: "2027-03-01T23:00" },
+    });
+    assert.match(late.one.quiet ?? "", /22:00 and 08:00 it comes without/);
     for (const [cron, isQuiet] of [
       ["0 9-21/4 * * 1-5", false],
       ["0 8,22 1 * *", true],
       ["30 */6 * * *", true],
       ["59 19/3 * * 0", true],
     ] as const) {
-      const { reminder } = await reminders({ action: "change", id: late.reminder.id, cron });
-      assert.deepEqual([reminder.cron, Boolean(reminder.quiet)], [cron, isQuiet]);
+      const { one } = await schedules({ action: "change", id: late.one.id, cron });
+      assert.deepEqual([one.cron, Boolean(one.quiet)], [cron, isQuiet]);
     }
-    const once = { action: "change", id: late.reminder.id, at: "2027-03-01T23:00" };
-    assert.equal((await reminders(once)).reminder.at, once.at);
+    const once = { action: "change", id: late.one.id, at: "2027-03-01T23:00" };
+    assert.equal((await schedules(once)).one.at, once.at);
 
     const had = clocks.length;
-    const set = await reminders(daily);
+    const set = await schedules(daily);
     assert.equal(set.status, "on");
     const clock = clocks[had];
     assert.equal(clock?.ScheduleExpression, "cron(0 9 * * ? *)");
@@ -605,11 +617,7 @@ describe("a morning brief", needsDatabase, () => {
     await stop();
     url = await start();
     const model = asked.length;
-    const tick = (minutesAgo: number) =>
-      (clock?.Target.Input ?? "").replace(
-        "<aws.scheduler.scheduled-time>",
-        new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
-      );
+    const tick = (minutesAgo: number) => tickOf(clock, minutesAgo);
     type Chat = {
       id: string;
       session_id: string;
@@ -621,20 +629,11 @@ describe("a morning brief", needsDatabase, () => {
       db.superuser<Chat>(
         `select * from conversation where last_summary like '${REMINDER}%' order by created_at`,
       );
-    const { sessions: kept } = new Client({ baseUrl: url, headers });
-    const drawn = async ({ session_id }: Chat) => {
-      const facts = [];
-      for await (const fact of kept.attach(session_id).stream({ follow: false })) facts.push(fact);
-      return conversationOf(facts).messages.map(({ role, parts }) => [
-        role,
-        parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
-      ]);
-    };
     const first = tick(0);
     queue.push(first);
     const chat = await until("the reminder", async () => (await chats())[0]);
     assert.deepEqual([chat.title, chat.kind], ["Call Ada", "chat"]);
-    assert.deepEqual(await drawn(chat), [["assistant", `${REMINDER} Call Ada`]]);
+    assert.deepEqual(await drawn(chat.session_id), [["assistant", `${REMINDER} Call Ada`]]);
     const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
     const { unseen } = frame as { unseen: { conversationId: string }[] };
     const mark = unseen.find(({ conversationId }) => conversationId === chat.id);
@@ -643,12 +642,12 @@ describe("a morning brief", needsDatabase, () => {
     await db.superuser("update agent set paused_at = null");
 
     // The next one goes in the same chat, under the words it has by then. The first, given again, does not.
-    const worded = await reminders({
+    const worded = await schedules({
       action: "change",
-      id: set.reminder.id,
+      id: set.one.id,
       text: " Call   Grace ",
     });
-    assert.partialDeepStrictEqual(worded.reminder, { text: "Call Grace", cron: "0 9 * * *" });
+    assert.partialDeepStrictEqual(worded.one, { text: "Call Grace", cron: "0 9 * * *" });
     const taken = deleted;
     queue.push(first, tick(3 * 24 * 60));
     await until("both to be taken off the queue", () => deleted === taken + 2);
@@ -660,7 +659,7 @@ describe("a morning brief", needsDatabase, () => {
     assert.deepEqual([again.id, again.title], [chat.id, "Call Grace"]);
     const due = new Date(Date.now() - 3 * 24 * 3_600_000 + 5.5 * 3_600_000);
     const day = due.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-    const [, [, second = ""] = []] = await drawn(chat);
+    const [, [, second = ""] = []] = await drawn(chat.session_id);
     assert.ok(second.startsWith(`${REMINDER} Call Grace\n\nLate: it was due at `), second);
     assert.ok(second.endsWith(`on ${day}.`), second);
 
@@ -678,23 +677,23 @@ describe("a morning brief", needsDatabase, () => {
     assert.equal(moves.at(-1)?.ScheduleExpressionTimezone, "America/New_York");
 
     // Twenty and no more, also of several at once.
-    const { reminders: on } = await reminders({ action: "list" });
+    const { on } = await schedules({ action: "list" });
     assert.equal(on.length, 3);
     const more = Array.from({ length: 19 }, (_, n) => ({
       ...{ tool: "eve__tool", name: "schedules" },
-      input: { action: "set", text: `No. ${n}`, cron: `${n} 9 * * *` },
+      input: { action: "set", kind: "reminder", text: `No. ${n}`, cron: `${n} 9 * * *` },
     }));
     await ask(more);
-    const full = await reminders({ action: "list" });
-    assert.equal(full.reminders.length, 20);
-    assert.match((await reminders(daily)).reason ?? "", /20 reminders are on/);
-    assert.equal((await reminders({ action: "stop", id: set.reminder.id })).status, "off");
-    assert.equal((await reminders({ action: "list" })).reminders.length, 19);
+    const full = await schedules({ action: "list" });
+    assert.equal(full.on.length, 20);
+    assert.match((await schedules(daily)).reason ?? "", /20 are on/);
+    assert.equal((await schedules({ action: "stop", id: set.one.id })).status, "off");
+    assert.equal((await schedules({ action: "list" })).on.length, 19);
     // Stopped, it comes no more, though a tick was on its way.
     const gone = deleted;
     queue.push(tick(1));
     await until("the last to be taken off the queue", () => deleted > gone);
-    assert.equal((await drawn(chat)).length, 2);
+    assert.equal((await drawn(chat.session_id)).length, 2);
     assert.ok(asked.slice(model).every((body) => !body.includes("Reminder:")));
 
     // They answer in its chat, and whoever answers has read it.
@@ -736,8 +735,170 @@ describe("a morning brief", needsDatabase, () => {
     });
     assert.ok(other);
     assert.deepEqual(
-      [other.title, await drawn(other)],
+      [other.title, await drawn(other.session_id)],
       ["Call Grace", [["assistant", `${REMINDER} Call Grace`]]],
     );
+  });
+
+  test("a task is done on their Mac, by itself, in a chat of its own", async (t) => {
+    t.after(() => t.passed || console.error(said));
+    await stop();
+    url = await start();
+    assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
+    await db.superuser("delete from inbox_item");
+    await db.superuser("update schedule set removed_at = now()");
+    await db.superuser("update agent set permission = 'ask', paused_at = null");
+    // Noon wherever they are, whenever this runs.
+    const east = 12 - new Date().getUTCHours();
+    const zone = `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
+    await db.superuser(`update person set time_zone = '${zone}'`);
+    await db.superuser(
+      `insert into profile (person_id, org_id, quiet_start, quiet_end)
+         select id, org_id, '22:00', '08:00' from person
+       on conflict (person_id) do update set quiet_start = '22:00', quiet_end = '08:00'`,
+    );
+    const daily = { action: "set", kind: "task", text: "Sort my notes", cron: "0 11 * * *" };
+
+    // Work with nobody there: the hub holds how often, and when, before anyone is asked for a yes.
+    for (const [input, why] of [
+      [{ ...daily, cron: "0 9-13 * * *" }, /at most 4 times a day/],
+      [{ ...daily, cron: "0 9,23 * * *" }, /23:00 is in their quiet hours, 22:00 to 08:00/],
+      [{ action: "stop", id: "task--of-somebody", text: "Sort my notes" }, /Call list/],
+    ] as const)
+      assert.match((await schedules(input)).reason ?? "", why);
+    assert.equal((await db.superuser("select 1 from inbox_item")).length, 0);
+
+    // On an agent that asks before a change it takes their yes, and the card says what to.
+    const had = clocks.length;
+    const setting = schedules(daily);
+    const card = await until("the card", async () => {
+      const inbox = await fetch(`${url}/eve/v1/hub/inbox`, { headers });
+      return ((await inbox.json()) as { open: { id: string; prompt: string }[] }).open[0];
+    });
+    assert.match(
+      card.prompt,
+      /Do this by itself\?\nWhen: every day at 11:00\nTask: .*Sort my notes/,
+    );
+    assert.equal(clocks.length, had);
+    const yes = await fetch(`${url}/eve/v1/hub/inbox/${card.id}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ optionId: "approve" }) },
+    });
+    assert.equal(yes.status, 200);
+    const { one: set } = await setting;
+    assert.partialDeepStrictEqual(set, { kind: "task", text: "Sort my notes", cron: "0 11 * * *" });
+    const clock = clocks[had];
+    // Ids only, as for a brief.
+    assert.doesNotMatch(JSON.stringify(clock), /Sort my notes/);
+
+    // A hub that has just started, and their Mac away: each time waits, and our cloud's model is not asked.
+    await stop();
+    url = await start();
+    const model = asked.length;
+    const tick = (minutesAgo: number) => tickOf(clock, minutesAgo);
+    const statuses = async () =>
+      (
+        await db.superuser<{ status: string }>(
+          `select o.status from schedule_occurrence o join schedule s on s.id = o.schedule_id
+            where s.collection = 'task' order by o.scheduled_at`,
+        )
+      ).map(({ status }) => status);
+    let taken = deleted;
+    queue.push(tick(180), tick(60));
+    await until("both to be taken off the queue", () => deleted === taken + 2);
+    assert.deepEqual(await statuses(), ["waiting", "waiting"]);
+
+    // The Mac app opens: once, however many were missed, and it says when it was due.
+    const mac = await macOn(url);
+    const first = await until("the task on their Mac", () => mac.turns()[0]);
+    assert.deepEqual([first.app, first.alone, first.work], ["claude", true, undefined]);
+    const due = new Date(Date.now() + (east - 1) * 3_600_000).toISOString().slice(11, 13);
+    assert.match(
+      first.text.slice(first.text.indexOf("Sort my notes")),
+      new RegExp(`^Sort my notes\n\nLate: it was due at ${due}:\\d\\d\\.$`),
+    );
+    assert.match(JSON.stringify([first.text, first.history]), /Nobody is there: ask nothing/);
+    // Nobody is there to answer one.
+    assert.doesNotMatch(JSON.stringify(first.tools), /"name":"ask_question"/);
+    await mac.say(first, "Sorted 12 notes.");
+    type Chat = { id: string; session_id: string; title: string; kind: string; agent_id: string };
+    const chats = () =>
+      db.superuser<Chat>(
+        "select * from conversation where title = 'Sort my notes' order by created_at",
+      );
+    const frameHas = async (id: string) => {
+      const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
+      const { unseen } = frame as { unseen: { conversationId: string }[] };
+      return unseen.find(({ conversationId }) => conversationId === id);
+    };
+    const [chat] = await chats();
+    assert.ok(chat);
+    const mark = await until("its dot", () => frameHas(chat.id));
+    assert.partialDeepStrictEqual(mark, { failed: false, long: true, reminder: false });
+    assert.deepEqual(await statuses(), ["skipped_missed", "dispatched"]);
+
+    // On time it is not late, and goes on in the same chat. Given again, it is not done twice.
+    const second = tick(0);
+    queue.push(second, second);
+    const next = await until("the next one", () => mac.turns()[1]);
+    assert.deepEqual([next.alone, next.text.split("\n").at(-1)], [true, "Sort my notes"]);
+    await mac.say(next, "Nothing new.");
+    taken = deleted;
+    queue.push(second);
+    await until("the repeat to be taken off the queue", () => deleted > taken);
+    assert.equal(mac.turns().length, 2);
+    assert.equal((await chats()).length, 1);
+    assert.deepEqual(await drawn(chat.session_id), [
+      ["user", `Sort my notes\n\n${first.text.split("\n").at(-1)}`],
+      ["assistant", "Sorted 12 notes."],
+      ["user", "Sort my notes"],
+      ["assistant", "Nothing new."],
+    ]);
+
+    // What they write there themselves is no scheduled work: they are here, and can be asked.
+    const wrote = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
+      method: "POST",
+      headers: { ...headers, "x-oryxa-mac": "a1".repeat(32), "x-oryxa-seat": "claude" },
+      body: JSON.stringify({ message: "Which ones?" }),
+    });
+    assert.equal(wrote.status, 202);
+    const theirs = await until("their message", () => mac.turns()[2]);
+    assert.deepEqual([theirs.alone, theirs.text], [undefined, "Which ones?"]);
+    // While that chat is at work the next one comes in another, as the agent it was set with, on its plan.
+    const [helper] = await db.superuser<{ id: string }>(
+      `insert into agent (org_id, person_id, kind, name)
+         select org_id, id, 'specialist', 'Notes' from person returning id`,
+    );
+    await db.superuser(
+      `update schedule set payload = jsonb_set(jsonb_set(payload, '{envelope,payload,app}', '"codex"'),
+                                               '{envelope,payload,agent}', '"${helper?.id}"')
+        where collection = 'task' and removed_at is null`,
+    );
+    queue.push(tick(-1));
+    const other = await until("one in another chat", () => mac.turns()[3]);
+    assert.deepEqual([other.app, other.alone], ["codex", true]);
+    assert.equal((await chats())[1]?.agent_id, helper?.id);
+    await mac.say(other, "All in order.");
+    await mac.say(theirs, "The old ones.");
+    await mac.leave();
+    assert.ok(asked.slice(model).length === 0, "our cloud's model costs the owner money");
+
+    // Ten and no more, also of several at once.
+    await db.superuser("update agent set permission = 'do_anything'");
+    await ask(
+      Array.from({ length: 11 }, (_, n) => ({
+        ...{ tool: "eve__tool", name: "schedules" },
+        input: { ...daily, text: `No. ${n}` },
+      })),
+    );
+    assert.equal((await schedules({ action: "list" })).on.length, 10);
+    assert.match((await schedules(daily)).reason ?? "", /10 tasks are on/);
+    assert.equal((await schedules({ ...daily, kind: "reminder" })).status, "on");
+    // To stop one they are shown its words, so those have to be right.
+    const stop1 = { action: "stop", id: set.id };
+    assert.match(
+      (await schedules({ ...stop1, text: "Something else" })).reason ?? "",
+      /another text/,
+    );
+    assert.equal((await schedules({ ...stop1, text: "Sort my notes" })).status, "off");
   });
 });

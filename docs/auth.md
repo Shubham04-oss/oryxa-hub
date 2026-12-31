@@ -25,7 +25,7 @@ made to keep the plan whole; the owner can overturn any of them.
 | --- | --- | --- |
 | A person in the web app | `principalType: "user"`, `principalId`: their person id, authenticator `workos` | Attributes `org_id`, `person_id` and `role`, from the sealed session's verified token and our database (section 3.2) |
 | A person in Slack | `principalType: "user"`, `principalId: "slack:<team>:<user>"`, authenticator `slack-webhook` | We add `org_id`, `person_id` and `role` as attributes. Slack is postponed |
-| A scheduled run (the brief, a reminder) | The person who created the schedule | Their access is checked again each time it fires |
+| A scheduled run (the brief, a reminder, a task) | The person who created the schedule | Their access is checked again each time it fires |
 | An operator | `principalType: "service"`, from a short-lived signed token | For debugging only |
 | An event consumer | An AWS IAM role | Never talks to eve |
 | A laptop (second build) | `principalType: "service"`, tied to one person and one device | Outline in section 3.9 |
@@ -331,6 +331,12 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   runs as it comes, and its `auth` has no `mac_seat`. A page that talks an agent into setting one can at worst
   have it say something, up to the limits the hub holds; what the Mac is later told of it stands as an
   earlier reply of the agent, never as the person's words.
+- A task is work that later runs as the person's own words, with nobody there, so to set, change or stop one
+  follows the level like any change (`request` in `agent/tools/schedules.ts`). As with a brief's focus, one
+  with a web address takes their yes on `do_anything` too. The card names a task by its text, which has to be
+  the real one: the hub refuses a stop with another before it asks. The run itself can do no more than a
+  brief's. Its `auth` has the `mac_seat` and the agent that the hub wrote down as it was set, never what the
+  model said, and that agent's own level holds. A scheduled run sets, changes and stops none.
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only
   `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
   headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked

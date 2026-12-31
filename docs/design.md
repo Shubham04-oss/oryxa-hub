@@ -556,7 +556,7 @@ newest 10 items of their Inbox go beside it in eve's `context`, the items as JSO
 because they can quote what somebody else wrote. The Mac gets the orders with the person's message, and
 the items as somebody else's words, whose web addresses it does not open unasked. After every save of a profile, from Settings or by
 `change_profile`, `moveToTimeZone` sets the brief's clock to the person's time zone, at the hour it
-had, and those of the reminders that repeat. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
+had, and those of the reminders and tasks that repeat. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
 again makes up for it.
 
 **Reminders (ORY-427).** "Remind me at five to call Ada": at that time the hub posts the person's own words
@@ -569,7 +569,7 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
   It refuses in a chat that people share, and a scheduled run can only list. It says the time where they are
   with every answer, as a model knows no clock.
 - **When:** in so many minutes, once at a time, or again and again by a cron of five fields.
-- **The hub holds the limits:** 20 on at once, each at most once an hour, 500 characters.
+- **The hub holds the limits:** 20 on at once, tasks among them, each at most once an hour, 1,000 characters.
 - **One chat each,** for as long as it is on. Its name follows its words. They can write there as in any
   chat, to the agent it was set with, and that agent then knows what it said. While that chat is at work, or
   waits for their answer, the reminder comes in a new one **(call)**: there it could wait for good.
@@ -586,6 +586,28 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 eve lets a schedule's run begin only new sessions, whatever the address, so a reminder could not come back to
 its chat. The hub's own channel can: the warm-up route hands its `from` over (`keepChannel` and `hubChannel`
 in `agent/lib/scheduler.ts`). An eve upgrade strands that chat like any, and the next one begins another.
+
+**Tasks (ORY-427).** "Every Friday at four, look up what changed in Firefox": work at a time, which the
+person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The same tool has them, as `kind:
+"task"`, and each has a chat of its own as a reminder does. The owner agreed to these on 31 December:
+
+- **It runs like a brief:** on their Mac, never on the cloud's model, `alone`, and what needs a yes is
+  refused and said at the end. It waits while the Mac app is closed.
+- **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. And as the agent it
+  was set with. A removed agent's go to the main one, as its chats do; one that is off does none.
+- **It takes a yes** as any change does: on "ask first" to set, change or stop one, and with a web address in
+  it always ([auth.md](auth.md), section 3.4). The card shows all of its text and its time in words, so a
+  change of one brings both, and to stop one the agent has to have its text right.
+- **The hub holds the limits:** 10 of the 20, and at most 4 times a day.
+- **Not in quiet hours.** One cannot be set for a time in them, and one that comes in them, as they were
+  changed later, is `skipped_quiet`.
+- **Missed, it runs once** when the app opens, however many times it was due, and says when that was. Unlike a
+  brief it is not only for its own day. Opened in quiet hours, it waits for their end.
+- **Its chat is told as done** however short the turn was, as nobody was there to see it.
+
+It is sent to the chat's address and not to its session, as eve takes only the first for scheduled work: the
+approvals and `alone` go by that. What the person writes there later is no scheduled work, and they are asked
+as ever.
 
 ## 9. The person's cloud computer and browser
 
