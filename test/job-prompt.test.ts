@@ -284,6 +284,39 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     }
   });
 
+  it("words sent before a card opens are no answer to it either", async () => {
+    const { session } = await jobs.main();
+    const [[form] = []] = CARDS;
+    assert.ok(form);
+    const early = async (prompt: MacPrompt, words: string, seat: "claude" | "cloud") => {
+      const step = await jobs.asks("Look at my bank");
+      assert.equal((await jobs.hub.write(session, words, seat)).status, 202);
+      const call = `early-${seat}`;
+      assert.equal(await jobs.mac.tell(step, [{ type: "prompt", call, text: TOWN, prompt }]), 200);
+      return call;
+    };
+    const outcomeOf = (call: string) =>
+      JSON.stringify(
+        jobs.mac.downs.filter((down) => down.type === "result").find((down) => down.call === call),
+      ) ?? "";
+    const filled = await early(form, "Use my other account", "claude");
+    const next = await jobs.mac.next("their words");
+    assert.equal(next.text, "Use my other account");
+    assert.doesNotMatch(outcomeOf(filled), /accept|decline/);
+    await isClosed();
+    await jobs.mac.say(next, "One moment.");
+
+    const had = jobs.hub.asked.length;
+    const planned = await early(PLAN, "yes", "cloud");
+    const asked = await until("our cloud to be asked", () => jobs.hub.asked[had]);
+    assert.doesNotMatch(asked, /Approved the plan/);
+    assert.doesNotMatch(outcomeOf(planned), /approved/);
+    await isClosed();
+    await until("the reply to be over", async () => {
+      return (await jobs.hub.drawn(session)).at(-1)?.[1] === "Done.";
+    });
+  });
+
   it("with the key, words still answer a question and a plan", async () => {
     const { session } = await jobs.main();
     const asked = await asksLive(await jobs.asks("Book a table"), QUESTION);
