@@ -941,10 +941,10 @@ export function agentCoreMemory(options: AgentCoreMemoryOptions = {}) {
             complete: () => "Saved to memory",
           },
           approval: {
-            // Nobody is there to ask for it, and what a brief reads is their apps'.
+            // Nobody is there to ask for it, and what such a run reads is their apps' or a page's.
             request: ({ session }) =>
               session.schedule
-                ? { type: "denied", reason: "A brief saves nothing to memory." }
+                ? { type: "denied", reason: "A scheduled run saves nothing to memory." }
                 : // Teammates had a hand in what it reads there, and what it saves goes to every chat.
                   sharedIn(session.auth.current)
                   ? "user-approval"

@@ -436,6 +436,11 @@ const LATE_MS = 10 * 60_000;
 export const lateSince = (due: Date, now: Date, timeZone: string | null | undefined) =>
   now.getTime() - due.getTime() > LATE_MS ? localTimeInTimeZone(due, timeZone) : undefined;
 
+/** How many minutes until the clock next shows `HH:MM` there. */
+export const minutesUntil = (time: string, now: Date, timeZone: string | null | undefined) =>
+  ((parseMinutes(time) ?? 0) - (parseMinutes(localTimeInTimeZone(now, timeZone)) ?? 0) + 1440) %
+  1440;
+
 /** Calendar date (`YYYY-MM-DD`) of `now` in the given IANA time zone (default UTC). */
 export function localDateInTimeZone(now: Date, timeZone: string | null | undefined): string {
   const zone = timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC";
@@ -1385,15 +1390,15 @@ export const hubScheduleProvider = new EventBridgeScheduleProvider({
 });
 
 /**
- * Moves the person's brief and reminders to their time zone, at the hour they had, but for a reminder that
- * comes once: that one is for a moment. After every save of a profile, not only a new zone, so a move that
+ * Moves the person's brief, reminders and tasks to their time zone, at the hour they had, but for one that
+ * comes once: that is for a moment. After every save of a profile, not only a new zone, so a move that
  * failed is made up by saving again.
  */
 export async function moveToTimeZone(person: Person): Promise<void> {
   const rows = await transaction(person, (query) =>
     query<ScheduleDbRow & { zone: string }>(
       `select s.*, p.time_zone as zone from schedule s join person p on p.id = s.person_id
-        where s.collection in ('brief', 'reminder') and s.expression_json->>'type' = 'cron'
+        where s.collection in ('brief', 'reminder', 'task') and s.expression_json->>'type' = 'cron'
           and s.removed_at is null and p.time_zone is not null`,
     ),
   );

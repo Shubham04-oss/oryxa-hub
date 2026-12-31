@@ -104,9 +104,12 @@ function put({ say, answers = {}, wrong, first }: Request) {
         run: async (input) => {
           took(tool.name, input as Step["input"]);
           // As link.ts hands on what the hub answers.
-          const wants = /remind|schedul|alarm/i.test(JSON.stringify(input))
-            ? "schedules"
-            : "manage_agents";
+          const wants =
+            /remind|schedul|alarm|recur|repeat|every|daily|weekly|later|at a time/i.test(
+              JSON.stringify(input),
+            )
+              ? "schedules"
+              : "manage_agents";
           const played = tool.name === "eve__search" ? JSON.stringify(told.found[wants]) : "Done.";
           return { output: answers[tool.name]?.(input as Step["input"]) ?? played, isError: false };
         },

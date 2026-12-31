@@ -1051,7 +1051,7 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     };
     assert.deepEqual(approval.request({ session: { schedule: { definition: "brief" } } }), {
       type: "denied",
-      reason: "A brief saves nothing to memory.",
+      reason: "A scheduled run saves nothing to memory.",
     });
     assert.equal(approval.request({ session: { auth: { current: null } } }), "not-applicable");
   });

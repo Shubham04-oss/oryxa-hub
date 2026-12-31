@@ -24,7 +24,7 @@ export const permissionOf = async (
 /** Scheduled runs have nobody present to answer an approval card. */
 export const SCHEDULED_APPROVAL_DENIED = {
   type: "denied",
-  reason: "Scheduled runs cannot pause for approval; mention what needs approval in the brief.",
+  reason: "Scheduled runs cannot pause for approval; say in your answer what needs their approval.",
 } as const;
 
 /**

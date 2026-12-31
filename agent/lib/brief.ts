@@ -261,8 +261,10 @@ export async function saveBriefTurnOutcome(input: {
       if (paused) return null;
       // Its tick is off the queue by now, so nothing tries again: this and the log are all that tell.
       await query(
+        // The second goes by the time alone, which a reminder or a task can share.
         `update schedule_occurrence set status = 'failed', updated_at = now()
-          where session_id = $1 or ($2::text is not null and execution_id = $2)`,
+          where (session_id = $1 or ($2::text is not null and execution_id = $2))
+            and schedule_id in (select id from schedule where collection = 'brief')`,
         [sessionId, occurrenceId ?? null],
       );
       console.error("brief turn failed", { session: sessionId, turn: turnId });

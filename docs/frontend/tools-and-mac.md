@@ -17,7 +17,7 @@
 | **Name, job, instructions** | Read each turn | Read from hub on window focus | Same |
 | **Profile** | Reads & changes (`change_profile`) | Reads only | Reads only |
 | **Morning brief** | Sets, changes & stops (`morning_brief`) | Same, through the hub | Same, through the hub |
-| **Reminders** | Lists, sets, changes & stops (`schedules`) | Same, through the hub | Same, through the hub |
+| **Reminders and tasks** | Lists, sets, changes & stops (`schedules`) | Same, through the hub | Same, through the hub |
 | **Memory** | Not built yet (`ORY-363`) | Off (`auto-memory` off) | Off |
 | **Built-in tools** | `web_search`, `read_page`, `browser_*`, `computer`, `change_profile` | Shell and files (on the Mac or, by the switch, the cloud computer's), web search, web fetch, questions | Shell and files (by the same switch), cached search |
 | **Connected apps / MCP** | Track B (Composio dynamic MCP) | Blocked (`strictMcpConfig: true`) | Blocked (isolated `codex/` dir) |

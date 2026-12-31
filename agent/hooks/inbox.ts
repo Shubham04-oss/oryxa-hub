@@ -112,7 +112,9 @@ export default defineHook({
           ? ctx.session.auth.current?.attributes.reminder
             ? "reminder"
             : "rest"
-          : undefined;
+          : ctx.session.schedule
+            ? "schedule"
+            : undefined;
         const over = turn(ctx.view, turnId);
         if (over?.outcome === "failed") await turnEnded(person, ctx.session.id, over);
         if (over?.outcome !== "completed") return;

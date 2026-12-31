@@ -91,7 +91,7 @@ const TOOLS: Record<string, readonly [did: string, to: string]> = {
   ask_agent: ["Gave another agent work", "give another agent work"],
   connect_app: ["Checked an app", "connect an app"],
   morning_brief: ["Changed the morning brief", "change the morning brief"],
-  schedules: ["Worked on the reminders", "work on the reminders"],
+  schedules: ["Worked on the reminders and tasks", "work on the reminders and tasks"],
 };
 
 function toolWords(tool: string): readonly [did: string, to: string] {
