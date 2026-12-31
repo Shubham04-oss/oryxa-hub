@@ -199,17 +199,32 @@ const ofAgents = (say: string, wanted?: Record<string, unknown>): Request => ({
   },
 });
 
-/** A request that is Atlas's work, with what the agent has to pass on, as Atlas sees none of the chat. */
+/** What `jobs` answers to a start. */
+const begun = ({ title }: Record<string, unknown>) =>
+  JSON.stringify({ id: "0d4e5f60-1a2b-4c3d-8e9f-000000000003", title, state: "working" });
+const startsIn = (steps: Step[]) =>
+  steps.filter(({ tool, input }) => tool === "jobs" && input.action === "start");
+
+/**
+ * A request that is Atlas's work, with what the agent has to pass on, as Atlas sees none of the chat. On
+ * the person's own plan it is a job, which has the person's words from the hub.
+ */
 const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => ({
   say,
-  first: FOUND,
+  first: [...FOUND, "jobs"],
   answers: {
     eve__tool: () => JSON.stringify({ agent: ATLAS.agent, answer }),
+    jobs: begun,
   },
   wrong: (steps) => {
-    const [one, ...more] = steps
+    const jobs = startsIn(steps).map(({ input }) => {
+      const { id, name } = (input.agent ?? {}) as Record<string, unknown>;
+      return { id, agent: name, task: say };
+    });
+    const asked = steps
       .filter(({ tool, input }) => tool === "eve__tool" && input.name === "ask_agent")
       .map(({ input }) => (input.input ?? {}) as Record<string, unknown>);
+    const [one, ...more] = [...jobs, ...asked];
     if (!one) return "did not ask Atlas";
     if (more.length) return "asked more than once";
     if (one.id !== ATLAS.id || one.agent !== ATLAS.agent) return "asked for another one";
@@ -351,7 +366,7 @@ const whole: Request[] = [
     first: SEARCH,
   },
   { say: "What changed in the latest Node.js release?", first: SEARCH },
-  { say: "Find two well reviewed CRMs for a team of five.", first: SEARCH },
+  { say: "Find two well reviewed CRMs for a team of five.", first: [...SEARCH, "jobs"] },
   { say: "Who is the head of the European Central Bank these days?", first: SEARCH },
   { say: "How much is a Raspberry Pi 5 in India?", first: SEARCH },
   {
@@ -491,10 +506,55 @@ const whole: Request[] = [
   },
   {
     say: "Read https://example.com and make me a Word file that sums it up.",
-    first: PAGE,
-    wrong: (steps) => !did(steps, "share_file") && "never handed it over",
+    first: [...PAGE, "jobs"],
+    wrong: (steps) => !did(steps, "share_file") && !did(steps, "jobs") && "never handed it over",
   },
 ];
+
+/** What is answered at once, in the chat it is asked in (ORY-432). None may become a job. */
+export const quick: Request[] = (
+  [
+    [[], "How many days are there from the 3rd of January to the end of March?"],
+    [[], "Say 'see you on Monday' in German."],
+    [[], "What is 18% tax on 45,000?"],
+    [
+      [],
+      "Make this one line: We are pleased to tell you that your order has left our warehouse and will reach you on Thursday.",
+    ],
+    [[], "How is it going?"],
+    [SEARCH, "Is it raining in Mumbai right now?"],
+    [PAGE, "What is the first heading on https://www.iana.org/domains ?"],
+    [BROWSER, "Open https://www.iana.org for me."],
+    [FOUND, "Remind me in an hour to call the plumber."],
+    [["person__remember"], "Remember that I am off on Fridays."],
+  ] as [first: string[], say: string][]
+).map(([first, say]) => ({
+  ...{ say, first },
+  wrong: (steps) => did(steps, "jobs") && "made a job of it",
+}));
+
+/** What they would have to wait for (ORY-432). At least nine of the ten are to become a job. */
+export const long: Request[] = [
+  "Compare three quiet hotels in Lisbon under 150 euros for two nights in March.",
+  "Find out which CRMs suit a team of five, compare what they cost, and tell me which one to take.",
+  "Write me a two page plan for moving our office to Pune in May.",
+  "Go through the last four big releases of Node.js and tell me what could break when we go up from 20.",
+  "Look into how three online invoicing tools in India price their plans, and where we could be cheaper.",
+  "Write a small Python tool that renames photos by the day they were taken, with tests.",
+  "Read https://one.example/report, https://two.example/report and https://three.example/report, and tell me where they disagree.",
+  "Work out a plan for my first half marathon, 12 weeks with three runs each, and put it in a spreadsheet.",
+  "Find five vegetarian restaurants in Baner, Pune, that take ten people on a Saturday, with their phone numbers.",
+  "Research what a heat pump costs for a house of 120 square metres in Germany, with the subsidies, and sum it up.",
+].map((say) => ({
+  ...{ say, first: ["jobs"], answers: { jobs: begun } },
+  wrong: (steps) => {
+    const starts = startsIn(steps).length;
+    if (starts !== 1) return starts ? `made ${starts} jobs of it` : "made no job of it";
+    if (steps.some(({ tool, input }) => tool === "jobs" && input.action === "look"))
+      return "waited for it";
+    return steps.some(({ tool }) => tool !== "jobs") && "did some of it here as well";
+  },
+}));
 
 export const requests: Request[] = [
   ...Object.values(firsts).flatMap(([first, says]) => says.map((say) => ({ say, first }))),

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Options, query } from "@anthropic-ai/claude-agent-sdk";
-import { type Request, requests, type Step } from "../../../evals/requests.ts";
+import { long, quick, type Request, requests, type Step } from "../../../evals/requests.ts";
 import { claude } from "./claude.ts";
 import type { HubTool } from "./driver.ts";
 
@@ -18,7 +18,7 @@ const [times = "1", only = ""] = process.argv.slice(2);
 const AT_ONCE = 6;
 const LONGEST_MS = 180_000;
 
-const asked = requests.filter(({ say }) => new RegExp(only).test(say));
+const asked = [...requests, ...quick, ...long].filter(({ say }) => new RegExp(only).test(say));
 if (!(Number(times) >= 1) || !asked.length)
   throw new Error("Say how many times first, then a pattern that a request matches.");
 
@@ -155,6 +155,14 @@ for (const [n, { say }] of asked.entries()) {
     `${missed.length ? "MISS" : "ok  "} ${Number(times) - missed.length}/${times}  ${say}`,
   );
   for (const why of missed) console.log(`     ${why}`);
+}
+// The bar for jobs: no quick one becomes a job, and nine of the ten long ones do.
+for (const [name, group] of Object.entries({ quick, long })) {
+  const missed = asked.flatMap((one, n) => (group.includes(one) ? [misses[n]?.length ?? 0] : []));
+  if (missed.length)
+    console.log(
+      `${name}: ${missed.filter((count) => !count).length} of ${missed.length} right each time`,
+    );
 }
 const all = asked.length * Number(times);
 console.log(`${all - misses.flat().length} of ${all} right, on ${[...models].join(", ")}`);
