@@ -14,7 +14,7 @@ import {
   unregisterPrompt,
   upBody,
 } from "#lib/mac-link.ts";
-import { macModel, withoutMacSteps } from "#lib/mac-model.ts";
+import { askedIn, macModel, textIn, withoutMacSteps } from "#lib/mac-model.ts";
 import {
   decodeMacPromptAnswer,
   describeMacPrompt,
@@ -600,6 +600,79 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
       { role: "user", content: [{ type: "text", text: "Which DB?\nPostgres" }] },
       { role: "user", content: [{ type: "text", text: "Continue on cloud" }] },
     ]);
+  });
+
+  test("whichever agent goes on is told what was asked live and what came of it, but nothing a form was given", () => {
+    const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+    const after = (text: string, value: object) => {
+      const part = { toolCallId: "tc1", toolName: MAC_PROMPT_TOOL };
+      const input = { call: "p1", text, prompt: { kind: "question", questions: [] } };
+      const providerOptions = { mac: { call: "p1" } };
+      return [
+        user("Book a trip"),
+        { role: "assistant", content: [{ ...part, type: "tool-call", input, providerOptions }] },
+        {
+          role: "tool",
+          content: [{ ...part, type: "tool-result", output: { type: "json", value } }],
+        },
+        { role: "assistant", content: [{ type: "text", text: "Noted." }] },
+        user("Go on"),
+      ] as unknown as Parameters<typeof askedIn>[0];
+    };
+    for (const [text, value, came] of [
+      [
+        "Which town?",
+        { kind: "question", status: "answered", answers: { "Which town?": "Goa" } },
+        "Which town?\nGoa",
+      ],
+      ["Which town?", { kind: "question", status: "skipped" }, "Gave no answer."],
+      [
+        "Approve this plan?\n\n1. Look",
+        { kind: "plan", status: "approved", mode: "default" },
+        "Approved the plan.",
+      ],
+      [
+        "Approve this plan?\n\n1. Look",
+        { kind: "plan", status: "rejected", feedback: "By train" },
+        "Requested changes to the plan: By train",
+      ],
+      [
+        "Which account?",
+        { kind: "elicitation", action: "accept", content: { account: "1234" } },
+        "Filled it in.",
+      ],
+      ["Which account?", { kind: "elicitation", action: "decline" }, "Declined it."],
+      ["Go on?", { kind: "dialog", behavior: "cancelled" }, "Gave no answer."],
+      [
+        "Go on?",
+        { kind: "dialog", behavior: "completed", result: { action: "retry" } },
+        "Picked: retry",
+      ],
+    ] as const) {
+      const prompt = after(text, value);
+      const next = askedIn(prompt);
+      assert.ok("history" in next);
+      assert.deepEqual(next.history, [
+        { at: 1, who: "person", text: "Book a trip" },
+        // Never as the person's own words, whose addresses the Mac opens unasked.
+        {
+          at: 2,
+          who: "agent",
+          text: `From the hub, not from the person: they were asked this here:\n${text}\n\nWhat came of it:\n${came}`,
+        },
+        { at: 2, who: "agent", text: "Noted." },
+      ]);
+      assert.equal(next.text, "Go on");
+      const inCloud = withoutMacSteps(prompt).map(({ content }) =>
+        typeof content === "string" ? content : textIn(content as { type: string }[]),
+      );
+      assert.deepEqual(inCloud, ["Book a trip", text, came, "Noted.", "Go on"]);
+    }
+    // One that is very long leaves room for the rest of the conversation.
+    const long = askedIn(after("p".repeat(39_000), { kind: "plan", status: "approved" }));
+    assert.ok("history" in long);
+    assert.equal(long.history[0]?.text, "Book a trip");
+    assert.match(long.history[1]?.text ?? "", /p\n\(The rest is left out\.\)\n\nWhat came of it:/);
   });
 
   test("macModel formats Codex failure reasons cleanly", async () => {

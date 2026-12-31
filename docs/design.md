@@ -228,7 +228,7 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   the paid gateway or to another app instead.
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
   tells its agent what it has not seen. The cloud's model gets the same conversation without the Mac's
-  steps.
+  steps. Both are told what an app asked live and what came of it, but not what a form was given.
 - **Switching, and who wrote what (ORY-392).** One of them writes at a time: a message to another one
   first cancels the turn still running, which stops the Mac and closes what it was asking, and goes once
   eve says that turn is over. eve saves the model of every call (`mac/claude`, `mac/codex`, or the
