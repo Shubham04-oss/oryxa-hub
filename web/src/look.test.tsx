@@ -106,7 +106,7 @@ it("light says every colour that dark does", () => {
 });
 
 // settings.css and sign-in.css join with the builder who redoes them.
-it.each("ui parts frame tools jobs box people home chat results shared".split(" "))(
+it.each("ui parts frame tools agent times jobs box people home chat results shared".split(" "))(
   "%s.css names colours and writes none out",
   (file) => {
     const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");

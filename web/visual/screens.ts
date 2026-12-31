@@ -111,6 +111,7 @@ const readsFromTop = (page: Page) =>
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
+  await page.locator("[role=menu], [role=listbox]").first().waitFor();
   const role = (kind: string): Locator => page.getByRole(kind, { name });
   for (const kind of ["menuitemradio", "menuitem", "option"])
     if (await role(kind).count()) return role(kind).first().click();
@@ -583,27 +584,26 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37") },
     steps: tool("Atlas"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolAgentRule: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37") },
-    steps: then(tool("Atlas"), press(/^Before it changes something/)),
+    steps: then(tool("Atlas"), press(/^Before it changes something/), (page) =>
+      page.getByRole("radio", { name: "Do anything" }).click(),
+    ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolAgentSeat: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37") },
-    steps: then(tool("Atlas"), seat),
+    // The one on its page, and not that of the message box.
+    steps: then(tool("Atlas"), press(/^Who answers/, "last"), (page) => page.mouse.move(1, 1)),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimes: {
     path: `/chat/${MAIN}`,
     steps: tool("Reminders and routines"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimesRoutines: {
     path: `/chat/${MAIN}`,
@@ -619,7 +619,6 @@ const screens: Record<string, Screen> = {
       page.getByRole("tab", { name: "Routines" }).click(),
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimesAdd: {
     path: `/chat/${MAIN}`,
@@ -631,9 +630,10 @@ const screens: Record<string, Screen> = {
       choose(/^Which day/, /^Friday/),
       write("What", "Tell me which invoices are due"),
       write("At", "16:00"),
+      // Off the row that lies where the menu was.
+      (page) => page.mouse.move(1, 1),
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolFiles: {
     path: "/chat/notes",

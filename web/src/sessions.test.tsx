@@ -84,7 +84,9 @@ describe("the tool", () => {
     ...{ id, name, kind, job: "", instructions: "", permission: "ask", state: "idle" },
   });
   const agents = [agent("a1", "Atlas", "main"), agent("a2", "Mila")];
-  const now = () => new Date().toISOString();
+  // One moment for all of them: two a millisecond apart would change places.
+  const started = new Date().toISOString();
+  const now = () => started;
   const chat = (id: string, title: string, of = "a1", more = {}): ChatSummary => ({
     ...{ id, title, agent: of, lastActive: now() },
     ...more,

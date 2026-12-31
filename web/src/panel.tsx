@@ -48,7 +48,7 @@ const NOBODY: readonly Worker[] = [];
 export type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
 
 /** Places in the window that others draw into. */
-type Slot = "tool" | "box" | "above" | "beside" | "end" | "rail";
+type Slot = "tool" | "box" | "above" | "beside" | "end" | "rail" | "seat";
 
 export type Panel = {
   sides: Sides;
@@ -413,6 +413,12 @@ export function MessageBox(props: { above?: ReactNode; children: ReactNode }) {
       <Into slot="box">{props.children}</Into>
     </>
   );
+}
+
+/** Who answers, on the agent's own page, while that is open: the chat draws it, as it knows. */
+export function SeatPlace({ children }: { children: ReactNode }) {
+  const el = usePlace("seat");
+  return el ? createPortal(children, el) : null;
 }
 
 /** What stands at the end of the row of tabs, as the day that is read: on the frost. */

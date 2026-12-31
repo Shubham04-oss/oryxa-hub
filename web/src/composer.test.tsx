@@ -325,7 +325,8 @@ describe("what a pick is", () => {
 
 type Now = { seat: Seat; work: Work; likes: Likes };
 /** The pick as a page keeps it: `now` has it for the test. */
-function Seats({ now, onLend }: { now: Now; onLend: (until?: string) => void }) {
+function Seats(props: { now: Now; onLend: (until?: string) => void; onPage?: boolean }) {
+  const { now, onLend, onPage } = props;
   const [shown, set] = useState(now);
   const keep = (next: Partial<Now>) => set({ ...Object.assign(now, next) });
   useOwnApps();
@@ -334,14 +335,15 @@ function Seats({ now, onLend }: { now: Now; onLend: (until?: string) => void }) 
       {...{ mac: window.thisMac as ThisMac, ...shown, onLend }}
       onPick={(seat, work) => keep({ seat, work })}
       onLike={(app, like) => keep({ likes: { ...now.likes, [app]: like } })}
+      onPage={onPage}
     />
   );
 }
 
 describe("who answers", () => {
-  type Mac = Omit<Partial<ThisMac>, "check"> & { claude?: object };
+  type Mac = Omit<Partial<ThisMac>, "check"> & { claude?: object; onPage?: boolean };
   /** The pick as a page keeps it, on such a Mac. */
-  async function seats({ claude = { status: "ready" }, ...mac }: Mac = {}) {
+  async function seats({ claude = { status: "ready" }, onPage, ...mac }: Mac = {}) {
     const check = async (app: string) => (app === "claude" ? claude : { status: "not_installed" });
     window.thisMac = { check, browser: {}, ...mac } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
@@ -349,7 +351,7 @@ describe("who answers", () => {
     const onLend = vi.fn();
     const at = await draw(
       <SessionProvider value={{ person: { id: "p1" } } as never}>
-        <Seats now={now} onLend={onLend} />
+        <Seats now={now} onLend={onLend} onPage={onPage} />
       </SessionProvider>,
     );
     const pill = () => at.querySelector(".composer-seat");
@@ -358,6 +360,26 @@ describe("who answers", () => {
     return { at, now, onLend, pill, models };
   }
   const at = "2026-12-31T10:00:00Z";
+
+  const tile = (page: HTMLElement) =>
+    [...page.querySelectorAll(".tile .cut")].map((el) => el.textContent);
+
+  it("on the agent's page it says in its button how that one answers", async () => {
+    const { at: page } = await seats({ models: async () => [opus, haiku], onPage: true });
+    expect(tile(page)).toEqual(["Opus 5.6", "Picks its effort, this Mac"]);
+    await openSeats(page, "Claude, Opus 5.6, on this Mac");
+    await press("radio", "High");
+    expect(tile(page)).toEqual(["Opus 5.6", "High effort, this Mac"]);
+    await press("radio", "Haiku 5.5");
+    await press("radio", "Cloud", document.querySelector(".seat-work") as HTMLElement);
+    expect(tile(page)).toEqual(["Haiku 5.5", "Works in the cloud"]);
+    await press("radio", "Cloud");
+    expect(tile(page)).toEqual(["Our cloud", "We pick the model"]);
+  });
+
+  it("there an app before 0.7.0, which does not say its models, has where it works", async () => {
+    expect(tile((await seats({ onPage: true })).at)).toEqual(["Claude", "Works on this Mac"]);
+  });
 
   it("has the model, how long it thinks, where it works and what is used of the plan", async () => {
     const {

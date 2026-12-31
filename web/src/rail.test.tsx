@@ -15,7 +15,8 @@ import { nextAt } from "./rail.tsx";
 import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
 
 const person = { id: "u1", email: null, organizationName: "Acme", role: "owner", standIn: false };
-const timed = (time: string, next: string | null, on = true) => ({ time, next, on }) as Timed;
+const timed = (time: string, next: string | null, on = true, more: Partial<Timed> = {}) =>
+  ({ kind: "reminder", id: time, text: "", days: "Today", time, next, on, ...more }) as Timed;
 const soon = () => new Date(Date.now() + 3_600_000).toISOString();
 
 let times: object | undefined;
@@ -124,7 +125,15 @@ describe("the strip of tools", () => {
   });
 
   it("says when the next reminder comes, if that is within a day", async () => {
-    times = { schedules: [timed("17:00", soon())] };
+    const sooner = new Date(Date.now() + 60_000).toISOString();
+    times = {
+      ...times,
+      schedules: [
+        // One that comes all the time says nothing by it.
+        timed("16:00", sooner, true, { cron: "0 * * * *" }),
+        timed("17:00", soon()),
+      ],
+    };
     await open();
     expect(named("button", "Reminders and routines")?.getAttribute("aria-description")).toBe(
       "Reminders and routines, next at 17:00",
@@ -153,25 +162,6 @@ describe("the strip of tools", () => {
     document.body.replaceChildren();
     await open("/chat/m1", { ...person, role: "member" });
     expect(named("button", "Invite a teammate", strip())).toBeUndefined();
-  });
-
-  it("Reminders and routines lists what comes by itself, or says that nothing does", async () => {
-    await open();
-    await press("button", "Reminders and routines", strip());
-    const says = () => document.querySelector(".tool-view")?.textContent;
-    expect(says()).toContain("Nothing comes by itself yet.");
-    document.body.replaceChildren();
-    const one = { text: "Send the numbers", days: "Weekdays", id: "r1" };
-    times = {
-      schedules: [
-        { ...timed("08:45", null), ...one },
-        { ...timed("09:00", null, false), ...one, id: "r2", text: "Call home" },
-      ],
-    };
-    await open();
-    await press("button", "Reminders and routines", strip());
-    expect(says()).toContain("Send the numbersWeekdays at 08:45");
-    expect(says()).toContain("Call homeOff");
   });
 
   it("is a chat's alone", async () => {

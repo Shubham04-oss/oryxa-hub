@@ -317,7 +317,7 @@
   padding: 0 11px;
   font: 400 14px / 32px var(--font-sans);
   color: var(--ink);
-  background: var(--page);
+  background: none;
   border: 0;
   border-radius: 9px;
   outline: 0;
@@ -519,6 +519,50 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--mute);
 }
 
+/* A quick setting: what is picked and a line about it, in a button that opens more. */
+.tile {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 62px;
+  padding: 0 14px 0 12px;
+  text-align: left;
+  background: var(--well);
+  border: 0;
+  border-radius: 18px;
+
+  & > .icon {
+    flex: none;
+    color: var(--mute);
+  }
+}
+
+.tile-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: var(--disc);
+  border-radius: 50%;
+}
+
+.tile-says {
+  flex: 1;
+  min-width: 0;
+
+  & > .cut {
+    display: block;
+    font: 600 14px / 20px var(--font-sans);
+  }
+
+  & > .cut + .cut {
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
 /* Two views of one page, and what can be added at the end of the row. */
 .tabs-row {
   display: flex;
@@ -574,8 +618,9 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--ink);
 }
 
-/* The button that says what is picked, and opens the menu to pick another. */
-.pick {
+/* The button that says what is picked, and opens the menu to pick another. A question's choices in the chat
+   have the same class. */
+button.pick {
   display: flex;
   flex: none;
   align-items: center;
@@ -599,7 +644,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 @media (hover: hover) {
-  .pick:hover {
+  :is(.pick, .tile:not(:disabled)):hover {
     background: var(--on);
   }
 }
@@ -785,9 +830,19 @@ input[type="search"]::-webkit-search-cancel-button {
   font: 500 14px / 20px var(--font-sans);
 }
 
-/* A pop-over with more in it than rows. */
+/* A long one, such as the days of a month, scrolls. */
+.menu[role="menu"] {
+  max-height: min(268px, var(--available-height));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* A pop-over with more in it than rows. In a low window it scrolls. */
 .pop {
+  max-height: var(--available-height);
   padding: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
   border-radius: 20px;
   box-shadow:
     0 0 0 1px var(--line),
@@ -1002,7 +1057,7 @@ input[type="search"]::-webkit-search-cancel-button {
 
 /* Motion, only for those who have not asked for less. */
 @media (prefers-reduced-motion: no-preference) {
-  :is(.btn, .cap, .icon-button, .segment, .pick, .tabs-tab) {
+  :is(.btn, .cap, .icon-button, .segment, .pick, .tile, .tabs-tab) {
     transition:
       background-color 0.16s ease,
       box-shadow 0.16s ease,
@@ -1012,7 +1067,7 @@ input[type="search"]::-webkit-search-cancel-button {
   }
 
   /* It gives way as it is pressed, not once it is let go. */
-  :is(.btn, .cap, .icon-button, .segment, .pick):not(:disabled, .waiting):active {
+  :is(.btn, .cap, .icon-button, .segment, .pick, .tile):not(:disabled, .waiting):active {
     scale: 0.985;
   }
 

@@ -68,6 +68,8 @@ export async function hubFetch<T>(
     credentials: "same-origin",
     headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // What is removed as the window closes is removed all the same.
+    keepalive: method === "DELETE",
   });
   const date = Date.parse(response.headers.get("date") ?? "");
   if (date) ahead = date - Date.now();

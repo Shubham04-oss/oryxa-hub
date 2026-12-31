@@ -543,7 +543,7 @@ function Window(props: FrameProps) {
     />
   );
   const views: Record<PanelView, () => ReactNode> = {
-    agent: () => <AgentTool drafts={drafts} state={state} />,
+    agent: () => <AgentTool drafts={drafts} state={pose} />,
     chats: () => (
       <ChatsTool
         chats={chats}
@@ -560,7 +560,7 @@ function Window(props: FrameProps) {
     computer: () => <ToolPlace />,
     steps: () => <ToolPlace />,
     files: () => <DocumentsPanel timeZone={props.timeZone} />,
-    times: () => <Times timeZone={props.timeZone} />,
+    times: () => <Times />,
   };
   const others = shared ? peopleIn(shared).filter(({ id }) => id !== props.person.id) : undefined;
   const app = (

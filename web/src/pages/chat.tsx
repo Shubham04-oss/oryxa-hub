@@ -146,6 +146,7 @@ import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-a
 import {
   MessageBox,
   RowEnd,
+  SeatPlace,
   ToolWaits,
   useAgentDoing,
   useFocusKept,
@@ -1528,8 +1529,21 @@ export function Conversation(props: {
     };
   }, [pendingConnectKey]);
 
+  const seatPicker = (onPage: boolean) =>
+    mac && (
+      <SeatPicker
+        {...{ mac, seat, onPage, work: pick.work, likes: pick.likes ?? {} }}
+        onPick={pickSeat}
+        onLike={(app, like) =>
+          keep({ ...pickRef.current, likes: { ...pickRef.current.likes, [app]: like } })
+        }
+        onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
+      />
+    );
+
   return (
     <>
+      <SeatPlace>{seatPicker(true)}</SeatPlace>
       <ChatView
         name={other.name}
         onSteps={(message) => panel.show("steps", message)}
@@ -1625,21 +1639,7 @@ export function Conversation(props: {
             },
           );
         }}
-        seat={
-          mac && (
-            <SeatPicker
-              {...{ mac, seat, work: pick.work, likes: pick.likes ?? {} }}
-              onPick={pickSeat}
-              onLike={(app, like) =>
-                keep({
-                  ...pickRef.current,
-                  likes: { ...pickRef.current.likes, [app]: like },
-                })
-              }
-              onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
-            />
-          )
-        }
+        seat={seatPicker(false)}
         onOurCloud={() => {
           pickSeat("cloud");
           goOn(beforeSleep(last));

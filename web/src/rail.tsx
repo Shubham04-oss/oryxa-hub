@@ -1,9 +1,8 @@
 // The strip on the right of a chat: the agent it is with, the tools it has at hand, and the people at the
 // foot. The smallest window has the same in its drawer.
 import { Toolbar } from "@base-ui/react/toolbar";
-import { useEffect, useState } from "react";
 import { useAgent } from "./agents.tsx";
-import { listSchedules, type Timed } from "./data/schedules.ts";
+import { soonest, type Timed } from "./data/schedules.ts";
 import { useMacPage, useWhoBrowses } from "./mac-browser.tsx";
 import { type PanelView, TOOLS, usePanel, useSlot } from "./panel.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
@@ -11,7 +10,8 @@ import { Face } from "./parts/people.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { RAIL_AT } from "./room.ts";
-import { type AgentState, Icon, NotAvailable } from "./ui.tsx";
+import { isHourly, isIdle, useSchedules, useWhose } from "./times.tsx";
+import { type AgentState, Icon } from "./ui.tsx";
 
 export type RailTool = {
   id: PanelView;
@@ -25,39 +25,27 @@ export type RailTool = {
 
 const DAY = 86_400_000;
 /** "17:00", when something comes within a day, by the person's own clock. */
-export function nextAt(schedules: readonly Timed[], now: number): string | undefined {
-  const [first] = schedules
-    .filter(({ on, next }) => on && next && Date.parse(next) >= now && Date.parse(next) - now < DAY)
-    .sort((a, b) => Date.parse(a.next ?? "") - Date.parse(b.next ?? ""));
-  return first?.time;
-}
+export const nextAt = (schedules: readonly Timed[], now: number): string | undefined =>
+  soonest(schedules).find(({ next }) => {
+    const away = Date.parse(next ?? "") - now;
+    return away >= 0 && away < DAY;
+  })?.time;
 
-/** What comes next by itself; `none` on a hub that has no reminders. Read again as their tool closes. */
-function useNext(isOpen: boolean): string | undefined {
-  const [next, setNext] = useState<string>();
-  useEffect(() => {
-    if (isOpen) return;
-    let live = true;
-    const read = () =>
-      void listSchedules().then(
-        ({ schedules }) => live && setNext(nextAt(schedules, Date.now())),
-        (error) => live && error instanceof NotAvailable && setNext("none"),
-      );
-    read();
-    addEventListener("focus", read);
-    return () => {
-      live = false;
-      removeEventListener("focus", read);
-    };
-  }, [isOpen]);
-  return next;
+/** What comes next by itself; `none` on a hub that has no reminders. */
+function useNext(): string | undefined {
+  const [load] = useSchedules();
+  const whose = useWhose();
+  if (load.state === "not-available") return "none";
+  if (load.state !== "ready" || !load.data.clock) return undefined;
+  const comes = load.data.schedules.filter((one) => !isHourly(one) && !isIdle(one, whose(one)));
+  return nextAt(comes, Date.now());
 }
 
 /** The tools of the open chat, with what goes on in each. One that this app or this hub lacks is left out. */
 export function useTools(): readonly RailTool[] {
   const agent = useAgent();
   const { open, view, page } = usePanel();
-  const next = useNext(open && view === "times");
+  const next = useNext();
   const { of, busy } = useWhoBrowses(useMacPage());
   const all: Record<(typeof TOOLS)[number], Omit<RailTool, "id">> = {
     agent: { name: agent.name, live: false, says: agent.name },

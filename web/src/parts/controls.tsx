@@ -46,6 +46,23 @@ export function Segments<Id extends string>(props: {
   );
 }
 
+/** A quick setting that says what is picked, with a line about it, and opens more of it. */
+export function Tile(
+  props: ComponentProps<"button"> & { icon: ReactElement; name: string; line: string },
+) {
+  const { icon, name, line, ...button } = props;
+  return (
+    <button type="button" {...button} className="tile">
+      <span className="tile-icon">{icon}</span>
+      <span className="tile-says">
+        <span className="cut">{name}</span>
+        <span className="cut">{line}</span>
+      </span>
+      <Icon name="up-down" size={13} pen={2} />
+    </button>
+  );
+}
+
 /** Two or three views of one page; the picked one's drawing has its colour. */
 export function TabSet<Id extends string>(props: {
   label: string;

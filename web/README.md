@@ -210,7 +210,9 @@ later one may lean on an earlier one:
 | `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
-| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer, the small window, files, the steps |
+| `tools.css` | What stands beside a chat: its head and foot, the browser, the cloud computer, the small window, files, the steps |
+| `agent.css` | The agent's own page: its stamp and name, the two quick settings, what comes up, what it can use, its job |
+| `times.css` | Reminders and routines: the slips by day, and the one that is being written |
 | `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
 | `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
 | `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
@@ -243,6 +245,7 @@ No colour is written out but in `tokens.css`; a test holds every file to that bu
 | | `StampBack`, `TurnStamp` | Its other side, and the one that turns over by a press |
 | | `Paper`, `StampPlace`, `Postmark`, `StampInks` | The same paper with anything on it, a dashed place for one, the postmark alone, and the black and silver, once on the page |
 | `src/parts/drawing.tsx` | `Drawing` | Our 35 drawings; `plain` without the spot of colour, as an icon |
+| `src/parts/about.ts` | `drawingFor`, `drawingOf` | The drawing that fits some words, a telephone for a call, or a file by its name |
 | `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
 | `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
 | | `TwoSides`, `Glass` | A card that turns to its glass back |
@@ -252,7 +255,7 @@ No colour is written out but in `tokens.css`; a test holds every file to that bu
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
 | `src/parts/file.tsx` | `FileChip`, `FilePaper` | A file that goes along or came: its sheet, name and size; the sheet alone |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
-| `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back |
+| `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back, and word of when that is over |
 
 `public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
 "Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
@@ -310,6 +313,8 @@ the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.ts
 buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
+The agent's page beside the chat has the same pick in one of its two quick settings: the chat, which knows
+who answers, draws it into its place there (`SeatPlace` in `src/panel.tsx`).
 
 The same place then says where that agent's commands and files go: the cloud computer, which it is until
 they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Browser has no such choice.
@@ -360,14 +365,15 @@ src/find.tsx           finding a chat, an agent or a teammate by name
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
-src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
+src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what it can use, and where that is set up
 src/sessions.tsx       the tool with every chat: found by name, by agent, at work and by day; draft.ts
                        saves text fields as the person stops
 src/job-card.tsx       a job in the chat that asked for it: its card, the card that is handed to another
                        agent, the ones behind the message box with what they ask, and the card over a job's
                        own chat. data/jobs.ts reads them, and keeps what this page saw of each
 src/chart.tsx          a chart from an agent, and the same numbers as a table; width.ts says how wide it is
-src/times.tsx          reminders and routines, as a tool
+src/times.tsx          reminders and routines, as a tool: the slips and the form of one. When one comes, for the
+                       form and for the hub, is in data/schedules.ts
 src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
                        one document to read there, and parts/about.ts picks the drawing for a name
 src/steps.tsx          what the agent did in a chat, with the times, as a tool and under the cloud computer
@@ -416,6 +422,8 @@ without the bridge, has no such tab.
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | Home (`/`, and `/today` as before) and Inbox (`/inbox`) | Real. What the hub does not know is left out of the sentence and the cards: the calendar without Google Calendar, how far a job is, what an agent does in the Browser without Mac app 0.7.0. A yes is on a card of Home only where all that it covers is on it; else its button leads to the Inbox, which has all of it. A brief that was not read, or will not come, is a card; when it comes is set in Reminders and routines, and the first time on Home |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
+| Reminders and routines, and what comes up on the agent's page | Real: `/eve/v1/hub/schedules`. A hub without them has neither, and one whose clock is off says so. The hub can't bring back what was removed, so it is told only once Undo has gone, or as the window goes out of sight |
+| The days that an agent worked, on the back of its stamp | Real: `/eve/v1/hub/usage`; left out on a hub that does not say |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. What is written to one on Teammates goes to the chat that only the two are in, or begins it. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |

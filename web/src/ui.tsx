@@ -177,14 +177,18 @@ export function Switch(props: {
   on: boolean;
   /** The one that turns an agent on or off, beside its name. */
   large?: boolean;
+  disabled?: boolean;
+  ref?: Ref<HTMLElement>;
   onChange: (on: boolean) => void;
 }) {
   return (
     <BaseSwitch.Root
+      ref={props.ref}
       className="switch"
       data-large={props.large || undefined}
       aria-label={props.label}
       checked={props.on}
+      disabled={props.disabled}
       onCheckedChange={(on) => props.onChange(on)}
     >
       <BaseSwitch.Thumb className="switch-knob" />
@@ -291,6 +295,7 @@ const icons = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   back: "M15 6l-6 6 6 6",
   bell: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4",
+  bolt: "M13 3 5 13.5h6L10 21l9-11h-6.5L13 3Z",
   bin: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
   calendar:
     "M4 6h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM16 3v4M8 3v4M2 11h20",

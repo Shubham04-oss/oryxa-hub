@@ -401,24 +401,24 @@ describe("where the computer is shown", () => {
   it("the agent's page says that it waits while the person has the page, whatever it shows", async () => {
     let control: Control = "agent";
     const { page } = await show(() => live(control));
-    const state = () => page.querySelector(".face-state")?.textContent;
+    const state = () => page.querySelector(".agent-state")?.textContent;
     await act(async () => panel.show("agent"));
-    expect(state()).toBe("Idle");
+    expect(state()).toBe("Chief of staff, ready");
     await watch();
     control = "person";
     await press("button", "Take over");
     await act(async () => panel.show("agent"));
-    expect(state()).toBe("Needs you");
+    expect(state()).toBe("Chief of staff, needs you");
     await watch();
     control = "agent";
     await press("button", "Give back");
     await act(async () => panel.show("agent"));
-    expect(state()).toBe("Idle");
+    expect(state()).toBe("Chief of staff, ready");
     // Opened again, before anyone has looked at the page.
     control = "person";
     const again = await show(() => live(control));
     await act(async () => panel.show("agent"));
-    expect(again.page.querySelector(".face-state")?.textContent).toBe("Needs you");
+    expect(again.page.querySelector(".agent-state")?.textContent).toBe("Chief of staff, needs you");
   });
 
   it("the agent's page says that nothing waits while the person has it where no agent uses it", async () => {
@@ -426,7 +426,7 @@ describe("where the computer is shown", () => {
     await watch();
     expect(named("button", "Give back")).toBeDefined();
     await act(async () => panel.show("agent"));
-    expect(page.querySelector(".face-state")?.textContent).toBe("Idle");
+    expect(page.querySelector(".agent-state")?.textContent).toBe("Chief of staff, ready");
   });
 
   it("is taken over and given back live without reconnecting, and the chat hears of the second", async () => {

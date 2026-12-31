@@ -1,0 +1,376 @@
+/* The agent's own page beside the chat (agent-panel.tsx, tools.tsx): its stamp and its name, two quick
+   settings, what comes up, what it can use, and its job. */
+.app[data-tool="agent"] .tool-view {
+  padding: 8px 16px 16px;
+}
+
+.agent-page {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+
+  & > .error {
+    margin-top: 10px;
+  }
+
+  & > .error:first-child {
+    margin: 0 0 14px;
+  }
+
+  & .notice-line {
+    margin: 0;
+  }
+}
+
+/* Who it is. */
+.agent-who {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.agent-says {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-name {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+
+  & h2 {
+    font: 700 28px / 34px var(--font-sans);
+    letter-spacing: -0.035em;
+  }
+
+  & form {
+    flex: 1;
+    min-width: 0;
+    max-width: 340px;
+  }
+
+  /* As large as the name that it stands in for, and in its place. */
+  & input {
+    width: calc(100% + 8px);
+    height: 34px;
+    margin-left: -8px;
+    padding: 0 8px;
+    font: 700 28px / 34px var(--font-sans);
+    letter-spacing: -0.035em;
+    background: none;
+    border: 0;
+    border-radius: 9px;
+    outline: 0;
+    box-shadow: 0 0 0 1px var(--line);
+  }
+
+  & input:focus {
+    box-shadow: 0 0 0 2px var(--ink);
+  }
+}
+
+/* The pencil comes as the name is pointed at, and for the keyboard. */
+.agent-name:not(:hover) > h2 + .icon-button:not(:focus-visible) {
+  opacity: 0;
+}
+
+/* What it is for gives way to how it is doing. */
+.agent-state {
+  display: flex;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+  white-space: pre;
+}
+
+.agent-state[data-bad] {
+  color: var(--bad);
+}
+
+/* What the back of the stamp says, in words. */
+.agent-back {
+  margin: 14px 0 0;
+  padding: 0;
+  font: 400 14px / 22px var(--font-sans);
+  list-style: none;
+  text-wrap: pretty;
+}
+
+/* The two quick settings. */
+.agent-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* No chat is open that says who answers, or nobody can pick here. */
+.agent-tiles:has(> .agent-seat:empty) {
+  grid-template-columns: minmax(0, 1fr);
+
+  & > .agent-seat {
+    display: none;
+  }
+}
+
+/* In the smallest window one stands over the other. */
+@container (max-width: 420px) {
+  .agent-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Whether it asks first. */
+.rules {
+  margin: -6px;
+}
+
+.rule {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 13px;
+
+  & > :first-child {
+    flex: 1;
+  }
+
+  & > :first-child > span {
+    display: block;
+    font: 600 14px / 20px var(--font-sans);
+  }
+
+  & > :first-child > span + span {
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+
+  & > :not(:first-child) {
+    flex: none;
+  }
+}
+
+.rule:focus-visible {
+  outline-offset: -2px;
+}
+
+.rule-sure {
+  padding: 4px;
+
+  & > h4 {
+    margin: 0;
+    font: 600 15px / 21px var(--font-sans);
+    overflow-wrap: anywhere;
+  }
+
+  & > p {
+    margin: 4px 0 14px;
+    font: 400 13px / 19px var(--font-sans);
+    color: var(--mute);
+    text-wrap: pretty;
+  }
+
+  & > div {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+}
+
+/* What stands over each part. */
+.agent-head {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  margin: 24px 2px 9px;
+
+  & > h3 {
+    flex: 1;
+    font: 600 14px / 20px var(--font-sans);
+    letter-spacing: 0;
+  }
+}
+
+.btn.agent-edit {
+  padding: 0 12px;
+  margin-right: -10px;
+  font-weight: 500;
+}
+
+/* What comes up. */
+.agent-next {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 70px;
+  padding: 0 14px 0 11px;
+  text-align: left;
+  background: none;
+  border: 1.5px dashed var(--mute);
+  border-radius: 16px;
+
+  & > .icon {
+    flex: none;
+    color: var(--mute);
+  }
+}
+
+.agent-next-says {
+  flex: 1;
+  min-width: 0;
+
+  & > .cut {
+    display: block;
+    font: 500 14px / 20px var(--font-sans);
+  }
+
+  & > .cut + .cut {
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
+/* What it can use. */
+.kit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  gap: 10px 0;
+  min-height: 64px;
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+
+  & + :is(.error, .notice-line) {
+    margin-top: 10px;
+  }
+}
+
+/* There is nothing to wait for any more. */
+.kit:empty:not([aria-busy]) {
+  display: none;
+}
+
+.kit-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  font: 500 11.5px / 16px var(--font-sans);
+  background: none;
+  border: 0;
+  border-radius: 12px;
+
+  & > :not(.kit-place) {
+    max-width: 100%;
+  }
+}
+
+.kit-place {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: var(--well);
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+}
+
+.kit-place[data-open] {
+  background: none;
+  border: 1.5px dashed var(--mute);
+}
+
+.kit-item[data-kit="add"] {
+  color: var(--mute);
+}
+
+/* What it is for. */
+.agent-job {
+  display: -webkit-box;
+  margin: 0 2px;
+  overflow: hidden;
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--mute);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  white-space: pre-line;
+  /* All of it is a press away, under Edit. */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+  line-clamp: 12;
+
+  & > strong {
+    font-weight: 600;
+    color: var(--ink);
+  }
+}
+
+.agent-write {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  & > input.field {
+    height: 36px;
+    line-height: 36px;
+  }
+
+  & > textarea.field {
+    padding: 9px 11px;
+    field-sizing: content;
+    min-height: 78px;
+    max-height: 340px;
+  }
+}
+
+.agent-acts {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+
+  & > p {
+    flex: 1;
+    margin-left: 2px;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+    text-wrap: pretty;
+  }
+}
+
+.agent-foot {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 28px;
+
+  & > .btn {
+    gap: 0.28em;
+    max-width: 100%;
+  }
+}
+
+@media (hover: hover) {
+  .rule:hover,
+  .agent-next:hover {
+    background: var(--hover);
+  }
+
+  button.kit-item:hover > .kit-place:not([data-open]) {
+    background: var(--on);
+  }
+
+  button.kit-item:hover > .kit-place[data-open] {
+    background: var(--hover);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.rule, .agent-next, .kit-place) {
+    transition: background-color 0.16s ease;
+  }
+}

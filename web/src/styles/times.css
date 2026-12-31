@@ -1,0 +1,249 @@
+/* Reminders and routines beside the chat (times.tsx): slips of paper by the day they come, and the one that
+   is being written. */
+.app[data-tool="times"] .tool-view {
+  padding: 8px 16px 16px;
+}
+
+.times {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding-top: 4px;
+}
+
+.times-day {
+  margin: 20px 4px 8px;
+  font: 600 13px / 18px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--mute);
+}
+
+.times-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* How things stand with all of them, under the tabs. */
+.times-note {
+  margin-top: 16px;
+}
+
+.times-none {
+  margin-top: 20px;
+  padding: 17px 18px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+  border: 1.5px dashed var(--mute);
+  border-radius: 16px;
+}
+
+.slip {
+  border-radius: 16px;
+}
+
+.slip-row {
+  display: flex;
+  align-items: center;
+
+  & > .switch {
+    margin: 0 15px 0 4px;
+  }
+}
+
+.slip-open {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  height: 65px;
+  padding: 0 14px 0 16px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 14px;
+}
+
+.slip-open:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Switched off, or nobody does it now. */
+.slip-open[data-idle] {
+  opacity: 0.5;
+}
+
+.slip-at {
+  flex: none;
+  width: 52px;
+  font: 600 17px / 24px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.slip-words {
+  flex: 1;
+  min-width: 0;
+
+  & > .cut {
+    display: block;
+    font: 500 14px / 20px var(--font-sans);
+  }
+
+  & > .cut + .cut {
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
+/* In the smallest window the time stands over the words, and these have two lines. */
+@container (max-width: 420px) {
+  .slip-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    align-content: center;
+    height: auto;
+    min-height: 65px;
+    padding: 9px 8px 9px 11px;
+  }
+
+  .slip-open > .paper {
+    grid-row: 1 / span 2;
+  }
+
+  .slip-at {
+    grid-row: 1;
+    grid-column: 2;
+    width: auto;
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .slip-words > .cut {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+.slip-wrong {
+  padding: 0 16px 12px;
+}
+
+/* The one that is being written. */
+.slip-form > form {
+  padding: 14px 16px;
+
+  & > h4 {
+    margin: 0 2px 10px;
+    font: 600 14px / 20px var(--font-sans);
+  }
+}
+
+.slip-what {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+
+  & > .field {
+    height: 36px;
+    line-height: 36px;
+  }
+}
+
+.slip-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.slip-time {
+  width: 72px;
+}
+
+/* Each day of the week, to press in or out. */
+.slip-days {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  & > button {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font: 500 13px / 18px var(--font-sans);
+    color: var(--ink);
+    background: var(--well);
+    border: 0;
+    border-radius: 9px;
+  }
+
+  & > button[aria-pressed="true"] {
+    color: var(--btnink);
+    background: var(--btn);
+  }
+}
+
+.slip-note {
+  margin: 10px 2px 0;
+  font: 400 13px / 19px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.slip-note[data-wrong] {
+  color: var(--bad);
+}
+
+.slip-acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+
+  & > span {
+    flex: 1;
+  }
+}
+
+@media (hover: hover) {
+  .slip-open:not(:disabled):hover {
+    background: var(--hover);
+  }
+
+  .slip-days > button[aria-pressed="false"]:hover {
+    background: var(--on);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slip-open {
+    transition:
+      background-color 0.16s ease,
+      opacity 0.16s ease;
+  }
+
+  .slip-form {
+    transform-origin: top right;
+    animation: slip-opens 0.14s ease-out;
+  }
+
+  @keyframes slip-opens {
+    from {
+      opacity: 0;
+      scale: 0.97;
+    }
+  }
+}

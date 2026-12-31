@@ -23,6 +23,16 @@ export function Toasts() {
 /** "Copied." */
 export const say = (words: string): void => void toast(words, { id: words, duration: 3000 });
 
-/** "Forgotten.", with Undo for as long as it is there. */
-export const sayUndo = (words: string, onUndo: () => void): void =>
-  void toast(words, { duration: 8000, action: { label: "Undo", onClick: onUndo } });
+/**
+ * "Forgotten.", with Undo for as long as it is there. `onGone` once nobody pressed it and nobody can any
+ * more. Gives the way to take it away sooner.
+ */
+export function sayUndo(words: string, onUndo: () => void, onGone?: () => void): () => void {
+  const id = toast(words, {
+    duration: 8000,
+    action: { label: "Undo", onClick: onUndo },
+    onAutoClose: onGone,
+    onDismiss: onGone,
+  });
+  return () => void toast.dismiss(id);
+}
