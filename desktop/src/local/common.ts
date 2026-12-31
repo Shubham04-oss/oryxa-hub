@@ -101,3 +101,25 @@ export const planPart = (used: unknown, until: number | undefined): PlanPart | u
 /** What the person reads when their pick is not there. */
 export const notThere = (app: string, model: string) =>
   `${app} doesn’t have the model ${model} here. It answers with its usual one.`;
+
+const KEPT_MS = 60_000;
+/**
+ * `ask`, once a minute at most for each thing that is asked about: whoever asks meanwhile gets the same
+ * answer. One that failed is not kept.
+ */
+export function forAMinute<Key, Answer>(ask: (about: Key) => Promise<Answer>) {
+  const kept = new Map<Key, { at: number; answer: Promise<Answer> }>();
+  return Object.assign(
+    (about: Key): Promise<Answer> => {
+      const known = kept.get(about);
+      if (known && performance.now() - known.at < KEPT_MS) return known.answer;
+      const mine = { at: performance.now(), answer: ask(about) };
+      kept.set(about, mine);
+      mine.answer.catch(() => {
+        if (kept.get(about) === mine) kept.delete(about);
+      });
+      return mine.answer;
+    },
+    { forget: (about: Key) => void kept.delete(about) },
+  );
+}

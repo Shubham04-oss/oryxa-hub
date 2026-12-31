@@ -10,7 +10,17 @@ export type Settings = {
   workspace: string;
   /** What opens a new chat from any app. */
   shortcut: Shortcut;
+  /** What the window, its frost and the Mac's own menus look like. */
+  look: Look;
 };
+
+/** Light, dark, or whichever the Mac has at the moment, as Electron names them. */
+const looks = { light: "light", dark: "dark", mac: "system" } as const;
+export type Look = keyof typeof looks;
+export const isLook = (value: unknown): value is Look =>
+  typeof value === "string" && Object.hasOwn(looks, value);
+/** For `nativeTheme.themeSource`. */
+export const themeOf = (look: Look) => looks[look];
 
 /**
  * The settings as last saved. Each one that is missing, or no longer allowed, is the default: a folder
@@ -27,6 +37,8 @@ export function loadSettings(file: string, home: string): Settings {
   return {
     workspace: "path" in folder ? folder.path : join(home, "Oryxa", "Workspace"),
     shortcut: isShortcut(saved.shortcut) ? saved.shortcut : defaultShortcut,
+    // Until the web app says otherwise: one from before the light look is dark, and says nothing.
+    look: isLook(saved.look) ? saved.look : "dark",
   };
 }
 

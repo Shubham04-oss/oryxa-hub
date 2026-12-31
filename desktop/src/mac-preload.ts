@@ -1,9 +1,12 @@
-// What the web app's window may ask of this Mac, for Settings → This Mac and the app's own Browser. It
-// is a page from the network, so this never carries a command, a file or a message to the agent: see this-mac.ts.
+// What the web app's pages may ask of this Mac, for Settings, the message box, the app's own Browser and
+// the small window under the menu bar's icon. They are pages from the network, so this never carries a
+// command, a file or a message to the agent: see this-mac.ts.
 import { contextBridge, ipcRenderer } from "electron";
 import type { BrowserAct, PageNow, Whose } from "./browser.ts";
-import type { App, Check } from "./local/driver.ts";
+import type { App, Check, Model, PlanUse } from "./local/driver.ts";
+import type { PageItem } from "./menus.ts";
 import type { Rect } from "./rules.ts";
+import type { Look } from "./settings.ts";
 import type { ShortcutNow } from "./tray.ts";
 
 const thisMac = {
@@ -13,6 +16,23 @@ const thisMac = {
   check: (app: App): Promise<Check> => ipcRenderer.invoke("mac:check", app),
   /** Opens that app's own sign-in in the browser. Resolves when it is over, with the result. */
   signIn: (app: App): Promise<Check> => ipcRenderer.invoke("mac:sign-in", app),
+  /** What it can answer with, its default first; none while it does not say. */
+  models: (app: App): Promise<readonly Model[]> => ipcRenderer.invoke("mac:models", app),
+  /** What is used of the person's own plan; null when it does not say. */
+  usage: (app: App): Promise<PlanUse | null> => ipcRenderer.invoke("mac:usage", app),
+  /** Light, dark, or the Mac's own: the frost, the controls and the menus. Kept for the next start. */
+  setLook: (look: Look): Promise<void> => ipcRenderer.invoke("mac:set-look", look),
+  /** The Mac's own menu, at the pointer or at a place in this page. The id that was picked, or null. */
+  menu: (items: readonly PageItem[], at?: { x: number; y: number }): Promise<string | null> =>
+    ipcRenderer.invoke("mac:menu", items, at),
+  /** For the page in the small window under the menu bar's icon, and for no other. */
+  menuBar: {
+    /** So high is the page. It shows once this was said. */
+    fit: (height: number): Promise<void> => ipcRenderer.invoke("mac:menu-bar-fit", height),
+    /** Opens one of the web app's pages in the app's own window, and closes this one. */
+    open: (path: string): Promise<void> => ipcRenderer.invoke("mac:menu-bar-open", path),
+    quit: (): Promise<void> => ipcRenderer.invoke("mac:menu-bar-quit"),
+  },
   /** The workspace folder, to show: "~" stands for the person's home. */
   workspace: (): Promise<string> => ipcRenderer.invoke("mac:workspace"),
   /** Shows the workspace folder in Finder. */
@@ -51,3 +71,19 @@ const thisMac = {
 export type ThisMac = typeof thisMac;
 
 contextBridge.exposeInMainWorld("thisMac", thisMac);
+
+/**
+ * Two marks on the page's root, for its styles: `mac-full` in full screen, where there are no window
+ * buttons to leave room for, and `mac-behind` while another window is in front.
+ */
+function mark({ full, front }: { full: boolean; front: boolean }) {
+  const { classList } = document.documentElement;
+  classList.toggle("mac-full", full);
+  classList.toggle("mac-behind", !front);
+}
+ipcRenderer.on("mac:window", (_event, now) => mark(now));
+// Asked for before the page is there, so that most often its first frame has them.
+void ipcRenderer.invoke("mac:window").then((now) => {
+  if (document.documentElement) mark(now);
+  else addEventListener("DOMContentLoaded", () => mark(now), { once: true });
+});

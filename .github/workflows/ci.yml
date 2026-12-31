@@ -58,8 +58,9 @@ jobs:
       - run: pnpm --filter @oryxa-hub/web check
       - run: pnpm --filter @oryxa-hub/web build
 
-  # The Mac app's lint, types and rules, and its Browser against hostile pages in a real Electron,
-  # which has no install script and fetches its binary when that first runs it.
+  # The Mac app's lint, types and rules, and in a real Electron its Browser against hostile pages and the
+  # whole app against a stand-in hub. Electron has no install script, and fetches its binary when it is
+  # first run.
   desktop:
     runs-on: ubuntu-latest
     steps:
@@ -75,6 +76,8 @@ jobs:
       - run: pnpm --filter @oryxa-hub/desktop build
       # A throwaway machine: Chromium's own sandbox needs rights that this one doesn't give.
       - run: xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
+      # The whole app, as it was just built: its windows, its look and its menus.
+      - run: xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/app.electron.ts
 
   # The Cloudflare per-person VM Worker, Durable Object, and container daemon.
   vm:

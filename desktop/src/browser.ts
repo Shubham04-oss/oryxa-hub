@@ -39,6 +39,7 @@ import {
 import { openGate } from "./gate.ts";
 import { changes, cut } from "./page-text.ts";
 import { isRect, type Rect } from "./rules.ts";
+import { giveTextMenu } from "./text-menu.ts";
 
 /** Whose page it is: the person's own, or their agent's. */
 export type Whose = "person" | "agent";
@@ -194,6 +195,7 @@ export function macBrowser({
     made.setBorderRadius(RADIUS);
     made.setVisible(false);
     const page = made.webContents;
+    giveTextMenu(page, hub);
     // Calls connect only through the gate, which these would otherwise go round.
     page.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     // A page may close itself, as many do once a sign-in is over.

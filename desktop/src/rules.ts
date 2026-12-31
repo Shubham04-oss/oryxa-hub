@@ -247,13 +247,38 @@ export const shownPath = (path: string, home: string): string =>
 /** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
 export const pages = {
   newChat: "/",
+  home: "/today",
+  inbox: "/inbox",
   settings: "/settings",
 } as const;
 
+/** The web app's page for the small window under the menu bar's icon (bar.ts). */
+export const barPage = "/menu-bar";
+
+/** Whether an address is that page: the only one that window ever shows. */
+export const isBarPage = (url: string, origin: string): boolean => {
+  const at = parse(url);
+  return at?.origin === origin && at.pathname === barPage;
+};
+
+/** One of the web app's own pages, by the path that a page gave: the whole address, or nothing. */
+export function pageAt(path: unknown, origin: string): string | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length > 2000) return undefined;
+  // "//elsewhere" is another site's.
+  const url = URL.canParse(path, origin) ? new URL(path, origin).href : "";
+  return route(url, origin) === "window" ? url : undefined;
+}
+
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** The smallest window that keeps the panel beside the page: below 768px the web app puts it over it. */
-export const minSize = { width: 800, height: 600 } as const;
+/** The smallest window: there the web app is the chat alone, with everything else in a drawer. */
+export const minSize = { width: 380, height: 480 } as const;
+
+/**
+ * Where the window buttons are, as the design places them in the web app's 48px strip: 18px in, and
+ * centred on it (14px circles, 17px down).
+ */
+export const lights = { x: 18, y: 17 } as const;
 
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
 export const popup = { width: 920, height: 680 } as const;
@@ -269,6 +294,30 @@ export function windowMode(url: string, origin: string): "popup" | "app" {
   } catch {
     return "app";
   }
+}
+
+/** The small window under the menu bar's icon, as drawn, and what is left between it and the screen's edge. */
+const BAR = { width: 372, gap: 8, least: 80 } as const;
+/** How much of that window is left of the icon. */
+const LEFT_OF_ICON = 0.82;
+
+/**
+ * Where that window opens: under the icon, as high as its page says, on the screen the icon is on. In
+ * the corner when the icon is not to be seen, as behind the notch or another app's folder of them.
+ */
+export function barPlace(icon: Rect | undefined, height: number, screen: Rect): Rect {
+  const { width, gap, least } = BAR;
+  const seen = icon && icon.width > 0 ? icon : undefined;
+  const middle = seen ? seen.x + seen.width / 2 : Number.POSITIVE_INFINITY;
+  const top = Math.max(screen.y, seen ? seen.y + seen.height : 0);
+  return {
+    x: Math.round(
+      clamp(middle - LEFT_OF_ICON * width, screen.x + gap, screen.x + screen.width - width - gap),
+    ),
+    y: Math.round(top + gap),
+    width,
+    height: Math.round(clamp(height, least, screen.y + screen.height - top - 2 * gap)),
+  };
 }
 
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);

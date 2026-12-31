@@ -4,12 +4,18 @@ import { describe, mock, test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
   defaultShortcut,
+  isPicture,
   isShortcut,
   listen,
+  type NoticeKind,
   newChatScript,
+  noticeOf,
+  pictureOf,
+  pictureScript,
   type Shortcut,
   shortcutNow,
   shortcuts,
+  TURNS,
   tells,
   trayMenu,
 } from "./tray.ts";
@@ -40,6 +46,69 @@ describe("the menu bar's item", () => {
       [1, 1, 1, 1],
     );
     assert.equal(lines.at(-1)?.role, "quit");
+  });
+});
+
+test("every state has its pictures, for a plain screen and a Retina one", () => {
+  const names = Object.values(pictureOf).flatMap((name) =>
+    name === "Working" ? Array.from({ length: TURNS }, (_, n) => `${name}${n}`) : [name],
+  );
+  // How wide and high a PNG is, from its header.
+  const sizeOf = (file: string) => {
+    const png = readFileSync(new URL(`../build/tray/${file}`, import.meta.url));
+    return [png.toString("latin1", 1, 4), png.readUInt32BE(16), png.readUInt32BE(20)];
+  };
+  for (const name of names) {
+    assert.deepEqual(sizeOf(`tray${name}Template.png`), ["PNG", 22, 22], name);
+    assert.deepEqual(sizeOf(`tray${name}Template@2x.png`), ["PNG", 44, 44], name);
+  }
+});
+
+describe("a notification", () => {
+  test("says who, and never what", () => {
+    const said = (kind: NoticeKind, name?: string) => Object.values(noticeOf(kind, name));
+    assert.deepEqual(said("attention", "Mila"), ["Mila needs your yes", "Open it to answer."]);
+    assert.deepEqual(said("question", "Mila"), ["Mila has a question", "Open it to answer."]);
+    assert.deepEqual(said("done", "Juno"), ["Juno is done", "Open it to see."]);
+    assert.deepEqual(said("reminder", "Juno"), ["You have a reminder", "Open it to see."]);
+    // From a hub that does not say whose agent it is.
+    assert.deepEqual(said("done"), ["Your agent is done", "Open it to see."]);
+    assert.equal(noticeOf("done", "x".repeat(500)).title.length, 68);
+  });
+
+  test("has the picture that the web app draws for it, or none after a second", async () => {
+    const run = (draw?: (agent: unknown, kind: unknown) => unknown) =>
+      runInNewContext(pictureScript("done", "a1"), {
+        Promise,
+        CustomEvent: class {
+          type: string;
+          detail: unknown;
+          constructor(type: string, { detail }: { detail: unknown }) {
+            this.type = type;
+            this.detail = detail;
+          }
+        },
+        dispatchEvent({ type, detail }: { type: string; detail: Record<string, unknown> }) {
+          assert.equal(type, "oryxa-hub:notice-picture");
+          if (draw) (detail.done as (drawn: unknown) => void)(draw(detail.agent, detail.kind));
+        },
+        setTimeout: (act: () => void, ms: number) => {
+          assert.equal(ms, 1000);
+          act();
+        },
+      }) as Promise<unknown>;
+    assert.equal(await run((agent, kind) => `${agent} ${kind}`), "a1 done");
+    assert.equal(await run(), undefined);
+  });
+
+  test("takes a small PNG for a picture, and nothing else a page may say", () => {
+    assert.equal(isPicture("data:image/png;base64,iVBORw0KGgo="), true);
+    for (const no of [
+      ...["", "https://evil.example/x.png", "data:image/svg+xml;base64,PHN2Zz4=", "file:///etc"],
+      ...["data:image/png;base64,", "data:image/png;base64,<svg>", undefined, null, 7, {}],
+      `data:image/png;base64,${"A".repeat(500_000)}`,
+    ])
+      assert.equal(isPicture(no), false, String(no).slice(0, 40));
   });
 });
 

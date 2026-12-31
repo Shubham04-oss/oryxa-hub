@@ -1,15 +1,10 @@
 import assert from "node:assert/strict";
 import { connect, createServer, isIP, type Server, type Socket } from "node:net";
-import { networkInterfaces } from "node:os";
 import { after, before, test } from "node:test";
 import { openGate } from "./gate.ts";
+import { away, hasSix } from "./test-kit.ts";
 
-// ::1 stands in for the internet here, and 127.0.0.1 for this Mac: a Mac has no other address of its own
-// that every one of them has. A Linux without IPv6, as some containers are, answers to 127.0.0.2.
-const hasSix = Object.values(networkInterfaces()).some((all) =>
-  all?.some(({ address }) => address === "::1"),
-);
-const away = hasSix ? "::1" : "127.0.0.2";
+// `away` stands in for the internet here, and 127.0.0.1 for this Mac.
 const isAway = (ip: string) => ip === away;
 /** Answers "in" to whatever comes, and counts it. */
 let inside: Server;

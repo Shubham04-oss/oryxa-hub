@@ -1,5 +1,5 @@
 // The app's own Browser against hostile pages, in a real Electron: `pnpm test:electron`. All on this
-// machine and without the internet: ::1 stands in for the web, and 127.0.0.1 for this Mac.
+// machine and without the internet: `theWeb` stands in for it, and 127.0.0.1 for this Mac.
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -7,18 +7,19 @@ import { setTimeout as wait } from "node:timers/promises";
 import { app, BrowserWindow, session, shell, type WebContentsView, webContents } from "electron";
 import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
+import { away as theWeb } from "./test-kit.ts";
 
 const names: Record<string, string[]> = {
-  "stranger.test": ["::1"],
-  "other.test": ["::1"],
-  "hub.test": ["::1"],
+  "stranger.test": [theWeb],
+  "other.test": [theWeb],
+  "hub.test": [theWeb],
   "router.test": ["127.0.0.1"],
   "api.internal": ["127.0.0.1"],
   // Its first answer is fine, and its second is not.
-  "rebinds.test": ["::1", "127.0.0.1"],
+  "rebinds.test": [theWeb, "127.0.0.1"],
 };
 const net = {
-  isAway: (ip: string) => ip.replace(/^\[(.*)\]$/, "$1") === "::1",
+  isAway: (ip: string) => ip.replace(/^\[(.*)\]$/, "$1") === theWeb,
   async resolve(host: string) {
     const found = names[host];
     const address = found && found.length > 1 ? found.shift() : found?.[0];
@@ -241,7 +242,7 @@ async function run() {
   await new Promise<void>((done) => onNear.listen(0, "127.0.0.1", done));
   const { port } = onNear.address() as { port: number };
   const onAway = createServer((request, out) => answer(away, request, out));
-  await new Promise<void>((done) => onAway.listen(port, "::1", done));
+  await new Promise<void>((done) => onAway.listen(port, theWeb, done));
   const calls = createSocket("udp4", () => near.push("a call"));
   await new Promise<void>((done) => calls.bind(port, "127.0.0.1", done));
 
@@ -332,7 +333,7 @@ async function run() {
         `window.open("http://${to}/x")`,
         `location.href = "/to?url=" + encodeURIComponent("http://${to}/x")`,
       ]) {
-        names["rebinds.test"] = ["::1", "127.0.0.1"];
+        names["rebinds.test"] = [theWeb, "127.0.0.1"];
         assert.deepEqual(await reaches(code, 150), [], code);
       }
     }
@@ -438,7 +439,7 @@ async function run() {
     near.length = 0;
     await browser.go(`http://turns.test:${port}/`);
     await until(() => last?.failed === true);
-    names["turns.test"] = ["::1"];
+    names["turns.test"] = [theWeb];
     await browser.go(`http://turns.test:${port}/`);
     await until(() => last?.failed === false && !last.loading);
     for (const to of ["127.0.0.1", "localhost", "router.test"])
@@ -916,7 +917,7 @@ async function run() {
       assert.deepEqual(near, []);
       // One of theirs whose name leads out to the internet now.
       await browser.go(`api.internal:${port}/mine`);
-      names["api.internal"] = ["::1"];
+      names["api.internal"] = [theWeb];
       assert.match(await said(open(`http://api.internal:${port}/x`)), no);
       names["api.internal"] = ["127.0.0.1"];
     },

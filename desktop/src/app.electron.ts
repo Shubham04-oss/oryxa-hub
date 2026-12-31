@@ -1,0 +1,548 @@
+// The whole app in a real Electron, as it is built, against a stand-in for the hub and its web app:
+// `pnpm test:app`. The window, its look, the menus and the small window under the menu bar's icon. What
+// only macOS has (the menu bar, its menus on screen, notifications) is stood in for here and asked what
+// it was given; docs/mac-release.md has what is left to look at on a Mac. `SHOTS=folder` keeps pictures.
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  Menu,
+  type MenuItem,
+  Notification,
+  nativeTheme,
+  session,
+  shell,
+  Tray,
+} from "electron";
+import { showApprovalSheet } from "./approval-sheet.ts";
+import { tempFolder } from "./test-kit.ts";
+
+// ---- The hub: a page for every address, which writes down what it hears, and the Mac's line.
+
+const PAGE = `<!doctype html><title>App</title><meta name="color-scheme" content="light dark">
+<style>body { margin: 0; background: transparent; user-select: none; font: 14px sans-serif }
+  main { margin: 48px 8px 8px 236px; height: 700px; border-radius: 18px; background: light-dark(#f5f5f6, #1b1b1e) }
+  p { margin: 0; padding: 30px; height: 20px } #words { user-select: text }
+  .mac-full nav { padding-left: 0 } nav { position: absolute; top: 14px; left: 18px; padding-left: 70px }</style>
+<nav>Home</nav><main><p id=plain>A heading</p><p id=words>Some words to copy</p>
+<p><input id=field value="a field"></p><p><a id=out href="https://example.com/">Elsewhere</a></p></main>
+<script>const heard = []; let takes = false;
+  for (const what of ["navigate", "search", "tab", "close-tab", "toggle-sidebar", "address"])
+    addEventListener("oryxa-hub:" + what, (event) => { heard.push([what, event.detail]); if (takes) event.preventDefault() })</script>`;
+/** 484 high, as the drawn one. */
+const BAR = `<!doctype html><title>Bar</title><meta name="color-scheme" content="light dark">
+<style>body { margin: 0; height: 484px; background: light-dark(#f6f6f8db, #2b2b2fdb); font: 600 23px sans-serif }
+  h1 { font: inherit; margin: 0; padding: 26px 20px } input { margin: 0 20px }</style>
+<h1>Two things need you.</h1><input id=ask autofocus placeholder="What do you need?">
+<script>const heard = [];
+  addEventListener("oryxa-hub:notice-picture", ({ detail: { kind, agent, done } }) => { heard.push([kind, agent]); done() });
+  if (!location.search) thisMac.menuBar.fit(document.body.offsetHeight)</script>`;
+const asked: { path: string; method?: string; key?: string }[] = [];
+let line: ServerResponse | undefined;
+/** The web app is one from before the small window: it has no such page, and shows its own. */
+let isOld = false;
+let person = "ada";
+function answer(request: IncomingMessage, out: ServerResponse) {
+  const path = new URL(request.url ?? "/", "http://x").pathname;
+  asked.push({ path, method: request.method, key: request.headers["x-oryxa-mac"] as string });
+  if (path === "/eve/v1/hub/mac/link") {
+    if (!request.headers.cookie?.includes("__Host-hub_session")) return out.writeHead(401).end();
+    line = out;
+    out.writeHead(200, { "content-type": "text/event-stream", "x-oryxa-person": person });
+    return void out.write(": ping\n\n");
+  }
+  if (path.startsWith("/eve/")) return out.end("{}");
+  out.setHeader("content-type", "text/html");
+  out.end(path === "/menu-bar" && !isOld ? BAR : PAGE);
+}
+
+// ---- The Mac: what this machine has not, and what a test has to see.
+
+let tray: Tray | undefined;
+/** The menu that is on screen, and how it closes: on one of its lines, or on none. */
+let shown: { menu: Menu; at: { x?: number; y?: number }; close: (pick?: MenuItem) => void } | null =
+  null;
+const notices: Notification[] = [];
+const outside: string[] = [];
+let shortcut = () => {};
+const labels = () =>
+  shown?.menu.items.flatMap(({ type, label }) => (type === "separator" ? [] : label));
+
+function standIn() {
+  const say = Tray.prototype.setToolTip;
+  Object.assign(Tray.prototype, {
+    setToolTip(this: Tray, words: string) {
+      tray = this;
+      say.call(this, words);
+    },
+    setIgnoreDoubleClickEvents() {},
+    popUpContextMenu(menu: Menu) {
+      shown = { menu, at: {}, close: () => {} };
+    },
+  });
+  Menu.prototype.popup = function popup(options = {}) {
+    const close = (pick?: MenuItem) => {
+      shown = null;
+      pick?.click();
+      options.callback?.();
+    };
+    shown = { menu: this, at: { x: options.x, y: options.y }, close };
+  };
+  globalShortcut.register = ((_keys: string, act: () => void) => {
+    shortcut = act;
+    return true;
+  }) as typeof globalShortcut.register;
+  Notification.isSupported = () => true;
+  Notification.prototype.show = function show() {
+    notices.push(this);
+  };
+  shell.openExternal = async (url) => void outside.push(url);
+}
+
+// ---- The checks
+
+const failures: string[] = [];
+async function check(what: string, holds: () => Promise<void>) {
+  try {
+    await Promise.race([
+      holds(),
+      wait(20_000, undefined, { ref: false }).then(() => assert.fail("took too long")),
+    ]);
+    console.log(`ok    ${what}`);
+  } catch (error) {
+    failures.push(what);
+    console.log(`FAIL  ${what}\n${error instanceof Error ? error.message : error}`);
+  }
+}
+async function until(is: () => unknown, what = "") {
+  for (let tries = 0; tries < 160; tries++) {
+    if (await is()) return;
+    await wait(50);
+  }
+  assert.fail(`never: ${what || is}`);
+}
+async function shoot(win: BrowserWindow, name: string) {
+  const folder = process.env.SHOTS;
+  if (!folder) return;
+  mkdirSync(folder, { recursive: true });
+  await wait(200);
+  writeFileSync(join(folder, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+}
+
+/** The small one is there before anyone has seen it, and no edge of it can be pulled. */
+const windows = () => BrowserWindow.getAllWindows();
+const isSmall = (win: BrowserWindow) => !win.isResizable();
+const big = () => {
+  const found = windows().find((win) => !isSmall(win));
+  assert.ok(found, "the app's window");
+  return found;
+};
+const small = () => {
+  const found = windows().find(isSmall);
+  assert.ok(found, "the small window");
+  return found;
+};
+const run = (win: BrowserWindow, script: string) => win.webContents.executeJavaScript(script);
+/** What a call of the bridge comes to: its answer, or that it was refused, and in which words. */
+const said = (win: BrowserWindow, call: string) =>
+  run(win, `thisMac.${call}.then((all) => all ?? null, (error) => "refused: " + error.message)`);
+const press = (label: string) => {
+  const all = (Menu.getApplicationMenu()?.items ?? []).flatMap(
+    ({ submenu }) => submenu?.items ?? [],
+  );
+  const item = all.find((one) => one.label === label);
+  assert.ok(item, label);
+  item.click();
+};
+const heard = (win = big()): Promise<unknown[]> => run(win, "heard.splice(0)");
+/** What the page hears next. */
+async function hears(what: string, win = big()) {
+  const all: unknown[] = [];
+  await until(async () => all.push(...(await heard(win))) > 0, `it hears of ${what}`);
+  return all;
+}
+
+async function checks(origin: string, data: string) {
+  await until(() => windows().some((win) => win.isVisible()), "the window");
+
+  await check("the window opens as the design has it, and says how it stands", async () => {
+    const win = big();
+    assert.deepEqual(win.getSize(), [1280, 820]);
+    assert.deepEqual(win.getMinimumSize(), [380, 480]);
+    assert.match(win.webContents.getUserAgent(), / OryxaHubMac\/\d/);
+    const marks = () => run(win, "document.documentElement.className");
+    Object.assign(win, { isFocused: () => true });
+    win.emit("focus");
+    await until(async () => (await marks()) === "", "in front");
+    Object.assign(win, { isFocused: () => false });
+    win.emit("blur");
+    await until(async () => (await marks()) === "mac-behind", "behind");
+    Object.assign(win, { isFocused: () => true, isFullScreen: () => true });
+    win.emit("enter-full-screen");
+    await until(async () => (await marks()) === "mac-full", "in full screen");
+    // A page that is loaded anew is told by itself.
+    win.webContents.reload();
+    await until(async () => (await marks()) === "mac-full", "after a reload");
+    Object.assign(win, { isFullScreen: () => false });
+    win.emit("leave-full-screen");
+    await until(async () => (await marks()) === "", "out of it");
+  });
+
+  await check("the look is dark until the page says otherwise, and kept", async () => {
+    const win = big();
+    const isLight = () => run(win, "matchMedia('(prefers-color-scheme: light)').matches");
+    assert.deepEqual([nativeTheme.themeSource, await isLight()], ["dark", false]);
+    await shoot(win, "window-dark");
+    assert.equal(await said(win, 'setLook("light")'), null);
+    await until(isLight, "light");
+    assert.equal(nativeTheme.themeSource, "light");
+    await shoot(win, "window-light");
+    const kept = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).look;
+    assert.equal(kept(), "light");
+    for (const look of ['"system"', '"__proto__"', "undefined", "{}"])
+      assert.match(await said(win, `setLook(${look})`), /^refused: .*no such look/, look);
+    assert.equal(nativeTheme.themeSource, "light");
+    await said(win, 'setLook("mac")');
+    assert.deepEqual([nativeTheme.themeSource, kept()], ["system", "mac"]);
+    await said(win, 'setLook("dark")');
+  });
+
+  await check("the page has the Mac's own menu, and only lines of words in it", async () => {
+    const win = big();
+    const items =
+      '[{ id: "a", label: "Rename" }, { separator: true }, { id: "b", label: "Remove", off: true }]';
+    let picked = said(win, `menu(${items})`);
+    await until(() => shown, "the menu");
+    assert.deepEqual([labels(), shown?.at], [["Rename", "Remove"], { x: undefined, y: undefined }]);
+    assert.equal(shown?.menu.items.at(-1)?.enabled, false);
+    shown?.close(shown.menu.items[0]);
+    assert.equal(await picked, "a");
+    picked = said(win, `menu(${items}, { x: 40, y: 90.6 })`);
+    await until(() => shown, "the menu at a place");
+    assert.deepEqual(shown?.at, { x: 40, y: 91 });
+    shown?.close();
+    assert.equal(await picked, null);
+    for (const no of ["[]", "null", '[{ role: "quit" }]', '[{ id: "a", label: "x\\ny" }]', '"x"'])
+      assert.match(await said(win, `menu(${no})`), /^refused: .*not a menu/, no);
+    assert.equal(shown, null);
+  });
+
+  await check(
+    "a right click has a menu on words and in a field, and none on plain page",
+    async () => {
+      const win = big();
+      const at = async (id: string) => {
+        const { x, y } = await run(
+          win,
+          `(({ x, y }) => ({ x: Math.round(x + 40), y: Math.round(y + 38) }))(document.getElementById("${id}").getBoundingClientRect())`,
+        );
+        return id === "field" || id === "out" ? { x: x - 30, y: y - 32 } : { x, y };
+      };
+      const right = async (id: string) => {
+        shown = null;
+        const place = { ...(await at(id)), button: "right" as const, clickCount: 1 };
+        win.webContents.sendInputEvent({ type: "mouseDown", ...place });
+        win.webContents.sendInputEvent({ type: "mouseUp", ...place });
+        await wait(300);
+        return labels();
+      };
+      assert.equal(await right("plain"), undefined);
+      assert.equal(await right("words"), undefined, "nothing is selected");
+      await run(win, "getSelection().selectAllChildren(words)");
+      assert.ok((await right("words"))?.includes("&Copy"));
+      await run(win, "getSelection().empty(); field.select()");
+      for (const label of ["Cu&t", "&Copy", "&Paste"])
+        assert.ok((await right("field"))?.includes(label), label);
+      await run(win, "field.blur(); getSelection().empty()");
+      assert.ok((await right("out"))?.includes("Copy Lin&k"));
+      shown = null;
+    },
+  );
+
+  await check("the menu bar opens pages and tells the page what was pressed", async () => {
+    const win = big();
+    await heard();
+    for (const [label, ...what] of [
+      ["New Chat", "navigate", "/"],
+      ["Home", "navigate", "/today"],
+      ["Inbox", "navigate", "/inbox"],
+      ["Settings…", "navigate", "/settings"],
+      ["Search…", "search", null],
+      ["Show or Hide Sidebar", "toggle-sidebar", null],
+      ["Open Location…", "address", null],
+      ["Tab 3", "tab", 3],
+      ["Show Next Tab", "tab", "next"],
+    ]) {
+      press(label as string);
+      assert.deepEqual(await hears(label as string), [what], label as string);
+    }
+    assert.equal(win.webContents.getURL(), `${origin}/`, "nothing was loaded anew");
+  });
+
+  await check("Close Tab is the web app's first, and the window's when it has none", async () => {
+    const win = big();
+    BrowserWindow.getFocusedWindow = () => win;
+    win.setBounds({ x: 60, y: 40, width: 700, height: 600 });
+    await run(win, "takes = true");
+    press("Close Tab");
+    assert.deepEqual(await hears("⌘W"), [["close-tab", null]]);
+    await wait(700);
+    assert.equal(win.isDestroyed(), false);
+    await run(win, "takes = false");
+    press("Close Tab");
+    await until(() => win.isDestroyed(), "the window closes");
+    const { full, ...place } = JSON.parse(readFileSync(join(data, "window.json"), "utf8"));
+    assert.deepEqual([place, full], [{ x: 60, y: 40, width: 700, height: 600 }, false]);
+    // A click in the Dock opens it where it was.
+    app.emit("activate", {}, false);
+    await until(() => windows().some((one) => one.isVisible()), "the window again");
+    assert.deepEqual(big().getBounds(), place);
+  });
+
+  await check("signed out, the icon and the shortcut lead to the app's window", async () => {
+    let raised = 0;
+    big().show = () => void raised++;
+    tray?.emit("click", {}, {});
+    shortcut();
+    await wait(200);
+    assert.deepEqual([raised, windows().length], [2, 1]);
+    tray?.emit("right-click", {}, {});
+    assert.equal(labels()?.[0], "Oryxa Hub — Signed out");
+    shown = null;
+  });
+
+  const signIn = () =>
+    session.defaultSession.cookies.set({
+      ...{ url: origin, name: "__Host-hub_session", value: "x", path: "/", secure: true },
+      ...{ httpOnly: true, sameSite: "strict" as const },
+    });
+
+  await check("signed in, the small window opens at once, as high as its page is", async () => {
+    await signIn();
+    await until(() => windows().some(isSmall), "its page is loaded");
+    assert.equal(small().isVisible(), false);
+    await until(async () => {
+      if (!small().isVisible()) tray?.emit("click", {}, {});
+      return small().isVisible();
+    }, "it opens");
+    const { width, height } = small().getBounds();
+    assert.deepEqual([width, height], [372, 484]);
+    assert.equal(await run(small(), "document.activeElement.id"), "ask");
+    await shoot(small(), "menu-bar-dark");
+    await said(small(), 'setLook("light")');
+    await shoot(small(), "menu-bar-light");
+    await said(small(), 'setLook("dark")');
+    await said(small(), "menuBar.fit(300)");
+    assert.equal(small().getBounds().height, 300);
+  });
+
+  await check("it closes by Escape, a click elsewhere, the icon and the shortcut", async () => {
+    const opens = async () => {
+      await wait(300);
+      tray?.emit("click", {}, {});
+      await until(() => small().isVisible(), "open");
+    };
+    small().webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    await until(() => !small().isVisible(), "Escape");
+    await opens();
+    small().emit("blur");
+    assert.equal(small().isVisible(), false);
+    // The click on the icon is what took its focus.
+    tray?.emit("click", {}, {});
+    assert.equal(small().isVisible(), false);
+    await opens();
+    tray?.emit("click", {}, {});
+    assert.equal(small().isVisible(), false);
+    await wait(300);
+    shortcut();
+    assert.equal(small().isVisible(), true);
+    BrowserWindow.getFocusedWindow = () => small();
+    for (const label of ["Close Tab", "Close Window"]) {
+      if (!small().isVisible()) await opens();
+      press(label);
+      assert.equal(small().isVisible(), false, label);
+    }
+    BrowserWindow.getFocusedWindow = () => big();
+    await opens();
+    // The menu of before, on a right click.
+    tray?.emit("right-click", {}, {});
+    assert.deepEqual([small().isVisible(), labels()?.length], [false, 6]);
+    shown = null;
+  });
+
+  await check("each window may ask only what is for it", async () => {
+    const no = /^refused: .*not the web app's page/;
+    for (const call of [
+      ...["chooseWorkspace()", 'signIn("claude")', 'setShortcut("Off")', "openAtLogin(true)"],
+      ...['browser.open("https://example.com/")', "browser.place(null)"],
+    ])
+      assert.match(await said(small(), call), no, call);
+    for (const call of ["menuBar.fit(200)", 'menuBar.open("/")', "menuBar.quit()"])
+      assert.match(await said(big(), call), no, call);
+    for (const height of ["0", "-5", '"300"', "NaN", "undefined"])
+      assert.match(
+        await said(small(), `menuBar.fit(${height})`),
+        /^refused: .*not a height/,
+        height,
+      );
+    for (const path of ['"//evil.example"', '"https://evil.example/"', '"javascript:x"', "7"])
+      assert.match(await said(small(), `menuBar.open(${path})`), /^refused: .*not a page/, path);
+    // Both read what is no secret of theirs. No Claude is installed here.
+    for (const win of [big(), small()]) {
+      assert.match(await said(win, "version()"), /^\d/);
+      assert.deepEqual(await said(win, 'models("claude")'), []);
+      assert.equal(await said(win, 'usage("claude")'), null);
+      assert.match(await said(win, 'models("rm")'), /^refused: .*no such app/);
+      assert.match(await said(win, 'usage("toString")'), /^refused: .*no such app/);
+    }
+  });
+
+  await check(
+    "a message from the small window comes from this Mac, as one from the app's does",
+    async () => {
+      asked.length = 0;
+      const post = (path: string) =>
+        run(small(), `fetch("${path}", { method: "POST", body: "{}" }).then(() => 0)`);
+      await post("/eve/v1/session");
+      await post("/eve/v1/hub/profile");
+      assert.match(asked[0]?.key ?? "", /^[0-9a-f]{64}$/);
+      assert.equal(asked[1]?.key, undefined);
+    },
+  );
+
+  await check("it opens pages in the app's window, by the bridge or by a link", async () => {
+    await heard();
+    for (const [n, open] of [
+      'thisMac.menuBar.open("/chat/new-1?x=1")',
+      'history.pushState({}, "", "/chat/new-1?x=1")',
+      'open("/chat/new-1?x=1") && 0',
+      'location.assign("/chat/new-1?x=1")',
+    ].entries()) {
+      await until(async () => {
+        if (!windows().some(isSmall)) return false;
+        if (!small().isVisible()) tray?.emit("click", {}, {});
+        return small().isVisible();
+      }, `it opens for ${n}`);
+      await run(small(), `void (${open})`).catch(() => undefined);
+      assert.deepEqual(await hears(open), [["navigate", "/chat/new-1?x=1"]], open);
+      assert.ok(!windows().some((win) => isSmall(win) && win.isVisible()), "it closes");
+    }
+    await until(() => windows().some(isSmall), "its page again");
+  });
+
+  await check("with the app's window closed, a reminder says who and never what", async () => {
+    await until(async () => (await run(small(), "typeof heard")) === "object", "its page");
+    big().close();
+    const down = { type: "reminder", ids: ["r1"] };
+    line?.write(`data: ${JSON.stringify(down)}\n\n`);
+    await until(() => notices.length > 0, "the notification");
+    const [notice] = notices;
+    assert.deepEqual([notice?.title, notice?.body], ["You have a reminder", "Open it to see."]);
+    assert.deepEqual(
+      await heard(small()),
+      [["reminder", null]],
+      "the page was asked for a picture",
+    );
+    notice?.emit("click", {});
+    await until(() => windows().some((win) => !isSmall(win)), "a click opens the app");
+  });
+
+  await check("someone else's sign-in, and signing out, take its page away", async () => {
+    const was = small();
+    person = "alan";
+    await session.defaultSession.cookies.remove(origin, "__Host-hub_session");
+    await until(() => was.isDestroyed(), "signed out");
+    await signIn();
+    await until(() => windows().some(isSmall), "alan's page");
+    const alans = small();
+    person = "grace";
+    line?.end();
+    await until(() => alans.isDestroyed(), "grace came on the line");
+  });
+
+  await check("with a web app from before it, everything is as it was", async () => {
+    await until(() => windows().some(isSmall), "the page");
+    isOld = true;
+    small().webContents.reload();
+    await wait(800);
+    shown = null;
+    tray?.emit("click", {}, {});
+    assert.deepEqual(labels(), [
+      ...["Oryxa Hub — Ready", "Open Oryxa Hub", "New chat", "Open workspace", "Settings"],
+      "Quit Oryxa Hub",
+    ]);
+    shown = null;
+    await heard();
+    shortcut();
+    assert.deepEqual(
+      await hears("a new chat"),
+      [["navigate", "/"]],
+      "a new chat in the app's window",
+    );
+    assert.equal(small().isVisible(), false);
+  });
+
+  await check("the app's own sheet wears the look, and says no by Escape", async () => {
+    for (const look of ["light", "dark"] as const) {
+      await said(big(), `setLook("${look}")`);
+      const before = new Set(windows());
+      const yes = showApprovalSheet(
+        big(),
+        {
+          ...{ what: "Run this with access to your whole Mac?", lasts: "once", tool: "Bash" },
+          ...{ detail: "npm install && open http://localhost:3000", defaultToNo: true },
+          warning: "Protected file: ~/.zshrc",
+        },
+        new AbortController().signal,
+      );
+      const sheet = () => windows().find((win) => !before.has(win));
+      await until(() => sheet()?.isVisible(), "the sheet");
+      const its = sheet() as BrowserWindow;
+      const ground = await run(its, "getComputedStyle(document.body).backgroundColor");
+      assert.equal(ground, look === "light" ? "rgb(245, 245, 246)" : "rgb(27, 27, 30)");
+      await wait(500);
+      await shoot(its, `sheet-${look}`);
+      its.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      assert.equal(await yes, false);
+    }
+  });
+}
+
+async function start() {
+  const server = createServer(answer);
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const origin = `http://localhost:${(server.address() as { port: number }).port}`;
+  const data = tempFolder("oryxa-app");
+  // The person's own Claude is none of this test's.
+  writeFileSync(join(data, "sh"), "#!/bin/sh\necho ORYXA_PATH=/nowhere\n", { mode: 0o755 });
+  Object.assign(process.env, {
+    HUB_WEB_ORIGIN: origin,
+    SHELL: join(data, "sh"),
+    PATH: "/usr/bin:/bin",
+  });
+  app.setPath("userData", data);
+  // As `electron .` has it; Electron's types leave it out.
+  (app as unknown as { setAppPath: (path: string) => void }).setAppPath(
+    join(import.meta.dirname, ".."),
+  );
+  standIn();
+  await import("./main.ts");
+  // Elsewhere than on a Mac it would end with its last window, and this with it.
+  app.removeAllListeners("window-all-closed");
+  app.on("window-all-closed", () => {});
+  app.on("will-quit", () => process.exit(1));
+  await app.whenReady();
+  await checks(origin, data);
+}
+
+void start()
+  .catch((error) => failures.push(String(error?.stack ?? error)))
+  .then(() => {
+    if (failures.length > 0) console.log(`${failures.length} failed: ${failures.join("; ")}`);
+    app.exit(failures.length > 0 ? 1 : 0);
+  });

@@ -45,7 +45,7 @@ describe("a sheet over the window", () => {
   }
   Object.assign(globalThis, { StandInWindow: Window });
   const electron =
-    "export const BrowserWindow = globalThis.StandInWindow; export const app = { getAppPath: () => '' };";
+    "export const BrowserWindow = globalThis.StandInWindow; export const app = { getAppPath: () => '' }; export const nativeTheme = {};";
   registerHooks({
     resolve: (name, context, next) =>
       name === "electron"
