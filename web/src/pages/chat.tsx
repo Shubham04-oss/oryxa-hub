@@ -1532,6 +1532,7 @@ export function Conversation(props: {
     <>
       <ChatView
         name={other.name}
+        onSteps={(message) => panel.show("steps", message)}
         id={id}
         agent={other}
         crew={agents}
@@ -2643,6 +2644,9 @@ export function ChatView(props: ChatViewProps) {
     const by = mixed ? lines[index]?.by : undefined;
     return by === lines[index - 1]?.by ? undefined : by;
   };
+  const steps = useRef(props.onSteps);
+  steps.current = props.onSteps;
+  const [onSteps] = useState(() => (message: string) => steps.current?.(message));
   // biome-ignore lint/correctness/useExhaustiveDependencies: all that its lines, days and cards come from.
   const earlier = useMemo(
     () =>
@@ -2653,18 +2657,16 @@ export function ChatView(props: ChatViewProps) {
           shown={before}
           day={dayLine}
           cards={jobCards}
+          onSteps={props.onSteps && onSteps}
         />
       ),
     [
-      ...[before, props.earlier?.state, props.name, zone, today],
+      ...[before, props.earlier?.state, props.name, zone, today, !!props.onSteps],
       ...[jobs?.list, jobs?.asks, jobs?.states, jobs?.stops],
     ],
   );
   const plan = usePlan();
   const drawn = useKept<ReactNode>();
-  const steps = useRef(props.onSteps);
-  steps.current = props.onSteps;
-  const [onSteps] = useState(() => (message: string) => steps.current?.(message));
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
@@ -3066,6 +3068,7 @@ function Earlier(
     day: (message: EveMessage) => ReactNode;
     /** Those of the jobs that a reply asked for. */
     cards: (message: EveMessage) => readonly ReactNode[];
+    onSteps?: (message: string) => void;
   },
 ) {
   const { past, name } = props;
@@ -3099,6 +3102,7 @@ function Earlier(
                   message={message}
                   name={name}
                   row={toolRow(message.parts, false)}
+                  onSteps={props.onSteps}
                   missed={missedFiles(message, name)}
                   cards={[...props.cards(message), ...givenIn(message)]}
                 />

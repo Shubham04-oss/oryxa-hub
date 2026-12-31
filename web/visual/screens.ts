@@ -641,7 +641,8 @@ const screens: Record<string, Screen> = {
   ToolSteps: {
     path: `/chat/${MAIN}`,
     world: office(chats.officeDone),
-    steps: press("Read 3 pages and booked one"),
+    // Our words count what was done, and the drawn ones know what it was for.
+    steps: press(/^(Read 3 pages and booked one|Searched the web, read 3 pages)/),
     buttons: BARE,
   },
   ToolComputer: {
