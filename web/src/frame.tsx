@@ -270,7 +270,7 @@ export function FrameView(props: {
   onKeepSettings?: () => void;
   children: ReactNode;
 }) {
-  const { open: agent, chatId } = useAgents();
+  const { open: agent, chatId, isStart } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
   useMacBrowser();
@@ -289,7 +289,9 @@ export function FrameView(props: {
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
   const { waiting, working } = frame ?? {};
-  const unseen = useUnseen(frame?.unseen, onChat ? chatId : undefined);
+  // The start page shows nothing of the main chat, which is therefore not looked at yet.
+  const shownChat = onChat && !isStart ? chatId : undefined;
+  const unseen = useUnseen(frame?.unseen, shownChat);
   const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
 
   const { open, leave } = panel;
@@ -470,7 +472,7 @@ export function FrameView(props: {
               chats={props.chats}
               unseen={unseen}
               onOlder={props.onOlder}
-              chatId={onChat ? chatId : undefined}
+              chatId={shownChat}
               timeZone={props.timeZone}
             />
           </Panel>

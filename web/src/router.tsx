@@ -1,4 +1,4 @@
-// The routes. "/" opens a new conversation; every page but sign-in sits inside the app frame.
+// The routes. "/" is the start page, whose box is the main chat's; every page but sign-in sits inside the app frame.
 import {
   createRootRoute,
   createRoute,
@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAgent, useAgents } from "./agents.tsx";
-import { newChatId } from "./data/chats.ts";
+import { mainChat, newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { ChatPage } from "./pages/chat.tsx";
@@ -24,7 +24,7 @@ import { SharedPage } from "./pages/shared.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { YourDay } from "./pages/today.tsx";
 import { SharedBar } from "./shared-bar.tsx";
-import { Notice } from "./ui.tsx";
+import { Loaded, Notice, useLoad } from "./ui.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -100,9 +100,13 @@ const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } 
   tab: isSettingsTab(search.tab) ? search.tab : undefined,
 });
 
-/** Whom a new conversation is with, until the hub knows it (agents.tsx). */
-const chatSearch = (search: Record<string, unknown>): { agent?: string } => ({
+/**
+ * Whom a new conversation is with, until the hub knows it, and whether the main chat shows the start page
+ * (agents.tsx).
+ */
+const chatSearch = (search: Record<string, unknown>): { agent?: string; start?: true } => ({
   agent: text(search.agent),
+  start: search.start === true || undefined,
 });
 
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
@@ -136,15 +140,35 @@ function NewChat() {
   return go;
 }
 
+function ToStart({ id }: { id: string }) {
+  const [go] = useState(() => (
+    <Navigate to="/chat/$id" params={{ id }} search={{ start: true }} replace />
+  ));
+  return go;
+}
+
+/** The main chat, as the start page until something is said there. An older hub begins a new one. */
+function Start() {
+  const [load, retry] = useLoad(mainChat);
+  if (load.state === "ready") return load.data ? <ToStart id={load.data.id} /> : <NewChat />;
+  return (
+    <section className="chat" data-alone>
+      <Loaded load={load} retry={retry}>
+        {() => null}
+      </Loaded>
+    </section>
+  );
+}
+
 const routes = [
-  createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),
+  createRoute({ getParentRoute: () => app, path: "/", component: Start }),
   createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
   createRoute({ getParentRoute: () => app, path: "/shared/$id", component: Shared }),
-  // A new chat shows the day, and the panel the agent (agent-panel.tsx). Older links, and an older Mac
+  // The start page shows the day, and the panel the agent (agent-panel.tsx). Older links, and an older Mac
   // app's menu, still open the first two.
-  createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),
-  createRoute({ getParentRoute: () => app, path: "/agents", component: NewChat }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: NewChat }),
+  createRoute({ getParentRoute: () => app, path: "/today", component: Start }),
+  createRoute({ getParentRoute: () => app, path: "/agents", component: Start }),
+  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: Start }),
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),
