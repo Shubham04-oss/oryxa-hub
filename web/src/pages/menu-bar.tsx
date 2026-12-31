@@ -288,6 +288,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
         {more > 0 && <Row face={null} name={`${more} more in your Inbox`} path="/inbox" isMore />}
         {working.slice(0, MOST).map(({ agent: id, title, progress, conversationId, askedIn }) => {
           const agent = all.find((one) => one.id === id) ?? of(conversationId ?? undefined);
+          const chat = askedIn ?? conversationId;
           const says = progress ? `${agent.name}, ${progress.done} of ${progress.of}` : agent.name;
           return (
             <Row
@@ -297,7 +298,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
               name={title ?? `${agent.name} is at work`}
               line={title ? says : "In your chat"}
               runs
-              path={`/chat/${askedIn ?? conversationId ?? ""}`}
+              path={chat ? `/chat/${chat}` : "/"}
             />
           );
         })}

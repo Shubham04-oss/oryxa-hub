@@ -17,6 +17,7 @@ import { type FoundWords, searchWords } from "./data/search.ts";
 import { datesIn, daysIn } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
 import { memberDisplayName } from "./pages/team.tsx";
+import { catchFocus } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
 import { Stamp } from "./parts/stamp.tsx";
@@ -42,10 +43,12 @@ export function Find(props: FindProps) {
   const [open, setOpen] = useState(false);
   /** What had the keyboard, and has it again after. */
   const before = useRef<HTMLElement>(undefined);
+  const picked = useRef(false);
   useEffect(() => {
     const ask = () => {
       const from = document.activeElement;
       if (from instanceof HTMLElement && !from.closest(".find")) before.current = from;
+      picked.current = false;
       // At once, as they may be typing already.
       flushSync(() => setOpen(true));
     };
@@ -66,13 +69,36 @@ export function Find(props: FindProps) {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
         <Dialog.Backdrop className="find-veil" data-over />
-        <Dialog.Popup className="find" finalFocus={() => before.current ?? true}>
+        <Dialog.Popup
+          className="find"
+          // Where they go from here has its own use for the keyboard.
+          finalFocus={() => !picked.current && (before.current ?? true)}
+        >
           <Dialog.Title className="sr-only">Search</Dialog.Title>
-          <Sheet {...props} onClose={() => setOpen(false)} />
+          <Sheet
+            {...props}
+            onClose={() => setOpen(false)}
+            onPick={(go) => {
+              picked.current = true;
+              setOpen(false);
+              go();
+              typesOn();
+            }}
+          />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** For a second: where they went the message box takes the keyboard, unless something else there has. */
+function typesOn() {
+  let looks = 0;
+  const look = setInterval(() => {
+    catchFocus(document.querySelector(".box textarea:enabled"));
+    looks += 1;
+    if (looks === 20) clearInterval(look);
+  }, 50);
 }
 
 type Row = {
@@ -345,7 +371,7 @@ function useRows({ person, chats = [], team = [], working = [], onFile }: FindPr
   return {
     chief,
     lately: [...mainRow, ...lately],
-    ...{ mainRow, work, folk, files, acts, saidRow, ask },
+    ...{ work, folk, files, acts, saidRow, ask },
     isMain: ({ conversationId }: FoundWords) => conversationId === main?.id,
   };
 }
@@ -369,11 +395,16 @@ function MateFace({ id, name }: { id: string; name: string }) {
 }
 
 /** The rows are made once, and only looked through with each letter. */
-const Sheet = (props: FindProps & { onClose: () => void }) => (
-  <Looked rows={useRows(props)} onClose={props.onClose} />
+const Sheet = ({ onClose, onPick, ...props }: FindProps & Leave) => (
+  <Looked rows={useRows(props)} onClose={onClose} onPick={onPick} />
 );
+type Leave = {
+  onClose(): void;
+  /** Closes it and goes there. */
+  onPick(go: () => void): void;
+};
 
-function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: () => void }) {
+function Looked({ rows, onClose, onPick }: Leave & { rows: ReturnType<typeof useRows> }) {
   const [words, setWords] = useState("");
   const q = words.trim().replace(/\s+/g, " ");
   const { found, after, isKnown, away } = useSaid(q);
@@ -403,8 +434,8 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
   }, []);
 
   const groups: Group[] = [];
-  const add = (head: string, list: readonly Row[], most = MOST) =>
-    list.length && groups.push({ head, rows: list.slice(0, most) });
+  const add = (head: string, list: readonly Row[]) =>
+    list.length && groups.push({ head, rows: list.slice(0, MOST) });
   if (!q) {
     add("Lately", rows.lately);
     add("Do", rows.acts);
@@ -416,7 +447,7 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
     const once = (list: readonly Row[]) => list.filter(({ id }) => !there.has(id) && there.add(id));
     add(`In your chat with ${name}`, once(found.filter(rows.isMain).map(rows.saidRow)));
     const others = found.filter((one) => !rows.isMain(one)).map(rows.saidRow);
-    add("Work and chats", once([...others, ...named([...rows.mainRow, ...rows.work])]));
+    add("Work and chats", once([...others, ...named(rows.work)]));
     add("People and agents", named(rows.folk));
     add("Files", named(rows.files));
     add("Do", named(rows.acts));
@@ -449,10 +480,6 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
     setList({ q, first, n: stays ? list.n : list.n + 1 });
   }
   const keyOf = ({ id }: Row) => `${list.n} ${id}`;
-  const pick = (row: Row) => {
-    onClose();
-    row.go();
-  };
   return (
     <Autocomplete.Root
       inline
@@ -516,7 +543,7 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
                   key={row.id}
                   value={keyOf(row)}
                   className="find-row"
-                  onClick={() => pick(row)}
+                  onClick={() => onPick(row.go)}
                 >
                   <span className="find-face">{row.face}</span>
                   <span className="find-words">
