@@ -3276,10 +3276,8 @@ describe("beside the panel", () => {
     const text = '```chart\n{"type":"bar","ti';
     const messages = [{ ...clicking, parts: [{ type: "text", text, state: "streaming" }] }];
     const words = async (now: object) => {
-      const { at, leave } = await open({ view: { active: { turnId: "t" } }, messages, ...now });
-      const said = at.querySelector(".message-body")?.textContent;
-      await leave();
-      return said;
+      const { at } = await open({ view: { active: { turnId: "t" } }, messages, ...now });
+      return at.querySelector(".message-body")?.textContent;
     };
     expect(await words({ status: "busy" })).toBe("Drawing a chart");
     expect(await words({ status: "idle" })).toBe('{"type":"bar","ti');

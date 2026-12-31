@@ -16,7 +16,10 @@ export function safeUrl(url: string): string | undefined {
   }
 }
 
-/** Where a text that is still being written ends for now; nowhere once it is whole. */
+/**
+ * Where a text that is still being written ends for now, before the `>` that a quote's next line begins
+ * with; nowhere once it is whole.
+ */
 const End = createContext(Number.POSITIVE_INFINITY);
 
 /** A block of code, or the chart that it says. */
@@ -49,7 +52,7 @@ const COMPONENTS: Components = {
  */
 export const AgentText = memo(function AgentText({ text, live }: { text: string; live?: boolean }) {
   return (
-    <End value={live ? text.trimEnd().length : Number.POSITIVE_INFINITY}>
+    <End value={live ? text.search(/(?<![\s>])[\s>]*$/) : Number.POSITIVE_INFINITY}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         skipHtml

@@ -83,7 +83,10 @@ function read(raw: string): Chart | undefined {
     rows >= 2 &&
     rows <= 60 &&
     all.length <= 4 &&
-    chart.series.every(({ values }) => values.length === rows && !values.includes(undefined));
+    chart.x.every(Boolean) &&
+    chart.series.every(
+      ({ name, values }) => name && values.length === rows && !values.includes(undefined),
+    );
   return { ...chart, type: fits ? type : undefined };
 }
 
@@ -130,8 +133,11 @@ function axis(low: number, high: number, bars: boolean): number[] {
 function Plot({ type, unit, x, series }: Chart) {
   const box = useRef<HTMLDivElement>(null);
   const [{ width, height }, setSize] = useState({ width: 592, height: 180 });
-  const [at, setAt] = useState(0);
-  const [shown, setShown] = useState(false);
+  /** The one stop for the keyboard, which has the focus or had it last. */
+  const [stop, setStop] = useState(0);
+  const [isFocused, setFocused] = useState(false);
+  const [over, setOver] = useState<number>();
+  const at = over ?? (isFocused ? stop : undefined);
   // Before it is painted, or it would be seen in the wrong size first.
   useLayoutEffect(() => {
     const el = box.current as HTMLDivElement;
@@ -162,12 +168,13 @@ function Plot({ type, unit, x, series }: Chart) {
   // A longer unit stands beside the title.
   const numbers = ticks.map((tick) => said(tick, unit.length > 2 ? "" : unit, format));
 
-  const left = Math.ceil(widest(numbers) * 11) + 8;
-  const slot = (width - left - 4) / x.length;
-  const middle = (i: number) => left + (i + 0.5) * slot;
   const label = widest(x) * 11 + 8;
-  // The names of a few bars all count, so they take two rows in turn where one is too short.
-  const few = bars && x.length <= 8;
+  // The first label may be out by the card's own space, and by no more.
+  const left = Math.max(Math.ceil(widest(numbers) * 11) + 8, Math.min(98, label) / 2 - 18);
+  const slot = Math.max(1, width - left - 4) / x.length;
+  const middle = (i: number) => left + (i + 0.5) * slot;
+  // Each of a few has its name, in two rows in turn where one is too short.
+  const few = x.length <= (bars ? 8 : 5);
   const rows = few && label > slot ? 2 : 1;
   const step = few ? 1 : Math.ceil(Math.min(98, label) / slot);
   const room = (few ? Math.min(rows * slot, slot + 40) : step * slot) - 8;
@@ -219,22 +226,21 @@ function Plot({ type, unit, x, series }: Chart) {
   );
 
   const walk = (event: KeyboardEvent<HTMLElement>) => {
+    const all = event.currentTarget.children;
+    // From where the focus is by now, which can be ahead of what was drawn.
+    const from = [...all].indexOf(event.target as Element);
     const keys: Record<string, number> = {
-      ArrowRight: at + 1,
-      ArrowDown: at + 1,
-      ArrowLeft: at - 1,
-      ArrowUp: at - 1,
+      ArrowRight: from + 1,
+      ArrowDown: from + 1,
+      ArrowLeft: from - 1,
+      ArrowUp: from - 1,
       Home: 0,
       End: x.length - 1,
     };
     const to = keys[event.key];
     if (to === undefined) return;
     event.preventDefault();
-    (event.currentTarget.children[to] as HTMLElement | undefined)?.focus();
-  };
-  const look = (i: number) => {
-    setAt(i);
-    setShown(true);
+    (all[to] as HTMLElement | undefined)?.focus();
   };
   const values = series.flatMap(({ values }) => values.map((value) => said(value, unit)));
   return (
@@ -252,11 +258,13 @@ function Plot({ type, unit, x, series }: Chart) {
                 <span className="trunc">{name}</span>
               </>
             )}
-            <b style={{ width: `${widest(values)}em` }}>{shown && said(own[at], unit)}</b>
+            <b style={{ width: `${widest(values)}em` }}>
+              {at !== undefined && said(own[at], unit)}
+            </b>
           </span>
         ))}
         <b className="trunc" style={{ width: `${widest(x)}em` }}>
-          {shown && x[at]}
+          {at !== undefined && x[at]}
         </b>
       </div>
       <div className="chart-plot" ref={box}>
@@ -297,19 +305,23 @@ function Plot({ type, unit, x, series }: Chart) {
           role="group"
           aria-label="Values"
           onKeyDown={walk}
-          onMouseLeave={() => setShown(false)}
-          onBlur={() => setShown(false)}
+          onMouseLeave={() => setOver(undefined)}
+          onBlur={() => setFocused(false)}
         >
           {x.map((text, i) => (
             <button
               // biome-ignore lint/suspicious/noArrayIndexKey: two labels can be the same.
               key={i}
               type="button"
-              tabIndex={i === at ? 0 : -1}
+              tabIndex={i === stop ? 0 : -1}
               aria-label={`${text}: ${series.map((one) => `${one.name} ${said(one.values[i], unit)}`).join(", ")}`}
               style={{ left: left + i * slot, width: slot }}
-              onMouseEnter={() => look(i)}
-              onFocus={() => look(i)}
+              onMouseEnter={() => setOver(i)}
+              onFocus={() => {
+                setStop(i);
+                setFocused(true);
+                setOver(undefined);
+              }}
             />
           ))}
         </div>

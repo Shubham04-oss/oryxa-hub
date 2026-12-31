@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { capabilitiesText } from "../../agent/lib/about.ts";
 import { AgentText } from "./markdown.tsx";
 import { draw, key, press } from "./test-kit.tsx";
@@ -39,6 +39,24 @@ const points = (at: ParentNode) => all(at, ".chart-hits button");
 const valuesIn = (at: ParentNode) => at.querySelector(".chart-key")?.textContent;
 const hover = (el?: Element) =>
   act(async () => void el?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+const leave = (at: ParentNode) =>
+  act(
+    async () =>
+      void at
+        .querySelector(".chart-hits")
+        ?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
+  );
+
+/** One place for many texts in turn, without the router of `draw`, which takes its time. */
+const page = () => {
+  const at = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(at);
+  return {
+    at,
+    say: (text: string, live = true) =>
+      act(async () => root.render(<AgentText text={text} live={live} />)),
+  };
+};
 
 /** Each series' marks as numbers: from where to where, by the grid lines' own printed values. */
 function readBack(at: ParentNode, { type, x, series }: ReturnType<typeof chart>) {
@@ -157,6 +175,25 @@ describe("the drawing says the numbers", () => {
     expect(await printed(1.2e9, 2.2e9)).toEqual(["1B", "1.25B", "1.5B", "1.75B", "2B", "2.25B"]);
     expect(await printed(1.08341, 1.08352)).toEqual(["1.0834", "1.08345", "1.0835", "1.08355"]);
     expect(await printed(0, 2_000_000)).toEqual(["0", "500K", "1M", "1.5M", "2M"]);
+  });
+
+  it("has thin grid lines in the chat too, whose own lines are heavier", async () => {
+    const css = document.head.appendChild(document.createElement("style"));
+    onTestFinished(() => css.remove());
+    css.textContent = ["chat", "ui"]
+      .map((name) => readFileSync(`${import.meta.dirname}/styles/${name}.css`, "utf8"))
+      .join("\n");
+    const at = await draw(
+      <div className="chat">
+        <AgentText text={block(chart("line", ["a", "b"], [1, 2]))} />
+      </div>,
+    );
+    const heavy = (what: string) =>
+      getComputedStyle(at.querySelector(what) as Element).getPropertyValue("stroke-width");
+    expect(heavy(".chat")).toBe("2");
+    expect(
+      all(at, ".chart-grid line").map((_, n) => heavy(`.chart-grid:nth-of-type(${n + 1}) line`)),
+    ).toEqual(all(at, ".chart-grid line").map(() => "1"));
   });
 
   it("gives each series a colour of its own", () => {
@@ -282,6 +319,51 @@ describe("the labels under it", () => {
     const labels = under(await show(chart("line", ["W".repeat(80), "b", "c", "d"], [1, 2, 3, 4])));
     expect(labels.length).toBeGreaterThan(1);
   });
+
+  it("stay on the card on the left too, however short the numbers of the axis are", async () => {
+    const x = upTo(30, (i) => `Product Alpha ${i + 1}`);
+    for (const width of [PHONE, WIDE])
+      for (const type of ["bar", "line"] as const) {
+        wide = width;
+        const [first] = under(
+          await show(
+            chart(
+              type,
+              x,
+              upTo(30, (i) => (i % 5) + 1),
+            ),
+          ),
+        );
+        expect(first?.text).toBe(x[0]);
+        // The longest is some 90 px, and the card has 16 px around the drawing.
+        expect((first?.left ?? 0) - Math.min(first?.room ?? 0, 90) / 2).toBeGreaterThanOrEqual(-16);
+      }
+  });
+
+  it("name each of a few points of a line, however long the names and the numbers are", async () => {
+    for (const width of [200, PHONE]) {
+      wide = width;
+      const x = ["Before the move to the new office", "After the move to the new office"];
+      const labels = under(await show({ ...chart("line", x, [900_000, 912_500]), unit: "€" }));
+      expect(labels.map(({ text }) => text)).toEqual(x);
+      for (const { left, room } of labels) {
+        expect(left - room / 2).toBeGreaterThanOrEqual(-16);
+        expect(left + room / 2).toBeLessThanOrEqual(width + 16);
+      }
+    }
+    // Days of a week on a phone: rather some of them whole than each of them cut.
+    const week = under(await show(chart("line", upTo(7, day), upTo(7, Number))));
+    for (const { room } of week) expect(room).toBeGreaterThanOrEqual(68);
+  });
+
+  it("never have less than no room: a place narrower than its own axis", async () => {
+    wide = 20;
+    for (const type of ["bar", "stacked", "line"] as const) {
+      const at = await show(chart(type, ["a", "b"], [1000, 2000]));
+      for (const bar of all(at, ".chart-plot rect")) expect(px(bar, "width")).toBeGreaterThan(0);
+      for (const { style } of points(at)) expect(Number.parseFloat(style.width)).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("pointing at it, the keyboard and a screen reader", () => {
@@ -299,13 +381,44 @@ describe("pointing at it, the keyboard and a screen reader", () => {
     await hover(points(at)[2]);
     expect(valuesIn(at)).toBe("S1$1,600S2no valueQ3");
     expect(room()).toEqual(before);
-    await act(
-      async () =>
-        void at
-          .querySelector(".chart-hits")
-          ?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
-    );
+    await leave(at);
     expect(valuesIn(at)).toBe("S1S2");
+  });
+
+  it("keeps what has the focus apart from what is pointed at", async () => {
+    const at = await show(sales);
+    const stops = points(at);
+    await act(async () => stops[0]?.focus());
+    await hover(stops[2]);
+    expect(valuesIn(at)).toContain("Q3");
+    expect(stops.map((stop) => stop.tabIndex)).toEqual([0, -1, -1, -1]);
+    await leave(at);
+    expect(valuesIn(at)).toContain("Q1");
+    // On from the focus, and to where it goes, though the pointer still rests on another.
+    await hover(stops[3]);
+    await key(stops[0] as Element, "ArrowRight");
+    expect(document.activeElement).toBe(stops[1]);
+    expect(valuesIn(at)).toContain("Q2");
+    // The focus goes, and what is pointed at stays.
+    await hover(stops[2]);
+    await act(async () => stops[1]?.blur());
+    expect(valuesIn(at)).toContain("Q3");
+    await leave(at);
+    expect(valuesIn(at)).toBe("S1S2");
+  });
+
+  it("takes two quick presses of an arrow as two", async () => {
+    const stops = points(await show(sales));
+    await act(async () => stops[0]?.focus());
+    const right = () =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+    await act(async () => {
+      right();
+      right();
+    });
+    expect(document.activeElement).toBe(stops[2]);
   });
 
   it("is one stop for the keyboard, and the arrows go to every value", async () => {
@@ -370,15 +483,6 @@ describe("pointing at it, the keyboard and a screen reader", () => {
 });
 
 describe("a reply that is still being written", () => {
-  const page = () => {
-    const at = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(at);
-    return {
-      at,
-      say: (text: string, live = true) =>
-        act(async () => root.render(<AgentText text={text} live={live} />)),
-    };
-  };
   const nights = block(chart("bar", ["a", "b"], [1, 2]));
 
   it("leaves the finished blocks before its end alone, and reads none again", async () => {
@@ -410,6 +514,31 @@ describe("a reply that is still being written", () => {
     expect(at.textContent).not.toContain("Drawing");
   });
 
+  it("does so in a quote and in a list too, at each letter", async () => {
+    const { at, say } = page();
+    // A line of its own for each of the few parts it takes.
+    const lines =
+      '```chart\n{"type":"bar","title":"T",\n"x":[1,2],\n"series":[{"name":"S","values":[1,2]}]}\n```';
+    const parse = vi.spyOn(JSON, "parse");
+    for (const [first, next] of [
+      ["> ", "> "],
+      ["> > ", "> > "],
+      [">", ">"],
+      ["- ", "  "],
+      ["- > ", "  > "],
+    ] as const) {
+      const text = first + lines.replaceAll("\n", `\n${next}`);
+      for (let n = first.length + "```chart".length; n <= text.length; n++) {
+        await say(text.slice(0, n));
+        expect(at.textContent?.trim(), JSON.stringify(text.slice(0, n))).toBe("Drawing a chart");
+      }
+      expect(parse).not.toHaveBeenCalled();
+      await say(text, false);
+      expect(at.querySelector("figure svg")).not.toBeNull();
+      parse.mockClear();
+    }
+  });
+
   it("shows what came of a block that was cut off, and draws a whole one that only was not closed", async () => {
     const cut = await draw(<AgentText text={'```chart\n{"type":"bar","ti'} />);
     expect(cut.querySelector("pre")?.textContent).toBe('{"type":"bar","ti');
@@ -425,6 +554,9 @@ describe("what the model writes", () => {
     const at = await show(example);
     expect(at.querySelector(".chart-plot")).not.toBeNull();
     expect(at.querySelector("table")?.textContent).toContain("no value");
+    // As many numbers as it asks for, and a line on both sides of the gap.
+    expect(texts(at, "tbody td").filter((text) => text !== "no value").length).toBeGreaterThan(3);
+    expect(at.querySelector(".chart-plot path")?.getAttribute("d")).toMatch(/^M[^M]+L[^M]+M.+L/);
   });
 
   it("may have numbers as labels, numbers in quotes, more keys, and `Chart` as its name", async () => {
@@ -445,6 +577,10 @@ describe("what the model writes", () => {
     for (const given of [
       { ...two, type: "pie" },
       { ...two, title: undefined },
+      chart("bar", ["a", ""], [1, 2]),
+      chart("bar", ["a", null], [1, 2]),
+      { ...two, series: [{ name: " ", values: [1, 2] }] },
+      { ...two, series: [{ values: [1, 2] }] },
       chart("bar", ["a"], [1]),
       chart("bar", ["a", "b", "c"], [1, 2]),
       chart("bar", ["a", "b"], ...upTo(5, () => [1, 2])),
@@ -528,18 +664,20 @@ describe("what the model writes", () => {
       "[".repeat(9),
     ];
     const whole = chart("stacked", ["a", "b"], [1, 2], [-3, 4]) as Record<string, unknown>;
-    for (const name of ["type", "title", "unit", "x", "series", "__proto__", "constructor"])
-      for (const value of [
-        ...odd,
-        ...odd.map((one) => [one, one]),
-        ...odd.map((one) => [{ name: one, values: [one, 1] }]),
-      ]) {
-        const at = await show(JSON.stringify({ ...whole, [name]: value }));
-        expect(at.innerHTML).not.toMatch(/NaN|Infinity/);
-        expect(at.querySelector("figure, pre")).not.toBeNull();
-      }
+    const { at, say } = page();
+    const values = [
+      ...odd,
+      ...odd.map((one) => [one, one]),
+      ...odd.map((one) => [{ name: one, values: [one, 1] }]),
+    ];
+    for (const name of ["type", "title", "unit", "x", "series", "__proto__", "constructor"]) {
+      // All in one reply: each is a chart, a table or its own text.
+      await say(values.map((value) => block({ ...whole, [name]: value })).join("\n\n"), false);
+      expect(at.innerHTML).not.toMatch(/NaN|Infinity/);
+      expect(all(at, "figure, pre")).toHaveLength(values.length);
+    }
     const deep = "[".repeat(100_000) + "]".repeat(100_000);
-    await show(`{"title":"x","x":${deep},"series":[{"values":[1]}]}`);
+    await say(block(`{"title":"x","x":${deep},"series":[{"values":[1]}]}`), false);
   });
 });
 

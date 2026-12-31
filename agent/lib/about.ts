@@ -101,7 +101,7 @@ export function capabilitiesText(apps: {
     apps.connectable.length > 0 &&
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     apps.others?.length ? othersLine(apps.others) : undefined,
-    '- Charts: when one says it better than a sentence, with at least four numbers, write a `chart` code block with one JSON object, such as `{"type":"line","title":"Sales","unit":"€","x":["2023","2024","2025"],"series":[{"name":"Alma","values":[120,null,180]}]}`. The type is `bar`, `stacked` or `line`, with up to 4 series and 60 labels.',
+    '- Charts: when one says it better than a sentence, with at least four numbers, write a `chart` code block with one JSON object, such as `{"type":"line","title":"Sales","unit":"€","x":["2021","2022","2023","2024","2025"],"series":[{"name":"Alma","values":[120,150,null,180,210]}]}`. The type is `bar`, `stacked` or `line`, with up to 4 series and 60 labels.',
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(!inCloud
       ? []

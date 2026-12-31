@@ -629,6 +629,8 @@
 }
 
 .chart-grid line {
+  /* The chat has heavier ones for its icons. */
+  stroke-width: 1;
   stroke: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
