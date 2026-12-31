@@ -536,6 +536,7 @@ function Window(props: FrameProps) {
         unseen={unseen}
         onOlder={props.onOlder}
         chatId={shownChat}
+        frame={frame}
         timeZone={props.timeZone}
       />
     ),

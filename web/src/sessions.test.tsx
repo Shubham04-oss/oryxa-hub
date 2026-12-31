@@ -10,7 +10,7 @@ const list = (now: string, timeZone: string, ...chats: string[]) =>
   ]);
 
 describe("the person's conversations by day", () => {
-  it("says Now, the time, or the date, and leaves out a day with none", () => {
+  it("says Now, the time, the weekday or the date, and leaves out what has none", () => {
     expect(
       list(
         "2026-12-22T14:00:30Z",
@@ -23,7 +23,8 @@ describe("the person's conversations by day", () => {
       ),
     ).toEqual([
       ["Today", "Now", "13:59", "00:00"],
-      ["Earlier", "20 Dec", "31 Dec 2025"],
+      ["This week", "Sun"],
+      ["Earlier", "31 Dec 2025"],
     ]);
   });
 
@@ -32,22 +33,27 @@ describe("the person's conversations by day", () => {
     // 00:30 on the 23rd in Kolkata; still the evening of the 22nd in UTC.
     expect(list("2026-12-22T19:00:00Z", "Asia/Kolkata", ...chats)).toEqual([
       ["Today", "00:15"],
-      ["Yesterday", "23:45"],
-      ["Earlier", "21 Dec"],
+      ["This week", "Tue", "Mon"],
     ]);
     expect(list("2026-12-22T19:00:00Z", "UTC", ...chats)).toEqual([
       ["Today", "18:45", "18:15"],
-      ["Yesterday", "18:15"],
+      ["This week", "Mon"],
     ]);
   });
 
-  it("yesterday holds across a month, a year and a clock going back", () => {
-    expect(list("2027-01-01T08:00:00Z", "UTC", "2026-12-31T22:00:00Z")).toEqual([
-      ["Yesterday", "22:00"],
+  it("a week is the six days before today, so that no weekday is there twice", () => {
+    expect(
+      list("2027-01-01T08:00:00Z", "UTC", "2026-12-26T00:00:00Z", "2026-12-25T23:59:59Z"),
+    ).toEqual([
+      ["This week", "Sat"],
+      ["Earlier", "25 Dec 2026"],
     ]);
     // 25 October 2026 had 25 hours in London.
-    expect(list("2026-10-26T00:30:00Z", "Europe/London", "2026-10-24T23:30:00Z")).toEqual([
-      ["Yesterday", "00:30"],
+    expect(
+      list("2026-10-26T00:30:00Z", "Europe/London", "2026-10-19T23:30:00Z", "2026-10-19T22:30:00Z"),
+    ).toEqual([
+      ["This week", "Tue"],
+      ["Earlier", "19 Oct"],
     ]);
   });
 

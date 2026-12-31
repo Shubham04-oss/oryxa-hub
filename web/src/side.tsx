@@ -9,6 +9,7 @@ import type { ChatSummary } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import type { TeamMember } from "./data/team.ts";
 import { askFind } from "./find.tsx";
+import { useHands } from "./job-card.tsx";
 import { ContextMenu } from "./menu.tsx";
 import { memberDisplayName, ROLE_LABELS, tones } from "./pages/team.tsx";
 import { Ring } from "./parts/controls.tsx";
@@ -162,6 +163,13 @@ function Agents({ stateOf, frame, chats }: SideProps) {
   const [leaving, setLeaving] = useState<AgentView>();
   const { all = [agents.open], owner } = agents;
   const isChat = pathname.startsWith("/chat/") && !agents.isStart;
+  const hands = useHands();
+  /** While the chat shows how one hands work to another, both say so. */
+  const handing = ({ id = "" }: AgentView) => {
+    const from = all.find((one) => one.id === hands.to.get(id));
+    if (from) return { says: `Gets a card from ${from.name}` };
+    return hands.from.has(id) ? { says: "Hands work on" } : undefined;
+  };
   const run = (act: Promise<unknown>) => {
     setFailed(false);
     act.catch(() => setFailed(true));
@@ -184,10 +192,14 @@ function Agents({ stateOf, frame, chats }: SideProps) {
               key={agent.id ?? "main"}
               agent={agent}
               pose={poseOf(agent, state, frame)}
-              line={lineOf(agent, state, frame, (one) => {
-                const chat = chats?.find(({ id }) => id === one.conversationId);
-                return chat ? owner(chat.agent) === agent.id : one.agent === agent.name;
-              })}
+              line={
+                handing(agent) ??
+                lineOf(agent, state, frame, (one) => {
+                  const chat = chats?.find(({ id }) => id === one.conversationId);
+                  return chat ? owner(chat.agent) === agent.id : one.agent === agent.name;
+                })
+              }
+              gets={hands.to.has(agent.id ?? "")}
               on={isChat && agent.id === agents.open.id}
               onPick={() => talkTo(agent)}
               onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
@@ -225,6 +237,8 @@ function AgentRow(props: {
   pose: AgentState;
   line: ReturnType<typeof lineOf>;
   on: boolean;
+  /** It is given a card: it nods. */
+  gets: boolean;
   onPick: () => void;
   onTurn: () => void;
   onRemove: () => void;
@@ -238,7 +252,12 @@ function AgentRow(props: {
       aria-current={props.on || undefined}
       onClick={props.onPick}
     >
-      <Stamp agent={agent} size="xs" state={pose} className="side-stamp" />
+      <Stamp
+        agent={agent}
+        size="xs"
+        state={pose}
+        className={props.gets ? "side-stamp gets-card" : "side-stamp"}
+      />
       <Words name={agent.name} line={line} />
       {line.busy && <Ring size={12} />}
     </button>

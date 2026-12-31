@@ -197,7 +197,7 @@
   margin-top: 12px;
 }
 
-/* Sessions: the days, each folds, and the conversations in them. */
+/* A list of chats, and what an agent can use. */
 :is(.sessions, .tools-view) {
   display: flex;
   flex: 1;
@@ -225,30 +225,6 @@
   list-style: none;
 }
 
-.session-day {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 26px;
-  padding: 0 10px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
-}
-
-.session-day .icon {
-  color: var(--ink-muted);
-  rotate: -90deg;
-  transition: rotate 0.15s ease;
-}
-
-.session-day[data-panel-open] .icon {
-  rotate: 0deg;
-}
-
 .session {
   display: flex;
   align-items: center;
@@ -260,21 +236,12 @@
   transition: background-color 0.12s ease;
 }
 
-:is(.session-day, .session):focus-visible {
+.session:focus-visible {
   outline-offset: -2px;
 }
 
 .session-title {
   flex: 1;
-}
-
-/* It ended a turn that they have not looked at. */
-.session-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  background: var(--ink);
-  border-radius: 50%;
 }
 
 .session-at {
@@ -284,7 +251,7 @@
 }
 
 @media (hover: hover) {
-  :is(.session-day, .session):hover {
+  .session:hover {
     background: var(--wash);
   }
 }
@@ -658,23 +625,6 @@
   outline: 0;
 }
 
-.doc-bar {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.doc-bar > :first-child {
-  margin-right: auto;
-}
-
-.doc-bar h2 {
-  padding: 0 4px;
-  font: var(--type-h3);
-}
-
 .doc-scroll {
   display: flex;
   flex: 1;
@@ -686,21 +636,7 @@
   overflow-wrap: anywhere;
 }
 
-.doc-body {
-  padding: var(--space-4);
-  font: var(--type-body);
-  background: var(--surface-100);
-  border-radius: var(--radius-card);
-  box-shadow: var(--line-card);
-}
-
-/* Up to 50 of them. */
-.menu[aria-label="Document versions"] {
-  max-height: min(320px, var(--available-height));
-  overflow-y: auto;
-}
-
-/* The chats that people share, until the list of all chats has them. */
+/* The chats that people share, on the page of teammates. */
 .side-shared {
   flex: none;
 

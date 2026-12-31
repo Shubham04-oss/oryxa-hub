@@ -11,7 +11,6 @@ import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.t
 import { cityOf } from "../day.tsx";
 import { AgentText } from "../markdown.tsx";
 import { useFocusKept } from "../panel.tsx";
-import { byDay } from "../sessions.tsx";
 import {
   type Answer,
   type AnswerState,
@@ -311,7 +310,7 @@ function Finished({ chats }: { chats: Today["finished"] }) {
       </div>
       <ul className="quiet-rows">
         {chats.map(({ id, title, summary, at }) => {
-          const [on] = byDay([{ id, title, lastActive: at }], Date.now(), zone);
+          const isYesterday = dates.day(Date.parse(at)) === dates.day(Date.now() - 86_400_000);
           return (
             <li key={id}>
               <span className="row-main">
@@ -321,7 +320,7 @@ function Finished({ chats }: { chats: Today["finished"] }) {
                 <span className="caption">{summary}</span>
               </span>
               <span className="caption" title={dates.when(Date.parse(at))}>
-                {on?.day === "Yesterday" ? on.day : `${waited(at)} ago`}
+                {isYesterday ? "Yesterday" : `${waited(at)} ago`}
               </span>
             </li>
           );

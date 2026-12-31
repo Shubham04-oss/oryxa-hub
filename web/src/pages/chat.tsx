@@ -1,6 +1,6 @@
 // Chat with one of the person's agents: a new one starts with the box and their day under it, an open
 // one is its messages with the box under them. What the agent asks the person is the top of that box.
-import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Client,
   ClientError,
@@ -112,7 +112,16 @@ import {
 import { BesideSheet, DeskWords } from "../desk.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
-import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
+import {
+  briefIn,
+  type JobAsks,
+  JobCards,
+  JobNews,
+  JobNote,
+  JobsAtWork,
+  JobsHeard,
+  placesOf,
+} from "../job-card.tsx";
 import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
@@ -1427,6 +1436,7 @@ export function Conversation(props: {
         jobs={jobs}
         session={agent.session?.sessionId}
         askedIn={saved.askedIn}
+        askedAt={saved.job?.since}
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
@@ -2173,6 +2183,19 @@ export const askedBy = (item: OpenItem): Asked => ({
     : undefined,
 });
 
+/** A question that takes one of a few words, as a job asks it. Whatever takes more is drawn whole. */
+function yesOrNo(item: OpenItem): JobAsks | undefined {
+  const { options: all } = item;
+  if (item.ask || item.macPrompt || item.freeform || !all.length || all.length > 2) return;
+  if (all.some(({ description, ticket }) => description || ticket)) return;
+  const asked = askedBy(item);
+  const options = item.options.map((one) => ({
+    ...one,
+    label: actLabel(one, item.tool ?? undefined),
+  }));
+  return { ...wordsOf(asked), options };
+}
+
 /** What an item of the Inbox asks, wherever that is shown. */
 export function ItemQuestion(props: {
   item: OpenItem;
@@ -2301,8 +2324,9 @@ export function ChatView(props: {
   jobs?: Jobs;
   /** eve's, of `messages`. */
   session?: string;
-  /** The chat that asked for this one, which is a job's. */
+  /** The chat that asked for this one, which is a job's, and when. */
   askedIn?: string;
+  askedAt?: string;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -2472,12 +2496,10 @@ export function ChatView(props: {
       onAnswer={(given) => jobs?.answer(item, given)}
     />
   );
-  const jobCards = (message?: EveMessage) =>
-    jobs
-      ? (places.get(message) ?? []).map((job) => (
-          <JobCard key={job.id} job={job} jobs={jobs} question={question} />
-        ))
-      : [];
+  const jobCards = (message?: EveMessage) => {
+    const list = jobs && places.get(message);
+    return list ? [<JobCards key="jobs" list={list} jobs={jobs} />] : [];
+  };
   // One that is caught up on as it opens may still bring the reply that they belong under. After that
   // they stay, with what is typed in them.
   const [isRead, setIsRead] = useState(!props.resuming);
@@ -2501,7 +2523,8 @@ export function ChatView(props: {
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
   const isEmpty =
     !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd.length;
-  const isNew = props.start || (isEmpty && !props.earlier);
+  // A job has its name from the start, also while it waits in line and has nothing in it yet.
+  const isNew = props.start || (isEmpty && !props.earlier && !props.askedIn);
   // Live Mac turn status (ignored once the turn is idle or cleared).
   const liveStatus =
     props.working && props.macStatus && props.macStatus.kind !== "clear"
@@ -2545,6 +2568,7 @@ export function ChatView(props: {
         )}
       </p>
       <JobNews list={jobs?.list} />
+      <JobsHeard jobs={jobs} messages={messages} />
       {failure && (
         <FailureNotice
           failure={failure}
@@ -2574,25 +2598,27 @@ export function ChatView(props: {
           A file does not reach your own {props.withoutFiles} yet. To have it read, pick Our cloud.
         </Notice>
       )}
-      {jobAsk && (
-        // On its card too, which may be out of sight. A message answers it no more than any other does.
-        <section className="job-ask" aria-label={forJob(jobAsk.job?.title)}>
-          <p className="caption trunc">{forJob(jobAsk.job?.title)}</p>
-          <OnTheBox
-            key={jobAsk.id}
-            more={jobAsks.length}
-            moved={`${props.files.length} ${front?.id}`}
-          >
-            {question(jobAsk, onBoxOf(jobAsk.id))}
-          </OnTheBox>
-        </section>
+      {jobs && (
+        <JobsAtWork
+          jobs={jobs}
+          isRead={isRead}
+          asks={yesOrNo}
+          question={(item) => question(item, onBoxOf(item.id))}
+          moved={`${props.files.length} ${front?.id}`}
+        />
       )}
     </div>
   );
   const composer = (
     <Composer
       box={box}
-      hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
+      hint={
+        canSayInstead
+          ? "Or say what to do instead"
+          : props.askedIn
+            ? "Write in this job"
+            : `Message ${props.to ?? "your agent"}`
+      }
       draft={props.draft}
       onDraft={props.onDraft}
       files={props.files}
@@ -2645,12 +2671,6 @@ export function ChatView(props: {
       {...kept}
     >
       {props.start ? <DeskWords>{title}</DeskWords> : title}
-      {props.askedIn && (
-        <Link to="/chat/$id" params={{ id: props.askedIn }} className="see-all job-back">
-          <Icon name="back" size={12} />
-          Back to the chat
-        </Link>
-      )}
       {!isNew && (
         // Reversed, so the newest line stays in view as a reply streams in.
         <div className="thread" role="log">
@@ -2661,6 +2681,16 @@ export function ChatView(props: {
             {lines.map((line, index) => {
               const { message, row, connectCards, heldBrowserCard, missed, given } = line;
               const { onWatch } = line;
+              const text = textOf(message);
+              if (props.askedIn && message.role === "user" && briefIn(text))
+                return (
+                  <JobNote
+                    key={message.id}
+                    text={text}
+                    askedIn={props.askedIn}
+                    since={index ? undefined : props.askedAt}
+                  />
+                );
               return message.role === "user" ? (
                 <Mine
                   key={message.id}

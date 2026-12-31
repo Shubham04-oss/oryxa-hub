@@ -5,6 +5,7 @@ import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
 import { HubError, isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
+import type { Job } from "./jobs.ts";
 import type { Seat, Work } from "./this-mac.ts";
 
 export type ChatSummary = {
@@ -27,6 +28,8 @@ export type SavedChat = {
   title?: string;
   /** Of a job's own chat, which is on no list: the chat that asked for it. */
   askedIn?: string;
+  /** That job. */
+  job?: Pick<Job, "title" | "since">;
 };
 
 const listeners = new Set<() => void>();
@@ -112,16 +115,25 @@ type OneChat = {
   id: string;
   title: string;
   askedIn?: string;
+  job?: Pick<Job, "title" | "since">;
   session: string | null;
   agent?: string;
   main?: true;
   earlier?: readonly string[];
 };
 
-const savedOf = ({ session, agent, main, earlier = [], title, askedIn }: OneChat): SavedChat => ({
+const savedOf = ({
+  session,
+  agent,
+  main,
+  earlier = [],
+  title,
+  askedIn,
+  job,
+}: OneChat): SavedChat => ({
   agent,
   ...(!main && title && { title }),
-  ...(askedIn && { askedIn }),
+  ...(askedIn && { askedIn, job }),
   // From the start: eve replays the whole conversation.
   ...(session && { session: { sessionId: session, streamIndex: 0 } }),
   ...(main && { earlier }),

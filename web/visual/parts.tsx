@@ -62,6 +62,7 @@ import "@fontsource-variable/inter/index.css";
 import "../src/styles/tokens.css";
 import "../src/styles/ui.css";
 import "../src/styles/parts.css";
+import "../src/styles/jobs.css";
 import "./parts.css";
 
 const atlas = { character: 0, main: true };

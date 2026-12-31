@@ -2,6 +2,7 @@
 // the names that a person hears. An address or a name that the app does not have yet is as it should be.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright";
+import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
 import { at } from "./events.ts";
 import {
@@ -213,6 +214,28 @@ const cameBack: Partial<World> = {
 };
 /** Asked for in a session that is not on the page, so that their cards stand on the message box. */
 const elsewhere = { askedSession: null, askedTurn: null };
+/** The main chat, where the next message has Atlas hand work on. */
+const handsOver = (
+  lines: Parameters<typeof mainChat>[0],
+  next: Parameters<typeof mainChat>[0],
+  ...jobs: Job[]
+): Partial<World> => ({
+  now: at("10:40"),
+  chats: withMain({
+    ...mainChat(lines),
+    next: { lines: next, jobs: jobs.map((job) => ({ ...job, state: "in_line" as const })) },
+  }),
+  working: [sorting],
+  open: [],
+});
+/** Waits for the moment that is drawn, where the stamps are on, and stops the clock of the page there. */
+const holdStamped = async (page: Page) => {
+  await page.getByText("Mila gets it").waitFor();
+  await page.evaluate(() => {
+    const last = Number(setTimeout(() => {}));
+    for (let id = last; id > last - 1000; id--) clearTimeout(id);
+  });
+};
 const readsReceipts: Partial<World> = {
   now: at("09:05"),
   working: [sorting],
@@ -386,6 +409,8 @@ const screens: Record<string, Screen> = {
       open: [
         {
           ...asks("alma", "Hold a room at Hotel Alma?", HOTELS.id),
+          kind: "question",
+          options: ["Hold it", "Not now"].map((label) => ({ id: label, label })),
           prompt: "12 to 14 March, €280. Free to cancel until 5 March.",
           job: { id: HOTELS.id, title: HOTELS.title, askedIn: MAIN },
         },
@@ -414,37 +439,26 @@ const screens: Record<string, Screen> = {
     path: `/chat/${MAIN}`,
     world: {
       now: at("10:42"),
-      chats: withMain(mainChat(chats.three, HOTELS, FLIGHTS)),
+      chats: withMain(
+        mainChat(chats.three, HOTELS, { ...KIRAN, ...elsewhere }, { ...FLIGHTS, ...elsewhere }),
+      ),
       working: [hotels],
       open: [],
     },
     steps: tool("Chats"),
     buttons: BARE,
-    later: TOOLS,
   },
   Hand: {
     path: `/chat/${MAIN}`,
-    world: {
-      now: at("10:40"),
-      chats: withMain(mainChat(chats.hand, { ...KIRAN, state: "in_line", askedTurn: "turn_1" })),
-      working: [sorting],
-      open: [],
-    },
+    world: handsOver(chats.calm, chats.hand, { ...KIRAN, askedTurn: "turn_1" }),
+    steps: then(says(chats.REMIND), press("Send"), holdStamped),
     buttons: SIDE,
-    later: "a moment of an animation: the card as it gets its stamp",
   },
   HandTwo: {
     path: `/chat/${MAIN}`,
-    world: {
-      now: at("10:40"),
-      chats: withMain(
-        mainChat(chats.handTwo, { ...KIRAN, state: "in_line" }, { ...OCTOBER, state: "in_line" }),
-      ),
-      working: [],
-      open: [],
-    },
+    world: { ...handsOver([], chats.handTwo, KIRAN, OCTOBER), working: [] },
+    steps: then(says(chats.REMIND_AND_PACK), press("Send"), holdStamped),
     buttons: SIDE,
-    later: "a moment of an animation: the cards as they get their stamps",
   },
 
   // ---- Every chat, and what a chat asks
