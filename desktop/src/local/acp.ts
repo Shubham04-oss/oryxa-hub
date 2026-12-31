@@ -699,23 +699,30 @@ export function reader(folder: string) {
   };
 }
 
+function signalGroup(child: ChildProcess, sig: NodeJS.Signals) {
+  if (process.platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
+    try {
+      process.kill(-child.pid, sig);
+      return;
+    } catch {
+      // Not a process group leader (e.g. test mock) or already gone: fall back to child.kill.
+    }
+  }
+  try {
+    child.kill(sig);
+  } catch {}
+}
+
+/** Those that run. As the app quits they end at once: a timer to force them would go with it. */
+const running = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const child of running) signalGroup(child, "SIGKILL");
+});
+
 /** Terminates an ACP child and its entire process group (SIGTERM -> SIGKILL fallback). */
 function killTree(child: ChildProcess) {
-  const signalGroup = (sig: NodeJS.Signals) => {
-    if (process.platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
-      try {
-        process.kill(-child.pid, sig);
-        return;
-      } catch {
-        // Not a process group leader (e.g. test mock) or already gone: fall back to child.kill.
-      }
-    }
-    try {
-      child.kill(sig);
-    } catch {}
-  };
-  signalGroup("SIGTERM");
-  const hard = setTimeout(() => signalGroup("SIGKILL"), 1_500);
+  signalGroup(child, "SIGTERM");
+  const hard = setTimeout(() => signalGroup(child, "SIGKILL"), 1_500);
   hard.unref?.();
   child.once("exit", () => clearTimeout(hard));
 }
@@ -1048,6 +1055,9 @@ export function acp(
           detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "ignore"],
         });
+
+        running.add(child);
+        child.once("exit", () => running.delete(child));
 
         const trackRequest = (id: RequestId) => {
           const key = requestKey(id);

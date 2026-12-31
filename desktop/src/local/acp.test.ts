@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import type { ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, type spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 import { setTimeout as nap } from "node:timers/promises";
+import { promisify } from "node:util";
 import { tempFolder } from "../test-kit.ts";
 import {
   ACP_PROVIDERS,
@@ -936,6 +937,37 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     );
     assert.ok(replayRun.events.some((e) => e.type === "text" && e.text === "NEW TEXT"));
     replayRun.session.close();
+  });
+
+  test("one that is deaf to being asked ends with the app all the same, and what it started too", async () => {
+    const at = install("opencode");
+    const pids = join(at, "pids");
+    const deaf = `trap '' TERM; echo $$ >> ${pids}; for i in 1 2 3 4 5 6 7 8 9; do sleep 1; done`;
+    writeFileSync(
+      join(at, "bin", "opencode"),
+      `#!/bin/bash\n[ "$1" = acp ] || { echo "1.18.30 1 credential"; exit 0; }\nbash -c "${deaf.replaceAll("$", "\\$")}" &\n${deaf}\n`,
+    );
+    // The app: it begins a turn, and quits as `link.close` does.
+    const app = `
+      const { opencode } = await import(${JSON.stringify(new URL("./acp.ts", import.meta.url).href)});
+      const { existsSync, readFileSync } = await import("node:fs");
+      const driver = opencode(${JSON.stringify(join(at, "cfg"))});
+      await driver.check();
+      const no = async () => undefined;
+      const chat = driver.open({ folder: ${JSON.stringify(at)}, emit() {}, ask: no, choose: no });
+      chat.send("go", { about: "", permission: "ask", paused: false });
+      const pids = () => existsSync(${JSON.stringify(pids)}) && readFileSync(${JSON.stringify(pids)}, "utf8");
+      while ((pids() || "").split("\\n").length < 3) await new Promise((done) => setTimeout(done, 10));
+      chat.close();
+      process.exit(0);`;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", app], {
+      env: { ...process.env, PATH: "/usr/bin:/bin" },
+      timeout: 20_000,
+    });
+    await nap(50);
+    const left = readFileSync(pids, "utf8").trim().split("\n").map(Number);
+    assert.equal(left.length, 2);
+    for (const pid of left) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   });
 
   test("handles stop() via session/cancel, AUTH_REQUIRED restart + session/resume, and Antigravity flags", async () => {
