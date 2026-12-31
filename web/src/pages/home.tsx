@@ -31,6 +31,7 @@ import { Face } from "../parts/people.tsx";
 import { Paper, Stamp, StampPlace } from "../parts/stamp.tsx";
 import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
+import { saysAll } from "../results/plain.tsx";
 import { useShared } from "../shared.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, site } from "../tool-row.tsx";
@@ -433,12 +434,21 @@ function dayOf(zone: string, now: number) {
 /** What there is room for on a card, under what is asked. */
 const SHORT = 90;
 
-/** What an item asks, for a card: `line` is all the rest of it where that is short, and unset where it is not. */
-function asksShort(item: OpenItem): { title: string; line?: string; isWhole: boolean } {
+/** What an item asks, for a card: `line` is the rest of it, and `isWhole` that nothing is left out. */
+export function asksShort(item: OpenItem): { title: string; line?: string; isWhole: boolean } {
+  const { kind, ask, macPrompt, tool, prompt } = item;
   const title = titleOf(item);
   const { line = "" } = wordsOf(askedBy(item));
-  const isWhole = !item.ask && !item.macPrompt && line.length <= SHORT && !line.includes("\n");
-  return { title, isWhole, ...(isWhole && line && { line }) };
+  const isShort = line.length <= SHORT && !line.includes("\n");
+  // By the hub's own words, as the arguments of a tool are said elsewhere on its whole card.
+  const said = `${title} ${line}`;
+  const isWhole =
+    isShort &&
+    !ask &&
+    !macPrompt &&
+    (kind === "question" || !tool || saysAll(tool)) &&
+    prompt.split("\n").every((part) => said.includes(part.trim()));
+  return { title, isWhole, ...(isShort && line && { line }) };
 }
 
 /**

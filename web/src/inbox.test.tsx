@@ -5,7 +5,7 @@ import { act } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, MILA, TRAIN } from "../visual/world.ts";
-import type { DecidedItem, OpenItem } from "./data/inbox.ts";
+import { answerIn, type DecidedItem, type OpenItem } from "./data/inbox.ts";
 import { forgetSeat, keepSeat, type Seat, type ThisMac } from "./data/this-mac.ts";
 import { aboutItem, chosen } from "./pages/inbox.tsx";
 import { forStand, morning, open, seen, sentence, settled } from "./stand-kit.tsx";
@@ -346,6 +346,68 @@ describe("what their own Claude or Codex asks", () => {
 });
 
 describe("the box under it", () => {
-  it.todo("answers in words what takes them, and says the rest in the chat that asks");
-  void type;
+  const box = () => document.querySelector(".composer textarea") as HTMLTextAreaElement;
+  const write = async (text: string) => {
+    await type(box(), text);
+    await press("button", "Send", document.querySelector(".box") as HTMLElement);
+    await settled();
+  };
+
+  it("answers in words what takes them, and keeps the words until they have arrived", async () => {
+    stand.hub = morning({ open: [which] });
+    stand.down = ["POST hub/inbox"];
+    await open("/inbox");
+    expect(box().placeholder).toBe("Or change it");
+    await write("The hub, then the app");
+    expect(asked()?.textContent).toContain("Could not send your answer.");
+    expect(box().value).toBe("The hub, then the app");
+    stand.down = [];
+    await press("button", "Send", document.querySelector(".box") as HTMLElement);
+    await settled();
+    expect(stand.sent.at(-1)).toEqual(["POST hub/inbox/q1", { text: "The hub, then the app" }]);
+    expect(sentence()).toContain("All answered.");
+    expect([box().placeholder, box().value]).toEqual(["Message Atlas", ""]);
+  });
+
+  it("says anything else in the chat that asks, which opens", async () => {
+    // Without a session yet, so that no stream has to be answered.
+    const chats = morning().chats.map((one) => (one.id === "notes" ? { ...one, lines: [] } : one));
+    stand.hub = morning({ open: [bill], chats });
+    const app = await open("/inbox");
+    await write("Only half of it");
+    await settled();
+    expect(app.where()).toBe("/chat/notes");
+    expect(stand.sent.filter(([route]) => route.startsWith("POST hub/inbox"))).toEqual([]);
+    expect(
+      stand.sent.some(
+        ([route, body]) =>
+          route.startsWith("POST session") && JSON.stringify(body).includes("Only half of it"),
+      ),
+    ).toBe(true);
+  });
+
+  it("goes to the main chat once all is answered", async () => {
+    stand.hub = morning({ open: [] });
+    const app = await open("/inbox");
+    await write("What is on today?");
+    expect(app.where()).toBe(`/chat/${MAIN}`);
+  });
+
+  it("takes a plan of their own agent back with what to change, and one question's answer", () => {
+    const own = (macPrompt: OpenItem["macPrompt"]) => ({ ...which, tool: "mac_prompt", macPrompt });
+    const said = (item: OpenItem) => {
+      const answer = answerIn(item, "Smaller");
+      return answer && "text" in answer ? JSON.parse(answer.text) : answer;
+    };
+    expect(said(own({ kind: "plan" }))).toMatchObject({ decision: "reject", feedback: "Smaller" });
+    const one = { question: "How large?", options: [], many: false };
+    expect(said(own({ kind: "question", questions: [one] }))).toMatchObject({
+      answers: { "How large?": "Smaller" },
+    });
+    // Of more than one nobody knows which it answers, and a form has fields of its own.
+    expect(said(own({ kind: "question", questions: [one, one] }))).toBeUndefined();
+    const form = { kind: "elicitation", serverName: "x", message: "", mode: "form" } as const;
+    expect(said(own(form))).toBeUndefined();
+    expect(answerIn(bill, "Smaller")).toBeUndefined();
+  });
 });
