@@ -211,10 +211,14 @@
   flex: 1 1 200px;
 }
 
-/* With what it does now, which may be a long command, on the one line. */
+/* With what it does now, which may be a long command, on the one line: that is what is cut. */
 .job-line {
   display: flex;
   gap: 4px;
+}
+
+.job-line > :not(:last-child) {
+  flex-shrink: 0;
 }
 
 .job-buttons,

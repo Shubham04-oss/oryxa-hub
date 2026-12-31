@@ -103,7 +103,7 @@ import {
   type Work,
 } from "../data/this-mac.ts";
 import { FileCard, filesIn } from "../file-card.tsx";
-import { JobCard, JobNews, placesOf } from "../job-card.tsx";
+import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
@@ -1403,11 +1403,7 @@ export function Conversation(props: {
         to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
         messages={shown}
         start={start}
-        earlier={
-          past.length > 0 && (
-            <Earlier past={past} name={other.name} state={earlierIs} onMore={readEarlier} />
-          )
-        }
+        earlier={past.length ? { past, state: earlierIs, onMore: readEarlier } : undefined}
         working={working}
         work={working && !waits && !isDeaf ? work : undefined}
         // Waiting only on a card, its buttons are the way to stop.
@@ -1417,7 +1413,7 @@ export function Conversation(props: {
         switchedTo={(turnId) => switched[turnId]}
         endedAt={(callId) => call(agent.view, callId)?.endedAt}
         jobs={jobs}
-        beganAt={(turnId) => turn(agent.view, turnId)?.startedAt}
+        session={agent.session?.sessionId}
         askedIn={saved.askedIn}
         resuming={agent.status === "resuming"}
         prompts={prompts}
@@ -2186,7 +2182,7 @@ export function ChatView(props: {
   /** The start page: the box alone, whatever was said, until something is said here. */
   start?: boolean;
   /** What was said before all of `messages`, above them. */
-  earlier?: ReactNode;
+  earlier?: Before;
   working: boolean;
   /** How long the turn has worked, while this page knows. */
   work?: Timing;
@@ -2201,8 +2197,8 @@ export function ChatView(props: {
   endedAt?: (callId: string) => string | undefined;
   /** What this chat asked for that runs in a chat of its own. */
   jobs?: Jobs;
-  /** When a turn began. */
-  beganAt?: (turnId: string) => string | undefined;
+  /** eve's, of `messages`. */
+  session?: string;
   /** The chat that asked for this one, which is a job's. */
   askedIn?: string;
   resuming: boolean;
@@ -2360,7 +2356,14 @@ export function ChatView(props: {
     ];
   });
   const { jobs } = props;
-  const places = placesOf(jobs, lines, props.beganAt);
+  const before = (props.earlier?.past ?? []).map(({ id, messages: said = [] }) => ({
+    id,
+    ...withAsks(wholeReplies(said)),
+  }));
+  const places = placesOf(jobs, [
+    ...before.map(({ id, shown }) => ({ session: id, messages: shown })),
+    { session: props.session, messages: lines.map(({ message }) => message) },
+  ]);
   const question = (item: OpenItem, onBox?: OnBox) => (
     <ItemQuestion
       item={item}
@@ -2370,12 +2373,16 @@ export function ChatView(props: {
     />
   );
   const jobCards = (message?: EveMessage) =>
-    jobs &&
-    (places.get(message) ?? []).map((job) => (
-      <JobCard key={job.id} job={job} jobs={jobs} question={question} />
-    ));
-  // One that is being caught up on may still bring the reply that they belong under.
-  const atEnd = props.resuming ? undefined : jobCards();
+    jobs
+      ? (places.get(message) ?? []).map((job) => (
+          <JobCard key={job.id} job={job} jobs={jobs} question={question} />
+        ))
+      : [];
+  // One that is caught up on as it opens may still bring the reply that they belong under. After that
+  // they stay, with what is typed in them.
+  const [isRead, setIsRead] = useState(!props.resuming);
+  if (!isRead && !props.resuming) setIsRead(true);
+  const atEnd = isRead ? jobCards() : [];
   // The oldest, so that a newer one never takes its place under a click.
   const [jobAsk, ...jobAsks] = jobs?.asks ?? [];
   // Whose words they are matters only in a chat that more than one has written in.
@@ -2393,7 +2400,7 @@ export function ChatView(props: {
   const canSayInstead =
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
   const isEmpty =
-    !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd?.length;
+    !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd.length;
   const isNew = props.start || (isEmpty && !props.earlier);
   // The row's own words, or the question, replace "Working".
   const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
@@ -2418,6 +2425,13 @@ export function ChatView(props: {
       {/* The keyboard stays where it is, so a screen reader is told. Keyed, for two that ask the same. */}
       <p className="sr-only" role="status">
         {front && <span key={front.id}>{`${front.says}${more ? `. ${more} more` : ""}`}</span>}
+      </p>
+      <p className="sr-only job-asks" role="status">
+        {jobAsk && (
+          <span key={jobAsk.id}>
+            {`${waitingFor(askedBy(jobAsk))}${jobAsks.length ? `. ${jobAsks.length} more` : ""}`}
+          </span>
+        )}
       </p>
       <JobNews list={jobs?.list} />
       {failure && (
@@ -2450,8 +2464,8 @@ export function ChatView(props: {
       )}
       {jobAsk && (
         // On its card too, which may be out of sight. A message answers it no more than any other does.
-        <section className="job-ask" aria-label={jobAsk.job?.title}>
-          <p className="caption trunc">{jobAsk.job?.title}</p>
+        <section className="job-ask" aria-label={forJob(jobAsk.job?.title)}>
+          <p className="caption trunc">{forJob(jobAsk.job?.title)}</p>
           <OnTheBox
             key={jobAsk.id}
             more={jobAsks.length}
@@ -2528,7 +2542,9 @@ export function ChatView(props: {
         // Reversed, so the newest line stays in view as a reply streams in.
         <div className="thread" role="log">
           <div className="thread-lines">
-            {props.earlier}
+            {props.earlier && (
+              <Earlier {...props.earlier} name={props.name} shown={before} cards={jobCards} />
+            )}
             {lines.map((line, index) => {
               const { message, row, connectCards, heldBrowserCard, missed, given } = line;
               const { onWatch } = line;
@@ -2556,7 +2572,7 @@ export function ChatView(props: {
                     index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
                   }
                   cards={[
-                    ...(jobCards(message) ?? []),
+                    ...jobCards(message),
                     ...given.map((file) => <FileCard key={file.path} file={file} />),
                     ...connectCards.map((c) => (
                       <ConnectCard
@@ -2626,7 +2642,7 @@ export function ChatView(props: {
                 </p>
               </div>
             )}
-            {!!atEnd?.length && (
+            {atEnd.length > 0 && (
               <div className="message" data-role="agent">
                 <div className="message-cards">{atEnd}</div>
               </div>
@@ -2640,15 +2656,24 @@ export function ChatView(props: {
   );
 }
 
-/** What was said in the main chat before eve began its session anew: to look at, one session at a time. */
-function Earlier(props: {
+type Before = {
   past: readonly Past[];
-  /** The agent's. */
-  name: string;
   state: "idle" | "loading" | "failed";
   /** Reads the one before those that are here. */
   onMore: () => void;
-}) {
+};
+
+/** What was said in the main chat before eve began its session anew: to look at, one session at a time. */
+function Earlier(
+  props: Before & {
+    /** The agent's. */
+    name: string;
+    /** Each of `past` as it is drawn. */
+    shown: readonly ({ id: string } & ReturnType<typeof withAsks>)[];
+    /** Those of the jobs that a reply asked for. */
+    cards: (message: EveMessage) => readonly ReactNode[];
+  },
+) {
   const { past, name } = props;
   return (
     // A whole session comes at once: nothing for a screen reader to read out.
@@ -2663,41 +2688,39 @@ function Earlier(props: {
           Could not load it. Try again.
         </p>
       )}
-      {past.map(({ id, messages = [] }) => {
-        const { shown, rows } = withAsks(wholeReplies(messages));
-        return (
-          <Fragment key={id}>
-            {shown.map((message) =>
-              message.role === "user" ? (
-                <Mine
-                  key={message.id}
-                  answered={rows.get(message)}
-                  text={textOf(message)}
-                  files={saidIn(message).files.map(({ filename }) => filename)}
-                  failed={message.metadata?.status === "failed"}
-                />
-              ) : (
-                <Reply
-                  key={message.id}
-                  message={message}
-                  name={name}
-                  row={toolRow(message.parts, false)}
-                  missed={missedFiles(message, name)}
-                  cards={filesIn(message.parts).map((file) => (
-                    <FileCard key={file.path} file={file} />
-                  ))}
-                />
-              ),
-            )}
-          </Fragment>
-        );
-      })}
+      {props.shown.map(({ id, shown, rows }) => (
+        <Fragment key={id}>
+          {shown.map((message) =>
+            message.role === "user" ? (
+              <Mine
+                key={message.id}
+                answered={rows.get(message)}
+                text={textOf(message)}
+                files={saidIn(message).files.map(({ filename }) => filename)}
+                failed={message.metadata?.status === "failed"}
+              />
+            ) : (
+              <Reply
+                key={message.id}
+                message={message}
+                name={name}
+                row={toolRow(message.parts, false)}
+                missed={missedFiles(message, name)}
+                cards={[
+                  ...props.cards(message),
+                  ...filesIn(message.parts).map((file) => <FileCard key={file.path} file={file} />),
+                ]}
+              />
+            ),
+          )}
+        </Fragment>
+      ))}
     </div>
   );
 }
 
 /** What a screen reader is told as a question comes. */
-export function waitingFor(prompt: Prompt): string {
+export function waitingFor(prompt: Asked): string {
   const { title } = wordsOf(prompt);
   if (prompt.request.kind === "question") return `Waiting for your answer: ${title}`;
   return `Waiting for your yes: ${title.charAt(0).toLowerCase()}${title.slice(1).replace(/\?$/, "")}`;

@@ -16,7 +16,8 @@ export type Job = {
   why?: "limit" | "signed_out" | "mac_closed" | "mac_away" | "updated" | "error";
   /** eve's, whose stream says what it does now. */
   session: string | null;
-  /** The turn of the chat that asked, in the session it had then. */
+  /** The session of the chat in which it was asked for, and the turn there: eve numbers each one's anew. */
+  askedSession: string | null;
   askedTurn: string | null;
   /** When it was asked for. */
   since: string;
@@ -33,7 +34,7 @@ export const isOpen = ({ state }: Job) =>
 export type Jobs = {
   /** The newest first. */
   list: readonly Job[];
-  /** What they ask and nobody has answered yet, the oldest first. */
+  /** What they ask, the oldest first, with what was answered elsewhere as the person answered here. */
   asks: readonly OpenItem[];
   states: Readonly<Record<string, AnswerState>>;
   answer(item: OpenItem, given: Answer): void;
@@ -43,16 +44,27 @@ export type Jobs = {
   known: ReadonlySet<string>;
 };
 
-type Read = Pick<Jobs, "list" | "asks">;
+type Read = {
+  list: readonly Job[];
+  /** What they ask, the oldest first. Unset where that could not be read. */
+  asks?: readonly OpenItem[];
+};
 
 /** Undefined with a hub that has no jobs. */
 async function readJobs(chat: string): Promise<Read | undefined> {
   try {
     const path = `conversations/${encodeURIComponent(chat)}/jobs`;
-    const { jobs: list = [] } = await hub<{ jobs?: Job[] }>("GET", path);
+    const { jobs } = await hub<{ jobs?: Job[] }>("GET", path);
+    // One that lacks a field is no reason to show none of the chat.
+    const list = (jobs ?? []).map((job) => ({
+      ...job,
+      title: job.title ?? "Job",
+      documents: job.documents ?? [],
+    }));
     const asking = new Set(list.flatMap(({ id, state }) => (state === "asking" ? id : [])));
-    const { open } = asking.size ? await loadInbox() : { open: [] };
-    return { list, asks: open.filter(({ job }) => job && asking.has(job.id)).toReversed() };
+    const inbox = asking.size ? await loadInbox().catch(() => undefined) : { open: [] };
+    const asks = inbox?.open.filter(({ job }) => job && asking.has(job.id)).toReversed();
+    return { list, asks };
   } catch (error) {
     // A new chat, before its first message.
     if (isCode(error, "conversation_not_found")) return { list: [], asks: [] };
@@ -62,6 +74,26 @@ async function readJobs(chat: string): Promise<Read | undefined> {
   }
 }
 
+/** What the jobs ask now, each where it was, so that no newer one takes its place under a click. */
+function asksNow(
+  { list, asks }: Read,
+  was: readonly OpenItem[],
+  states: Jobs["states"],
+): readonly OpenItem[] {
+  const isAsking = ({ job }: OpenItem) =>
+    list.some(({ id, state }) => id === job?.id && state === "asking");
+  if (!asks) return was.filter(isAsking);
+  // One that the person answers here, and that waits no more, stays to say so until its job goes on.
+  const stays = (item: OpenItem) =>
+    (states[item.id] === "sending" || states[item.id] === "already") &&
+    isAsking(item) &&
+    !asks.some(({ job }) => job?.id === item.job?.id);
+  return [
+    ...was.flatMap((item) => asks.find(({ id }) => id === item.id) ?? (stays(item) ? item : [])),
+    ...asks.filter(({ id }) => !was.some((item) => item.id === id)),
+  ];
+}
+
 const SOON_MS = 5000;
 
 /**
@@ -69,31 +101,42 @@ const SOON_MS = 5000;
  * front, and else as the frame is. Unset until they are read.
  */
 export function useJobs(chat?: string): Jobs | undefined {
-  const [read, setRead] = useState<Read>();
+  const [read, setRead] = useState<Required<Read>>();
   const hasNone = useRef(false);
-  const order = useRef({ asked: 0, shown: 0 });
   const known = useRef(new Set<string>());
-  /** Those whose question has its answer, which the hub's row says only a moment later. */
-  const answered = useRef(new Set<string>());
+  // `frameChanged`, which it calls, reads them again.
+  const { states, respond } = useAnswers();
+  const statesNow = useRef(states);
+  statesNow.current = states;
+  const [stops, setStops] = useState<Jobs["stops"]>({});
+  /** The looks asked for since the one that is on its way began, that one included. */
+  const looks = useRef(0);
+  // ponytail: one that the hub never answers holds up the next until the browser gives it up.
   const refresh = useCallback(async () => {
-    if (!chat || hasNone.current) return;
-    order.current.asked += 1;
-    const mine = order.current.asked;
-    try {
-      const next = await readJobs(chat);
-      // One asked for earlier can come later, with how it stood before.
-      if (mine < order.current.shown) return;
-      order.current.shown = mine;
-      if (!next) hasNone.current = true;
-      for (const job of next?.list ?? []) {
-        if (isOpen(job)) known.current.add(job.id);
-        if (job.state !== "asking") answered.current.delete(job.id);
+    if (!chat) return;
+    looks.current += 1;
+    // One at a time, however slow the hub is, and one more for what that did not see.
+    if (looks.current > 1) return;
+    do {
+      looks.current = 1;
+      try {
+        const next = hasNone.current ? undefined : await readJobs(chat);
+        hasNone.current = !next;
+        for (const job of next?.list ?? []) {
+          if (isOpen(job)) known.current.add(job.id);
+          else setStops((now) => (now[job.id] ? { ...now, [job.id]: undefined } : now));
+        }
+        setRead((was) => {
+          const asks = next && asksNow(next, was?.asks ?? [], statesNow.current);
+          const now = asks && { list: next.list, asks };
+          // The same again draws nothing anew.
+          return JSON.stringify(was) === JSON.stringify(now) ? was : now;
+        });
+      } catch {
+        // The cards stay as they are until the next look.
       }
-      // The same again draws nothing anew.
-      setRead((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
-    } catch {
-      // The cards stay as they are until the next look.
-    }
+    } while (looks.current > 1);
+    looks.current = 0;
   }, [chat]);
   useEffect(() => {
     void refresh();
@@ -109,31 +152,27 @@ export function useJobs(chat?: string): Jobs | undefined {
   const goesOn = !!read?.list.some(isOpen);
   useEffect(() => {
     if (!goesOn) return;
-    const tick = setInterval(() => isLooking() && refresh(), SOON_MS);
+    const tick = setInterval(() => isLooking() && !looks.current && refresh(), SOON_MS);
     return () => clearInterval(tick);
   }, [goesOn, refresh]);
+  // The frame counts what waits, which it would else say up to a minute later.
+  const newest = read?.asks.at(-1)?.id;
+  useEffect(() => void (newest && frameChanged()), [newest]);
 
-  // `frameChanged`, which it calls too, reads them again.
-  const { states, respond } = useAnswers(({ job }) => job && answered.current.add(job.id));
-  const [stops, setStops] = useState<Jobs["stops"]>({});
   const stop = async (id: string) => {
-    const set = (is?: "stopping" | "failed") => setStops((now) => ({ ...now, [id]: is }));
+    const set = (is: "stopping" | "failed") => setStops((now) => ({ ...now, [id]: is }));
+    // Until a look shows that it has ended: the hub's row says so a moment later.
     set("stopping");
     try {
-      await hub("POST", "jobs/stop", { id });
+      const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
+      if (!stopped?.includes(id)) set("failed");
     } catch {
-      return set("failed");
+      set("failed");
     }
-    await refresh();
-    set();
+    // Also when it failed: it may have ended just before.
     frameChanged();
   };
   if (!chat || !read) return;
-  const asks = read.asks.filter(({ id }) => states[id] !== "sent" && states[id] !== "already");
-  const goesOnNow = ({ id, state }: Job) =>
-    state === "asking" && answered.current.has(id) && !asks.some(({ job }) => job?.id === id);
-  const list = read.list.map((job) =>
-    goesOnNow(job) ? { ...job, state: "working" as const } : job,
-  );
-  return { list, asks, states, answer: respond, stops, stop, known: known.current };
+  const asks = read.asks.filter(({ id }) => states[id] !== "sent");
+  return { list: read.list, asks, states, answer: respond, stops, stop, known: known.current };
 }

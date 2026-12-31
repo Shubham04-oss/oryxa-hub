@@ -76,11 +76,8 @@ export async function answer(
   }
 }
 
-/**
- * Answering, shared by all that show an item: busy while sending, then the list and the count follow.
- * `done` once it has its answer, from here or from elsewhere.
- */
-export function useAnswers(done: (item: OpenItem) => void) {
+/** Answering, shared by all that show an item: busy while sending, then the list and the count follow. */
+export function useAnswers(refresh?: () => void) {
   const [states, setStates] = useState<Record<string, AnswerState>>({});
   const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));
   const respond = (item: OpenItem, given: Answer) => {
@@ -89,7 +86,7 @@ export function useAnswers(done: (item: OpenItem) => void) {
     answer(item, given).then(
       (result) => {
         set(id, result === "already" ? "already" : "sent");
-        done(item);
+        refresh?.();
         frameChanged();
       },
       () => set(id, "failed"),

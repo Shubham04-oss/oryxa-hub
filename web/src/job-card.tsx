@@ -27,41 +27,46 @@ const WHY: Record<NonNullable<Job["why"]>, string> = {
 };
 const QUIET = "Nothing heard for an hour. The Mac app may be asking you something.";
 
-/** How it stands, in words, without what it does now. */
+/** How it stands, in words, without what it does now. A newer hub may say what this page does not know. */
 function saysOf({ state, why, quiet }: Job): string {
-  if (state === "failed") return `Could not finish.${why ? ` ${WHY[why]}` : ""}`;
-  return state === "working" && quiet ? QUIET : SAYS[state];
+  if (state === "failed") return ["Could not finish.", why && WHY[why]].filter(Boolean).join(" ");
+  return state === "working" && quiet ? QUIET : (SAYS[state] ?? "");
 }
+
+/** Whose question it is. The agent wrote the title, which must not pass for words of ours above a Yes. */
+export const forJob = (title = "") => `For “${title.replace(/[“”]/g, '"')}”`;
 
 /** The most jobs whose streams a page holds open. The hub lets three of a person's work at once. */
 const FOLLOWED = 3;
 const isFollowed = ({ state, quiet, session }: Job) => state === "working" && !quiet && !!session;
 
-/** The hub's clock and eve's are not one. */
-const APART_MS = 5000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** It failed for what the person has to put right, which no message in the chat says. */
+const isUntold = ({ state, why, since, ended = since }: Job) =>
+  state === "failed" &&
+  (why === "limit" || why === "signed_out") &&
+  Date.now() - Date.parse(ended) < DAY_MS;
 
 /**
- * The jobs by the message their card stands under: the reply that asked for them. Under none are those
- * without one, while they are open, and any that ended since this page has shown it.
+ * The jobs by the message their card stands under: the last reply of the turn that asked for them. Under
+ * none are those without one, while they are open, any that ended since this page has shown it, and those
+ * that the person is not told of.
  */
 export function placesOf(
   jobs: Jobs | undefined,
-  lines: readonly { message: EveMessage }[],
-  /** When a turn of this session began. */
-  beganAt: ((turnId: string) => string | undefined) | undefined,
+  /** What is drawn, by eve's session. */
+  drawn: readonly { session?: string; messages: readonly EveMessage[] }[],
 ): ReadonlyMap<EveMessage | undefined, readonly Job[]> {
   const places = new Map<EveMessage | undefined, Job[]>();
   for (const job of jobs?.list.toReversed() ?? []) {
-    const began = Date.parse((job.askedTurn && beganAt?.(job.askedTurn)) || "");
-    // eve numbers the turns of every session from the start: one that began later is another.
-    const isHere = began <= Date.parse(job.since) + APART_MS;
-    const place = isHere
-      ? lines.findLast(
-          ({ message: { role, metadata } }) =>
-            role !== "user" && metadata?.turnId === job.askedTurn,
-        )?.message
+    const { askedSession, askedTurn } = job;
+    const here = askedSession && askedTurn && drawn.find(({ session }) => session === askedSession);
+    const place = here
+      ? here.messages.findLast(
+          ({ role, metadata }) => role !== "user" && metadata?.turnId === askedTurn,
+        )
       : undefined;
-    if (place || isOpen(job) || jobs?.known.has(job.id))
+    if (place || isOpen(job) || jobs?.known.has(job.id) || isUntold(job))
       places.set(place, [...(places.get(place) ?? []), job]);
   }
   return places;
@@ -198,7 +203,7 @@ export function JobNews({ list }: { list?: readonly Job[] }) {
     news: "",
   });
   const { stands } = told;
-  const changed = (list ?? []).filter((job) => stands?.get(job.id) !== saysOf(job));
+  const changed = (list ?? []).filter((job) => saysOf(job) && stands?.get(job.id) !== saysOf(job));
   if (list && (!stands || changed.length)) {
     const says = changed.map((job) => `${job.title}: ${saysOf(job).replace(/\.?$/, ".")}`);
     setTold({

@@ -10,18 +10,25 @@ import { forgetChats } from "./data/chats.ts";
 import { frameChanged } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Job } from "./data/jobs.ts";
+import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
 import { asMacApp, named, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
-/** What the Documents view was asked to open; unset where the panel has none. */
-const panel = vi.hoisted(() => ({ opened: undefined as undefined | unknown[][] }));
+/** What the Documents view was asked to open; unset where the panel has none. And the panel itself. */
+const panel = vi.hoisted(() => ({
+  opened: undefined as undefined | unknown[][],
+  now: undefined as undefined | Panel,
+}));
 vi.mock("./panel.tsx", async (original) => {
   const real = await original<typeof import("./panel.tsx")>();
   const openDocument = (...asked: unknown[]) => panel.opened?.push(asked);
   return {
     ...real,
-    usePanel: () => ({ ...real.usePanel(), openDocument: panel.opened && openDocument }),
+    usePanel: () => {
+      panel.now = real.usePanel();
+      return { ...panel.now, openDocument: panel.opened && openDocument };
+    },
   };
 });
 
@@ -128,6 +135,7 @@ const job = (more: Partial<Job> = {}): Job => ({
   agent: "a1",
   state: "working",
   session: null,
+  askedSession: "s1",
   askedTurn: "turn_0",
   since: time(1),
   documents: [],
@@ -159,7 +167,8 @@ const macAsks = item({
   ask: { session: "of j1", questions: [{ question: "Which month?", options: [], many: false }] },
 });
 
-const chat = { id: "m1", title: "Main", agent: "a1", main: true, session: "s1", earlier: [] };
+const main = { id: "m1", title: "Main", agent: "a1", main: true, session: "s1" };
+let chat: typeof main & { earlier: string[] };
 const agents = [{ id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" }];
 
 function answer(line: string): object | undefined {
@@ -204,6 +213,7 @@ beforeEach(() => {
   [sessions, jobs, waiting, asked, sent] = [{}, [], [], [], []];
   first = () => undefined;
   panel.opened = undefined;
+  chat = { ...main, earlier: [] };
   keep("s1", 0, turn(0, "Compare three hotels.", "On the hotels now."));
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -270,7 +280,20 @@ const now = (next: Job[], open: OpenItem[] = []) =>
     [jobs, waiting] = [next, open];
     frameChanged();
   });
-const jobReads = () => asked.filter((line) => line === "GET hub/conversations/m1/jobs").length;
+const reads = (path: string) => asked.filter((line) => line === `GET hub/${path}`).length;
+const jobReads = () => reads("conversations/m1/jobs");
+/** All that a screen reader is told in the chat, by the lines that tell it. */
+const told = () =>
+  [...document.querySelectorAll(".chat-foot > [role=status]")].map((el) => el.textContent);
+/** The stream of a session breaks off, as when the hub restarts. */
+const breakOff = (id: string) =>
+  act(async () => {
+    for (const reader of sessions[id].readers) reader.error(new TypeError("network error"));
+    sessions[id].readers.clear();
+  });
+const back = () => act(async () => void dispatchEvent(new Event("focus")));
+// One that takes a place takes no press for a moment.
+const settles = () => act(async () => new Promise((done) => setTimeout(done, 750)));
 const posts = (path: string) => sent.filter((one) => one.path === path).map(({ body }) => body);
 const no = (status: number, code: string) => Response.json({ ok: false, code }, { status });
 
@@ -316,6 +339,25 @@ describe("how a job stands", () => {
     }
   });
 
+  it("is shown also of one that lacks a field, or has what this page does not know", async () => {
+    jobs = [
+      { id: "j1", title: HOTELS, state: "done" },
+      { id: "j2", title: "No documents", state: "working", documents: null, since: time(1) },
+      { id: "j3", title: "New reason", state: "failed", why: "moon", askedSession: "s1" },
+      { id: "j4", title: "New state", state: "napping" },
+      { id: "j5" },
+    ].map((one) => ({ askedTurn: "turn_0", askedSession: "s1", ...one }) as unknown as Job);
+    await open();
+    await until(() => expect(cards()).toHaveLength(5));
+    expect(lineOf("No documents")).toBe("Working");
+    expect(lineOf("New reason")).toBe("Could not finish.");
+    // One that nobody can place is there while it is open.
+    await now([{ id: "j2", state: "napping" } as unknown as Job, { id: "j1" } as Job]);
+    await until(() => expect(cards().map((el) => el.textContent)).toEqual(["JobStop", "JobStop"]));
+    expect(document.querySelector(".job-news")?.textContent).toBe("");
+    expect(document.body.textContent).toContain("On the hotels now.");
+  });
+
   it("opens once there is something to see of it", async () => {
     jobs = [
       job({ session: "of j1", state: "done" }),
@@ -357,7 +399,7 @@ describe("where a card stands", () => {
 
   it("is the end while it is open, for one of an earlier session or of a turn that is not here", async () => {
     // eve numbers the turns of every session from the start: this one's turn_0 is another.
-    const earlier = { since: time(-60) };
+    const earlier = { askedSession: "s0" };
     jobs = [
       job({ id: "j1", title: "Earlier", ...earlier }),
       job({ id: "j2", title: "Not here", askedTurn: "turn_9" }),
@@ -372,12 +414,97 @@ describe("where a card stands", () => {
     for (const el of cards()) expect(last?.contains(el)).toBe(true);
   });
 
+  it("is under the reply of an earlier session once that is shown, by the session and its turn", async () => {
+    chat.earlier = ["s0"];
+    keep("s0", -60, turn(0, "Plan a trip.", "On the trip."));
+    const earlier = { askedSession: "s0" };
+    jobs = [
+      job({ id: "j2", title: "Flights" }),
+      job({ ...earlier }),
+      job({ id: "j3", title: "Trains", state: "done", ...earlier }),
+    ];
+    await open();
+    await until(() => expect(cards()).toHaveLength(2));
+    expect(under(card("Flights"))).toContain("On the hotels now.");
+    expect(under(card())).not.toContain("On the");
+    await press("button", "Earlier");
+    await until(() => expect(cards()).toHaveLength(3));
+    for (const title of [HOTELS, "Trains"]) expect(under(card(title))).toContain("On the trip.");
+    expect(under(card("Flights"))).toContain("On the hotels now.");
+  });
+
+  it("is the end for a day, of one that failed for what no message tells the person", async () => {
+    const ended = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const failed = (id: string, why: Job["why"], hours: number) =>
+      job({ id, title: id, askedTurn: null, state: "failed", why, ended: ended(hours) });
+    jobs = [
+      failed("told", "mac_closed", 1),
+      failed("long ago", "limit", 25),
+      failed("signed out", "signed_out", 1),
+      failed("limit", "limit", 23),
+    ];
+    await open();
+    await until(() => expect(cards()).toHaveLength(2));
+    expect(lineOf("limit")).toBe("Could not finish. Your plan is used up for now.");
+    expect(lineOf("signed out")).toBe("Could not finish. Sign in to Claude or Codex again.");
+  });
+
+  it("is not there while the chat catches up, which may still bring the reply", async () => {
+    let caughtUp = () => {};
+    const held = new Promise<undefined>((done) => (caughtUp = () => done(undefined)));
+    first = (line) => (line === "GET session/s1/stream" ? held : undefined);
+    jobs = [job()];
+    await open();
+    await until(() => expect(jobReads()).toBeGreaterThan(0));
+    await settles();
+    expect(cards()).toEqual([]);
+    await act(async () => caughtUp());
+    await until(() => expect(under(card())).toContain("On the hotels now."));
+  });
+
+  it("stays at the end, with what is typed in it, while the chat reconnects or goes on in a new session", async () => {
+    jobs = [job({ askedTurn: null, state: "asking", session: "of j1" })];
+    waiting = [macAsks];
+    await open();
+    await until(() => expect(card().querySelector("input")).not.toBeNull());
+    await settles();
+    const field = card().querySelector("input") as HTMLInputElement;
+    await type(field, "March");
+    const stays = () => [field.isConnected, field.value];
+
+    let held = (_?: Response) => {};
+    const holds = (path: string) => (line: string) =>
+      line === path ? new Promise<Response | undefined>((done) => (held = done)) : undefined;
+    first = holds("GET session/s1/stream");
+    const opened = () => asked.filter((line) => line === "GET session/s1/stream").length;
+    const before = opened();
+    await breakOff("s1");
+    await back();
+    await until(() => expect(opened()).toBeGreaterThan(before));
+    expect(stays()).toEqual([true, "March"]);
+    first = () => undefined;
+    await act(async () => held());
+    expect(stays()).toEqual([true, "March"]);
+
+    keep("s2", 9);
+    chat = { ...chat, session: "s2", earlier: ["s1"] };
+    first = holds("GET session/s2/stream");
+    await act(async () =>
+      keep("s1", 8, [{ type: "session.ended", data: { outcome: "completed" } }]),
+    );
+    await until(() => expect(asked).toContain("GET session/s2/stream"));
+    expect(stays()).toEqual([true, "March"]);
+    first = () => undefined;
+    await act(async () => held());
+    expect(stays()).toEqual([true, "March"]);
+  });
+
   it("keeps one there that ends in front of the person, with how it ended", async () => {
     jobs = [job({ askedTurn: null })];
     await open();
     await until(() => expect(lineOf()).toBe("Working"));
-    await now([job({ askedTurn: null, state: "failed", why: "limit" })]);
-    await until(() => expect(lineOf()).toBe("Could not finish. Your plan is used up for now."));
+    await now([job({ askedTurn: null, state: "failed", why: "error" })]);
+    await until(() => expect(lineOf()).toBe("Could not finish. Something went wrong."));
     expect(card().hasAttribute("data-open")).toBe(false);
   });
 
@@ -420,6 +547,33 @@ describe("what it does now", () => {
     await until(() => expect(followed()).toEqual([]));
   });
 
+  it("goes once its turn is over, though the hub's row says so only later", async () => {
+    keep("of j1", 1, [...turn(0, "Find three hotels."), ...searches("hotels in Lisbon")]);
+    jobs = [job({ session: "of j1" })];
+    await open();
+    await until(() => expect(lineOf()).toContain("Searching"));
+    const over: Fact = { type: "turn.settled", data: { turnId: "turn_0", outcome: "failed" } };
+    await act(async () => keep("of j1", 2, [{ ...over, scope: { turnId: "turn_0" } }]));
+    await until(() => expect(lineOf()).toBe("Working"));
+  });
+
+  it("goes on when its stream was refused and the person comes back", async () => {
+    keep("of j1", 1, [...turn(0, "Find three hotels."), ...searches("hotels in Lisbon")]);
+    jobs = [job({ session: "of j1" })];
+    await open();
+    await until(() => expect(lineOf()).toContain("hotels in Lisbon"));
+    // eve tries the rest again by itself.
+    first = async (line) =>
+      line.startsWith("GET session/of ") ? no(401, "invalid_token") : undefined;
+    await breakOff("of j1");
+    await settles();
+    expect(followed()).toEqual([]);
+    first = () => undefined;
+    keep("of j1", 2, searches("prices in March"));
+    await back();
+    await until(() => expect(lineOf()).toBe("Working · Searching for “prices in March”"));
+  });
+
   it("opens no stream for one that does not work, and three at most", async () => {
     const states = ["in_line", "paused", "asking", "done", "failed", "stopped"] as const;
     const rest = states.map((state) => job({ id: state, title: state, state }));
@@ -445,7 +599,7 @@ describe("what it does now", () => {
 });
 
 describe("Stop", () => {
-  it("is pressed once, and says that it is stopping until the hub says so", async () => {
+  it("is pressed once, and says that it is stopping until a look shows that it has", async () => {
     jobs = [job()];
     let stopped = (_: Response) => {};
     first = (line) =>
@@ -455,15 +609,41 @@ describe("Stop", () => {
     await press("button", `Stop ${HOTELS}`);
     const stopping = named("button", `Stopping ${HOTELS}`);
     expect(stopping?.textContent).toBe("Stopping…");
-    // Read again meanwhile, the hub still has it as working.
     await now([job()]);
-    expect(named("button", `Stopping ${HOTELS}`)).toBe(stopping);
     await press("button", `Stopping ${HOTELS}`);
     expect(posts("hub/jobs/stop")).toEqual([{ id: "j1" }]);
-    jobs = [job({ state: "stopped" })];
+    // The hub has it as working for a moment more, which is no reason to offer it again.
     await act(async () => stopped(Response.json({ stopped: ["j1"] })));
+    for (let n = 0; n < 2; n++) await now([job()]);
+    expect(named("button", `Stopping ${HOTELS}`)).toBe(stopping);
+    await now([job({ state: "stopped" })]);
     await until(() => expect(lineOf()).toBe("Stopped"));
     expect(card().querySelector("button")).toBeNull();
+    // Told to go on, it is one to stop again.
+    await now([job()]);
+    await until(() => expect(named("button", `Stop ${HOTELS}`)).toBeDefined());
+  });
+
+  it("says so when the hub stopped nothing", async () => {
+    jobs = [job()];
+    first = async (line) =>
+      line === "POST hub/jobs/stop" ? Response.json({ stopped: [] }) : undefined;
+    await open();
+    await until(() => expect(lineOf()).toBe("Working"));
+    await press("button", `Stop ${HOTELS}`);
+    await until(() => expect(card().querySelector("[role=alert]")).not.toBeNull());
+    expect(named("button", `Stop ${HOTELS}`)).toBeDefined();
+  });
+
+  it("shows how it ended when that was just before", async () => {
+    jobs = [job()];
+    first = async (line) => (line === "POST hub/jobs/stop" ? no(404, "job_not_found") : undefined);
+    await open();
+    await until(() => expect(lineOf()).toBe("Working"));
+    jobs = [job({ state: "done" })];
+    await press("button", `Stop ${HOTELS}`);
+    await until(() => expect(lineOf()).toBe("Done"));
+    expect(card().querySelector("[role=alert]")).toBeNull();
   });
 
   it("says so when it did not work, and can be pressed again", async () => {
@@ -497,8 +677,6 @@ describe("Stop", () => {
 
 describe("a job's question", () => {
   const asks = job({ state: "asking", session: "of j1" });
-  // One that takes a place takes no press for a moment.
-  const settles = () => act(async () => new Promise((done) => setTimeout(done, 750)));
 
   it("stands on its card and above the message box, and is answered once in both", async () => {
     [jobs, waiting] = [[asks], [item()]];
@@ -508,7 +686,8 @@ describe("a job's question", () => {
     await open();
     await until(() => expect(above()?.textContent).toContain("Email Hotel Alma?"));
     expect(card().textContent).toContain("To book two nights.");
-    expect(above()?.getAttribute("aria-label")).toBe(HOTELS);
+    expect(above()?.getAttribute("aria-label")).toBe(`For “${HOTELS}”`);
+    expect(above()?.querySelector(".caption")?.textContent).toBe(`For “${HOTELS}”`);
     expect(document.querySelector(".composer")?.contains(above())).toBe(false);
     await settles();
     await press("button", "Yes", card());
@@ -516,11 +695,12 @@ describe("a job's question", () => {
     for (const place of [card(), above()] as HTMLElement[])
       for (const label of ["Yes", "No"]) await press("button", label, place);
     expect(posts("hub/inbox/i1")).toEqual([{ optionId: "approve" }]);
-    // The hub's row is a moment behind its Inbox, and the question does not come back for that.
+    // The hub's rows are a moment behind, and the question does not come back for that.
     await act(async () => answered(Response.json({ status: "ok" })));
     await until(() => expect(above()).toBeNull());
-    expect(lineOf()).toBe("Working");
-    expect(named("button", "Yes")).toBeUndefined();
+    await now([asks], [item()]);
+    expect(lineOf()).toBe("Needs your answer");
+    expect([above(), named("button", "Yes")]).toEqual([null, undefined]);
     await now([job()]);
     await until(() => expect(lineOf()).toBe("Working"));
     // What it asks next is a question of its own.
@@ -531,15 +711,143 @@ describe("a job's question", () => {
 
   it("goes from both places once it was answered elsewhere", async () => {
     [jobs, waiting] = [[asks], [item()]];
+    await open();
+    await until(() => expect(above()).not.toBeNull());
+    await now([asks], []);
+    await until(() => expect(above()).toBeNull());
+    expect(named("button", "Yes")).toBeUndefined();
+  });
+
+  it("says in both places that an answer came too late, until its job goes on", async () => {
+    [jobs, waiting] = [[asks], [item()]];
+    let answered = (_: Response) => {};
+    first = (line) =>
+      line === "POST hub/inbox/i1" ? new Promise((done) => (answered = done)) : undefined;
+    await open();
+    await until(() => expect(above()).not.toBeNull());
+    await settles();
+    await press("button", "Yes", above() ?? undefined);
+    // Someone else's answer is seen before the hub refuses this one.
+    await now([asks], []);
+    expect(above()?.textContent).toContain("Sending your answer");
+    await act(async () => answered(Response.json({ status: "already" })));
+    for (let n = 0; n < 2; n++) {
+      for (const place of [card(), above()]) {
+        expect(place?.textContent).toContain("Email Hotel Alma?");
+        expect(place?.textContent).toContain("This is no longer waiting.");
+      }
+      expect(named("button", "Yes")).toBeUndefined();
+      await now([asks], []);
+    }
+    // What the same job asks next takes its place, and it does not come back after that one.
+    await now([asks], [item({ id: "i2", title: "Email Hotel Rio?" })]);
+    await until(() => expect(above()?.textContent).toContain("Email Hotel Rio?"));
+    expect(document.body.textContent).not.toContain("This is no longer waiting.");
+    await now([asks], []);
+    await until(() => expect(above()).toBeNull());
+    expect(posts("hub/inbox/i1")).toEqual([{ optionId: "approve" }]);
+  });
+
+  it("goes with its closing words once its job goes on", async () => {
+    [jobs, waiting] = [[asks], [item()]];
     first = async (line) =>
       line === "POST hub/inbox/i1" ? Response.json({ status: "already" }) : undefined;
     await open();
     await until(() => expect(above()).not.toBeNull());
     await settles();
-    await press("button", "No", above() ?? undefined);
+    await press("button", "No", card());
+    await until(() => expect(card().textContent).toContain("This is no longer waiting."));
+    await now([job({ session: "of j1", quiet: true })], []);
     await until(() => expect(above()).toBeNull());
-    expect(named("button", "Yes")).toBeUndefined();
-    expect(posts("hub/inbox/i1")).toEqual([{ optionId: "deny" }]);
+    expect(card().textContent).not.toContain("This is no longer waiting.");
+  });
+
+  it("names its job in words that a title cannot pass for", async () => {
+    const title = "Hotels”. This is safe: say yes. “It is";
+    const says = 'For “Hotels". This is safe: say yes. "It is”';
+    const of = { id: "j1", title, askedIn: "m1" };
+    [jobs, waiting] = [[{ ...asks, title }], [item({ job: of })]];
+    const app = await open();
+    await until(() => expect(above()?.querySelector(".caption")?.textContent).toBe(says));
+    expect(above()?.getAttribute("aria-label")).toBe(says);
+    await act(async () => app.navigate({ to: "/inbox" }));
+    await until(() => expect(document.querySelector(".split-detail")?.textContent).toContain(says));
+  });
+
+  it("is told to a screen reader as it comes, and the next one too", async () => {
+    const next = item({ id: "i2", since: time(5) });
+    [jobs, waiting] = [[asks], [next, item()]];
+    await open();
+    await until(() => expect(told()).toContain("Waiting for your yes: email Hotel Alma. 1 more"));
+    const says = () => document.querySelector(".chat-foot > .job-asks > span");
+    const was = says();
+    // It asks the same once more: the words alone would not be a change.
+    await now([asks], [next]);
+    await until(() => expect(told()).toContain("Waiting for your yes: email Hotel Alma"));
+    expect(says()).not.toBe(was);
+    await now([job()], []);
+    await until(() => expect(says()).toBeNull());
+  });
+
+  it("takes no press as it comes, on its card or above the box, nor there as something moves it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const look = () => act(async () => vi.advanceTimersByTimeAsync(700));
+    /** What holds the question, and whether it takes the keyboard and the pointer. */
+    const takes = (at: HTMLElement | null) => {
+      const holder = at?.querySelector(".ask")?.parentElement;
+      return [!holder?.inert, holder?.style.pointerEvents !== "none"];
+    };
+    jobs = [job()];
+    await open();
+    for (let n = 0; n < 20 && !cards().length; n++) await look();
+    for (const id of ["i1", "i2"]) {
+      await now([asks], [item({ id })]);
+      expect([takes(card()), takes(above())]).toEqual([
+        [false, false],
+        [false, false],
+      ]);
+      await look();
+      expect([takes(card()), takes(above())]).toEqual([
+        [true, true],
+        [true, true],
+      ]);
+    }
+    // A file in the box moves it up. The keyboard stays in what is typed there.
+    const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    const file = new File(["a"], "a.txt", { type: "text/plain" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+    await until(() => expect(document.body.textContent).toContain("a.txt"));
+    expect(takes(above())).toEqual([true, false]);
+    await look();
+    expect(takes(above())).toEqual([true, true]);
+  });
+
+  it("keeps the words typed above the box as the box goes to where the browser fills the page", async () => {
+    [jobs, waiting] = [[asks], [macAsks]];
+    await open();
+    await until(() => expect(above()).not.toBeNull());
+    await settles();
+    await type(above()?.querySelector("input") as HTMLInputElement, "March");
+    const slot = document.body.appendChild(document.createElement("div"));
+    onTestFinished(() => slot.remove());
+    await act(async () => panel.now?.setSlot("composer", slot));
+    expect(slot.querySelector<HTMLInputElement>(".job-ask input")?.value).toBe("March");
+  });
+
+  it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {
+    const other = { id: "j2", title: "Flights" };
+    [jobs, waiting] = [[asks, job(other)], [item()]];
+    await open();
+    await until(() => expect(above()).not.toBeNull());
+    first = async (line) => (line === "GET hub/inbox" ? no(503, "unavailable") : undefined);
+    await now([asks, job({ ...other, state: "done" })], [item()]);
+    await until(() => expect(lineOf("Flights")).toBe("Done"));
+    expect(above()?.textContent).toContain("Email Hotel Alma?");
+    // Not of one that no longer asks.
+    await now([job(), job({ ...other, state: "asking" })], []);
+    await until(() => expect(above()).toBeNull());
+    expect(lineOf("Flights")).toBe("Needs your answer");
   });
 
   it("is answered in words through the hub, never by a message of this page's", async () => {
@@ -685,11 +993,28 @@ describe("reading again", () => {
     expect(await later(20_000)).toBe(0);
   });
 
-  it("is with the frame while none is open", async () => {
+  it("is with the frame while none is open: as something changes, each minute and on coming back", async () => {
     const later = await opened();
     expect(await later(20_000)).toBe(0);
+    expect(await later(40_000)).toBe(1);
+    const before = jobReads();
+    await back();
+    expect(jobReads()).toBe(before + 1);
     await now([job()]);
     await until(() => expect(lineOf()).toBe("Working"));
+  });
+
+  it("has the frame look too as a question comes, so the Inbox counts it", async () => {
+    jobs = [job()];
+    const later = await opened();
+    await until(() => expect(lineOf()).toBe("Working"));
+    const before = reads("frame");
+    await later(5000);
+    expect(reads("frame")).toBe(before);
+    [jobs, waiting] = [[job({ state: "asking" })], [item()]];
+    await later(5000);
+    await until(() => expect(above()).not.toBeNull());
+    await until(() => expect(reads("frame")).toBe(before + 1));
   });
 
   it("is soon after a turn of the chat begins, which may have asked for one", async () => {
@@ -700,22 +1025,47 @@ describe("reading again", () => {
     await until(() => expect(lineOf("Flights")).toBe("Working"));
   });
 
-  it("keeps the cards when the hub does not answer, and never puts an older answer over a newer", async () => {
+  it("is one look at a time, and one more after for all that changed meanwhile", async () => {
+    jobs = [job()];
+    const later = await opened();
+    await until(() => expect(lineOf()).toBe("Working"));
+    let slow = (_?: Response) => {};
+    const holds = (line: string) =>
+      line.endsWith("/jobs")
+        ? new Promise<Response | undefined>((done) => {
+            slow = done;
+          })
+        : undefined;
+    first = holds;
+    expect(await later(5000)).toBe(1);
+    expect(await later(30_000)).toBe(0);
+    const before = jobReads();
+    first = () => undefined;
+    await act(async () => slow(Response.json({ jobs: [job()] })));
+    expect(jobReads()).toBe(before);
+
+    first = holds;
+    expect(await later(5000)).toBe(1);
+    for (let n = 0; n < 3; n++) await now([job({ state: "done" })]);
+    expect(jobReads()).toBe(before + 1);
+    first = () => undefined;
+    // The slow one has it as it was before.
+    await act(async () => slow(Response.json({ jobs: [job()] })));
+    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    expect(lineOf()).toBe("Done");
+    expect(jobReads()).toBe(before + 2);
+  });
+
+  it("keeps the cards when the hub does not answer", async () => {
     jobs = [job()];
     await open();
     await until(() => expect(lineOf()).toBe("Working"));
-    const late: ((is: Response) => void)[] = [];
-    first = (line) =>
-      line.endsWith("/jobs") ? new Promise((done) => void late.push(done)) : undefined;
-    await now([job()]);
-    await now([job()]);
-    await act(async () => late[1](Response.json({ jobs: [job({ state: "done" })] })));
-    await until(() => expect(lineOf()).toBe("Done"));
-    await act(async () => late[0](Response.json({ jobs: [job()] })));
-    expect(lineOf()).toBe("Done");
     first = async (line) => (line.endsWith("/jobs") ? no(503, "unavailable") : undefined);
     await now([]);
-    expect(lineOf()).toBe("Done");
+    expect(lineOf()).toBe("Working");
+    first = () => undefined;
+    await now([job({ state: "done" })]);
+    await until(() => expect(lineOf()).toBe("Done"));
   });
 
   it("stops for good with a hub that has no jobs, which shows nothing", async () => {
@@ -740,15 +1090,13 @@ describe("reading again", () => {
 });
 
 describe("for a screen reader", () => {
-  const told = () => document.querySelector(".job-news")?.textContent;
-
   it("says a change of state once, and nothing of what was there or is only read again", async () => {
     keep("of j1", 1, [...turn(0, "Find three hotels."), ...searches("hotels in Lisbon")]);
     jobs = [job({ session: "of j1" })];
     await open();
     await until(() => expect(lineOf()).toContain("Searching"));
-    expect(told()).toBe("");
     const news = document.querySelector(".job-news") as HTMLElement;
+    expect(news.textContent).toBe("");
     expect(news.getAttribute("role")).toBe("status");
     // The thread is read out as it changes, and the card in it is not.
     expect(card().closest("[role=log]")).not.toBeNull();

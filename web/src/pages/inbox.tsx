@@ -11,6 +11,7 @@ import {
   useAnswers,
 } from "../data/inbox.ts";
 import { datesIn } from "../data/settings.ts";
+import { forJob } from "../job-card.tsx";
 import { useFocusKept } from "../panel.tsx";
 import { actLabel } from "../tool-row.tsx";
 import {
@@ -69,7 +70,7 @@ export function OpenItemCard(props: {
         <ItemQuestion item={item} state={props.state} onAnswer={props.onAnswer} />
       </div>
       <p className="caption">
-        {item.job && `For “${item.job.title}”. `}
+        {item.job && `${forJob(item.job.title)}. `}
         {props.state !== "already" && `Waiting ${waited(item.since)}. `}
         {chat && (
           <Link to="/chat/$id" params={{ id: chat }} className="see-all">
