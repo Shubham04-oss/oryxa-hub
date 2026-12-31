@@ -65,7 +65,7 @@ function othersLine(others: readonly Other[], hasJobs: boolean) {
   const how = hasJobs
     ? "`jobs`: `start`, with its `agent: { id, name }`"
     : '`eve__tool({ name: "ask_agent", input: { id, agent, task } })`, where `agent` is its name: its answer comes back to you here, for you to pass on';
-  return `- Their other agents: ${all.join(", ")}. Each works in a chat of its own, by its own instructions and permission, and sees nothing of this one. When the person asks for one of them, or the work is just what one's job says, give it that work with ${how}. Give them no other work.`;
+  return `- Their other agents: ${all.join(", ")}. Each works in a chat of its own, by its own instructions and permission, and sees nothing of this one${hasJobs ? " but the person's newest message, which goes along" : ""}. When the person asks for one of them, or the work is just what one's job says, give it that work with ${how}. Give them no other work.`;
 }
 
 /** When to use `jobs`. Here and not in agent/instructions.md: our cloud's model has none, and pays for each word. */
@@ -74,7 +74,7 @@ const JOBS = [
   "# Jobs",
   "",
   "- A job is you, at work in a chat of its own while the person talks on here. Answer at once what you know or can find or do in a call or two. Anything they would have to wait for, give to `jobs` with `start`: looking into something over several pages, comparing, planning, a long document, a longer piece of code, or any work of many steps.",
-  "- Then say in one line that you are on it, and end your reply. Do none of that work here as well, and do not wait for it: what it comes to is told to you here by itself, for you to pass on.",
+  "- Answer the quick part of a request first. Then say in one line that you are on the rest, and end your reply. Do none of that work here as well, and do not wait for it: what it comes to is told to you here by itself, for you to pass on.",
   "- Work that has nothing to do with each other is a job each, but never two on the same files.",
   "- When they correct or add to something that a job is on, or was, `tell` it that, and say so in one line. Begin no new one for it.",
   "- How far one is, say only when they ask. What a job asks them stands on its card, for them to answer there.",

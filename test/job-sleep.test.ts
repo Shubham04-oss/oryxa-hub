@@ -126,11 +126,13 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     await isRefused("cloud");
     await jobs.nothingComes("what was refused");
     // The task was set for their Claude on the Mac, whatever this window has.
-    assert.equal((await jobs.hub.write(session, "Pune", "app")).status, 202);
+    const page = "https://pune.example/hotels";
+    assert.equal((await jobs.hub.write(session, page, "app")).status, 202);
     const answer = await jobs.mac.next("their answer");
-    assert.deepEqual([answer.app, answer.work, answer.text], ["claude", undefined, "Pune"]);
+    assert.deepEqual([answer.app, answer.work, answer.text], ["claude", undefined, page]);
     // It shows pages where it is answered, as any other chat does.
-    assert.ok(answer.tools.some(({ name }) => name === "browser_open"));
+    const shown = await jobs.opens(answer, page);
+    assert.ok(String(shown.output).startsWith(`The page at ${page}`), String(shown.output));
     assert.equal((await jobs.hub.write(session, "By the sea", "codex")).status, 202);
     const more = await jobs.mac.next("what they add");
     assert.deepEqual(

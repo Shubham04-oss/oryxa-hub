@@ -72,17 +72,37 @@ describe("the tool jobs", needsDatabase, () => {
     );
     assert.ok(!conversations.some((chat) => chat.id === id));
     assert.deepEqual(jobs.hub.asked, []);
+
+    // Our cloud's model has none, and is not told that how they stand has changed. Their own plan is, right after.
+    const title = "Hotels by the sea";
+    await jobs.hub.db.superuser(`update conversation set title = '${title}' where id = '${id}'`);
+    assert.equal((await jobs.hub.write(main.session, "What is new?", "cloud")).status, 202);
+    const paid = await until("our cloud's model to be asked", () => jobs.hub.asked.pop());
+    const tools = (JSON.parse(paid) as { tools: object[] }).tools.map((one) => JSON.stringify(one));
+    const has = (tool: string) => tools.some((one) => one.includes(`"name":"${tool}"`));
+    assert.deepEqual([has("read_page"), has("jobs")], [true, false]);
+    assert.ok(!paid.includes(title));
+    const next = await jobs.asks("And now?");
+    assert.ok(next.history.some(({ text }) => text.startsWith(JOBS_NOW) && text.includes(title)));
+    await jobs.mac.say(next, "Nothing.");
   });
 
   it("an address that they gave is theirs in the job too, and one that only an agent wrote is not", async () => {
     const [theirs, other] = ["https://menu.example/a?table=2", "https://other.example/b"];
-    const asked = await jobs.asks(`Look at ${theirs} and book it`);
+    // What a reply that they stopped had said comes with their next message, and is no word of theirs.
+    const stopped = await jobs.asks("What is on the menu?");
+    await jobs.mac.tell(stopped, [{ type: "text", text: `See ${other}` }]);
+    await jobs.cancel(stopped.session);
+    await jobs.kept(stopped);
+    const wrote = `Look at ${theirs} and book it`;
+    const asked = await jobs.asks(wrote);
     const begun = await jobs.call(asked, "jobs", {
       ...{ ...START, title: "A dinner", browser: true, brief: `Book it, also see ${other}` },
     });
     const { id } = begun.output as { id: string };
     await jobs.mac.say(begun, "On it.");
     const work = await jobs.mac.next("the job");
+    assert.deepEqual([work.history[0]?.who, work.history[0]?.text], ["person", wrote]);
     const no = await jobs.opens(work, other);
     assert.match(String(no.output), /The person did not give this address/);
     const yes = await jobs.opens(no, theirs);
@@ -348,9 +368,12 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.mac.say(yes, "On it.");
     const other = (await jobs.jobOf(title)).id;
     // The card says which job it is and what that has, so neither can be named wrong.
-    const wrong = await jobs.call(await jobs.asks("In a line"), "jobs", { ...tell, id: other });
-    assert.match(String(wrong.output), /Name it: .+"title":"Another lease","browser":true\}$/);
-    await jobs.mac.say(wrong, "Then so.");
+    for (const wrong of [{ title }, { browser: true }] as Record<string, string | true>[]) {
+      const input = { ...tell, id: other, ...wrong };
+      const named = await jobs.call(await jobs.asks("In a line"), "jobs", input);
+      assert.match(String(named.output), /Name it: .+"title":"Another lease","browser":true\}$/);
+      await jobs.mac.say(named, "Then so.");
+    }
     const right = { ...tell, id: other, title, browser: true };
     const more = await card(right, "approve", [...its, "Work: In one line."]);
     await jobs.mac.say(await jobs.mac.next("Clerk, told more"), "In June.");
@@ -452,6 +475,41 @@ describe("the tool jobs", needsDatabase, () => {
     await Promise.all(all.map((turn, n) => jobs.mac.say(turn, `Result ${n}.`)));
     for (const title of ["One", "Two", "Three", "Four"]) await jobs.jobIs(title, { state: "done" });
     await jobs.toldInParts("One", "Two", "Three", "Four");
+  });
+
+  it("one in line does not begin while its agent is off, and does once that is on again", async () => {
+    type Listed = { agents: { id: string; kind: string }[] };
+    const { agents } = await jobs.hub.read<Listed>("agents");
+    const main = agents.find(({ kind }) => kind === "main");
+    const turns = async (state: "paused" | "idle") => {
+      const init = { method: "PATCH", headers: jobs.hub.headers, body: JSON.stringify({ state }) };
+      assert.ok((await fetch(`${jobs.hub.url}/eve/v1/hub/agents/${main?.id}`, init)).ok);
+    };
+    let step: { turn: string; at: number } = await jobs.asks("Four more things");
+    const works = [];
+    for (const title of ["Five", "Six", "Seven", "Eight"]) {
+      step = await jobs.call(step, "jobs", { ...START, title });
+      if (title !== "Eight") works.push(await jobs.mac.next(title));
+    }
+    await jobs.mac.say(step, "On three of them.");
+    await turns("paused");
+    for (const work of works) await jobs.mac.say(work, "Done.");
+    for (const title of ["Five", "Six", "Seven"]) await jobs.jobIs(title, { state: "done" });
+    await jobs.nothingComes("nothing runs for an agent that is off");
+    await jobs.jobIs("Eight", { state: "in_line" });
+    await turns("idle");
+    // An open page asks how they stand, which looks again.
+    const { id } = await jobs.main();
+    await jobs.hub.read(`conversations/${id}/jobs`);
+    const given: Turn[] = [];
+    while (given.length < 2)
+      given.push(await jobs.mac.next("the last job, and the chat to be told"));
+    const [last, told] = given.sort((a, b) => +(b.text === DO_JOB) - +(a.text === DO_JOB));
+    assert.ok(last && told);
+    assert.equal(last.text, DO_JOB);
+    await jobs.mac.say(last, "Done.");
+    await jobs.mac.say(told, "Three are done.");
+    await jobs.toldInParts("Eight");
   });
 
   it("beyond ten open ones no more is begun", async () => {

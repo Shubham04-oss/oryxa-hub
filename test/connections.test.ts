@@ -36,6 +36,7 @@ import { agentsOf, changeAgent, hubHandlers, makeAgent, removeAgent } from "#lib
 import { askForApps, onlyTheRequester } from "#lib/permission.ts";
 import { toolsFor } from "#lib/tools.ts";
 import connectApp from "#tools/connect_app.ts";
+import jobs from "#tools/jobs.ts";
 import { API_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { CLIENT_ID, startWorkosStandIn, API_KEY as WORKOS_KEY } from "./workos-stand-in.ts";
@@ -957,6 +958,9 @@ describe("a person's connected apps", needsDatabase, () => {
       const onMac = JSON.parse(await text({ mac_seat: "claude" })).content as string;
       assert.match(onMac, /Lawyer.+with `jobs`: `start`, with its `agent: \{ id, name \}`/);
       assert.match(onMac, /\n# Jobs\n/);
+      // A job is given their newest message, and what is asked by `ask_agent` is not.
+      assert.match(onMac, /sees nothing of this one but the person's newest message/);
+      assert.match(said, /sees nothing of this one\. /);
       assert.doesNotMatch(onMac, /ask_agent/);
       await changeAgent(ada.person, row.id, { paused: true });
       assert.match(JSON.parse(await text()).content, /leases"; off, so it takes no work\)/);
@@ -976,6 +980,16 @@ describe("a person's connected apps", needsDatabase, () => {
       ] as [Record<string, string>, boolean][])
         assert.equal((await text({ ...more, mac_seat: "claude" })).includes("# Jobs"), has);
       await removeAgent(ada.person, row.id);
+    });
+
+    test("jobs are for their own plan alone, and a card for one is answered by who asked", async () => {
+      const tool = (mac: Record<string, string>) => {
+        const who = caller(ada.person);
+        const attributes = { ...who.attributes, ...mac };
+        return resolved<{ approval: { response: unknown } } | null>(jobs, { ...who, attributes });
+      };
+      assert.equal(await tool({}), null);
+      assert.equal((await tool({ mac_seat: "claude" }))?.approval.response, onlyTheRequester);
     });
 
     test("the model is told exactly what this person has", async (t) => {

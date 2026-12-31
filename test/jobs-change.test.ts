@@ -277,8 +277,8 @@ describe("a job that goes on", needsDatabase, () => {
     const four = await ask("Four small things", { action: "start", title: "Four", brief });
     const { id } = four as { id: string };
     const tell = (n: number) => ({ action: "tell", id, words: `${"d".repeat(3_900)} ${evil(n)}` });
-    for (const n of [1, 2]) assert.equal((await ask(`More ${n}`, tell(n))).state, "in_line");
-    assert.equal((await ask(long, tell(3))).state, "in_line");
+    for (const [n, wrote] of ["More", long, "And this"].entries())
+      assert.equal((await ask(wrote, tell(n + 1))).state, "in_line");
     // No more fits, and it says so: what it was given stays as it is.
     const no = await ask("Another", tell(4));
     assert.partialDeepStrictEqual(no, { status: "refused" });
@@ -291,7 +291,7 @@ describe("a job that goes on", needsDatabase, () => {
     const [theirs, cut, ...rest] = fourth.history;
     // The newest of what they wrote, from a whole word on: half an address would be another one.
     assert.equal(theirs?.who, "person");
-    assert.equal(theirs?.text, "Four small things\n\nMore 1\n\nMore 2\n\nGo on. No, Porto");
+    assert.equal(theirs?.text, "Four small things\n\nMore\n\nGo on. No, Porto\n\nAnd this");
     assert.deepEqual([cut?.who, /left out above/.test(cut?.text ?? "")], ["agent", true]);
     const work = rest.at(-1)?.text ?? "";
     assert.ok(work.startsWith(`${FROM_AGENT}\n\naaa`));
