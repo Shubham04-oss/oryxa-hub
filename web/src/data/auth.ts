@@ -6,7 +6,12 @@ export type Role = "owner" | "admin" | "member";
 export const isAdminRole = (role: string | undefined): role is "owner" | "admin" =>
   role === "owner" || role === "admin";
 
-export type Organization = { id: string; name: string };
+export type Organization = {
+  id: string;
+  name: string;
+  /** What they are in it. Not from an older hub, nor for a team that has only invited them. */
+  role?: Role;
+};
 
 export type Me = {
   person: string;

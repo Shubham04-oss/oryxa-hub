@@ -163,14 +163,14 @@ describe("ConnectedPage outside the Mac app (regular browser)", () => {
 
     expect(replaceSpy).toHaveBeenCalled();
     expect(window.location.pathname + window.location.search).toBe("/connected");
-    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
+    expect(page.textContent).toContain("Finish in Oryxa Hub");
     expect(page.textContent).not.toContain("Finish in this browser");
 
-    const open = page.querySelector<HTMLAnchorElement>("a.btn.do");
+    const open = page.querySelector<HTMLAnchorElement>("a.cap");
     expect(open?.textContent).toBe("Open in Oryxa Hub");
     expect(open?.getAttribute("href")).toBe(link);
 
-    const download = page.querySelector<HTMLAnchorElement>("a.btn.other");
+    const download = page.querySelector<HTMLAnchorElement>(`a[href="${MAC_DOWNLOAD_URL}"]`);
     expect(download?.textContent).toBe("Download for Mac");
     expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
 
@@ -186,7 +186,7 @@ describe("ConnectedPage outside the Mac app (regular browser)", () => {
       status: "signed-out",
       person: undefined,
     });
-    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
+    expect(page.textContent).toContain("Finish in Oryxa Hub");
     expect(page.textContent).not.toContain("Finish in this browser");
     expect(app.state.location.pathname).toBe("/connected");
     expect(uris).toEqual([]);
@@ -199,10 +199,10 @@ describe("ConnectedPage outside the Mac app (regular browser)", () => {
 
     expect(page.textContent).toContain("That link has expired.");
     expect(page.textContent).not.toContain("Finish in this browser");
-    const open = page.querySelector<HTMLAnchorElement>("a.btn.do");
+    const open = page.querySelector<HTMLAnchorElement>("a.cap");
     expect(open?.textContent).toBe("Open Oryxa Hub");
     expect(open?.getAttribute("href")).toBe("oryxa://open");
-    const download = page.querySelector<HTMLAnchorElement>("a.btn.other");
+    const download = page.querySelector<HTMLAnchorElement>(`a[href="${MAC_DOWNLOAD_URL}"]`);
     expect(download?.textContent).toBe("Download for Mac");
     expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
     expect(page.querySelector('a[href^="/settings"]')).toBeNull();

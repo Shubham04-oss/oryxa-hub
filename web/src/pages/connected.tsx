@@ -7,9 +7,11 @@ import { useEffect, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { HubError, isCode } from "../data/auth.ts";
 import { completeConnection, consumeConnectReturn } from "../data/connections.ts";
-import { isMacApp, MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
+import { isMacApp } from "../data/this-mac.ts";
 import { Removed } from "../frame.tsx";
-import { Icon, Notice } from "../ui.tsx";
+import { Ball, Foot, Says, Stairs } from "../stairs.tsx";
+import { CapButton, Notice } from "../ui.tsx";
+import { ToTheMac } from "./invite.tsx";
 
 export type ConnectedState =
   { status: "working" } | { status: "expired" } | { status: "wrong-person" } | { status: "failed" };
@@ -101,7 +103,8 @@ export function ConnectedPage() {
   }, [mac, session.status, personId, sessionUri, attempt]);
 
   if (!mac) return <OpenMacApp sessionUri={sessionUri} />;
-  if (session.status === "removed") return <Removed onSignOut={session.signOut} />;
+  if (session.status === "removed")
+    return <Removed onSignOut={session.signOut} failed={session.signOutFailed} />;
   return (
     <ConnectedView
       state={state}
@@ -126,79 +129,68 @@ function OpenMacApp(props: { sessionUri?: string }) {
     window.location.assign(link);
   }, [props.sessionUri, link]);
   return (
-    <main className="bare">
-      <section className="ask" aria-labelledby="open-mac-app">
-        <div className="ask-head">
-          <span className="ask-icon">
-            <Icon name={props.sessionUri ? "mac" : "alert"} size={15} />
-          </span>
-          <div className="ask-words" role={props.sessionUri ? undefined : "alert"}>
-            <h2 id="open-mac-app">
-              {props.sessionUri ? "Finish connecting in Oryxa Hub" : "That link has expired."}
-            </h2>
-            <p>
-              {props.sessionUri
-                ? "Your browser may ask before it opens the app."
-                : "Start connecting again from Oryxa Hub on your Mac."}
-            </p>
-          </div>
-        </div>
-        <div className="ask-buttons">
-          <a href={link} className="btn do">
-            {props.sessionUri ? "Open in Oryxa Hub" : "Open Oryxa Hub"}
-          </a>
-          <a
-            href={MAC_DOWNLOAD_URL}
-            className="btn other"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Download for Mac
-          </a>
-        </div>
-      </section>
-    </main>
+    <Stairs>
+      {props.sessionUri ? (
+        <Says
+          title={["Finish", "in Oryxa Hub"]}
+          drawing="apps"
+          line="Your app connects there. Your browser may ask before it opens it."
+        >
+          <ToTheMac link={link}>Open in Oryxa Hub</ToTheMac>
+        </Says>
+      ) : (
+        <Says
+          title={["Too", "late"]}
+          drawing="clock"
+          line="That link has expired. Start connecting again from Oryxa Hub on your Mac."
+        >
+          <ToTheMac link={link}>Open Oryxa Hub</ToTheMac>
+        </Says>
+      )}
+    </Stairs>
   );
 }
 
-export function ConnectedView(props: { state: ConnectedState; onRetry: () => void }) {
+export function ConnectedView({ state, onRetry }: { state: ConnectedState; onRetry: () => void }) {
+  // Over in a moment, and then the page they were on is back.
+  if (state.status === "working")
+    return (
+      <main className="bare">
+        <Notice icon="spinner">Connecting your app…</Notice>
+      </main>
+    );
+  const toApps = (words: string, className: string) => (
+    <Link to="/settings" search={{ tab: "apps" }} className={className}>
+      {words}
+      {className === "cap" && <Ball icon="send" />}
+    </Link>
+  );
   return (
-    <main className="bare">
-      {props.state.status === "working" && <Notice icon="spinner">Connecting your app…</Notice>}
-      {props.state.status === "expired" && (
-        <div className="notice-line" role="alert">
-          <Icon name="alert" size={15} />
-          <span className="notice-says">That link has expired.</span>
-          <Link to="/settings" search={{ tab: "apps" }} className="btn do small">
-            Connect again
-          </Link>
-        </div>
+    <Stairs>
+      {state.status === "expired" && (
+        <Says title={["Too", "late"]} drawing="clock" line="That link has expired.">
+          <Foot>{toApps("Connect again", "cap")}</Foot>
+        </Says>
       )}
-      {props.state.status === "wrong-person" && (
-        <div className="notice-line" role="alert">
-          <Icon name="alert" size={15} />
-          <span className="notice-says">
-            This link was started by someone else. Nothing was connected.
-          </span>
-          <Link to="/settings" search={{ tab: "apps" }} className="btn other small">
-            Settings
-          </Link>
-        </div>
-      )}
-      {props.state.status === "failed" && (
-        <Notice
-          role="alert"
-          icon="alert"
-          loud={{ label: "Try again", onPick: props.onRetry }}
-          buttons={
-            <Link to="/settings" search={{ tab: "apps" }} className="btn other small">
-              Settings
-            </Link>
-          }
+      {state.status === "wrong-person" && (
+        <Says
+          title={["Not", "yours"]}
+          drawing="person"
+          line="This link was started by someone else. Nothing was connected."
         >
-          That did not work.
-        </Notice>
+          <Foot>{toApps("Settings", "cap")}</Foot>
+        </Says>
       )}
-    </main>
+      {state.status === "failed" && (
+        <Says title={["Not", "connected"]} drawing="apps" line="That did not work.">
+          <Foot>
+            <CapButton icon="reload" onClick={onRetry}>
+              Try again
+            </CapButton>
+            {toApps("Settings", "stairs-quiet")}
+          </Foot>
+        </Says>
+      )}
+    </Stairs>
   );
 }

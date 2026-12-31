@@ -61,9 +61,11 @@ import { useUnseen } from "./seen.ts";
 import { ChatsTool } from "./sessions.tsx";
 import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
 import { poseOf, SideRows } from "./side.tsx";
+import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
 import { Times } from "./times.tsx";
 import {
+  CapButton,
   Icon,
   IconButton,
   type Load,
@@ -93,11 +95,22 @@ export function AppFrame() {
   );
   if (session.status === "unreachable")
     return (
-      <main className="bare">
-        <Unreachable onRetry={session.reload} />
-      </main>
+      <Stairs>
+        <Says
+          title={["No", "answer"]}
+          drawing="loop"
+          line="Cannot reach the hub. Oryxa tries again by itself."
+        >
+          <Foot>
+            <CapButton icon="reload" onClick={session.reload}>
+              Try again
+            </CapButton>
+          </Foot>
+        </Says>
+      </Stairs>
     );
-  if (session.status === "removed") return <Removed onSignOut={session.signOut} />;
+  if (session.status === "removed")
+    return <Removed onSignOut={session.signOut} failed={session.signOutFailed} />;
   if (!session.person)
     return (
       <main className="bare">
@@ -117,13 +130,16 @@ export function AppFrame() {
 }
 
 /** Removed from the organization: nothing here works any more, so only the way out is offered. */
-export function Removed({ onSignOut }: { onSignOut: () => void }) {
+export function Removed(props: { onSignOut: () => void; failed?: boolean }) {
   return (
-    <main className="bare">
-      <Notice role="alert" quiet={{ label: "Sign out", onPick: onSignOut }}>
-        You are no longer in this team.
-      </Notice>
-    </main>
+    <Stairs>
+      <NotInTeam>
+        <button type="button" className="stairs-quiet" onClick={props.onSignOut}>
+          Use another email
+        </button>
+        {props.failed && <Bad>Could not sign out. Try again.</Bad>}
+      </NotInTeam>
+    </Stairs>
   );
 }
 
