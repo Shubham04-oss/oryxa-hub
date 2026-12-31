@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { GO_ON } from "#lib/session-view.ts";
+import { GO_ON, HAND_OVER } from "#lib/session-view.ts";
 import { until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
@@ -227,26 +227,19 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     await jobs.jobIs("Four", { state: "in_line" });
     await jobs.wake();
     const works = ["Two", "Three", "Four"];
-    for (let left = works.length; left > 0; ) {
-      const turn = await jobs.mac.next("what goes on, and the one in line");
-      if (turn.session === (await jobs.jobOf("One")).session) continue;
-      left--;
-      await jobs.mac.say(turn, "Done it.");
-    }
+    // The first may be told before the last begins.
     let given = "";
     while (!works.every((title) => given.includes(`"${title}"`))) {
-      const told = await jobs.mac.next("the main chat to be told");
-      given += resultsIn(told);
-      await jobs.mac.say(told, "Told.");
+      const turn = await jobs.mac.next("what goes on, the one in line, and what came of them");
+      if (turn.session === (await jobs.jobOf("One")).session) continue;
+      if (turn.text === HAND_OVER) given += resultsIn(turn);
+      await jobs.mac.say(turn, "Done it.");
     }
     assert.ok(!given.includes('"One"'));
     for (const title of works) await jobs.isTold(title);
     const { session } = await jobs.jobIs("One", { state: "stopped" });
-    const last = (await jobs.hub.facts(session)).at(-1) as { type: string; data: object };
-    assert.deepEqual(
-      [last.type, "outcome" in last.data && last.data.outcome],
-      ["turn.settled", "cancelled"],
-    );
+    const ends = (await jobs.hub.facts(session)).filter(({ type }) => type === "turn.settled");
+    assert.match(JSON.stringify(ends.at(-1)), /"outcome":"cancelled"/);
   });
 
   it("after an upgrade of eve the main chat hears of what broke off, and of another chat's", async () => {
