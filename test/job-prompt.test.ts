@@ -55,6 +55,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     return work;
   }
   const open = async () => (await jobs.hub.read<{ open: Item[] }>("inbox")).open;
+  const isClosed = () => until("the card to close", async () => (await open()).length === 0);
   let calls = 0;
   /** Its agent asks, and waits there for the answer. Gives the one item that waits for the person. */
   async function asksLive(step: Step, prompt: MacPrompt) {
@@ -80,6 +81,8 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     ) as Promise<Step & { output: unknown }>;
   const stopsOf = ({ turn }: Step) =>
     jobs.mac.downs.some((down) => down.type === "stop" && down.turn === turn);
+  /** The line may bring it a moment after the hub has answered. */
+  const isStopped = (step: Step) => until("their Mac to be told of the stop", () => stopsOf(step));
 
   it("a job that asks waits as asking, and goes on with the answer from their Mac's app alone", async () => {
     const work = await begin("Dinner");
@@ -142,7 +145,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     const { id } = await jobs.jobIs("Letter", { state: "asking" });
     const stopped = await jobs.hub.post("jobs/stop", { id });
     assert.deepEqual(await stopped.json(), { ok: true, stopped: [id] });
-    assert.ok(stopsOf(work));
+    await isStopped(work);
     assert.deepEqual(await open(), []);
     assert.equal(await answers(item.id, { optionId: "approve_ask" }, true), "200 already");
     await jobs.nothingComes("it is over");
@@ -157,7 +160,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     const told = await jobs.call(await jobs.asks("In Delhi"), "jobs", input);
     await jobs.mac.say(told, "Told it.");
     const again = await jobs.mac.next("the correction");
-    assert.ok(stopsOf(work));
+    await isStopped(work);
     assert.deepEqual(await open(), []);
     await jobs.mac.say(again, "Planned in Delhi.");
     assert.match(await jobs.told("Calendar"), /Planned in Delhi/);
@@ -212,7 +215,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
       assert.equal(sent.status, 202, await sent.text());
       const next = await jobs.mac.next(words);
       assert.deepEqual([next.session, next.text], [session, words]);
-      assert.deepEqual(await open(), []);
+      await isClosed();
       const answer = jobs.mac.downs.find((down) => down.type === "result" && down.call === call);
       if (answer?.type === "result") assert.match(JSON.stringify(answer.output), /cancel/);
       await jobs.mac.say(next, "One moment.");
@@ -234,7 +237,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
       // In our cloud, as they picked there, which hears their words and of no yes to the plan.
       const asked = await until("our cloud to be asked", () => jobs.hub.asked[had]);
       assert.doesNotMatch(asked, /Approved the plan/);
-      assert.deepEqual(await open(), []);
+      await isClosed();
       const answer = jobs.mac.downs.find((down) => down.type === "result" && down.call === call);
       if (answer?.type === "result") assert.doesNotMatch(JSON.stringify(answer.output), /approved/);
       const { decided } = await jobs.hub.read<{ decided: { outcome: string }[] }>("inbox");
@@ -316,7 +319,7 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
       const seen = jobs.mac.downs.find((down) => down.type === "result" && down.call === call);
       return seen ?? (stopsOf(turn) && turn);
     });
-    assert.deepEqual(await open(), []);
+    await isClosed();
     if (next !== turn) await jobs.mac.say(next as Step, "Your notes are sorted.");
     await until("it to be told or over", async () => (await jobs.jobOf(NOTES)).batch === null);
   });
@@ -327,8 +330,8 @@ describe("what their own app asks live, with jobs", needsDatabase, () => {
     const prompt = { type: "prompt", call: "p-alone", text: TOWN, prompt: QUESTION } as const;
     assert.equal(await jobs.mac.tell(task, [prompt]), 200);
     await jobs.jobIs(HOTELS, { state: "failed", why: "error" });
-    assert.ok(stopsOf(task));
-    assert.deepEqual(await open(), []);
+    await isStopped(task);
+    await isClosed();
     await jobs.told(HOTELS);
 
     // Once they write there, somebody is.
