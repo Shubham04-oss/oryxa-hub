@@ -91,6 +91,23 @@ export const press = (role: string, name: string, within?: ParentNode) =>
     el.click();
   });
 
+/** Opens what the message box picks who answers with, unless it is open: it stays so for another pick. */
+export async function openSeats(at: ParentNode, now: string) {
+  const button = `Who answers: ${now}`;
+  if (!named("dialog", "Who answers")) await press("button", button, at);
+  if (!named("button", button, at)) throw new Error(`"${button}" is not what it says`);
+}
+/** Has another one answer than `now`, both as their button says it. */
+export async function pickSeat(at: ParentNode, now: string, next: string) {
+  await openSeats(at, now);
+  const all = named("radiogroup", "Who answers");
+  await press("radio", next === "Our cloud" ? "Cloud" : next, all);
+}
+export const pickWork = (next: "Cloud" | "This Mac") =>
+  press("radio", next, named("radiogroup", "Works on"));
+/** Why the one that is shown there does not answer, or what else there is to say of it. */
+export const seatSays = () => document.querySelector(".seat-says")?.textContent;
+
 /** What the open chat is called: the name of its tab. */
 export const openTab = () =>
   document.querySelector("[role=tab][aria-selected=true]")?.getAttribute("aria-label") ?? undefined;

@@ -259,12 +259,12 @@ describe("what is typed and not sent", () => {
       await act(async () => app.navigate({ to }));
       expect([to, box()?.value, attached()]).toEqual([to, "", undefined]);
       await act(async () => app.navigate({ to: "/chat/c1" }));
-      expect([box()?.value, attached()]).toEqual(["half a thought", "notes.pdf"]);
+      expect([box()?.value, attached()]).toEqual(["half a thought", "notes.pdf1 byte"]);
     }
     for (const to of ["/inbox", "/settings"]) {
       await act(async () => app.navigate({ to }));
       await act(async () => app.navigate({ to: "/chat/c1" }));
-      expect([to, box()?.value, attached()]).toEqual([to, "half a thought", "notes.pdf"]);
+      expect([to, box()?.value, attached()]).toEqual([to, "half a thought", "notes.pdf1 byte"]);
     }
   });
 
