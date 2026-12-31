@@ -1,8 +1,7 @@
 # One main chat, hidden jobs, and showing things
 
-Status: **waiting for the owner's approval.** Nothing in it is built before that. The plan and its
-three picks were approved on 31 December 2026; this is the full design of that plan. Calls made while
-writing it are marked **(my call)** and can each be changed.
+Status: **approved by the owner on 31 December 2026**, steps 1 to 3 to be built now (ORY-432). Step 4
+waits for the next Mac app. Calls made while writing it are marked **(my call)** and can each be changed.
 
 Part 1 is what it does, for the owner. Part 2 is what a builder needs.
 
