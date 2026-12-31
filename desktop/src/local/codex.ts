@@ -14,14 +14,18 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
+  ASKING_MS,
   changedTo,
   find,
   instructions,
   isOld,
+  notThere,
   place,
+  planPart,
   run,
   shellPath,
   stripAnsi,
+  within,
 } from "./common.ts";
 import type {
   Agent,
@@ -32,7 +36,11 @@ import type {
   End,
   MacPrompt,
   MacStatus,
+  Model,
   Opening,
+  Pick,
+  PlanPart,
+  PlanUse,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -58,7 +66,27 @@ type Changed = {
   diff?: string;
 };
 type Asked = { title: string; options: string[] | null };
-type Limit = { usedPercent: number; resetsAt: number | null } | null;
+type Limit = {
+  usedPercent: number;
+  resetsAt: number | null;
+  windowDurationMins?: number | null;
+} | null;
+type Limits = {
+  limitId?: string | null;
+  limitName?: string | null;
+  primary?: Limit;
+  secondary?: Limit;
+};
+/** One of `model/list`. */
+export type Row = {
+  id: string;
+  model?: string;
+  displayName?: string;
+  hidden?: boolean;
+  isDefault?: boolean;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+  defaultReasoningEffort?: string;
+};
 
 type FileSystemSpecialPath =
   | { kind: "root" }
@@ -779,6 +807,70 @@ function connect(
   };
 }
 
+type Asks = ReturnType<typeof connect>["call"];
+
+/** Codex takes nothing else before this. */
+async function greet({ call, write }: ReturnType<typeof connect>) {
+  const clientInfo = { name: "oryxa_hub", title: "Oryxa Hub", version: "1" };
+  const capabilities = { experimentalApi: true, requestAttestation: false };
+  await call("initialize", { clientInfo, capabilities });
+  write({ method: "initialized" });
+}
+
+/** All its models, its default first, but for those that it doesn't show in its own list. */
+async function rowsOf(call: Asks): Promise<Row[]> {
+  const rows: Row[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = (await call("model/list", { cursor })) as {
+      data: Row[];
+      nextCursor?: string | null;
+    };
+    rows.push(...page.data.filter(({ hidden }) => !hidden));
+    cursor = page.nextCursor;
+  } while (cursor && rows.length < 200);
+  return rows.sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false));
+}
+
+export const modelsIn = (rows: readonly Row[]): Model[] =>
+  rows.map(({ id, displayName, supportedReasoningEfforts = [] }) => ({
+    id,
+    name: displayName || id,
+    efforts: supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
+  }));
+
+/** What is used of the plan, by how long each part of it counts: Codex names neither a session nor a week. */
+export function usageIn(answer: unknown): PlanUse | null {
+  const { rateLimits, rateLimitsByLimitId } = (answer ?? {}) as {
+    rateLimits?: Limits | null;
+    rateLimitsByLimitId?: Record<string, Limits> | null;
+  };
+  const partsOf = (limits?: Limits | null) => {
+    const parts: { session?: PlanPart; week?: PlanPart } = {};
+    for (const [limit, usual] of [
+      [limits?.primary, 300],
+      [limits?.secondary, 10_080],
+    ] as const) {
+      const part = limit && planPart(limit.usedPercent, (limit.resetsAt ?? 0) * 1000);
+      if (part) parts[(limit.windowDurationMins ?? usual) > 24 * 60 ? "week" : "session"] = part;
+    }
+    return parts;
+  };
+  const { session, week } = partsOf(rateLimits);
+  const models = Object.entries(rateLimitsByLimitId ?? {}).flatMap(([id, limits]) => {
+    const { week } = partsOf(limits);
+    const name = limits.limitName;
+    return name && week && id !== rateLimits?.limitId ? [{ name, ...week }] : [];
+  });
+  if (!session && !week && !models.length) return null;
+  return {
+    ...(session && { session }),
+    ...(week && { week }),
+    ...(models.length && { models }),
+    at: new Date().toISOString(),
+  };
+}
+
 /** How long Codex gets to stop by itself before its process is ended. */
 const patience = 5_000;
 
@@ -828,9 +920,38 @@ export function codex(
     return { status: "ready" };
   }
 
+  /** Codex with no conversation, to ask it about itself: nothing of the plan is used. */
+  async function ask<T>(question: (call: Asks) => Promise<T>): Promise<T | undefined> {
+    if (!found) await check();
+    if (!found) return undefined;
+    const child = start(found.codex, ["app-server", ...inFile], {
+      cwd: home,
+      env: envOf(found.path),
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const nothing = () => undefined;
+    const link = connect(child, nothing, nothing);
+    try {
+      return await within(
+        ASKING_MS,
+        greet(link).then(() => question(link.call)),
+      );
+    } catch {
+      // Too old for the question, signed out, or gone.
+      return undefined;
+    } finally {
+      child.kill();
+    }
+  }
+
   return {
     check,
     keepsTools: true,
+    models: async () => modelsIn((await ask(rowsOf)) ?? []),
+    async usage() {
+      const used = await ask(async (call) => usageIn(await call("account/rateLimits/read", {})));
+      return used ?? null;
+    },
 
     async signIn() {
       if (!found) return;
@@ -844,9 +965,16 @@ export function codex(
 
     open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud }: Opening) {
       // One process for the conversation, started by its first message, as with Claude.
-      type Live = ReturnType<typeof connect> & { child: ChildProcess; ready: Promise<unknown> };
+      type Live = ReturnType<typeof connect> & {
+        child: ChildProcess;
+        ready: Promise<unknown>;
+        /** Its models, asked for once, and the one it goes by if that is not its own default. */
+        rows?: Promise<Row[]>;
+        picked?: string;
+      };
       let live: Live | undefined;
       let agent: Agent = { about: "", permission: "ask", paused: false };
+      let pick: Pick = {};
       let conversation: string | undefined;
       let turn: string | undefined;
       let busy = false;
@@ -911,7 +1039,7 @@ export function codex(
         const answer = await Promise.race([live?.call("account/rateLimits/read", {}), late]).catch(
           () => undefined,
         );
-        const limits = (answer as { rateLimits?: Record<string, Limit> } | undefined)?.rateLimits;
+        const limits = (answer as { rateLimits?: Limits } | undefined)?.rateLimits;
         const times = [limits?.primary, limits?.secondary].flatMap((limit) =>
           limit && limit.usedPercent >= 100 && limit.resetsAt ? [limit.resetsAt * 1000] : [],
         );
@@ -1395,10 +1523,7 @@ export function codex(
           if (busy) tell({ type: "end", end: stopping ? "stopped" : "failed" });
         });
         const begin = async () => {
-          const clientInfo = { name: "oryxa_hub", title: "Oryxa Hub", version: "1" };
-          const capabilities = { experimentalApi: true, requestAttestation: false };
-          await link.call("initialize", { clientInfo, capabilities });
-          link.write({ method: "initialized" });
+          await greet(link);
           const thread = {
             cwd: folder,
             approvalPolicy: "on-request",
@@ -1429,15 +1554,34 @@ export function codex(
         was?.child.kill();
       }
 
+      /** What a turn answers with. Codex keeps it for later ones, so its default has to be said again too. */
+      async function picks(to: Live, { model, effort }: Pick) {
+        if (!model && !effort && !to.picked) return {};
+        to.rows ??= rowsOf(to.call);
+        const rows = await to.rows.catch(() => []);
+        const row = rows.find((one) => one.id === model || one.model === model);
+        if (model && !row && to.picked !== model)
+          emitStatus({ kind: "notice", level: "warning", text: notThere("Codex", model) });
+        to.picked = model ?? effort;
+        const now = row ?? rows[0];
+        const level = modelsIn(now ? [now] : [])[0]?.efforts.find((one) => one === effort);
+        return now
+          ? { model: now.model ?? now.id, effort: level ?? now.defaultReasoningEffort ?? null }
+          : {};
+      }
+
       /** While it works, Codex reads this at its next step; else it starts a reply. */
       function deliver(text: string) {
+        const wanted = pick;
         busy = true;
         if (!live && !found) return tell({ type: "end", end: "failed" });
         live ??= launch(found as { codex: string; path: string });
         const to = live;
         to.ready
-          .then(() =>
+          .then(() => picks(to, wanted))
+          .then((picked) =>
             to.call("turn/start", {
+              ...picked,
               threadId: conversation,
               input: [{ type: "text", text, text_elements: [] }],
               // With none, Codex has no computer to run or change anything on, whatever tool it tries.
@@ -1458,7 +1602,8 @@ export function codex(
           .catch(() => undefined);
 
       return {
-        send(text, now, before = "") {
+        send(text, now, before = "", wanted = {}) {
+          pick = wanted;
           // Codex keeps the instructions a conversation began with, so new ones come with the next
           // message. Its answer to "do anything" is the same: sites are closed to it either way.
           const changed = (live || conversation) && now.about !== agent.about;

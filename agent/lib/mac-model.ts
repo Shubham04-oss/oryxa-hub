@@ -9,6 +9,7 @@ import { sessions } from "eve/server";
 import type { Session } from "eve/sessions";
 import type { ToolContext } from "eve/tools";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
+import { agentOf } from "#lib/agents.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { pictureOf } from "#lib/computer.ts";
@@ -118,6 +119,15 @@ export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | unde
 /** Whether that seat's commands and files are the cloud computer's, not the Mac's own. */
 export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
   auth?.attributes.mac_work === "cloud";
+
+/** The model and effort that were picked for this message, for that seat's app to look up. */
+export const pickedIn = (auth: SessionAuthContext | null | undefined) => {
+  const { mac_model: model, mac_effort: effort } = auth?.attributes ?? {};
+  return {
+    ...(typeof model === "string" && { model }),
+    ...(typeof effort === "string" && { effort }),
+  };
+};
 
 /** The words in it. */
 export const textIn = (parts: readonly { type: string; text?: string }[]) =>
@@ -877,6 +887,8 @@ type Sitting = {
   /** The shared chat its conversation is for (`sharedIn`). */
   sharedChat: string | null;
   app: Seat;
+  /** What that app answers with (`pickedIn`). */
+  picked?: { model?: string; effort?: string };
   session: string;
   turn: string;
   /** It works on the cloud computer (`worksInCloud`). */
@@ -1095,9 +1107,12 @@ export function macModel(
       const permission = seat.tells
         ? "ask"
         : await permissionOf(person, seat.agent, seat.sharedChat);
+      // As `CALLED` in agents.ts: an agent that was given no name is just theirs.
+      const name = (await agentOf(person, seat.agent))?.name;
+      const who = name && name !== "Main" && { who: { id: seat.agent, name } };
       const work = seat.cloud && { work: "cloud" as const };
       const alone = (seat.alone || seat.tells) && { alone: true as const };
-      const set = { about, permission, tools: offered, ...work, ...alone };
+      const set = { about, permission, tools: offered, ...seat.picked, ...who, ...work, ...alone };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();

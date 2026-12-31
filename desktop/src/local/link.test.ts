@@ -127,9 +127,10 @@ describe("this Mac's end of the line", () => {
         opened.push({ app, opening });
         const n = `${app} ${opened.length}`;
         return {
-          send: (text, { about, permission }, before = "") =>
+          send: (text, { about, permission }, before = "", pick = {}) =>
             did.push(
               `${n} send ${text}`,
+              ...(pick.model || pick.effort ? [`with ${pick.model}, ${pick.effort}`] : []),
               ...(about ? [`as ${about}, ${permission}`] : []),
               ...(before ? [`before ${before}`] : []),
             ),
@@ -194,7 +195,7 @@ describe("this Mac's end of the line", () => {
       },
       folder,
       onState: (state) => states.push(state),
-      onNotify: (kind) => notified.push(kind),
+      onNotify: (kind, who) => notified.push(who ? `${kind} ${who.id} ${who.name}` : kind),
       onPerson: (person) => people.push(person),
       browse: (step, session, signal) =>
         new Promise((done) => {
@@ -419,6 +420,18 @@ describe("this Mac's end of the line", () => {
     emit({ type: "end", end: "stopped" });
     await settle();
     assert.deepEqual(events(), []);
+  });
+
+  test("what was picked for a message goes to the app with it, and with no other", async () => {
+    const { begin, emit, lines, did } = setUp();
+    await begin({ model: "big", effort: "high" });
+    emit({ type: "end", end: "done" });
+    lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "More" }));
+    await until(() => did.includes("claude 1 send More"));
+    assert.deepEqual(
+      did.filter((one) => /^with|send/.test(one)),
+      ["claude 1 send Hi", "with big, high", "claude 1 send More"],
+    );
   });
 
   test("a second message waits for the first to stop, then starts", async () => {
@@ -1356,6 +1369,18 @@ describe("this Mac's end of the line", () => {
         emit({ type: "end", end });
         assert.deepEqual(notified, ["done"], end);
       }
+    });
+
+    test("whose agent it is, by the hub's newest word", async () => {
+      const { begin, emit, lines, notified, opened } = setUp();
+      await begin({ who: { id: "a1", name: "Mila" } });
+      void opened[0]?.opening.ask({ what: "Run it?", detail: "ls", lasts: "once" });
+      emit({ type: "end", end: "done" });
+      await settle();
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, who: { id: null, name: "Atlas" } }));
+      await settle();
+      emit({ type: "end", end: "done" });
+      assert.deepEqual(notified, ["attention a1 Mila", "done a1 Mila", "done null Atlas"]);
     });
 
     test("one that can't start, but not one they stopped or wrote over", async () => {

@@ -3,7 +3,7 @@
 // so the remote web app can neither open nor answer it (docs/auth.md §3.10).
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, nativeTheme } from "electron";
 import { ARM_MS, approvalSheetHtml, approvalViewModel } from "./approval-view.ts";
 import type { Question } from "./local/driver.ts";
 
@@ -36,7 +36,8 @@ export function showApprovalSheet(
       maximizable: false,
       fullscreenable: false,
       title: "Approval Required",
-      backgroundColor: "#1b1c1f",
+      // The page's own, so that nothing else shows before it.
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#1b1b1e" : "#f5f5f6",
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,

@@ -1,9 +1,11 @@
-// What every driver needs: finding the person's own AI app, and what the agent is told.
+// What every driver needs: finding the person's own AI app, asking it about itself, and what the agent
+// is told.
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
+import type { PlanPart } from "./driver.ts";
 
 export const run = promisify(execFile);
 
@@ -75,3 +77,50 @@ export const stripAnsi = (text: string): string =>
 /** A message that comes with a change the person made to their agent since the last one. */
 export const changedTo = (about: string, text: string) =>
   `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;
+
+/** Waits so long for an answer, and then goes on without one. */
+export const within = <T>(ms: number, answer: Promise<T>): Promise<T | undefined> => {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((done) => {
+    timer = setTimeout(done, ms, undefined);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+};
+
+/** Long enough for the app to start and ask its own service. */
+export const ASKING_MS = 15_000;
+
+/** A part of a plan as the page draws it, or none when the app does not know how much is used. */
+export const planPart = (used: unknown, until: number | undefined): PlanPart | undefined =>
+  typeof used === "number" && Number.isFinite(used)
+    ? {
+        used: Math.min(100, Math.max(0, used)),
+        ...(until && Number.isFinite(until) && { until: new Date(until).toISOString() }),
+      }
+    : undefined;
+
+/** What the person reads when their pick is not there. */
+export const notThere = (app: string, model: string) =>
+  `${app} doesn’t have the model ${model} here. It answers with its usual one.`;
+
+const KEPT_MS = 60_000;
+/**
+ * `ask`, once a minute at most for each thing that is asked about: whoever asks meanwhile gets the same
+ * answer. One that failed is not kept.
+ */
+export function forAMinute<Key, Answer>(ask: (about: Key) => Promise<Answer>) {
+  const kept = new Map<Key, { at: number; answer: Promise<Answer> }>();
+  return Object.assign(
+    (about: Key): Promise<Answer> => {
+      const known = kept.get(about);
+      if (known && performance.now() - known.at < KEPT_MS) return known.answer;
+      const mine = { at: performance.now(), answer: ask(about) };
+      kept.set(about, mine);
+      mine.answer.catch(() => {
+        if (kept.get(about) === mine) kept.delete(about);
+      });
+      return mine.answer;
+    },
+    { forget: (about: Key) => void kept.delete(about) },
+  );
+}

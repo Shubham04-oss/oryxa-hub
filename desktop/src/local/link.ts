@@ -183,6 +183,8 @@ const goesOn = (run?: Run): run is Run =>
 /** One of the hub's chats, and the agent that keeps it on this Mac. */
 type Chat = {
   agent: LocalAgent;
+  /** Whose it is, by the hub's newest word. */
+  who?: Turn["who"];
   /** The workspace it began in. */
   folder: string;
   /** Whether its commands and files are the cloud computer's. */
@@ -257,9 +259,9 @@ export function macLink({
   onState?: (state: LinkState) => void;
   /**
    * A reply is over, ended on a question in the chat, or waits for a yes on the app's own card
-   * ("attention"), or a reminder came. Never says what about.
+   * ("attention"), or a reminder came. Says whose agent it is, where the hub does, and never what about.
    */
-  onNotify?: (kind: "done" | "question" | "attention" | "reminder") => void;
+  onNotify?: (kind: "done" | "question" | "attention" | "reminder", who?: Turn["who"]) => void;
   /** Who is signed in, by the hub's own word, each time it says so; undefined once nobody is. */
   onPerson?: (person: string | undefined) => void;
   /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
@@ -395,7 +397,7 @@ export function macLink({
         const card = new AbortController();
         cards.set(event.id, card);
         tellState();
-        onNotify?.("attention");
+        onNotify?.("attention", chat.who);
         const answer = (yes: boolean) => chat.agent.answer(event.id, yes);
         return void ask(event.question, card.signal).then(answer, () => answer(false));
       }
@@ -679,7 +681,7 @@ export function macLink({
           chat.call = { id, done, held: [] };
           startedIndex = run.log.length + 1;
           add(run, { type: "prompt", call: id, text, prompt });
-          onNotify?.("question");
+          onNotify?.("question", chat.who);
         }),
     );
     chat.calls = answer;
@@ -718,7 +720,7 @@ export function macLink({
     settle(run);
     // One that was stopped, or overtaken by the next message, is no news to the person.
     if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
-      onNotify?.(chat.asks ? "question" : "done");
+      onNotify?.(chat.asks ? "question" : "done", chat.who);
     const { next } = chat;
     chat.next = undefined;
     if (next) return void start(open(next), next);
@@ -795,6 +797,7 @@ export function macLink({
     begun.add(nameOf(turn));
     chat.run = run;
     chat.asks = false;
+    chat.who = turn.who;
     chat.alone = turn.alone;
     tellState();
     if (!found.has(turn.app)) {
@@ -820,7 +823,7 @@ export function macLink({
         .map(({ who, text }) => ({ who: who === "agent" ? "hub" : who, text })),
     );
     chat.seen = turn.at;
-    chat.agent.send(turn.app, turn.text);
+    chat.agent.send(turn.app, turn.text, [], { model: turn.model, effort: turn.effort });
   }
 
   /** Cuts a step short. Its agent says when it has stopped. */

@@ -14,6 +14,7 @@ import type {
   MacPrompt,
   MacPromptOutcome,
   Opening,
+  Pick,
   Question,
   Session,
   TurnEvent,
@@ -244,8 +245,8 @@ export function localAgent(
     /** What was said elsewhere in this conversation, told to an app with the next message to it. */
     catchUp: (elsewhere: readonly Said[]) => void said.push(...elsewhere),
 
-    /** `to` is the app the person picked for this message. */
-    send(to: App, text: string, files: readonly Attached[] = []) {
+    /** `to` is the app the person picked for this message, and `pick` its model. */
+    send(to: App, text: string, files: readonly Attached[] = [], pick?: Pick) {
       const now = agentNow();
       if (now.paused) return show({ by: to, type: "end", end: "off" });
       let message = text;
@@ -280,7 +281,7 @@ export function localAgent(
       const before = missed(news);
       said.push({ who: "person", text: message });
       side.seen = said.length;
-      side.session.send(message, now, before);
+      side.session.send(message, now, before, pick);
     },
 
     /** Cuts the reply short; every question it was waiting on is a no. */
@@ -321,14 +322,14 @@ export function sendingAfter(
   };
   return {
     ...agent,
-    send(to, text, files) {
+    send(to, text, files, pick) {
       const mine = generation;
       const entry = { by: to };
       queued.add(entry);
       return ready().then(() => {
         queued.delete(entry);
         if (mine !== generation) return;
-        agent.send(to, text, files);
+        agent.send(to, text, files, pick);
       });
     },
     stop() {

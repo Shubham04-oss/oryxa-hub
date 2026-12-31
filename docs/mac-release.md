@@ -9,7 +9,7 @@ secret's value.
 A tag `desktop-v<version>` runs `.github/workflows/desktop-release.yml` on a macOS runner. The
 version must match `desktop/package.json`. The workflow:
 
-1. checks the app (lint, types and the rules' tests);
+1. checks the app (lint, types and tests);
 2. builds it for Apple silicon, pointed at `https://hub.oryxa.in`. Intel Macs are left out: macOS 27 no
    longer runs on them, and without them the download is about half the size;
 3. with the Developer ID set (below), signs it under the hardened runtime, notarises and staples the
@@ -129,6 +129,16 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
    Security**, choose **Open Anyway** beside Oryxa Hub, and confirm.
 3. Check it: **Oryxa Hub → About Oryxa Hub** shows the version, sign-in shows as the pop-up, chat
    works, and the menu opens New Chat and Settings.
+4. After a change of the window, the look or the menu bar's icon, look at what no test here can see:
+   - the frost, in light and in dark, over a bright and a dark desktop, and plain while another app is in front;
+   - the window buttons, in the middle of the strip's height, also after full screen and after sign-in, and a
+     double click on the strip;
+   - no white or black flash at the start, in both looks;
+   - the comet in the menu bar, in a light and a dark one, in its five states;
+   - the small window under it: its place, its corners, over an app in full screen, and that the app you were in
+     stays in front;
+   - a right click on words and in a field: spelling, Look Up, Writing Tools;
+   - a notification with the window closed: the agent's name, and its stamp at the right.
 
 The first signed release has to be installed by hand once, because an unsigned app can't update
 itself. Its new signature can't open the cookie key the unsigned one kept in the keychain

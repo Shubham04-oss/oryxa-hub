@@ -442,6 +442,12 @@ const REMINDER_HEADER = "x-oryxa-reminder";
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
+/** What that Claude or Codex answers this message with, in its own words. Its default without them. */
+const MODEL_HEADER = "x-oryxa-model";
+const EFFORT_HEADER = "x-oryxa-effort";
+/** A name and no more: the Mac app looks it up among the models that its own app has. */
+const MODEL = /^[\w.:/@+[\]-]{1,100}$/;
+const EFFORT = /^[a-z]{1,20}$/;
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
 export const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
@@ -453,7 +459,7 @@ export const isFromMac = (request: Request, person: Person) =>
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
  * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
- * marked when that Mac's app has a Browser, where a page they ask for then opens, and when that
+ * marked with the model and effort they picked, when that Mac's app has a Browser, where a page they ask for then opens, and when that
  * Claude or Codex is to work on the cloud computer. An app without a Browser is too old to be told so,
  * and works on the Mac.
  */
@@ -467,8 +473,12 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
+  const model = request.headers.get(MODEL_HEADER) ?? "";
+  const effort = request.headers.get(EFFORT_HEADER) ?? "";
   const here = {
     ...(seat && { mac_seat: seat }),
+    ...(seat && MODEL.test(model) && { mac_model: model }),
+    ...(seat && EFFORT.test(effort) && { mac_effort: effort }),
     ...(cloud && { mac_work: "cloud" }),
     ...(browses && { mac_browser: browses }),
   };

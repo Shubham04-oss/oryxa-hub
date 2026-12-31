@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { shownPath, validateWorkspacePath } from "./rules.ts";
-import { loadSettings, saveSettings } from "./settings.ts";
+import { isLook, loadSettings, saveSettings, themeOf } from "./settings.ts";
 
 let home: string;
 beforeEach(() => {
@@ -107,17 +107,19 @@ describe("the settings of this Mac", () => {
   const first = () => ({
     workspace: join(home, "Oryxa", "Workspace"),
     shortcut: "Alt+Shift+Space",
+    look: "dark",
   });
 
   test("are kept from one run to the next", () => {
     assert.deepEqual(loadSettings(file(), home), first(), "none saved yet");
-    const mine = { workspace: folder("Projects"), shortcut: "Off" } as const;
+    const mine = { workspace: folder("Projects"), shortcut: "Off", look: "light" } as const;
     saveSettings(file(), mine);
     assert.deepEqual(loadSettings(file(), home), mine);
   });
 
   test("are the first ones again when the file can't be read", () => {
-    for (const broken of ["", "{", "null", "7", '"text"', "[]", '{"workspace":{},"shortcut":[]}']) {
+    const wrong = '{"workspace":{},"shortcut":[],"look":"toString"}';
+    for (const broken of ["", "{", "null", "7", '"text"', "[]", wrong]) {
       writeFileSync(file(), broken);
       assert.deepEqual(loadSettings(file(), home), first(), broken);
     }
@@ -144,5 +146,11 @@ describe("the settings of this Mac", () => {
     symlinkSync(folder(".ssh"), workspace);
     writeFileSync(file(), JSON.stringify({ workspace, shortcut: "Off" }));
     assert.deepEqual(loadSettings(file(), home), { ...first(), shortcut: "Off" });
+  });
+
+  test("have a look that is one of three, by Electron's names for them", () => {
+    assert.deepEqual((["light", "dark", "mac"] as const).map(themeOf), ["light", "dark", "system"]);
+    for (const look of ["system", "Dark", "", "__proto__", undefined, null, ["dark"], {}])
+      assert.equal(isLook(look), false, String(look));
   });
 });

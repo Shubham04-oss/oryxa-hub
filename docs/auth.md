@@ -475,9 +475,10 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   request comes from the Mac app that holds that person's line: 32 random bytes that the app's main
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
-- **No page ever has the key.** Main adds it itself, and only to a `POST` that the main window's own top
-  page makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
-  put there. A frame,
+- **No page ever has the key.** Main adds it itself, and only to a `POST` that the web app's own top page
+  makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
+  put there. That is the page in the app's window, or `/menu-bar` in the small one under the menu bar's icon.
+  A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
   A shared or service worker's requests look to Electron like main's own, so one of those keeps the
   header only when it is the right key, going to the hub. Main follows no redirect with it.
@@ -485,6 +486,9 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
   Anything less is `409 mac_not_connected`, never the cloud's model.
+- **What answers.** `x-oryxa-model` and `x-oryxa-effort` count only with a seat, and only as a short name.
+  The hub writes them beside the seat and knows none of them: the Mac app looks them up in the list that the
+  person's own app gives, and takes that app's default for one that is not on it.
 - **Where it works.** `x-oryxa-work: mac` only ever adds the Mac's own sandboxed shell and files, which a
   page may start anyway (below). Without it the hub writes `mac_work: cloud` beside the seat: the turn is
   offered the cloud workspace's tools, and the app starts its agent without a shell or files.

@@ -105,6 +105,11 @@ export type Down =
       about: string;
       permission: "ask" | "do_anything";
       tools: HubTool[];
+      /** What they picked for this message, in the app's own words; without it, the app's default. */
+      model?: string;
+      effort?: string;
+      /** The agent's name, for a notification; null is the main one's id. An app from before 0.7.0 passes it over. */
+      who?: { id: string | null; name: string };
       /** Commands and files are the cloud computer's, by those tools; without it, the Mac's own. */
       work?: "cloud";
       /** A clock began it, not the person: nobody is asked for a yes, or anything else. */

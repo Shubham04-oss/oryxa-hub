@@ -46,6 +46,7 @@ import {
   isCatalog,
   KEEP_ALIVE_MS,
   macModel,
+  pickedIn,
   saysAsleep,
   withoutMacSteps,
   withStopped,
@@ -1756,6 +1757,21 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       assert.equal(workOf({ ...headers, ...said }), work, JSON.stringify(said));
     assert.equal(workOf({ "x-oryxa-mac": KEY }), undefined, "no seat, no work");
     assert.equal(worksInCloud(asking(headers)), true);
+    // What answers is a name for the Mac to look up: only with a seat, and never more than a name.
+    const picked = { "x-oryxa-model": "big[1m]", "x-oryxa-effort": "xhigh" };
+    assert.deepEqual(pickedIn(asking({ ...headers, ...picked })), {
+      ...{ model: "big[1m]", effort: "xhigh" },
+    });
+    assert.deepEqual(pickedIn(asking({ "x-oryxa-mac": KEY, ...picked })), {});
+    assert.deepEqual(pickedIn(asking(headers)), {});
+    for (const no of ["", " ", "a b", "a\u00e9", '"x"', "a,b", "x".repeat(101)])
+      assert.deepEqual(
+        pickedIn(asking({ ...headers, "x-oryxa-model": no, "x-oryxa-effort": no })),
+        {},
+        no,
+      );
+    for (const effort of ["High", "low1", "x".repeat(21)])
+      assert.deepEqual(pickedIn(asking({ ...headers, "x-oryxa-effort": effort })), {}, effort);
     assert.equal(worksInCloud(asking({ ...headers, "x-oryxa-work": "mac" })), false);
 
     Object.assign(process.env, {
@@ -1778,6 +1794,23 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // What they picked goes along with the message, and only then.
+    for (const [n, more] of [picked, {}].entries()) {
+      const { model } = pick(asking({ ...headers, ...more }), { id: `turn_picked_${n}` });
+      void partsOf(await model.doStream({ prompt: [] }));
+      await waitFor(() => newer.asked().at(-1)?.type === "turn");
+      const down = newer.asked().at(-1);
+      assert.deepEqual(
+        down?.type === "turn" && [down.model, down.effort],
+        n ? [undefined, undefined] : ["big[1m]", "xhigh"],
+      );
+      // And whose words they will be, once the agent has a name.
+      assert.deepEqual(
+        down?.type === "turn" && down.who,
+        n ? { id: null, name: "Atlas" } : undefined,
+      );
+      await db.superuser("update agent set name = 'Atlas'");
+    }
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.
     for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
       void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));

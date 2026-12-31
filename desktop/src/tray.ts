@@ -3,6 +3,21 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { LinkState } from "./local/link.ts";
 
+/**
+ * The picture of each state, by the name of its file (build/icon.mjs). macOS colours them itself, so what
+ * waits for an answer has its dot in the menu bar's own colour, and not in coral.
+ */
+export const pictureOf: Record<LinkState, string> = {
+  ready: "Ready",
+  working: "Working",
+  waiting: "Waiting",
+  connecting: "Connecting",
+  signed_out: "SignedOut",
+};
+/** The arc of the working one turns once in 2.4 seconds, as drawn, in so many pictures. */
+export const TURNS = 12;
+export const TURN_MS = 2_400 / TURNS;
+
 /** How the app is doing, in the words of the menu bar's item. */
 export const statusOf: Record<LinkState, string> = {
   ready: "Oryxa Hub — Ready",
@@ -25,22 +40,43 @@ export const trayMenu = (state: LinkState, act: TrayActions): MenuItemConstructo
   { label: "Quit Oryxa Hub", role: "quit" },
 ];
 
-/** What a notification says. Anyone near the screen can read one, so never what the chat is about. */
-export const noticeOf = {
-  done: "Your agent finished.",
-  question: "Your agent needs your answer.",
-  attention: "Your agent needs your answer.",
-  reminder: "You have a reminder.",
-} as const;
+export type NoticeKind = "done" | "question" | "attention" | "reminder";
+
+/**
+ * What a notification says, in the web app's own words for the same (web/src/notify.ts). Anyone near the
+ * screen can read one, so it says who, and never what about.
+ */
+export function noticeOf(kind: NoticeKind, name = "Your agent"): { title: string; body: string } {
+  const who = name.slice(0, 60);
+  if (kind === "done") return { title: `${who} is done`, body: "Open it to see." };
+  if (kind === "reminder") return { title: "You have a reminder", body: "Open it to see." };
+  const title = `${who} ${kind === "question" ? "has a question" : "needs your yes"}`;
+  return { title, body: "Open it to answer." };
+}
+
+/**
+ * Runs in the web app's page, which draws the picture of a notification, such as the agent's stamp: a PNG
+ * as a data URL. A page that doesn't know the event says nothing, and the notification goes without one.
+ */
+export const pictureScript = (kind: NoticeKind, agent?: string | null) => `new Promise((done) => {
+  dispatchEvent(new CustomEvent("oryxa-hub:notice-picture", {
+    detail: { kind: ${JSON.stringify(kind)}, agent: ${JSON.stringify(agent ?? null)}, done },
+  }));
+  setTimeout(done, 1000);
+})`;
+
+/** That picture, if it is one: the page is from the network. */
+export const isPicture = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length < 500_000 &&
+  /^data:image\/png;base64,[\w+/=]+$/.test(value);
 
 /**
  * Whether the app itself tells them. While its window is open, what happens in the chat is the web
  * app's to tell, by the person's own switches and quiet hours. It knows nothing of the app's own sheet.
  */
-export const tells = (
-  kind: keyof typeof noticeOf,
-  window: { open: boolean; focused: boolean },
-): boolean => (kind === "attention" ? !window.focused : !window.open);
+export const tells = (kind: NoticeKind, window: { open: boolean; focused: boolean }): boolean =>
+  kind === "attention" ? !window.focused : !window.open;
 
 /**
  * The shortcuts the person can pick from, as Electron names them and as a Mac shows them. None is one

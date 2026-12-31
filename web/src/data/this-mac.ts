@@ -71,7 +71,10 @@ export type ThisMac = {
   opensAtLogin(): Promise<boolean>;
   openAtLogin(on: boolean): Promise<void>;
   browser?: MacBrowserBridge;
-  /** Mac app 0.7.0 and later: the window's own frost, controls and menus follow this look. */
+  /**
+   * Mac app 0.7.0 and later: the window's own frost, controls and menus follow this look, and so does
+   * `prefers-color-scheme` here. Kept for the next start; dark until it was said once.
+   */
   setLook?(look: Appearance): Promise<void>;
   /** Where the window's three buttons stand, from its corner. In no app yet: 0.7.0 keeps them at 18, 17. */
   placeButtons?(at: { x: number; y: number }): Promise<void>;
@@ -79,8 +82,31 @@ export type ThisMac = {
   models?(app: App): Promise<readonly Model[]>;
   /** 0.7.0: what is used of the person's own plan, as their app says it; null when it does not. */
   usage?(app: App): Promise<PlanUse | null>;
-  /** 0.7.0: the Mac's own menu at the pointer. The id that was picked, or null. */
-  menu?(items: readonly MacMenuItem[]): Promise<string | null>;
+  /**
+   * 0.7.0: the Mac's own menu at the pointer, or at a place in this page, as under the button that was
+   * pressed with a key. The id that was picked, or null. Up to 60 lines of up to 200 characters.
+   */
+  menu?(
+    items: readonly MacMenuItem[],
+    at?: { readonly x: number; readonly y: number },
+  ): Promise<string | null>;
+  /** 0.7.0: only for the page /menu-bar, in the small window under the menu bar's icon. */
+  menuBar?: MacMenuBar;
+};
+
+/**
+ * The small window under the menu bar's icon. It is the frost itself, 372 wide with the Mac's own corners
+ * and shadow, so its page draws neither, and is see-through. It shows once `fit` was called, gets the
+ * window's `focus` event each time it opens, and closes by Escape or a click elsewhere. A link in it opens
+ * in the app's own window, as `open` does.
+ */
+export type MacMenuBar = {
+  /** So high is the page, in pixels: at once, and whenever that changes. */
+  fit(height: number): Promise<void>;
+  /** Opens one of the web app's pages, by its path, and closes this window. */
+  open(path: string): Promise<void>;
+  /** Quits the app. */
+  quit(): Promise<void>;
 };
 
 /** Light, dark, or whichever the Mac has at the moment. */
@@ -105,6 +131,7 @@ export type PlanUse = {
   at: string;
 };
 
+/** `danger` has no colour in the Mac's own menus, which have none: it is for a menu that we draw. */
 export type MacMenuItem =
   { id: string; label: string; off?: boolean; danger?: boolean } | { separator: true };
 
