@@ -146,6 +146,17 @@ it("who answers is drawn by the open chat, on this page alone", async () => {
 });
 
 describe("its state, in words", () => {
+  it("comes after what it is for", async () => {
+    await open();
+    expect(state()).toBe("Chief of staff, ready");
+    document.body.replaceChildren();
+    await open({ kind: "specialist", job: "Finds trains", name: "Scout" });
+    expect(state()).toBe("Finds trains, ready");
+    document.body.replaceChildren();
+    await open({ kind: "specialist", job: "", name: "Scout" });
+    expect(state()).toBe("Ready");
+  });
+
   const agent = (state: AgentView["state"]) => ({ state }) as AgentView;
 
   it("a hub that does not answer comes first, then what waits for the person, then being off", () => {

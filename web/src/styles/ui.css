@@ -825,9 +825,12 @@ button.pick {
   scrollbar-width: thin;
 }
 
-/* A pop-over with more in it than rows. */
+/* A pop-over with more in it than rows. In a low window it scrolls. */
 .pop {
+  max-height: var(--available-height);
   padding: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
   border-radius: 20px;
   box-shadow:
     0 0 0 1px var(--line),

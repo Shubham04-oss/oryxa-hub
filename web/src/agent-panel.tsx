@@ -286,7 +286,7 @@ function Who(props: { agent: AgentView; state: AgentState; name: Draft; children
   const wrong = isCode(name.why, "name_taken")
     ? "Another of your agents has that name."
     : name.failed && "Could not save. Try again.";
-  const role = agent.main ? "Chief of staff" : agent.job;
+  const how = STATES[state];
   return (
     <header className="agent-who">
       <TurnStamp
@@ -347,8 +347,17 @@ function Who(props: { agent: AgentView; state: AgentState; name: Draft; children
           <Wrong>{wrong}</Wrong>
         ) : (
           <p className="agent-state" data-bad={isBad || undefined}>
-            {role && <span className="cut">{role}</span>}
-            <span>{role ? `, ${STATES[state]}` : STATES[state]}</span>
+            {agent.main ? (
+              `Chief of staff, ${how}`
+            ) : agent.job ? (
+              // It can be long, and gives way.
+              <>
+                <span className="cut">{agent.job}</span>
+                <span>, {how}</span>
+              </>
+            ) : (
+              how.charAt(0).toUpperCase() + how.slice(1)
+            )}
           </p>
         )}
         {turned && back.length > 0 && (

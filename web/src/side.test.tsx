@@ -330,7 +330,7 @@ describe("what each is doing", () => {
     ready({ displayName: "Ada", inboxCount: items.length, waiting: items });
   const says = () => rows();
   /** After what it is for: "Chief of staff, ready". */
-  const inPanel = () => document.querySelector(".agent-state > :last-child")?.textContent?.slice(2);
+  const inPanel = () => document.querySelector(".agent-state")?.textContent?.split(", ").at(-1);
   const drawn = (at: ParentNode | null) =>
     [...(at?.querySelectorAll("img[data-state]") ?? [])].map((el) => el.getAttribute("data-state"));
   const tell = (doing?: Panel["doing"], of = "c1") =>

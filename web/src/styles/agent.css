@@ -5,6 +5,7 @@
 }
 
 .agent-page {
+  container-type: inline-size;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
@@ -83,7 +84,7 @@
   white-space: pre;
 }
 
-.agent-state[data-bad] > :last-child {
+.agent-state[data-bad] {
   color: var(--bad);
 }
 
@@ -110,6 +111,13 @@
 
   & > .agent-seat {
     display: none;
+  }
+}
+
+/* In the smallest window one stands over the other. */
+@container (max-width: 420px) {
+  .agent-tiles {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

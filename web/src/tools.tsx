@@ -189,7 +189,7 @@ function KitOf({ name, seat, work }: { name: string; seat: Seat; work: Work }) {
       <ul
         className="kit"
         aria-busy={isLoading || undefined}
-        style={{ maxWidth: items.length * 72 }}
+        style={{ maxWidth: items.length * 86 }}
       >
         {items.map((item) => (
           <li key={item.id}>
