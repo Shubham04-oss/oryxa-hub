@@ -185,6 +185,6 @@ export const styles = (frost: string | null) => `
   #stand-buttons i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000024; background: #ff5f57; }
   #stand-buttons i:nth-child(2) { background: #febc2e; }
   #stand-buttons i:nth-child(3) { background: #28c840; }
-  #stand-site { position: fixed; z-index: 5; overflow: hidden; }
+  #stand-site { position: fixed; z-index: 5; overflow: hidden; border-radius: 12px; background: #f7f6f3; color: #1d1d1f; font: 400 14px/20px "Inter Variable", Inter, sans-serif; container-type: inline-size; }
   #stand-site[hidden] { display: none; }
 `;

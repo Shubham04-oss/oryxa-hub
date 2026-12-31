@@ -1,7 +1,7 @@
 // A stand-in hub with the sample people, agents, chats and numbers of the drawings, as answers of the
 // types that the web app reads. Every route it calls is here, and a write changes the world it is given.
 import type { Agent } from "../src/data/agents.ts";
-import type { InviteLookup, Me, Next, Organization } from "../src/data/auth.ts";
+import type { InviteLookup, Me, Next } from "../src/data/auth.ts";
 import type { ConnectedApp } from "../src/data/connections.ts";
 import type { Opened } from "../src/data/documents.ts";
 import type { Frame } from "../src/data/frame.ts";
@@ -102,10 +102,10 @@ export type World = {
   storage: Record<string, unknown>;
   /** What the sign-in routes answer. */
   auth: {
-    /** What a right code leads to; `wrong` refuses it, `closed` refuses the address. */
-    next: Next | "wrong";
+    /** What a code leads to; `wrong` refuses it, and they were `removed` from the team. */
+    next: Next | "wrong" | "removed";
+    /** The address may not sign up. */
     closed?: true;
-    organizations?: Organization[];
     invite?: InviteLookup;
   };
 };
@@ -178,7 +178,6 @@ export const TRAIN: OpenItem = {
   since: at("10:20"),
   conversationId: "train",
 };
-const agentOf: Record<string, string> = { reminder: "Mila", train: "Atlas" };
 
 // ---- The jobs of the main chat
 
@@ -701,7 +700,9 @@ const base: World = {
     page: null,
   },
   seat: { seat: "claude", work: "mac" },
-  storage: {},
+  storage: {
+    "oryxa.notifications": { person: RIYA, kinds: ["needs-yes", "brief"] },
+  },
   auth: { next: { next: "done" } },
 };
 
@@ -730,6 +731,12 @@ const oneChat = ({ id, title, agent, lastActive, main, askedIn, lines }: Chat) =
   ...(askedIn && { askedIn }),
 });
 
+/** The name of the agent whose chat it is. */
+const agentOf = (w: World, id: string | null) => {
+  const chat = w.chats.find((one) => one.id === id);
+  return w.agents.find((one) => one.id === (chat?.agent ?? ATLAS))?.name ?? "Atlas";
+};
+
 function frameOf(w: World): Frame {
   return {
     displayName: w.profile.name || null,
@@ -737,7 +744,7 @@ function frameOf(w: World): Frame {
     waiting: w.open.map(({ id, kind, conversationId, job }) => ({
       id,
       kind,
-      agent: agentOf[conversationId ?? ""] ?? "Atlas",
+      agent: agentOf(w, conversationId),
       conversationId,
       ...(job && { askedIn: job.askedIn }),
     })),
@@ -780,7 +787,8 @@ function signIn(w: World, method: string, path: string, body: Body): Answer {
     case "POST code/start":
       return auth.closed ? no(403, "sign_up_closed") : ok();
     case "POST code/verify":
-      if (auth.next === "wrong") return no(401, "invalid_code");
+      if (auth.next === "wrong") return no(400, "invalid_code");
+      if (auth.next === "removed") return no(403, "person_removed");
       if (auth.next.next === "done") w.me = { ...(usual.me as Me) };
       return ok({ ok: true, ...auth.next });
     case "POST invite/lookup":

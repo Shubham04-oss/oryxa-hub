@@ -7,7 +7,17 @@ const THRESHOLD = 0.02;
 /** Differences closer than this many pixels are one place. */
 const CELL = 8;
 
-export type Box = { x: number; y: number; width: number; height: number; pixels: number };
+type Place = { x: number; y: number; width: number; height: number };
+/** That part of a picture. */
+export function cut(picture: Buffer, { x, y, width, height }: Place): Buffer {
+  const whole = PNG.sync.read(picture);
+  if (!x && !y && whole.width === width && whole.height === height) return picture;
+  const part = new PNG({ width, height });
+  PNG.bitblt(whole, part, x, y, width, height, 0, 0);
+  return PNG.sync.write(part);
+}
+
+export type Box = Place & { pixels: number };
 export type Compared = {
   /** Of all pixels, those that differ, in percent. Smoothed edges of letters and shapes do not count. */
   percent: number;

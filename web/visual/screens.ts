@@ -1,6 +1,30 @@
-// The drawn screens: where each is in the app, what its world has otherwise, and the way to that state.
-import type { Page } from "playwright";
-import type { World } from "./world.ts";
+// The drawn screens: where each is in the app, what its world has otherwise, and the way to that state by
+// the names that a person hears. An address or a name that the app does not have yet is as it should be.
+import { readFileSync } from "node:fs";
+import type { Locator, Page } from "playwright";
+import * as chats from "./chats.ts";
+import { at } from "./events.ts";
+import {
+  ATLAS,
+  FLIGHTS,
+  HOTELS,
+  JUNO,
+  jobChat,
+  KIRAN,
+  LETTER,
+  MAIN,
+  type Mac,
+  mainChat,
+  OCTOBER,
+  OFFICE,
+  PACKS,
+  RIYA,
+  TRAIN,
+  usual,
+  WORKS,
+  type World,
+  withMain,
+} from "./world.ts";
 
 export type Look = "dark" | "light";
 /** "dark", "light" or "both". */
@@ -16,18 +40,839 @@ export type Screen = {
   steps?: (page: Page) => Promise<unknown>;
   /** The window, where it is not 1280x820. */
   size?: [number, number];
-  /** Where the window's three buttons are; none on what is no window. */
+  /** Where the window's three buttons are; none where no window is drawn. */
   buttons?: { x: number; y: number };
+  /** The picture behind it: the empty window's frost if it is none of the others. */
+  behind?: "sign" | "bar";
+  /** Where its corner is in the drawing, which can show more than the window. */
+  from?: { x: number; y: number };
   /** What has to be built before the app can show it. */
   later?: string;
-  /** A sheet that explains, and no screen of the app. */
-  board?: true;
+  /** A sheet that explains, and no screen of the app: why it is not drawn here. */
+  board?: string;
 };
 
-const BESIDE = { x: 18, y: 17.5 };
+// ---- Ways to a state
+
+type Within = Pick<Page, "getByRole">;
+const button = (page: Within, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true });
+const press =
+  (name: string | RegExp, which: "first" | "last" | number = "first") =>
+  (page: Page) => {
+    const all = button(page, name);
+    return (typeof which === "number" ? all.nth(which) : all[which]()).click();
+  };
+/** One step after the other. */
+const then =
+  (...steps: ((page: Page) => Promise<unknown>)[]) =>
+  async (page: Page) => {
+    for (const step of steps) await step(page);
+  };
+/** Opens one of the tools beside the chat, by its button on the right edge. */
+const tool = (name: string) => (page: Page) =>
+  button(page.getByRole("toolbar", { name: "In this chat" }), name).click();
+const write = (name: string | RegExp, words: string) => (page: Page) =>
+  page.getByRole("textbox", { name, exact: true }).first().fill(words);
+/** The message box, which can say whom it writes to. */
+const says = (words: string) => write(/^Message/, words);
+/** Opens a menu by its button and picks one of it. */
+const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
+  await button(page, menu).click();
+  const role = (kind: string): Locator => page.getByRole(kind, { name });
+  for (const kind of ["menuitemradio", "menuitem", "option"])
+    if (await role(kind).count()) return role(kind).first().click();
+  throw new Error(`no ${name} in the menu ${menu}`);
+};
+const seat = press(/^Who answers/);
+
+type Picked = { readonly name: string; readonly type: string; readonly size: number };
+const picture = (file: string) => readFileSync(new URL(file, import.meta.url));
+/** A file of that size, and a picture that can be seen for one that is a picture. */
+function given({ name, type, size }: Picked) {
+  const buffer = Buffer.alloc(Math.round(size));
+  if (type === "image/jpeg")
+    picture(name.startsWith("Room") ? "room.jpg" : "layout.jpg").copy(buffer);
+  return { name, mimeType: type, buffer };
+}
+const attach =
+  (...files: Picked[]) =>
+  (page: Page) =>
+    page.locator('input[type="file"]').first().setInputFiles(files.map(given));
+
+/** Three files are held over the window. */
+const dragsFiles = (page: Page) =>
+  page.evaluate(() => {
+    const files = new DataTransfer();
+    for (const name of ["Floor plan.pdf", "Team list.xlsx", "Lunch wishes.pdf"])
+      files.items.add(new File(["x"], name));
+    const over = document.querySelector("textarea") ?? document.body;
+    for (const kind of ["dragenter", "dragover"])
+      over.dispatchEvent(
+        new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: files }),
+      );
+  });
+
+// ---- Worlds that more than one screen has
+
+/** Where the window's buttons are: over the left side, on Home without it, and beside a tool. */
+const SIDE = { x: 18, y: 17.5 };
+const HOME = { x: 52, y: 25.5 };
+const BARE = { x: 20, y: 21.5 };
+
+const { sorting, packing, hotels, writing } = WORKS;
+/** The main chat with these words, while Juno sorts her receipts. */
+const office = (lines: Parameters<typeof mainChat>[0], more: Partial<World> = {}) => ({
+  chats: withMain(mainChat(lines)),
+  working: [sorting],
+  ...more,
+});
+/** What else waits in the main chat, in the Inbox too. */
+const asks = (id: string, title: string, conversationId = MAIN): World["open"][number] => ({
+  ...LETTER,
+  id,
+  title,
+  prompt: title,
+  tool: null,
+  conversationId,
+});
+const mac = (more: Partial<Mac>): { mac: Mac } => ({ mac: { ...usual.mac, ...more } });
+const page = (whose: "agent" | "person"): Mac["page"] => ({
+  whose,
+  other: false,
+  url: "https://loftworks.example",
+  loading: false,
+  back: true,
+  forward: false,
+  failed: false,
+});
+const reads = mac({ page: page("agent") });
+/** No Mac app says so today: Atlas at work on the job whose page the Browser shows. */
+const browsing = {
+  agent: ATLAS,
+  conversationId: OFFICE.id,
+  askedIn: MAIN,
+  title: "Reading page 3",
+};
+const dayOffice: Partial<World> = {
+  chats: withMain(mainChat(chats.rooms, OFFICE)),
+  working: [browsing, sorting],
+  ...reads,
+};
+const spent = mac({
+  checks: { ...usual.mac.checks, claude: { status: "limit", until: at("15:10") } },
+  usage: {
+    claude: {
+      session: { used: 100, until: at("15:10") },
+      week: { used: 74, until: at("09:00", "2027-01-04") },
+      models: [{ name: "Fable", used: 24, until: at("09:00", "2027-01-04") }],
+      at: at("10:49"),
+    },
+  },
+});
+const home: Partial<World> = {
+  working: [{ ...PACKS, title: "October for the accountant" }],
+};
+const HOTELS_DONE = {
+  ...HOTELS,
+  state: "done" as const,
+  ended: at("10:52"),
+  askedTurn: "turn_1",
+  documents: [{ id: "d1", title: "Three hotels in Lisbon", version: 2 }],
+};
+const KIRAN_DONE = {
+  ...KIRAN,
+  state: "done" as const,
+  ended: at("10:47"),
+  askedTurn: "turn_1",
+};
+const cameBack: Partial<World> = {
+  now: at("10:53"),
+  chats: withMain(
+    mainChat(chats.back, HOTELS_DONE, KIRAN_DONE),
+    jobChat(HOTELS_DONE, chats.hotelsDone),
+  ),
+  working: [
+    { agent: ATLAS, conversationId: FLIGHTS.id, askedIn: MAIN, title: "Looking at flights" },
+    packing,
+  ],
+  open: [],
+};
+/** Asked for in a session that is not on the page, so that their cards stand on the message box. */
+const elsewhere = { askedSession: null, askedTurn: null };
+const readsReceipts: Partial<World> = {
+  now: at("09:05"),
+  working: [sorting],
+};
+/** The first morning: one agent, nobody else, nothing connected. */
+const first: Partial<World> = {
+  agents: usual.agents.filter(({ id }) => id === ATLAS),
+  chats: [mainChat([])],
+  working: [],
+  open: [],
+  decided: [],
+  today: { brief: null, failed: null, schedule: null, finished: [] },
+  apps: usual.apps.map((app) => ({ ...app, state: "not_connected" as const })),
+  memories: [],
+  documents: [],
+};
+const alone: Partial<World> = {
+  members: usual.members.filter(({ id }) => id === RIYA),
+  invitations: [],
+  shared: { ...usual.shared, list: [] },
+};
+
+const LUMI =
+  "Read every application, sort them by role, and give me the five best on Monday morning.";
+const makes = press("New agent", "last");
+const makesLumi = then(
+  makes,
+  write("Its name", "Lumi"),
+  write("One or two words", "Hiring"),
+  write("How it should work", LUMI),
+);
+const invites = press("Invite", "last");
+const invitesMaya = then(invites, write("Their work email", "maya@example.com"));
+
+// ---- Signing in: one window of its own, and nobody is signed in
+
+const SIGN = {
+  size: [920, 680] as [number, number],
+  buttons: { x: 18, y: 17 },
+  behind: "sign" as const,
+};
+const nobody = (auth: World["auth"], more: Partial<World> = {}): Partial<World> => ({
+  me: null,
+  auth,
+  ...more,
+});
+const email = (address: string) => then(write("Your work email", address), press("Send code"));
+const code = (digits: string) => (page: Page) =>
+  page
+    .getByLabel(/^Your code/)
+    .last()
+    .fill(digits);
+const signsUp = then(email("riya@example.com"), code("417529"), press(/^(Go on|Sign in)$/));
+const namesTeam = then(signsUp, write("Team or company name", "Sample Studio"));
+const saysName = then(namesTeam, press("Create"), write("Your name", "Riya"));
+const newTeam: World["auth"] = { next: { next: "name_team" } };
+/** The hub does not say yet what they are in each. */
+const TEAMS = [
+  { id: "o1", name: "Sample Studio", role: "owner" },
+  { id: "o2", name: "Northwind", role: "member" },
+];
+const signedOut = mac({
+  checks: { ...usual.mac.checks, claude: { status: "signed_out" } },
+});
+
+// ---- What each part of the build brings
+
+const PAGES = "the pages of step 2";
+const TOOLS = "the tools beside the chat";
+const BOX = "the message box as drawn";
+const FORM = "sign-up's own steps";
+
+const screens: Record<string, Screen> = {
+  // ---- The five pages, and Home on other days
+  Home: { path: "/", world: home, buttons: HOME },
+  HomeCalm: { path: "/", world: { ...home, open: [] }, buttons: HOME },
+  HomeFirst: { path: "/", world: { ...first, ...alone }, buttons: HOME },
+  HomeLive: {
+    path: "/",
+    world: {
+      ...home,
+      ...reads,
+      working: [{ ...PACKS, title: "October for the accountant" }, browsing],
+    },
+    buttons: HOME,
+  },
+  HomeOpen: {
+    path: "/",
+    world: home,
+    steps: press("Two things need you."),
+    buttons: HOME,
+    later: PAGES,
+  },
+  Mates: { path: "/teammates", buttons: SIDE, later: PAGES },
+  // The stamp's button, then the name in the sentence.
+  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE, later: PAGES },
+  MatesGuest: {
+    path: "/teammates",
+    steps: then(press("Sam"), press("Sam", 1)),
+    buttons: SIDE,
+    later: PAGES,
+  },
+  MatesNone: {
+    path: "/teammates",
+    world: { ...alone, open: [], working: [sorting] },
+    buttons: SIDE,
+    later: PAGES,
+  },
+  Agents: { path: "/agents", buttons: SIDE, later: PAGES },
+  AgentsOpen: {
+    path: `/agents/${JUNO}`,
+    steps: press("Juno", 1),
+    buttons: SIDE,
+    later: PAGES,
+  },
+  AgentsFirst: {
+    path: "/agents",
+    world: { agents: first.agents, open: [], working: [], chats: first.chats },
+    buttons: SIDE,
+    later: PAGES,
+  },
+  Inbox: { path: "/inbox", buttons: SIDE },
+  InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE, later: PAGES },
+  InboxNone: { path: "/inbox", world: { open: [] }, buttons: SIDE },
+
+  // ---- The main chat
+  MainTalk: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37"), working: [hotels, sorting], open: [] },
+    buttons: SIDE,
+  },
+  MainFirst: {
+    path: `/chat/${MAIN}`,
+    world: {
+      chats: withMain(mainChat(chats.morning, { ...OCTOBER, ...elsewhere })),
+      working: [packing],
+    },
+    buttons: SIDE,
+  },
+  MainThree: {
+    path: `/chat/${MAIN}`,
+    world: {
+      now: at("10:42"),
+      chats: withMain(
+        mainChat(chats.three, HOTELS, { ...KIRAN, ...elsewhere }, { ...OCTOBER, ...elsewhere }),
+      ),
+      working: [hotels, writing, packing],
+      open: [],
+    },
+    buttons: SIDE,
+  },
+  MainAsk: {
+    path: `/chat/${MAIN}`,
+    world: {
+      now: at("10:44"),
+      chats: withMain(
+        mainChat(
+          chats.porto,
+          { ...HOTELS, ...elsewhere, state: "asking" },
+          { ...KIRAN, ...elsewhere },
+          { ...OCTOBER, ...elsewhere },
+        ),
+        jobChat(HOTELS, chats.hotelsAsks),
+      ),
+      working: [writing, packing],
+      open: [
+        {
+          ...asks("alma", "Hold a room at Hotel Alma?", HOTELS.id),
+          prompt: "12 to 14 March, €280. Free to cancel until 5 March.",
+          job: { id: HOTELS.id, title: HOTELS.title, askedIn: MAIN },
+        },
+      ],
+    },
+    buttons: SIDE,
+  },
+  MainBack: { path: `/chat/${MAIN}`, world: cameBack, buttons: SIDE },
+  MainDoc: {
+    path: `/chat/${MAIN}`,
+    world: cameBack,
+    steps: press(/^Three hotels in Lisbon/),
+    buttons: BARE,
+  },
+  MainJob: {
+    path: `/chat/${HOTELS.id}`,
+    world: {
+      now: at("10:37"),
+      chats: withMain(mainChat(chats.talk, HOTELS), jobChat(HOTELS, chats.hotelsJob)),
+      working: [hotels, writing, packing],
+      open: [],
+    },
+    buttons: SIDE,
+  },
+  MainList: {
+    path: `/chat/${MAIN}`,
+    world: {
+      now: at("10:42"),
+      chats: withMain(mainChat(chats.three, HOTELS, FLIGHTS)),
+      working: [hotels],
+      open: [],
+    },
+    steps: tool("Chats"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  Hand: {
+    path: `/chat/${MAIN}`,
+    world: {
+      now: at("10:40"),
+      chats: withMain(mainChat(chats.hand, { ...KIRAN, state: "in_line", askedTurn: "turn_1" })),
+      working: [sorting],
+      open: [],
+    },
+    buttons: SIDE,
+    later: "a moment of an animation: the card as it gets its stamp",
+  },
+  HandTwo: {
+    path: `/chat/${MAIN}`,
+    world: {
+      now: at("10:40"),
+      chats: withMain(
+        mainChat(chats.handTwo, { ...KIRAN, state: "in_line" }, { ...OCTOBER, state: "in_line" }),
+      ),
+      working: [],
+      open: [],
+    },
+    buttons: SIDE,
+    later: "a moment of an animation: the cards as they get their stamps",
+  },
+
+  // ---- Every chat, and what a chat asks
+  Chat: {
+    path: `/chat/${MAIN}`,
+    world: dayOffice,
+    steps: tool("Browser"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ChatNew: {
+    path: `/chat/${MAIN}`,
+    world: { working: [sorting] },
+    steps: press("New chat"),
+    buttons: SIDE,
+  },
+  ChatWrite: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.office),
+    steps: then(
+      attach(chats.FILES.plan, chats.FILES.list),
+      says(
+        "Here is the floor plan and the list. Ask Loft Works if the corner room fits all six of us, and if we can come in at eight to set up the screen.",
+      ),
+    ),
+    buttons: SIDE,
+  },
+  ChatAsk: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.officeAsks, {
+      open: [LETTER, asks("hold", "Hold Deskhouse for Tuesday?")],
+    }),
+    buttons: SIDE,
+  },
+  ChatDone: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.officeDone),
+    steps: tool("Files"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ChatMila: { path: "/chat/reminder", world: { working: [sorting] }, buttons: SIDE },
+  Shared: {
+    path: "/shared/launch",
+    world: { now: at("13:18"), working: [sorting] },
+    buttons: SIDE,
+  },
+  ResLetter: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.letter),
+    buttons: SIDE,
+  },
+  ResSent: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.letterSent, { open: [TRAIN] }),
+    buttons: SIDE,
+  },
+  ResTrain: { path: `/chat/${MAIN}`, world: office(chats.train), buttons: SIDE },
+  ResMails: { path: `/chat/${MAIN}`, world: office(chats.mails), buttons: SIDE },
+  ResMove: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.move, {
+      now: at("11:00"),
+      open: [LETTER, asks("move", "Move the design review?")],
+    }),
+    buttons: SIDE,
+  },
+  ResMoved: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.moved, { now: at("11:03") }),
+    buttons: SIDE,
+  },
+  ResCommand: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.command, {
+      working: [],
+      open: [LETTER, asks("upload", "Upload October.zip?", "receipts")],
+    }),
+    buttons: SIDE,
+  },
+  ResError: { path: `/chat/${MAIN}`, world: office(chats.lunch), buttons: SIDE },
+
+  // ---- Beside the chat
+  ToolAgent: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37") },
+    steps: tool("Atlas"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolAgentRule: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37") },
+    steps: then(tool("Atlas"), press(/^Before it changes something/)),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolAgentSeat: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37") },
+    steps: then(tool("Atlas"), seat),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolTimes: {
+    path: `/chat/${MAIN}`,
+    steps: tool("Reminders and routines"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolTimesRoutines: {
+    path: `/chat/${MAIN}`,
+    world: {
+      times: {
+        ...usual.times,
+        schedules: usual.times.schedules.map((one) =>
+          one.id === "missing" ? { ...one, on: false, next: null } : one,
+        ),
+      },
+    },
+    steps: then(tool("Reminders and routines"), (page) =>
+      page.getByRole("tab", { name: "Routines" }).click(),
+    ),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolTimesAdd: {
+    path: `/chat/${MAIN}`,
+    steps: then(
+      tool("Reminders and routines"),
+      (page) => page.getByRole("tab", { name: "Routines" }).click(),
+      press("Add a routine"),
+      choose(/^Who does it/, /^Mila/),
+      choose(/^Which day/, /^Friday/),
+      write("What", "Tell me which invoices are due"),
+      write("At", "16:00"),
+    ),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolFiles: {
+    path: "/chat/notes",
+    world: { now: at("14:24", "2026-12-28") },
+    steps: tool("Files"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolSteps: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.officeDone),
+    steps: press("Read 3 pages and booked one"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolComputer: {
+    path: "/chat/receipts",
+    world: readsReceipts,
+    steps: tool("Cloud computer"),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  ToolSmall: { path: "/chat/receipts", world: readsReceipts, buttons: SIDE },
+  ToolSmallWeb: { path: `/chat/${MAIN}`, world: dayOffice, buttons: SIDE },
+  ToolWide: {
+    path: `/chat/${MAIN}`,
+    world: dayOffice,
+    steps: then(tool("Browser"), press("Fill the window")),
+    buttons: BARE,
+    later: TOOLS,
+  },
+
+  // ---- The message box, full
+  BoxBig: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.office),
+    steps: then(
+      attach(
+        chats.FILES.photo,
+        chats.FILES.layout,
+        chats.FILES.plan,
+        chats.FILES.list,
+        chats.FILES.lunch,
+      ),
+      says(chats.LONG),
+    ),
+    buttons: SIDE,
+  },
+  BoxHome: {
+    path: "/",
+    world: home,
+    steps: then(
+      attach(chats.FILES.photo, chats.FILES.layout, chats.FILES.plan, chats.FILES.list),
+      says(chats.LONG),
+    ),
+    buttons: HOME,
+  },
+  BoxBeside: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.office, reads),
+    steps: then(
+      tool("Browser"),
+      attach(chats.FILES.photo, chats.FILES.film, chats.FILES.plan, chats.FILES.list),
+      says(chats.LONG),
+    ),
+    buttons: BARE,
+    later: TOOLS,
+  },
+  BoxDrop: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37"), working: [hotels, sorting] },
+    steps: dragsFiles,
+    buttons: SIDE,
+    later: BOX,
+  },
+  BoxSent: { path: `/chat/${MAIN}`, world: office(chats.officeSent), buttons: SIDE },
+  BoxSeat: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37"), working: [hotels, sorting] },
+    steps: seat,
+    buttons: SIDE,
+    later: BOX,
+  },
+  BoxSeatHome: { path: "/", world: home, steps: seat, buttons: HOME, later: BOX },
+  BoxSeatSpent: {
+    path: `/chat/${MAIN}`,
+    world: { now: at("10:37"), working: [hotels, sorting], ...spent },
+    steps: seat,
+    buttons: SIDE,
+    later: BOX,
+  },
+
+  // ---- Over the page
+  Find: {
+    path: "/",
+    world: home,
+    steps: (page) => page.keyboard.press("Meta+k"),
+    buttons: HOME,
+    later: PAGES,
+  },
+  FindSome: {
+    path: "/",
+    world: {
+      ...home,
+      chats: withMain(mainChat(chats.talk, HOTELS, OCTOBER, KIRAN_DONE)),
+    },
+    steps: then((page) => page.keyboard.press("Meta+k"), write("Search, or ask Atlas", "invoice")),
+    buttons: HOME,
+    later: PAGES,
+  },
+  FindNone: {
+    path: `/chat/${MAIN}`,
+    steps: then((page) => page.keyboard.press("Meta+k"), write("Search, or ask Atlas", "passport")),
+    buttons: SIDE,
+    later: PAGES,
+  },
+  Make: { path: "/agents", steps: makes, buttons: SIDE, later: PAGES },
+  MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE, later: PAGES },
+  MakeDone: {
+    path: "/agents",
+    steps: then(makesLumi, press("Make Lumi")),
+    buttons: SIDE,
+    later: PAGES,
+  },
+  Invite: { path: "/teammates", steps: invitesMaya, buttons: SIDE, later: PAGES },
+  InviteSent: {
+    path: "/teammates",
+    steps: then(invitesMaya, press("Send it")),
+    buttons: SIDE,
+    later: PAGES,
+  },
+
+  // ---- Settings
+  SetYou: { path: "/settings?tab=you", buttons: SIDE },
+  SetYouZone: {
+    path: "/settings?tab=you",
+    world: { now: at("12:47") },
+    steps: press(/^Time zone/),
+    buttons: SIDE,
+  },
+  SetModels: { path: "/settings?tab=models", buttons: SIDE, later: "the page Models and usage" },
+  SetModelsSpent: {
+    path: "/settings?tab=models",
+    world: spent,
+    buttons: SIDE,
+    later: "the page Models and usage",
+  },
+  SetModelsCodex: {
+    path: "/settings?tab=models",
+    steps: (page) => page.getByRole("radio", { name: /^Codex/ }).click(),
+    buttons: SIDE,
+    later: "the page Models and usage",
+  },
+  SetModelsThird: {
+    path: "/settings?tab=models",
+    world: mac({ checks: { ...usual.mac.checks, codex: { status: "ready" } } }),
+    buttons: SIDE,
+    later: "a third app: the page knows Claude, Codex and OpenCode, and the drawing has Gemini",
+  },
+  SetMemory: { path: "/settings?tab=memory", buttons: SIDE },
+  SetMemoryEdit: {
+    path: "/settings?tab=memory",
+    steps: then(press("Forget: Vegetarian, no mushrooms"), press(/^Edit: Asha leads design/)),
+    buttons: SIDE,
+  },
+  SetNotify: { path: "/settings?tab=notify", buttons: SIDE },
+  SetNotifyRing: {
+    path: "/settings?tab=notify",
+    steps: press("Show an example"),
+    buttons: SIDE,
+  },
+  SetApps: { path: "/settings?tab=apps", buttons: SIDE },
+  SetAccount: { path: "/settings?tab=account", buttons: SIDE },
+  // As drawn, with the version of then.
+  SetMac: { path: "/settings?tab=mac", world: mac({ version: "0.5.0" }), buttons: SIDE },
+  SetTeam: { path: "/settings?tab=team", buttons: SIDE },
+  SetTeamCut: {
+    path: "/settings?tab=team",
+    steps: async (page) => button(page.getByRole("row", { name: /Asha/ }), /^Remove/).click(),
+    buttons: SIDE,
+  },
+  SetOrg: { path: "/settings?tab=org", buttons: SIDE },
+  SetOrgHand: {
+    path: "/settings?tab=org",
+    steps: then(choose(/^New owner/, /^Asha/), press(/^Transfer ownership/)),
+    buttons: SIDE,
+  },
+  SetAudit: {
+    path: "/settings?tab=audit",
+    world: { now: at("11:05") },
+    buttons: SIDE,
+    later: "the page Audit under its own name",
+  },
+  SetAuditKind: {
+    path: "/settings?tab=audit",
+    world: { now: at("11:05") },
+    steps: press(/^Kind of change/),
+    buttons: SIDE,
+    later: "the page Audit under its own name",
+  },
+  SetFind: { path: "/settings?tab=you", steps: write("Find a setting", "own"), buttons: SIDE },
+
+  // ---- Signing in
+  SignIn: { ...SIGN, path: "/sign-in", world: nobody({ next: { next: "done" } }) },
+  SignCode: {
+    ...SIGN,
+    path: "/sign-in",
+    world: nobody({ next: { next: "done" } }),
+    steps: then(email("riya@example.com"), code("417")),
+  },
+  SignPick: {
+    ...SIGN,
+    path: "/sign-in",
+    world: nobody({
+      next: {
+        next: "choose_organization",
+        organizations: TEAMS,
+      },
+    }),
+    steps: signsUp,
+  },
+  SignGone: {
+    ...SIGN,
+    path: "/sign-in",
+    world: nobody({ next: "removed" }),
+    steps: signsUp,
+  },
+  SignUp: { ...SIGN, path: "/sign-up", world: nobody(newTeam) },
+  SignWrong: {
+    ...SIGN,
+    path: "/sign-up",
+    world: nobody({ next: "wrong" }),
+    steps: signsUp,
+  },
+  SignClosed: {
+    ...SIGN,
+    path: "/sign-up",
+    world: nobody({ ...newTeam, closed: true }),
+    steps: email("sam@example.com"),
+  },
+  SignTeam: { ...SIGN, path: "/sign-up", world: nobody(newTeam), steps: namesTeam },
+  SignYou: {
+    ...SIGN,
+    path: "/sign-up",
+    world: nobody(newTeam),
+    steps: saysName,
+    later: FORM,
+  },
+  SignBrain: {
+    ...SIGN,
+    path: "/sign-up",
+    world: nobody(newTeam, signedOut),
+    steps: then(saysName, press("Go on")),
+    later: FORM,
+  },
+  SignApps: {
+    ...SIGN,
+    path: "/sign-up",
+    world: nobody(newTeam, {
+      apps: usual.apps.map((app) =>
+        app.app === "slack" ? { ...app, state: "not_connected" as const } : app,
+      ),
+    }),
+    steps: then(saysName, press("Go on"), press(/^(Later|Go on)$/)),
+    later: FORM,
+  },
+  SignGuest: {
+    ...SIGN,
+    path: "/invite?token=sample",
+    world: nobody({
+      next: { next: "done" },
+      invite: {
+        ok: true,
+        state: "pending",
+        organizationName: "Sample Studio",
+        email: "dev@example.com",
+        expiresAt: at("10:50", "2027-01-05"),
+      },
+    }),
+  },
+
+  // ---- Outside the window
+  OutBar: {
+    path: "/menu-bar",
+    world: { working: [{ ...PACKS, title: "October for the accountant" }] },
+    size: [372, 486],
+    from: { x: 860, y: 40 },
+    behind: "bar",
+    later: "the menu bar's own page",
+  },
+};
+
+/** Sheets that explain the drawings, and what other programs draw. */
+const boards: Record<string, string> = {
+  Kit: "a sheet of the parts; each is on a screen of its own",
+  KitArt: "a sheet of our own drawings",
+  KitStamp: "a sheet about stamps",
+  CardBack: "a sheet about the two sides of a card",
+  HandSheet: "a sheet about a card that is handed on",
+  MainEnds: "a sheet about how a job stands",
+  ResSheet: "a sheet about the four states of a result",
+  OutNotes: "the Mac draws its notifications (desktop/)",
+  OutStates: "the Mac draws its menu bar (desktop/)",
+  OutCode: "a mail (agent/lib/email.ts)",
+  OutInvite: "a mail (agent/lib/email.ts)",
+};
 export const SCREENS: Record<string, Screen> = {
-  Home: { path: "/", buttons: BESIDE },
-  Mates: { path: "/teammates", buttons: BESIDE },
-  MainTalk: { path: "/chat/main", buttons: BESIDE },
-  SetModels: { path: "/settings?tab=models", buttons: BESIDE },
+  ...screens,
+  ...Object.fromEntries(Object.entries(boards).map(([name, board]) => [name, { path: "", board }])),
 };

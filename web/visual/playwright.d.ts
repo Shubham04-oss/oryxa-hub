@@ -53,7 +53,12 @@ declare module "playwright" {
       body: string | Buffer;
     }): Promise<void>;
   };
+  export type Socket = {
+    send(message: Buffer): void;
+    onMessage(hear: (message: string | Buffer) => void): void;
+  };
   export type Context = {
+    routeWebSocket(url: RegExp, handle: (socket: Socket) => void): Promise<void>;
     newPage(): Promise<Page>;
     route(url: string | RegExp, handle: (route: Route) => Promise<void>): Promise<void>;
     addInitScript<A>(script: (given: A) => void, given: A): Promise<void>;

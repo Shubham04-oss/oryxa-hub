@@ -10,10 +10,11 @@ import react from "@vitejs/plugin-react";
 import type { Browser, Context, Route } from "playwright";
 import { createServer, preview } from "vite";
 import { faults } from "./check.ts";
-import { type Box, compare } from "./compare.ts";
+import { type Box, compare, cut } from "./compare.ts";
+import { serveComputer } from "./computer.ts";
 import { type Given, prepare, styles } from "./page.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
-import { answer, linesOf, RIYA, type World, world } from "./world.ts";
+import { answer, linesOf, RIYA, usual, type World, world } from "./world.ts";
 
 const WEB = dirname(import.meta.dirname);
 const PICTURES = join(WEB, "../docs/redesign/pictures");
@@ -64,7 +65,7 @@ function shots(): Shot[] {
     const screen = SCREENS[bare];
     if (!screen) throw new Error(`No screen is called ${name}. --list has them all.`);
     if (screen.board) {
-      console.log(`${bare}: ${screen.later}`);
+      console.log(`${bare}: not drawn here, it is ${screen.board}`);
       return [];
     }
     const mine = own ? looksIn(own.toLowerCase()) : looks;
@@ -77,24 +78,28 @@ const upper = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const dataUrl = (path: string, type: string) =>
   `data:image/${type};base64,${readFileSync(path).toString("base64")}`;
 
-/** The drawn picture of a screen: the exact one, or that of the repository cut to the window. */
-async function drawnOf(browser: Browser, { name, look, size }: Shot): Promise<Buffer | undefined> {
+/** The drawn picture of a screen: the exact one, or that of the repository. */
+async function drawnOf(browser: Browser, { name, look, size, screen }: Shot) {
+  const [width, height] = size;
   const exact = given.ref && join(given.ref, `${name}${upper(look)}.png`);
-  if (exact) return existsSync(exact) ? readFileSync(exact) : undefined;
+  if (exact) {
+    if (!existsSync(exact)) return undefined;
+    const { x, y } = screen.from ?? { x: 0, y: 0 };
+    return cut(readFileSync(exact), { x, y, width, height });
+  }
   const kebab = name.replace(/(?<=[a-z])[A-Z]/g, "-$&").toLowerCase();
   const path = join(PICTURES, `${kebab}-${look}.webp`);
   if (!existsSync(path)) return undefined;
   // The window lies in the middle of its desk.
-  const [width, height] = size;
   const desk = { width: 1408, height: 936 };
+  const { x, y } = screen.from ?? { x: (desk.width - width) / 2, y: (desk.height - height) / 2 };
   const context = await browser.newContext({ viewport: desk });
   try {
     const page = await context.newPage();
     await page.setContent(
       `<body style="margin:0"><img style="display:block" src="${dataUrl(path, "webp")}">`,
     );
-    const [x, y] = [(desk.width - width) / 2, (desk.height - height) / 2];
-    return await page.screenshot({ clip: { x, y, width, height } });
+    return cut(await page.screenshot(), { x, y, width, height });
   } finally {
     await context.close();
   }
@@ -130,7 +135,8 @@ async function serve(context: Context, hub: World, tell: () => Tell, missing: Se
     const isJson = sent?.startsWith("{") || sent?.startsWith("[");
     const before = new Map(hub.chats.map(({ id, lines = [] }) => [`s-${id}`, lines.length]));
     const { status, body } = answer(hub, request.method(), path, isJson && JSON.parse(sent ?? ""));
-    if (status === 404) missing.add(`${request.method()} ${path}`);
+    if ((body as { code?: string }).code === "not_found")
+      missing.add(`${request.method()} ${path}`);
     await route.fulfill({
       status,
       contentType: "application/json",
@@ -162,6 +168,8 @@ async function settled(): Promise<void> {
   await Promise.all([...document.images].map((image) => image.decode().catch(() => {})));
 }
 
+/** The page that shows in the Mac app's own Browser. */
+const SITE = readFileSync(join(import.meta.dirname, "loftworks.html"), "utf8");
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
 type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
@@ -177,18 +185,18 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     colorScheme: look,
     locale: "en-GB",
     timezoneId: "Asia/Kolkata",
+    permissions: ["notifications"],
     // The only place that says the version before the bridge does.
-    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${hub.mac.version}`,
+    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${usual.mac.version}`,
   });
   try {
     await context.clock.setFixedTime(new Date(hub.now));
-    const isSign = screen.size !== undefined;
-    const file = `${isSign ? "sign" : "frost"}-${look}.webp`;
+    const file = `${screen.behind ?? "frost"}-${look}.webp`;
     const given: Given = {
       mac: hub.mac,
       look,
       storage: { ...seatKept(hub), ...hub.storage },
-      site: "",
+      site: SITE,
       buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
@@ -197,6 +205,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     const tell: Tell = (session, lines) =>
       page.evaluate(([to, more]) => window.standTells?.(to, more), [session, lines] as const);
     await serve(context, hub, () => tell, missing);
+    await serveComputer(browser, context);
     page.setDefaultTimeout(STEP_MS);
     page.on("pageerror", (error) => notes.add(`error: ${error.message.split("\n")[0]}`));
     await page.goto(origin + screen.path, { waitUntil: "load" });
@@ -224,8 +233,10 @@ const boxWords = ({ x, y, width, height, pixels }: Box) =>
 
 async function main() {
   if (given.list || (!given.all && !positionals.length)) {
-    for (const [name, { path, later }] of Object.entries(SCREENS))
-      console.log(`${name.padEnd(18)} ${path}${later ? `   waits: ${later}` : ""}`);
+    for (const [name, { path, later, board }] of Object.entries(SCREENS))
+      console.log(
+        `${name.padEnd(18)} ${board ? `(${board})` : path}${later ? `   waits for ${later}` : ""}`,
+      );
     return;
   }
   const queue = shots();
@@ -276,7 +287,7 @@ async function one(browser: Browser, origin: string, out: string, shot: Shot) {
       writeFileSync(file, picture);
       lines.push(`${title} ${compares ? "no drawn picture" : size.join("x")}`, file);
     }
-    if (screen.later) lines.push(`waits: ${screen.later}`);
+    if (screen.later) lines.push(`waits for ${screen.later}`);
     lines.push(...notes, ...faults);
   } catch (error) {
     lines.push(`${title} failed`, (error as Error).message);
