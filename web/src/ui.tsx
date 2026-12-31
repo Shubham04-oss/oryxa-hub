@@ -368,7 +368,8 @@ export function Icon(props: {
   /** How wide its line is, on the grid of 24. */
   pen?: number;
 }) {
-  const { name, size = 14, pen = size < 16 ? 2 : 1.7 } = props;
+  // Three dots are strokes of no length, so they are as large as the line is wide.
+  const { name, size = 14, pen = props.name === "more" ? 3 : size < 16 ? 2 : 1.7 } = props;
   return (
     <svg
       className={name === "spinner" ? "icon spin" : "icon"}

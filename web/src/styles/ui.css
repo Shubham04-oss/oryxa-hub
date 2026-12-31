@@ -58,6 +58,11 @@
   flex-shrink: 0;
 }
 
+/* An app's own logo is as dark as the words beside it. */
+:is(.logo-claude, .logo-codex, .logo-opencode) {
+  fill: currentColor;
+}
+
 .mascot {
   display: block;
   flex-shrink: 0;

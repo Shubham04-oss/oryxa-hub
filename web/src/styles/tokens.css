@@ -266,8 +266,7 @@
   --stamp-rim: #c9ccd880;
   /* On a face, which is light in both looks. */
   --face-ink: #1d1d1f;
-  /* Claude's own colour, on its logo and nowhere else. */
-  --claude: #d97757;
+
   /* People, by when they joined. */
   --tone-coral: linear-gradient(145deg, #ffb7a5, #f0806b);
   --tone-mint: linear-gradient(145deg, #a3eed6, #58cba6);

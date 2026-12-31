@@ -2,7 +2,7 @@
 // The two menus, by pointer and by keyboard.
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { Menu, SearchMenu } from "./menu.tsx";
+import { Menu, Popover, SearchMenu, Select } from "./menu.tsx";
 import { draw, key, named, press, type } from "./test-kit.tsx";
 
 const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
@@ -123,7 +123,7 @@ describe("a menu to search", () => {
     await settle();
     return picked;
   };
-  const search = () => document.querySelector("input[placeholder=Search]") as HTMLInputElement;
+  const search = () => document.querySelector("input[placeholder=Find]") as HTMLInputElement;
 
   it("lists everything with the picked one ticked, and gives back the id picked", async () => {
     const picked = await show();
@@ -149,4 +149,50 @@ describe("a menu to search", () => {
     await key(search(), "Enter");
     expect(picked.mock.calls).toEqual([["Europe/London"]]);
   });
+});
+
+describe("the button that says what is picked", () => {
+  const options = [
+    { id: "admin", name: "Admin" },
+    { id: "member", name: "Member" },
+  ];
+
+  it("says what and which, and picks another", async () => {
+    const picked = vi.fn();
+    await draw(<Select label="Role" value="member" options={options} onPick={picked} />);
+    expect(named("button", "Role: Member")?.textContent).toBe("Member");
+    await press("button", "Role: Member");
+    expect(named("menuitemradio", "Member")?.getAttribute("aria-checked")).toBe("true");
+    await press("menuitemradio", "Admin");
+    expect(picked.mock.calls).toEqual([["admin"]]);
+  });
+
+  it("has a line to find in where the list is long", async () => {
+    const picked = vi.fn();
+    const page = await draw(
+      <Select label="Role" value="" options={options} onPick={picked} find />,
+    );
+    // Nothing is picked: it asks for what it is.
+    expect(page.querySelector("button")?.textContent).toBe("Role");
+    await act(async () => page.querySelector("button")?.click());
+    await settle();
+    await type(document.querySelector("input[placeholder=Find]") as HTMLInputElement, "adm");
+    await settle();
+    await press("option", "Admin");
+    expect(picked.mock.calls).toEqual([["admin"]]);
+  });
+});
+
+it("a pop-over opens from its button with what is in it, and Escape closes it", async () => {
+  await draw(
+    <Popover label="Before it acts" width={300} trigger={<button type="button">Asks</button>}>
+      <button type="button">It asks you first</button>
+    </Popover>,
+  );
+  await press("button", "Asks");
+  await settle();
+  expect(named("dialog", "Before it acts")?.textContent).toBe("It asks you first");
+  await key(document.activeElement ?? document.body, "Escape");
+  await settle();
+  expect(named("dialog", "Before it acts")).toBeUndefined();
 });

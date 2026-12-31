@@ -102,16 +102,19 @@ export function Postcard(props: {
         {props.children && <div className="postcard-acts">{props.children}</div>}
       </div>
       {address ? (
-        <div className="postcard-address">
-          {stamp}
-          <ul>
-            {address.map((line) => (
-              <li key={line} className="cut">
-                {line}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <>
+          <span className="postcard-fold" />
+          <div className="postcard-address">
+            {stamp}
+            <ul>
+              {address.map((line) => (
+                <li key={line} className="cut">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
       ) : (
         stamp
       )}

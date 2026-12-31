@@ -7,6 +7,7 @@ import {
   type AgentState,
   AskCard,
   Button,
+  CapButton,
   drop,
   IconButton,
   Loaded,
@@ -143,7 +144,23 @@ describe("buttons", () => {
 
   it("an icon alone says its name, to a screen reader and to a pointer", async () => {
     await draw(<IconButton label="Expand" icon="expand" />);
-    expect(named("button", "Expand")?.title).toBe("Expand");
+    const button = named("button", "Expand") as HTMLElement;
+    // Ours and not the browser's yellow one, which comes late and looks like a page.
+    expect(button.title).toBe("");
+    expect(document.querySelector(".tip")).toBeNull();
+    await act(async () => {
+      for (const kind of ["mouseenter", "mouseover", "mousemove"])
+        button.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 }));
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(document.querySelector(".tip")?.textContent).toBe("Expand");
+  });
+
+  it("the long one with its ball is a button as any other", async () => {
+    const picked = vi.fn();
+    await draw(<CapButton onClick={picked}>Go on</CapButton>);
+    await press("button", "Go on");
+    expect(picked).toHaveBeenCalledOnce();
   });
 });
 

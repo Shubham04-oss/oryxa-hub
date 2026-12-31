@@ -858,12 +858,16 @@ const screens: Record<string, Screen> = {
   },
 };
 
+/** The sheets of our parts, on their own page (parts.tsx), with the window's three buttons. */
+const parts: Record<string, { x: number; y: number }> = {
+  Kit: { x: 20, y: 22 },
+  KitArt: { x: 18, y: 17 },
+  KitStamp: { x: 18, y: 17 },
+  CardBack: { x: 22, y: 22 },
+};
+
 /** Sheets that explain the drawings, and what other programs draw. */
 const boards: Record<string, string> = {
-  Kit: "a sheet of the parts; each is on a screen of its own",
-  KitArt: "a sheet of our own drawings",
-  KitStamp: "a sheet about stamps",
-  CardBack: "a sheet about the two sides of a card",
   HandSheet: "a sheet about a card that is handed on",
   MainEnds: "a sheet about how a job stands",
   ResSheet: "a sheet about the four states of a result",
@@ -874,5 +878,11 @@ const boards: Record<string, string> = {
 };
 export const SCREENS: Record<string, Screen> = {
   ...screens,
+  ...Object.fromEntries(
+    Object.entries(parts).map(([name, buttons]) => [
+      name,
+      { path: `/visual/parts.html?board=${name}`, buttons },
+    ]),
+  ),
   ...Object.fromEntries(Object.entries(boards).map(([name, board]) => [name, { path: "", board }])),
 };

@@ -323,15 +323,6 @@ header > .settings-line {
   padding: 0 14px;
 }
 
-.logo-claude {
-  fill: var(--claude);
-}
-
-.logo-codex,
-.logo-opencode {
-  fill: var(--ink);
-}
-
 .shortcuts .settings-row {
   min-height: 42px;
 }
