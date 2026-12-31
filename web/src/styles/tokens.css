@@ -75,6 +75,7 @@
   --tOff: #8b8b93;
   --postmark: #d8401c;
   --postmark-faint: 1;
+  --postmark-dated: 1;
 
   /* The spot of colour in our drawings */
   --a-sky: #2b86ad;
@@ -205,6 +206,7 @@
   --tOff: #d6d6db;
   --postmark: var(--ink);
   --postmark-faint: 0.78;
+  --postmark-dated: 0.72;
 
   /* The spot of colour in our drawings */
   --a-sky: #9fe0ff;
@@ -231,6 +233,7 @@
   --tOff: #8b8b93;
   --postmark: #d8401c;
   --postmark-faint: 1;
+  --postmark-dated: 1;
 }
 
 /* The window is not the one in front (native.ts): what lies on its frost steps back, as the Mac's does. */

@@ -354,7 +354,10 @@ const screens: Record<string, Screen> = {
   MainFirst: {
     path: `/chat/${MAIN}`,
     world: {
-      chats: withMain(mainChat(chats.morning, { ...OCTOBER, ...elsewhere })),
+      chats: withMain({
+        ...mainChat(chats.morning, { ...OCTOBER, ...elsewhere }),
+        earlier: ["s-before"],
+      }),
       working: [packing],
     },
     buttons: SIDE,

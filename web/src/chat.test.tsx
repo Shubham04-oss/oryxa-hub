@@ -25,13 +25,13 @@ import {
   ChatView,
   Conversation,
   classify,
-  formatToolArgs,
   retryOnExpired,
   waitingFor,
   wholeReplies,
 } from "./pages/chat.tsx";
 import { ThisMacTab } from "./pages/this-mac.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { formatToolArgs } from "./results/args.ts";
 import { sawChat } from "./seen.ts";
 import {
   draw,
@@ -274,7 +274,6 @@ describe("chat", () => {
       off={false}
       onTurnOn={noop}
       onOurCloud={noop}
-      mascot={false}
       messages={[]}
       working={false}
       canStop={false}
@@ -339,7 +338,7 @@ describe("chat", () => {
 
   it("starts with the box, ready, and the day under it, which goes with the first message", async () => {
     const day = <p>Your day</p>;
-    const html = await chat({ day, mascot: true });
+    const html = await chat({ day });
     expect(html).toContain("What do you need?");
     expect(html).toMatch(/<textarea(?![^>]*disabled)/);
     expect(html.indexOf("Your day")).toBeGreaterThan(html.indexOf("<textarea"));
@@ -439,7 +438,7 @@ describe("chat", () => {
       request: { kind: "approval", prompt, options: yesNo },
       ...more,
     }) as unknown as Props["prompts"][number];
-  const asked = (at: ParentNode) => at.querySelector(".composer-ask h2")?.textContent;
+  const asked = (at: ParentNode) => at.querySelector(".asking h2")?.textContent;
   const told = (at: ParentNode) => at.querySelector(".chat-foot > [role=status]")?.textContent;
   /** The page with these props, and a way to change them. */
   const changing = async (first: Partial<Props>) => {
@@ -452,36 +451,35 @@ describe("chat", () => {
     return () => act(async () => void vi.advanceTimersByTime(700));
   };
 
-  it("an open question is the top of the message box, never in the conversation", async () => {
+  it("an open question stands at the end of the conversation, and is no part of the message", async () => {
     const at = await draw(
       view({ messages: [sent, asking], prompts: [profilePrompt], working: true }),
     );
     expect(asked(at)).toBe("Change your profile?");
-    expect(at.querySelector(".thread .ask")).toBeNull();
-    expect(at.querySelector(".composer .ask")).not.toBeNull();
+    expect(at.querySelector(".thread .asking:last-child .post")).not.toBeNull();
     // What the page does not know how to draw is said in the agent's own words.
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("Name: Shubham.");
+    expect(at.querySelector(".asking")?.textContent).toContain("Name: Shubham.");
     expect(at.querySelector(".thread")?.textContent).not.toContain("Working");
     // Its buttons and fields are no part of the message.
-    expect(at.querySelector("form[aria-label=Message] .ask, form form")).toBeNull();
+    expect(at.querySelector("form[aria-label=Message] .post, form form")).toBeNull();
   });
 
   it("shows one question at a time, the oldest first, and says how many more there are", async () => {
     const onAnswer = vi.fn();
     const [one, two] = [wants("i1", "Send the first?"), wants("i2", "Send the second?")];
     const { at, change } = await changing({ prompts: [one, two], onAnswer });
-    expect(at.querySelectorAll(".ask")).toHaveLength(1);
+    expect(at.querySelectorAll(".asking .post")).toHaveLength(1);
     expect(asked(at)).toBe("Send the first?");
-    expect(at.querySelector(".composer-more")?.textContent).toBe("1 more");
+    expect(at.querySelector(".asking-more")?.textContent).toBe("1 more");
     // One that turns out to be older does not take its place under a click.
     await change({ prompts: [wants("i0", "Send another?"), one, two] });
     expect(asked(at)).toBe("Send the first?");
-    expect(at.querySelector(".composer-more")?.textContent).toBe("2 more");
+    expect(at.querySelector(".asking-more")?.textContent).toBe("2 more");
     await press("button", "Yes", at);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "approve" });
     await change({ prompts: [two] });
     expect(asked(at)).toBe("Send the second?");
-    expect(at.querySelector(".composer-more")).toBeNull();
+    expect(at.querySelector(".asking-more")).toBeNull();
   });
 
   it("puts what their own app asks among the rest by when it was asked", async () => {
@@ -499,12 +497,11 @@ describe("chat", () => {
     const onAnswer = vi.fn();
     const call = { callId: "c1", name: "gmail__GMAIL_SEND_EMAIL", input: {} };
     const at = await draw(view({ prompts: [wants("i1", "Delete it?", { call })], onAnswer }));
-    const says = [...at.querySelectorAll(".ask-buttons button")].map((b) => b.textContent);
-    expect(says).toEqual(["Send", "Don’t send"]);
-    // The box's own, which sends no email, is not called the same.
-    expect(at.querySelector(".composer-button.send")?.getAttribute("aria-label")).toBe(
-      "Send message",
-    );
+    const says = [...at.querySelectorAll(".result-acts button")].map((b) => b.textContent);
+    expect(says).toEqual(["Don’t send", "Send"]);
+    // It is not called as the box's own, which sends no email.
+    expect(named("button", "Send", at)).toBe(at.querySelector(".composer-button.send"));
+    expect(named("button", "Send it", at)).toBeDefined();
     await press("button", "Don’t send", at);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "deny" });
   });
@@ -515,8 +512,8 @@ describe("chat", () => {
       expect(at.querySelector("form[aria-label=Message] label")?.textContent).toBe("Message");
       return at.querySelector("textarea")?.placeholder;
     };
-    expect(await hint({})).toBe("Or say what to do instead");
-    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to do instead");
+    expect(await hint({})).toBe("Or say what to change");
+    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to change");
     const question = { request: { kind: "question", prompt: "Which year?" } };
     for (const props of [
       { prompts: [] },
@@ -537,7 +534,7 @@ describe("chat", () => {
   it("one that comes or takes another's place takes no click or key meant for something else", async () => {
     const look = holdTime();
     const { at, change } = await changing({ messages: [sent] });
-    const ask = () => at.querySelector<HTMLElement>(".composer-ask");
+    const ask = () => at.querySelector<HTMLElement>(".asking");
     const held = () => [ask()?.inert, ask()?.style.pointerEvents];
     await change({ prompts: [wants("i1", "Send the first?"), wants("i2", "Send the second?")] });
     expect(held()).toEqual([true, "none"]);
@@ -576,7 +573,7 @@ describe("chat", () => {
       view({ prompts: [wants("q", "", { request })], draft: "Later", onAnswer, onSend }),
     );
     await type(ownAnswer(at), "2026");
-    await act(async () => at.querySelector<HTMLFormElement>("form.pick")?.requestSubmit());
+    await act(async () => at.querySelector<HTMLFormElement>("form.choose")?.requestSubmit());
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("q", { text: "2026" });
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -613,16 +610,11 @@ describe("chat", () => {
     expect(waitingFor(wants("q", "", question))).toBe("Waiting for your answer: Who is it for?");
   });
 
-  it("all of a question can be scrolled with the keyboard, a long title too", async () => {
-    const long = `Send ${"a very long title ".repeat(10)}?`;
-    const at = await draw(view({ prompts: [wants("i1", `${long}\nAll of it.`)] }));
-    const scrolls = at.querySelector<HTMLElement>(".ask-scroll");
+  it("the conversation, with the question at its end, can be scrolled with the keyboard", async () => {
+    const at = await draw(view({ prompts: [wants("i1", "Send it?\nAll of it.")] }));
+    const scrolls = at.querySelector<HTMLElement>(".thread");
     expect(scrolls?.tabIndex).toBe(0);
-    expect(scrolls?.textContent).toBe("All of it.");
-    expect(scrolls?.querySelector("button")).toBeNull();
-    expect(at.querySelector(".ask-words")?.getAttribute("tabindex")).toBe("0");
-    const short = await draw(view({ prompts: [wants("i1", "Send it?")] }));
-    expect(short.querySelector("[tabindex]")).toBeNull();
+    expect(scrolls?.querySelector(".asking")?.textContent).toContain("All of it.");
   });
 
   it("shows an approval with its buttons, and keeps the box usable", async () => {
@@ -643,7 +635,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     expect(html).toContain("Post the update to #team");
     expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
-      html.indexOf('class="chat-foot"'),
+      html.indexOf('class="thread"'),
     );
     expect(html).toContain(">Yes<");
     expect(html).toContain(">No<");
@@ -677,7 +669,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
     expect(words).toContain(
-      "Change your profile? Time zone Asia/Kolkata Work ends Not set Change Don’t change",
+      "Change your profile? Not changed yet Time zone Asia/Kolkata Work ends Not set Don’t change Change",
     );
     // One with something this page does not know yet is said in the agent's own words, and any other
     // tool by its name too.
@@ -729,9 +721,16 @@ describe("chat", () => {
     expect(html).toContain("bob@example.com, carol@example.com");
     expect(html).toContain("Q4 update");
     // Every word of the full body is rendered with zero silent truncation.
-    expect(html).toContain(longBody);
+    for (const paragraph of longBody.split("\n\n")) expect(html).toContain(`<p>${paragraph}</p>`);
     expect(html).toContain("End of email.");
-    expect(html).toContain("<dt>HTML</dt><dd>No</dd>");
+    // Said only where it is not a mail like any other.
+    expect(html).not.toContain("<dt>HTML</dt>");
+    const { input } = gmailPrompt.call;
+    const marked = {
+      ...gmailPrompt,
+      call: { ...gmailPrompt.call, input: { ...input, is_html: true } },
+    };
+    expect(await chat({ prompts: [marked] })).toContain("<dt>HTML</dt><dd>Yes</dd>");
     expect(html).toContain("&quot;thread&quot;: 42");
 
     // When eve supplies a plain-language approval prompt, it is preserved cleanly.
@@ -760,7 +759,7 @@ describe("chat", () => {
     ]);
   });
 
-  it("renders multi-line askWords prompts with only the first line as heading and arguments once in ask-args", async () => {
+  it("renders multi-line askWords prompts with only the first line as heading and every argument once", async () => {
     const askWordsPrompt = {
       interactionId: "q-app-multiline",
       turnId: "t1",
@@ -786,18 +785,16 @@ describe("chat", () => {
       },
     } as const;
     const at = await draw(view({ prompts: [askWordsPrompt] }));
-    const words = at.querySelector(".ask-words") as HTMLElement;
-    expect(words.querySelector("h2")?.textContent).toBe("Send an email with Gmail?");
-    // Structured <dl class="ask-args"> already shows every argument, so no duplicate <p> line is rendered.
-    expect(at.querySelector(".ask p")).toBeNull();
-    const args = at.querySelector("dl.ask-args") as HTMLElement;
-    expect(args).not.toBeNull();
+    // The letter shows every argument, so the prompt's own lines are not there again.
+    const letter = at.querySelector(".letter") as HTMLElement;
+    expect(letter.getAttribute("aria-label")).toBe("Send an email with Gmail?");
+    expect(at.querySelector(".result-line")).toBeNull();
     expect(at.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
     expect(at.textContent?.match(/Line 1/g)).toHaveLength(1);
     expect(at.textContent?.match(/Line 2/g)).toHaveLength(1);
-    expect(args.textContent).toContain("Toada@example.com");
-    expect(args.textContent).toContain("SubjectHello");
-    expect(args.textContent).toContain("BodyLine 1\nLine 2");
+    expect(letter.textContent).toContain("To ada@example.com");
+    expect(letter.querySelector("h2")?.textContent).toBe("Hello");
+    expect(letter.querySelector(".letter-words")?.textContent).toBe("Line 1\nLine 2");
 
     // When title and prompt are both provided alongside structured args, the prompt body is still not duplicated.
     const withTitle = {
@@ -810,8 +807,10 @@ describe("chat", () => {
       },
     } as const;
     const titledAt = await draw(view({ prompts: [withTitle] }));
-    expect(titledAt.querySelector(".ask-words h2")?.textContent).toBe("Send an email with Gmail?");
-    expect(titledAt.querySelector(".ask-scroll p")).toBeNull();
+    expect(titledAt.querySelector(".letter")?.getAttribute("aria-label")).toBe(
+      "Send an email with Gmail?",
+    );
+    expect(titledAt.querySelector(".result-line")).toBeNull();
     expect(titledAt.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
 
     // If no structured input was provided, the prompt's remaining lines still appear so nobody approves blind.
@@ -821,8 +820,8 @@ describe("chat", () => {
       call: { ...askWordsPrompt.call, input: {} },
     } as const;
     const fallbackAt = await draw(view({ prompts: [noInput] }));
-    expect(fallbackAt.querySelector("dl.ask-args")).toBeNull();
-    expect(fallbackAt.querySelector(".ask-scroll p")?.textContent).toContain(
+    expect(fallbackAt.querySelector(".result-rows")).toBeNull();
+    expect(fallbackAt.querySelector(".result-line")?.textContent).toContain(
       "Recipient email: ada@example.com",
     );
   });
@@ -842,13 +841,14 @@ describe("chat", () => {
     const args = "Calendar id: c1\nEvent id: ev1";
     const ask = "Delete an event with Google Calendar?";
     const at = await draw(view({ prompts: [asked(`${ask}\n${named}\n\n${args}`)] }));
-    expect(at.querySelector(".ask-words h2")?.textContent).toBe(ask);
-    expect(at.querySelector(".ask-scroll p")?.textContent).toBe(named);
-    expect(at.querySelector("dl.ask-args")?.textContent).toContain("Event IDev1");
+    expect(at.querySelector(".asking .post")?.getAttribute("aria-label")).toBe(ask);
+    expect(at.querySelector(".asking h2")?.textContent).toBe("Team lunch");
+    expect(at.querySelector(".result-line")?.textContent).toBe("Google Calendar named c1 “Work”.");
+    expect(at.querySelector(".result-rows")?.textContent).toContain("Event IDev1");
 
     // A line break inside an argument is indented by the hub, so it never ends in an empty line.
     const written = await draw(view({ prompts: [asked(`${ask}\nText: ${named}\n  \n  ${args}`)] }));
-    expect(written.querySelector(".ask-scroll p")).toBeNull();
+    expect(written.querySelector(".result-line")).toBeNull();
   });
 
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
@@ -882,8 +882,8 @@ describe("chat", () => {
     const reconnect = await chat({
       messages: [sent, connectMessage("slack", "Slack", "needs_reconnect")],
     });
-    expect(reconnect).toContain("Sign in to Slack again to continue");
-    expect(reconnect).toContain("Reconnect");
+    expect(reconnect).toContain("Sign in to Slack");
+    expect(reconnect).toContain(">Sign in<");
     expect(reconnect).toContain("Not now");
 
     const readyCard = await chat({
@@ -2411,8 +2411,7 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
     expect(ownAnswer(at)).not.toBeNull();
     expect(at.textContent?.match(/used up/g)).toHaveLength(1);
-    expect(at.querySelector(".thread")?.textContent).not.toContain("Which year?");
-    expect(at.querySelector(".composer")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
+    expect(at.querySelector(".thread")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
   });
 
   it("sees what was put right outside the window once the person is back", async () => {
@@ -3007,7 +3006,7 @@ describe("who wrote what", () => {
       const view = { ...chat.eve.view, prompts: [{ interactionId: "i1", request }] };
       const { at } = await open({ ...chat.eve, view, respond });
       const box = at.querySelector("textarea") as HTMLTextAreaElement;
-      expect(box.placeholder).toBe("Or say what to do instead");
+      expect(box.placeholder).toBe("Or say what to change");
       await type(box, "Save it as a draft");
       await key(box, "Enter");
       // What it does there: test/mac-turn.test.ts.
@@ -3047,11 +3046,11 @@ describe("who wrote what", () => {
     const stale = new ClientError(409, JSON.stringify({ code: "not_asked" }));
     const { at } = await open({ view: { prompts: [prompt] }, respond: refuse(stale) });
     await press("button", "Yes", at);
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("This is no longer waiting.");
+    expect(at.querySelector(".asking")?.textContent).toContain("This is no longer waiting.");
     expect(named("button", "Yes", at)).toBeUndefined();
     const other = await open({ view: { prompts: [prompt] }, respond: refuse(new TypeError("x")) });
     await press("button", "Yes", other.at);
-    expect(other.at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(other.at.querySelector(".asking")?.textContent).toContain("Try again.");
     expect(named("button", "Yes", other.at)).toBeDefined();
   });
 
@@ -3076,7 +3075,7 @@ describe("who wrote what", () => {
       });
     await press("button", "Yes", at);
     await change({ error });
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(at.querySelector(".asking")?.textContent).toContain("Try again.");
     expect(at.querySelectorAll(".notice-line")).toHaveLength(0);
     // Away from the hub, going back to it is what helps.
     await change({ error: new TypeError("away") });
@@ -3377,9 +3376,9 @@ describe("beside the panel", () => {
       call: { name: "browser_open", input: { url, ask: true } },
     };
     const { at } = await open({ status: "busy", view: { prompts: [prompt] } });
-    expect(at.querySelector(".ask h2")?.textContent).toBe("Open this page?");
-    expect(at.querySelector(".ask p")?.textContent).toBe(url);
-    expect(at.querySelector(".ask")?.textContent).not.toContain("browser_open");
+    expect(at.querySelector(".asking h2")?.textContent).toBe("Open this page?");
+    expect(at.querySelector(".asking .result-line")?.textContent).toBe(url);
+    expect(at.querySelector(".asking")?.textContent).not.toContain("browser_open");
   });
 
   it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {
@@ -3468,20 +3467,6 @@ describe("beside the panel", () => {
     expect(named("button", "Watch", at)).toBeDefined();
     const over = await open({ messages: [clicking] }, <PanelProbe />);
     expect(named("button", "Watch", over.at)).toBeUndefined();
-  });
-
-  it("the mascot stands by the newest reply while no tool is open, and only then", async () => {
-    const said = (id: string, text: string) => ({
-      id,
-      role: "assistant",
-      parts: [{ type: "text", text }],
-    });
-    const messages = [said("1", "One."), said("2", "Two.")];
-    const { at } = await open({ messages }, <PanelProbe />);
-    expect(at.querySelectorAll(".line-mascot")).toHaveLength(1);
-    expect(at.querySelector(".line-mascot")?.closest("article")?.textContent).toContain("Two.");
-    await act(async () => panel.toggle());
-    expect(at.querySelector(".line-mascot")).toBeNull();
   });
 });
 
@@ -3645,7 +3630,7 @@ describe("what their own Claude or Codex asks", () => {
   const reply = (...parts: object[]) => ({ id: "a1", role: "assistant", parts });
   const asking = (...questions: object[]) =>
     reply(said("I looked."), ask("q1", WORDS, questions), said(WORDS));
-  const card = (at: ParentNode) => at.querySelector("form.pick") as HTMLElement | null;
+  const card = (at: ParentNode) => at.querySelector("form.choose") as HTMLElement | null;
   const mark = (at: ParentNode, label: string) =>
     [...at.querySelectorAll("label")]
       .find((row) => row.textContent?.startsWith(label))
@@ -4151,7 +4136,7 @@ describe("in-chat PageHeld browser recovery", () => {
     // Pick Claude on the Mac alongside the PageHeldCard.
     await pickSeat(at, "Our cloud", "Claude");
     expect(at.querySelector(".composer-seat")?.textContent).toBe("Claude");
-    expect(at.querySelectorAll("section.ask")).toHaveLength(1);
+    expect(at.querySelectorAll("section.needs-you")).toHaveLength(1);
 
     // Give back hands control back, sends to Claude, and on 409 shows FailureNotice with fallback.
     const giveBackBtn = named("button", "Give back", at) as HTMLElement;

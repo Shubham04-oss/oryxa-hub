@@ -816,7 +816,7 @@ describe("a job's question", () => {
     const look = () => act(async () => vi.advanceTimersByTimeAsync(700));
     /** What holds the question, and whether it takes the keyboard and the pointer. */
     const takes = (at: HTMLElement | null) => {
-      const holder = at?.querySelector(".ask")?.parentElement;
+      const holder = at?.querySelector(".result")?.parentElement;
       return [!holder?.inert, holder?.style.pointerEvents !== "none"];
     };
     jobs = [job()];

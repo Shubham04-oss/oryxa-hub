@@ -2,6 +2,7 @@
 // black with a silver edge, whoever has the job. A job that is done has the postmark on it.
 import type { ReactNode } from "react";
 import type { AgentView } from "../agents.tsx";
+import { datesIn } from "../data/settings.ts";
 import { type AgentState, Mascot } from "../ui.tsx";
 import { COMET } from "./comet.ts";
 
@@ -103,6 +104,33 @@ export function Postmark({ className = "postmark" }: { className?: string }) {
   );
 }
 
+/** The large one of a letter that went out, with the time and the day in its middle. */
+export function DatedPostmark({ at, zone }: { at: string; zone?: string }) {
+  const [time, day] = [Date.parse(at), datesIn(zone)];
+  return (
+    <svg
+      className="postmark dated press-in"
+      width="104"
+      height="62"
+      viewBox="0 0 104 62"
+      role="img"
+      aria-label={`Sent at ${day.time(time)}`}
+    >
+      <g strokeWidth="1.6">
+        <circle cx="72" cy="31" r="25" />
+        <circle cx="72" cy="31" r="19.5" />
+        <path d="M2 18q7-5 14 0t14 0 14 0M2 27q7-5 14 0t14 0 12 0M2 36q7-5 14 0t14 0 12 0M2 45q7-5 14 0t14 0 14 0" />
+      </g>
+      <text x="72" y="30">
+        {day.time(time)}
+      </text>
+      <text x="72" y="40" className="postmark-day">
+        {day.day(time).split(" ", 2).join(" ").toUpperCase()}
+      </text>
+    </svg>
+  );
+}
+
 /** Which agent it is. An `AgentView` is one. */
 export type StampOf = Pick<AgentView, "character" | "main">;
 
@@ -121,6 +149,8 @@ export function Stamp(props: {
   /** The thin silver line in the chief of staff's, where a large one stands for itself. */
   framed?: boolean;
   className?: string;
+  /** What else lies on it, such as a dated postmark. */
+  children?: ReactNode;
 }) {
   const { agent, size, state = "Idle" } = props;
   const tint = tintOf(agent, state);
@@ -146,6 +176,7 @@ export function Stamp(props: {
           />
         </svg>
       )}
+      {props.children}
     </Paper>
   );
 }

@@ -1,15 +1,19 @@
-// Questions the agent asks, with choices, as the design canvas draws them (Choice). Our cloud's agent
-// asks one, through eve. The person's own Claude or Codex asks one or more, which their next message
+// Questions the agent asks, with choices: tickets where each has one, else a card with a list for each
+// question. Our cloud's agent asks one, through eve. The person's own Claude or Codex asks one or more, which their next message
 // answers in plain words: nothing waits for them on the Mac, and the conversation holds it all.
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { EveMessage } from "eve/react";
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import type { Ticket } from "./data/inbox.ts";
 import { AgentText } from "./markdown.tsx";
+import { AskRow } from "./parts/cards.tsx";
+import { Stamp } from "./parts/stamp.tsx";
+import { areTickets, askOf, type TicketChoice, Tickets } from "./parts/ticket.tsx";
+import { Answering, AroundIt } from "./results/result.tsx";
 import { field, plural, type Row, YOU_DECIDE } from "./tool-row.tsx";
-import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon } from "./ui.tsx";
+import { type Answer, type AnswerState, Button, Closed, Icon } from "./ui.tsx";
 
 export type Ask = {
   question: string;
@@ -29,8 +33,7 @@ export type Said = { picked: readonly number[]; own: string };
 export type OnBox = { said?: readonly Said[]; onSaid(said: readonly Said[]): void };
 const NOTHING: Said = { picked: [], own: "" };
 
-/** Several questions, answered together. Nothing said means that the agent decides. */
-export function Questions(props: {
+type QuestionsProps = {
   asks: readonly Ask[];
   /** How option previews are formatted; HTML is always rendered as escaped text, never raw HTML. */
   previewFormat?: "markdown" | "html";
@@ -45,7 +48,87 @@ export function Questions(props: {
   onBox?: OnBox;
   state?: AnswerState;
   onAnswer(said?: readonly Said[]): void;
-}) {
+};
+
+/** Several questions, answered together. Nothing said means that the agent decides. */
+export function Questions(props: QuestionsProps) {
+  const [only, ...more] = props.asks;
+  const { options, many } = only ?? {};
+  if (options && !many && !more.length && areTickets(options))
+    return <ChooseTicket {...props} ask={only} choices={options} />;
+  return <Choose {...props} />;
+}
+
+/** The mark of whose question it is, where that is known. */
+function Asker() {
+  const { agent } = useContext(AroundIt);
+  return agent && <Stamp agent={agent} size="s" state="Needs you" />;
+}
+
+/** One of a few tickets, and the row that asks for the picked one. */
+function ChooseTicket(
+  props: QuestionsProps & { ask: Ask; choices: readonly (TicketChoice & { ticket: Ticket })[] },
+) {
+  const { ask, choices, state, onAnswer, onBox } = props;
+  const { agent } = useContext(AroundIt);
+  // The agent puts first what it would take.
+  const [given] = onBox?.said ?? props.initial ?? [];
+  const [at, setAt] = useState(given?.picked[0] ?? 0);
+  const { title, line, yes, no } = askOf(choices[at]);
+  const isOver = state === "sent" || state === "already";
+  const held = state === "sending" || props.waits;
+  return (
+    <div className="choose-ticket" aria-busy={state === "sending" || undefined}>
+      <Tickets
+        label={[ask.question, ask.line].filter(Boolean).join(" ")}
+        choices={choices}
+        picked={at}
+        onPick={
+          isOver
+            ? undefined
+            : (next) => {
+                setAt(next);
+                onBox?.onSaid([{ picked: [next], own: "" }]);
+              }
+        }
+      />
+      <AskRow
+        label={`${agent?.name ?? "Your agent"} asks you`}
+        title={title}
+        line={line}
+        stamp={<Asker />}
+      >
+        {isOver ? (
+          <Closed state={state} />
+        ) : (
+          <>
+            {!props.strict && (
+              <Button
+                size={36}
+                waiting={held}
+                onClick={() => onAnswer([{ picked: [], own: `${no}.` }])}
+              >
+                {no}
+              </Button>
+            )}
+            <Button
+              kind="do"
+              size={36}
+              waiting={held}
+              onClick={() => onAnswer([{ picked: [at], own: "" }])}
+            >
+              {yes}
+            </Button>
+          </>
+        )}
+      </AskRow>
+      <Answering state={state} />
+    </div>
+  );
+}
+
+/** Questions in words, each with a list of choices or a field. */
+function Choose(props: QuestionsProps) {
   const { asks, strict, previewFormat } = props;
   const [given, setGiven] = useState(props.onBox?.said ?? props.initial ?? []);
   const [focused, setFocused] = useState<Record<number, number>>({});
@@ -120,7 +203,7 @@ export function Questions(props: {
         aria-labelledby={many ? `${titleId} ${titleId}-any` : titleId}
       >
         <div className="pick-head">
-          <div className="ask-words">
+          <div className="pick-words-of">
             {header && <span className="pick-header">{header}</span>}
             <h2 id={titleId}>{question}</h2>
             {line && <p>{line}</p>}
@@ -180,7 +263,8 @@ export function Questions(props: {
   });
   return (
     <form
-      className="ask pick"
+      className="post choose"
+      data-open="true"
       aria-label="Your agent asks you"
       aria-busy={busy}
       onSubmit={(event) => {
@@ -188,31 +272,25 @@ export function Questions(props: {
         if (whole) props.onAnswer(said);
       }}
     >
-      {props.onBox ? <AskScroll>{all}</AskScroll> : all}
-      {props.state === "sent" || props.state === "already" ? (
-        <Closed state={props.state} />
-      ) : (
-        <div className="ask-buttons">
-          <Button type="submit" kind="do" waiting={!whole}>
-            Answer
-          </Button>
-          {!strict && (
-            <Button waiting={held} onClick={() => props.onAnswer()}>
-              You decide
+      <Asker />
+      <div className="choose-all">
+        {all}
+        {props.state === "sent" || props.state === "already" ? (
+          <Closed state={props.state} />
+        ) : (
+          <div className="result-acts">
+            {!strict && (
+              <Button size={36} waiting={held} onClick={() => props.onAnswer()}>
+                You decide
+              </Button>
+            )}
+            <Button type="submit" kind="do" size={36} waiting={!whole}>
+              Answer
             </Button>
-          )}
-        </div>
-      )}
-      {busy && (
-        <p className="caption" role="status">
-          Sending your answer
-        </p>
-      )}
-      {props.state === "failed" && (
-        <p className="error" role="alert">
-          Could not send your answer. Try again.
-        </p>
-      )}
+          </div>
+        )}
+        <Answering state={props.state} />
+      </div>
     </form>
   );
 }
@@ -267,8 +345,13 @@ export const inWords = (asks: readonly Ask[], said?: readonly Said[]) =>
 
 /** The row a message shows as when it is `inWords`, or none when the person wrote something else. */
 function rowOf(text: string, asks: readonly Ask[]): Row | undefined {
-  const row: Row = { says: "", live: false, stack: ["chat"], steps: [], openable: false };
-  const left = { ...row, says: "You left it to your agent" };
+  const row: Row = { says: "", live: false, steps: [], openable: false };
+  const its = { icon: "chat", you: true } as const;
+  const left = {
+    ...row,
+    says: "You left it to your agent",
+    steps: [{ ...its, id: "left", text: "You left it to your agent" }],
+  };
   if (text === YOU_DECIDE) return left;
   const answers = text.split("\n\n").map((answer) => answer.split("\n"));
   const whole =
@@ -279,12 +362,7 @@ function rowOf(text: string, asks: readonly Ask[]): Row | undefined {
     );
   if (!whole) return;
   if (answers.every(([, answer]) => answer === YOU_DECIDE)) return left;
-  const steps = answers.map(([text, meta], n) => ({
-    id: `${n}`,
-    icon: "chat" as const,
-    text,
-    meta,
-  }));
+  const steps = answers.map(([text, meta], n) => ({ ...its, id: `${n}`, text, meta }));
   return { ...row, says: `You answered ${plural(asks.length, "question")}`, steps, openable: true };
 }
 

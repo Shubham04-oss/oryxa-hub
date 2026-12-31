@@ -619,11 +619,17 @@
   -webkit-mask-image: linear-gradient(
     to right,
     transparent,
-    #000 8px,
-    #000 calc(100% - 24px),
+    black 8px,
+    black calc(100% - 24px),
     transparent
   );
-  mask-image: linear-gradient(to right, transparent, #000 8px, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8px,
+    black calc(100% - 24px),
+    transparent
+  );
 }
 
 .new-chat-stamps > button {

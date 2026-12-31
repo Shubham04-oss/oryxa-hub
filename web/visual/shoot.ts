@@ -14,7 +14,7 @@ import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
 import { type Given, hideFocus, prepare, styles } from "./page.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
-import { answer, linesOf, RIYA, usual, type World, world } from "./world.ts";
+import { answer, linesOf, RIYA, type World, world } from "./world.ts";
 
 const WEB = dirname(import.meta.dirname);
 const PICTURES = join(WEB, "../docs/redesign/pictures");

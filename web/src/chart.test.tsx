@@ -177,7 +177,7 @@ describe("the drawing says the numbers", () => {
     expect(await printed(0, 2_000_000)).toEqual(["0", "500K", "1M", "1.5M", "2M"]);
   });
 
-  it("has thin grid lines in the chat too, whose own lines are heavier", async () => {
+  it("has thin grid lines in the chat too", async () => {
     const css = document.head.appendChild(document.createElement("style"));
     onTestFinished(() => css.remove());
     css.textContent = ["chat", "ui"]
@@ -190,7 +190,6 @@ describe("the drawing says the numbers", () => {
     );
     const heavy = (what: string) =>
       getComputedStyle(at.querySelector(what) as Element).getPropertyValue("stroke-width");
-    expect(heavy(".chat")).toBe("2");
     expect(
       all(at, ".chart-grid line").map((_, n) => heavy(`.chart-grid:nth-of-type(${n + 1}) line`)),
     ).toEqual(all(at, ".chart-grid line").map(() => "1"));

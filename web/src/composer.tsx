@@ -64,15 +64,13 @@ export function Composer(props: {
   blocked: boolean;
   /** Not yet, as the one they picked can't answer or the chat catches up: they may write meanwhile. */
   waits?: boolean;
-  /** The question that waits for the person: the top of the box, which then keeps to one line. */
-  ask?: ReactNode;
 }) {
   const boxId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const { box, files, blocked } = props;
   const [refused, setRefused] = useState<readonly Refused[]>([]);
   const hasFiles = files.length + refused.length > 0;
-  const lines = useLines(box, props.draft, hasFiles, !!props.ask);
+  const lines = useLines(box, props.draft, hasFiles);
   const attach = async (picked: readonly File[]) => {
     const read = await Promise.all(picked.map(readFile));
     const parts: FilePart[] = [];
@@ -92,8 +90,6 @@ export function Composer(props: {
   const said = props.draft.trim() !== "" || files.length > 0;
   const ready = said && !blocked && !props.waits;
   const stops = props.canStop && !said;
-  // The question's own button may be called Send, and sends something else.
-  const sendName = props.ask ? "Send message" : "Send";
   const send = () => {
     if (!ready) return;
     setRefused([]);
@@ -129,9 +125,7 @@ export function Composer(props: {
         : [],
     );
   return (
-    // The question is not in the form: what is typed or pressed in it is no message.
     <div className="composer" data-drop={over !== undefined || undefined}>
-      {props.ask}
       <form
         className="composer-line"
         aria-label="Message"
@@ -210,7 +204,7 @@ export function Composer(props: {
             key={stops ? "stop" : "send"}
             type={stops ? "button" : "submit"}
             className={stops ? "composer-button stop" : "composer-button send"}
-            aria-label={stops ? "Stop" : sendName}
+            aria-label={stops ? "Stop" : "Send"}
             aria-disabled={stops ? undefined : !ready}
             data-waits={(said && !ready) || undefined}
             onClick={stops ? props.onStop : undefined}
@@ -436,7 +430,6 @@ function useLines(
   box: RefObject<HTMLTextAreaElement | null>,
   draft: string,
   hasFiles: boolean,
-  isAsked: boolean,
 ): number {
   const { step, ...room } = usePlan()?.writes ?? { step: 22, least: 9, most: 9, room: 0 };
   const most = linesIn({ step, ...room }, hasFiles ? TRAY : 0) * step;
@@ -448,8 +441,7 @@ function useLines(
     const layOut = () => {
       form.removeAttribute("data-tall");
       field.removeAttribute("data-more");
-      // Under a question it stays one line, or typing would move the buttons over it.
-      if (isAsked || !draft) return;
+      if (!draft) return;
       if (field.scrollHeight <= field.clientHeight + 2) return;
       form.setAttribute("data-tall", "");
       field.toggleAttribute("data-more", field.scrollHeight > most + 2);
@@ -464,6 +456,6 @@ function useLines(
     });
     watch.observe(form);
     return () => watch.disconnect();
-  }, [box, draft, isAsked, most]);
+  }, [box, draft, most]);
   return most;
 }

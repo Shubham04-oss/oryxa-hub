@@ -65,6 +65,13 @@ function fakeHub(routes: Record<string, unknown>) {
   });
   return sent;
 }
+/** What the card in front asks. */
+const asks = (at: ParentNode) => {
+  const card = at.querySelector(".post");
+  return card?.tagName === "FORM"
+    ? card.querySelector("h2")?.textContent
+    : card?.getAttribute("aria-label");
+};
 /** Stops the clock for this test, and gives what lets a second pass. */
 function holdTime() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -114,7 +121,7 @@ describe("the day", () => {
     routes["GET today"] = { ...quiet, waiting: [item] };
     await act(async () => named("button", "Try again", page)?.focus());
     await press("button", "Try again", page);
-    expect(page.textContent).toContain("Send an email with Gmail?");
+    expect(asks(page)).toBe("Send an email with Gmail?");
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Your day");
   });
 
@@ -335,7 +342,7 @@ describe("inbox", () => {
 
   it("asks what the chat asks, in full before its buttons, with how long it waited", async () => {
     const html = await render(view(ready({ open: [item], decided: [] })));
-    for (const words of ["To: grace@example.com", "Subject: Hi"]) {
+    for (const words of ["grace@example.com", ">Hi<"]) {
       expect(html).toContain(words);
       expect(html.lastIndexOf(words)).toBeLessThan(html.indexOf(">Send<"));
     }
@@ -509,7 +516,7 @@ describe("inbox", () => {
       const page = await draw(<Page />);
       routes[route] = data([{ ...item, id: "i3", prompt: "Delete everything?" }, item]);
       await act(async () => void dispatchEvent(new Event("focus")));
-      expect(page.querySelector(".ask h2")?.textContent).toBe("Send an email with Gmail?");
+      expect(asks(page)).toBe("Send an email with Gmail?");
       await press("button", "Send", page);
       expect(sent).toEqual([["POST inbox/i1", { optionId: "approve" }]]);
     }
@@ -538,7 +545,7 @@ describe("inbox", () => {
       fakeHub(routes);
       const page = await draw(<Page />);
       const count = () => page.querySelector(".needs-count")?.textContent;
-      const front = () => page.querySelector(".ask h2")?.textContent;
+      const front = () => asks(page);
       const again = () => act(async () => void dispatchEvent(new Event("focus")));
       await look();
       expect(count()).toBe("3");
@@ -577,7 +584,7 @@ describe("inbox", () => {
     expect(inView).not.toHaveBeenCalled();
     let shown: string | null | undefined;
     inView.mockImplementation(function (this: Element) {
-      shown = this.querySelector(".ask h2")?.textContent;
+      shown = asks(this) ?? undefined;
     });
     await press("button", "Delete everything?2 h", page);
     // The new one, not the one that was there when it was pressed.
@@ -598,7 +605,7 @@ describe("inbox", () => {
       routes["GET today"] = { ...quiet, waiting: others };
       await press("button", "Send", page);
       await press("button", way, page);
-      expect(page.querySelector(".ask h2")?.textContent).toBe(to);
+      expect(asks(page)).toBe(to);
     }
   });
 
@@ -609,12 +616,12 @@ describe("inbox", () => {
       const routes: Record<string, unknown> = { [route]: data([item, next]) };
       fakeHub(routes);
       const page = await draw(<Page />);
-      const held = () => page.querySelector(".ask")?.closest("[inert]") != null;
+      const held = () => page.querySelector(".post")?.closest("[inert]") != null;
       await look();
       expect(held()).toBe(false);
       routes[route] = data([next]);
       await act(async () => void dispatchEvent(new Event("focus")));
-      expect(page.querySelector(".ask h2")?.textContent).toBe("Delete everything?");
+      expect(asks(page)).toBe("Delete everything?");
       expect(held()).toBe(true);
       await look();
       expect(held()).toBe(false);
@@ -658,7 +665,7 @@ describe("inbox", () => {
       for (const items of [open.slice(1), [question], open]) {
         expect(held()).toBe(false);
         await read(items);
-        expect(page.querySelector(".ask h2")?.textContent).toBe("Which project first?");
+        expect(asks(page)).toBe("Which project first?");
         expect(held()).toBe(Page === InboxPage || items.length !== 2);
         // The keyboard is not where the pointer is, and may be in it.
         expect(deck()?.inert).toBeFalsy();
@@ -690,10 +697,10 @@ describe("inbox", () => {
       const routes: Record<string, unknown> = {};
       fakeHub(routes);
       const page = await draw(<Page />);
-      expect(page.textContent).not.toContain("Send an email with Gmail?");
+      expect(asks(page)).toBeUndefined();
       routes[route] = data([item]);
       await act(async () => void dispatchEvent(new Event("focus")));
-      expect(page.textContent).toContain("Send an email with Gmail?");
+      expect(asks(page)).toBe("Send an email with Gmail?");
     }
   });
 
