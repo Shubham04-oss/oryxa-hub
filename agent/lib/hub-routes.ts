@@ -28,6 +28,7 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
+import { checkJobs, checkJobsSoon, handOverAll, jobIn, jobsOf } from "#lib/job.ts";
 import {
   browsesAt,
   deliver,
@@ -190,6 +191,12 @@ async function chatOut(person: Person, id: string) {
     ...(row.main && { earlier: row.past_sessions }),
   };
 }
+
+/** The chat that asked is only there for a job, which the web app's own lists go by. */
+const ofJob = <Row extends { askedIn: string | null }>({ askedIn, ...row }: Row) => ({
+  ...row,
+  ...(askedIn && { askedIn }),
+});
 
 const conversationId = (param: string | undefined): string => {
   // The web app's ids are lowercase uuids; anything else is no conversation.
@@ -904,8 +911,8 @@ export function hubHandlers(
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
-        waiting,
-        working,
+        waiting: waiting.map(ofJob),
+        working: working.map(ofJob),
         unseen,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
@@ -992,8 +999,23 @@ export function hubHandlers(
       });
     }),
 
-    conversation: route(async (_request, person, { params }) => {
-      return answer(200, { conversation: await chatOut(person, conversationId(params.id)) });
+    conversation: route(async (_request, person, { params, waitUntil }) => {
+      const id = conversationId(params.id);
+      const chat = await chatOut(person, id);
+      const job = await transaction(person, (query) => jobIn(query, id));
+      waitUntil(checkJobs(person));
+      return answer(200, { conversation: { ...chat, ...job } });
+    }),
+
+    /** What this chat asked for, each with how it stands. */
+    jobs: route(async (_request, person, { params, waitUntil }) => {
+      const id = conversationId(params.id);
+      const [row] = await transaction(person, (query) =>
+        query("select 1 from conversation where id = $1", [id]),
+      );
+      if (!row) throw conversationNotFound();
+      waitUntil(checkJobs(person));
+      return answer(200, { jobs: await jobsOf(person, id) });
     }),
 
     /** Before each message: starts the conversation with its agent, or marks it active. */
@@ -1179,7 +1201,9 @@ export function hubHandlers(
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
       const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
-      context.waitUntil(tellReminder(person));
+      // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
+      context.waitUntil(tellReminder(person).finally(() => handOverAll(person)));
+      checkJobsSoon(person);
       return new Response(line, {
         headers: {
           ...EVENT_STREAM,

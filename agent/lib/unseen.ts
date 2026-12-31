@@ -17,8 +17,8 @@ export const turnBegan = (person: Person, session: string) =>
 
 /**
  * Keeps how a turn ended, and whether that took long enough to tell of it: a minute, without what it
- * waited for an answer. What the hub `posted` counts too: a reminder, what a clock began, as nobody was
- * there, or the rest of a reply, which took longer, as a Mac is called asleep only after one.
+ * waited for an answer. What the hub `posted` counts too: a reminder, what a clock or the end of a job began,
+ * as nobody was there, or the rest of a reply, which took longer, as a Mac is called asleep only after one.
  */
 // ponytail: the wait for a sign-in counts as work, as the Inbox, which knows the waits, has none.
 export const turnEnded = (

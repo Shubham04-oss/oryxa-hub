@@ -11,6 +11,7 @@ import type { Session } from "eve/sessions";
 import { sharedIn, withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { refuse } from "#lib/auth-routes.ts";
 import { eventId } from "#lib/events.ts";
 import {
   chatOf,
@@ -22,8 +23,9 @@ import {
   sessionOf,
 } from "#lib/hub-routes.ts";
 import { answerAsk, putBack } from "#lib/inbox.ts";
+import { textIn } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
-import { awaited, stoppedNotes, viewOf } from "#lib/session-view.ts";
+import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { newsFor } from "#lib/shared-chat.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
@@ -96,6 +98,9 @@ async function refusal(request: Request, caller: EveAuthResult): Promise<Respons
  * the Mac app puts its key on a message alone, and that one item is answered once.
  */
 const ANSWERS_HEADER = "x-oryxa-answers";
+
+/** To a message that begins as only the hub's do. */
+const NOT_THEIRS = "A message can't begin like that.";
 
 /** To an answer that nothing waits for, say to a card that a stop has just closed. */
 const NOT_ASKED = {
@@ -295,9 +300,12 @@ const base = eveChannel({
   uploadPolicy: { maxBytes: VM_MAX_WRITE_BYTES },
   // Every new message comes through here. Reading a conversation, stopping a turn and answering
   // a genuinely open interaction on a running turn still work while the agent is off or the Mac away.
-  async onMessage(ctx) {
+  async onMessage(ctx, message) {
     const caller = defaultEveAuth(ctx);
     await refuseMessage(ctx.eve.request, caller);
+    // The page would not draw it, and their agent would take it for the hub's.
+    const text = typeof message === "string" ? message : textIn(message);
+    if (text.startsWith(FROM_JOB)) throw refuse(400, "invalid_message", NOT_THEIRS);
     return withNews(caller);
   },
 });

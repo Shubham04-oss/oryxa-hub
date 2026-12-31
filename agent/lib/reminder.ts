@@ -146,7 +146,7 @@ export async function scheduleChat(
       type: "conversation.started",
       data: { conversation: id },
     });
-  return chat;
+  return { ...chat, id };
 }
 
 /**

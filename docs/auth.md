@@ -317,6 +317,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - A connected app's tool follows its kind, from the hub's own list (section 3.8), never from what the
   app's server says it is: reading never asks, a change follows the level, and what reaches other
   people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
+- A turn in which the hub tells a chat what came of its jobs (ORY-432) may only look: the agent's own policy
+  (`tellsOnly`) refuses every other tool by its name, those that ask for no approval too, as a result can quote
+  anything. The hub's mark for such a turn is on its caller, never in the text.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
   `send` calls even on `do_anything`), instructing the agent to say in its answer what needs

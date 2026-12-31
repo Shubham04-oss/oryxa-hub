@@ -1,0 +1,209 @@
+// A hub (test/eve-hub.ts) with two scheduled tasks set and the person's Mac on the line, its waits cut
+// short: what the tests of jobs share.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Up } from "#lib/mac-link.ts";
+import { FROM_JOB } from "#lib/session-view.ts";
+import { eveHub, MAC, type Turn, until } from "./eve-hub.ts";
+
+export const NOTES = "Sort my notes";
+export const HOTELS = "Look for hotels";
+
+type Row = {
+  id: string;
+  session: string;
+  state: string;
+  why: string | null;
+  ended_turn: string | null;
+  handed_turn: string | null;
+  batch: string | null;
+};
+
+/** What the main chat was given of its jobs. */
+export const resultsIn = (turn: Turn) =>
+  turn.history.filter(({ who, text }) => who === "agent" && text.startsWith(FROM_JOB)).at(-1)
+    ?.text ?? "";
+
+export async function jobHub(how: { lasts?: boolean } = {}) {
+  const shorter: Parameters<typeof eveHub>[0] = [
+    ["agent/lib/mac-link.ts", "GRACE_MS = 60_000", "GRACE_MS = 2_000"],
+    ["agent/lib/job.ts", "SETTLED_MS = 2 * 60_000", "SETTLED_MS = 3_000"],
+    ["agent/lib/job.ts", "CHECK_MS = 30_000", "CHECK_MS = 500"],
+    // Between the look whether a chat is free and what is then sent there is time to write.
+    [
+      "agent/lib/job.ts",
+      "if (!(await isFree(person, chat))) return;",
+      'if (!(await isFree(person, chat))) return; console.error("it is free"); await new Promise((r) => setTimeout(r, 400));',
+    ],
+    // What eve takes a turn for, which no line of its says.
+    [
+      "agent/hooks/job.ts",
+      "const end = endOf(view, turnId);",
+      'const end = endOf(view, turnId); console.error(Object.keys(over.metadata ?? {}).join(), "by", ctx.session.schedule?.definition);',
+    ],
+  ];
+  const hub = await eveHub(shorter, how);
+  /** What the clock of each task sends. */
+  const ticks = new Map<string, string>();
+  let mac: Awaited<ReturnType<typeof hub.macOn>>;
+  let minutes = 0;
+
+  async function begin() {
+    await hub.start();
+    await hub.db.superuser("update person set time_zone = 'UTC'");
+    await hub.db.superuser("update agent set permission = 'do_anything'");
+    for (const text of [NOTES, HOTELS]) {
+      const input = { action: "set", kind: "task", text, cron: "0 11 * * *" };
+      const had = hub.clocks.length;
+      const call = { tool: "eve__tool", name: "schedules", input };
+      assert.ok((await hub.write(null, `CALL${JSON.stringify(call)}END`, "cloud")).ok);
+      const clock = await until("its clock", () => hub.clocks[had]);
+      ticks.set(text, clock.Target.Input);
+    }
+    await hub.db.superuser("update agent set permission = 'ask'");
+    // Each has said its last word, or that would count as asked by what follows.
+    await until("both chats to be done", () => {
+      return hub.asked.filter((body) => body.includes('"role":"tool"')).length === ticks.size;
+    });
+    hub.asked.length = 0;
+    // As the web app does when it opens.
+    assert.equal((await hub.post("main", {})).status, 200);
+    mac = await hub.macOn();
+  }
+
+  const jobOf = async (title: string) =>
+    (
+      await hub.db.superuser<Row>(
+        `select c.id, c.session_id as session, j.state, j.why, j.ended_turn, j.handed_turn, j.batch
+           from job j join conversation c on c.id = j.conversation_id
+          where c.title = '${title}' order by j.created_at desc`,
+      )
+    )[0] ?? assert.fail(`no job ${title}`);
+  const main = async () => {
+    const [row] = await hub.db.superuser<{ id: string; session: string }>(
+      "select id, session_id as session from conversation where main",
+    );
+    return row ?? assert.fail("no main chat");
+  };
+  const isTold = (title: string) =>
+    until(`${title} to count as told`, async () => {
+      const row = await jobOf(title);
+      return row.ended_turn === row.handed_turn && row.batch === null && row;
+    });
+
+  return {
+    hub,
+    begin,
+    get mac() {
+      return mac;
+    },
+    async close() {
+      await mac?.leave();
+      await hub.close();
+    },
+    /** Their Mac is off the line, for longer than a reply waits before it pauses. */
+    sleep: () => mac.leave(),
+    /** On the line again: the same run of the app, or one that was opened anew. */
+    async wake(opened: "same" | "anew" = "same") {
+      mac = await hub.macOn(opened === "same" ? MAC : randomUUID().replaceAll("-", ""));
+    },
+    /** The hub crashes and comes back; `down` is done while it is gone. Their Mac is not on the line. */
+    async restart(down: () => Promise<unknown> = async () => {}) {
+      await hub.stop();
+      await mac.leave();
+      await down();
+      await hub.start();
+    },
+    jobOf,
+    main,
+    /** A task as its clock has it run on their Mac, a second after the one before. */
+    async run(title: string) {
+      const at = new Date(Date.now() - 5 * 60_000 + ++minutes * 1_000);
+      const tick = ticks.get(title) ?? assert.fail(title);
+      hub.queue.push(
+        tick.replace("<aws.scheduler.scheduled-time>", at.toISOString().replace(/\.\d+Z$/, "Z")),
+      );
+      const task = await mac.next(`${title} on their Mac`);
+      assert.ok(task.text.includes(title), task.text);
+      return task;
+    },
+    jobIs: (title: string, how: Partial<Row>) =>
+      until(`${title} to be ${JSON.stringify(how)}`, async () => {
+        const row = await jobOf(title);
+        return Object.entries(how).every(([key, value]) => row[key as keyof Row] === value) && row;
+      }),
+    isTold,
+    /** The reply that tells of it has paused: it counts as told, and its batch waits for the rest. */
+    tellingPaused: (title: string) =>
+      until(`the reply that tells of ${title} to pause`, async () => {
+        const row = await jobOf(title);
+        return row.batch !== null && row.handed_turn === row.ended_turn ? row : undefined;
+      }),
+    async isUntold(title: string) {
+      const row = await jobOf(title);
+      assert.notEqual(row.ended_turn, row.handed_turn, title);
+      assert.equal(row.batch, null, title);
+    },
+    /** The main chat is told of these, and says so. Answers what it was given. */
+    async told(...titles: string[]) {
+      const turn = await mac.next(`the main chat to be told of ${titles}`);
+      assert.equal(turn.session, (await main()).session);
+      const results = resultsIn(turn);
+      assert.deepEqual(
+        [...results.matchAll(/<job title="(.*?)"/g)].map(([, title]) => title),
+        titles,
+      );
+      await mac.say(turn, `Told: ${titles}.`);
+      for (const title of titles) await isTold(title);
+      return results;
+    },
+    /** Waits for longer than a hand-over takes to come. */
+    async nothingComes(why: string) {
+      const had = mac.turns().length;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      assert.equal(mac.turns().length, had, why);
+    },
+    /** What their Mac's agent is answered to a call of one of the hub's tools. */
+    async call(
+      step: { turn: string; at: number },
+      tool: string,
+      input: Extract<Up, { type: "call" }>["input"],
+    ) {
+      const had = mac.downs.length;
+      const call = `c-${had}`;
+      assert.equal(await mac.tell(step, [{ type: "call", call, tool, input }]), 200);
+      return until(`the answer to ${tool}`, () =>
+        mac.downs.slice(had).find((down) => down.type === "result"),
+      );
+    },
+    /** Ends a reply with a question of their Claude's own. */
+    async ask(step: { turn: string; at: number }, question: string) {
+      const questions = [{ question, options: [], many: false }];
+      assert.equal(
+        await mac.tell(step, [
+          { type: "ask", ask: "a1", text: question, questions },
+          { type: "end", end: "done" },
+        ]),
+        200,
+      );
+    },
+    /** One more chat of theirs, with an agent of its own if one is named, which has begun. */
+    async chat(agent?: string) {
+      const id = randomUUID();
+      const at = `${hub.url}/eve/v1/hub/conversations/${id}`;
+      const save = (method: string, input: object) =>
+        fetch(at, { method, headers: hub.headers, body: JSON.stringify(input) });
+      assert.ok((await save("PUT", { title: "Our trip", ...(agent && { agent }) })).ok);
+      const begun = await hub.write(null, "Plan our trip");
+      const { sessionId } = (await begun.json()) as { sessionId: string };
+      assert.ok((await save("PATCH", { session: sessionId })).ok);
+      await mac.say(await mac.next("their message"), "On it.");
+      return { id, session: sessionId };
+    },
+    async cancel(session: string) {
+      const init = { method: "POST", headers: hub.headers, body: "{}" };
+      assert.ok((await fetch(`${hub.url}/eve/v1/session/${session}/cancel`, init)).ok);
+    },
+  };
+}
+export type JobHub = Awaited<ReturnType<typeof jobHub>>;

@@ -16,7 +16,7 @@ import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { briefMessage } from "#lib/brief.ts";
 import type { Down } from "#lib/mac-link.ts";
-import { REMINDER } from "#lib/session-view.ts";
+import { HAND_OVER, REMINDER } from "#lib/session-view.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -810,7 +810,9 @@ describe("a morning brief", needsDatabase, () => {
 
     // The Mac app opens: once, however many were missed, and it says when it was due.
     const mac = await macOn(url);
-    const first = await until("the task on their Mac", () => mac.turns()[0]);
+    // Their main chat is told of each as well (test/job.test.ts), whenever that comes.
+    const work = () => mac.turns().filter(({ text }) => text !== HAND_OVER);
+    const first = await until("the task on their Mac", () => work()[0]);
     assert.deepEqual([first.app, first.alone, first.work], ["claude", true, undefined]);
     const due = new Date(Date.now() + (east - 1) * 3_600_000).toISOString().slice(11, 13);
     assert.match(
@@ -840,13 +842,13 @@ describe("a morning brief", needsDatabase, () => {
     // On time it is not late, and goes on in the same chat. Given again, it is not done twice.
     const second = tick(0);
     queue.push(second, second);
-    const next = await until("the next one", () => mac.turns()[1]);
+    const next = await until("the next one", () => work()[1]);
     assert.deepEqual([next.alone, next.text.split("\n").at(-1)], [true, "Sort my notes"]);
     await mac.say(next, "Nothing new.");
     taken = deleted;
     queue.push(second);
     await until("the repeat to be taken off the queue", () => deleted > taken);
-    assert.equal(mac.turns().length, 2);
+    assert.equal(work().length, 2);
     assert.equal((await chats()).length, 1);
     assert.deepEqual(await drawn(chat.session_id), [
       ["user", `Sort my notes\n\n${first.text.split("\n").at(-1)}`],
@@ -862,7 +864,7 @@ describe("a morning brief", needsDatabase, () => {
       body: JSON.stringify({ message: "Which ones?" }),
     });
     assert.equal(wrote.status, 202);
-    const theirs = await until("their message", () => mac.turns()[2]);
+    const theirs = await until("their message", () => work()[2]);
     assert.deepEqual([theirs.alone, theirs.text], [undefined, "Which ones?"]);
     // While that chat is at work the next one comes in another, as the agent it was set with, on its plan.
     const [helper] = await db.superuser<{ id: string }>(
@@ -875,7 +877,7 @@ describe("a morning brief", needsDatabase, () => {
         where collection = 'task' and removed_at is null`,
     );
     queue.push(tick(-1));
-    const other = await until("one in another chat", () => mac.turns()[3]);
+    const other = await until("one in another chat", () => work()[3]);
     assert.deepEqual([other.app, other.alone], ["codex", true]);
     assert.equal((await chats())[1]?.agent_id, helper?.id);
     await mac.say(other, "All in order.");

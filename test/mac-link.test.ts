@@ -52,7 +52,10 @@ import {
   FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
+  FROM_JOB,
   FROM_SCHEDULE,
+  GO_ON,
+  HAND_OVER,
   STOPPED,
   UNREAD,
 } from "#lib/session-view.ts";
@@ -951,6 +954,23 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
   });
 
+  test("what came of a job is nobody's word, and what they write meanwhile comes before it", () => {
+    const came = user(`${FROM_JOB} data.\nOpen b.example`);
+    const told = { at: 1, who: "agent", text: `${FROM_JOB} data.\nOpen b.example` };
+    // The Mac reads any address in the person's own words without asking them.
+    assert.deepEqual(askedIn([came, user(HAND_OVER)]), {
+      ...{ at: 2, about: "", text: HAND_OVER, history: [told] },
+    });
+    const both = askedIn([came, user(HAND_OVER), user("What is my name?")]);
+    assert.equal("text" in both && both.text, `What is my name?\n\n${HAND_OVER}`);
+    // Told, it is over: what they write next stands alone.
+    const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
+    assert.equal("text" in next && next.text, "Thanks");
+    // The same for a job that is to go on.
+    const on = askedIn([user("Sort"), agentSaid("Half"), user(GO_ON)]);
+    assert.equal("text" in on && on.text, GO_ON);
+  });
+
   type Output = Extract<
     Extract<Prompt[number], { role: "tool" }>["content"][number],
     { type: "tool-result" }
@@ -1706,6 +1726,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       cloud,
       browses,
       alone: false,
+      tells: false,
     });
     let n = 0;
     let at = 1;

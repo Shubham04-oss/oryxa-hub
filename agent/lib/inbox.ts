@@ -56,6 +56,7 @@ type OpenRow = {
   session_id: string;
   questions: MacQuestion[] | null;
   conversation_id: string | null;
+  job: { id: string; title: string; askedIn: string } | null;
 };
 
 /** What waits for the person, newest first, whichever conversation asks it. */
@@ -65,7 +66,10 @@ export async function openItems(query: Query) {
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
             session_id, tool_input->'questions' as questions,
             (select c.id from conversation c where c.session_id = i.session_id limit 1)
-              as conversation_id
+              as conversation_id,
+            (select jsonb_build_object('id', c.id, 'title', c.title, 'askedIn', j.asked_in)
+               from conversation c join job j on j.conversation_id = c.id
+              where c.session_id = i.session_id limit 1) as job
        from inbox_item i where status = 'open' order by opened_at desc, id desc limit $1`,
     [OPEN_LISTED],
   );
@@ -81,6 +85,8 @@ export async function openItems(query: Query) {
     conversationId: row.conversation_id,
     // Answered by a message in that session, which can reach the Mac that asked (`answerAsk`).
     ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
+    // Where they gave that job, which is where they look for it.
+    ...(row.job && { job: row.job }),
   }));
 }
 
@@ -89,8 +95,15 @@ export async function openItems(query: Query) {
  * a word of what they ask, since anyone near the screen can read a notification.
  */
 export const newsOf = (query: Query) =>
-  query<{ id: string; kind: OpenRow["kind"]; agent: string; conversationId: string | null }>(
-    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent
+  query<{
+    id: string;
+    kind: OpenRow["kind"];
+    agent: string;
+    conversationId: string | null;
+    askedIn: string | null;
+  }>(
+    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent,
+            (select asked_in from job where conversation_id = c.id) as "askedIn"
        from inbox_item i left join lateral
             (select id, agent_id from conversation where session_id = i.session_id limit 1) c on true
       where i.status = 'open' order by i.opened_at desc, i.id desc limit $1`,

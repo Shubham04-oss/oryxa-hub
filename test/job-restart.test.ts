@@ -1,0 +1,162 @@
+// Jobs over a hub that goes down, and the check that finds the ones where nothing goes on (ORY-432). As
+// test/job.test.ts, with which it could be one file: apart, they run side by side.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, describe, test } from "node:test";
+import { until } from "./eve-hub.ts";
+import { needsDatabase } from "./hub-db.ts";
+import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
+
+describe("jobs and a hub that goes down", needsDatabase, () => {
+  let jobs: JobHub;
+  before(async () => {
+    jobs = await jobHub({ lasts: true });
+    await jobs.begin();
+  });
+  after(() => jobs?.close());
+  const it = (name: string, run: () => Promise<void>) =>
+    test(name, async (t) => {
+      t.after(() => t.passed || console.error(jobs.hub.printed()));
+      await run();
+    });
+  const sql = (text: string) => jobs.hub.db.superuser(text);
+
+  it("one that was on its way, or was told, comes no second time", async () => {
+    await jobs.mac.say(await jobs.run(NOTES), "Sorted 12 notes.");
+    const turn = await jobs.mac.next("the main chat to be told");
+    const { batch } = await jobs.jobOf(NOTES);
+    await jobs.restart();
+    await jobs.wake();
+    // eve goes on with that turn by itself.
+    const again = await jobs.mac.next("the step again");
+    assert.equal(again.turn, turn.turn);
+    await jobs.mac.say(again, "Your notes are sorted.");
+    await jobs.isTold(NOTES);
+
+    // Down between the end of that reply and the mark for it.
+    await jobs.restart(() => sql(`update job set handed_turn = null, batch = '${batch}'`));
+    await jobs.wake();
+    await jobs.isTold(NOTES);
+    await jobs.nothingComes("they were told in that reply");
+
+    // Down between the mark and the message, which goes out now with the same id.
+    const next = randomUUID();
+    await jobs.restart(() => sql(`update job set handed_turn = null, batch = '${next}'`));
+    await jobs.wake();
+    const sent = await jobs.mac.next("the main chat to be told");
+    assert.match(resultsIn(sent), /Sorted 12 notes\./);
+    assert.equal((await jobs.jobOf(NOTES)).batch, next);
+    await jobs.mac.say(sent, "Your notes are sorted.");
+    await jobs.isTold(NOTES);
+  });
+
+  it("the check finds an end that was missed, and one where nothing goes on", async () => {
+    await jobs.mac.say(await jobs.run(NOTES), "Sorted 13 notes.");
+    await jobs.told(NOTES);
+    await jobs.mac.say(await jobs.run(HOTELS), "Three hotels.");
+    await jobs.told(HOTELS);
+    const notes = await jobs.jobOf(NOTES);
+    await jobs.restart(async () => {
+      await sql("update job set state = 'working', heard_at = now() - interval '2 hours'");
+      const missed = "ended_turn = null, handed_turn = null";
+      await sql(`update job set ${missed} where conversation_id = '${notes.id}'`);
+      // eve knows of no other turn of it: the hub was gone before that began.
+    });
+    const chat = await jobs.main();
+    // Nothing was heard of them for more than an hour.
+    const listed = await jobs.hub.read<{ jobs: object[] }>(`conversations/${chat.id}/jobs`);
+    assert.partialDeepStrictEqual(
+      listed.jobs.map((one) => (one as { quiet?: true }).quiet),
+      [true, true],
+    );
+    await until("both to be found", async () => {
+      await jobs.hub.read(`conversations/${chat.id}/jobs`);
+      return (await jobs.jobOf(HOTELS)).state === "failed";
+    });
+    assert.partialDeepStrictEqual(await jobs.jobOf(NOTES), {
+      ...{ state: "done", why: null, ended_turn: notes.ended_turn },
+    });
+    assert.partialDeepStrictEqual(await jobs.jobOf(HOTELS), { state: "failed", why: "error" });
+    await jobs.wake();
+    const results = await jobs.told(NOTES, HOTELS);
+    assert.match(results, /ended="done">\nSorted 13 notes\.\n/);
+    assert.match(results, /ended="could not finish: something went wrong">\nIt left no words\.\n/);
+  });
+
+  it("a paused one ends when its app was opened anew, or its Mac stays away for a day", async () => {
+    const half = [{ type: "text", text: "Half of them" }] as const;
+    await jobs.mac.tell(await jobs.run(NOTES), [...half]);
+    await jobs.sleep();
+    await jobs.jobIs(NOTES, { state: "paused" });
+    await jobs.restart();
+    await jobs.wake("anew");
+    await jobs.jobIs(NOTES, { state: "failed", why: "mac_closed" });
+    assert.match(await jobs.told(NOTES), /the Mac app was closed">\nHalf of them\n/);
+
+    await jobs.mac.tell(await jobs.run(NOTES), [...half]);
+    await jobs.sleep();
+    await jobs.jobIs(NOTES, { state: "paused" });
+    const { id } = await jobs.main();
+    const look = () => jobs.hub.read(`conversations/${id}/jobs`);
+    // Under a day it is waited for.
+    await sql("update job set heard_at = now() - interval '23 hours' where state = 'paused'");
+    await look();
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await jobs.jobIs(NOTES, { state: "paused" });
+    await sql("update job set heard_at = now() - interval '25 hours' where state = 'paused'");
+    await look();
+    await jobs.jobIs(NOTES, { state: "failed", why: "mac_away" });
+    await jobs.wake("anew");
+    assert.match(await jobs.told(NOTES), /their Mac was away for over a day">\nHalf of them\n/);
+  });
+
+  it("after an upgrade of eve the main chat hears of what broke off, and of another chat's", async () => {
+    // As if another version had begun all that is there.
+    const upgrade = () =>
+      jobs.hub.world(
+        `update workflow.workflow_runs set attributes = attributes || '{"$eve.version": "1.0.0"}'`,
+      );
+    await jobs.mac.say(await jobs.run(NOTES), "Sorted 14 notes.");
+    const turn = await jobs.mac.next("the main chat to be told");
+    const { batch } = await jobs.jobOf(NOTES);
+    await jobs.mac.say(turn, "Your notes are sorted.");
+    await jobs.isTold(NOTES);
+    // Down between the end of that reply, which was in the session before, and the mark for it.
+    await jobs.restart(async () => {
+      await upgrade();
+      await sql(
+        `update job set handed_turn = null, batch = '${batch}' where ended_turn is not null`,
+      );
+    });
+    const before = await jobs.main();
+    await jobs.wake();
+    await jobs.isTold(NOTES);
+    await jobs.nothingComes("they were told in that reply");
+
+    const trip = await jobs.chat();
+    await jobs.mac.say(await jobs.run(HOTELS), "Four hotels.");
+    const told = await jobs.mac.next("the main chat to be told");
+    await jobs.run(NOTES);
+    await jobs.restart(async () => {
+      await upgrade();
+      await sql(`update job set asked_in = '${trip.id}' where state = 'done'`);
+    });
+    await jobs.wake();
+    await jobs.jobIs(NOTES, { state: "failed", why: "updated" });
+    const chat = await jobs.main();
+    assert.equal(chat.id, before.id);
+    assert.notEqual(chat.session, told.session);
+    // In one message or in two, as the end of the one is found a moment after the other is told.
+    let given = "";
+    while (!/Sort my notes/.test(given) || !/Look for hotels/.test(given)) {
+      const next = await jobs.mac.next("the main chat to be told of both");
+      assert.equal(next.session, (await jobs.main()).session);
+      given += resultsIn(next);
+      await jobs.mac.say(next, "Told.");
+    }
+    assert.match(given, /<job title="Look for hotels" ended="done">\nFour hotels\./);
+    assert.match(given, /<job title="Sort my notes" ended="could not finish: the hub was updated/);
+    for (const title of [NOTES, HOTELS]) await jobs.isTold(title);
+    await jobs.nothingComes("both were told");
+  });
+});
