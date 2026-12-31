@@ -45,7 +45,6 @@ import {
   deliver,
   deliverPage,
   isLive,
-  JOB_SEATS,
   lookupPromptClosed,
   MAC_KEY,
   openLink,
@@ -53,13 +52,15 @@ import {
   pageBody,
   promptClosedBody,
   SEATS,
+  type Seat,
   strangers,
-  takesPrompts,
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
+import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
 import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
@@ -106,9 +107,11 @@ export type AgentRow = {
   permission: "ask" | "do_anything";
   run_mode: "cloud" | "hybrid" | "local";
   paused: boolean;
+  /** Which of the app's six characters they picked for it; null where nobody has. */
+  look: number | null;
 };
 const AGENT_COLUMNS =
-  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused";
+  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused, look";
 
 type ProfileRow = {
   name: string;
@@ -181,6 +184,7 @@ const agentOut = (row: AgentRow) => ({
   runMode: row.run_mode,
   // Never "working": the web app reads this too seldom to hear the end of it, so the frame says that.
   state: row.paused ? "paused" : "idle",
+  look: row.look,
 });
 
 const agentId = (param: string | undefined): string => {
@@ -216,10 +220,16 @@ const ofJob = <Row extends { askedIn: string | null }>({ askedIn, ...row }: Row)
   ...(askedIn && { askedIn }),
 });
 /** What the person's own screen says of work that goes on. No notification reads it (web/src/notify.ts). */
-const workOut = ({ title, progress, ...row }: Awaited<ReturnType<typeof workingOf>>[number]) => ({
+const workOut = ({
+  title,
+  progress,
+  computer,
+  ...row
+}: Awaited<ReturnType<typeof workingOf>>[number]) => ({
   ...ofJob(row),
   ...(title && { title }),
   ...(progress && { progress }),
+  ...(computer && { computer }),
 });
 
 const conversationId = (param: string | undefined): string => {
@@ -237,9 +247,8 @@ export function agentChange(input: Record<string, unknown>): AgentChange {
   const bad = (message = "The hub does not take that change.") =>
     refuse(400, "invalid_change", message);
   // A key the hub does not know is refused, so a typo is never a silent no-op.
-  if (!strictKeys(input, ["name", "job", "instructions", "permission", "runMode", "state"])) {
-    throw bad();
-  }
+  const known = ["name", "job", "instructions", "permission", "runMode", "state", "look"];
+  if (!strictKeys(input, known)) throw bad();
   const change: AgentChange = {};
   if ("name" in input) {
     const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -274,6 +283,11 @@ export function agentChange(input: Record<string, unknown>): AgentChange {
     // "working" is not something a person sets: a turn sets it.
     if (input.state !== "paused" && input.state !== "idle") throw bad();
     change.paused = input.state === "paused";
+  }
+  if ("look" in input) {
+    const { look } = input;
+    if (typeof look !== "number" || !Number.isInteger(look) || look < 0 || look > 5) throw bad();
+    change.look = look;
   }
   return change;
 }
@@ -438,7 +452,7 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
-/** On its line: `prompts` when it knows OpenCode and asks live. The hub says the same back when it takes that. */
+/** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
@@ -451,6 +465,8 @@ const EFFORT = /^[a-z]{1,20}$/;
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
 export const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+const NOT_OFFERED = "That AI app can't answer here. Pick Claude or Codex, and send it again.";
+const notOffered = () => refuse(409, "app_not_offered", NOT_OFFERED);
 
 /** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
 export const isFromMac = (request: Request, person: Person) =>
@@ -468,8 +484,6 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
   if (!person || !isFromMac(request, person)) return caller;
-  // An app from before OpenCode would neither do it nor say so: the turn would wait for good.
-  if (seat === "opencode" && !takesPrompts(person)) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
@@ -485,10 +499,21 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
 
-/** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
+/** The app that this asks for, if any. One that is not offered is refused: no other ever steps in. */
+function askedSeat(request: Request): Seat | undefined {
+  const asked = request.headers.get(SEAT_HEADER);
+  const seat = SEATS.find((seat) => seat === asked);
+  if (asked !== null && !seat) throw notOffered();
+  return seat;
+}
+
+/**
+ * Refuses a message for a Mac that is not there, or for an app that is not offered: neither the cloud,
+ * which costs money, nor another app ever steps in.
+ */
 export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
   const { mac_seat, in_job } = caller?.attributes ?? {};
-  if ((request.headers.has(SEAT_HEADER) || in_job) && !mac_seat) throw noMac();
+  if ((askedSeat(request) || in_job) && !mac_seat) throw noMac();
 }
 
 /**
@@ -858,11 +883,14 @@ export async function changeAgent(
     if (fields.length === 0) return { row: current, fields, changedAt: "" };
     const [row] = await query<AgentRow & { changed_at: string }>(
       `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
-         paused_at = case when $7::boolean then coalesce(paused_at, now()) end,
+         paused_at = case when $7::boolean then coalesce(paused_at, now()) end, look = $8,
          updated_at = now()
        where id = $1
        returning ${AGENT_COLUMNS}, ${CHANGED_AT}`,
-      [id, next.name, next.job, next.instructions, next.permission, next.run_mode, next.paused],
+      [
+        ...[id, next.name, next.job, next.instructions, next.permission, next.run_mode],
+        ...[next.paused, next.look],
+      ],
     );
     return { row: row as AgentRow, fields, changedAt: row?.changed_at ?? "" };
   }).catch(nameTaken);
@@ -1185,8 +1213,7 @@ export function hubHandlers(
 
     /** Their own click, as for the brief: no card asks them again. */
     addSchedule: route(async (request, person, { invokeTool }: ToolContext) => {
-      const seat = request.headers.get(SEAT_HEADER);
-      const app = JOB_SEATS.find((app) => app === seat);
+      const app = askedSeat(request);
       const schedule = await addTimed(person, await body(request), app, invokeTool);
       return answer(200, { ok: true, schedule });
     }),
@@ -1324,9 +1351,7 @@ export function hubHandlers(
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
-      const prompts = request.headers.get(SDK_HEADER) === "prompts";
-      const rest = postRest(person, context);
-      const line = openLink(person, macKey, rest, browses, steps, reminds, prompts);
+      const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(
@@ -1376,13 +1401,15 @@ export function hubHandlers(
         throw refuse(400, "invalid_prompt", "The hub does not take that prompt notice.");
       const closed = lookupPromptClosed(person, request.headers.get(MAC_HEADER), data);
       if (closed === false) throw noMac();
-      if (!closed) return answer(200, { ok: true });
+      const session = closed ? undefined : await sessionOfPrompt(person, data.call);
+      const token = closed ? closed.token : session && macPromptToken(session, data.call);
+      if (!token) return answer(200, { ok: true });
       // Retry briefly in case this notice beat runMacPrompt registering its hook by a few milliseconds;
       // only clear tracking once resumeHook succeeds, otherwise return 503 so the Mac retries.
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
-          await resumeHook(closed.token, { reason: data.reason });
-          closed.clear();
+          await resumeHook(token, { reason: data.reason });
+          closed?.clear();
           return answer(200, { ok: true });
         } catch {
           if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));

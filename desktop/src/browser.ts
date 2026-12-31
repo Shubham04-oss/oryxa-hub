@@ -56,6 +56,8 @@ export type PageNow = {
   forward: boolean;
   /** It did not open, or it crashed. */
   failed: boolean;
+  /** The agent's page, whichever of the two shows: the chat it is for, and whether it is at work there. */
+  agent: { session: string; url: string; busy: boolean } | null;
 };
 
 export type BrowserAct = "back" | "forward" | "reload" | "stop" | "outside" | "focus";
@@ -64,6 +66,10 @@ export type BrowserAct = "back" | "forward" | "reload" | "stop" | "outside" | "f
 const ASIDE = { width: 1100, height: 800 };
 /** After its last step the agent's page closes by itself. */
 const IDLE_MS = 30 * 60_000;
+/** For so long after a step it still counts as at work there: it thinks between two. */
+const AT_IT_MS = 60_000;
+/** How wide the small picture of its page is: twice what the web app shows, for a sharp screen. */
+const SMALL = 720;
 /** One step of the agent's, whatever the page does. Under what the hub waits (agent/lib/mac-link.ts). */
 const STEP_MS = 40_000;
 const NOBODY = "Nobody is signed in to the app on the Mac now.";
@@ -80,8 +86,8 @@ const FAILED = "That did not work in the browser. Look at the page again.";
 type Tab = { view?: WebContentsView; url: string; failed: boolean };
 const noTab = (): Tab => ({ url: "", failed: false });
 
-/** As --radius-card in web/src/styles/tokens.css: the page's corners are the panel's. */
-const RADIUS = 14;
+/** As --radius-box in web/src/styles/tokens.css: the page's corners are those of its place (`.mac-page`). */
+const RADIUS = 12;
 
 export type MacBrowser = ReturnType<typeof macBrowser>;
 
@@ -91,6 +97,7 @@ export function macBrowser({
   onChange,
   net = theNet,
   stepMs = STEP_MS,
+  atItMs = AT_IT_MS,
 }: {
   /** The hub's own origin, which this never opens. */
   hub: string;
@@ -100,6 +107,7 @@ export function macBrowser({
   onChange: (now: PageNow | null) => void;
   net?: typeof theNet;
   stepMs?: number;
+  atItMs?: number;
 }) {
   /** Whose sign-ins these are: the hub says who is signed in, never a page. */
   let person: { id: string; session: Promise<Session> } | undefined;
@@ -166,6 +174,7 @@ export function macBrowser({
       back: canGo(page, -1),
       forward: canGo(page, 1),
       failed,
+      agent: chat && tabs.agent.url ? { session: chat, url: tabs.agent.url, busy: isAtIt } : null,
     };
   };
   /** Chromium leaves out the pages nobody clicked on, which are all of the agent's. */
@@ -328,6 +337,8 @@ export function macBrowser({
     }
     if (whose === "agent") {
       clearTimeout(idle);
+      clearTimeout(rests);
+      isAtIt = false;
       chat = given = undefined;
       aside?.destroy();
       aside = undefined;
@@ -354,6 +365,15 @@ export function macBrowser({
   /** What that chat last got of it to read, whole. */
   let given: Read | undefined;
   let idle: NodeJS.Timeout | undefined;
+  /** Whether it is at work there, and when that is over. */
+  let isAtIt = false;
+  let rests: NodeJS.Timeout | undefined;
+  const atIt = (is: boolean) => {
+    clearTimeout(rests);
+    if (isAtIt === is) return;
+    isAtIt = is;
+    changed();
+  };
   /** A step under way there, and whether it began a download, which none of its steps may. */
   let atWork: { download: boolean } | undefined;
   /** One step at a time: there is one page. */
@@ -445,6 +465,7 @@ export function macBrowser({
     clearTimeout(idle);
     const mine = { download: false };
     atWork = mine;
+    atIt(true);
     try {
       return await onPage(page, stopped, goes, async (send, settled, leaves) => {
         const undone =
@@ -486,7 +507,10 @@ export function macBrowser({
         if (at && shown === "agent") idle = setTimeout(rest, IDLE_MS);
         else close("agent");
       };
-      if (tabs.agent.view) idle = setTimeout(rest, IDLE_MS);
+      if (tabs.agent.view) {
+        idle = setTimeout(rest, IDLE_MS);
+        rests = setTimeout(atIt, atItMs, false);
+      }
     }
   }
 
@@ -586,6 +610,18 @@ export function macBrowser({
       if (what === "stop") page.stop();
       if (what === "outside" && webPage(url, hub)) void shell.openExternal(url);
       if (what === "focus" && at) page.focus();
+    },
+
+    /**
+     * How the agent's page looks now, small, whether it shows or not: for the web app's small window. Of the
+     * agent's alone, whose words the hub has anyway. Null without one, or while it can't be seen.
+     */
+    async picture(): Promise<string | null> {
+      const { view, url } = tabs.agent;
+      const seen = url ? await view?.webContents.capturePage().catch(() => undefined) : undefined;
+      if (!seen || seen.isEmpty()) return null;
+      const small = seen.resize({ width: Math.min(SMALL, seen.getSize().width) });
+      return `data:image/jpeg;base64,${small.toJPEG(75).toString("base64")}`;
     },
 
     /** Where the web app has room for the page, in its own pixels; nothing to put it out of sight. */

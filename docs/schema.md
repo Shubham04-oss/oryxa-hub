@@ -201,7 +201,8 @@ create table agent (
   paused_at    timestamptz,
   removed_at   timestamptz,
   created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now()
+  updated_at   timestamptz not null default now(),
+  look         smallint check (look between 0 and 5)
 );
 
 create unique index agent_one_main on agent (person_id)
@@ -215,6 +216,9 @@ Signing in creates the `main` row. The person makes the others, `specialist` row
 conversation points at. Every agent has the same tools until a column says which each may use.
 
 A new agent starts at `ask` **(call)**. The person raises it to `do_anything` when they trust it.
+
+`look` (ORY-434, `0021_agent_look.sql`) is which of the web app's six characters they picked for it. Null,
+as for the main one and all from before, leaves it to the app, which goes by the agent's id.
 
 ### `schedule`, `schedule_occurrence`, `brief` and `inbox_item`: runtime schedules, briefs, and inbox
 
@@ -748,9 +752,9 @@ whose write is gone fails it too.
 
 `turn.completed`:
 
-- `body` is `local` for a turn that the person's own Claude, Codex or OpenCode answered on their Mac, else
-  `cloud`. A `local` turn's `model` is `mac/claude`, `mac/codex` or `mac/opencode`, and it has no token
-  counts: their own plan pays.
+- `body` is `local` for a turn that the person's own Claude or Codex answered on their Mac, else `cloud`.
+  A `local` turn's `model` is `mac/claude` or `mac/codex`, and it has no token counts: their own plan
+  pays.
 - `model` is the model that answered, as the gateway reports it. It is absent for a turn that
   called no model.
 - Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;
@@ -778,7 +782,7 @@ The row events name their rows by id, never by name: an organization's name is t
 - A turn's own events (`turn.*`, `approval.*`, `tool.used`) carry `agent`, the one its conversation is
   with. A brief's turn carries none, nor does the first turn from a page that names no chat.
 - `agent.changed`: `fields` names the columns that changed (`name`, `job`, `instructions`,
-  `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
+  `permission`, `run_mode`, `paused_at`, `look`), never their values: a name or instructions are content.
 - `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.
 - `profile.changed`: `fields` as above; a change of time zone writes `person.time_zone` too.
 - `approval.requested`: an action waits for the person's yes. `tool` is the tool's name, never its

@@ -172,6 +172,7 @@ async function settled(): Promise<void> {
 
 /** The page that shows in the Mac app's own Browser. */
 const SITE = readFileSync(join(import.meta.dirname, "loftworks.html"), "utf8");
+const SEEN = dataUrl(join(import.meta.dirname, "loftworks.svg"), "svg+xml");
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
 type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
@@ -199,6 +200,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       look,
       storage: { ...seatKept(hub), ...hub.storage },
       site: SITE,
+      seen: SEEN,
       buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
@@ -222,6 +224,8 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
     if (missing.size) notes.add(`the stand has no answer to ${[...missing].join(", ")}`);
+    // What was pressed last is not pointed at any more.
+    await page.mouse.move(-1, -1);
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
     return { picture, faults: await page.evaluate(faults), notes: [...notes] };

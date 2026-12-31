@@ -13,6 +13,9 @@ export default defineAgent({
   model: defineDynamic(({ session, turn }) => {
     const auth = session.auth.current;
     const app = seatOf(auth);
+    // Asked of an app that is not offered: the cloud, which costs money, never steps in.
+    if (turn && !app && auth?.attributes.mac_seat)
+      throw new Error("an app that is not offered was asked");
     // Between turns eve only summarizes, which is no message to the Mac.
     if (!app || !turn) return gatewayModel(session.id);
     const person = personOf(auth);

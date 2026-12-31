@@ -1,5 +1,5 @@
-// The agent of the open conversation, on the sheet beside its chat, and the computer that it works on; and
-// what each agent is doing, as every place says it.
+// The agent of the open conversation, on the sheet beside its chat; and what each agent is doing, as every
+// place says it.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { useEffect, useId, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { type Draft, useDraft } from "./draft.ts";
-import { catchFocus, type Panel, ToolSheet, usePanel, useSlot } from "./panel.tsx";
+import { type Panel, ToolSheet, usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import type { Unseen } from "./seen.ts";
 import { Tools } from "./tools.tsx";
@@ -136,17 +136,6 @@ export function AgentTool(props: {
   );
 }
 
-/** The person's computer in the cloud. browser-pane.tsx draws it here, and knows who has it. */
-export function ComputerTool() {
-  const slot = useSlot("browser");
-  return (
-    <ToolSheet title="Cloud computer" acts={<ComputerActs />}>
-      {/* It can hold the keyboard itself, where a key presses nothing. */}
-      <section className="page-slot" aria-label="Your cloud computer" tabIndex={-1} ref={slot} />
-    </ToolSheet>
-  );
-}
-
 function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
   const { agent, state, name } = props;
   const { justMade } = useAgents();
@@ -227,52 +216,6 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
           </>
         )}
       </p>
-    </>
-  );
-}
-
-/** How to stop it, and the small window over the chat that it can be shown in. */
-function ComputerActs() {
-  const { page, setPip } = usePanel();
-  const [asking, setAsking] = useState(false);
-  const stop = page?.stop;
-  return (
-    <>
-      {page && page.state !== "closed" && (
-        <>
-          <IconButton
-            label="Stop the computer"
-            icon="power"
-            iconSize={14}
-            tip="bottom"
-            // Not `disabled`, which would drop the keyboard while it stops.
-            aria-disabled={!stop || undefined}
-            onClick={() => stop && setAsking(true)}
-          />
-          <IconButton
-            label="Small window"
-            icon="pip"
-            iconSize={15}
-            pen={2}
-            tip="bottom"
-            ref={catchFocus}
-            onClick={() => setPip(true)}
-          />
-        </>
-      )}
-      {asking && (
-        <Question
-          title="Stop the computer?"
-          line="Whatever runs on it ends. Your files are kept, but some sites may ask you to sign in again. Your agent can wake it again."
-          no="Keep it on"
-          yes="Stop"
-          onNo={() => setAsking(false)}
-          onYes={() => {
-            setAsking(false);
-            stop?.();
-          }}
-        />
-      )}
     </>
   );
 }

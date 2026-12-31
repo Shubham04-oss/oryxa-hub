@@ -152,6 +152,17 @@ function asksNow(
   ];
 }
 
+/** Fails when the hub did not stop it. */
+export async function stopJob(id: string): Promise<void> {
+  try {
+    const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
+    if (!stopped?.includes(id)) throw new Error("it goes on");
+  } finally {
+    // Also when it failed: it may have ended just before.
+    frameChanged();
+  }
+}
+
 const SOON_MS = 5000;
 /** One that began longer ago was not begun in front of the person: the window was somewhere behind. */
 const FRESH_MS = 60_000;
@@ -231,14 +242,7 @@ export function useJobs(chat?: string): Jobs | undefined {
     const set = (is: "stopping" | "failed") => setStops((now) => ({ ...now, [id]: is }));
     // Until a look shows that it has ended: the hub's row says so a moment later.
     set("stopping");
-    try {
-      const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
-      if (!stopped?.includes(id)) set("failed");
-    } catch {
-      set("failed");
-    }
-    // Also when it failed: it may have ended just before.
-    frameChanged();
+    await stopJob(id).catch(() => set("failed"));
   };
   if (!chat || !read) return;
   const asks = read.asks.filter(({ id }) => states[id] !== "sent");

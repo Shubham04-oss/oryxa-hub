@@ -1,5 +1,5 @@
-/* What is in the tools beside a chat, as it was before they were drawn: the chats, the agent, what it can
-   use, the Browser, the computer and its small window, the documents. Who builds the tools redoes it. */
+/* What is in the tools beside a chat. The agent, what it can use, the list of chats and the document that is
+   read are as they were before they were drawn: who builds those redoes them. */
 .panel {
   display: flex;
   flex-direction: column;
@@ -17,8 +17,7 @@
   }
 }
 
-.panel h3,
-.asleep h3 {
+.panel h3 {
   font: var(--type-label);
   font-weight: 600;
   letter-spacing: 0;
@@ -106,24 +105,97 @@
   text-wrap: balance;
 }
 
-/* The Mac's Browser: its address is a field, which shows the site first until the person is in it. */
+/* ---- What every tool has: a foot of a picture and two lines, and the same middle when it is empty */
+.tool-says {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+
+  & > span {
+    display: block;
+  }
+
+  & > span:first-child {
+    font: 600 14px / 19px var(--font-sans);
+    color: var(--ink);
+  }
+
+  &[role="alert"] > span:last-child {
+    color: var(--bad);
+  }
+}
+
+.tool-foot > .round-place {
+  width: 34px;
+  height: 34px;
+}
+
+.tool-foot > .btn {
+  flex: none;
+}
+
+.tool-place {
+  display: contents;
+}
+
+.tool-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  /* Beside the chat its words never touch the edge of the sheet. */
+  padding: 0 20px;
+  text-align: center;
+
+  & > h3 {
+    margin: 12px 0 0;
+    font: 700 22px / 28px var(--font-sans);
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  & > p:not(.error) {
+    max-width: 300px;
+    margin: 4px 0 0;
+    font: 400 14px / 21px var(--font-sans);
+    color: var(--mute);
+    text-wrap: balance;
+  }
+
+  & > .btn {
+    flex: none;
+    margin-top: 16px;
+  }
+
+  & > .error {
+    margin-top: 10px;
+  }
+}
+
+/* A window that is low keeps the words and the button, and lets the picture go. */
+@container tool (height < 300px) {
+  .tool-empty > img {
+    display: none;
+  }
+}
+
+/* ---- The Mac's Browser: its address is a field, which shows the site first until the person is in it */
 .browser-bar {
   display: flex;
   flex: 1;
   gap: 2px;
   align-items: center;
   min-width: 0;
-}
 
-.address {
-  flex: 1;
-  padding: 0 6px;
-  color: var(--ink-muted);
-}
-
-.address strong {
-  font-weight: 400;
-  color: var(--ink);
+  /* A circle behind one that can't be pressed would weigh more than those that can. */
+  & > .icon-button:disabled {
+    background: none;
+    opacity: 0.4;
+  }
 }
 
 .address-box {
@@ -141,63 +213,406 @@
     border-radius: var(--radius-pill);
     box-shadow: none;
   }
+
+  &:not(:focus-within):has(> .address) > .field {
+    color: transparent;
+  }
+
+  &:focus-within > .address {
+    visibility: hidden;
+  }
 }
 
-.address-box > .address {
+.address {
   position: absolute;
   inset: 0;
   padding: 0 14px;
   font: 400 13px / 30px var(--font-sans);
+  color: var(--mute);
   pointer-events: none;
+
+  & > strong {
+    font-weight: 400;
+    color: var(--ink);
+  }
 }
 
-.address-box:focus-within > .address {
-  visibility: hidden;
+.browser-refused {
+  padding: 0 12px;
 }
 
-.address-box:not(:focus-within):has(> .address) > .field {
-  color: transparent;
-}
-
-/* The app draws the page here, over this. */
+/* The app draws the page here, over this, with corners as round (RADIUS in desktop/src/browser.ts). */
 .mac-page {
   flex: 1;
   min-height: 0;
-  background: var(--hover);
+  background: none;
   border: 0;
+  border-radius: var(--radius-box);
+}
+
+/* ---- The cloud computer: its picture, and under it what the agent did there */
+.computer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  outline: 0;
+  container: tool / size;
+}
+
+/* As large as the room allows in the screen's own shape, so that nothing pads it. */
+.computer-screen {
+  display: grid;
+  flex: 0 1 auto;
+  place-items: center;
+  min-height: 0;
+  /* Before its picture is there, it takes the room it will have. */
+  aspect-ratio: var(--shape);
+  max-height: 100%;
+}
+
+.computer-screen > .computer-place {
+  max-width: 100%;
+  height: 100%;
+}
+
+.computer-place {
+  position: relative;
+  overflow: hidden;
+  background: var(--well);
+  aspect-ratio: var(--shape);
+  border-radius: var(--radius-box);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.computer[data-control="person"] .computer-place {
+  box-shadow: 0 0 0 2.5px var(--ink);
+}
+
+/* The one element that holds the picture and moves from place to place. */
+.computer-host {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.computer-picture {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.computer-did {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 16px;
+
+  & > h3 {
+    margin: 0 0 6px;
+  }
+
+  & > .steps {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+}
+
+.tool-view h3 {
+  font: 600 14px / 20px var(--font-sans);
+  letter-spacing: 0;
+}
+
+/* ---- What the agent did, a row for each */
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* As a tool of its own it stands a little higher and wider than other words do. */
+.tool-view > .steps {
+  margin: -4px -4px 0;
+  padding-bottom: 14px;
+}
+
+.step {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 58px;
+
+  & > .icon-button {
+    flex: none;
+    /* The same row, whether something can be opened or not. */
+    margin: 0;
+  }
+}
+
+.step-day {
+  padding: 18px 0 2px;
+  color: var(--mute);
+}
+
+.step-ball {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font: 700 13px / 34px var(--font-sans);
+  background: var(--well);
+  border-radius: 50%;
+
+  & > .ring {
+    position: absolute;
+    inset: 0;
+  }
+}
+
+/* Here the first of a name fills its circle a little more than it does in a list of people. */
+:is(.step-ball, .tool-foot) .person-face {
+  font-size: calc(var(--size) * 0.44);
+  letter-spacing: 0;
+}
+
+li[data-tone="bad"] .step-ball {
+  color: var(--bad);
+}
+
+.step-says {
+  flex: 1;
+  min-width: 0;
+
+  & > span {
+    display: block;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+
+  & > span:first-child {
+    font: 600 14px / 20px var(--font-sans);
+    color: var(--ink);
+  }
+}
+
+.step-at {
+  flex: none;
+  font: 400 13px / 18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+
+/* What it found, or changed: under its words. */
+.step-more {
+  padding: 0 0 10px 48px;
+  font: 400 13px / 18px var(--font-sans);
+
+  & :is(ul, dl, dd, p) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  & :is(a, p) {
+    display: flex;
+    gap: 10px;
+    padding: 5px 8px;
+    margin: 0 -8px;
+    color: var(--ink);
+    text-decoration: none;
+    border-radius: var(--radius-field);
+  }
+
+  & :is(a, p) > :last-child,
+  & :is(dt, del) {
+    flex: none;
+    color: var(--mute);
+  }
+
+  & dl > div {
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+  }
+
+  & dt {
+    width: 84px;
+  }
+
+  & dd {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (hover: hover) {
+  .step-more a:hover {
+    background: var(--hover);
+  }
+}
+
+/* ---- The files of a chat */
+.file-piles h3 {
+  margin: 0 0 14px;
+}
+
+.file-pile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px 24px;
+  margin-bottom: 30px;
+}
+
+/* ---- What an agent works on, small and over the chat. The room is all it can be moved in. */
+.small-window-room {
+  position: fixed;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.small-window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--raised);
+  border: 1.5px dashed var(--mute);
   border-radius: var(--radius-card);
+  box-shadow:
+    0 1px 2px var(--dropsoft),
+    0 18px 50px var(--drop);
+  pointer-events: auto;
+}
+
+.small-window-move {
+  position: absolute;
+  inset: 0;
+  background: none;
+  border: 0;
+  border-radius: calc(var(--radius-card) - 2px);
+  touch-action: none;
+}
+
+/* What it shows and says lies over that, and lets the mouse through. */
+.small-window-picture {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 15px;
+  pointer-events: none;
+
+  &:not([inert]) {
+    pointer-events: auto;
+  }
+
+  & > .computer-place {
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+.small-window-says {
+  position: relative;
+  padding: 9px 6px 0 11px;
+  pointer-events: none;
+
+  & > h2 {
+    margin: 0;
+    font: 600 15px / 20px var(--font-sans);
+    letter-spacing: -0.012em;
+  }
+
+  & > p {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    margin: 0;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
+.small-window-acts {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 18px 6px 6px 11px;
+}
+
+.small-window-lost {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  margin: 0;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+/* A page small enough to be a picture: its address on a strip, and what it looks like now. */
+.mini-page {
+  align-self: stretch;
+  justify-self: stretch;
+  overflow: hidden;
+  background: var(--mini-page);
+
+  & > img {
+    display: block;
+    width: 100%;
+    height: calc(100% - 19px);
+    object-fit: cover;
+    object-position: top;
+  }
+}
+
+.mini-bar {
+  display: flex;
+  align-items: center;
+  height: 19px;
+  margin: 0;
+  padding: 0 10px 3px 9.5px;
+  background: var(--mini-bar);
+
+  & > i {
+    flex: none;
+    width: 6.26px;
+    height: 6.26px;
+    margin-right: 4.18px;
+    background: var(--mini-dot);
+    border-radius: 50%;
+  }
+
+  & > span {
+    box-sizing: border-box;
+    width: 156.6px;
+    height: 12.5px;
+    margin-left: 7.5px;
+    padding: 0 8.35px;
+    font: 400 8.35px / 12.5px var(--font-sans);
+    color: var(--mini-ink);
+    background: var(--mini-field);
+    border-radius: var(--radius-pill);
+  }
 }
 
 .panel-line {
   padding: 0 4px;
 }
 
-/* Nothing to watch, and why. */
-.panel-card {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 4px;
-  padding: 46px 20px;
-  text-align: center;
-  background: var(--hover);
-  border-radius: var(--radius-card);
-}
-
-.panel-card:has(.btn) {
-  padding: 40px 20px;
-}
-
-.panel-card p {
-  color: var(--ink-muted);
-}
-
-.panel-card .btn {
-  margin-top: 12px;
-}
-
-/* A list of chats, and what an agent can use. */
+/* Sessions: the days, each folds, and the conversations in them. */
 :is(.sessions, .tools-view) {
   display: flex;
   flex: 1;
@@ -430,182 +845,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The agent's page in the panel (web/src/browser-pane.tsx). */
-.page-slot {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-
-.browser-page {
-  display: grid;
-  flex: 1;
-  place-items: start center;
-  min-height: 0;
-  container-type: size;
-}
-
-.browser-place {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1280 / 800;
-  overflow: hidden;
-  background: var(--well);
-  border-radius: var(--radius-card);
-}
-
-/* In the small window, the top of the page, as wide as the window. */
-.small-window-picture > .browser-place {
-  align-self: start;
-}
-
-/* In the panel, as large as the room allows in the page's own shape, so nothing pads it. */
-.browser-page > .browser-place {
-  width: min(100cqw, 100cqh * 1280 / 800);
-}
-
-.browser-page[data-control="person"] > .browser-place {
-  overflow: visible;
-  box-shadow: 0 0 0 2px var(--ink);
-}
-
-.browser-away {
-  place-items: center;
-  padding: var(--space-4);
-  background: var(--hover);
-  border-radius: var(--radius-card);
-}
-
-.browser-away:last-child {
-  margin-bottom: 6px;
-}
-
-/* The computer, asleep: in the panel, or in the small window. */
-.asleep {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  max-width: 250px;
-  text-align: center;
-  text-wrap: balance;
-}
-
-.asleep p:not(.error) {
-  margin-bottom: 8px;
-  color: var(--ink-muted);
-}
-
-/* The one element that holds the picture and moves from place to place. */
-.browser-host {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-
-.browser-picture {
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--radius-card);
-}
-
-.browser-foot {
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 13px;
-  min-height: 36px;
-  padding-bottom: 8px;
-}
-
-.browser-now {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--ink-muted);
-}
-
-.tool-foot > .browser-now {
-  flex: 1;
-}
-
-/* The small window. The room is all it can be moved in: everything but the header. */
-.small-window-room {
-  position: fixed;
-  inset: 48px 0 0;
-  z-index: 20;
-  pointer-events: none;
-}
-
-.small-window {
-  position: absolute;
-  top: 14px;
-  width: min(328px, 100vw - 12px);
-  padding: 6px;
-  background: var(--surface-300);
-  border-radius: 20px;
-  box-shadow: var(--line-float);
-  pointer-events: auto;
-}
-
-.small-window-page {
-  position: relative;
-  height: 200px;
-  overflow: hidden;
-  background: var(--hover);
-  border-radius: var(--radius-card);
-}
-
-.small-window-picture {
-  display: grid;
-  place-items: center;
-  height: 100%;
-}
-
-.small-window-move {
-  position: absolute;
-  inset: 0;
-  background: none;
-  border: 0;
-  border-radius: inherit;
-  cursor: grab;
-  touch-action: none;
-}
-
-.small-window-move:active {
-  cursor: grabbing;
-}
-
-.small-window-move:focus-visible {
-  outline-color: var(--ground);
-  outline-offset: -4px;
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-
-.small-window-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0 0 6px;
-}
-
-.small-window-site {
-  flex: 1;
-  font: var(--type-label);
-  font-weight: 600;
-}
-
-.small-window-bar .icon-button {
-  width: 26px;
-  height: 26px;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   /* By its picture too: a page can still think that it works when the hub can't be reached. */
   .nod[data-state="Working"] {
@@ -646,10 +885,4 @@
     letter-spacing: 0;
     color: var(--mute);
   }
-}
-
-/* Five in a row: a circle behind each that can't be pressed would weigh more than those that can. */
-.browser-bar > .icon-button:disabled {
-  background: none;
-  opacity: 0.4;
 }

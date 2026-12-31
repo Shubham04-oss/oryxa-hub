@@ -1,5 +1,5 @@
-// What the agent wrote for the person: a card under the reply that made or changed it, and in the panel
-// the list of them all or one of them, with its versions.
+// What the agent wrote for the person: a card under the reply that made or changed it, and one of them to
+// read beside the chat, with its versions. files.tsx has those of a chat.
 import type { EveMessage } from "eve/react";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useAgents } from "./agents.tsx";
@@ -8,7 +8,6 @@ import {
   documentsChanged,
   fileName,
   type Kept,
-  listDocuments,
   type Opened,
   readDocument,
 } from "./data/documents.ts";
@@ -17,9 +16,9 @@ import { useWriter } from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
 import { AgentText } from "./markdown.tsx";
 import { Menu } from "./menu.tsx";
-import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
+import { ToolPlace, ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
 import { field } from "./tool-row.tsx";
-import { Button, Icon, Loaded, NotAvailable, Notice, PanelCard, useFresh } from "./ui.tsx";
+import { Button, Icon, Loaded, NotAvailable, Notice, useFresh } from "./ui.tsx";
 
 /** The documents a reply wrote or changed, each as it was last. One that it only read has no id there. */
 export function documentsIn(parts: EveMessage["parts"]): Kept[] {
@@ -103,28 +102,32 @@ function writtenIn(timeZone: string | undefined, at: string) {
 
 const whenIn = (timeZone: string | undefined, at: string) => datesIn(timeZone).when(Date.parse(at));
 
+/** The document that is read, or the files of the open chat (files.tsx), which draws those here itself. */
 export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
-  const { document: open, openDocument, closeDocuments } = usePanel();
-  // The one the person came back to the list from.
-  const [last, setLast] = useState<string>();
+  const { document: open, openDocument, closeDocuments, wide } = usePanel();
   const place = useRef<HTMLElement>(null);
-  // The keyboard starts before the bar, so that Tab goes through all of it.
+  const was = useRef(open);
+  // The keyboard starts before the bar, so that Tab goes through all of it. Back at the files it is on the
+  // one that was read, once that is drawn.
   useEffect(() => {
-    if (open || last) place.current?.focus();
-  }, [open, last]);
+    if (open || was.current) place.current?.focus();
+    was.current = open;
+  }, [open]);
+  // By the page and not by React, for which what the chat draws in here is the chat's.
+  useEffect(() => {
+    const at = place.current;
+    const listen = (event: KeyboardEvent) => {
+      // The first one leaves the whole window, and the next them. A menu in here has taken it by now.
+      if (event.key !== "Escape" || event.defaultPrevented || wide) return;
+      // The sidebar that lies over a small window goes by it too.
+      event.preventDefault();
+      closeDocuments();
+    };
+    at?.addEventListener("keydown", listen);
+    return () => at?.removeEventListener("keydown", listen);
+  }, [wide, closeDocuments]);
   return (
-    <section
-      className="doc-panel"
-      aria-label={open?.title ?? "Documents"}
-      ref={place}
-      tabIndex={-1}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        // The sidebar that lies over a small window goes by it too.
-        event.preventDefault();
-        closeDocuments();
-      }}
-    >
+    <section className="doc-panel" aria-label={open?.title ?? "Files"} ref={place} tabIndex={-1}>
       {open ? (
         <Reader
           // Each time it is opened it begins anew, at the newest version.
@@ -132,76 +135,13 @@ export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
           doc={open}
           place={place}
           timeZone={timeZone}
-          onBack={() => {
-            setLast(open.id);
-            openDocument(undefined);
-          }}
+          onBack={() => openDocument(undefined)}
           onClose={closeDocuments}
         />
       ) : (
-        <All
-          last={last}
-          place={place}
-          timeZone={timeZone}
-          onOpen={openDocument}
-          onClose={closeDocuments}
-        />
+        <ToolPlace />
       )}
     </section>
-  );
-}
-
-function All(props: {
-  last?: string;
-  place: RefObject<HTMLElement | null>;
-  timeZone?: string;
-  onOpen: (doc: Kept) => void;
-  onClose: () => void;
-}) {
-  const { last, place } = props;
-  const [load, retry, refresh] = useFresh(listDocuments);
-  useCards(refresh);
-  const row = useRef<HTMLButtonElement>(null);
-  // Back from one, the keyboard goes to its row once that is here, unless the person took it elsewhere.
-  useEffect(() => {
-    if (load.state === "ready" && document.activeElement === place.current) row.current?.focus();
-  }, [load.state, place]);
-  return (
-    <ToolSheet title="Files" onClose={props.onClose}>
-      <div className="doc-scroll">
-        <Loaded load={load} retry={retry}>
-          {(all) =>
-            all.length ? (
-              <ul className="list">
-                {all.map((doc) => (
-                  <li key={doc.id}>
-                    <button
-                      type="button"
-                      className="list-row"
-                      ref={doc.id === last ? row : undefined}
-                      onClick={() => props.onOpen(doc)}
-                    >
-                      <Icon name="page" size={15} />
-                      <span className="list-row-text">
-                        <span className="trunc">{doc.title}</span>
-                        <span className="caption">
-                          {`Version ${doc.version} · ${whenIn(props.timeZone, doc.updated)}`}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <PanelCard
-                title="No documents yet"
-                line="Plans, comparisons and reports your agent writes appear here."
-              />
-            )
-          }
-        </Loaded>
-      </div>
-    </ToolSheet>
   );
 }
 

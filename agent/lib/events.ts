@@ -41,6 +41,7 @@ export const AGENT_FIELDS = [
   "permission",
   "run_mode",
   "paused_at",
+  "look",
 ] as const;
 /** What a person may change on their profile, as `profile.changed` names it. */
 export const PROFILE_FIELDS = [

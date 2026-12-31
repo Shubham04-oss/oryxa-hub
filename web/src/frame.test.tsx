@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
+import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
@@ -139,12 +140,12 @@ describe("app frame", () => {
     await act(async () => panel.setWide(true));
     await follow("/chat/c1");
     expect(panel.wide).toBe(false);
-    await act(async () => panel.setPip(true));
+    await act(async () => panel.setPip("computer"));
     await follow("/inbox");
-    expect(panel.pip).toBe(true);
+    expect(panel.pip).toBe("computer");
     await follow("/chat/c1");
     await follow("/settings");
-    expect(panel.pip).toBe(true);
+    expect(panel.pip).toBe("computer");
     // Another conversation is another agent's work.
     await follow("/chat/c2");
     expect(panel.pip).toBe(false);
@@ -203,7 +204,8 @@ describe("app frame", () => {
   });
 
   it("closed with the keyboard in it, a tool leaves it on its button", async () => {
-    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    const files = <FilesTool key="files" read={() => filesOf([])} />;
+    await draw(frame({ children: [<Seen key="seen" />, files] }), "/chat/c1");
     await press("button", "Files");
     // happy-dom draws no ring, so it is told that the keyboard is in use.
     const close = named("button", "Close") as HTMLElement;

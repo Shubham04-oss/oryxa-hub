@@ -465,7 +465,6 @@ function useInk(words: string, writes: boolean): string {
 }
 
 const SETTLES = [0.2, 0.8, 0.2, 1] as const;
-const TRAVELS = [0.3, 0.8, 0.2, 1] as const;
 
 function HandOver(props: {
   job: Job;
@@ -500,7 +499,8 @@ function HandOver(props: {
     >
       <motion.div
         className="hand-card"
-        style={{ width: wide.current - 3 }}
+        // Folded, it goes as it was: its words do not find other lines on the way.
+        style={{ width: isBig ? "100%" : wide.current }}
         initial={false}
         animate={{ opacity: isBig ? 1 : 0 }}
         transition={{ duration: 0.2 }}
@@ -528,14 +528,7 @@ function HandOver(props: {
         <JobCard job={job} jobs={props.jobs} />
       </motion.div>
       {stage > 1 && (
-        <motion.span
-          className="hand-stamp"
-          initial={false}
-          animate={
-            isBig ? { left: at.width - 83, top: 16, scale: 1 } : { left: 12, top: 12, scale: 0.742 }
-          }
-          transition={{ duration: 0.55, ease: TRAVELS }}
-        >
+        <span className="hand-stamp">
           <motion.span
             initial={{ x: 14, y: -34, rotate: -18, scale: 1.7, opacity: 0 }}
             animate={still}
@@ -543,7 +536,7 @@ function HandOver(props: {
           >
             <Stamp agent={to} size="m" />
           </motion.span>
-        </motion.span>
+        </span>
       )}
     </motion.article>
   );

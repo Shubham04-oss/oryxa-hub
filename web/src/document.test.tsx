@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-// What the agent wrote for the person: its card, the list, and one of them beside the chat, by the app's
-// own frame against a hub that keeps a few.
+// What the agent wrote for the person: its card, and one of them beside the chat, by the app's own frame
+// against a hub that keeps a few.
 import { readFileSync } from "node:fs";
 import type { EveMessage } from "eve/react";
 import { act, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { DocumentCard, documentsIn } from "./document.tsx";
+import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { ChatView } from "./pages/chat.tsx";
@@ -70,6 +71,18 @@ const person = {
   ...{ id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
   standIn: false,
 };
+/** The reply that wrote d1, which Files has. */
+const wrote = [
+  {
+    ...{ id: "m1", role: "assistant" },
+    parts: [
+      {
+        ...{ type: "tool", name: "document", callId: "c1", state: "completed" },
+        output: { id: "d1", title: "Title d1", version: 1 },
+      },
+    ],
+  },
+] as unknown as EveMessage[];
 /** The app's frame, with `children` for the chat. */
 const open = (children: ReactNode) =>
   draw(
@@ -84,6 +97,7 @@ const open = (children: ReactNode) =>
           onRetry={noop}
         >
           {children}
+          <FilesTool read={() => filesOf(wrote)} />
         </FrameView>
       </PanelProvider>
     </AgentsProvider>,
@@ -158,7 +172,7 @@ describe("the card", () => {
     const nothing = {
       ...{ onTurnOn: noop, onOurCloud: noop, onDraft: noop, onAttach: noop, onRemove: noop },
       ...{ onSend: noop, onRetry: noop, onStop: noop, onSignOut: noop, onNew: noop },
-      ...{ held: [], off: false, mascot: false, working: false, canStop: false, resuming: false },
+      ...{ held: [], off: false, working: false, canStop: false, resuming: false },
       ...{ prompts: [], answers: {}, draft: "", files: [], onAnswer: noop },
     };
     await open(<ChatView name="Pluto" messages={[message]} {...nothing} />);
@@ -178,17 +192,14 @@ describe("the card", () => {
     await shows("second draft");
     expect(statuses()).toContain("Showing Version 2.");
 
-    await press("button", "All documents");
-    await shows("Version 2 · ");
     await settle();
     hub.asked.length = 0;
-    hub.kept.d2 = ["another"];
+    hub.kept.d1.push("third draft");
     // An old chat opens, with all of its cards.
-    await act(async () => show(Array.from({ length: 30 }, (_, n) => card(`d${n + 2}`))));
-    const rows = () => document.querySelectorAll(".doc-panel li").length;
-    for (let n = 0; n < 40 && rows() < 2; n++) await settle();
-    expect(rows()).toBe(2);
-    expect(hub.asked).toEqual(["documents"]);
+    await act(async () => show(Array.from({ length: 30 }, (_, n) => card(`d${n + 1}`, 3))));
+    await shows("third draft");
+    await settle();
+    expect(hub.asked).toEqual(["documents/d1"]);
   });
 });
 
@@ -328,7 +339,7 @@ describe("an open one", () => {
     expect(text()).toBe("the other");
   });
 
-  it("comes back by itself when the hub was away, and so does the list", async () => {
+  it("comes back by itself when the hub was away", async () => {
     const hub = hubHas({ d1: ["one"] });
     hub.answer = () => no(503);
     await open(card());
@@ -336,12 +347,6 @@ describe("an open one", () => {
     hub.answer = hub.usual;
     await backInFront();
     await shows("one");
-    hub.answer = () => no(503);
-    await press("button", "All documents");
-    await shows("Cannot reach the hub.");
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Version 1 · ");
   });
 
   it("takes an empty answer, as from a proxy, for a hub that is away", async () => {
@@ -353,15 +358,6 @@ describe("an open one", () => {
     await shows("Could not load Version 1.");
     expect(document.querySelector("[aria-busy], .waiting")).toBeNull();
     await openCard("Cannot reach the hub.");
-    await press("button", "All documents");
-    await shows("Cannot reach the hub.");
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Version 2 · ");
-    hub.answer = () => new Response(null);
-    await backInFront();
-    await settle();
-    expect(page()).toContain("Version 2 · ");
   });
 
   it("says that it is not available on an older hub, and keeps a text that is open", async () => {
@@ -373,8 +369,6 @@ describe("an open one", () => {
     await settle();
     expect(text()).toBe("one");
     await openCard("Not available.");
-    await press("button", "All documents");
-    await shows("Not available.");
   });
 });
 
@@ -568,8 +562,8 @@ describe("closing them", () => {
       // For the next visit nothing has changed.
       expect(!!kept(), from).toBe(!!view);
       if (from === "the list") {
-        await press("button", "All documents");
-        await shows("Version 1 · ");
+        await press("button", "Files of this chat");
+        await shows("Document, version 1");
       }
       await ways[way]();
       expect([panel.open, panel.open && panel.view], from).toEqual([!!view, view ?? false]);
@@ -592,9 +586,9 @@ describe("closing them", () => {
     await press("button", "Close");
     expect(panel).toMatchObject({ open: true, view: "chats" });
     expect(document.activeElement).toBe(named("button", "Chats"));
-    // Closed is closed: the next time begins with the list.
+    // Closed is closed: the next time begins with the files.
     await switchTo("Files");
-    await shows("Version 1 · ");
+    await shows("Document, version 1");
   });
 
   it("keeps nothing of them for the next visit, only the tool that was opened by hand", async () => {
@@ -625,72 +619,28 @@ describe("closing them", () => {
   });
 });
 
-describe("the list", () => {
-  it("has them all, opens one, and has the keyboard on its row after", async () => {
-    const hub = hubHas({ d1: ["one", "two"], d2: ["other"] });
+describe("back to the files of the chat", () => {
+  it("has the one that was read picked there, with the keyboard on it", async () => {
+    hubHas({ d1: ["one"] });
     await open(null);
     await switchTo("Files");
-    await shows("Title d2");
-    const rows = () => [...document.querySelectorAll<HTMLElement>(".doc-panel li button")];
-    expect(rows().map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^Title d1Version 2 · 31 Dec/),
-      expect.stringMatching(/^Title d2Version 1 · 31 Dec/),
-    ]);
-    rows()[1].focus();
-    await act(async () => rows()[1].click());
-    await shows("other");
+    await press("button", "Open");
+    await shows("one");
     expect(document.activeElement).toBe(place());
-    const slow = later();
-    hub.answer = () => slow.promise;
-    named("button", "All documents")?.focus();
-    await press("button", "All documents");
-    expect(document.activeElement).toBe(place());
-    await slow.come(hub.usual("documents"));
-    await settle();
-    expect(document.activeElement).toBe(rows()[1]);
+    named("button", "Files of this chat")?.focus();
+    await press("button", "Files of this chat");
+    expect(document.activeElement?.textContent).toContain("Title d1");
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("leaves the keyboard where the person has gone meanwhile", async () => {
-    const hub = hubHas({ d1: ["one"] });
-    await open([card(), <input key="box" />]);
+  it("the first Escape leaves the whole window, and the next closes them", async () => {
+    hubHas({ d1: ["one"] });
+    await open(card());
     await openCard("one");
-    const slow = later();
-    hub.answer = () => slow.promise;
-    await press("button", "All documents");
-    const box = document.querySelector("input");
-    box?.focus();
-    await slow.come(hub.usual("documents"));
-    await shows("Version 1 · ");
-    expect(document.activeElement).toBe(box);
-  });
-
-  it("stays as it was read last when an earlier answer is slow", async () => {
-    const hub = hubHas({ d1: ["one"] });
-    await open(null);
-    await switchTo("Files");
-    await shows("Title d1");
-    const slow = later();
-    const before = await hub.usual("documents");
-    hub.answer = () => slow.promise;
-    await backInFront();
-    hub.kept.d2 = ["two"];
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Title d2");
-    await slow.come(before);
-    await settle();
-    expect(page()).toContain("Title d2");
-  });
-
-  it("is read again by the minute, and says when there are none", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    onTestFinished(() => void vi.useRealTimers());
-    const hub = hubHas({});
-    await open(null);
-    await switchTo("Files");
-    await shows("No documents yet");
-    hub.kept.d1 = ["one"];
-    await act(async () => void vi.advanceTimersByTime(60_000));
-    await shows("Title d1");
+    await press("button", "Fill the window");
+    await key(place() as Element, "Escape");
+    expect(panel).toMatchObject({ open: true, wide: false });
+    await key(place() as Element, "Escape");
+    expect(panel.open).toBe(false);
   });
 });

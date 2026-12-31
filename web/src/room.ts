@@ -197,9 +197,17 @@ export type Desk = {
   beside: Rect;
   /** Each card; while nothing is asked for they wait, unseen, a little further to the right. */
   cards: readonly Rect[];
+  /** The window is too low for all of them, so they go on under the end of their place, which scrolls. */
+  long: boolean;
   /** Not enough room for both: what comes in takes the place of the words. */
   one: boolean;
 };
+
+/** How high a line in the message box is, and how much room there is for them: more than that scrolls. */
+export type Lines = { step: number; least: number; most: number; room: number };
+/** How many lines it shows at most. `taken` is what else stands in it. */
+export const linesIn = ({ step, least, most, room }: Lines, taken = 0): number =>
+  Math.max(least, Math.min(most, Math.floor((room - taken) / step)));
 
 const clamp = (lo: number, v: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)));
 
@@ -230,6 +238,8 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
   const y = one && out ? low - tall : Math.min(Math.round(H / 2) + 100, low - tall);
   const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
   const [hw, head, lines] = [bw - 20, ask.faces ? 103 : 74, bw - 20 < 440 ? 5 : 4];
+  // What the words over it need at their smallest, and what stands around those in it.
+  const writes = low - top - 40 - head - 28.8 * lines - 82;
   const end = y - 36;
   const size1 = clamp(
     24,
@@ -238,17 +248,22 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
   );
   // "Hide" stands over a stack of cards.
   const from = top + (wide ? 0 : 38);
-  const until = one ? end : H - 40;
+  const middle = Math.round(H / 2) + 6;
+  // One sheet stands in the middle, as the cards do.
+  const until = one ? end : wide ? 2 * middle - top : H - 40;
   const at = ask.open ?? 0;
   const pic = Math.round((cw - 16) * (wide ? 0.456 : 0.405));
   const live = ask.live ? pic + 115 : 176;
   const first = at === 0 ? live : 176;
-  const strip = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
+  const fits = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
+  // A line and what is said about it need 48, and the gap 6.
+  const long = first > until - from || fits < 54;
+  const strip = long ? 72 : fits;
   const thin = strip >= 60 ? 8 : 6;
   const total = first + Math.max(0, n - 1) * strip;
-  const y0 = clamp(from, Math.round(H / 2) + 6 - total / 2, until - total);
+  const y0 = clamp(from, middle - total / 2, until - total);
   const desk: Desk = {
-    ...{ titleX: x + (size === "tiny" ? 16 : 44) + (x > 8 ? 0 : spare), one },
+    ...{ titleX: x + (size === "tiny" ? 16 : 44) + (x > 8 ? 0 : spare), one, long },
     words: { x: bx + 10, w: hw, bottom: H - end, room: end - top, size: size1 },
     beside: { x: besideX, y: from, w: cw, h: until - from },
     cards: Array.from({ length: n }, (_, i) => ({
@@ -258,7 +273,11 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
       h: i === at ? first : strip - thin,
     })),
   };
-  return { desk, box };
+  return {
+    desk,
+    box,
+    writes: { step: 24, least: 2, most: Number.POSITIVE_INFINITY, room: writes },
+  };
 }
 
 // ---- The window
@@ -314,6 +333,8 @@ export type Plan = {
   /** What is said ends here, from the window's top: over the message box and what stands on it. */
   end: number;
   box?: Box;
+  /** What there is room for in it. */
+  writes: Lines;
   strip?: Strip;
   tool?: Tool;
   desk?: Desk;
@@ -331,6 +352,9 @@ export const covers = ({ w }: Room): boolean => w < 960;
 
 const SIDE = 244;
 export const SPLIT = 0.44;
+/** A chat as wide as this makes room for the small live window; in a narrower one it lies over the words. */
+const POP_FROM = 800;
+export const hasPopRoom = ({ tool, page }: Plan): boolean => !tool && page.w >= POP_FROM;
 
 /** Whether there is room for the sidebar beside this page, were it asked for. */
 export function hasSideRoom({ room: { w }, kind, tool, sideToo }: Omit<Ask, "side">): boolean {
@@ -353,10 +377,10 @@ export function planOf(ask: Ask): Plan {
   const none = { share: 100, avail: W - 8 - x };
   if (kind !== "chat") {
     const page = { x, y: 8, w: W - 8 - x, h: H - 16 };
-    const { desk, box } = deskOf(room, x, ask.desk ?? {}, ask.box?.h ?? 64);
+    const { desk, box, writes } = deskOf(room, x, ask.desk ?? {}, ask.box?.h ?? 64);
     const has = ask.box && box;
     return {
-      ...{ room, kind, side, corner, buttons, page, desk, box: has, ...none },
+      ...{ room, kind, side, corner, buttons, page, desk, box: has, writes, ...none },
       column: { x: desk.words.x, w: desk.words.w },
       end: has ? has.y - 24 : b,
       outline: { page: plate(page) + hole(has), back: [] },
@@ -376,7 +400,9 @@ export function planOf(ask: Ask): Plan {
   // Behind a tool that lies over it the chat keeps its shape, so that nothing in it is worked out twice.
   const chat = cw || R - x;
   const popW =
-    ask.pop && !tool && chat >= 800 ? clamp(312, Math.min(420, Math.round(chat * 0.36)), 420) : 0;
+    ask.pop && !tool && chat >= POP_FROM
+      ? clamp(312, Math.min(420, Math.round(chat * 0.36)), 420)
+      : 0;
   const cl = popW ? chat - popW - 24 : chat;
   // The box stands in the foot of a tool that lies over the chat, and what that says beside it, or on it.
   const stacked = wide && tw < 700;
@@ -405,6 +431,7 @@ export function planOf(ask: Ask): Plan {
     ...{ room, kind, side, corner, buttons, page, box, avail },
     column: { x: Math.round(x + (cl - colW) / 2), w: colW },
     end: box ? boxTop - 24 : b - above,
+    writes: { step: 22, least: 3, most: 14, room: H * 0.46 - 103 },
     strip: wide ? undefined : strip.strip,
     share: Math.round((cw / avail) * 100),
     pop:

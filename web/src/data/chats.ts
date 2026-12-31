@@ -3,10 +3,11 @@
 // to any browser or the Mac app, and signing out leaves none of it behind.
 import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
-import { HubError, isCode } from "./auth.ts";
-import { hub } from "./hub.ts";
+import { HubError, hubFetch, isCode } from "./auth.ts";
+import { frameChanged } from "./frame.ts";
+import { hub, signedIn } from "./hub.ts";
 import type { Job } from "./jobs.ts";
-import type { Seat, Work } from "./this-mac.ts";
+import type { To } from "./this-mac.ts";
 
 export type ChatSummary = {
   id: string;
@@ -207,6 +208,15 @@ export async function touchChat(id: string, firstLine: string, agent?: string): 
   chatsChanged();
 }
 
+/** Stops what its agent does there now, as Stop in the chat itself does. */
+export async function stopChat(id: string): Promise<void> {
+  const { session } = await loadChat(id);
+  if (!session) return;
+  const path = `/eve/v1/session/${encodeURIComponent(session.sessionId)}/cancel`;
+  await signedIn(() => hubFetch("POST", path, {}));
+  frameChanged();
+}
+
 /** Records eve's session for the conversation, once its first message is accepted. */
 export async function saveChat(id: string, chat: SavedChat): Promise<void> {
   if (!chat.session) return;
@@ -273,8 +283,6 @@ export function importOldChats(person: string): Promise<void> {
 export type FilePart = { type: "file"; data: string; mediaType: string; filename: string };
 /** What the person wrote, as it goes to the agent. */
 export type Message = { text: string; files: readonly FilePart[] };
-/** Who answers a message, and where that one works, as picked when Send was pressed. */
-export type To = { seat: Seat; work: Work };
 /** One sent while its agent was off, and when. One kept by an earlier version has no `To`. */
 export type Held = Message & Partial<To> & { id: string; at: string; agent?: string };
 
@@ -324,6 +332,8 @@ export type Box = {
   session?: string;
   /** Over once the last message sent is on its way: the next one goes after it. */
   line?: Promise<unknown>;
+  /** Said on another page, to go as this chat opens. */
+  said?: Message;
   /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
   unsent?: { key: string; text: string; why: string; asks?: string };
   /** Whose agent the words for a shared chat are for; unset, they are for everyone. */

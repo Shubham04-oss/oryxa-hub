@@ -66,7 +66,8 @@
 }
 
 /* An app's own logo is as dark as the words beside it. */
-:is(.logo-claude, .logo-codex, .logo-opencode) {
+.logo-claude,
+.logo-codex {
   fill: currentColor;
 }
 
@@ -482,6 +483,17 @@ input[type="search"]::-webkit-search-cancel-button {
   font: 600 14px / 20px var(--font-sans);
 }
 
+.segments[data-size="48"] {
+  height: 48px;
+  padding: 3px;
+}
+
+.segments[data-size="48"] > .segment {
+  height: 42px;
+  padding: 0 17px;
+  font: 600 14px / 20px var(--font-sans);
+}
+
 .segments[data-kind="lift"] {
   display: flex;
   height: 40px;
@@ -503,7 +515,7 @@ input[type="search"]::-webkit-search-cancel-button {
   box-shadow: 0 1px 3px var(--drop);
 }
 
-.segments:is([data-size="38"], [data-size="46"]) > .segment:not([data-checked]) {
+.segments:is([data-size="38"], [data-size="46"], [data-size="48"]) > .segment:not([data-checked]) {
   color: var(--mute);
 }
 

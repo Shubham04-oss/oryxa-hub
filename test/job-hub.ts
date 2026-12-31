@@ -246,7 +246,10 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       const call = `c-${had}`;
       assert.equal(await mac.tell(step, [{ type: "call", call, tool, input }]), 200);
       return until(`the answer to ${tool}`, () =>
-        mac.downs.slice(had).find((down) => down.type === "result"),
+        mac.downs
+          .slice(had)
+          .filter((down) => down.type === "result")
+          .find((down) => down.call === call),
       );
     },
     /** Has its agent open an address, which their Mac's app then shows, or not. Gives what it is answered. */

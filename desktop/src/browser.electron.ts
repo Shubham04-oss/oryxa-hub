@@ -4,7 +4,15 @@ import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
-import { app, BrowserWindow, session, shell, type WebContentsView, webContents } from "electron";
+import {
+  app,
+  BrowserWindow,
+  nativeImage,
+  session,
+  shell,
+  type WebContentsView,
+  webContents,
+} from "electron";
 import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
 import { away as theWeb } from "./test-kit.ts";
@@ -266,6 +274,7 @@ async function run() {
     },
     net,
     stepMs: 12_000,
+    atItMs: 400,
   });
   const stranger = `http://stranger.test:${port}`;
   const page = () => (win.contentView.children.at(-1) as WebContentsView).webContents;
@@ -588,6 +597,35 @@ async function run() {
     await start();
     assert.equal(await js("document.cookie"), "who=ada");
   });
+
+  await check(
+    "the web app is told whose it is, and gets a picture of the agent's alone",
+    async () => {
+      browser.setPerson("grace");
+      browser.setPerson("ada");
+      await start("/mine");
+      assert.deepEqual([now()?.agent, await browser.picture()], [null, null]);
+      await said(open(`${stranger}/shop`));
+      const its = { session: now()?.agent?.session, url: `${stranger}/shop` };
+      assert.ok(its.session);
+      assert.deepEqual([now()?.whose, now()?.agent], ["person", { ...its, busy: true }]);
+      // Out of sight, in sight, and with the person's in its place.
+      for (const show of [() => {}, () => browser.show("agent"), () => browser.show("person")]) {
+        show();
+        const picture = nativeImage.createFromDataURL((await browser.picture()) ?? "");
+        assert.ok(picture.getSize().width > 300, "a picture");
+        // The page is white with words on it, and never one colour.
+        assert.ok(new Set(picture.toBitmap()).size > 20, "of the page");
+      }
+      // It thinks for a while, and then it is no more at it.
+      await until(() => now()?.agent?.busy === false);
+      await said(step({ do: "look" }));
+      assert.equal(now()?.agent?.busy, true);
+      browser.setPerson("grace");
+      assert.equal(await browser.picture(), null);
+      browser.setPerson("ada");
+    },
+  );
 
   /** Everything it does on a page, wherever that page is. */
   async function works(typing: () => Promise<void>) {

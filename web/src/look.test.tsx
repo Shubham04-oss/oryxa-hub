@@ -106,7 +106,7 @@ it("light says every colour that dark does", () => {
 });
 
 // The others join with the builder who redoes them.
-it.each(["ui", "parts", "frame", "tools", "jobs"])(
+it.each(["ui", "parts", "frame", "tools", "jobs", "box", "people"])(
   "%s.css names colours and writes none out",
   (file) => {
     const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");

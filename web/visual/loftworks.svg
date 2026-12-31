@@ -1,0 +1,39 @@
+<svg role="img" aria-label="The browser, on a page with rooms by the day" width="640" height="244" viewBox="0 21.75 320 122" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+<rect width="320" height="146" fill="#f7f6f3">
+</rect>
+<text x="16" y="48" font-size="17" font-weight="700" letter-spacing="-.6" fill="#1d1d1f">Rooms by the day</text>
+<g>
+<rect x="16" y="60" width="90" height="70" rx="8" fill="#fff">
+</rect>
+<rect x="115" y="60" width="90" height="70" rx="8" fill="#fff">
+</rect>
+<rect x="214" y="60" width="90" height="70" rx="8" fill="#fff">
+</rect>
+<g fill="#e9e6df">
+<rect x="20" y="64" width="82" height="42" rx="5">
+</rect>
+<rect x="119" y="64" width="82" height="42" rx="5">
+</rect>
+<rect x="218" y="64" width="82" height="42" rx="5">
+</rect>
+</g>
+<g fill="#1d1d1f">
+<rect x="42" y="78" width="38" height="14" rx="3">
+</rect>
+<circle cx="160" cy="85" r="10">
+</circle>
+<path d="M238 76h42v9h-26v12h-16z">
+</path>
+</g>
+<g font-size="7.500" font-weight="600" fill="#1d1d1f">
+<text x="22" y="120">The long table</text>
+<text x="121" y="120">The round room</text>
+<text x="220" y="120">The corner</text>
+</g>
+</g>
+<path d="M82 84l3 15 4-5 7-1z" fill="#ec7a4b" stroke="#fff">
+</path>
+<rect x="94" y="96" width="32" height="14" rx="7" fill="#ec7a4b">
+</rect>
+<text x="100" y="106" font-size="8" font-weight="600" fill="#1d1d1f">Atlas</text>
+</svg>

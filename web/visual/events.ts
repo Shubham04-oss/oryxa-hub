@@ -16,6 +16,8 @@ export type Tool = {
   is?: "running" | "failed" | "rejected";
   /** Why it failed. */
   why?: string;
+  /** No row says it. */
+  hidden?: true;
   /** The person's yes or no to it, by the words of the question. */
   asked?: InteractionRequest;
   at?: string;
@@ -112,7 +114,7 @@ export function chat(
       { type: "delivery.settled", data: { deliveryId, ...ofTurn(), outcome: "handled" } },
     );
   };
-  const callTool = (one: Pick<Tool, "tool" | "label" | "input">) => {
+  const callTool = (one: Pick<Tool, "tool" | "label" | "input" | "hidden">) => {
     beginRun();
     const callId = `call_${n}_${calls++}`;
     didCall = true;
@@ -121,7 +123,10 @@ export function chat(
       data: {
         callId,
         owner: { runId: runId() },
-        capability: { kind: "tool", name: one.tool, label: one.label },
+        capability: {
+          ...{ kind: "tool", name: one.tool, label: one.label },
+          ...(one.hidden && { hidden: true }),
+        },
         input: one.input ?? {},
       },
       scope: ofRun(),

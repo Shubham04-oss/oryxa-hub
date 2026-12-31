@@ -104,9 +104,19 @@
   pointer-events: none;
 }
 
+/* The one thing that is there all the way, for the eye to follow. */
 .hand-stamp {
   position: absolute;
+  top: 12px;
+  left: 12px;
+  transform: scale(0.742);
   transform-origin: 0 0;
+}
+
+.hand[data-big] > .hand-stamp {
+  top: 16px;
+  left: calc(100% - 80px);
+  transform: none;
 }
 
 .hand-stamp > span {
@@ -1169,6 +1179,13 @@ figure.chart thead :is(th, td) {
       border-color 0.4s ease,
       box-shadow 0.5s ease,
       border-radius 0.5s ease;
+  }
+
+  .hand-stamp {
+    transition:
+      left 0.55s cubic-bezier(0.3, 0.8, 0.2, 1),
+      top 0.5s cubic-bezier(0.3, 0.8, 0.2, 1),
+      transform 0.55s cubic-bezier(0.3, 0.8, 0.2, 1);
   }
 
   .stamp-news > .postmark {

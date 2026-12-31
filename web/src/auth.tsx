@@ -13,6 +13,7 @@ import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.t
 import { forgetChats } from "./data/chats.ts";
 import { forgetConnectReturn } from "./data/connections.ts";
 import { forgetSeat, isMacApp } from "./data/this-mac.ts";
+import { forgetLast } from "./last.ts";
 import { forgetLook, lookOf } from "./look.ts";
 import { forgetNotifications } from "./notify.ts";
 
@@ -64,6 +65,7 @@ export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetSeat();
   forgetLook();
   forgetConnectReturn();
+  forgetLast();
   await api.signOut();
 }
 

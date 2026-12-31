@@ -1301,6 +1301,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     body: { ok: false, code: "mac_not_connected", error: "Your Mac app is not connected." },
   };
 
+  const NOT_OFFERED = {
+    status: 409,
+    body: {
+      ok: false,
+      code: "app_not_offered",
+      error: "That AI app can't answer here. Pick Claude or Codex, and send it again.",
+    },
+  };
+
   test("the line opens for a signed-in person's Mac app only, and streams", async () => {
     const { cookie, person } = await newPerson();
     assert.equal((await dial({ "x-oryxa-mac": KEY })).status, 401);
@@ -1654,10 +1663,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const line = await dial({ cookie: ada.cookie, "x-oryxa-mac": KEY });
     for (const path of ["session", "session/:sessionId"]) {
       assert.deepEqual(await say(path, { ...mine, "x-oryxa-mac": OTHER_KEY }), NO_MAC, "wrong key");
-      for (const seat of ["", "gemini", "cloud", "Claude"])
+      for (const seat of ["", "gemini", "cloud", "Claude", "opencode"])
         assert.deepEqual(
           await say(path, { ...mine, "x-oryxa-seat": seat, "x-oryxa-mac": KEY }),
-          NO_MAC,
+          NOT_OFFERED,
           `seat ${seat}`,
         );
       // Ada's Mac is not Grace's, whatever key Grace's request carries.
@@ -1673,17 +1682,16 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
   });
 
-  test("a message for OpenCode is refused where the Mac app is from before it, which would never answer", async () => {
+  test("a message for OpenCode, which is not offered yet, is refused in plain words from any Mac app", async () => {
     const { cookie } = await newPerson();
     const mac = { cookie, "x-oryxa-mac": KEY };
     const asked = { ...mac, "x-oryxa-seat": "opencode" };
-    const older = await dial({ ...mac, "x-oryxa-can": "browse" });
-    assert.deepEqual(await say("session", asked), NO_MAC);
-    // A newer one says on its line that it knows it.
-    const newer = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
-    const letThrough = /requires internal channel dispatch context/;
-    assert.match((await say("session", asked)).body.error, letThrough);
-    await Promise.all([older, newer].map(({ body }) => body?.cancel()));
+    assert.deepEqual(await say("session", asked), NOT_OFFERED, "no line");
+    // Also from one that says of itself that it knows it.
+    const line = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
+    for (const path of ["session", "session/:sessionId"])
+      assert.deepEqual(await say(path, asked), NOT_OFFERED, path);
+    await line.body?.cancel();
   });
 
   test("an answer nobody waits for goes nowhere: eve would make it a message", async () => {
@@ -1794,6 +1802,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // Kept from when another app could be asked: neither the cloud nor another app steps in.
+    const once = { ...caller, attributes: { ...caller.attributes, mac_seat: "opencode" } };
+    assert.throws(() => pick(once), /not offered/);
     // What they picked goes along with the message, and only then.
     for (const [n, more] of [picked, {}].entries()) {
       const { model } = pick(asking({ ...headers, ...more }), { id: `turn_picked_${n}` });
@@ -1861,21 +1872,25 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...{ type: "function" as const, name, inputSchema: {} },
   }));
   /** A prompt whose last word is what the hub's tool answered to the Mac's call `c1`. */
-  const answered = (said: string, output: object = { type: "json", value: { successful: true } }) =>
+  const answered = (
+    said: string,
+    output: object = { type: "json", value: { successful: true } },
+    toolName = "eve__tool",
+  ) =>
     [
       user(said),
       {
         role: "assistant",
         content: [
           {
-            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
+            ...{ type: "tool-call", toolCallId: "c1", toolName, input: {} },
             providerOptions: { mac: { call: "c1" } },
           },
         ],
       },
       {
         role: "tool",
-        content: [{ type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output }],
+        content: [{ type: "tool-result", toolCallId: "c1", toolName, output }],
       },
     ] as Prompt;
 
@@ -2166,21 +2181,26 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   test("a tool that ran without the Mac hearing of it is never called a plain failure", async () => {
     const after = (output: object) => answered("Email Bob", output);
     const ran = { type: "json", value: { successful: true } };
-    const words = async (output: object, ...said: Record<string, unknown>[]) => {
+    const wordsTo = async (prompt: Prompt, ...said: Record<string, unknown>[]) => {
       const { mac, model, say, next } = await onTheirMac();
       next(2);
-      const reply = model.doGenerate({ prompt: after(output) });
+      const reply = model.doGenerate({ prompt });
       await waitFor(() => mac.asked().length > 0);
       for (const event of said) say(event);
       return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
     };
+    const words = (output: object, ...said: Record<string, unknown>[]) =>
+      wordsTo(after(output), ...said);
     const failed = { type: "end", end: "failed" };
     // The app was opened again meanwhile, so it knows nothing of the call.
     const lost = await words(ran, failed);
     assert.equal(lost, `Claude could not finish this on your Mac. ${MAY_HAVE_RUN}`);
     // It never ran, or the Mac's agent went on from the answer.
     const said = { type: "text", text: "Sent. " };
+    const goa = { type: "json", value: { kind: "question", answers: { "Which town?": "Goa" } } };
     for (const told of [
+      // An answer of theirs is no action, though their app was opened again before it came.
+      await wordsTo(answered("Book a trip", goa, "mac_prompt"), failed),
       await words({ type: "execution-denied" }, failed),
       await words(ran, said, failed),
       await words(ran, said, { type: "end", end: "done" }),
