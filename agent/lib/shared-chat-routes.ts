@@ -45,11 +45,16 @@ const chatId = ({ params }: Context) => {
 const personId = ({ params }: Context) => (isUuid(params.person) ? params.person : null);
 
 function beginningIn(input: Record<string, unknown>) {
-  const { id, conversation } = input;
-  if (!hasOnly(input, ["id", "conversation"]) || !isUuid(id) || !isUuid(conversation)) {
+  const { id, conversation, title } = input;
+  if (
+    !hasOnly(input, ["id", "conversation", "title"]) ||
+    !isUuid(id) ||
+    !isUuid(conversation) ||
+    !(title === undefined || (typeof title === "string" && title.length <= LONGEST))
+  ) {
     throw refuse(400, "invalid_shared_chat", "A shared chat begins from one of your chats.");
   }
-  return { id, conversation };
+  return { id, conversation, ...(title && { title }) };
 }
 
 function conversationIn(input: Record<string, unknown>) {
