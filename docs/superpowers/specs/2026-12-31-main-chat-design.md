@@ -319,9 +319,10 @@ stop, no progress messages, results are data.
 - Under the message that asked. While it waits for an answer it also stands above the message box, so
   it cannot scroll out of sight.
 - Its line while working is what the app already knows of what an agent does now.
-- A yes or a no goes the way the Inbox's does. An answer in words is a new message to the job's chat, so
-  the hub sends it, with the row's seat. The Inbox today sends it to whoever answers in that window, which
-  can be our paid cloud, so for a job it takes the hub's way too. Answering in one place settles both.
+- A yes or a no goes the way the Inbox's does. An answer in words is a new message to the job's chat, from
+  the Inbox too. As with all that is typed there, the hub gives it the row's seat, whatever the window has,
+  which can be our paid cloud, and takes it only with the key of the Mac app that is on the line: a
+  session alone, in a browser, can put no Mac to work. Answering in one place settles both.
 
 ## Documents
 
