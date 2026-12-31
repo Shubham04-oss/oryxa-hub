@@ -953,7 +953,7 @@ function hubAnswer(
         w.computer.control = body.control === "person" ? "person" : "agent";
         return ok();
       }
-      if (!w.computer.on) return no(409, "computer_asleep");
+      if (!w.computer.on) return no(404, "browser_not_found");
       return ok({
         url: "wss://live.example/live/vm1",
         protocol: "oryxa-live.sample",

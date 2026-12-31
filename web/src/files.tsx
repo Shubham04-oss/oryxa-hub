@@ -92,7 +92,7 @@ export function Files({ made, sent }: ReturnType<typeof filesOf>) {
   const pile = (title: string, files: readonly ChatFile[]) =>
     files.length > 0 && (
       <section aria-label={title}>
-        <h3>{title}</h3>
+        <h3 className="tool-part">{title}</h3>
         <div className="file-pile">
           {files.map((file) => (
             <FileSheet

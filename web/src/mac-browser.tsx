@@ -159,7 +159,7 @@ export function MacBrowser() {
     >
       {now.other && (
         <Button size={34} onClick={() => void browser.show(agents ? "person" : "agent")}>
-          {agents ? "Your page" : `See ${name}’s`}
+          <span className="cut">{agents ? "Your page" : `See ${name}’s`}</span>
         </Button>
       )}
     </ToolFoot>

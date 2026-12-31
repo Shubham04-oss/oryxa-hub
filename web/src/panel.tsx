@@ -456,7 +456,7 @@ export function ToolSheet(props: {
   children: ReactNode;
 }) {
   const { view, wide, setWide, close } = usePanel();
-  const tool = usePlan()?.tool;
+  const { tool, room } = usePlan() ?? {};
   const isPage = view === "browser" || view === "computer";
   const tip = view === "browser" ? "native" : "bottom";
   useEffect(() => {
@@ -476,7 +476,10 @@ export function ToolSheet(props: {
         {props.bar ?? (
           <>
             <h2 className="trunc">{props.title}</h2>
-            <span className="tool-more trunc">{props.more}</span>
+            {/* In the smallest window the buttons leave no room for it, and the foot says it too. */}
+            <span className="tool-more trunc">
+              {!(props.acts && room?.size === "tiny") && props.more}
+            </span>
           </>
         )}
         {props.acts}
@@ -590,7 +593,19 @@ export function ToolWaits({ comes }: { comes: boolean }) {
   const { document } = usePanel();
   return Object.entries(OF_CHAT).map(([view, title]) => (
     <OfChat key={view} view={view as keyof typeof OF_CHAT} not={view === "files" && !!document}>
-      {() => <ToolSheet title={title}>{comes && <Loading />}</ToolSheet>}
+      {() => (
+        <ToolSheet title={title}>
+          {comes ? (
+            <Loading />
+          ) : (
+            <ToolEmpty
+              title="Cannot reach the hub"
+              line="This is here again as soon as the chat is."
+              state="Cannot be reached"
+            />
+          )}
+        </ToolSheet>
+      )}
     </OfChat>
   ));
 }
