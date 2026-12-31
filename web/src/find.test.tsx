@@ -363,4 +363,9 @@ it("opens by ⌘K, begins again by it, and closes by Escape", async () => {
   expect(field()).toBeNull();
   await again();
   expect(field().value).toBe("");
+  // ⌘W takes it, and neither a tab nor the window.
+  const taken = new CustomEvent("oryxa-hub:close-tab", { cancelable: true });
+  await act(async () => void dispatchEvent(taken));
+  await wait(500);
+  expect([taken.defaultPrevented, field()]).toEqual([true, null]);
 });

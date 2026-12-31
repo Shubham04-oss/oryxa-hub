@@ -3,7 +3,7 @@
 import { hubFetch, isCode } from "./auth.ts";
 import { mainChat, newChatId, touchChat } from "./chats.ts";
 import { signedIn } from "./hub.ts";
-import { answering, keptLent, keptSeat, keptWork } from "./this-mac.ts";
+import { answering, keptGone, keptLent, keptSeat, keptWork } from "./this-mac.ts";
 
 /**
  * Says it in the main chat, to whoever the person picked to answer, and gives the chat's id. An older hub
@@ -16,7 +16,9 @@ export async function askMain(person: string, text: string): Promise<string> {
     const main = await mainChat(over);
     const id = main?.id ?? newChatId();
     const session = main?.session?.sessionId;
-    const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
+    // One they had picked that is not offered any more: the hub is told, and refuses.
+    const gone = keptGone(person);
+    const seat = gone ?? answering({ seat: keptSeat(person), lent: keptLent(person) });
     await touchChat(id, text);
     const path = `/eve/v1/session${session ? `/${encodeURIComponent(session)}` : ""}`;
     try {
@@ -28,7 +30,9 @@ export async function askMain(person: string, text: string): Promise<string> {
           {
             "x-oryxa-chat": id,
             ...(seat !== "cloud" && { "x-oryxa-seat": seat }),
-            ...(seat !== "cloud" && keptWork(person) === "mac" && { "x-oryxa-work": "mac" }),
+            ...(!gone &&
+              seat !== "cloud" &&
+              keptWork(person) === "mac" && { "x-oryxa-work": "mac" }),
           },
         ),
       );

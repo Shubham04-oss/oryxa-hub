@@ -249,6 +249,10 @@ describe("the box", () => {
     await act(async () => field().form?.requestSubmit());
     await wait(1);
     expect(why()).toBe("Atlas is off. Turn it on in the app.");
+    fails["session/s1"] = [409, "mac_not_connected"];
+    await act(async () => field().form?.requestSubmit());
+    await wait(1);
+    expect(why()).toBe("That did not go. Ask it in the app, which says why.");
   });
 
   it("shows no shortcut that another app holds, or that is off", async () => {

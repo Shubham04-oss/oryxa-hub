@@ -379,6 +379,8 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
   const { found, after, isKnown, away } = useSaid(q);
   const name = rows.chief?.name ?? "your agent";
   const field = useRef<HTMLInputElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   // The window gives it the keyboard a frame later.
   useLayoutEffect(() => field.current?.focus(), []);
   useEffect(() => {
@@ -387,8 +389,17 @@ function Looked({ rows, onClose }: { rows: ReturnType<typeof useRows>; onClose: 
       setWords("");
       field.current?.focus();
     };
+    // ⌘W from the Mac app's menu: what lies over the window goes first, and no tab.
+    const shut = (event: Event) => {
+      event.preventDefault();
+      close.current();
+    };
     addEventListener(ASKED, again);
-    return () => removeEventListener(ASKED, again);
+    addEventListener("oryxa-hub:close-tab", shut);
+    return () => {
+      removeEventListener(ASKED, again);
+      removeEventListener("oryxa-hub:close-tab", shut);
+    };
   }, []);
 
   const groups: Group[] = [];

@@ -350,6 +350,19 @@ describe("asked from elsewhere", () => {
     await aWhile();
   });
 
+  it("tells the hub of one they had picked that is offered no more, and of no place to work", async () => {
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    keepSeat("u1", "opencode" as never, "mac");
+    await askMain("u1", "Move lunch.");
+    const headers = sent.at(-1)?.headers;
+    expect(headers?.get("x-oryxa-seat")).toBe("opencode");
+    expect(headers?.get("x-oryxa-work")).toBeNull();
+    await aWhile();
+  });
+
   it("goes on in the next session where eve takes nothing more in this one, and once", async () => {
     sessions.s1.over = "session_not_active";
     expect(await askMain("u1", "Move lunch.")).toBe("m1");

@@ -454,10 +454,12 @@ function Box(props: {
       setWords("");
       props.onSent(text, chat);
     } catch (error) {
+      const refused = error instanceof HubError && error.status < 500;
       setWrong(
         isCode(error, "agent_paused")
           ? `${props.name} is off. Turn it on in the app.`
-          : "That did not go. Try again.",
+          : // As of who they picked to answer: the chat has the words and the buttons for it.
+            `That did not go. ${refused ? "Ask it in the app, which says why." : "Try again."}`,
       );
     } finally {
       setIsSending(false);
