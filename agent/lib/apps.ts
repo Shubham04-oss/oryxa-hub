@@ -124,7 +124,7 @@ export const APP_TOOLS: readonly string[] = [...TOOLS.keys()];
 export const kindOf = (qualifiedName: string): Kind | undefined => TOOLS.get(qualifiedName)?.kind;
 
 // A line break inside a value starts an indented line, so a value never passes for another argument.
-const inside = (text: string) => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, "\n  ");
+export const inside = (text: string) => text.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, "\n  ");
 
 const valueWords = (value: unknown): string => {
   if (value === "") return "(empty)";

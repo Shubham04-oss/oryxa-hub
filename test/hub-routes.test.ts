@@ -424,6 +424,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const missing = await ada.call("GET", `agents/${encodeURIComponent(id)}`);
       assert.equal(missing.status, 404, id);
       assert.equal(missing.body.code, "agent_not_found");
+      // Which one comes first, whatever is wrong with the change.
+      const neither = await ada.call("PATCH", "agents/main", { nonsense: true });
+      assert.equal(neither.body.code, "agent_not_found");
     }
   });
 
@@ -2672,7 +2675,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("only those whose settings are there", async () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
-      assert.deepEqual([...(await tools())], ["read_page", "ask_question", "change_profile"]);
+      assert.deepEqual(
+        [...(await tools())],
+        [...["read_page", "ask_question", "change_profile", "manage_agents"]],
+      );
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));
     });

@@ -1,6 +1,7 @@
 // The apps a person connects through Composio (docs/auth.md, section 3.8): whose connection it is,
 // what the agent may do with it, and what never leaves the hub.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -31,7 +32,7 @@ import { type Person, personFor } from "#lib/auth-person.ts";
 import { ComposioUnavailable, composio, composioFromEnv, composioUrl } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
-import { hubHandlers } from "#lib/hub-routes.ts";
+import { agentsOf, hubHandlers, makeAgent } from "#lib/hub-routes.ts";
 import { askForApps, onlyTheRequester } from "#lib/permission.ts";
 import { toolsFor } from "#lib/tools.ts";
 import connectApp from "#tools/connect_app.ts";
@@ -922,6 +923,22 @@ describe("a person's connected apps", needsDatabase, () => {
       assert.deepEqual(logged, [line, line]);
     });
 
+    test("only the main agent is told that it can change the person's agents, and only alone with them", async () => {
+      const text = async (more: Record<string, string>) => {
+        const who = caller(ada.person);
+        const attributes = { ...who.attributes, ...more };
+        return JSON.stringify(await resolved(capabilities, { ...who, attributes }));
+      };
+      const { row } = await makeAgent(ada.person, { name: "Lawyer" });
+      const main = (await agentsOf(ada.person))[0]?.id as string;
+      const onMac = { agent_id: main, mac_seat: "claude" };
+      for (const more of [{}, { agent_id: main }, onMac] as Record<string, string>[])
+        assert.match(await text(more), /`manage_agents`/, JSON.stringify(more));
+      const shared = { agent_id: main, shared_chat: randomUUID() };
+      for (const more of [{ agent_id: row.id }, shared] as Record<string, string>[])
+        assert.doesNotMatch(await text(more), /manage_agents/, JSON.stringify(more));
+    });
+
     test("the model is told exactly what this person has", async (t) => {
       await ada.connect("notion");
       const text = async (who: SessionAuthContext) =>
@@ -959,20 +976,19 @@ describe("a person's connected apps", needsDatabase, () => {
 
     test("an error while reading what they have leaves the model the hub's own tools", async () => {
       await ada.connect("gmail");
-      const builtIn = JSON.stringify(
-        defineInstructions({
-          content: capabilitiesText({
-            tools: toolsFor({ cloud: false, browses: false }),
-            connected: [],
-            connectable: [],
-          }),
-        }),
-      );
-      const read = async (who: SessionAuthContext) =>
+      const tools = toolsFor({ cloud: false, browses: false });
+      const read = async (who: SessionAuthContext, has = tools) => {
+        const content = capabilitiesText({ tools: has, connected: [], connectable: [] });
+        const builtIn = JSON.stringify(defineInstructions({ content }));
         assert.equal(JSON.stringify(await resolved(capabilities, who)), builtIn);
+      };
       const logged = await errors(async () => {
-        // An id that is none of ours, so the database refuses the scope.
-        await read(caller({ orgId: "x", personId: "y", role: "member" }));
+        // An id that is none of ours, so the database refuses the scope, and nothing says it is their
+        // main agent.
+        await read(
+          caller({ orgId: "x", personId: "y", role: "member" }),
+          tools.filter((tool) => tool !== "manage_agents"),
+        );
         process.env.COMPOSIO_API_URL = "nonsense";
         try {
           await read(caller(ada.person));

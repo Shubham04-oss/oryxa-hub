@@ -41,7 +41,8 @@ const hub = spawnSync(process.execPath, ["--test", pattern, "test/mac-turn.test.
 });
 if (!existsSync(saved))
   throw new Error(`The hub did not say what it tells the Mac:\n${hub.stdout}`);
-type Told = { about: string; tools: Omit<HubTool, "run">[] };
+/** `found`: what a real search for the tool behind `manage_agents` gives. */
+type Told = { about: string; tools: Omit<HubTool, "run">[]; found: unknown };
 const told: Told = JSON.parse(readFileSync(saved, "utf8"));
 
 const models = new Set<string>();
@@ -104,10 +105,9 @@ function put({ say, answers = {}, wrong, first }: Request) {
         ...tool,
         run: async (input) => {
           took(tool.name, input as Step["input"]);
-          return {
-            output: answers[tool.name]?.(input as Step["input"]) ?? "Done.",
-            isError: false,
-          };
+          // As link.ts hands on what the hub answers.
+          const played = tool.name === "eve__search" ? JSON.stringify(told.found) : "Done.";
+          return { output: answers[tool.name]?.(input as Step["input"]) ?? played, isError: false };
         },
       })),
     emit(event) {

@@ -354,11 +354,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
   // For desktop/src/local/tools.eval.ts, which puts requests to a real Claude with these words and tools.
   test("what the Mac is told", { skip: !process.env.HUB_TOLD }, async () => {
     const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
-    const { about, tools, at } = await until("a turn", () =>
+    const search = { tool: "eve__search", input: { query: "manage my agents" } };
+    const { about, tools, at } = (await until("a turn", () =>
       downs.find((one): one is Turn => one.type === "turn"),
-    );
-    writeFileSync(String(process.env.HUB_TOLD), JSON.stringify({ about, tools }));
-    await step(at, [
+    )) as Turn;
+    await step(at, [{ type: "call", call: "c1", ...search }]);
+    const down = await until("what it found", () => downs.find((one) => one.type === "result"));
+    const found = "output" in down && down.output;
+    writeFileSync(String(process.env.HUB_TOLD), JSON.stringify({ about, tools, found }));
+    await step(at + 1, [
       { type: "text", text: "Hi." },
       { type: "end", end: "done" },
     ]);
@@ -413,6 +417,39 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { data } = await turn.event("turn.completed");
     assert.deepEqual("body" in data && [data.body, data.model], ["local", "mac/claude"]);
     await turn.event("approval.decided");
+  });
+
+  test("the main agent finds the tool for the person's agents, and makes one after a yes", async () => {
+    await db.superuser("update agent set permission = 'do_anything'");
+    const { sessionId, facts, step } = await begin();
+    const { about, tools } = (await step(1, [
+      { type: "call", call: "c1", tool: "eve__search", input: { query: "manage_agents" } },
+    ])) as Turn;
+    assert.match(about, /`manage_agents`/);
+    assert.ok(!tools.some(({ name }) => name === "manage_agents"), "not in the everyday list");
+    const make = { action: "create", name: "Atlas", job: "Trips" };
+    const input = { name: "manage_agents", input: make };
+    const found = await step(2, [{ type: "call", call: "c2", tool: "eve__tool", input }]);
+    assert.match(JSON.stringify(found), /manage_agents.*instructions/);
+    const { data } = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    const { interactionId, request } = data as Asked;
+    assert.equal(request.prompt, "Make a new agent?\nName: Atlas\nJob: Trips");
+    type Named = { agents: { name: string }[] };
+    const names = async () =>
+      ((await (await hub("GET", "hub/agents")).json()) as Named).agents.map(({ name }) => name);
+    assert.ok(!(await names()).includes("Atlas"), "nothing before the yes");
+    const answers = [{ interactionId, optionId: "approve" }];
+    assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
+    const down = await step(3, [
+      { type: "text", text: "All done." },
+      { type: "end", end: "done" },
+    ]);
+    const { made } = ("output" in down ? down.output : {}) as { made: { id: string } };
+    const atlas = { id: made.id, name: "Atlas", job: "Trips", instructions: "" };
+    assert.deepEqual(made, { ...atlas, permission: "ask", on: true });
+    assert.ok((await names()).includes("Atlas"));
   });
 
   test("a card shows the names the app gave, from an answer too long for eve to keep", async () => {

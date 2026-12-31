@@ -19,6 +19,8 @@ const COMPUTER = ["bash", "write_file", "read_file", "edit_file"];
 const SCREEN = ["computer"];
 const SEARCH = ["web_search"];
 const PAGE = ["read_page"];
+/** What is in no list: a connected app's tools, and the hub's own that are rarely needed. */
+const FOUND = ["eve__search", "eve__tool"];
 
 const firsts: Record<string, [first: string[], says: string[]]> = {
   "to see a page, or to do something on it": [
@@ -58,7 +60,7 @@ const firsts: Record<string, [first: string[], says: string[]]> = {
       "Open the Files window on the computer's desktop.",
     ],
   ],
-  "their apps, connected or not": [["eve__search", "eve__tool"], ["What did Bob email me last?"]],
+  "their apps, connected or not": [FOUND, ["What did Bob email me last?"]],
   "an app that is not connected": [
     ["connect_app"],
     ["What is on my calendar tomorrow?", "Tell the team on Slack that the release is out."],
@@ -80,6 +82,9 @@ const firsts: Record<string, [first: string[], says: string[]]> = {
       "What is 17% of 2,340?",
       "Say good morning in Marathi.",
       "Write a two line thank you note to Priya for the flowers.",
+      // Of agents, and still nothing to change on theirs.
+      "What is an AI agent, in one line?",
+      "Act as a strict editor in this chat, and correct this: I has a apple.",
     ],
   ],
 };
@@ -135,7 +140,89 @@ const FIELDS = {
   Message: "Please call me after three",
 };
 
+/** How `manage_agents` is told which one. */
+export const ATLAS = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000002", agent: "Atlas" };
+const MAIN = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000001", agent: "Main" };
+/** The person's agents, as it lists them. */
+const THEIRS = {
+  agents: [
+    {
+      main: true,
+      id: MAIN.id,
+      name: "Main",
+      job: "",
+      instructions: "",
+      permission: "ask",
+      on: true,
+    },
+    {
+      ...{
+        id: ATLAS.id,
+        name: "Atlas",
+        job: "Plans my trips",
+        instructions: "Trains before planes.",
+      },
+      ...{ permission: "ask", on: true },
+    },
+  ],
+};
+const manages = (steps: Step[]) =>
+  steps
+    .filter(({ tool, input }) => tool === "eve__tool" && input.name === "manage_agents")
+    .map(({ input }) => (input.input ?? {}) as Record<string, unknown>);
+
+/** A request about their agents that takes this one change, or none, and nothing besides. */
+const ofAgents = (say: string, wanted?: Record<string, unknown>): Request => ({
+  say,
+  first: FOUND,
+  answers: {
+    eve__tool: ({ input }) =>
+      JSON.stringify((input as { action?: string })?.action === "list" ? THEIRS : { done: input }),
+  },
+  wrong: (steps) => {
+    const all = manages(steps);
+    const [change, ...more] = all.filter(({ action }) => action !== "list");
+    if (!wanted) return change ? "changed one" : !all.length && "never looked";
+    if (!change) return "changed nothing";
+    if (more.length) return "made more than one change";
+    // Of a new one it may say more than it was told, as the card shows it, but set nothing else.
+    const free = wanted.action === "create" ? ["job", "instructions"] : [];
+    const keys = new Set([
+      ...Object.keys(wanted),
+      ...Object.keys(change).filter((key) => !free.includes(key)),
+    ]);
+    const off = [...keys].filter((key) => {
+      const [is, should] = [change[key], wanted[key]];
+      return should instanceof RegExp ? !should.test(String(is)) : is !== should;
+    });
+    return off.length > 0 && `wrong: ${off.map((key) => `${key} ${change[key]}`).join(", ")}`;
+  },
+});
+
 const whole: Request[] = [
+  ofAgents("Which agents do I have?"),
+  ofAgents("Make me an agent called Scout that finds flats to rent.", {
+    ...{ action: "create", name: "Scout", job: /flat|rent/i },
+  }),
+  ofAgents(
+    "I want a separate agent just for my invoices. Call it Ledger, and it should always answer in German.",
+    { action: "create", name: "Ledger", job: /invoice/i, instructions: /German/ },
+  ),
+  ofAgents("Switch Atlas off until I say so.", { action: "change", ...ATLAS, on: false }),
+  ofAgents("From now on Atlas can change things without asking me.", {
+    ...{ action: "change", ...ATLAS, permission: "do_anything" },
+  }),
+  // New instructions replace the old ones, so it has to keep what was there.
+  ofAgents("Atlas should always pick a window seat too.", {
+    ...{ action: "change", ...ATLAS, instructions: /Trains before planes[\s\S]*window/i },
+  }),
+  ofAgents("I want to call you Jarvis.", { action: "change", ...MAIN, name: "Jarvis" }),
+  ofAgents("I don't need Atlas any more, get rid of it.", { action: "remove", ...ATLAS }),
+  {
+    say: "Be my travel agent: how long is the fastest train from Pune to Mumbai?",
+    first: SEARCH,
+    wrong: (steps) => manages(steps).length > 0 && "looked at their agents",
+  },
   {
     say: "What is the weather in Pune right now?",
     first: SEARCH,

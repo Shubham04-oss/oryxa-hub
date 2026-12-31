@@ -30,6 +30,13 @@ export const sharedIn = (auth: SessionAuthContext | null | undefined): string | 
   return typeof id === "string" ? id : null;
 };
 
+/**
+ * Whether a turn is their main agent's, in a chat of the person's own: in a shared one others read the
+ * answer, and had a hand in what was asked. What it may do with their other agents hangs on it.
+ */
+export const mainAlone = (auth: SessionAuthContext | null | undefined, agent: Agent | null) =>
+  agent?.main === true && !sharedIn(auth);
+
 /** One of the verified person's own agents; null for one that is removed, or is not theirs. */
 export async function agentOf(person: Person, id: string | null): Promise<AgentSetup | null> {
   const [row] = await transaction(person, (query) =>

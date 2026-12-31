@@ -1888,6 +1888,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...["browser_open", "browser_look", "browser_act", "computer"],
     ...["person__remember", "person__forget", "person__list"],
   ];
+  /** The hub's that are in no list: found with `eve__search`, and called by name. */
+  const FOUND = ["manage_agents"];
   /** Kept off the Mac, whose agent has its own web, and its own shell and files unless it works in the cloud. */
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
@@ -1906,12 +1908,14 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     }
     for (const tool of realTools) {
       assert.ok(
-        TOOLS.includes(tool) || KEPT.includes(tool),
+        TOOLS.includes(tool) || KEPT.includes(tool) || FOUND.includes(tool),
         `${tool} in agent/tools/ is classified for Mac turns`,
       );
     }
     const { mac, model } = await onTheirMac();
-    const tools = [...new Set([...realTools, ...KEPT, ...TOOLS])].map((name) => ({
+    // eve leaves these out of what a model gets.
+    const listed = realTools.filter((tool) => !FOUND.includes(tool));
+    const tools = [...new Set([...listed, ...KEPT, ...TOOLS])].map((name) => ({
       ...OFFERED[0],
       name,
     }));
@@ -1994,7 +1998,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   }));
 
   test("a call to any other tool of the hub's runs nothing, and stops the Mac's agent", async () => {
-    for (const name of KEPT) assert.deepEqual(await calling(name), refused, name);
+    for (const name of [...KEPT, ...FOUND]) assert.deepEqual(await calling(name), refused, name);
     // On the list, but not one that this turn has.
     assert.deepEqual(await calling("browser_open", {}, ["connect_app"]), refused);
     // eve runs a tool by its name for `eve__tool`, those in the model's own list too.
@@ -2013,6 +2017,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       "gmail",
       "gmail__GMAIL_DELETE_EVERYTHING",
       "connect_app",
+      ...FOUND,
     ])
       assert.deepEqual(await calling("eve__tool", { name }), ran("eve__tool"), name);
   });
