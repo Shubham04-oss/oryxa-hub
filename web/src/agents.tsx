@@ -60,6 +60,8 @@ export type Agents = {
   learn(chatId: string, agent?: string): void;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
+  /** It is the main chat, and shows the start page: nothing that was said in it. */
+  isStart: boolean;
   /** Whose a conversation is: the main one goes on with those of an agent that is gone. */
   owner(agent?: string): string | undefined;
   /** Makes one with no name yet, and gives its id. */
@@ -99,11 +101,15 @@ export const useAgent = (): AgentView => useAgents().open;
 /** The conversation in the address, or the last one that was, and the agent the address opens it with. */
 function useOpenChat() {
   const { pathname, search } = useLocation();
-  const { agent } = search as { agent?: unknown };
+  const { agent, start } = search as { agent?: unknown; start?: unknown };
   const here = pathname.startsWith("/chat/") ? pathname.slice("/chat/".length) : undefined;
-  const [last, setLast] = useState(here);
-  if (here && here !== last) setLast(here);
-  return { id: here ?? last, agent: here && typeof agent === "string" ? agent : undefined };
+  const isHere = { id: here, isStart: start === true };
+  const [last, setLast] = useState(isHere);
+  if (here && (here !== last.id || isHere.isStart !== last.isStart)) setLast(isHere);
+  return {
+    ...(here ? isHere : last),
+    agent: here && typeof agent === "string" ? agent : undefined,
+  };
 }
 
 export function AgentsProvider(props: {
@@ -208,6 +214,7 @@ export function AgentsProvider(props: {
   );
   const chat = useOpenChat();
   if (chat.id && chat.agent && !told[chat.id]) learn(chat.id, chat.agent);
+  const { id: chatId, isStart } = chat;
   const value = useMemo<Agents>(() => {
     const characters = charactersOf(rows ?? []);
     const view = (agent: Agent, index: number): AgentView => {
@@ -253,7 +260,7 @@ export function AgentsProvider(props: {
         }
       );
     };
-    return { all, open: of(chat.id), of, learn, chatId: chat.id, owner, add, justMade, remove };
-  }, [rows, unreachable, chats, told, learn, chat.id, change, add, remove]);
+    return { all, open: of(chatId), of, learn, chatId, isStart, owner, add, justMade, remove };
+  }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }
