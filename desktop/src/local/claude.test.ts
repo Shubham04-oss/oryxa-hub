@@ -69,6 +69,10 @@ describe("what Claude Code is allowed", () => {
     assert.equal(o.allowedTools, undefined);
   });
 
+  test("asks us about every page, those that Claude Code would read by itself too", () => {
+    assert.deepEqual(settings?.permissions?.ask, ["WebFetch"]);
+  });
+
   test("loads no settings, hooks, servers or memory, the workspace's own included", () => {
     assert.deepEqual(o.settingSources, []);
     assert.equal(o.strictMcpConfig, true);

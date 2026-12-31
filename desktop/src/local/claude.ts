@@ -62,6 +62,9 @@ export function options(
       disableAllHooks: true,
       autoMemoryEnabled: false,
       permissions: {
+        // It reads some sites, mostly documentation, without a word. With this it asks us for each
+        // page, and `may` below knows which of them need the person's yes.
+        ask: ["WebFetch"],
         blockReadsOutsideWorkingDirectories: true,
         blockWritesOutsideWorkingDirectories: true,
       },
