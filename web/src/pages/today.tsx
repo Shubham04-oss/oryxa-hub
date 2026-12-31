@@ -168,7 +168,11 @@ function Brief({ today, refresh }: { today: Today; refresh: () => void }) {
           {schedule &&
             !brief &&
             !failed &&
-            (schedule.skipped ? "No brief today. " : "No brief yet today. ")}
+            (schedule.skipped
+              ? "No brief today. "
+              : schedule.waits
+                ? "It waits until the Mac app is open. "
+                : "No brief yet today. ")}
         </BriefTime>
       )}
     </section>

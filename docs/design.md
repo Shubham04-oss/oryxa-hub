@@ -360,7 +360,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
-| `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped }` (`days` null for every day; `focus` what it looks at first, and `skipped` `quiet` or `off`, why it will not come, both only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
+| `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
 | `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own Claude or Codex what the Mac's agent gets. Only to show; what a message may use never comes from here | |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
@@ -523,18 +523,21 @@ replaces that of 25 December. So a brief needs their Mac app open:
   is there is asked in the brief's own `run`, as the poller's copy of `mac-link.ts` knows of no lines.
 - **It is tried again.** No queue has it by then, so `deliverWaiting` looks again a minute later, five
   times in all, when one failed or is still `claimed`: by a hub that died, or by a tick that is only now
-  put to wait. After the last it is `failed`, and Today says that it did not work.
+  put to wait. After the last it is `failed`, and Today says that it did not work. A look that finds the
+  database away counts as none.
 - **It says that it is late.** More than 10 minutes after its time, the chat's first words and the
   brief's first line on Today name the hour it was due.
 - **It is only for its own day.** Of several that waited the newest runs, and only on the day it was for.
-  The others are `skipped_missed`.
+  The others are `skipped_missed`, as is one whose newer one has come already.
+- **Today says that it waits:** "It waits until the Mac app is open."
 - **Nobody is there.** The turn goes to the Mac with `alone`, and the app answers whatever its agent asks
   with a no. The brief says what is left for the person to decide or allow.
 - **A Mac that sleeps meanwhile** pauses it like any reply, and Today has it whole once the rest is in.
   What it had said is kept in the chat's own state (`pausedBrief`), as eve shows a hook only the turn that
   settles by then.
 - **One that broke off,** as with Claude signed out or the plan used up, did not work: it is `failed`, not
-  sent, and its chat says why. A rest that broke off says so itself (`mac_rest_broke`).
+  sent, and its chat says why. So did one with no words after its last step. A rest says either itself
+  (`mac_rest_broke`).
 - **A known limit:** if they write in its chat while it is paused, its rest is dropped as in any chat, and
   Today shows no brief that day.
 

@@ -2238,12 +2238,12 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   /** A reply that paused, a minute after its Mac went to sleep in the middle of a word and a step. */
-  async function asleep() {
+  async function asleep(said = "Half a wo") {
     mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     const kit = await onTheirMac();
     const reply = partsOf(await kit.model.doStream({ prompt: [user("Hi")] }));
     kit.say({ type: "step", step: "s1", kind: "command", text: "make" });
-    kit.say({ type: "text", text: "Half a wo" });
+    if (said) kit.say({ type: "text", text: said });
     await kit.mac.leave();
     mock.timers.tick(GRACE_MS);
     const parts = await reply;
@@ -2319,6 +2319,24 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       say({ type: "end", ...end });
       await waitFor(() => rests.length > 0);
       assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text, broke }]);
+    }
+    // With no words after its last step, before the sleep or since, it is no answer: as one that
+    // never slept, which ends on "other" for eve.
+    for (const [before, since, broke] of [
+      ["", [], true],
+      ["", ["text"], false],
+      ["Half a wo", ["step"], true],
+      ["Half a wo", ["step", "text"], false],
+    ] as const) {
+      const { wake, say, rests } = await asleep(before);
+      wake();
+      for (const type of since)
+        say(
+          type === "text" ? { type, text: "rd." } : { type, step: "s2", kind: "read", text: "a" },
+        );
+      say({ type: "end", end: "done" });
+      await waitFor(() => rests.length > 0);
+      assert.equal(rests[0]?.broke, broke, `${before}, ${since}`);
     }
     // Opened again, the app knows nothing of it.
     const { wake, rests } = await asleep();

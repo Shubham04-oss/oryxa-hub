@@ -197,8 +197,8 @@ type Owner = { readonly orgId: string; readonly personId: string };
 export type Heard = Up | { type: "asleep" } | { type: "lost" };
 /**
  * Posts the rest of a paused reply as a turn of its own, which calls no model. `turn` is the one that
- * paused, under eve's own id, not the name the Mac knows it by. `broke`: it broke off, and its text says
- * why. Never throws.
+ * paused, under eve's own id, not the name the Mac knows it by. `broke`: it broke off, or had no words after
+ * its last step, and its text says so in the hub's. Never throws.
  */
 export type PostRest = (rest: {
   session: string;

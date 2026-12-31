@@ -904,7 +904,7 @@ run "scheduler_provisions_fifo_queue_scoped_iam_alarms_and_hub_env_when_enabled"
       aws_sqs_queue.schedules[0].fifo_queue == true &&
       aws_sqs_queue.schedules[0].content_based_deduplication == true &&
       aws_sqs_queue.schedules[0].visibility_timeout_seconds == 120 &&
-      aws_sqs_queue.schedules[0].message_retention_seconds == 10800 &&
+      aws_sqs_queue.schedules[0].message_retention_seconds == 345600 &&
       aws_sqs_queue.schedules[0].sqs_managed_sse_enabled == true &&
       jsondecode(aws_sqs_queue.schedules[0].redrive_policy) == {
         deadLetterTargetArn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-schedules-dead.fifo"

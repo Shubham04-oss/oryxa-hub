@@ -10,6 +10,7 @@ import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/au
 import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { openLink } from "#lib/mac-link.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -1824,6 +1825,20 @@ describe("the data behind the web app's pages", needsDatabase, () => {
        values ('${ada.org}', '${ada.person}', '${chat}', 'ses_failed', 'Brief', 'brief')`,
     );
     assert.deepEqual(await failed(), { conversationId: chat });
+    // Today's waits for their Mac app: it says so while that is closed. Yesterday's will not come.
+    await superuser(`delete from schedule_occurrence where schedule_id = '${scheduleId}'`);
+    await ran("tick:old", 2, "waiting");
+    assert.deepEqual(await schedule(), plain);
+    await ran("tick:new", 0, "waiting");
+    assert.deepEqual(await schedule(), { ...plain, waits: true });
+    const line = openLink(
+      { orgId: ada.org, personId: ada.person },
+      "a1".repeat(32),
+      () => {},
+      false,
+    );
+    assert.deepEqual(await schedule(), plain);
+    await line.cancel();
     // A new time is not a new choice of days.
     await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual(asked.pop()?.[1], { action: "set", time: "10:30", days: [1, 5] });

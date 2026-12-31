@@ -156,6 +156,15 @@ describe("the day", () => {
     }
   });
 
+  it("says that today's brief waits for the Mac app, unless it will not come", async () => {
+    const html = await day({ schedule: { ...nine, waits: true } });
+    expect(html).toContain("It waits until the Mac app is open. Comes at 09:00 Kolkata time");
+    expect(html).not.toContain("No brief yet");
+    const off = await day({ schedule: { ...nine, waits: true, skipped: "off" } });
+    expect(off).toContain("No brief today.");
+    expect(off).not.toContain("It waits");
+  });
+
   it("says when today's brief failed, and leads to its chat", async () => {
     const html = await day({ schedule: nine, failed: { conversationId: "b9" } });
     expect(html).toContain("Today’s brief did not work.");
