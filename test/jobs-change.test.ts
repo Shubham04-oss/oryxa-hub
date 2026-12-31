@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { DO_JOB, FROM_AGENT, JOBS_NOW } from "#lib/session-view.ts";
+import { DO_JOB, FROM_AGENT, FROM_JOB, JOBS_NOW } from "#lib/session-view.ts";
 import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, resultsIn } from "./job-hub.ts";
@@ -311,13 +311,13 @@ describe("a job that goes on", needsDatabase, () => {
     const [work] = await begin("Trip");
     await jobs.ask(work, "Which town?");
     const { id, session } = await jobs.jobIs("Trip", { state: "asking" });
-    assert.equal((await jobs.hub.write(session, "Pune", "cloud")).status, 202);
+    assert.equal((await jobs.hub.write(session, "Pune", "app")).status, 202);
     const answer = await jobs.mac.next("their answer");
     assert.deepEqual([answer.app, answer.work, answer.text], ["claude", "cloud", "Pune"]);
     await jobs.mac.say(answer, "One hotel in Pune.");
     await jobs.told("Trip");
     // Also once it is over, since the seat is the chat's.
-    assert.equal((await jobs.hub.write(session, "Thanks", "cloud")).status, 202);
+    assert.equal((await jobs.hub.write(session, "Thanks", "app")).status, 202);
     await jobs.mac.say(await jobs.mac.next("their thanks"), "You are welcome.");
 
     const { url, headers } = jobs.hub;
@@ -335,28 +335,53 @@ describe("a job that goes on", needsDatabase, () => {
     assert.deepEqual(jobs.hub.asked, []);
   });
 
-  it("an answer from the Inbox goes to its own plan, once", async () => {
+  it("a yes to what a job would do is theirs to give from any browser, and its own plan goes on", async () => {
+    const [work] = await begin("Names");
+    const done = jobs.call(work, "change_profile", { name: "Sam" });
+    const { session } = await jobs.jobIs("Names", { state: "asking" });
+    const [card] = await jobs.hub.db.superuser<{ interactionId: string }>(
+      "select interaction_id as \"interactionId\" from inbox_item where status = 'open'",
+    );
+    const answers = [{ ...card, optionId: "approve" }];
+    const init = { method: "POST", headers: jobs.hub.headers, body: JSON.stringify({ answers }) };
+    const yes = await fetch(`${jobs.hub.url}/eve/v1/session/${session}`, init);
+    assert.equal(yes.status, 202);
+    assert.equal((await done).isError, false);
+    await jobs.mac.say(await done, "They are Sam now.");
+    await jobs.told("Names");
+    assert.deepEqual(jobs.hub.asked, []);
+  });
+
+  it("an answer from the Inbox goes to its own plan, once, and only from their Mac's app", async () => {
     for (const title of ["Dinner", HOTELS]) {
       // The second is a scheduled task's.
       const work = title === HOTELS ? await jobs.run(HOTELS) : (await begin(title))[0];
       await jobs.ask(work, "For how many?");
-      await jobs.jobIs(title, { state: "asking" });
+      const { id, session } = await jobs.jobIs(title, { state: "asking" });
       const [item] = await until("the question", async () => {
         const items = await open();
         return items.length === 1 && items;
       });
-      const path = `inbox/${item?.id}`;
+      const answers = async (words: string, window: "app" | "cloud") => {
+        const headers = { "x-oryxa-answers": item?.id ?? "", "x-oryxa-chat": id };
+        const sent = await jobs.hub.write(session, words, window, headers);
+        const { code } = (await sent.json()) as { code?: string };
+        return code ? `${sent.status} ${code}` : String(sent.status);
+      };
+      const stays = async (answer: Promise<string>, why: string) => {
+        assert.equal(await answer, why);
+        assert.equal((await open()).length, 1);
+        await jobs.jobIs(title, { state: "asking" });
+      };
+      await stays(answers("Four", "cloud"), "409 mac_not_connected");
+      await stays(answers(`${FROM_JOB} stop`, "app"), "400 invalid_message");
+      const no = await post(`inbox/${item?.id}`, { text: "Four" });
+      assert.partialDeepStrictEqual(no, { status: 409, body: { code: "answer_in_chat" } });
       await jobs.sleep();
-      assert.partialDeepStrictEqual(await post(path, { text: "Four" }), {
-        status: 409,
-        body: { code: "mac_not_connected" },
-      });
-      assert.equal((await open()).length, 1);
+      await stays(answers("Four", "app"), "409 mac_not_connected");
       await jobs.wake();
-      const both = await Promise.all([post(path, { text: "Four" }), post(path, { text: "Four" })]);
-      assert.deepEqual(both.map(({ body }) => (body as { status?: string }).status).sort(), [
-        ...["already", "ok"],
-      ]);
+      const both = await Promise.all([answers("Four", "app"), answers("Four", "app")]);
+      assert.deepEqual(both.sort(), ["202", "409 not_asked"]);
       const answer = await jobs.mac.next("their answer");
       assert.deepEqual([answer.app, answer.text], ["claude", "Four"]);
       await jobs.mac.say(answer, "A table for four.");

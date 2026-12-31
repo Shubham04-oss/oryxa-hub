@@ -15,6 +15,7 @@ import { refuse } from "#lib/auth-routes.ts";
 import { eventId } from "#lib/events.ts";
 import {
   chatOf,
+  isFromMac,
   refuseUnknownChat,
   refuseWhenOff,
   refuseWithoutMac,
@@ -58,7 +59,9 @@ const withTurn =
     if (!caller) return caller;
     const sitting = seated(request, caller);
     if (request.method !== "POST") return sitting;
-    return atJobsSeat(await withAgent(sitting, chatOf(request)), chatOf(request));
+    const [person, chat] = [personOf(caller), chatOf(request)];
+    const fromMac = person !== null && isFromMac(request, person);
+    return atJobsSeat(await withAgent(sitting, chat), chat, fromMac);
   };
 
 /** Refuses a new message to an agent that is off, in no chat of theirs, or for a Mac not there. */

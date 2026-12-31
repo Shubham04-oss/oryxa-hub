@@ -262,10 +262,18 @@ export async function eveHub(
     },
     post: (path: string, input: object) =>
       call(path, { method: "POST", body: JSON.stringify(input) }),
-    /** A message of theirs, from their Mac's window or from one that is set to our cloud. */
-    write(session: string | null, message: string, seat: Seat | "cloud" = "claude") {
-      const here: Record<string, string> =
-        seat === "cloud" ? {} : { "x-oryxa-mac": MAC, "x-oryxa-seat": seat };
+    /** A message of theirs, from their Mac's window, which `app` has set to our cloud, or from any browser. */
+    write(
+      session: string | null,
+      message: string,
+      seat: Seat | "app" | "cloud" = "claude",
+      more: Record<string, string> = {},
+    ) {
+      const here = {
+        ...(seat !== "cloud" && { "x-oryxa-mac": MAC }),
+        ...(seat !== "cloud" && seat !== "app" && { "x-oryxa-seat": seat }),
+        ...more,
+      };
       return fetch(`${url}/eve/v1/session${session ? `/${session}` : ""}`, {
         method: "POST",
         headers: { ...headers, ...here },

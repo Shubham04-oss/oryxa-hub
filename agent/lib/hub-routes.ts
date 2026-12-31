@@ -30,7 +30,6 @@ import { documentsOf, readDocument } from "#lib/document.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
 import {
-  answerJob,
   checkJobs,
   checkJobsSoon,
   handOverAll,
@@ -56,7 +55,6 @@ import { pickUp } from "#lib/mac-model.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
-import { FROM_JOB } from "#lib/session-view.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -431,6 +429,10 @@ const WORK_HEADER = "x-oryxa-work";
 const PERSON_HEADER = "x-oryxa-person";
 const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
 
+/** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
+export const isFromMac = (request: Request, person: Person) =>
+  isLive(person, request.headers.get(MAC_HEADER));
+
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
  * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
@@ -442,7 +444,7 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const asked = request.headers.get(SEAT_HEADER);
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
-  if (!person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
+  if (!person || !isFromMac(request, person)) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
@@ -702,9 +704,6 @@ function answerIn(input: Record<string, unknown>): Given {
   if (!text.trim() || text.length > 4000 || CONTROL_IN_TEXT.test(text)) {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
-  // Their agent would take it for the hub's (agent/channels/eve.ts).
-  if (text.trim().startsWith(FROM_JOB))
-    throw refuse(400, "invalid_answer", "An answer can't begin like that.");
   return { text: text.trim() };
 }
 
@@ -1110,9 +1109,7 @@ export function hubHandlers(
       const given = answerIn(await body(request));
       const id = params.id ?? "";
       if (!UUID.test(id)) throw refuse(404, "inbox_item_not_found", "Nothing like that waits.");
-      const status =
-        (await answerJob(person, id, given)) ??
-        (await answerItem(person, id, given, attachSession, request.signal));
+      const status = await answerItem(person, id, given, attachSession, request.signal);
       return answer(200, { ok: true, status });
     }),
 

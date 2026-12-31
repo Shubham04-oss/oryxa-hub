@@ -24,11 +24,10 @@ import type { Session } from "eve/sessions";
 import { agentIn, agentOf, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
-import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
-import { answerAsk, askedOnMac, kept, MAC_ASK, putBack } from "#lib/inbox.ts";
+import { askedOnMac, kept, MAC_ASK } from "#lib/inbox.ts";
 import { ASLEEP_MS, browsesAt, hasPaused, isOnLine, type Seat, wentOn } from "#lib/mac-link.ts";
 import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
@@ -374,12 +373,14 @@ function inJob(person: Person, { id, own, ...seat }: Seated) {
 /**
  * The caller of a message that comes from one of the person's windows. In a job's own chat, and in a
  * task's, it sits where the job does, also once that is over: a window that is set to our cloud would have
- * the owner pay for work that was given to the person's own plan. No seat while no Mac of theirs is there,
- * and then `refuseWithoutMac` refuses it.
+ * the owner pay for work that was given to the person's own plan. No seat unless it is `fromMac`, sent by
+ * the app that is on the line, and then `refuseWithoutMac` refuses it: a session alone, used elsewhere,
+ * puts nobody's Mac to work.
  */
 export async function atJobsSeat<Caller extends SessionAuthContext>(
   caller: Caller,
   { session, chat }: { session: string | null; chat: string | null },
+  fromMac: boolean,
 ): Promise<Caller> {
   const person = personOf(caller);
   if (!person || !(session || chat)) return caller;
@@ -392,7 +393,7 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
   );
   if (!row) return caller;
   const { mac_seat: _, mac_work: __, mac_browser, ...theirs } = caller.attributes;
-  const here = isOnLine(person) ? inJob(person, row).attributes : { in_job: row.id };
+  const here = fromMac ? inJob(person, row).attributes : { in_job: row.id };
   // A task's shows pages in the window it is answered from, as any other chat does.
   const shows = !row.own && mac_browser && { mac_browser };
   return { ...caller, attributes: { ...theirs, ...here, ...shows } };
@@ -1205,39 +1206,4 @@ export async function lookAtJob(person: Person, session: string, id: string) {
     ...(why && { why: HOW[why] }),
     words: cut || "It has said nothing yet.",
   };
-}
-
-/**
- * Answers what a job's own Claude or Codex asked, from outside of its chat: as a message there, at the job's
- * seat whatever the window it was answered in has. Nothing for an item of any other kind.
- */
-export async function answerJob(
-  person: Person,
-  item: string,
-  given: { text: string } | { optionId: string },
-): Promise<"ok" | "already" | undefined> {
-  const [row] = await transaction(person, (query) =>
-    query<Seated & { session: string; status: "open" | "settled" }>(
-      `select ${SEATED}, i.session_id as session, i.status ${IN_CHAT}
-         join inbox_item i on i.session_id = c.session_id where i.id = $1 and i.tool_name = $2`,
-      [item, MAC_ASK],
-    ),
-  );
-  if (!row) return undefined;
-  if (row.status === "settled") return "already";
-  if (!("text" in given)) throw refuse(400, "invalid_answer", "It takes an answer in words.");
-  if (!isOnLine(person)) throw refuse(409, "mac_not_connected", "Your Mac app is not connected.");
-  const auth = await withAgent(inJob(person, row), { session: row.session });
-  if ((await agentOf(person, agentIn(auth)))?.paused)
-    throw refuse(409, "agent_paused", "This agent is off.");
-  if (!(await answerAsk(person, row.session, given.text, item))) return "already";
-  try {
-    // The same for the same answer on another try, so one that did arrive goes once.
-    const idempotencyKey = eventId("inbox.answer", item, given.text);
-    await outside(() => sendToChat(person, row.id, given.text, { auth, idempotencyKey }));
-  } catch (error) {
-    if (await putBack(person, item, error)) return "already";
-    throw error;
-  }
-  return "ok";
 }

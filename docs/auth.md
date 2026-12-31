@@ -326,7 +326,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - A job (ORY-432) is begun without a yes: it is the agent's own work, with its own level, and asks for its own
   changes. Its caller is made from the row, never from the window a message came from: the seat it was given,
   `in_job`, by which it begins no job of its own, and `no_browser` where it was given none. A message of the
-  person's in its chat gets the same (`atJobsSeat`). An address in the brief is asked about before it is opened,
+  person's in its chat gets the same (`atJobsSeat`), and is refused unless it comes from the Mac app that is on
+  the line: a session used from elsewhere puts nobody's Mac to work. A yes, a no and a stop need the session
+  alone. An address in the brief is asked about before it is opened,
   as the agent's words and not theirs.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app

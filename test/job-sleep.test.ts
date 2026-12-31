@@ -114,29 +114,39 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     const { session } = await jobs.jobIs(HOTELS, { state: "asking" });
     jobs.hub.asked.length = 0;
     await jobs.sleep();
-    for (const window of ["cloud", "codex"] as const) {
+    const isRefused = async (window: "app" | "cloud" | "codex") => {
       const refused = await jobs.hub.write(session, "Pune", window);
       assert.equal(refused.status, 409, window);
       assert.partialDeepStrictEqual(await refused.json(), { code: "mac_not_connected" });
-    }
+    };
+    for (const window of ["app", "cloud", "codex"] as const) await isRefused(window);
     await jobs.jobIs(HOTELS, { state: "asking" });
     await jobs.wake();
-    // The task was set for their Claude, whatever this window has.
-    assert.equal((await jobs.hub.write(session, "Pune", "cloud")).status, 202);
+    // Nor from elsewhere while it is there: only that Mac's own app puts it to work.
+    await isRefused("cloud");
+    await jobs.nothingComes("what was refused");
+    // The task was set for their Claude on the Mac, whatever this window has.
+    assert.equal((await jobs.hub.write(session, "Pune", "app")).status, 202);
     const answer = await jobs.mac.next("their answer");
-    assert.deepEqual([answer.app, answer.text], ["claude", "Pune"]);
+    assert.deepEqual([answer.app, answer.work, answer.text], ["claude", undefined, "Pune"]);
+    // It shows pages where it is answered, as any other chat does.
+    assert.ok(answer.tools.some(({ name }) => name === "browser_open"));
     assert.equal((await jobs.hub.write(session, "By the sea", "codex")).status, 202);
     const more = await jobs.mac.next("what they add");
-    assert.deepEqual([more.app, more.text.includes("By the sea")], ["claude", true]);
+    assert.deepEqual(
+      [more.app, more.work, more.text.includes("By the sea")],
+      ["claude", undefined, true],
+    );
     await jobs.mac.say(more, "One hotel.");
     await jobs.told(HOTELS);
     // Also once it is over.
-    assert.equal((await jobs.hub.write(session, "Thanks", "cloud")).status, 202);
+    assert.equal((await jobs.hub.write(session, "Thanks", "app")).status, 202);
     const thanks = await jobs.mac.next("their thanks");
     assert.deepEqual([thanks.app, thanks.text], ["claude", "Thanks"]);
     await jobs.mac.say(thanks, "You are welcome.");
+    await isRefused("cloud");
     await jobs.sleep();
-    assert.equal((await jobs.hub.write(session, "And in May?", "cloud")).status, 409);
+    assert.equal((await jobs.hub.write(session, "And in May?", "app")).status, 409);
     await jobs.wake();
     assert.deepEqual(jobs.hub.asked, []);
   });
