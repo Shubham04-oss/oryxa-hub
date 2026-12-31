@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import type { Appearance } from "../src/data/this-mac.ts";
 import { followLook, pickLook, useLook } from "../src/look.ts";
 import { Menu, Popover, Select } from "../src/menu.tsx";
+import { actNative } from "../src/native.ts";
 import { AppLogo } from "../src/own-app.tsx";
 import {
   Card,
@@ -789,7 +790,11 @@ function All() {
             />
           )}
         </Try>
-        <Try name="Notice, Empty, Loading, Unreachable">
+        <Try name="Notice, Empty, Loading, Unreachable, and words to copy">
+          <p className="selectable">
+            Only this can be selected, with a <a href="https://example.com/">link to a site</a> in
+            it.
+          </p>
           <div className="try">
             <Notice icon="alert" loud={{ label: "Sign in", onPick: () => {} }}>
               Codex signed you out.
@@ -815,6 +820,7 @@ const boards: Record<string, () => ReactNode> = { Kit, KitArt, KitStamp, CardBac
 const Board = boards[new URLSearchParams(location.search).get("board") ?? ""];
 
 followLook();
+actNative();
 const root = document.getElementById("root");
 if (root)
   createRoot(root).render(

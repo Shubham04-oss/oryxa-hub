@@ -391,6 +391,7 @@ export function MemoryTab(props: {
                             }}
                           >
                             <textarea
+                              spellCheck
                               ref={editInputRef}
                               className="field memory-textarea"
                               aria-label="Edit memory text"

@@ -428,9 +428,10 @@ body {
 :is(
   input:not([type="checkbox"], [type="radio"], [type="range"]),
   textarea,
-  [contenteditable="true"]
-),
-.selectable {
+  [contenteditable="true"],
+  pre,
+  .selectable
+) {
   cursor: text;
   -webkit-user-select: text;
   user-select: text;

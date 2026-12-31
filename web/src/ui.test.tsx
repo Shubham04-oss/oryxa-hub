@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // The shared pieces, as a person uses them: buttons, a notice and the card that asks.
+import { Dialog } from "@base-ui/react/dialog";
 import { act, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { draw, named, press, render, type } from "./test-kit.tsx";
+import { draw, key, named, press, render, type } from "./test-kit.tsx";
 import {
   type AgentState,
   AskCard,
@@ -104,6 +105,14 @@ describe("waited", () => {
   });
 });
 
+/** Moves the pointer over it. */
+const point = (at: HTMLElement) =>
+  act(async () => {
+    for (const kind of ["mouseenter", "mouseover", "mousemove"])
+      at.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 }));
+    await new Promise((done) => setTimeout(done, 20));
+  });
+
 describe("buttons", () => {
   it("one that waits does nothing, sends no form, and keeps the keyboard's place", async () => {
     const picked = vi.fn();
@@ -148,12 +157,26 @@ describe("buttons", () => {
     // Ours and not the browser's yellow one, which comes late and looks like a page.
     expect(button.title).toBe("");
     expect(document.querySelector(".tip")).toBeNull();
-    await act(async () => {
-      for (const kind of ["mouseenter", "mouseover", "mousemove"])
-        button.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 }));
-      await new Promise((done) => setTimeout(done, 20));
-    });
+    await point(button);
     expect(document.querySelector(".tip")?.textContent).toBe("Expand");
+  });
+
+  it("its word goes with Escape, which still closes the window it is in", async () => {
+    const close = vi.fn();
+    await draw(
+      <Dialog.Root open onOpenChange={close}>
+        <Dialog.Portal>
+          <Dialog.Popup>
+            <IconButton label="Close" icon="close" />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>,
+    );
+    await point(named("button", "Close") as HTMLElement);
+    expect(document.querySelector(".tip")).not.toBeNull();
+    await key(named("button", "Close") as HTMLElement, "Escape");
+    expect(close).toHaveBeenCalledOnce();
+    expect(document.querySelector(".tip:not([data-ending-style])")).toBeNull();
   });
 
   it("the long one with its ball is a button as any other", async () => {

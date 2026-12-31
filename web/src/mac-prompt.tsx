@@ -109,7 +109,7 @@ function PlanPrompt(
   const detail = (
     <>
       {planText && (
-        <div className="message-body mac-plan-body">
+        <div className="message-body selectable mac-plan-body">
           <AgentText text={planText} />
         </div>
       )}

@@ -2939,7 +2939,7 @@ function Mine(props: {
   return (
     <article className="message" data-role="user">
       <span className="sr-only">You</span>
-      {props.text && <p className="message-mine">{props.text}</p>}
+      {props.text && <p className="message-mine selectable">{props.text}</p>}
       {props.files.length > 0 && (
         <ul className="message-files" aria-label="Attached">
           {props.files.map((name, index) => (
@@ -3022,7 +3022,7 @@ function Reply(props: {
         <Notice key={says}>{says}</Notice>
       ))}
       {props.row && <ToolRow row={props.row} onWatch={props.onWatch} time={props.time} />}
-      {texts.length > 0 && <div className="message-body">{texts}</div>}
+      {texts.length > 0 && <div className="message-body selectable">{texts}</div>}
       {props.cards.length > 0 && (
         <div className="message-cards">
           {props.mascot}

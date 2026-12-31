@@ -165,7 +165,7 @@ export function Questions(props: {
             {previewFormat === "html" ? (
               <pre className="pick-preview-code">{previewOption.preview}</pre>
             ) : (
-              <div className="message-body pick-preview-md">
+              <div className="message-body selectable pick-preview-md">
                 <AgentText text={previewOption.preview} />
               </div>
             )}

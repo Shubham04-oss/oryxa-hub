@@ -449,9 +449,13 @@ export function CapButton({
   );
 }
 
-/** A round button with an icon alone: `label` is its name, and what pointing at it says. */
+/**
+ * A round button with an icon alone: `label` is its name, and what pointing at it says, unless `title`
+ * says that shorter.
+ */
 export function IconButton({
   label,
+  title = label,
   icon,
   size,
   iconSize,
@@ -484,7 +488,7 @@ export function IconButton({
     </button>
   );
   return tip ? (
-    <Tip says={label} side={tip}>
+    <Tip says={title} side={tip}>
       {button}
     </Tip>
   ) : (

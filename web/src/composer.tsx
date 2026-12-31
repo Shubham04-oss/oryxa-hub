@@ -129,6 +129,7 @@ export function Composer(props: {
               Message
             </label>
             <textarea
+              spellCheck
               id={boxId}
               ref={box}
               rows={1}

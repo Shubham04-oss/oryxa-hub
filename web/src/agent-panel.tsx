@@ -517,6 +517,7 @@ function Job(props: { ready: boolean; job: Draft; instructions: Draft }) {
       <label className="job">
         Instructions
         <textarea
+          spellCheck
           rows={6}
           placeholder="How you like things done"
           maxLength={20_000}

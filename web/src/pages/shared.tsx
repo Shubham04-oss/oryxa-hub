@@ -419,7 +419,7 @@ function Asks({
 const Mine = ({ text, note, going }: { text: string; note?: ReactNode; going?: boolean }) => (
   <article className="message" data-role="user">
     <span className="sr-only">You </span>
-    <p className="message-mine">{text}</p>
+    <p className="message-mine selectable">{text}</p>
     {note}
     {going && <span className="caption"> Sending</span>}
   </article>
@@ -455,11 +455,11 @@ function Said(props: {
         </time>{" "}
       </header>
       {byAgent ? (
-        <div className="message-body">
+        <div className="message-body selectable">
           <AgentText text={text} />
         </div>
       ) : (
-        <p className="message-theirs">{text}</p>
+        <p className="message-theirs selectable">{text}</p>
       )}
       {note}
     </article>

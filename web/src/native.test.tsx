@@ -98,7 +98,7 @@ it("its words are not caught in a selection, but for those one would copy", () =
     /\nbody \{\s+cursor: default;\s+-webkit-user-select: none;\s+user-select: none;/,
   );
   expect(css).toMatch(
-    /\.selectable \{\s+cursor: text;\s+-webkit-user-select: text;\s+user-select: text;/,
+    /\.selectable\n\) \{\s+cursor: text;\s+-webkit-user-select: text;\s+user-select: text;/,
   );
   expect(rule(":is(a, img)")).toContain("-webkit-user-drag: none");
   expect(rule("html")).toContain("overscroll-behavior: none");

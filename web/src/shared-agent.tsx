@@ -324,6 +324,7 @@ function Draft(props: {
     >
       {changing ? (
         <textarea
+          spellCheck
           ref={field}
           className="shared-answer"
           aria-label="The answer, to change"
