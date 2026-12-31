@@ -67,6 +67,7 @@ describe("a sheet over the window", () => {
     sheet.allow();
     await nap(0);
     assert.deepEqual([answers, sheet.told], [[], []]);
+    assert.ok(ARM_MS > 500, "a double click on a Mac may take that long");
     await nap(ARM_MS / 2 + 20);
     assert.deepEqual(sheet.told, ["approval:armed"]);
     sheet.allow();
@@ -122,7 +123,7 @@ describe("a sheet over the window", () => {
     });
     const html = approvalSheetHtml("n");
     const allow = document.getElementById("allow");
-    document.getElementById("detail").scrollHeight = height;
+    document.getElementById("all").scrollHeight = height;
     allow.disabled = /<button id="allow"[^>]* disabled/.test(html);
     runInNewContext(/<script[^>]*>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "", { window, document });
     await nap(0);
@@ -143,10 +144,10 @@ describe("a sheet over the window", () => {
     assert.deepEqual(said, [true]);
   });
 
-  test("Allow is dead until the end of a long command was there to see, by mouse or by keyboard", async () => {
+  test("Allow is dead until the end of all it says was there to see, by mouse or by keyboard", async () => {
     const view = approvalViewModel({ ...asked, detail: "echo step\n".repeat(60) });
     const byHand = await page(view, 1_000);
-    const [text, toEnd] = [byHand.part("detail"), byHand.part("to-end")];
+    const [text, toEnd] = [byHand.part("all"), byHand.part("to-end")];
     await byHand.arm();
     for (const [scrollTop, isDead] of [
       [0, true],
@@ -170,7 +171,14 @@ describe("a sheet over the window", () => {
     byKey.allow.click();
     assert.deepEqual(byKey.said, [true]);
     const html = approvalSheetHtml("n");
-    assert.match(html, /<pre id="detail" tabindex="0" role="region" aria-label="[^"]+">/);
+    // Only this one scrolls, and all that the sheet says is in it: nothing in there has an end of its own.
+    const [, all = ""] =
+      /<section id="all" tabindex="0" aria-label="[^"]+">([\s\S]*)<\/section>/.exec(html) ?? [];
+    for (const id of ["title", "badges", "warning", "reason", "blocked-path", "lasts", "detail"])
+      assert.match(all, new RegExp(`id="${id}"`));
+    assert.doesNotMatch(html, /max-height/);
+    assert.match(html, /#all {[^}]* overflow-wrap: anywhere;/, "nor is anything off to the side");
+    assert.equal(html.match(/overflow[-\w]*: auto/g)?.length, 1);
     assert.match(html, /<button id="allow"[^>]* aria-describedby="to-end"/);
   });
 });

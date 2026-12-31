@@ -34,25 +34,13 @@ import { AppLogo, lineOf, ownApps, useLooks, useOwn } from "./own-app.tsx";
 import { Segments } from "./parts/controls.tsx";
 import { Button, Icon } from "./ui.tsx";
 
-const seats: Record<Seat, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  cloud: "Our cloud",
-};
+const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 /** What an app calls it, as it is said here; any other is said as the app does. */
 const efforts: Record<string, string> = { xhigh: "Extra high" };
 const effortName = (effort: string) =>
   efforts[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
 /** What stands in for a model where an app has no word for the one it takes. */
 const isUnnamed = (model: Model) => /^(auto|default)/i.test(model.name);
-
-/** Not there to be picked: its place is only for those that most people have. */
-const isMissing = ({ status }: Look) => status === "not_installed";
-const isOffered = (app: App, seat: Seat, looks: Looks) =>
-  app !== "opencode" ||
-  app === seat ||
-  !["checking", "no_answer", "not_installed"].includes(looks[app].status);
 
 /** A menu of the message box opens over all of it, whichever of its buttons it is. */
 export const wholeBox = (button: Element | null) => button?.closest(".composer") ?? button;
@@ -87,7 +75,6 @@ export function SeatPicker(props: SeatPickerProps) {
     now?.effort && `${effortName(now.effort)} effort`,
     app && canPickWork() && (work === "mac" ? "on this Mac" : "on the cloud computer"),
   ];
-  const offered = APPS.filter((one) => isOffered(one, shown, looks));
   return (
     <Popover
       label="Who answers"
@@ -117,14 +104,13 @@ export function SeatPicker(props: SeatPickerProps) {
         label="Who answers"
         kind="lift"
         value={shown}
-        options={([...offered, "cloud"] as const).map((id) => ({
+        options={([...APPS, "cloud"] as const).map((id) => ({
           id,
           name: id === "cloud" ? "Cloud" : seats[id],
-          // Four have no room for their logos too.
-          icon: offered.length < 3 ? <AppLogo app={id} size={15} /> : undefined,
+          icon: <AppLogo app={id} size={15} />,
         }))}
         onPick={(id) => {
-          if (id !== "cloud" && isMissing(looks[id])) return setSeen(id);
+          if (id !== "cloud" && looks[id].status === "not_installed") return setSeen(id);
           setSeen(undefined);
           props.onPick(id, work);
         }}

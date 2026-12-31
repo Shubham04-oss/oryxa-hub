@@ -1928,7 +1928,6 @@ describe("who answers", () => {
     expect(all()).toEqual([
       ["Claude", "false"],
       ["Codex", "false"],
-      ["OpenCode", "false"],
       ["Cloud", "true"],
     ]);
     await pickSeat(at, "Our cloud", "Codex");
@@ -1936,15 +1935,6 @@ describe("who answers", () => {
     mac.ready.push("codex");
     await act(async () => void window.dispatchEvent(new Event("focus")));
     expect(seatSays()).toBeUndefined();
-  });
-
-  it("OpenCode has a place among them only on a Mac that has it", async () => {
-    onMac("claude").check.mockImplementation(async (app) =>
-      app === "opencode" ? { status: "not_installed" as never } : { status: "ready" },
-    );
-    const { at } = await open();
-    await openSeats(at, "Our cloud");
-    expect(all().map(([name]) => name)).toEqual(["Claude", "Codex", "Cloud"]);
   });
 
   it.each([
@@ -2202,6 +2192,32 @@ describe("who answers", () => {
     expect(pill(at)).toBe("Our cloud");
     expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe("");
+  });
+
+  it("one picked before that is not offered is refused, and nobody else answers until they pick", async () => {
+    onMac("claude");
+    const gone = { headers: { "x-oryxa-seat": "opencode" } };
+    // Also where our cloud stood in for it.
+    const before = { person: "p1", seat: "opencode", lent: { until: "2999-01-01T00:00:00Z" } };
+    const refused = async () => {
+      localStorage.setItem("oryxa.seat", JSON.stringify(before));
+      const { at } = await open({ send: await refusing("app_not_offered") });
+      await say(at);
+      expect(eve.now.send).toHaveBeenLastCalledWith(text, gone);
+      expect(at.textContent).toContain("The AI app you picked can’t answer here.");
+      expect(at.querySelector("textarea")?.value).toBe(text);
+      return at;
+    };
+    const one = await refused();
+    await pickSeat(one, "Our cloud", "Claude");
+    expect(one.textContent).not.toContain("can’t answer here");
+    await press("button", "Send", one);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
+
+    const other = await refused();
+    await press("button", "Carry on in our cloud", other);
+    expect(eve.now.send).toHaveBeenLastCalledWith(text);
+    expect(other.textContent).not.toContain("can’t answer here");
   });
 
   it("the pick counts in a browser that keeps nothing, and is the one shown", async () => {
@@ -3811,6 +3827,7 @@ describe("the hub's sign-in answers", () => {
     expect(classify(await hub(401, "unauthorized"))).toBe("signed-out");
     expect(classify(await hub(403, "cross_site_request"))).toBe("unreachable");
     expect(classify(await hub(409, "mac_not_connected"))).toBe("no-mac");
+    expect(classify(await hub(409, "app_not_offered"))).toBe("not-offered");
     expect(classify(await hub(409, "agent_paused"))).toBe("off");
   });
 

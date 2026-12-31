@@ -8,7 +8,7 @@ import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { transaction } from "#lib/db.ts";
-import type { JobSeat } from "#lib/mac-link.ts";
+import type { Seat } from "#lib/mac-link.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import {
   badTime,
@@ -181,7 +181,7 @@ const failed = (id: string) => (error: unknown) => {
 export async function addTimed(
   person: Person,
   input: unknown,
-  app: JobSeat | undefined,
+  app: Seat | undefined,
   invokeTool: RouteHandlerArgs["invokeTool"],
 ) {
   if (!schedulerFromEnv()) throw no("clock_off");

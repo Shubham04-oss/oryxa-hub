@@ -31,11 +31,7 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const events: AgentEvent[] = [];
   const now: Agent = { about: "", permission: "ask", paused: false };
   const show = (event: AgentEvent) => events.push(event);
-  const drivers = {
-    claude: driver("claude"),
-    codex: driver("codex"),
-    opencode: driver("opencode"),
-  };
+  const drivers = { claude: driver("claude"), codex: driver("codex") };
   /** The hub's tools, once the test sets any. */
   const hub: { tools?: HubTool[] } = {};
   const offered = () => hub.tools ?? [];
@@ -472,11 +468,7 @@ describe("the hub's tools", () => {
     hub.tools = [tool("change_profile")];
     assert.deepEqual(opened[0]?.tools?.(), hub.tools);
 
-    const drivers = {
-      claude: spy(opened),
-      codex: spy(opened),
-      opencode: spy(opened),
-    };
+    const drivers = { claude: spy(opened), codex: spy(opened) };
     const plain = localAgent(
       drivers,
       folder,
@@ -593,11 +585,7 @@ describe("signal-aware asks and live prompts", () => {
       | Awaited<ReturnType<NonNullable<Opening["prompt"]>>>
       | ((s?: AbortSignal) => Promise<undefined>);
     const agent = localAgent(
-      {
-        claude: driver("claude"),
-        codex: driver("codex"),
-        opencode: driver("opencode"),
-      },
+      { claude: driver("claude"), codex: driver("codex") },
       folder,
       () => ({ ...idle }),
       () => {},

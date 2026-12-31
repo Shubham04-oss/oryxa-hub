@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
-import type { PlanPart } from "./driver.ts";
+import type { MacStatus, PlanPart } from "./driver.ts";
 
 export const run = promisify(execFile);
 
@@ -66,6 +66,29 @@ const workplace = (folder: string, cloud: boolean) =>
 export const instructions = (folder: string, about: string, cloud = false) =>
   `${workplace(folder, cloud)} You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when ${cloud ? "something needs their yes" : "a command needs more than the sandbox gives"}.\n\n${about}`.trim();
 
+/**
+ * Whether a field by one of these names is for a secret, though it may not be marked as one. What is only
+ * about one, as a token count or a password policy, is none.
+ * ponytail: a few words, and English. A secret asked for by any other name, say "value", still goes through.
+ */
+export const namesSecret = (...names: unknown[]) =>
+  names.some(
+    (name) =>
+      typeof name === "string" &&
+      SECRETS.test(
+        name
+          .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+          .replace(/[^A-Za-z\d]+/g, " ")
+          .toLowerCase(),
+      ),
+  );
+const SECRETS = new RegExp(
+  "(password|passphrase|passcode|secret|token(?!s)|credential" +
+    "|(api|access|private|secret|signing) ?key|(one time|verification|security|recovery) (code|key)" +
+    "|\\b(pwd|pin|otp|cvv))s?\\d*(?![a-z\\d])" +
+    "(?! (count|limit|budget|usage|policy|rules?|length|type|name|hint|manager|expiry|id)\\b)",
+);
+
 /** Removes ANSI CSI/OSC escape sequences from CLI-authored strings before rendering. */
 export const stripAnsi = (text: string): string =>
   text
@@ -123,4 +146,26 @@ export function forAMinute<Key, Answer>(ask: (about: Key) => Promise<Answer>) {
     },
     { forget: (about: Key) => void kept.delete(about) },
   );
+}
+
+const ACTIONS = new Map(
+  Object.entries({
+    "run a command": ["Bash", "Command", "execute"],
+    "change a file": ["Write", "Edit", "FileChange", "edit", "delete", "move"],
+    "open a site": ["WebFetch", "SandboxNetworkAccess", "fetch"],
+    "get more access": ["Permissions"],
+  }).flatMap(([what, tools]) => tools.map((tool) => [tool, what] as const)),
+);
+
+/**
+ * What the chat says while a sheet on this Mac waits for a yes. eve keeps it with the conversation, so it
+ * names the kind of action, or the tool, and has nothing of what the sheet shows.
+ */
+export function waitingOnMac(tool = ""): MacStatus {
+  const what = ACTIONS.get(tool) ?? (tool ? `use ${tool}` : "go on");
+  return {
+    kind: "waiting_on_mac",
+    what: what.slice(0, 132),
+    ...(tool && { tool: tool.slice(0, 128) }),
+  };
 }
