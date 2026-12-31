@@ -1406,7 +1406,18 @@ describe("a turn on their own Mac", needsDatabase, () => {
     };
     await step(fourth.at, [tea]);
     await no(1);
-    const denied = await step(fourth.at + 1, [
+    // And a yes to a site covers one step, which its card says.
+    const save = { site: "shop.example", action: "click", role: "button", name: "Save" };
+    await step(fourth.at + 1, [{ type: "call", call: "c4", tool: "browser_act", input: save }]);
+    const { data: card } = await until("a card", () =>
+      facts.filter(({ type }) => type === "interaction.opened").at(2),
+    );
+    assert.match(
+      (card as { request: { prompt: string } }).request.prompt,
+      /^Use shop\.example for you\?\nFirst: .+ It asks again before it does more there\.$/,
+    );
+    await no(2);
+    const denied = await step(fourth.at + 2, [
       { type: "text", text: "Sure." },
       { type: "end", end: "done" },
     ]);
@@ -1450,15 +1461,25 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.ok(five.every(({ content }) => JSON.stringify(content).includes("Six")));
     await over(9);
     assert.equal(await heard(), 6);
+    // Typed as the answer to a card, a message goes on without what came with it: that is told with the next.
+    const cards = () => facts.filter(({ type }) => type === "interaction.opened");
+    const had = cards().length;
+    await send(ASK);
+    await until("a question", () => cards()[had]);
+    await says("Seven");
+    await send("The hub");
+    await over(10);
+    assert.equal(await heard(), 6);
 
     // What another chat would get of this one, or a teammate on her yes: her words and whole answers.
     await send("Once more", claude);
     const broken = await down("Once more");
+    assert.equal(toldIn(broken).at(-1), "agent chat: Seven");
     await step(broken.at, [
       { type: "text", text: "Half an ans" },
       { type: "end", end: "failed" },
     ]);
-    await over(10);
+    await over(11);
     const view = foldEvents(emptySessionView(), facts as unknown as ReceivedEvent[]);
     assert.deepEqual(
       saidIn(view).map(({ asked, answer }) => [asked, answer]),
@@ -1471,13 +1492,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
         [`${LOOK}. ${REFUSED}`, ""],
         [`Hold on\n\n${REFUSED}`, ""],
         ["Last one", "From our cloud."],
+        [`${ASK}\n\nThe hub`, "From our cloud."],
         ["Once more", ""],
       ],
     );
     await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
     assert.doesNotMatch(
       JSON.stringify(memory.events),
-      /ben\.example|Two|Three|Four|Five|Six|shares with/,
+      /ben\.example|Two|Three|Four|Five|Six|Seven|shares with/,
     );
     await db.superuser("delete from shared_chat_agent");
     await db.superuser("delete from shared_chat_message");

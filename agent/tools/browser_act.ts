@@ -3,7 +3,7 @@ import * as z from "zod";
 import { personOf } from "#lib/auth-person.ts";
 import { actOnPage, type NextAct, pageForModel, site } from "#lib/browser.ts";
 import { counted } from "#lib/events.ts";
-import { askOncePerSite, onlyTheRequester } from "#lib/permission.ts";
+import { askOncePerSite, onlyTheRequester, yesCovers } from "#lib/permission.ts";
 
 const WORDS = {
   click: ["Clicking", "Clicked"],
@@ -88,7 +88,7 @@ export default defineTool({
     response: onlyTheRequester,
     prompt: ({ input }) =>
       `Use ${site(input.site)} for you?\nFirst: ${[input, ...(input.more ?? [])].map(inFull).join(", then ")}. ` +
-      "It can click and type there until this chat ends.",
+      yesCovers("click and type"),
   },
   execute: (input, ctx) =>
     counted(
