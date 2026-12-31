@@ -175,6 +175,27 @@ const drawings = {
 export type DrawingName = keyof typeof drawings;
 export const DRAWINGS = Object.keys(drawings) as DrawingName[];
 
+/** What a few words are about, by the first of these that is in them. */
+const ABOUT: readonly [DrawingName, RegExp][] = [
+  ["sun", /\b(brief|good morning)/i],
+  ["phone", /\b(call|phone|ring)/i],
+  ["plant", /\b(plant|water|garden|flower)/i],
+  ["bed", /\b(hotel|flight|trip|travel|train|room)/i],
+  ["tag", /\b(price|offer|discount)/i],
+  ["receipt", /\breceipt/i],
+  ["bill", /\b(invoice|bill|pay|due|cost|rent)/i],
+  ["pencil", /\b(note|question|draft|write)/i],
+  ["photo", /(whiteboard|photo|picture|\.jpg|\.png)/i],
+  ["table", /(\.xlsx|\.csv|\blist\b|compare)/i],
+  ["apps", /\.zip/i],
+  ["mail", /\b(mail|send|reply|letter|post)/i],
+  ["calendar", /\b(meeting|review|calendar|book|day|week)/i],
+  ["page", /(\bfile|report|\.pdf)/i],
+];
+/** The drawing for a reminder, a routine or a file, by its words; `other` where they say nothing. */
+export const drawingFor = (words: string, other: DrawingName): DrawingName =>
+  ABOUT.find(([, says]) => says.test(words))?.[0] ?? other;
+
 /** How heavy the pen is, on the grid of 32: the smaller the drawing, the heavier. */
 const penAt = (size: number) =>
   size <= 21

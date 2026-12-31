@@ -55,11 +55,11 @@ export function onUnsaved(person: string, hear: (profile?: Profile) => void) {
 }
 
 /** Writes in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
-function writer(zone: string | undefined, how: Intl.DateTimeFormatOptions) {
+function writer(zone: string | undefined, how: Intl.DateTimeFormatOptions, language = "en-GB") {
   try {
-    return new Intl.DateTimeFormat("en-GB", { ...how, timeZone: zone || undefined });
+    return new Intl.DateTimeFormat(language, { ...how, timeZone: zone || undefined });
   } catch {
-    return new Intl.DateTimeFormat("en-GB", how);
+    return new Intl.DateTimeFormat(language, how);
   }
 }
 
@@ -87,6 +87,31 @@ export function datesIn(zone?: string, now = Date.now()) {
     day,
     /** "22 Dec, 14:30" */
     when: (at: number) => day(at) && `${day(at)}, ${time.format(at)}`,
+  };
+}
+
+const DAY_MS = 86_400_000;
+/**
+ * How someone would say the day of a moment, in that time zone: "Today", "Yesterday", "Tomorrow", "Monday"
+ * for less than a week either way, and "3 October" for the rest. One for a whole list, as `datesIn`.
+ */
+export function daysIn(zone?: string, now = Date.now()): (at: number) => string {
+  // Swedish writes a date as 2026-12-22, which is read back as it stands.
+  const date = writer(zone, { year: "numeric", month: "2-digit", day: "2-digit" }, "sv");
+  const weekday = writer(zone, { weekday: "long" });
+  const [short, long] = [
+    writer(zone, { day: "numeric", month: "long" }),
+    writer(zone, { day: "numeric", month: "long", year: "numeric" }),
+  ];
+  const today = date.format(now);
+  return (at) => {
+    if (Number.isNaN(at)) return "";
+    const that = date.format(at);
+    const days = Math.round((Date.parse(that) - Date.parse(today)) / DAY_MS);
+    const near = { "-1": "Yesterday", "0": "Today", "1": "Tomorrow" }[days];
+    if (near) return near;
+    if (Math.abs(days) < 7) return weekday.format(at);
+    return (that.slice(0, 4) === today.slice(0, 4) ? short : long).format(at);
   };
 }
 
