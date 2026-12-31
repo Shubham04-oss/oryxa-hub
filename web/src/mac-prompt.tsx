@@ -622,7 +622,7 @@ function UrlElicitationPrompt(
     <>
       {intro && <p>{intro}</p>}
       {address ? (
-        <p className="mac-url">{address}</p>
+        <p className="mac-url selectable">{address}</p>
       ) : (
         blocked && <p className="error">Blocked unsafe link.</p>
       )}
