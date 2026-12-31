@@ -120,7 +120,7 @@ export function AgentTool(props: {
   );
   return (
     <ToolSheet title="Your agent">
-      <div className="panel">
+      <aside className="panel" aria-label={agent.name}>
         <Face agent={agent} state={props.state} name={name} />
         {unsaved && (
           <p className="error panel-unsaved" role="alert">
@@ -131,7 +131,7 @@ export function AgentTool(props: {
         <Permissions key={`may ${agent.id}`} agent={agent} />
         <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
         <Tools />
-      </div>
+      </aside>
     </ToolSheet>
   );
 }

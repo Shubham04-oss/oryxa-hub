@@ -91,6 +91,10 @@ export const press = (role: string, name: string, within?: ParentNode) =>
     el.click();
   });
 
+/** What the open chat is called: the name of its tab. */
+export const openTab = () =>
+  document.querySelector("[role=tab][aria-selected=true]")?.getAttribute("aria-label") ?? undefined;
+
 /** Types over what a field holds. */
 export const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) =>
   act(async () => {

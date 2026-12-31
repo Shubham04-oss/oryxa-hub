@@ -826,7 +826,7 @@
   padding: 40px 10px 8px;
   border: 0;
 
-  & > button {
+  & > .drawer-knob {
     display: flex;
     flex: 1 0 76px;
     flex-direction: column;
@@ -840,7 +840,7 @@
     border-radius: var(--radius-box);
   }
 
-  & > button[aria-pressed="true"] {
+  & > .drawer-knob[aria-pressed="true"] {
     background: var(--fon);
   }
 }
@@ -902,7 +902,7 @@
   border-radius: var(--radius-over);
   box-shadow: 0 0 0 1px var(--line);
 
-  & button {
+  & .find-row {
     display: flex;
     gap: 12px;
     justify-content: space-between;
@@ -917,7 +917,7 @@
     border-radius: var(--radius-menu);
   }
 
-  & button > :last-child {
+  & .find-row > :last-child {
     color: var(--mute);
   }
 }
@@ -967,7 +967,7 @@
     background: var(--fon);
   }
 
-  :is(.desk-act, .find-list button):hover {
+  :is(.desk-act, .find-row):hover {
     background: var(--hover);
   }
 

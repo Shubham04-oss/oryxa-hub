@@ -3,13 +3,13 @@
 import { useRouter } from "@tanstack/react-router";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
 import { FrameView, Removed } from "./frame.tsx";
-import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { isAppPath, router } from "./router.tsx";
-import { draw, loading, named, noop, press, ready, render } from "./test-kit.tsx";
+import { draw, loading, named, noop, openTab, press, ready, render } from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -48,28 +48,24 @@ describe("app frame", () => {
   const frame = (props: Partial<Props> = {}) => (
     <AgentsProvider>
       <PanelProvider>
-        <FrameView
-          person={person}
-          frame={ready(data)}
-          reachable
-          onRetry={noop}
-          onSignOut={noop}
-          {...props}
-        >
+        <FrameView person={person} frame={ready(data)} reachable onRetry={noop} {...props}>
           {props.children ?? <p>page</p>}
         </FrameView>
       </PanelProvider>
     </AgentsProvider>
   );
   const html = (props?: Partial<Props>) => render(frame(props));
+  const tool = () => document.querySelector(".tool");
 
-  it("shows the title, a new chat, and who is signed in", async () => {
-    const page = await html({ chats: [] });
-    expect(page).toContain("New chat</span>");
+  it("shows what the open chat is called, a new one, and who is signed in", async () => {
+    const page = await draw(frame({ chats: [] }), "/chat/c1");
+    expect(openTab()).toBe("New chat");
+    expect(named("button", "New chat")).toBeDefined();
+    expect(page.textContent).toContain("a@example.com");
+    document.body.replaceChildren();
     // Not said of a conversation the hub has not named yet.
-    expect(await html()).not.toContain("New chat</span>");
-    expect(page).toContain('href="/chat/');
-    expect(page).toContain("a@example.com");
+    await draw(frame(), "/chat/c1");
+    expect(openTab()).toBe("");
   });
 
   it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {
@@ -97,24 +93,28 @@ describe("app frame", () => {
     expect(page).toContain("page");
   });
 
-  it("marks the open chat in the list, and none in the Inbox", async () => {
+  it("marks the open chat in the list, which the Inbox has none of", async () => {
     const chats = [{ id: "c1", title: "Acme renewal", lastActive: new Date().toISOString() }];
     const page = await draw(frame({ chats, children: <Seen /> }), "/chat/c1");
+    await press("button", "Chats");
     const marked = () => page.querySelector(".session[aria-current]")?.textContent;
     expect(marked()).toContain("Acme renewal");
+    // The tools are a chat's: the Inbox has none, and they are there again with the chat.
     await act(async () => go("/inbox"));
-    expect(page.textContent).toContain("Acme renewal");
-    expect(marked()).toBeUndefined();
+    expect([tool(), page.querySelector("[role=toolbar]"), openTab()]).toEqual([
+      ...[null, null, undefined],
+    ]);
+    await act(async () => go("/chat/c1"));
+    expect(marked()).toContain("Acme renewal");
   });
 
-  it("shows the person's computer on the page without a conversation too", async () => {
+  it("shows the person's computer where the hub has one, and says that it is asleep", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({ ok: false, code: "browser_not_found", error: "No." }, { status: 404 }),
     );
-    const page = await draw(frame({ chats: [] }), "/inbox");
-    await press("button", "Showing Chats. Switch");
-    await press("tab", "Computer");
-    expect(page.querySelector("aside")?.textContent).toContain("Asleep");
+    await draw(frame({ chats: [] }), "/shared/s1");
+    await press("button", "Cloud computer");
+    expect(tool()?.textContent).toContain("Asleep");
     expect(named("button", "Wake it")).toBeDefined();
   });
 
@@ -143,14 +143,20 @@ describe("app frame", () => {
   });
 
   it("lists the person's conversations by day, newest first, or says there are none", async () => {
+    const list = async (chats?: Props["chats"]) => {
+      document.body.replaceChildren();
+      await draw(frame({ chats }), "/chat/c1");
+      await press("button", "Chats");
+      return tool()?.textContent ?? "";
+    };
     // Nothing until the hub answers, rather than "none" for someone who has some.
-    expect(await html()).not.toContain("No chats yet.");
-    expect(await html({ chats: [] })).toContain("No chats yet.");
+    expect(await list()).not.toContain("No chats yet.");
+    expect(await list([])).toContain("No chats yet.");
     const chats = [
       { id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() },
       { id: "c1", title: "Board update", lastActive: new Date(0).toISOString() },
     ];
-    const page = await html({ chats });
+    const page = await list(chats);
     const order = ["Today", "Acme renewal", "Now", "Earlier", "Board update", "1 Jan 1970"].map(
       (words) => page.indexOf(words),
     );
@@ -162,39 +168,78 @@ describe("app frame", () => {
 
   it("a day folds away and comes back", async () => {
     const chats = [{ id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() }];
-    const page = await draw(frame({ chats }));
+    await draw(frame({ chats }), "/chat/c2");
+    await press("button", "Chats");
     await press("button", "Today");
-    expect(page.textContent).not.toContain("Acme renewal");
+    expect(tool()?.textContent).not.toContain("Acme renewal");
     await press("button", "Today");
-    expect(page.textContent).toContain("Acme renewal");
+    expect(tool()?.textContent).toContain("Acme renewal");
   });
 
-  it("its button, and the Mac app's menu, hide and show the panel", async () => {
-    const page = await draw(frame());
-    expect(named("button", "Your agent")?.getAttribute("aria-expanded")).toBe("true");
-    await press("button", "Your agent");
-    expect(page.querySelector("aside")).toBeNull();
-    expect(named("button", "Your agent")?.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
-    expect(page.querySelector("aside")).not.toBeNull();
+  const fromMenu = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
+  const side = () => document.getElementById("side");
+
+  it("View in the Mac app's menu hides and shows the sidebar", async () => {
+    await draw(frame(), "/chat/c1");
+    expect(side()?.hidden).toBe(false);
+    await fromMenu();
+    expect(side()?.hidden).toBe(true);
+    await fromMenu();
+    expect(side()?.hidden).toBe(false);
   });
 
-  it("hidden with the keyboard in it, the panel leaves it on the button that shows it again", async () => {
-    await draw(frame());
-    const hide = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
-    await hide();
-    expect(document.activeElement).toBe(document.body);
-    await hide();
-    await act(async () => named("button", "Showing Chats. Switch")?.focus());
-    await hide();
-    expect(document.activeElement).toBe(named("button", "Your agent"));
+  it("and in an app from before 0.7.0, whose menu says Panel, the tool", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Chrome/142 OryxaHubMac/0.6.0");
+    onTestFinished(() => void vi.restoreAllMocks());
+    await draw(frame(), "/chat/c1");
+    await press("button", "Files");
+    await fromMenu();
+    expect([side()?.hidden, tool()]).toEqual([false, null]);
+    await fromMenu();
+    // As drawn, there is room for one of the two in a window this wide.
+    expect([side()?.hidden, tool() !== null]).toEqual([true, true]);
+  });
+
+  it("closed with the keyboard in it, a tool leaves it on its button", async () => {
+    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    await press("button", "Files");
+    // happy-dom draws no ring, so it is told that the keyboard is in use.
+    const close = named("button", "Close") as HTMLElement;
+    vi.spyOn(close, "matches").mockReturnValue(true);
+    await act(async () => close.focus());
+    await press("button", "Close");
+    expect(tool()).toBeNull();
+    expect(document.activeElement).toBe(named("button", "Files"));
+  });
+
+  it("the message box is the same one all along, with its words, wherever it stands", async () => {
+    const box = (
+      <MessageBox above={<p>Your agent is off.</p>}>
+        <textarea aria-label="Message" />
+      </MessageBox>
+    );
+    await draw(frame({ children: [<Seen key="seen" />, <div key="box">{box}</div>] }), "/chat/c1");
+    const field = document.querySelector("textarea") as HTMLTextAreaElement;
+    const pill = document.querySelector<HTMLElement>(".box") as HTMLElement;
+    expect(pill.contains(field)).toBe(true);
+    expect(pill.textContent).toBe("Your agent is off.");
+    field.value = "half a thought";
+    field.focus();
+    const places = [pill.style.left];
+    await act(async () => panel.show("files"));
+    places.push(pill.style.left);
+    await act(async () => panel.setWide(true, "files"));
+    places.push(pill.style.width);
+    expect(new Set(places).size).toBe(3);
+    expect([document.querySelector("textarea"), document.activeElement]).toEqual([field, field]);
+    // The chat goes on behind, and takes no key.
+    expect(document.querySelector("main")?.inert).toBe(true);
   });
 });
 
-it("the agents' old addresses open a chat: an older Mac app's menu still sends people there", () => {
-  const chat = router.routesByPath["/"].options.component;
-  for (const path of ["/agents", "/agents/$id"] as const)
-    expect(router.routesByPath[path].options.component, path).toBe(chat);
+it("Today still opens the start page: an older Mac app's menu sends people there", () => {
+  const { component } = router.routesByPath["/"].options;
+  expect(router.routesByPath["/today"].options.component).toBe(component);
 });
 
 it("the Mac app's menu may open only a page of this site", () => {

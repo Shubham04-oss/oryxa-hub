@@ -1,0 +1,218 @@
+// @vitest-environment happy-dom
+// The strip of tools beside a chat, and the drawer that has them in the smallest window.
+import { useLocation } from "@tanstack/react-router";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { AgentsProvider } from "./agents.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
+import type { ChatSummary } from "./data/chats.ts";
+import type { Timed } from "./data/schedules.ts";
+import type { ThisMac } from "./data/this-mac.ts";
+import { FrameView } from "./frame.tsx";
+import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { nextAt } from "./rail.tsx";
+import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+
+const person = { id: "u1", email: null, organizationName: "Acme", role: "owner", standIn: false };
+const timed = (time: string, next: string | null, on = true) => ({ time, next, on }) as Timed;
+const soon = () => new Date(Date.now() + 3_600_000).toISOString();
+
+let times: object | undefined;
+let where = "";
+let panel!: Panel;
+beforeEach(() => {
+  times = { clock: true, timeZone: "", schedules: [] };
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith("/hub/schedules") && times
+      ? Response.json(times)
+      : Response.json({ code: "not_found" }, { status: 404 }),
+  );
+});
+afterEach(() => {
+  delete window.thisMac;
+  vi.unstubAllGlobals();
+});
+
+function Seen() {
+  where = useLocation().href;
+  panel = usePanel();
+  return null;
+}
+const chats: ChatSummary[] = [
+  { ...{ id: "m1", title: "Main chat", lastActive: "2026-12-31T10:00:00Z" }, main: true },
+];
+const open = (at = "/chat/m1", as = person) =>
+  draw(
+    <SessionProvider value={{ status: "signed-in", person: as } as unknown as Session}>
+      <AgentsProvider chats={chats}>
+        <PanelProvider>
+          <FrameView
+            person={as}
+            frame={ready({ displayName: "Ada", inboxCount: 2 })}
+            reachable
+            chats={chats}
+            team={[]}
+            onRetry={noop}
+          >
+            <Seen />
+          </FrameView>
+        </PanelProvider>
+      </AgentsProvider>
+    </SessionProvider>,
+    at,
+  );
+const strip = () => document.querySelector("[role=toolbar]") as HTMLElement;
+const tools = (at: ParentNode = strip()) =>
+  [...at.querySelectorAll("button[aria-pressed]")].map(
+    (el) => el.getAttribute("aria-label") ?? el.textContent,
+  );
+const pressed = () =>
+  strip().querySelector("[aria-pressed=true]")?.getAttribute("aria-label") ?? null;
+
+describe("the strip of tools", () => {
+  it("has the agent on top, then what is at hand, and one at a time is open", async () => {
+    await open();
+    expect(tools()).toEqual([
+      ...["Your agent", "Chats", "Cloud computer", "Files", "Reminders and routines"],
+    ]);
+    expect(pressed()).toBeNull();
+    for (const [name, title] of [
+      ["Files", "Files"],
+      ["Reminders and routines", "Reminders and routines"],
+      ["Your agent", "Your agent"],
+    ]) {
+      await press("button", name, strip());
+      expect(pressed()).toBe(name);
+      const beside = document.querySelector(".tool");
+      expect(beside?.getAttribute("aria-label")).toBe(`Beside the chat: ${name}`);
+      expect(beside?.querySelector("h2")?.textContent).toBe(title);
+    }
+    await press("button", "Your agent", strip());
+    expect([pressed(), document.querySelector(".tool")]).toEqual([null, null]);
+  });
+
+  it("has a Browser only in a Mac app that has one, and no reminders on a hub without them", async () => {
+    const browser = { watch: () => noop, place: noop };
+    window.thisMac = { browser, check: async () => ({ status: "ready" }) } as unknown as ThisMac;
+    times = undefined;
+    await open();
+    expect(tools()).toEqual(["Your agent", "Chats", "Browser", "Cloud computer", "Files"]);
+  });
+
+  it("has a dot at the one that the agent is at work in, and says so", async () => {
+    window.thisMac = {
+      browser: { watch: () => noop, place: noop },
+      check: async () => ({ status: "ready" }),
+    } as unknown as ThisMac;
+    await open();
+    const live = () =>
+      [...strip().querySelectorAll(".rail-dot")].map((dot) =>
+        dot.closest("button")?.getAttribute("aria-description"),
+      );
+    expect(live()).toEqual([]);
+    await act(async () => panel.setDoing("working", true));
+    expect(live()).toEqual(["Your agent is reading a page"]);
+    await act(async () => panel.setPage({ state: "live", mine: false, using: true }));
+    expect(live()).toHaveLength(2);
+    // Not of the one that is looked at.
+    await press("button", "Browser", strip());
+    expect(live()).toEqual(["Your agent is using the computer"]);
+    await act(async () => panel.setPage({ state: "live", mine: true }));
+    expect(live()).toEqual(["You have the computer"]);
+  });
+
+  it("says when the next reminder comes, if that is within a day", async () => {
+    times = { schedules: [timed("17:00", soon())] };
+    await open();
+    expect(named("button", "Reminders and routines")?.getAttribute("aria-description")).toBe(
+      "Reminders and routines, next at 17:00",
+    );
+    const now = Date.parse("2026-12-31T10:00:00Z");
+    expect(nextAt([], now)).toBeUndefined();
+    expect(
+      nextAt(
+        [
+          timed("08:00", "2026-12-31T09:59:00Z"),
+          timed("11:00", "2026-12-31T11:00:00Z", false),
+          timed("12:00", null),
+          timed("18:00", "2026-12-31T18:00:00Z"),
+          timed("13:00", "2026-12-31T13:00:00Z"),
+        ],
+        now,
+      ),
+    ).toBe("13:00");
+    expect(nextAt([timed("09:00", "2027-01-02T09:00:00Z")], now)).toBeUndefined();
+  });
+
+  it("lets those who may invite someone, at its foot", async () => {
+    await open();
+    await press("button", "Invite a teammate", strip());
+    expect(where).toBe("/teammates?new=true");
+    document.body.replaceChildren();
+    await open("/chat/m1", { ...person, role: "member" });
+    expect(named("button", "Invite a teammate", strip())).toBeUndefined();
+  });
+
+  it("is a chat's alone", async () => {
+    for (const at of ["/inbox", "/agents", "/teammates", "/"]) {
+      await open(at);
+      expect(strip(), at).toBeNull();
+      document.body.replaceChildren();
+    }
+  });
+});
+
+describe("in the smallest window", () => {
+  beforeEach(() => vi.stubGlobal("innerWidth", 390));
+  const drawer = () => document.querySelector<HTMLElement>("[role=dialog]");
+  const more = () => press("button", "Everything else");
+
+  it("one button at the top opens all that is not the chat", async () => {
+    await open();
+    expect([strip(), document.querySelector("nav"), drawer()]).toEqual([null, null, null]);
+    await more();
+    expect(tools(drawer() as HTMLElement)).toEqual([
+      ...["Your agent", "Chats", "Computer", "Files", "Reminders"],
+    ]);
+    const text = drawer()?.textContent;
+    for (const word of ["Home", "Inbox2", "Search", "Agents", "Teammates", "Settings"])
+      expect(text).toContain(word);
+    await key(document.activeElement as Element, "Escape");
+    await vi.waitFor(() => expect(drawer()).toBeNull());
+  });
+
+  it("a tool of it lies over the chat, with the message box at its foot, and closes", async () => {
+    await open();
+    await more();
+    await press("button", "Files", drawer() as HTMLElement);
+    expect(document.querySelector(".app")?.getAttribute("data-wide")).toBe("true");
+    // There is nothing beside which it could go back.
+    expect(named("button", "Back beside the chat")).toBeUndefined();
+    await press("button", "Close");
+    expect(document.querySelector(".tool")).toBeNull();
+    expect(document.activeElement).toBe(named("button", "Everything else"));
+  });
+
+  it("from another page a tool is that of the chat that was open", async () => {
+    await open("/inbox");
+    await more();
+    await press("button", "Chats", drawer() as HTMLElement);
+    expect(where).toBe("/chat/m1");
+    expect(panel).toMatchObject({ open: true, view: "chats" });
+  });
+
+  it("closes as a page in it is followed", async () => {
+    await open();
+    await more();
+    await act(async () => drawer()?.querySelector<HTMLElement>('a[href="/agents"]')?.click());
+    expect(where).toBe("/agents");
+    await vi.waitFor(() => expect(drawer()).toBeNull());
+  });
+
+  it("the Mac app's menu opens it, as there is no sidebar to show", async () => {
+    await open();
+    await act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
+    expect(drawer()).not.toBeNull();
+    onTestFinished(() => document.body.replaceChildren());
+  });
+});

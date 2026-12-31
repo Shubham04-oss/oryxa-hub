@@ -82,12 +82,12 @@ const open = (children: ReactNode) =>
           reachable
           chats={[]}
           onRetry={noop}
-          onSignOut={noop}
         >
           {children}
         </FrameView>
       </PanelProvider>
     </AgentsProvider>,
+    "/chat/c1",
   );
 const card = (id = "d1", version = 1, title = `Title ${id}`) => (
   <DocumentCard key={id} doc={{ id, title, version }} />
@@ -112,10 +112,8 @@ async function pick(name: string) {
   const rows = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
   await act(async () => rows.find((row) => row.textContent?.startsWith(name))?.click());
 }
-async function switchTo(view: string) {
-  await click("[aria-label^='Showing ']");
-  await press("tab", view);
-}
+/** Opens a tool by its button on the strip. */
+const switchTo = (tool: string) => press("button", tool);
 
 afterEach(() => {
   localStorage.clear();
@@ -168,7 +166,7 @@ describe("the card", () => {
     expect(at?.querySelector("h2")?.textContent).toBe("Title d1");
     expect(at?.querySelector("p")?.textContent).toBe("Version 2");
     await openCard("two");
-    expect(panel).toMatchObject({ open: true, view: "documents", watching: true });
+    expect(panel).toMatchObject({ open: true, view: "files" });
   });
 
   it("brings what the agent changes to the panel at once, once for all cards that come together", async () => {
@@ -464,7 +462,7 @@ describe("its versions", () => {
     await key(document.activeElement as Element, "Escape");
     await settle();
     expect(named("menu", "Document versions")).toBeUndefined();
-    expect(panel.view).toBe("documents");
+    expect(panel.view).toBe("files");
     expect(document.activeElement).toBe(button);
     await pick("Version 1");
     await shows("Viewing Version 1 of 3.");
@@ -545,65 +543,67 @@ describe("closing them", () => {
   const kept = () => JSON.parse(localStorage.getItem("oryxa.panel:u1") ?? "{}").open;
 
   it.each([
-    ["Close", "sessions"],
-    ["Escape", "sessions"],
-    ["Close", "job"],
+    ["Close", "chats"],
+    ["Escape", "chats"],
+    ["Close", "times"],
     ["Escape", undefined],
     ["Close", undefined],
-  ] as const)("%s goes back to what the panel showed: %s", async (way, view) => {
+  ] as const)("%s goes back to the tool that was open: %s", async (way, view) => {
     hubHas({ d1: ["one"] });
     await open(card());
-    await act(async () => (view ? panel.show(view) : panel.toggle()));
+    if (view) await act(async () => panel.show(view));
     const button = named("button", "Open") as HTMLElement;
     button.focus();
-    let panelWas: string | undefined;
+    let toolWas: string | undefined;
     button.addEventListener("focus", () => {
-      panelWas = document.querySelector<HTMLElement>(".app")?.dataset.panel;
+      toolWas = document.querySelector<HTMLElement>(".app")?.dataset.tool;
     });
     for (const from of ["it", "the list"]) {
       await openCard("one");
       // For the next visit nothing has changed.
-      expect(kept(), from).toBe(!!view);
+      expect(!!kept(), from).toBe(!!view);
       if (from === "the list") {
         await press("button", "All documents");
         await shows("Version 1 · ");
       }
       await ways[way]();
-      expect([panel.open, panel.view], from).toEqual([!!view, view ?? "sessions"]);
-      expect(kept(), from).toBe(!!view);
+      expect([panel.open, panel.open && panel.view], from).toEqual([!!view, view ?? false]);
+      expect(!!kept(), from).toBe(!!view);
       expect(document.activeElement, from).toBe(button);
-      // A narrow screen hides the chat, and takes no focus there, until the panel is gone.
-      expect(panelWas, from).toBe(view ? "open" : "closed");
+      // A small window hides the chat, and takes no focus there, until the tool is gone.
+      expect(toolWas, from).toBe(view);
     }
   });
 
-  it("goes back to the view that was left for them last, with the keyboard on its button", async () => {
+  it("goes back to the tool that was left for them last, with the keyboard on its button", async () => {
     hubHas({ d1: ["one"] });
     await open(card());
     await openCard("one");
-    await switchTo("Job");
-    await switchTo("Documents");
+    await switchTo("Chats");
+    await switchTo("Files");
     // The one they were reading.
     await shows("one");
     named("button", "Close")?.focus();
     await press("button", "Close");
-    expect(panel).toMatchObject({ open: true, view: "job" });
-    expect(document.activeElement).toBe(named("button", "Showing Job. Switch"));
+    expect(panel).toMatchObject({ open: true, view: "chats" });
+    expect(document.activeElement).toBe(named("button", "Chats"));
     // Closed is closed: the next time begins with the list.
-    await switchTo("Documents");
+    await switchTo("Files");
     await shows("Version 1 · ");
   });
 
-  it("keeps nothing for the next visit, also after another view in between", async () => {
+  it("keeps nothing of them for the next visit, only the tool that was opened by hand", async () => {
     hubHas({ d1: ["one"] });
     await open(card());
-    await act(async () => panel.toggle());
     await openCard("one");
-    await switchTo("Job");
+    expect(!!kept()).toBe(false);
+    await switchTo("Chats");
     await openCard("one");
     await press("button", "Close");
-    expect(panel).toMatchObject({ open: true, view: "job" });
-    expect(kept()).toBe(false);
+    expect(panel).toMatchObject({ open: true, view: "chats" });
+    expect(JSON.parse(localStorage.getItem("oryxa.panel:u1") ?? "")).toMatchObject({
+      ...{ open: true, view: "chats" },
+    });
   });
 
   it("takes the key, so that nothing else goes by it too", async () => {
@@ -624,7 +624,7 @@ describe("the list", () => {
   it("has them all, opens one, and has the keyboard on its row after", async () => {
     const hub = hubHas({ d1: ["one", "two"], d2: ["other"] });
     await open(null);
-    await switchTo("Documents");
+    await switchTo("Files");
     await shows("Title d2");
     const rows = () => [...document.querySelectorAll<HTMLElement>(".doc-panel li button")];
     expect(rows().map((row) => row.textContent)).toEqual([
@@ -662,7 +662,7 @@ describe("the list", () => {
   it("stays as it was read last when an earlier answer is slow", async () => {
     const hub = hubHas({ d1: ["one"] });
     await open(null);
-    await switchTo("Documents");
+    await switchTo("Files");
     await shows("Title d1");
     const slow = later();
     const before = await hub.usual("documents");
@@ -682,7 +682,7 @@ describe("the list", () => {
     onTestFinished(() => void vi.useRealTimers());
     const hub = hubHas({});
     await open(null);
-    await switchTo("Documents");
+    await switchTo("Files");
     await shows("No documents yet");
     hub.kept.d1 = ["one"];
     await act(async () => void vi.advanceTimersByTime(60_000));

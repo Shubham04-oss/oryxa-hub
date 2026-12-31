@@ -58,6 +58,7 @@ export function Drawer(props: {
                 <button
                   key={tool.id}
                   type="button"
+                  className="drawer-knob"
                   aria-pressed={isTool && view === tool.id}
                   aria-description={tool.says === tool.name ? undefined : tool.says}
                   onClick={() => {

@@ -7,7 +7,7 @@ import { isCode } from "./data/auth.ts";
 import { newChatId } from "./data/chats.ts";
 import { beginShared, letIn, type SharedChat } from "./data/shared.ts";
 import { SearchMenu } from "./menu.tsx";
-import { usePanel } from "./panel.tsx";
+import { usePlace } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { useShared } from "./shared.tsx";
 import { useStanding } from "./shared-agent.tsx";
@@ -127,7 +127,7 @@ function Bar({ chatId }: { chatId: string }) {
     setBusy(false);
     refresh();
   };
-  const { rail } = usePanel().slots;
+  const rail = usePlace("rail");
   if (!on || !chats) return null;
   const chat = chats.find(({ agent }) => agent === chatId);
   if (!chat && !isListed(chatId)) return null;

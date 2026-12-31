@@ -140,7 +140,9 @@ export function lineOf(
 ): { says: string; loud?: true; busy?: true; bad?: true } {
   if (state === "Needs you") {
     const asks = frame?.waiting?.find((one) => isMine(one))?.kind;
-    return { says: asks === "question" ? "Needs your answer" : "Needs your yes", loud: true };
+    const words = { question: "Needs your answer", approval: "Needs your yes" };
+    // Without one it waits for something else, as for the computer that they took over.
+    return { says: asks ? words[asks] : state, loud: true };
   }
   if (state === "Working") {
     const now = frame?.working?.filter((one) => one.agent === agent.id) ?? [];
@@ -154,9 +156,8 @@ export function lineOf(
 
 function Agents({ stateOf, frame, chats }: SideProps) {
   const agents = useAgents();
-  const { talkTo } = useTabs();
+  const { talkTo, begin } = useTabs();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const [failed, setFailed] = useState(false);
   const [leaving, setLeaving] = useState<AgentView>();
   const { all = [agents.open], owner } = agents;
@@ -170,7 +171,7 @@ function Agents({ stateOf, frame, chats }: SideProps) {
     if (!id) return;
     // Its conversation goes on with the main agent, which is not what the person had open.
     const open = isChat && agents.open.id === id;
-    run(agents.remove(id).then(() => (open ? navigate({ to: "/" }) : undefined)));
+    run(agents.remove(id).then(() => (open ? begin() : undefined)));
   };
   return (
     <>

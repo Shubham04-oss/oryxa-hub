@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// What the panel shows, as whoever asks it sees it.
+// Which tool is open beside the chat, and where, as whoever asks it sees it.
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
@@ -10,21 +10,33 @@ async function show() {
   return { panel, tell: (say: (panel: Panel) => void) => act(async () => say(panel())) };
 }
 
-it("opens on what it is asked to show, though it was closed", async () => {
+it("is closed until it is asked for something", async () => {
   const { panel, tell } = await show();
-  expect(panel()).toMatchObject({ open: true, view: "sessions" });
-  await tell((p) => p.toggle());
   expect(panel().open).toBe(false);
   await tell((p) => p.show("computer"));
   expect(panel()).toMatchObject({ open: true, view: "computer", wide: false, pip: false });
 });
 
-it("the browser is in one place at a time: the panel, the whole page or its small window", async () => {
+it("a tool's own button opens it, changes to it from another, and closes it", async () => {
+  const { panel, tell } = await show();
+  await tell((p) => p.pick("files"));
+  expect(panel()).toMatchObject({ open: true, view: "files" });
+  await tell((p) => p.pick("chats"));
+  expect(panel()).toMatchObject({ open: true, view: "chats" });
+  await tell((p) => p.setWide(true, "chats"));
+  await tell((p) => p.pick("chats"));
+  expect(panel()).toMatchObject({ open: false, wide: false });
+  // The Mac app's menu of before 0.7.0 opens the last one again.
+  await tell((p) => p.toggle());
+  expect(panel()).toMatchObject({ open: true, view: "chats" });
+});
+
+it("the computer is in one place at a time: beside the chat, the whole window or its small one", async () => {
   const { panel, tell } = await show();
   await tell((p) => p.setPip(true));
-  expect(panel()).toMatchObject({ view: "sessions", wide: false, pip: true });
-  await tell((p) => p.show("job"));
-  expect(panel()).toMatchObject({ view: "job", pip: true });
+  expect(panel()).toMatchObject({ open: false, wide: false, pip: true });
+  await tell((p) => p.show("files"));
+  expect(panel()).toMatchObject({ open: true, view: "files", pip: true });
   await tell((p) => p.setWide(true));
   expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
   await tell((p) => p.setPip(true));
@@ -35,20 +47,20 @@ it("the browser is in one place at a time: the panel, the whole page or its smal
 it("hands each slot's element to whoever draws into it", async () => {
   const { panel, tell } = await show();
   const el = document.createElement("div");
-  await tell((p) => p.setSlot("composer", el));
-  expect([panel().composerSlot, panel().browserSlot]).toEqual([el, null]);
-  await tell((p) => p.setSlot("composer", null));
-  expect(panel().composerSlot).toBeNull();
+  await tell((p) => p.setSlot("box", el));
+  expect([panel().slots.box, panel().slots.browser]).toEqual([el, undefined]);
+  await tell((p) => p.setSlot("box", null));
+  expect(panel().slots.box).toBeNull();
 });
 
-it("the switcher leaves the small window where it is, and closing the panel starts it over", async () => {
+it("the computer's own button brings it back from its small window, and other tools leave it there", async () => {
   const { panel, tell } = await show();
   await tell((p) => p.setPip(true));
+  await tell((p) => p.pick("files"));
+  expect(panel()).toMatchObject({ open: true, view: "files", pip: true });
   await tell((p) => p.pick("computer"));
-  expect(panel()).toMatchObject({ view: "computer", pip: true });
-  await tell((p) => p.toggle());
-  expect(panel()).toMatchObject({ open: false, view: "sessions", pip: true });
-  // Its page comes back to the panel, so the panel opens for it.
+  expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
+  await tell((p) => p.setPip(true));
   await tell((p) => p.setPip(false));
   expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
 });
@@ -71,18 +83,18 @@ it("a computer that fell asleep leaves the whole window, and does not take it as
   const { panel, tell } = await show();
   await tell((p) => p.setPage(page));
   await tell((p) => p.setWide(true));
-  expect(panel()).toMatchObject({ wide: true, watching: true });
+  expect(panel()).toMatchObject({ wide: true });
   await tell((p) => p.setPage({ ...page, state: "closed" }));
-  expect(panel()).toMatchObject({ view: "computer", wide: false, watching: true });
+  expect(panel()).toMatchObject({ view: "computer", wide: false });
   await tell((p) => p.setPage(page));
-  expect(panel()).toMatchObject({ wide: false, watching: true });
+  expect(panel().wide).toBe(false);
 });
 
 describe("the Mac app's own Browser", () => {
-  it("is a view of its own, with the room a page needs, whatever the agent's computer does", async () => {
+  it("is a tool of its own, whatever the agent's computer does", async () => {
     const { panel, tell } = await show();
     await tell((p) => p.show("browser"));
-    expect(panel()).toMatchObject({ open: true, view: "browser", watching: true });
+    expect(panel()).toMatchObject({ open: true, view: "browser" });
     await tell((p) => p.setWide(true, "browser"));
     expect(panel()).toMatchObject({ view: "browser", wide: true });
     await tell((p) => p.setPage({ ...page, state: "closed" }));
@@ -96,9 +108,34 @@ describe("the Mac app's own Browser", () => {
     await tell((p) => p.setPage(page));
     await tell((p) => p.setPip(true));
     await tell((p) => p.show("browser"));
-    expect(panel()).toMatchObject({ view: "browser", pip: true, watching: true });
+    expect(panel()).toMatchObject({ view: "browser", pip: true });
     await tell((p) => p.setWide(true));
     expect(panel()).toMatchObject({ view: "computer", wide: true, pip: false });
+  });
+});
+
+/** The window at another width, as its edge is dragged. */
+const resize = (width: number) =>
+  act(async () => {
+    vi.stubGlobal("innerWidth", width);
+    window.dispatchEvent(new Event("resize"));
+  });
+
+describe("in a small window", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("the chat comes first: the tool goes as it is made small, and is there again in a large one", async () => {
+    const panel = await inside((props) => <PanelProvider {...props} person="ada" />, usePanel);
+    await act(async () => panel().show("files"));
+    await resize(959);
+    expect(panel().open).toBe(false);
+    // Asked for, it lies over the chat. That says nothing about a large window.
+    await act(async () => panel().show("chats"));
+    expect(panel()).toMatchObject({ open: true, view: "chats" });
+    await act(async () => panel().close());
+    await resize(1280);
+    expect(panel().open).toBe(true);
+    localStorage.clear();
   });
 });
 
@@ -112,47 +149,35 @@ describe("what this browser keeps", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is each person's width of each kind, and whether the panel was open", async () => {
+  it("is each person's open tool, the chat's share beside it, and where they have the sidebar", async () => {
     const { tell } = await as("ada");
-    await tell((p) => p.setWidth("other", 400));
-    await tell((p) => p.setWidth("browser", 700));
-    await tell((p) => p.toggle());
+    await tell((p) => p.show("files"));
+    await tell((p) => p.setSplit(0.6));
+    await tell((p) => p.setSides({ page: false, home: true }));
     expect((await as("ada")).panel()).toMatchObject({
-      open: false,
-      widths: { other: 400, browser: 700 },
+      ...{ open: true, view: "files", split: 0.6 },
+      sides: { page: false, home: true, tool: false, over: false },
     });
+    // As it is drawn: Home without the sidebar, the rest with it.
     expect((await as("bo")).panel()).toMatchObject({
-      open: true,
-      widths: { other: 320, browser: 560 },
+      ...{ open: false, split: 0.44 },
+      sides: { page: true, home: false, tool: false, over: false },
     });
   });
 
   it("is nothing without a person, and anything odd in its place is not believed", async () => {
     const { tell } = await as();
-    await tell((p) => p.toggle());
+    await tell((p) => p.show("files"));
     expect(localStorage.length).toBe(0);
-    for (const odd of ["{", "null", "7", '{"other":"wide","browser":-1}']) {
+    for (const odd of [
+      ...["{", "null", "7", '{"split":"wide","open":true}', '{"split":7,"open":1}'],
+      // What an earlier version kept.
+      '{"open":true,"other":400,"browser":700}',
+      // This app has no Browser.
+      '{"open":true,"view":"browser"}',
+    ]) {
       localStorage.setItem("oryxa.panel:ada", odd);
-      expect((await as("ada")).panel(), odd).toMatchObject({
-        open: true,
-        widths: { other: 320, browser: 560 },
-      });
+      expect((await as("ada")).panel(), odd).toMatchObject({ open: false, split: 0.44 });
     }
-  });
-
-  it("is not changed by a narrow screen, where the panel starts closed and comes and goes", async () => {
-    vi.stubGlobal("matchMedia", () => ({
-      matches: true,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    const { panel, tell } = await as("ada");
-    expect(panel().open).toBe(false);
-    await tell((p) => p.toggle());
-    // The panel covers the chat there, so the small window over the chat closes it.
-    await tell((p) => p.setPip(true));
-    expect(panel()).toMatchObject({ open: false, pip: true });
-    vi.unstubAllGlobals();
-    expect((await as("ada")).panel().open).toBe(true);
   });
 });

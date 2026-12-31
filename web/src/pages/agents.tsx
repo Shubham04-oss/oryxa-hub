@@ -1,6 +1,6 @@
 // The person's agents, and one of them (/agents/<id>). ponytail: who they are and the way to make one; the
 // drawn page (Agents, AgentsOpen, AgentsFirst, Make, MakeFull, MakeDone) is for who builds the pages.
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { useAgents } from "../agents.tsx";
 import { isCode } from "../data/auth.ts";
@@ -10,12 +10,11 @@ import { Stamp } from "../parts/stamp.tsx";
 import { useTabs } from "../tabs.tsx";
 import { Button, Icon, Wrong } from "../ui.tsx";
 
-export function AgentsPage() {
+/** `id` is whose page it is, and `isNew` that the card to add one is open. */
+export function AgentsPage({ id, isNew }: { id?: string; isNew?: boolean }) {
   const { all = [] } = useAgents();
   const { talkTo } = useTabs();
   const navigate = useNavigate();
-  const { id } = useParams({ strict: false });
-  const { new: isNew } = useSearch({ strict: false }) as { new?: true };
   const one = all.find((agent) => agent.id === id) ?? all[0];
   const make = (on: boolean) => void navigate({ to: "/agents", search: on ? { new: true } : {} });
   return (

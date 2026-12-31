@@ -1,0 +1,163 @@
+// Where everything in the window stands. The outlines and the numbers are those of the drawings, copied from
+// their markup; under 900 the drawings end, and what must hold there is said here.
+import { describe, expect, it } from "vitest";
+import { type Ask, hasSideRoom, type Plan, planOf, type Rect, roomOf } from "./room.ts";
+
+const plan = (w: number, h: number, ask: Partial<Ask> = {}) =>
+  planOf({ room: roomOf(w, h), kind: "chat", side: true, box: { h: 56 }, ...ask });
+const main = { count: 1, open: 0, slim: true };
+const second = { count: 2, open: 1 };
+
+describe("as drawn", () => {
+  it("the main chat: its tab is a part of the page, which is cut out around the message box", () => {
+    const { page, outline, box, column, end, strip } = plan(1280, 820, { tabs: main });
+    expect(outline.page).toBe(
+      "M244.0 48.0 Q244 48 244.0 48.0 L244.0 48.0 Q244 48 244.0 48.0 L244.0 26.0 Q244 8 262.0 8.0 L380.0 8.0 Q392 8 398.2 18.3 L409.8 37.7 Q416 48 428.0 48.0 L1206.0 48.0 Q1224 48 1224.0 66.0 L1224.0 794.0 Q1224 812 1206.0 812.0 L262.0 812.0 Q244 812 244.0 794.0 ZM390 740A32 32 0 0 0 358 772V772A32 32 0 0 0 390 804H1078A32 32 0 0 0 1110 772V772A32 32 0 0 0 1078 740Z",
+    );
+    expect(page).toEqual({ x: 244, y: 48, w: 980, h: 764 });
+    expect(box).toEqual({ x: 362, y: 744, w: 744, h: 56, r: 28 });
+    expect([column, end, strip?.plusX]).toEqual([{ x: 374, w: 720 }, 720, 422]);
+  });
+
+  it("a second chat, and the files beside it", () => {
+    const { outline, tool, side, strip, share } = plan(1280, 820, {
+      tabs: second,
+      tool: { row: 4, wide: false },
+    });
+    expect(side).toBe(false);
+    expect(outline.back).toEqual([
+      "M120.0 52.0 Q120 52 120.0 52.0 L138.3 21.4 Q144 12 155.0 12.0 L247.0 12.0 Q258 12 263.7 21.4 L282.0 52.0 Q282 52 282.0 52.0 Z",
+    ]);
+    expect(outline.page).toContain("M8.0 66.0 Q8 48 26.0 48.0 L250.0 48.0 Q262 48 268.2 37.7");
+    expect(outline.tool).toContain("M548.0 26.0 Q548 8 566.0 8.0 L1206.0 8.0 Q1224 8 1224.0 26.0");
+    expect(tool?.bar).toEqual({ x: 562, y: 8, w: 648, h: 40 });
+    expect(tool?.view(true)).toEqual({ x: 556, y: 52, w: 660, h: 684 });
+    expect(tool?.foot).toMatchObject({ x: 566, w: 642 });
+    expect([strip?.plusX, share]).toEqual([506, 44]);
+  });
+
+  it("the agent's own page, whose sheet reaches to their stamp", () => {
+    const { outline } = plan(1280, 820, { tabs: main, tool: { row: 0, wide: false } });
+    expect(outline.tool).toBe(
+      "M548.0 26.0 Q548 8 566.0 8.0 L1184.0 8.0 Q1184 8 1184.0 8.0 L1204.0 8.0 Q1204 8 1204.0 8.0 L1258.0 8.0 Q1276 8 1276.0 26.0 L1276.0 38.0 Q1276 54 1260.6 58.2 L1235.6 64.9 Q1224 68 1224.0 80.0 L1224.0 794.0 Q1224 812 1206.0 812.0 L566.0 812.0 Q548 812 548.0 794.0 Z",
+    );
+  });
+
+  it("a page that fills the window, with the message box in its foot", () => {
+    const { outline, box, tool } = plan(1280, 820, { tool: { row: 2, wide: true } });
+    expect(outline.page).toBeUndefined();
+    expect(outline.tool).toContain("ZM48 740A32 32 0 0 0 16 772V772");
+    expect(box).toMatchObject({ x: 20, w: 640 });
+    expect(tool?.bar).toMatchObject({ x: 124, w: 1086 });
+    expect(tool?.view(true)).toEqual({ x: 16, y: 52, w: 1200, h: 680 });
+  });
+
+  it("Home, and with its cards beside it", () => {
+    const home = plan(1280, 820, { kind: "home", side: false, box: { h: 64 } });
+    expect(home.box).toEqual({ x: 300, y: 510, w: 680, h: 64, r: 32 });
+    expect(home.desk?.words).toMatchObject({ x: 310, w: 660, bottom: 346, size: 40 });
+    const open = plan(1280, 820, {
+      ...{ kind: "home", side: false, box: { h: 64 } },
+      desk: { beside: "cards", cards: 6 },
+    });
+    expect(open.box?.x).toBe(100);
+    expect(open.desk?.cards[0]).toEqual({ x: 836, y: 148, w: 344, h: 176 });
+    expect(open.desk?.cards[1]).toMatchObject({ x: 836, y: 332, h: 64 });
+  });
+
+  it("room for the sidebar, which Home asks more for and a tool most", () => {
+    const has = (w: number, more: Partial<Ask> = {}) =>
+      hasSideRoom({ room: roomOf(w, 820), kind: "chat", ...more });
+    const tool = { row: 2, wide: false };
+    expect([has(899), has(900)]).toEqual([false, true]);
+    expect([has(1119, { kind: "home" }), has(1120, { kind: "home" })]).toEqual([false, true]);
+    expect([has(999, { kind: "inbox" }), has(1000, { kind: "inbox" })]).toEqual([false, true]);
+    expect([has(1559, { tool }), has(1560, { tool })]).toEqual([false, true]);
+    expect([has(1207, { tool, sideToo: true }), has(1208, { tool, sideToo: true })]).toEqual([
+      ...[false, true],
+    ]);
+  });
+});
+
+const inside = (inner: Rect, w: number, h: number) =>
+  inner.x >= 0 && inner.y >= 0 && inner.x + inner.w <= w && inner.y + inner.h <= h;
+const apart = (a: Rect, b: Rect) =>
+  a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+
+describe("at every size from the least window to a very large one", () => {
+  const sizes: [number, number][] = [];
+  for (const h of [480, 640, 820, 1440])
+    for (let w = 380; w <= 2560; w += w < 1700 ? 7 : 53) sizes.push([w, h]);
+  const each = (ask: Partial<Ask>, holds: (now: Plan, w: number, h: number) => void) => {
+    for (const [w, h] of sizes) holds(plan(w, h, ask), w, h);
+  };
+
+  it.each([
+    ["alone", undefined],
+    ["with a tool", { row: 0, wide: false }],
+    ["with a tool that fills the window", { row: 3, wide: true }],
+  ])("the chat %s has everything in the window, and nothing on the other", (_, tool) => {
+    each({ tool, tabs: { count: 9, open: 4 }, box: { h: 120, above: 60 } }, (now, w, h) => {
+      const at = `${w}x${h}`;
+      const { box, tool, strip, column, page, end } = now;
+      if (!box) throw new Error("no box");
+      expect(inside(box, w, h), at).toBe(true);
+      expect(box.w, at).toBeGreaterThanOrEqual(300);
+      if (!tool?.wide) {
+        expect(column.w, at).toBeGreaterThanOrEqual(320);
+        expect(column.x >= page.x && column.x + column.w <= page.x + page.w, at).toBe(true);
+        expect(end, at).toBeGreaterThan(48 + 100);
+      }
+      if (tool) {
+        const [view, foot] = [tool.view(true), tool.foot];
+        for (const part of [tool, tool.bar, view, foot]) expect(inside(part, w, h), at).toBe(true);
+        for (const [a, b] of [
+          ...[
+            [view, foot],
+            [view, box],
+            [foot, box],
+          ],
+          ...(tool.wide ? [] : [[tool, page]]),
+        ])
+          expect(apart(a, b), at).toBe(true);
+        expect(view.h, at).toBeGreaterThan(100);
+        expect(foot.w, at).toBeGreaterThanOrEqual(260);
+      }
+      // The tabs, the plus and how many more there are end before what stands at the row's end.
+      if (strip) {
+        const last = strip.x + strip.tabs.reduce((sum, tab) => sum + tab.w, 0);
+        const until = strip.tabs.length < 9 ? strip.moreX + 34 : strip.plusX + 30;
+        expect(last <= strip.plusX && until <= page.x + page.w, at).toBe(true);
+        expect(
+          strip.tabs.some(({ open }) => open),
+          at,
+        ).toBe(true);
+      }
+    });
+  });
+
+  it.each([undefined, "cards", "sheet"] as const)(
+    "a page of its own, with %s beside it",
+    (beside) => {
+      for (const kind of ["home", "inbox", "desk"] as const)
+        each({ kind, box: { h: 88 }, desk: { beside, cards: 3 } }, ({ box, desk, side }, w, h) => {
+          const at = `${kind} ${w}x${h}`;
+          if (!box || !desk) throw new Error("no box");
+          expect(inside(box, w, h), at).toBe(true);
+          expect(box.w, at).toBeGreaterThanOrEqual(280);
+          expect(box.x, at).toBeGreaterThanOrEqual(side ? 244 : 8);
+          expect(desk.words.room, at).toBeGreaterThan(140);
+          if (!beside) return;
+          expect(inside(desk.beside, w, h), at).toBe(true);
+          expect(apart(desk.beside, box), at).toBe(true);
+          for (const card of desk.cards) expect(card.x + card.w, at).toBeLessThanOrEqual(w);
+        });
+    },
+  );
+});
+
+it("in full screen there are no buttons of the window to leave room for", () => {
+  const full = planOf({ room: roomOf(1280, 820, true), kind: "chat", side: false });
+  expect(full.corner?.x).toBe(25);
+  expect(full.strip?.x).toBe(60);
+});

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type Session, SessionProvider } from "./auth.tsx";
 import { boxOf, forgetChats } from "./data/chats.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -316,7 +316,7 @@ describe("the start page", () => {
     await until(() => expect(start()).not.toBeNull());
     // As the Mac app's Quick ask looks for it.
     expect(app.history.location.pathname).toBe("/chat/m1");
-    expect(start()?.querySelector(".composer textarea")).toBe(box());
+    expect(document.querySelector(".box")?.contains(box())).toBe(true);
     expect(box().disabled).toBe(false);
     expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
     expect(document.querySelector(".your-day")).not.toBeNull();
@@ -356,7 +356,8 @@ describe("the start page", () => {
     ];
     const app = await open("/");
     await until(() => expect(start()).not.toBeNull());
-    await until(() => expect(document.querySelector(".session-dot")).not.toBeNull());
+    const agents = () => document.querySelector("[aria-label=Agents]")?.textContent;
+    await until(() => expect(agents()).toContain("Finished"));
     expect(asked("hub/conversations/m1/seen")).toEqual([]);
     // Nor with Settings open over it.
     await act(async () => app.navigate({ to: "/settings" }));
@@ -364,7 +365,7 @@ describe("the start page", () => {
     await act(async () => app.navigate({ to: "/chat/$id", params: { id: "m1" } }));
     await reads("The 07:10.");
     expect(asked("hub/conversations/m1/seen")).toEqual([{ at }]);
-    expect(document.querySelector(".session-dot")).toBeNull();
+    expect(agents()).not.toContain("Finished");
   });
 
   it("nor a reply that ends behind it", async () => {
@@ -430,18 +431,20 @@ describe("among the other chats", () => {
   it("stands first, as Main chat, though another was written in since", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
+    // Its tab says whose chat it is.
+    expect(openTab()).toBe("Your agent");
+    await press("button", "Chats");
     const list = document.querySelector(".sessions") as HTMLElement;
     const titles = [...list.querySelectorAll(".session-title")].map((e) => e.textContent);
     expect(titles).toEqual(["Main chat", "Acme renewal"]);
     // Above the days, which fold.
     expect(list.querySelector("section")?.textContent).not.toContain("Main chat");
-    expect(document.querySelector(".app-title")?.textContent).toBe("Main chat");
   });
 
   it("New chat begins a separate one", async () => {
     const app = await open("/chat/m1");
     await reads("The 07:10.");
-    await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());
+    await press("button", "New chat");
     expect(app.history.location.pathname).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
     await write("A big topic");
     await reads("Heard: A big topic");
@@ -464,10 +467,10 @@ describe("among the other chats", () => {
     const app = await open("/chat/c1");
     await reads("Due in May.");
     const side = document.querySelector("nav") as HTMLElement;
-    await press("button", "Your agent Idle", side);
+    await press("button", "Your agent Chief of staff", side);
     expect(app.history.location.href).toBe("/chat/m1");
     await reads("The 07:10.");
-    await press("button", "Scout Idle", side);
+    await press("button", "Scout Ready", side);
     expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a2$/);
   });
 
@@ -475,7 +478,8 @@ describe("among the other chats", () => {
     main = undefined;
     const app = await open("/chat/c1");
     await reads("Due in May.");
-    await press("button", "Your agent Idle", document.querySelector("nav") as HTMLElement);
+    const side = document.querySelector("nav") as HTMLElement;
+    await press("button", "Your agent Chief of staff", side);
     expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
   });
 

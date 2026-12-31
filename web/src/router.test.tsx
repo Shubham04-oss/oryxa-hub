@@ -8,7 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { chatsChanged, forgetChats } from "./data/chats.ts";
 import { forgetNotifications } from "./notify.ts";
 import { openAppPath, router } from "./router.tsx";
-import { asMacApp, key, named, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -38,6 +38,7 @@ const hub: Record<string, object> = {
 };
 beforeEach(() => {
   forgetChats();
+  localStorage.clear();
   vi.stubGlobal("fetch", async (url: string) => {
     const answer = hub[url.replace("/eve/v1/", "")];
     // A conversation nobody has written in yet.
@@ -77,7 +78,11 @@ async function open(path: string, person = "u1", as: Partial<Session> = {}) {
 }
 const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea");
 const settings = () => document.querySelector(".settings");
-const title = () => document.querySelector(".app-title")?.textContent;
+/** What the open chat is called. A page that is none has no tabs. */
+const title = openTab;
+/** Opens the list of chats beside the one that is open. */
+const showChats = () =>
+  press("button", "Chats", document.querySelector("[role=toolbar]") ?? undefined);
 
 describe("the chats past the newest page", () => {
   const chat = (id: string, day: number) => ({
@@ -107,7 +112,8 @@ describe("the chats past the newest page", () => {
         down ? { code: "unexpected" } : { conversations: [chat("c2", 2)], next: "c2" },
       "conversations?before=c2": () => ({ conversations: [chat("c1", 1)] }),
     });
-    await open("/inbox");
+    await open("/chat/c3");
+    await showChats();
     expect([listed(), asked]).toEqual([["Chat c3"], ["conversations"]]);
     await press("button", "Show older");
     expect(document.body.textContent).toContain("Could not load older chats. Try again.");
@@ -136,7 +142,8 @@ describe("the chats past the newest page", () => {
       "conversations?before=c4": () => ({ conversations: [other("c3", 3)], next: "c3" }),
       "conversations?before=c3": () => ({ conversations: [chat("c2", 2)], next: "c2" }),
     });
-    await open("/inbox");
+    await open("/chat/c0");
+    await showChats();
     expect(listed()).toEqual([]);
     expect(document.body.textContent).not.toContain("No chats yet.");
     await press("button", "Show older");
@@ -147,7 +154,8 @@ describe("the chats past the newest page", () => {
   it("an answer that comes late does not put the order of before back", async () => {
     const waits: ((body: object) => void)[] = [];
     pages({ conversations: () => new Promise((done) => waits.push(done)) });
-    await open("/inbox");
+    await open("/chat/c1");
+    await showChats();
     await act(async () => chatsChanged());
     await act(async () => waits[1]?.({ conversations: [chat("c1", 5), chat("c2", 4)] }));
     await act(async () => waits[0]?.({ conversations: [chat("c2", 4), chat("c1", 3)] }));
@@ -209,7 +217,7 @@ it("a brief that comes while the app is open is told of once, and its chat is on
   hub["auth/me"] = { person: "u1", email: null, organization: { name: "" }, role: "member" };
   const waits = { id: "i1", kind: "approval", agent: "Scout", conversationId: "c1" };
   hub["hub/frame"] = { displayName: "Ada", inboxCount: 1, waiting: [waits], brief: null };
-  await open("/inbox");
+  const app = await open("/inbox");
   hub["hub/frame"] = { ...hub["hub/frame"], brief: "b1" };
   const brief = {
     id: "b1",
@@ -219,6 +227,8 @@ it("a brief that comes while the app is open is told of once, and its chat is on
   hub["hub/conversations"] = { conversations: [brief, ...list] };
   for (let n = 0; n < 2; n++) await act(async () => void dispatchEvent(new Event("focus")));
   await vi.waitFor(() => expect(told).toEqual(["Your brief is here"]));
+  await act(async () => app.navigate({ to: "/chat/c1" }));
+  await showChats();
   await vi.waitFor(() => expect(document.body.textContent).toContain(brief.title));
 });
 
@@ -327,7 +337,7 @@ describe("the chats that people share", () => {
     expect(title()).toBe("The launch");
     expect(document.querySelector("main h1")?.textContent).toBe("The launch");
     expect(document.body.textContent).not.toContain("Only you see this.");
-    expect(document.querySelector(".session[aria-current]")).toBeNull();
+    expect(openTab()).toBe("The launch");
     expect(lines).toEqual(["/eve/v1/hub/live"]);
   });
 
@@ -342,14 +352,13 @@ describe("the chats that people share", () => {
   });
 });
 
-it("the Inbox opens from the person's menu, and under no conversation's name", async () => {
+it("the Inbox opens from the sidebar, and under no conversation's name", async () => {
   await open("/chat/c1");
   expect(title()).toBe("Acme renewal");
-  await press("button", "AAdaAcme");
-  await press("menuitem", "Inbox");
+  await act(async () => document.querySelector<HTMLElement>('nav a[href="/inbox"]')?.click());
   expect(document.querySelector("h1")?.textContent).toBe("Inbox");
   expect(document.querySelector("main")?.textContent).toContain("Nothing is waiting.");
-  expect(title()).toBe("");
+  expect(title()).toBeUndefined();
 });
 
 describe("the start page", () => {
@@ -372,13 +381,13 @@ describe("the start page", () => {
   }
   const waits = () => Response.json({ ...hub["hub/today"], waiting: [item] });
 
-  it("is a new chat with the day under its box, and no chat that has begun shows it", async () => {
+  it("is a new chat with the day before its box, and no chat that has begun shows it", async () => {
     const app = await open("/");
     expect(title()).toBe("New chat");
     expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
     expect(day()?.textContent).toContain("No morning brief is set.");
     const [form] = document.querySelectorAll(".composer");
-    expect(form?.compareDocumentPosition(day() as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(form?.compareDocumentPosition(day() as Element)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     hub["hub/conversations/c1"] = { conversation: { id: "c1", agent: "a1", session: "s1" } };
     onTestFinished(() => void delete hub["hub/conversations/c1"]);
     await act(async () => app.navigate({ to: "/chat/c1" }));
@@ -484,14 +493,14 @@ describe("after the hub was away", () => {
     expect(page()).not.toContain("Cannot reach the hub.");
   });
 
-  it("a conversation that does not open has the panel say so at once too", async () => {
+  it("a conversation that does not open has the sidebar say so at once too", async () => {
     const is = outage(false);
     const app = await open("/inbox");
-    const state = () => document.querySelector("aside.panel")?.textContent;
-    expect(state()).toContain("Idle");
+    const state = () => document.querySelector("[aria-label=Agents]")?.textContent;
+    expect(state()).toContain("Chief of staff");
     is.down = true;
     await act(async () => app.navigate({ to: "/chat/c1" }));
-    expect(state()).not.toContain("Idle");
+    expect(state()).not.toContain("Chief of staff");
     expect(state()).toContain("Cannot be reached");
   });
 
@@ -656,13 +665,15 @@ describe("with more than one agent", () => {
   });
 
   const hint = () => box()?.placeholder;
-  const face = () => document.querySelector("aside h2")?.textContent;
+  /** Whom the strip of tools is about. */
+  const face = () =>
+    document.querySelector('[data-tool="agent"].rail-knob')?.getAttribute("aria-label");
   const write = async (text: string) => {
     await type(box() as HTMLTextAreaElement, text);
     await key(box() as Element, "Enter");
   };
 
-  it("a listed conversation is with its own, in the box and in the panel", async () => {
+  it("a listed conversation is with its own, in the box and on the strip", async () => {
     listed = [{ ...list[0], id: "c2", agent: "s1" }];
     await open("/chat/c2");
     expect([hint(), face()]).toEqual(["Message Scout", "Scout"]);
@@ -675,10 +686,11 @@ describe("with more than one agent", () => {
     expect([hint(), face()]).toEqual(["Message Scout", "Scout"]);
   });
 
-  it("the panel works though the list did not load", async () => {
+  it("the agent's page works though the list did not load", async () => {
     listFails = 1;
     await open("/");
     expect([hint(), face()]).toEqual(["Message your agent", "Your agent"]);
+    await press("button", "Your agent", document.querySelector("[role=toolbar]") ?? undefined);
     expect((named("button", "Rename") as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -702,7 +714,7 @@ describe("with more than one agent", () => {
     const app = await open("/chat/c7?agent=s1");
     await write("For Scout alone");
     expect(document.body.textContent).toContain("Scout is off.");
-    await press("button", "Your agent Idle");
+    await press("button", "Your agent Chief of staff");
     expect(hint()).toBe("Message your agent");
     expect(sent).toEqual([]);
     // It is still there, waiting for the same one.
@@ -717,7 +729,10 @@ describe("with more than one agent", () => {
     agents = [row("a1", "Main"), row("s1", "Scout", "paused")];
     const app = await open("/chat/c7?agent=s1");
     await write("For Scout alone");
-    await press("button", "More for Scout");
+    const scout = named("button", "Scout Off");
+    await act(
+      async () => void scout?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })),
+    );
     await press("menuitem", "Remove");
     await press("button", "Remove");
     expect(sent).toEqual([]);
@@ -729,10 +744,10 @@ describe("with more than one agent", () => {
   it("what is typed to one before anything is sent goes along to another that is picked", async () => {
     const app = await open("/");
     await type(box() as HTMLTextAreaElement, "A train to Goa");
-    await press("button", "Scout Idle");
+    await press("button", "Scout Ready");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // Also to another with the same one: nothing else would lead back to it.
-    await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());
+    await press("button", "New chat");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // The Mac app's New Chat is the same thing.
     await act(async () => app.navigate({ to: "/" }));
@@ -744,6 +759,6 @@ describe("with more than one agent", () => {
     const names = [...document.querySelectorAll("[aria-label=Teammates] li")].map(
       (li) => li.textContent,
     );
-    expect(names).toEqual(["BBo"]);
+    expect(names).toEqual(["BBo Member"]);
   });
 });

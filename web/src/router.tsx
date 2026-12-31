@@ -8,6 +8,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useSearch,
 } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAgent, useAgents } from "./agents.tsx";
@@ -111,7 +112,7 @@ const chatSearch = (search: Record<string, unknown>): { agent?: string; start?: 
   start: search.start === true || undefined,
 });
 
-/** The card to make one with is open: a new agent, an invitation. */
+/** The card to add one with is open: a new agent, an invitation. */
 const newSearch = (search: Record<string, unknown>): { new?: true } => ({
   new: search.new === true || undefined,
 });
@@ -144,7 +145,15 @@ const chat = createRoute({
   validateSearch: chatSearch,
 });
 
-/** With the agent of the conversation that was open, as the header's New chat. */
+/** Whose page it is, and whether the card to add one is open. */
+const useOne = () => ({
+  id: useParams({ strict: false }).id,
+  isNew: !!useSearch({ strict: false }).new,
+});
+const Agents = () => <AgentsPage {...useOne()} />;
+const Teammates = () => <TeammatesPage {...useOne()} />;
+
+/** With the agent of the conversation that was open, as the plus beside the tabs. */
 function NewChat() {
   const { id: agent } = useAgent();
   // Once: each new element of these moves again.
@@ -182,14 +191,14 @@ const routes = [
   createRoute({ getParentRoute: () => app, path: "/today", component: Start }),
   createRoute({
     ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
-    component: AgentsPage,
+    component: Agents,
   }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: AgentsPage }),
+  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: Agents }),
   createRoute({
     ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
-    component: TeammatesPage,
+    component: Teammates,
   }),
-  createRoute({ getParentRoute: () => app, path: "/teammates/$id", component: TeammatesPage }),
+  createRoute({ getParentRoute: () => app, path: "/teammates/$id", component: Teammates }),
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),

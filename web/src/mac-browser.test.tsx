@@ -155,7 +155,8 @@ describe("the page", () => {
 
   it("steps aside for the sidebar, which lies over it in a narrow window", async () => {
     const side = document.createElement("nav");
-    side.id = "side";
+    side.className = "side";
+    side.dataset.lies = "true";
     side.setAttribute("at", JSON.stringify({ x: 500, y: 0, width: 260, height: 800 }));
     document.body.append(side);
     await open();
@@ -179,15 +180,12 @@ describe("the page", () => {
     expect(document.body.textContent).not.toContain("Could not open this page.");
   });
 
-  it("fills the window, with the message box under it, and comes back", async () => {
+  it("fills the window, and comes back", async () => {
     await open();
-    expect(panel.composerSlot).toBeNull();
-    await press("button", "Expand");
+    await press("button", "Fill the window");
     expect(panel).toMatchObject({ view: "browser", wide: true });
-    expect(panel.composerSlot).not.toBeNull();
     await press("button", "Back beside the chat");
     expect(panel).toMatchObject({ view: "browser", wide: false });
-    expect(panel.composerSlot).toBeNull();
   });
 });
 
@@ -240,7 +238,7 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
 });
 
 describe("the agent's page", () => {
-  const foot = () => document.querySelector(".browser-foot")?.textContent;
+  const foot = () => document.querySelector(".tool-foot")?.textContent;
 
   it("says whose it is, and what the agent of this chat does there", async () => {
     await open();
@@ -265,10 +263,9 @@ describe("the agent's page", () => {
     await act(async () => tell({ ...page, whose: "agent", other: true }));
     await press("button", "Your page");
     expect(mac.show).toHaveBeenLastCalledWith("person");
-    // Both stay there with the window filled, round the message box.
-    await press("button", "Expand");
+    // Both stay there with the window filled, beside the message box.
+    await press("button", "Fill the window");
     expect(foot()).toContain("Your agent’s page.");
-    expect(document.querySelector(".browser-composer")).not.toBeNull();
   });
 });
 
@@ -310,11 +307,11 @@ describe("a link in the chat or in a document", () => {
     expect(mac.open).not.toHaveBeenCalled();
   });
 
-  it("leaves the panel as it was when it went to the person's own browser", async () => {
+  it("opens no tool when it went to the person's own browser", async () => {
     mac.open.mockResolvedValueOnce(false);
     await links();
     await click(".thread b");
-    expect(panel.view).toBe("sessions");
+    expect(panel.open).toBe(false);
   });
 
   it("opens outside as before with a key held, elsewhere in the app, or in an older app", async () => {

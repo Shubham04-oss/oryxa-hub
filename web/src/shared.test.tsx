@@ -216,11 +216,11 @@ const open = (at = "/shared/s1", on = true) =>
     </SessionProvider>,
     at,
   );
-/** Goes to that chat from the sidebar. */
+/** Goes to that chat from the list. */
 const go = (title: string) =>
   act(async () => {
     [...document.querySelectorAll<HTMLElement>("[aria-label='Shared chats'] a")]
-      .find((a) => a.title === title)
+      .find((a) => a.querySelector(".session-title")?.textContent === title)
       ?.click();
   });
 /** The hub has it, and the answer is lost on the way. */

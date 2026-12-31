@@ -87,7 +87,7 @@ export function Find(props: { chats?: readonly ChatSummary[]; team?: readonly Te
             <ul className="find-list" aria-label="Found">
               {found.slice(0, 8).map((row) => (
                 <li key={`${row.says} ${row.id}`}>
-                  <button type="button" onClick={() => pick(row)}>
+                  <button type="button" className="find-row" onClick={() => pick(row)}>
                     <span className="trunc">{row.name}</span>
                     <span>{row.says}</span>
                   </button>

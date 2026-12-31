@@ -15,6 +15,7 @@ import { AgentTool, ComputerTool, useAgentDrafts, useAgentStates } from "./agent
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
+import { isAdminRole } from "./data/auth.ts";
 import {
   type ChatList,
   type ChatSummary,
@@ -108,7 +109,6 @@ export function AppFrame() {
     <SignedInFrame
       key={session.person.id}
       person={session.person}
-      onSignOut={session.signOut}
       signOutFailed={session.signOutFailed}
     >
       <Outlet />
@@ -127,12 +127,7 @@ export function Removed({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-function SignedInFrame(props: {
-  person: Person;
-  onSignOut: () => void;
-  signOutFailed: boolean;
-  children: ReactNode;
-}) {
+function SignedInFrame(props: { person: Person; signOutFailed: boolean; children: ReactNode }) {
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
   const was = useRef(true);
@@ -246,32 +241,30 @@ function SignedInFrame(props: {
           team={team}
           chats={chats}
         >
-          <TabsProvider person={person} chats={chats}>
-            <FrameView
-              person={props.person}
-              frame={frame}
-              reachable={reachable}
-              chats={chats}
-              onOlder={list?.next ? readOlder : undefined}
-              team={team}
-              timeZone={timeZone}
-              onRetry={() => {
-                look();
-                retryFrame();
-              }}
-              signOutFailed={props.signOutFailed}
-              onKeepSettings={
-                unsaved &&
-                (() =>
-                  void saveProfile(unsaved).then(
-                    () => setUnsaved(undefined),
-                    () => undefined,
-                  ))
-              }
-            >
-              {props.children}
-            </FrameView>
-          </TabsProvider>
+          <FrameView
+            person={props.person}
+            frame={frame}
+            reachable={reachable}
+            chats={chats}
+            onOlder={list?.next ? readOlder : undefined}
+            team={team}
+            timeZone={timeZone}
+            onRetry={() => {
+              look();
+              retryFrame();
+            }}
+            signOutFailed={props.signOutFailed}
+            onKeepSettings={
+              unsaved &&
+              (() =>
+                void saveProfile(unsaved).then(
+                  () => setUnsaved(undefined),
+                  () => undefined,
+                ))
+            }
+          >
+            {props.children}
+          </FrameView>
         </SharedProvider>
       </PanelProvider>
     </AgentsProvider>
@@ -320,7 +313,7 @@ function useStill(): [boolean, (still: boolean) => void] {
   return [still, setStill];
 }
 
-export function FrameView(props: {
+type FrameProps = {
   person: Person;
   frame: Load<Frame>;
   reachable: boolean;
@@ -337,7 +330,17 @@ export function FrameView(props: {
   /** Saves what was set in Settings and did not save before it closed; unset when all is saved. */
   onKeepSettings?: () => void;
   children: ReactNode;
-}) {
+};
+
+export function FrameView(props: FrameProps) {
+  return (
+    <TabsProvider person={props.person.id} chats={props.chats}>
+      <Window {...props} />
+    </TabsProvider>
+  );
+}
+
+function Window(props: FrameProps) {
   const { open: agent, chatId, isStart } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
@@ -430,12 +433,12 @@ export function FrameView(props: {
 
   const now = useRef({ panel, room, showSide });
   now.current = { panel, room, showSide };
-  const { open, leave } = panel;
-  // The tool that goes with the keyboard in it leaves that on its button.
-  const kept = useFocusKept(
-    open
-      ? undefined
-      : () => document.querySelector<HTMLElement>(`[data-tool="${panel.view}"]`)?.focus(),
+  const { leave } = panel;
+  // A tool that closes with the keyboard in it, or gives way to another, leaves that on its button.
+  const kept = useFocusKept(() =>
+    document
+      .querySelector<HTMLElement>(`.rail [data-tool="${panel.view}"], .drawer-button`)
+      ?.focus(),
   );
   // Where a tool covers the chat, and the sidebar the page, following a link closes them.
   const stays = useRef(false);
@@ -463,7 +466,8 @@ export function FrameView(props: {
     if (!isSide && side?.contains(document.activeElement)) sideButton.current?.focus();
   }, [isSide]);
   const putAway = useCallback(() => {
-    setSides({ over: false });
+    // At once, as the button stands in another place then.
+    flushSync(() => setSides({ over: false }));
     sideButton.current?.focus();
   }, [setSides]);
   useEffect(() => {
@@ -518,7 +522,10 @@ export function FrameView(props: {
       ref={sideButton}
       aria-expanded={isSide}
       aria-controls="side"
-      onClick={showSide}
+      onClick={() => {
+        flushSync(showSide);
+        sideButton.current?.focus();
+      }}
     />
   );
   const views: Record<PanelView, () => ReactNode> = {
@@ -640,7 +647,11 @@ export function FrameView(props: {
             tools={tools}
             state={pose}
             people={others}
-            onInvite={() => void navigate({ to: "/teammates", search: { new: true } })}
+            onInvite={
+              isAdminRole(props.person.role)
+                ? () => void navigate({ to: "/teammates", search: { new: true } })
+                : undefined
+            }
           />
         )
       )}

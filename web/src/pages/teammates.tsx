@@ -1,7 +1,7 @@
 // The people in the person's team, and one of them (/teammates/<id>). ponytail: who they are, the chats
 // that are shared and the way to invite one; the drawn page (Mates, MatesOpen, MatesGuest, MatesNone,
 // Invite, InviteSent) is for who builds the pages.
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
@@ -14,12 +14,11 @@ import { SharedChats, useShared } from "../shared.tsx";
 import { Button, Icon, Wrong } from "../ui.tsx";
 import { memberDisplayName } from "./team.tsx";
 
-export function TeammatesPage() {
+/** `id` is whose page it is, and `isNew` that the card to add one is open. */
+export function TeammatesPage({ id, isNew }: { id?: string; isNew?: boolean }) {
   const { team = [], person, faces } = useShared();
   const session = useSession();
   const navigate = useNavigate();
-  const { id } = useParams({ strict: false });
-  const { new: isNew } = useSearch({ strict: false }) as { new?: true };
   const mates = team
     .filter((mate) => mate.id !== person)
     .toSorted((a, b) => a.joinedAt.localeCompare(b.joinedAt));

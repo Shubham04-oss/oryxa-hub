@@ -87,7 +87,8 @@ export function TabsProvider(props: {
   const main = chats?.find((one) => one.main)?.id;
   const shared = sharedAt(pathname);
   const { chatId } = agents;
-  const here = shared ?? chatId;
+  // Settings by its own address lies over a new one, whose id nobody knows but its page.
+  const here = shared ?? chatId ?? (pathname === "/settings" ? "" : undefined);
   // The one that is opened has its tab from then on. Not before the list is here, which says whether it
   // is the main one.
   const isListed = !!chats;
@@ -140,7 +141,7 @@ export function TabsProvider(props: {
     };
     const rest = kept.filter(({ id, shared }) => id !== main && (!shared || shares));
     // Open already, and its tab comes with the list.
-    const early = here && here !== main && !rest.some(({ id }) => id === here);
+    const early = here !== undefined && here !== main && !rest.some(({ id }) => id === here);
     return [
       ...(main ? [{ id: main }] : []),
       ...rest,

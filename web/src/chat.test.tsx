@@ -452,26 +452,6 @@ describe("chat", () => {
     expect(at.querySelector("form[aria-label=Message] .ask, form form")).toBeNull();
   });
 
-  it("goes with the box to where the browser fills the page, with what was picked", async () => {
-    const slot = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => slot.remove());
-    const options = [
-      { id: "1", label: "Goa" },
-      { id: "2", label: "Coorg" },
-    ];
-    const request = { kind: "question", prompt: "Where?", options, allowFreeform: true };
-    const { at, change } = await changing({ prompts: [wants("q", "", { request })] });
-    await act(async () => at.querySelectorAll<HTMLElement>("[role=radio]")[1]?.click());
-    await change({ slot });
-    expect(at.querySelector(".ask")).toBeNull();
-    expect(asked(slot)).toBe("Where?");
-    expect(slot.querySelector<HTMLElement>(".composer-ask")?.inert).toBe(true);
-    const picked = [...slot.querySelectorAll("[role=radio]")].map((r) =>
-      r.getAttribute("aria-checked"),
-    );
-    expect(picked).toEqual(["false", "true"]);
-  });
-
   it("shows one question at a time, the oldest first, and says how many more there are", async () => {
     const onAnswer = vi.fn();
     const [one, two] = [wants("i1", "Send the first?"), wants("i2", "Send the second?")];
@@ -1386,31 +1366,6 @@ describe("the box", () => {
       await pass(60_000);
       expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", true]);
     });
-  });
-
-  it("is drawn in the panel's foot while the browser fills the page", async () => {
-    const foot = document.createElement("div");
-    const { at } = await open({}, <PanelProbe />);
-    await type(box(at), "Half a tho");
-    await act(async () => panel.setSlot("composer", foot));
-    expect(at.querySelector("textarea")).toBeNull();
-    expect(box(foot).value).toBe("Half a tho");
-  });
-
-  it("keeps the keyboard when the page closes under it, with the browser filling the window", async () => {
-    const foot = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => foot.remove());
-    const { at } = await open({}, <PanelProbe />);
-    await act(async () => panel.setSlot("composer", foot));
-    await act(async () => box(foot).focus());
-    await type(box(foot), "Half a tho");
-    // The browser view goes, and the box's place with it, before the box is drawn again.
-    await act(async () => {
-      foot.remove();
-      panel.setSlot("composer", null);
-    });
-    expect(document.activeElement).toBe(box(at));
-    expect(box(at).value).toBe("Half a tho");
   });
 
   it("gets the keyboard when the button it was on goes away, and not when it was a mouse's", async () => {
@@ -3471,7 +3426,7 @@ describe("beside the panel", () => {
     expect(named("button", "Watch", over.at)).toBeUndefined();
   });
 
-  it("the mascot stands by the newest reply while the panel is hidden, and only then", async () => {
+  it("the mascot stands by the newest reply while no tool is open, and only then", async () => {
     const said = (id: string, text: string) => ({
       id,
       role: "assistant",
@@ -3479,10 +3434,10 @@ describe("beside the panel", () => {
     });
     const messages = [said("1", "One."), said("2", "Two.")];
     const { at } = await open({ messages }, <PanelProbe />);
-    expect(at.querySelector(".line-mascot")).toBeNull();
-    await act(async () => panel.toggle());
     expect(at.querySelectorAll(".line-mascot")).toHaveLength(1);
     expect(at.querySelector(".line-mascot")?.closest("article")?.textContent).toContain("Two.");
+    await act(async () => panel.toggle());
+    expect(at.querySelector(".line-mascot")).toBeNull();
   });
 });
 

@@ -339,12 +339,15 @@ export function useSlot(name: Slot) {
   return useCallback((el: HTMLElement | null) => setSlot(name, el), [setSlot, name]);
 }
 
+/** The place itself, once it is there. Unset outside the frame too. */
+export const usePlace = (name: Slot) => useContext(PanelContext)?.slots[name];
+
 /** Draws into a place of the window. Where there is no window, it stands where it is written. */
 function Into({ slot, children }: { slot: Slot; children: ReactNode }) {
   const isFramed = !!usePlan();
-  const el = useContext(PanelContext)?.slots[slot];
-  if (!isFramed) return children;
-  return el ? createPortal(children, el) : null;
+  const el = usePlace(slot);
+  if (el) return createPortal(children, el);
+  return isFramed ? null : children;
 }
 
 /**

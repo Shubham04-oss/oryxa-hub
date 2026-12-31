@@ -320,8 +320,11 @@ describe("the hub's data routes", () => {
     expect(withPage("p1", undefined, await listChats()).chats).toEqual(list);
     // Not in this person's list, or not started yet: it opens empty.
     expect(await loadChat("c1")).toEqual({});
-    expect(await loadChat("c2")).toEqual({});
-    expect(await loadChat("c2")).toEqual({ session: { sessionId: "ses_2", streamIndex: 0 } });
+    expect(await loadChat("c2")).toEqual({ title: "Hire" });
+    expect(await loadChat("c2")).toEqual({
+      title: "Hire",
+      session: { sessionId: "ses_2", streamIndex: 0 },
+    });
 
     let changes = 0;
     const stop = onChatsChange(() => changes++);

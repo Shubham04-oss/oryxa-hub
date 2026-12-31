@@ -13,7 +13,7 @@ import type { Job } from "./data/jobs.ts";
 import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, press, type } from "./test-kit.tsx";
+import { asMacApp, named, openTab, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 /** The page's own panel, as it is now. */
@@ -845,18 +845,6 @@ describe("a job's question", () => {
     expect(takes(above())).toEqual([true, true]);
   });
 
-  it("keeps the words typed above the box as the box goes to where the browser fills the page", async () => {
-    [jobs, waiting] = [[asks], [macAsks]];
-    await open();
-    await until(() => expect(above()).not.toBeNull());
-    await settles();
-    await type(above()?.querySelector("input") as HTMLInputElement, "March");
-    const slot = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => slot.remove());
-    await act(async () => panel.now?.setSlot("composer", slot));
-    expect(slot.querySelector<HTMLInputElement>(".job-ask input")?.value).toBe("March");
-  });
-
   it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {
     const other = { id: "j2", title: "Flights" };
     [jobs, waiting] = [[asks, job(other)], [item()]];
@@ -995,7 +983,7 @@ describe("a job's own chat", () => {
     jobs = [job({ state: "done", session: "of j1" })];
     const app = await open("/chat/j1");
     await until(() => expect(document.body.textContent).toContain("Hotel Alma."));
-    await until(() => expect(document.querySelector(".app-title")?.textContent).toBe(HOTELS));
+    await until(() => expect(openTab()).toBe(HOTELS));
     expect(asked).not.toContain("GET hub/conversations/j1/jobs");
     const back = [...document.querySelectorAll("a")].find(
       ({ textContent }) => textContent === "Back to the chat",
