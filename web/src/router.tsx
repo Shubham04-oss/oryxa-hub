@@ -14,14 +14,17 @@ import { useAgent, useAgents } from "./agents.tsx";
 import { mainChat, newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
+import { AgentsPage } from "./pages/agents.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { ConnectedPage } from "./pages/connected.tsx";
 import { InboxPage } from "./pages/inbox.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
+import { MenuBarPage } from "./pages/menu-bar.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
 import { SharedPage } from "./pages/shared.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
+import { TeammatesPage } from "./pages/teammates.tsx";
 import { YourDay } from "./pages/today.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { Loaded, Notice, useLoad } from "./ui.tsx";
@@ -108,7 +111,19 @@ const chatSearch = (search: Record<string, unknown>): { agent?: string; start?: 
   start: search.start === true || undefined,
 });
 
+/** The card to make one with is open: a new agent, an invitation. */
+const newSearch = (search: Record<string, unknown>): { new?: true } => ({
+  new: search.new === true || undefined,
+});
+
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
+
+/** Its own small window, under the Mac's menu bar icon. */
+const menuBar = createRoute({
+  getParentRoute: () => root,
+  path: "/menu-bar",
+  component: MenuBarPage,
+});
 
 /** Put together here: the day draws the chat's own cards, so the chat can't import it. */
 const Chat = () => (
@@ -163,11 +178,18 @@ const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: Start }),
   createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
   createRoute({ getParentRoute: () => app, path: "/shared/$id", component: Shared }),
-  // The start page shows the day, and the panel the agent (agent-panel.tsx). Older links, and an older Mac
-  // app's menu, still open the first two.
+  // The start page shows the day. Older links, and an older Mac app's menu, still open this.
   createRoute({ getParentRoute: () => app, path: "/today", component: Start }),
-  createRoute({ getParentRoute: () => app, path: "/agents", component: Start }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: Start }),
+  createRoute({
+    ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
+    component: AgentsPage,
+  }),
+  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: AgentsPage }),
+  createRoute({
+    ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
+    component: TeammatesPage,
+  }),
+  createRoute({ getParentRoute: () => app, path: "/teammates/$id", component: TeammatesPage }),
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),
@@ -181,7 +203,10 @@ const routes = [
 ] as const;
 
 export const router = createRouter({
-  routeTree: root.addChildren([signIn, signUp, connected, invite, app.addChildren(routes)]),
+  routeTree: root.addChildren([
+    ...[signIn, signUp, connected, invite, menuBar],
+    app.addChildren(routes),
+  ]),
 });
 
 /** A page of this app that the Mac app's menu may open: a path on this site, nothing else. */

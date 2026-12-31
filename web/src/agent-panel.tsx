@@ -1,46 +1,28 @@
-// The panel on the right: the agent of the open conversation, and one thing about it at a time. Its
-// conversations, the Mac's Browser, its computer, what it may do, what its job is and what it can use.
+// The agent of the open conversation, on the sheet beside its chat, and the computer that it works on; and
+// what each agent is doing, as every place says it.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { Tabs } from "@base-ui/react/tabs";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useEffect, useId, useRef, useState } from "react";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
-import type { ChatSummary, ReadOlder } from "./data/chats.ts";
+import type { ChatSummary } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
-import { DocumentsPanel } from "./document.tsx";
 import { type Draft, useDraft } from "./draft.ts";
-import { MacBrowser } from "./mac-browser.tsx";
-import { catchFocus, type Panel, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
+import { catchFocus, type Panel, ToolSheet, usePanel, useSlot } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import type { Unseen } from "./seen.ts";
-import { type Day, Sessions } from "./sessions.tsx";
 import { Tools } from "./tools.tsx";
 import {
   type AgentState,
-  Button,
   Icon,
   IconButton,
-  type IconName,
   inView,
   Mascot,
   Notice,
   NotSaved,
-  PanelCard,
   Switch,
 } from "./ui.tsx";
-
-const views: Record<PanelView, { name: string; icon: IconName }> = {
-  sessions: { name: "Chats", icon: "sessions" },
-  documents: { name: "Documents", icon: "page" },
-  browser: { name: "Browser", icon: "globe" },
-  computer: { name: "Computer", icon: "screen" },
-  permission: { name: "Permission", icon: "shield" },
-  job: { name: "Job", icon: "job" },
-  tools: { name: "Tools", icon: "apps" },
-};
 
 /** What an agent is doing. When two are true, the one that the person has to know of. */
 export function stateOf(
@@ -114,38 +96,21 @@ export function useAgentDrafts() {
   };
 }
 
-export function AgentPanel(props: {
+/** The agent of the open chat: who it is, what it may do, its job and what it can use. */
+// The drawn page of it (ToolAgent) is for who builds the tools: this has the parts of before, one under the other.
+export function AgentTool(props: {
   drafts: ReturnType<typeof useAgentDrafts>;
   /** What the open conversation's agent is doing. */
   state: AgentState;
-  /** The person's conversations, newest first; unset until the hub answers. */
-  chats?: readonly ChatSummary[];
-  /** Those of them that ended a turn and were not looked at since. */
-  unseen: Unseen;
-  /** Reads older ones; unset when there are none. */
-  onOlder?: ReadOlder;
-  /** The conversation that is open. */
-  chatId?: string;
-  /** The person's own; this browser's until they give one. */
-  timeZone?: string;
 }) {
   const agent = useAgent();
-  const { all, owner } = useAgents();
-  const { onOlder } = props;
-  const isTheirs = (chat: ChatSummary) => !all || owner(chat.agent) === agent.id;
-  const panel = usePanel();
-  const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
-  const { view, watching } = panel;
-  const onComputer = watching && view === "computer";
-  // The computer's own buttons go as it falls asleep.
-  const bar = useRef<HTMLDivElement>(null);
-  const kept = useFocusKept(() => bar.current?.querySelector("button")?.focus());
+  const { all } = useAgents();
   const { name, job, instructions } = props.drafts;
   const unsaved = all?.find(({ id = "" }) =>
     [name, job, instructions].some((draft) => draft.elsewhere.includes(id)),
   )?.name;
-  // The Mac's menu can hide the panel while the person types in it, and React says nothing of a
-  // field that goes away with the keyboard in it.
+  // The Mac's menu can close it while the person types in it, and React says nothing of a field that
+  // goes away with the keyboard in it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each agent, on the way out; it reads only refs.
   useEffect(
     () => () => {
@@ -154,51 +119,31 @@ export function AgentPanel(props: {
     [agent.id],
   );
   return (
-    <Tabs.Root value={view} className="panel" render={<aside aria-label={agent.name} />}>
-      {!watching && <Face agent={agent} state={props.state} name={name} />}
-      <div className={onComputer ? "panel-bar" : "panel-pick"} ref={bar} {...kept}>
-        <Switcher />
-        {onComputer && <ComputerBar />}
-      </div>
-      {unsaved && (
-        <p className="error panel-unsaved" role="alert">
-          {`Could not save what you wrote about ${unsaved}. Pick ${unsaved} to try again.`}
-        </p>
-      )}
-      <Tabs.Panel
-        value={view}
-        aria-label={views[view].name}
-        className="panel-view"
-        // Closing them goes back to another view, and takes what was pressed away.
-        {...(view === "documents" && kept)}
-      >
-        {view === "sessions" && (
-          <Sessions
-            key={agent.id}
-            chats={props.chats?.filter(isTheirs)}
-            unseen={props.unseen}
-            onOlder={onOlder && (() => onOlder(isTheirs))}
-            chatId={props.chatId}
-            timeZone={props.timeZone}
-            folded={folded}
-            onFold={(day, fold) =>
-              setFolded((was) =>
-                fold ? new Set([...was, day]) : new Set([...was].filter((d) => d !== day)),
-              )
-            }
-          />
+    <ToolSheet title="Your agent">
+      <div className="panel">
+        <Face agent={agent} state={props.state} name={name} />
+        {unsaved && (
+          <p className="error panel-unsaved" role="alert">
+            {`Could not save what you wrote about ${unsaved}. Pick ${unsaved} to try again.`}
+          </p>
         )}
-        {view === "documents" && <DocumentsPanel timeZone={props.timeZone} />}
-        {view === "browser" && <MacBrowser />}
-        {view === "computer" && (watching ? <PageSlot /> : <InSmallWindow />)}
         {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}
-        {view === "permission" && <Permissions key={agent.id} agent={agent} />}
-        {view === "job" && (
-          <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
-        )}
-        {view === "tools" && <Tools />}
-      </Tabs.Panel>
-    </Tabs.Root>
+        <Permissions key={`may ${agent.id}`} agent={agent} />
+        <Job key={agent.id} ready={agent.ready} job={job} instructions={instructions} />
+        <Tools />
+      </div>
+    </ToolSheet>
+  );
+}
+
+/** The person's computer in the cloud. browser-pane.tsx draws it here, and knows who has it. */
+export function ComputerTool() {
+  const slot = useSlot("browser");
+  return (
+    <ToolSheet title="Cloud computer" acts={<ComputerActs />}>
+      {/* It can hold the keyboard itself, where a key presses nothing. */}
+      <section className="page-slot" aria-label="Your cloud computer" tabIndex={-1} ref={slot} />
+    </ToolSheet>
   );
 }
 
@@ -286,76 +231,20 @@ function Face(props: { agent: AgentView; state: AgentState; name: Draft }) {
   );
 }
 
-/** One button that says what the panel shows, and opens into one for each thing it can show. */
-function Switcher() {
-  const { view, pick } = usePanel();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  // What was pressed goes away, so the keyboard moves to what took its place.
-  const turn = (on: boolean) => {
-    flushSync(() => setOpen(on));
-    box.current?.querySelector<HTMLElement>(on ? "[aria-selected=true]" : "button")?.focus();
-  };
-  return (
-    <div ref={box}>
-      {open ? (
-        <Tabs.List
-          className="switcher"
-          aria-label="What to show"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") turn(false);
-          }}
-        >
-          {Object.entries(views).map(
-            ([id, { name, icon }]) =>
-              // An older Mac app has no Browser of its own.
-              (id !== "browser" || window.thisMac?.browser) && (
-                <Tabs.Tab
-                  key={id}
-                  value={id}
-                  aria-label={name}
-                  title={name}
-                  onClick={() => {
-                    pick(id as PanelView);
-                    turn(false);
-                  }}
-                >
-                  <Icon name={icon} />
-                </Tabs.Tab>
-              ),
-          )}
-        </Tabs.List>
-      ) : (
-        <Button
-          small
-          aria-expanded={false}
-          aria-label={`Showing ${views[view].name}. Switch`}
-          onClick={() => turn(true)}
-        >
-          <Icon name={views[view].icon} />
-          {views[view].name}
-          <span className="switch-more">
-            <Icon name="chevron" size={12} />
-          </span>
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** The computer's name, how to stop it, and the two other places it can be shown in. */
-function ComputerBar() {
-  const { page, wide, setWide, setPip } = usePanel();
+/** How to stop it, and the small window over the chat that it can be shown in. */
+function ComputerActs() {
+  const { page, setPip } = usePanel();
   const [asking, setAsking] = useState(false);
   const stop = page?.stop;
   return (
     <>
-      <p className="address trunc">Your cloud computer</p>
       {page && page.state !== "closed" && (
         <>
           <IconButton
             label="Stop the computer"
             icon="power"
+            iconSize={14}
+            tip="bottom"
             // Not `disabled`, which would drop the keyboard while it stops.
             aria-disabled={!stop || undefined}
             onClick={() => stop && setAsking(true)}
@@ -363,13 +252,11 @@ function ComputerBar() {
           <IconButton
             label="Small window"
             icon="pip"
+            iconSize={15}
+            pen={2}
+            tip="bottom"
             ref={catchFocus}
             onClick={() => setPip(true)}
-          />
-          <IconButton
-            label={wide ? "Back beside the chat" : "Expand"}
-            icon={wide ? "shrink" : "expand"}
-            onClick={() => setWide(!wide)}
           />
         </>
       )}
@@ -387,33 +274,6 @@ function ComputerBar() {
         />
       )}
     </>
-  );
-}
-
-/** The computer is drawn here (browser-pane.tsx), which knows who has it. */
-function PageSlot() {
-  const { setSlot } = usePanel();
-  const slot = useCallback((el: HTMLElement | null) => setSlot("browser", el), [setSlot]);
-  // It can hold the keyboard itself, where a key presses nothing.
-  return (
-    <section className="page-slot" aria-label="Your cloud computer" tabIndex={-1} ref={slot} />
-  );
-}
-
-function InSmallWindow() {
-  const { page, setPip } = usePanel();
-  const line =
-    page?.state === "closed"
-      ? "Your computer is asleep."
-      : page?.state === "live"
-        ? "Your computer is still live there."
-        : "It is in the small window.";
-  return (
-    <PanelCard title="In the small window" line={line}>
-      <Button small onClick={() => setPip(false)}>
-        Bring it back
-      </Button>
-    </PanelCard>
   );
 }
 

@@ -18,7 +18,7 @@ import {
 } from "../data/shared.ts";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { useFocusKept } from "../panel.tsx";
+import { MessageBox, useFocusKept } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import { Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
@@ -50,7 +50,7 @@ export function SharedPage({ id }: { id: string }) {
 }
 
 function Open({ id }: { id: string }) {
-  const { listen, faces } = useShared();
+  const { listen, faces, know } = useShared();
   const { reload } = useSession();
   const navigate = useNavigate();
   const [load, setLoad] = useState<Load<OpenShared>>({ state: "loading" });
@@ -63,6 +63,7 @@ function Open({ id }: { id: string }) {
       try {
         had = await readShared(id, had);
         setLoad({ state: "ready", data: had });
+        know(had);
         setOut(undefined);
         setFailed(false);
       } catch (error) {
@@ -82,7 +83,7 @@ function Open({ id }: { id: string }) {
         setFailed(!gone && !(error instanceof NotAvailable));
       }
     });
-  }, [id, reload]);
+  }, [id, reload, know]);
   useEffect(() => {
     read();
     return listen(id, read);
@@ -231,10 +232,15 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
           </div>
         </div>
       </div>
-      <div className="chat-foot">
-        <MySide open={open} read={read} onDone={() => field.current?.focus()} />
-        {notSent && <Notice role="alert">{notSent.why}</Notice>}
-        {notReached && <Notice role="alert">Could not reach your agent. Try again.</Notice>}
+      <MessageBox
+        above={
+          <div className="chat-foot">
+            <MySide open={open} read={read} onDone={() => field.current?.focus()} />
+            {notSent && <Notice role="alert">{notSent.why}</Notice>}
+            {notReached && <Notice role="alert">Could not reach your agent. Try again.</Notice>}
+          </div>
+        }
+      >
         <Composer
           box={field}
           hint={
@@ -252,7 +258,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
           canStop={false}
           blocked={false}
         />
-      </div>
+      </MessageBox>
     </section>
   );
 }

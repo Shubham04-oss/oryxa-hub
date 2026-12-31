@@ -1,5 +1,5 @@
-// What the right-hand panel shows. The frame draws it (agent-panel.tsx); the chat asks it to show the
-// browser, and tells it what the agent is doing.
+// What stands beside a page: the tool that is open beside a chat, the sidebar, and what a page of its own
+// puts there. The frame draws it all; the chat asks for the browser, and says what its agent is doing.
 import {
   createContext,
   type FocusEvent,
@@ -7,65 +7,67 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Seat, Work } from "./data/this-mac.ts";
-import { narrow } from "./ui.tsx";
+import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useRoom } from "./room.ts";
+import { IconButton } from "./ui.tsx";
 
-/** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
-export type PanelView =
-  "sessions" | "documents" | "browser" | "computer" | "permission" | "job" | "tools";
+/** The tools beside a chat. `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
+export const TOOLS = ["agent", "chats", "browser", "computer", "files", "times"] as const;
+export type PanelView = (typeof TOOLS)[number];
 
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
   state: "loading" | "live" | "failed" | "closed";
   /** The person has taken it over, and the open conversation's agent works on it. */
   mine: boolean;
+  /** That agent is at work on it now. */
+  using?: boolean;
   /** Unset while there is nothing to stop, or it is stopping. */
   stop?: () => void;
 };
 
-/** A page is wider than the rest, so each kind of view keeps a width of its own. */
-export type PanelWidths = { browser: number; other: number };
-
 /** Who answers, where that one works, and whether it can, as far as this page knows. */
 export type Who = { seat: Seat; work: Work; answers: boolean };
 
+/** Where the person has the sidebar out: beside a chat and most pages, on Home, and beside a tool too. */
+export type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
+
+/** Places in the window that others draw into. */
+type Slot = "browser" | "box" | "above" | "beside" | "end" | "rail";
+
 export type Panel = {
-  /** The sidebar on the left is shown. */
-  side: boolean;
-  /** What it takes of the window's width: nothing while it lies over the page. */
-  sideWidth: number;
-  toggleSide(): void;
-  /** Puts it away where it lies over the page, as following a link there does. */
-  tuckSide(): void;
+  sides: Sides;
+  /** `over`: it lies over the page, where there is no room beside it. */
+  setSides(change: Partial<Sides>): void;
+  /** A tool is open beside the chat, or over it. */
   open: boolean;
   view: PanelView;
-  /** What it shows fills the page, and the message box moves under it. */
+  /** The person had it fill the window. The message box stands in its foot then. */
   wide: boolean;
   /** The computer is in its small window, over the chat. */
   pip: boolean;
-  /** Opens the panel on this view. The computer comes back from its small window for it. */
+  /** Opens this tool. The computer comes back from its small window for it. */
   show(view: PanelView): void;
-  /** The same from the panel's own switcher, which leaves the small window where it is. */
+  /** The same from its own button on the strip, which leaves the small window where it is, and closes it too. */
   pick(view: PanelView): void;
+  close(): void;
+  /** Opens the last one again, or closes it. */
   toggle(): void;
-  /** Expands the computer, unless it is said which. */
-  setWide(on: boolean, view?: "browser" | "computer"): void;
+  /** Has the computer fill the window, unless it is said which. */
+  setWide(on: boolean, view?: PanelView): void;
   setPip(on: boolean): void;
   /** Another page opened: an expanded one stays behind, and the small window with its conversation. */
   leave(conversation: boolean): void;
-  /** Where the live picture and the message box are drawn, when the panel holds them. */
-  browserSlot: HTMLElement | null;
-  composerSlot: HTMLElement | null;
-  setSlot(name: "browser" | "composer", el: HTMLElement | null): void;
+  slots: Readonly<Partial<Record<Slot, HTMLElement | null>>>;
+  setSlot(name: Slot, el: HTMLElement | null): void;
   page?: AgentPage;
   setPage(page: AgentPage | undefined): void;
-  /** It shows a page or the computer, which takes the agent's own room and more width. */
-  watching: boolean;
   /** What goes on in the open conversation, by what it hears itself; unset while it can't know. */
   doing?: "idle" | "working" | "waiting" | "failed";
   /** The conversation that says so: the address changes a moment before the page does. */
@@ -75,14 +77,18 @@ export type Panel = {
   /** Who answers in the open conversation; unset when no one can say. */
   who?: Who;
   setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who, chat?: string): void;
-  /** The one that Documents shows, and how many times one was opened; unset for the list of them. */
+  /** The one that Files shows, and how many times one was opened; unset for the list of them. */
   document?: { id: string; title: string; times: number };
   /** Shows it, or the list. `opener` has the keyboard back when they are closed. */
   openDocument(doc: { id: string; title: string } | undefined, opener?: HTMLElement): void;
-  /** Goes back to what the panel showed before them, or closes it if it was closed. */
+  /** Goes back to what was open before them, or closes them if nothing was. */
   closeDocuments(): void;
-  widths: PanelWidths;
-  setWidth(kind: keyof PanelWidths, width: number): void;
+  /** The chat's share of what it and a tool have. */
+  split: number;
+  setSplit(split: number): void;
+  /** What the open page has asked for: its message box, and what stands on its right. */
+  asks: { box: boolean; desk: DeskAsk };
+  setAsks(change: Partial<Panel["asks"]>): void;
 };
 
 const PanelContext = createContext<Panel | undefined>(undefined);
@@ -139,25 +145,25 @@ export function useFocusKept(catches: (() => void) | undefined) {
   };
 }
 
-export const startWidths: PanelWidths = { browser: 560, other: 320 };
+type Kept = { open?: boolean; view?: PanelView; side?: boolean; home?: boolean; split?: number };
 
-type Kept = Partial<PanelWidths & { open: boolean; side: boolean }>;
-
-// Under this the sidebar, the page and the panel do not fit beside each other (styles/frame.css).
-const SMALL = "(max-width: 59.99rem)";
+const isTool = (view: unknown): view is PanelView =>
+  // An older Mac app has no Browser of its own.
+  TOOLS.some((tool) => tool === view) && (view !== "browser" || !!window.thisMac?.browser);
 
 function recall(key: string | undefined): Kept {
   try {
     const kept = JSON.parse((key && localStorage.getItem(key)) || "{}");
-    const width = (n: unknown) => (typeof n === "number" && n > 0 ? n : undefined);
+    const { split } = kept;
     return {
-      open: kept.open !== false,
+      open: kept.open === true && isTool(kept.view),
+      view: isTool(kept.view) ? kept.view : undefined,
       side: kept.side !== false,
-      browser: width(kept.browser),
-      other: width(kept.other),
+      home: kept.home === true,
+      split: typeof split === "number" && split > 0 && split < 1 ? split : undefined,
     };
   } catch {
-    // unreadable, or a browser that keeps nothing: the panel starts as it is drawn
+    // unreadable, or a browser that keeps nothing: it starts as it is drawn
     return {};
   }
 }
@@ -171,32 +177,32 @@ function remember(key: string | undefined, change: Kept) {
   }
 }
 
-/** `person` is whose widths, and what of both sides is open, this browser keeps; without one, none. */
+/** `person` is whose tool, sidebar and split this browser keeps; without one, none. */
 export function PanelProvider({ person, children }: { person?: string; children: ReactNode }) {
   const key = person && `oryxa.panel:${encodeURIComponent(person)}`;
-  const [open, setOpen] = useState(() => !narrow() && recall(key).open !== false);
-  const [wantsSide, setWantsSide] = useState(() => recall(key).side !== false);
-  const [small, setSmall] = useState(
-    () => typeof window !== "undefined" && matchMedia(SMALL).matches,
-  );
-  // Shown though there is no room for it, because the person asked.
-  const [squeezed, setSqueezed] = useState(false);
-  const [widths, setWidths] = useState<PanelWidths>(() => {
-    const { browser = startWidths.browser, other = startWidths.other } = recall(key);
-    return { browser, other };
+  const [kept] = useState(() => recall(key));
+  const small = covers(useRoom());
+  const [open, setOpen] = useState(!small && !!kept.open);
+  // A window made small, or zoomed until it is, shows the chat first; made large again, both.
+  const [wasSmall, setWasSmall] = useState(small);
+  if (wasSmall !== small) {
+    setWasSmall(small);
+    setOpen(!small && !!recall(key).open);
+  }
+  const [sides, setSidesNow] = useState<Sides>({
+    ...{ page: kept.side !== false, home: !!kept.home, tool: false, over: false },
   });
-  // The computer is in one place at a time: beside the chat, filling the page, or in its window.
+  const [split, setSplitNow] = useState(kept.split ?? SPLIT);
+  // The computer is in one place at a time: beside the chat, over it, or in its window.
   const [at, setAt] = useState<{ view: PanelView; wide: boolean; pip: boolean }>({
-    view: "sessions",
-    wide: false,
-    pip: false,
+    ...{ view: kept.view ?? "agent", wide: false, pip: false },
   });
   const [doc, setDoc] = useState<Panel["document"]>();
   // Where closing the documents goes back to: what else was shown last, unset for closed.
   const before = useRef<{ view?: PanelView; opener?: HTMLElement }>({});
-  if (!open || at.view !== "documents") before.current = { view: open ? at.view : undefined };
-  const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
-  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  if (!open || at.view !== "files") before.current = { view: open ? at.view : undefined };
+  const [slots, setSlots] = useState<Panel["slots"]>({});
+  const [asks, setAsksNow] = useState<Panel["asks"]>({ box: false, desk: {} });
   const [page, setPage] = useState<AgentPage>();
   const [{ doing, onMac, who, chat }, setNow] = useState<
     Pick<Panel, "doing" | "onMac" | "who" | "chat">
@@ -206,13 +212,25 @@ export function PanelProvider({ person, children }: { person?: string; children:
     [],
   );
   const setSlot = useCallback<Panel["setSlot"]>(
-    (name, el) => (name === "browser" ? setBrowserSlot(el) : setComposerSlot(el)),
+    (name, el) => setSlots((was) => (was[name] === el ? was : { ...was, [name]: el })),
     [],
   );
-  const setWidth = useCallback<Panel["setWidth"]>(
-    (kind, width) => {
-      setWidths((was) => ({ ...was, [kind]: width }));
-      remember(key, { [kind]: width });
+  const setAsks = useCallback<Panel["setAsks"]>(
+    (change) => setAsksNow((was) => ({ ...was, ...change })),
+    [],
+  );
+  const setSides = useCallback<Panel["setSides"]>(
+    (change) => {
+      setSidesNow((was) => ({ ...was, ...change }));
+      if (change.page !== undefined) remember(key, { side: change.page });
+      if (change.home !== undefined) remember(key, { home: change.home });
+    },
+    [key],
+  );
+  const setSplit = useCallback<Panel["setSplit"]>(
+    (split) => {
+      setSplitNow(split);
+      remember(key, { split });
     },
     [key],
   );
@@ -222,40 +240,15 @@ export function PanelProvider({ person, children }: { person?: string; children:
     [],
   );
   const turn = useCallback(
-    (isOpen: boolean) => {
+    (isOpen: boolean, view?: PanelView) => {
       setOpen(isOpen);
-      // Over the chat on a narrow screen it comes and goes, which says nothing about a wide one.
-      if (!narrow()) remember(key, { open: isOpen });
+      // Beside a tool the sidebar is asked for anew.
+      if (!isOpen) setSidesNow((was) => ({ ...was, tool: false }));
+      // Over the chat in a small window it comes and goes, which says nothing about a large one.
+      if (!covers(roomNow())) remember(key, { open: isOpen, ...(view && { view }) });
     },
     [key],
   );
-
-  // A window made narrow, or zoomed until it is, shows the chat first; made wide again, both.
-  useEffect(() => {
-    const query = matchMedia("(max-width: 47.99rem)");
-    const fit = () => setOpen(!query.matches && recall(key).open !== false);
-    query.addEventListener("change", fit);
-    return () => query.removeEventListener("change", fit);
-  }, [key]);
-
-  useEffect(() => {
-    const query = matchMedia(SMALL);
-    const fit = () => setSmall(query.matches);
-    query.addEventListener("change", fit);
-    return () => query.removeEventListener("change", fit);
-  }, []);
-
-  // The Browser without a page, and the computer asleep, keep their place too.
-  const watching =
-    ["browser", "documents"].includes(at.view) || (at.view === "computer" && !at.pip);
-  // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
-  const tight = small || (open && watching);
-  const side = tight ? squeezed : wantsSide;
-  const [wasTight, setWasTight] = useState(tight);
-  if (wasTight !== tight) {
-    setWasTight(tight);
-    setSqueezed(false);
-  }
 
   // A computer that fell asleep gives the window back, and does not take it as it wakes.
   useEffect(() => {
@@ -263,98 +256,199 @@ export function PanelProvider({ person, children }: { person?: string; children:
       setAt((was) => (was.wide && was.view === "computer" ? { ...was, wide: false } : was));
   }, [page?.state]);
 
-  const panel = useMemo<Panel>(
-    () => ({
-      side,
-      // As --side-width in styles/tokens.css.
-      sideWidth: side && !small ? 252 : 0,
-      toggleSide: () => {
-        if (tight) return setSqueezed(!squeezed);
-        setWantsSide(!wantsSide);
-        remember(key, { side: !wantsSide });
-      },
-      tuckSide: () => {
-        if (small) setSqueezed(false);
-      },
-      open,
-      ...at,
-      show: (view) => {
-        turn(true);
-        setAt((was) => ({ view, wide: false, pip: was.pip && view !== "computer" }));
-      },
-      pick: (view) => setAt((was) => ({ view, wide: false, pip: was.pip })),
-      toggle: () => {
-        turn(!open);
-        setAt((was) => ({ view: "sessions", wide: false, pip: was.pip }));
-      },
+  const panel = useMemo<Panel>(() => {
+    const show = (view: PanelView) => {
+      turn(true, view);
+      setAt((was) => ({ view, wide: false, pip: was.pip && view !== "computer" }));
+    };
+    const close = () => {
+      turn(false);
+      setAt((was) => ({ ...was, wide: false }));
+    };
+    return {
+      ...{ sides, setSides, open, ...at, show, close, leave, slots, setSlot, page, setPage },
+      ...{ doing, chat, onMac, who, setDoing, split, setSplit, asks, setAsks },
+      pick: (view) => (open && at.view === view ? close() : show(view)),
+      toggle: () => (open ? close() : show(at.view)),
       setWide: (on, view) => {
-        if (on) turn(true);
-        setAt((was) => ({ view: view ?? (on ? "computer" : was.view), wide: on, pip: false }));
+        const next = view ?? (on ? "computer" : at.view);
+        if (on) turn(true, next);
+        setAt({ view: next, wide: on, pip: false });
       },
       setPip: (on) => {
-        if (!on) turn(true);
-        // There is no chat to be over while the panel covers it.
-        else if (narrow()) turn(false);
-        setAt({ view: on ? "sessions" : "computer", wide: false, pip: on });
+        // It leaves the tools for the chat, and comes back to them.
+        turn(!on, "computer");
+        setAt({ view: "computer", wide: false, pip: on });
       },
-      leave,
-      browserSlot,
-      composerSlot,
-      setSlot,
-      page,
-      setPage,
-      watching,
-      doing,
-      chat,
-      onMac,
-      who,
-      setDoing,
       document: doc,
       openDocument: (one, opener) => {
         if (opener) before.current.opener = opener;
-        // Not kept for the next visit, which would begin with the panel open and no document in it.
+        // Not kept for the next visit, which would begin with them open and no document in sight.
         setOpen(true);
-        setAt((was) => ({ view: "documents", wide: false, pip: was.pip }));
+        setAt((was) => ({ view: "files", wide: false, pip: was.pip }));
         setDoc((was) => one && { id: one.id, title: one.title, times: (was?.times ?? 0) + 1 });
       },
       closeDocuments: () => {
         const { view, opener } = before.current;
-        // First, as a narrow screen hides the chat, with what opened them, until the panel is gone.
+        // First, as a small window hides the chat, with what opened them, until they are gone.
         flushSync(() => {
           setOpen(!!view);
-          setAt((was) => ({ view: view ?? "sessions", wide: false, pip: was.pip }));
+          setAt((was) => ({ ...was, view: view ?? "files", wide: false }));
           setDoc(undefined);
         });
         opener?.focus();
       },
-      widths,
-      setWidth,
-    }),
-    [
-      key,
-      side,
-      small,
-      tight,
-      squeezed,
-      wantsSide,
-      open,
-      at,
-      doc,
-      watching,
-      browserSlot,
-      composerSlot,
-      page,
-      doing,
-      chat,
-      onMac,
-      who,
-      setDoing,
-      widths,
-      turn,
-      leave,
-      setSlot,
-      setWidth,
-    ],
-  );
+    };
+  }, [
+    sides,
+    setSides,
+    open,
+    at,
+    leave,
+    slots,
+    setSlot,
+    page,
+    doc,
+    turn,
+    doing,
+    chat,
+    onMac,
+    who,
+    setDoing,
+    split,
+    setSplit,
+    asks,
+    setAsks,
+  ]);
   return <PanelContext.Provider value={panel}>{children}</PanelContext.Provider>;
+}
+
+// ---- Where things stand, for who draws them
+
+const PlanContext = createContext<Plan | undefined>(undefined);
+export const PlanProvider = PlanContext.Provider;
+
+/** Where everything stands now. Unset outside the frame, as in a test of one page alone. */
+export const usePlan = (): Plan | undefined => useContext(PlanContext);
+
+export const placed = ({ x, y, w, h }: Rect) => ({ left: x, top: y, width: w, height: h });
+
+/** The ref of such a place, the same at every draw. */
+export function useSlot(name: Slot) {
+  const { setSlot } = usePanel();
+  return useCallback((el: HTMLElement | null) => setSlot(name, el), [setSlot, name]);
+}
+
+/** Draws into a place of the window. Where there is no window, it stands where it is written. */
+function Into({ slot, children }: { slot: Slot; children: ReactNode }) {
+  const isFramed = !!usePlan();
+  const el = useContext(PanelContext)?.slots[slot];
+  if (!isFramed) return children;
+  return el ? createPortal(children, el) : null;
+}
+
+/**
+ * The message box of the open page: the window draws the pill, cuts the sheet around it, and moves both.
+ * `children` are what is in it, `above` what stands on it. A page has at most one.
+ */
+export function MessageBox(props: { above?: ReactNode; children: ReactNode }) {
+  const setAsks = useContext(PanelContext)?.setAsks;
+  useLayoutEffect(() => {
+    setAsks?.({ box: true });
+    return () => setAsks?.({ box: false });
+  }, [setAsks]);
+  return (
+    <>
+      {props.above && <Into slot="above">{props.above}</Into>}
+      <Into slot="box">{props.children}</Into>
+    </>
+  );
+}
+
+/** What stands at the end of the row of tabs, as the day that is read: on the frost. */
+export const RowEnd = ({ children }: { children: ReactNode }) => <Into slot="end">{children}</Into>;
+
+/**
+ * What stands on the right of a page that is one sheet: a stack of cards, or one sheet to read or to fill
+ * in. The words and the message box move left for it, or go where there is room for one column alone.
+ * Without `beside` it waits there unseen. `usePlan().desk` says where it and each card stand.
+ */
+export function Beside({
+  label,
+  children,
+  ...ask
+}: DeskAsk & { label: string; children: ReactNode }) {
+  const setAsks = useContext(PanelContext)?.setAsks;
+  const { beside, cards, open, live, faces } = ask;
+  useLayoutEffect(() => {
+    setAsks?.({ desk: { beside, cards, open, live, faces } });
+    return () => setAsks?.({ desk: {} });
+  }, [setAsks, beside, cards, open, live, faces]);
+  return (
+    <Into slot="beside">
+      <section aria-label={label}>{children}</section>
+    </Into>
+  );
+}
+
+/**
+ * One tool, on the sheet beside the chat. `bar` stands in place of its name, `more` is said beside that,
+ * and `acts` stand before Fill the window and Close. `foot` stays while the rest scrolls.
+ */
+export function ToolSheet(props: {
+  title: string;
+  more?: string;
+  bar?: ReactNode;
+  acts?: ReactNode;
+  foot?: ReactNode;
+  /** Where closing it does more than that, as for a document that was opened from the chat. */
+  onClose?: () => void;
+  children: ReactNode;
+}) {
+  const { view, wide, setWide, close } = usePanel();
+  const tool = usePlan()?.tool;
+  const isPage = view === "browser" || view === "computer";
+  return (
+    <>
+      <div className="tool-bar" style={tool && placed(tool.bar)}>
+        {props.bar ?? (
+          <>
+            <h2 className="trunc">{props.title}</h2>
+            <span className="tool-more trunc">{props.more}</span>
+          </>
+        )}
+        {props.acts}
+        {!tool?.must && (
+          <IconButton
+            label={wide ? "Back beside the chat" : "Fill the window"}
+            icon={wide ? "shrink" : "expand"}
+            iconSize={14}
+            pen={2}
+            tip="bottom"
+            onClick={() => setWide(!wide, view)}
+          />
+        )}
+        <IconButton
+          label="Close"
+          icon="close"
+          iconSize={13}
+          pen={2}
+          tip="bottom"
+          onClick={props.onClose ?? close}
+        />
+      </div>
+      <div
+        className="tool-view"
+        data-page={isPage || undefined}
+        style={tool && placed(tool.view(!!props.foot))}
+      >
+        {props.children}
+      </div>
+      {props.foot && (
+        <div className="tool-foot" style={tool && placed(tool.foot)}>
+          {props.foot}
+        </div>
+      )}
+    </>
+  );
 }

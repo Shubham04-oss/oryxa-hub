@@ -1,19 +1,18 @@
 // The Mac app's own Browser in the panel: its bar, and the room for its page. The page is the app's to
 // draw (desktop/src/browser.ts), over this one, so it steps aside for whatever opens on top of it.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MacBrowserBridge, MacPage } from "./data/this-mac.ts";
-import { usePanel } from "./panel.tsx";
+import { ToolSheet, usePanel } from "./panel.tsx";
 import { pathOf, site } from "./tool-row.tsx";
 import { Button, IconButton, Loading, Mascot, Notice, PanelCard } from "./ui.tsx";
 
 export function MacBrowser() {
-  const { wide, setWide, setSlot, doing, onMac } = usePanel();
+  const { doing, onMac } = usePanel();
   const [now, setNow] = useState<MacPage | null>(null);
   const [typed, setTyped] = useState<string>();
   const [refused, setRefused] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const composer = useCallback((el: HTMLElement | null) => setSlot("composer", el), [setSlot]);
   const browser = window.thisMac?.browser;
   useEffect(() => browser?.watch(setNow), [browser]);
   if (!browser) return null;
@@ -36,64 +35,74 @@ export function MacBrowser() {
   let words = agents ? "Your agent’s page." : "Your agent has a page open.";
   if (using) words = "Your agent is using this page, on your Mac.";
   else if (agents && onMac && doing === "waiting") words = "Your agent is waiting for you.";
-  return (
-    <div className="page-slot">
-      <form
-        className="panel-bar"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void go();
-        }}
-      >
-        <IconButton label="Back" icon="back" disabled={!now?.back} onClick={act("back")} />
-        <IconButton
-          label="Forward"
-          icon="forward"
-          disabled={!now?.forward}
-          onClick={act("forward")}
+  const bar = (
+    <form
+      className="browser-bar"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void go();
+      }}
+    >
+      <IconButton label="Back" icon="back" disabled={!now?.back} onClick={act("back")} />
+      <IconButton
+        label="Forward"
+        icon="forward"
+        disabled={!now?.forward}
+        onClick={act("forward")}
+      />
+      {now?.loading ? (
+        <IconButton label="Stop" icon="close" onClick={act("stop")} />
+      ) : (
+        <IconButton label="Reload" icon="reload" disabled={!now} onClick={act("reload")} />
+      )}
+      <div className="address-box">
+        <input
+          ref={field}
+          className="field"
+          aria-label="Address"
+          placeholder="Search or type an address"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          value={typed ?? now?.url ?? ""}
+          onChange={(event) => type(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => refused || type(undefined)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") type(undefined);
+          }}
         />
-        {now?.loading ? (
-          <IconButton label="Stop" icon="close" onClick={act("stop")} />
-        ) : (
-          <IconButton label="Reload" icon="reload" disabled={!now} onClick={act("reload")} />
+        {/* The address as it reads best, until the person is in the field. */}
+        {now && typed === undefined && (
+          <span className="address trunc" aria-hidden="true">
+            <strong>{site(now.url)}</strong>
+            {pathOf(now.url)}
+          </span>
         )}
-        <div className="address-box">
-          <input
-            ref={field}
-            className="field"
-            aria-label="Address"
-            placeholder="Search or type an address"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            value={typed ?? now?.url ?? ""}
-            onChange={(event) => type(event.target.value)}
-            onFocus={(event) => event.target.select()}
-            onBlur={() => refused || type(undefined)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") type(undefined);
-            }}
-          />
-          {/* The address as it reads best, until the person is in the field. */}
-          {now && typed === undefined && (
-            <span className="address trunc" aria-hidden="true">
-              <strong>{site(now.url)}</strong>
-              {pathOf(now.url)}
-            </span>
-          )}
-        </div>
-        <IconButton
-          label="Open in your browser"
-          icon="open"
-          disabled={!now}
-          onClick={act("outside")}
-        />
-        <IconButton
-          label={wide ? "Back beside the chat" : "Expand"}
-          icon={wide ? "shrink" : "expand"}
-          onClick={() => setWide(!wide, "browser")}
-        />
-      </form>
+      </div>
+      <IconButton
+        label="Open in your browser"
+        icon="open"
+        disabled={!now}
+        onClick={act("outside")}
+      />
+    </form>
+  );
+  const foot = (agents || now?.other) && (
+    <>
+      <p role="status" className="browser-now">
+        <Mascot size={34} className={`mascot ${using ? "nod" : ""}`} whole />
+        <span className="trunc">{words}</span>
+      </p>
+      {now?.other && (
+        <Button size={34} onClick={() => void browser.show(agents ? "person" : "agent")}>
+          {agents ? "Your page" : "See it"}
+        </Button>
+      )}
+    </>
+  );
+  return (
+    <ToolSheet title="Browser" bar={bar} foot={foot}>
       {refused && (
         <p className="error panel-line" role="alert">
           Could not open that.
@@ -117,34 +126,16 @@ export function MacBrowser() {
           )}
         </div>
       )}
-      {(wide || agents || now?.other) && (
-        <div className="browser-foot" data-wide={wide || undefined}>
-          {agents || now?.other ? (
-            <p role="status" className="browser-now">
-              <Mascot size={26} className={`mascot ${using ? "nod" : ""}`} />
-              <span className="trunc">{words}</span>
-            </p>
-          ) : (
-            <span />
-          )}
-          {wide && <div className="browser-composer" ref={composer} />}
-          {now?.other && (
-            <Button small onClick={() => void browser.show(agents ? "person" : "agent")}>
-              {agents ? "Your page" : "See it"}
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
+    </ToolSheet>
   );
 }
 
 /** What can lie over the page: menus, questions, Settings, the computer's small window, the sidebar. */
-const OVER = ".popup, .dim, .settings-backdrop, .small-window";
+const OVER = ".popup, .dim, .settings-backdrop, .small-window, [data-over]";
 
 /** The room for the page, which the app draws there. */
 function Page({ browser }: { browser: MacBrowserBridge }) {
-  const { side, pip } = usePanel();
+  const { sides, pip } = usePanel();
   const box = useRef<HTMLButtonElement>(null);
   const said = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: looks again when the sidebar or the small window comes or goes.
@@ -154,7 +145,7 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
       cancelAnimationFrame(frame);
       if (!box.current) return;
       const { x, y, width, height } = box.current.getBoundingClientRect();
-      const covered = [...document.querySelectorAll(`${OVER}, #side`)].some((el) => {
+      const covered = [...document.querySelectorAll(`${OVER}, .side[data-lies]`)].some((el) => {
         const over = el.getBoundingClientRect();
         return (
           over.width > 0 &&
@@ -184,7 +175,7 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
       opens.disconnect();
       removeEventListener("resize", look);
     };
-  }, [browser, side, pip]);
+  }, [browser, sides, pip]);
   useEffect(() => () => void browser.place(null), [browser]);
   return (
     // Without a mouse, Return goes into the page, and ⌘L comes back out of it.

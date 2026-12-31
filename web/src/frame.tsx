@@ -1,8 +1,17 @@
-// The frame around every signed-in page: the header, the sidebar, the page, and the panel beside it.
-import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Group, Panel, Separator } from "react-resizable-panels";
-import { AgentPanel, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
+// The window around every signed-in page: the sheets on its frost, the sidebar, the tabs, the tools beside a
+// chat, and the message box, which is one thing wherever the page has it. room.ts says where each stands.
+import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+import { AgentTool, ComputerTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
@@ -12,7 +21,6 @@ import {
   chatsChanged,
   importOldChats,
   listChats,
-  newChatId,
   onChatsChange,
   type ReadOlder,
   withPage,
@@ -28,13 +36,32 @@ import {
 } from "./data/frame.ts";
 import { onUnsaved, type Profile, saveProfile } from "./data/settings.ts";
 import { listMembers, type TeamMember } from "./data/team.ts";
-import { useMacBrowser } from "./mac-browser.tsx";
+import { isOldMac } from "./data/this-mac.ts";
+import { DeskHead } from "./desk.tsx";
+import { DocumentsPanel } from "./document.tsx";
+import { Drawer } from "./drawer.tsx";
+import { askFind, Find } from "./find.tsx";
+import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
-import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
+import {
+  PanelProvider,
+  type PanelView,
+  PlanProvider,
+  placed,
+  useFocusKept,
+  usePanel,
+  useSlot,
+} from "./panel.tsx";
+import { Drawing } from "./parts/drawing.tsx";
+import { Rail, useTools } from "./rail.tsx";
+import { type Ask, covers, hasSideRoom, type Plan, planOf, SPLIT, useRoom } from "./room.ts";
 import { useUnseen } from "./seen.ts";
+import { ChatsTool } from "./sessions.tsx";
 import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
-import { Side } from "./side.tsx";
+import { poseOf, SideRows } from "./side.tsx";
+import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
+import { Times } from "./times.tsx";
 import {
   Icon,
   IconButton,
@@ -42,7 +69,6 @@ import {
   Loading,
   NotAvailable,
   Notice,
-  narrow,
   OpenAgent,
   Unreachable,
   useAgain,
@@ -220,35 +246,78 @@ function SignedInFrame(props: {
           team={team}
           chats={chats}
         >
-          <FrameView
-            person={props.person}
-            frame={frame}
-            reachable={reachable}
-            chats={chats}
-            onOlder={list?.next ? readOlder : undefined}
-            team={team}
-            timeZone={timeZone}
-            onRetry={() => {
-              look();
-              retryFrame();
-            }}
-            onSignOut={props.onSignOut}
-            signOutFailed={props.signOutFailed}
-            onKeepSettings={
-              unsaved &&
-              (() =>
-                void saveProfile(unsaved).then(
-                  () => setUnsaved(undefined),
-                  () => undefined,
-                ))
-            }
-          >
-            {props.children}
-          </FrameView>
+          <TabsProvider person={person} chats={chats}>
+            <FrameView
+              person={props.person}
+              frame={frame}
+              reachable={reachable}
+              chats={chats}
+              onOlder={list?.next ? readOlder : undefined}
+              team={team}
+              timeZone={timeZone}
+              onRetry={() => {
+                look();
+                retryFrame();
+              }}
+              signOutFailed={props.signOutFailed}
+              onKeepSettings={
+                unsaved &&
+                (() =>
+                  void saveProfile(unsaved).then(
+                    () => setUnsaved(undefined),
+                    () => undefined,
+                  ))
+              }
+            >
+              {props.children}
+            </FrameView>
+          </TabsProvider>
         </SharedProvider>
       </PanelProvider>
     </AgentsProvider>
   );
+}
+
+/** What the page is, by its address. Settings lies over the conversation, which stays the page. */
+function kindAt(pathname: string, isStart: boolean): Ask["kind"] {
+  if (pathname === "/inbox") return "inbox";
+  if (/^\/(agents|teammates)(\/|$)/.test(pathname)) return "desk";
+  if (sharedAt(pathname)) return "chat";
+  return /^\/(chat\/|settings)/.test(pathname) && !isStart ? "chat" : "home";
+}
+
+/** How tall this is, before it is drawn as well as after each change. */
+function useTall(el: HTMLElement | null | undefined, usual: number): number {
+  const [tall, setTall] = useState(usual);
+  useLayoutEffect(() => {
+    if (!el) return setTall(usual);
+    const read = () => setTall(el.offsetHeight || usual);
+    read();
+    // At once, so that the outline of the sheet never trails behind what is in it.
+    const watch = new ResizeObserver(() => flushSync(read));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [el, usual]);
+  return el ? tall : usual;
+}
+
+/** True while the window is being dragged to another size, and a moment after: nothing glides then. */
+function useStill(): [boolean, (still: boolean) => void] {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    let over: ReturnType<typeof setTimeout>;
+    const resized = () => {
+      setStill(true);
+      clearTimeout(over);
+      over = setTimeout(setStill, 200, false);
+    };
+    addEventListener("resize", resized);
+    return () => {
+      clearTimeout(over);
+      removeEventListener("resize", resized);
+    };
+  }, []);
+  return [still, setStill];
 }
 
 export function FrameView(props: {
@@ -264,66 +333,144 @@ export function FrameView(props: {
   /** The person's own; this browser's until they give one. */
   timeZone?: string;
   onRetry: () => void;
-  onSignOut: () => void;
   signOutFailed?: boolean;
   /** Saves what was set in Settings and did not save before it closed; unset when all is saved. */
   onKeepSettings?: () => void;
   children: ReactNode;
 }) {
-  const { open: agent, chatId, isStart, title: told } = useAgents();
+  const { open: agent, chatId, isStart } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
+  const tabs = useTabs();
+  const { peopleIn } = useShared();
+  const navigate = useNavigate();
   useMacBrowser();
   useOwnApps();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
-  // Blank until the hub answers: a conversation of last week must not say "New chat" first. The Inbox
-  // has a heading of its own.
+  const kind = kindAt(pathname, isStart);
+  const isChat = kind === "chat";
   const shared = sharedAt(pathname);
-  const sharedChats = useShared().chats;
-  const onChat = pathname !== "/inbox" && !shared;
-  const title = shared
-    ? sharedChats?.find((c) => c.id === shared)?.title
-    : onChat &&
-      props.chats &&
-      (props.chats.find((c) => c.id === chatId)?.title ?? told ?? "New chat");
+  const onChat = !shared && kind !== "inbox" && kind !== "desk";
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
   const { waiting, working } = frame ?? {};
   // The start page shows nothing of the main chat, which is therefore not looked at yet.
-  const shownChat = onChat && !isStart ? chatId : undefined;
+  const shownChat = isChat && !shared ? chatId : undefined;
   const unseen = useUnseen(frame?.unseen, shownChat);
   const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
+  const standing = useStanding(frame);
+  const tools = useTools();
+  useTabKeys(isChat);
 
+  // ---- Where everything stands
+  const room = useRoom();
+  const [still, setStill] = useStill();
+  const { sides, setSides, slots, asks, close } = panel;
+  const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
+  const isTool = isChat && panel.open;
+  const tall = useTall(slots.box, isChat ? 56 : 64);
+  const above = useTall(slots.above, 0);
+  const end = useWide(slots.end);
+  const ask: Ask = {
+    ...{ room, kind, split: panel.split, sideToo: sides.tool, desk: asks.desk },
+    side: kind === "home" ? sides.home : sides.page,
+    tabs: {
+      ...{ count: Math.max(1, tabs.all.length), open: tabs.at, end },
+      slim: tabs.all[tabs.at]?.main,
+    },
+    tool: isTool
+      ? {
+          row: Math.max(
+            0,
+            tools.findIndex(({ id }) => id === panel.view),
+          ),
+          wide: panel.wide,
+        }
+      : undefined,
+    box: asks.box ? { h: tall, above } : undefined,
+    pop: isChat && panel.pip,
+  };
+  const plan = planOf(ask);
+  const isTiny = room.size === "tiny";
+  const { x: buttonsX, y: buttonsY } = plan.buttons;
+  useEffect(
+    () => void window.thisMac?.placeButtons?.({ x: buttonsX, y: buttonsY }),
+    [buttonsX, buttonsY],
+  );
+  // Asked for where there is no room beside the page, it lies over that.
+  const lies = sides.over && !plan.side && !isTiny;
+  const [drawer, setDrawer] = useState(false);
+
+  const showSide = () => {
+    if (isTiny) return setDrawer(!drawer);
+    if (lies) return setSides({ over: false });
+    const home = kind === "home";
+    if (plan.side) {
+      if (!isTool) return setSides(home ? { home: false } : { page: false });
+      // In a very large window it is there beside a tool too, until it is put away.
+      return setSides({
+        tool: false,
+        ...(hasSideRoom({ ...ask, sideToo: false }) && { page: false }),
+      });
+    }
+    if (isTool && room.w >= 1208) {
+      panel.setWide(false, panel.view);
+      return setSides({ tool: true });
+    }
+    // There is room for one of the two.
+    if (isTool && !covers(room)) {
+      close();
+      return setSides({ page: true });
+    }
+    if (hasSideRoom(ask)) return setSides(home ? { home: true } : { page: true });
+    setSides({ over: true });
+  };
+
+  const now = useRef({ panel, room, showSide });
+  now.current = { panel, room, showSide };
   const { open, leave } = panel;
-  const now = useRef(panel);
-  now.current = panel;
-  const button = useRef<HTMLButtonElement>(null);
-  const kept = useFocusKept(open ? undefined : () => button.current?.focus());
-  // On a narrow screen the panel covers the page, and in a small window the sidebar does, so following
-  // a link closes it.
+  // The tool that goes with the keyboard in it leaves that on its button.
+  const kept = useFocusKept(
+    open
+      ? undefined
+      : () => document.querySelector<HTMLElement>(`[data-tool="${panel.view}"]`)?.focus(),
+  );
+  // Where a tool covers the chat, and the sidebar the page, following a link closes them.
+  const stays = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
-    now.current.tuckSide();
-    if (narrow() && now.current.open) now.current.toggle();
+    const { panel, room } = now.current;
+    if (panel.sides.over) setSides({ over: false });
+    setDrawer(false);
+    if (covers(room) && panel.open && !stays.current) panel.close();
+    stays.current = false;
   }, [pathname]);
+  /** A tool of the chat that was open last, from whatever page. */
+  const showTool = (view: PanelView) => {
+    if (!isChat) {
+      stays.current = true;
+      tabs.go(tabs.at);
+    }
+    panel.show(view);
+  };
   // A browser drops the keyboard where what it was on is hidden.
   const sideButton = useRef<HTMLButtonElement>(null);
+  const isSide = plan.side || lies;
   useEffect(() => {
     const side = document.getElementById("side");
-    if (!panel.side && side?.contains(document.activeElement)) sideButton.current?.focus();
-  }, [panel.side]);
-  const lies = panel.side && !panel.sideWidth;
+    if (!isSide && side?.contains(document.activeElement)) sideButton.current?.focus();
+  }, [isSide]);
   const putAway = useCallback(() => {
-    now.current.tuckSide();
+    setSides({ over: false });
     sideButton.current?.focus();
-  }, []);
+  }, [setSides]);
   useEffect(() => {
     if (!lies) return;
     const listen = (event: KeyboardEvent) => {
-      // An open menu or question has taken it by now; what is typed in the panel has its own use for it.
-      const typing = ".app-panel :is(input, textarea, [role=tablist])";
+      // An open menu or question has taken it by now; what is typed in a tool has its own use for it.
+      const typing = ".tool :is(input, textarea)";
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (!(event.target as Element).closest?.(typing)) putAway();
     };
@@ -338,9 +485,9 @@ export function FrameView(props: {
     last.current = { page, chatId };
     if (was.page !== page) leave(!!was.chatId && was.chatId !== chatId);
   }, [page, chatId, leave]);
-  // The Mac app's View → Show or Hide Panel sends this (desktop/src/main.ts).
+  // View → Show or Hide Sidebar. An older app has it say "Panel", which is now the tool.
   useEffect(() => {
-    const listen = () => now.current.toggle();
+    const listen = () => (isOldMac() ? now.current.panel.toggle() : now.current.showSide());
     addEventListener("oryxa-hub:toggle-sidebar", listen);
     return () => removeEventListener("oryxa-hub:toggle-sidebar", listen);
   }, []);
@@ -353,135 +500,296 @@ export function FrameView(props: {
     return () => void navigator.clearAppBadge?.();
   }, [openCount]);
 
-  // A page beside the chat has its own width, and so its own place in the group's memory.
-  const kind = panel.watching ? "browser" : "other";
-  const wide = open && panel.wide && panel.watching;
-  /** What the page and the panel share: the window, without the sidebar where that is beside them. */
-  const room = () => (globalThis.innerWidth || 1280) - panel.sideWidth;
-  const share = (100 * panel.widths[kind]) / room();
   const state = stateOf(agent);
+  const pose = poseOf(agent, state, frame);
+  const side = (
+    <SideRows
+      {...{ person: props.person, name, stateOf, frame, chats }}
+      inboxCount={openCount}
+      team={props.team}
+    />
+  );
+  const sideShown = (
+    <IconButton
+      label={isSide ? "Hide the sidebar" : "Show the sidebar"}
+      icon="sidebar"
+      iconSize={16}
+      tip="bottom"
+      ref={sideButton}
+      aria-expanded={isSide}
+      aria-controls="side"
+      onClick={showSide}
+    />
+  );
+  const views: Record<PanelView, () => ReactNode> = {
+    agent: () => <AgentTool drafts={drafts} state={state} />,
+    chats: () => (
+      <ChatsTool
+        chats={chats}
+        unseen={unseen}
+        onOlder={props.onOlder}
+        chatId={shownChat}
+        timeZone={props.timeZone}
+      />
+    ),
+    browser: () => <MacBrowser />,
+    computer: () => <ComputerTool />,
+    files: () => <DocumentsPanel timeZone={props.timeZone} />,
+    times: () => <Times timeZone={props.timeZone} />,
+  };
+  const others = shared ? peopleIn(shared).filter(({ id }) => id !== props.person.id) : undefined;
   const app = (
     <div
       className="app"
-      data-panel={open ? "open" : "closed"}
-      data-side={panel.side || undefined}
-      data-wide={wide || undefined}
+      data-kind={kind}
+      data-size={room.size}
+      data-tool={isTool ? panel.view : undefined}
+      data-wide={plan.tool?.wide || undefined}
+      data-still={still || undefined}
+      style={
+        {
+          "--toast-shift": `${plan.side ? 122 : 0}px`,
+          "--column-x": `${plan.column.x - plan.page.x}px`,
+          "--column-w": `${plan.column.w}px`,
+          "--under": `${plan.page.y + plan.page.h - plan.end}px`,
+        } as CSSProperties
+      }
     >
-      <header className="app-header">
-        <IconButton
-          label="Sidebar"
-          icon="sidebar"
-          className="panel-button"
-          ref={sideButton}
-          aria-expanded={panel.side}
-          aria-controls="side"
-          onClick={panel.toggleSide}
-        />
-        <span className="app-title trunc">{title}</span>
-        <Link
-          to="/chat/$id"
-          params={{ id: newChatId() }}
-          search={{ agent: agent.id }}
-          className="btn other new-chat"
+      <div className="strip" />
+      {/* Hidden rather than taken away, so what is open in it stays so. */}
+      {!isTiny && (
+        <nav
+          className="side"
+          id="side"
+          aria-label="Main"
+          hidden={!isSide}
+          data-lies={lies || undefined}
         >
-          <Icon name="plus" />
-          New chat
-        </Link>
-        {/* The hub's stand-in under eve dev, marked where it is always seen. */}
-        {props.person.standIn && <span className="stand-in">Stand-in person</span>}
-        <IconButton
-          label={agent.name}
-          icon="panel"
-          className="panel-button"
-          ref={button}
-          aria-expanded={open}
-          onClick={panel.toggle}
-        />
-      </header>
-      <Side
-        person={props.person}
-        name={name}
-        inboxCount={openCount}
-        stateOf={stateOf}
-        chats={chats}
-        team={props.team}
-        onSignOut={props.onSignOut}
-      />
+          <div className="side-strip">{isSide && sideShown}</div>
+          {side}
+        </nav>
+      )}
+      {/* After the sidebar, as the page's shadow falls on what is picked there. */}
+      <Outlines plan={plan} />
       {/* Takes the press beside it, so that closing it presses nothing on the page. */}
       {lies && (
         // biome-ignore lint/a11y/noStaticElementInteractions: for the pointer; the keyboard has Escape and the button.
         <div role="presentation" className="side-beside" onClick={putAway} />
       )}
-      <Group
-        className="app-body"
-        disabled={wide}
-        // Where this browser last left the edge, until the person moves it here.
-        defaultLayout={open ? { page: 100 - share, [kind]: share } : undefined}
-        onLayoutChanged={(layout, { isUserInteraction }) => {
-          const size = layout[kind];
-          if (isUserInteraction && size) {
-            panel.setWidth(kind, Math.round((size * room()) / 100));
-          }
-        }}
+      {!isSide && plan.corner && (
+        <div className="corner" style={{ left: plan.corner.x, top: plan.corner.y }}>
+          {sideShown}
+        </div>
+      )}
+      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still} />}
+      {isChat && !plan.tool?.wide && <div className="tabs-end" ref={endSlot} />}
+      <main
+        className="app-main"
+        style={placed(plan.page)}
+        // Behind a tool that lies over it, it goes on, keeps its place and takes no key.
+        inert={plan.tool?.wide}
       >
-        <Panel id="page" className="app-page" minSize="22rem">
-          <main className="app-main">
-            {!props.reachable && (
-              // The page underneath stays as it was.
-              <div className="banner">
-                <Unreachable onRetry={props.onRetry} />
-              </div>
-            )}
-            {props.signOutFailed && (
-              <div className="banner">
-                <Notice role="alert">Could not sign out. Try again.</Notice>
-              </div>
-            )}
-            {props.onKeepSettings && (
-              <div className="banner">
-                <Notice role="alert" loud={{ label: "Try again", onPick: props.onKeepSettings }}>
-                  Could not save your settings.
-                </Notice>
-              </div>
-            )}
-            {props.children}
-            {/* A conversation has it itself, and says what its agent does there. */}
-            {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
-          </main>
-        </Panel>
-        {open && !wide && (
-          <Separator
-            id="edge"
-            className="edge"
-            aria-label="Panel width"
-            // Its own value is the page's share, in percent.
-            aria-valuetext={`${panel.widths[kind]} pixels`}
-            title="Drag to resize. Double-click to reset."
+        {!props.reachable && (
+          // The page underneath stays as it was.
+          <div className="banner">
+            <Unreachable onRetry={props.onRetry} />
+          </div>
+        )}
+        {props.signOutFailed && (
+          <div className="banner">
+            <Notice role="alert">Could not sign out. Try again.</Notice>
+          </div>
+        )}
+        {props.onKeepSettings && (
+          <div className="banner">
+            <Notice role="alert" loud={{ label: "Try again", onPick: props.onKeepSettings }}>
+              Could not save your settings.
+            </Notice>
+          </div>
+        )}
+        {kind === "home" && (
+          <DeskHead
+            quiet
+            title={<Today timeZone={props.timeZone} />}
+            acts={<HomeActs count={openCount} onChats={() => showTool("chats")} />}
           />
         )}
-        {open && (
-          <Panel
-            id={kind}
-            className="app-panel"
-            defaultSize={startWidths[kind]}
-            minSize={260}
-            maxSize={868}
-            groupResizeBehavior="preserve-pixel-size"
-            {...kept}
-          >
-            <AgentPanel
-              drafts={drafts}
-              state={state}
-              chats={props.chats}
-              unseen={unseen}
-              onOlder={props.onOlder}
-              chatId={shownChat}
-              timeZone={props.timeZone}
-            />
-          </Panel>
-        )}
-      </Group>
+        {props.children}
+        {/* A conversation has it itself, and says what its agent does there. */}
+        {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
+      </main>
+      <MessagePlace plan={plan} />
+      {!isChat && <div className="app-beside" ref={besideSlot} />}
+      {isTool && (
+        <section
+          className="tool"
+          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name}`}
+          {...kept}
+        >
+          {views[panel.view]()}
+        </section>
+      )}
+      {plan.tool && !plan.tool.wide && <Edge plan={plan} setStill={setStill} />}
+      {isTiny ? (
+        <Drawer open={drawer} onOpen={setDrawer} tools={tools} state={pose} onTool={showTool}>
+          {side}
+        </Drawer>
+      ) : (
+        isChat && (
+          <Rail
+            tools={tools}
+            state={pose}
+            people={others}
+            onInvite={() => void navigate({ to: "/teammates", search: { new: true } })}
+          />
+        )
+      )}
+      <Find chats={chats} team={props.team} />
+      {/* The hub's stand-in under eve dev, marked where it is always seen. */}
+      {props.person.standIn && <span className="stand-in">Stand-in person</span>}
     </div>
   );
-  return <OpenAgent value={{ character: agent.character, state }}>{app}</OpenAgent>;
+  return (
+    <OpenAgent value={{ character: agent.character, state }}>
+      <PlanProvider value={plan}>{app}</PlanProvider>
+    </OpenAgent>
+  );
+}
+
+/** How much of the row of tabs is taken at its end. */
+function useWide(el: HTMLElement | null | undefined): number {
+  const [wide, setWide] = useState(0);
+  useLayoutEffect(() => {
+    if (!el) return setWide(0);
+    const read = () => setWide(el.offsetWidth ? el.offsetWidth + 10 : 0);
+    read();
+    const watch = new ResizeObserver(() => flushSync(read));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [el]);
+  return wide;
+}
+
+/** The sheets on the frost, as one drawing under all that stands on them. */
+function Outlines({ plan }: { plan: Plan }) {
+  const { page, tool, back } = plan.outline;
+  // As a style it glides from one shape to the next.
+  const sheet = (d: string) => (
+    <path className="sheet" d={d} style={{ d: `path("${d}")` } as CSSProperties} />
+  );
+  return (
+    <svg className="outlines" aria-hidden="true">
+      {back.map((d, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: an outline is nothing but its place.
+        <path key={i} className="tab-back" d={d} />
+      ))}
+      <g>
+        {page && sheet(page)}
+        {tool && sheet(tool)}
+      </g>
+    </svg>
+  );
+}
+
+/** The one message box. What is in it is the page's own (`MessageBox` in panel.tsx). */
+function MessagePlace({ plan: { box, room } }: { plan: Plan }) {
+  const [inner, above] = [useSlot("box"), useSlot("above")];
+  return (
+    <div
+      className="box"
+      hidden={!box}
+      style={
+        box && {
+          ...{ left: box.x, width: box.w, height: box.h, borderRadius: box.r },
+          bottom: room.h - box.y - box.h,
+        }
+      }
+    >
+      <div className="box-above" ref={above} />
+      <div className="box-in" ref={inner} />
+    </div>
+  );
+}
+
+/** The gap between the chat and a tool, which can be dragged, or moved with the arrow keys. */
+function Edge({ plan, setStill }: { plan: Plan; setStill: (still: boolean) => void }) {
+  const { setSplit } = usePanel();
+  const { page, avail, share } = plan;
+  const drag = useRef<{ from: number; w: number }>(undefined);
+  const to = (w: number) => setSplit(Math.max(0.2, Math.min(0.8, w / avail)));
+  const keys: Record<string, number> = { ArrowLeft: page.w - 24, ArrowRight: page.w + 24 };
+  const end = () => {
+    if (drag.current) setStill(false);
+    drag.current = undefined;
+  };
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a rule can't be moved.
+    <div
+      role="separator"
+      tabIndex={0}
+      className="edge"
+      aria-orientation="vertical"
+      aria-label="Width of the chat"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={share}
+      style={{ left: page.x + page.w - 4 }}
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { from: event.clientX, w: page.w };
+        setStill(true);
+      }}
+      onPointerMove={(event) => {
+        if (drag.current) to(drag.current.w + event.clientX - drag.current.from);
+      }}
+      onLostPointerCapture={end}
+      onDoubleClick={() => setSplit(SPLIT)}
+      onKeyDown={(event) => {
+        const w = keys[event.key];
+        if (w === undefined) return;
+        event.preventDefault();
+        to(w);
+      }}
+    />
+  );
+}
+
+/** "Thursday, 31 December", which is another one after midnight. */
+function Today({ timeZone }: { timeZone?: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const part = (options: Intl.DateTimeFormatOptions) =>
+    new Date(now).toLocaleDateString("en-GB", { ...options, timeZone });
+  return `${part({ weekday: "long" })}, ${part({ day: "numeric", month: "long" })}`;
+}
+
+/** What Home has in the place of the sidebar. The smallest window has all of it in its drawer. */
+function HomeActs({ count, onChats }: { count: number; onChats: () => void }) {
+  const navigate = useNavigate();
+  if (useRoom().size === "tiny") return null;
+  return (
+    <>
+      <IconButton
+        label="Search"
+        title="Search, ⌘K"
+        icon="search"
+        size={32}
+        iconSize={15}
+        tip="bottom"
+        onClick={askFind}
+      />
+      <button type="button" className="desk-act" onClick={() => void navigate({ to: "/inbox" })}>
+        <Icon name="bell" size={15} />
+        Inbox
+        {count > 0 && <span>{count}</span>}
+      </button>
+      <button type="button" className="desk-act" onClick={onChats}>
+        <Drawing name="chat" size={15} pen={2.27} plain />
+        Chats
+      </button>
+    </>
+  );
 }

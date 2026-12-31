@@ -3,7 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Auth } from "./auth.tsx";
 import { renew } from "./data/hub.ts";
-import { isMacApp } from "./data/this-mac.ts";
+import { isMacApp, isOldMac } from "./data/this-mac.ts";
 import { followLook } from "./look.ts";
 import { actNative } from "./native.ts";
 import { StampInks } from "./parts/stamp.tsx";
@@ -14,6 +14,7 @@ import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/parts.css";
 import "./styles/frame.css";
+import "./styles/tools.css";
 import "./styles/chat.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
@@ -23,6 +24,7 @@ import "./styles/pages.css";
 // The Mac app's window adds " OryxaHubMac/<version>" to the user agent and hides its title bar:
 // frame.css then leaves room for the window buttons and lets the header drag the window.
 if (navigator.userAgent.includes("OryxaHubMac/")) document.documentElement.classList.add("mac-app");
+if (isOldMac()) document.documentElement.classList.add("mac-old");
 
 followLook();
 if (isMacApp()) actNative();

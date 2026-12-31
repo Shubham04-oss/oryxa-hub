@@ -23,8 +23,9 @@ export type SavedChat = {
   agent?: string;
   /** eve's sessions before this one, oldest first: only the main chat has more than one. */
   earlier?: readonly string[];
-  /** Of a job's own chat, which is on no list: its title, and the chat that asked for it. */
+  /** What it is called, as the list has not all of them; the main one is called nothing. */
   title?: string;
+  /** Of a job's own chat, which is on no list: the chat that asked for it. */
   askedIn?: string;
 };
 
@@ -119,7 +120,8 @@ type OneChat = {
 
 const savedOf = ({ session, agent, main, earlier = [], title, askedIn }: OneChat): SavedChat => ({
   agent,
-  ...(askedIn && { title, askedIn }),
+  ...(!main && title && { title }),
+  ...(askedIn && { askedIn }),
   // From the start: eve replays the whole conversation.
   ...(session && { session: { sessionId: session, streamIndex: 0 } }),
   ...(main && { earlier }),
@@ -139,6 +141,29 @@ export async function mainChat(over?: string): Promise<(SavedChat & { id: string
     // Someone who was removed is told so by the chat that opens instead.
     const has = !(error instanceof HubError && error.status === 404);
     if (has && !isCode(error, "person_removed")) return unlisted(undefined)(error);
+  }
+}
+
+const TABS = "oryxa.tabs:";
+/** A chat that is open as a tab: only which one, never what it is called. */
+export type OpenTab = { id: string; shared?: true };
+const isTab = (one: unknown): one is OpenTab =>
+  typeof (one as OpenTab | null)?.id === "string" && (one as OpenTab).id !== "";
+
+/** Those that this person had open here, but for the main chat, which always is. */
+export function keptTabs(person: string): OpenTab[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(TABS + person) ?? "[]");
+    return Array.isArray(kept) ? kept.filter(isTab) : [];
+  } catch {
+    return [];
+  }
+}
+export function keepTabs(person: string, tabs: readonly OpenTab[]): void {
+  try {
+    localStorage.setItem(TABS + person, JSON.stringify(tabs));
+  } catch {
+    // a browser that keeps nothing
   }
 }
 
@@ -477,7 +502,10 @@ export const markGone = ({ id }: Held) =>
 export function forgetChats(): void {
   // A page still open keeps only its own hold of one, which nothing finds again.
   boxes.clear();
-  const all = [() => removeOld(OLD), () => removeOld(GONE), () => removeOld(HELD, sessionStorage)];
+  const all = [
+    ...[OLD, GONE, TABS].map((prefix) => () => removeOld(prefix)),
+    () => removeOld(HELD, sessionStorage),
+  ];
   // Each on its own: a browser that will not remove one must not stop the rest, or the sign-out.
   for (const forget of all)
     try {

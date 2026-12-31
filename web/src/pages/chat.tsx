@@ -33,7 +33,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
@@ -110,6 +109,7 @@ import {
   type ThisMac,
   type Work,
 } from "../data/this-mac.ts";
+import { BesideSheet, DeskWords } from "../desk.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
@@ -117,7 +117,7 @@ import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
-import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { Beside, MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
 import {
@@ -1517,7 +1517,6 @@ export function Conversation(props: {
         mascot={!panel.open}
         day={props.day}
         onWatch={watch}
-        slot={panel.composerSlot}
         draft={draft}
         onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
         files={files}
@@ -2354,8 +2353,6 @@ export function ChatView(props: {
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
-  /** Where the box is drawn while the browser fills the page. */
-  slot?: HTMLElement | null;
   draft: string;
   onDraft: (text: string) => void;
   files: readonly FilePart[];
@@ -2533,7 +2530,8 @@ export function ChatView(props: {
       className={props.working && !waitingOnMac ? "line-mascot nod" : "line-mascot"}
     />
   );
-  const foot = (
+  /** What stands on the message box. */
+  const notices = (
     <div className="chat-foot">
       {/* The keyboard stays where it is, so a screen reader is told. Keyed, for two that ask the same. */}
       <p className="sr-only" role="status">
@@ -2589,52 +2587,55 @@ export function ChatView(props: {
           </OnTheBox>
         </section>
       )}
-      <Composer
-        box={box}
-        hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
-        draft={props.draft}
-        onDraft={props.onDraft}
-        files={props.files}
-        onAttach={props.onAttach}
-        onRemove={props.onRemove}
-        onSend={props.onSend}
-        canStop={props.canStop}
-        onStop={props.onStop}
-        seat={props.seat}
-        blocked={blocked}
-        // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
-        waits={waits || (props.resuming && !props.start)}
-        ask={
-          front && (
-            // A file above the line moves it, and so does one more thing that their own app asks.
-            <OnTheBox
-              key={front.id}
-              more={more}
-              moved={`${props.files.length} ${open?.asks.length}`}
-            >
-              {front.prompt ? (
-                <PromptCard
-                  prompt={front.prompt}
-                  onBox={onBox}
-                  state={props.answers[front.id]}
-                  onAnswer={(answer) => props.onAnswer(front.id, answer)}
-                />
-              ) : (
-                open && (
-                  <Questions
-                    asks={open.asks}
-                    waits={waits}
-                    onBox={onBox}
-                    state={props.answers[open.id]}
-                    onAnswer={(said) => props.onAnswerAsk?.(open.id, open.words(said))}
-                  />
-                )
-              )}
-            </OnTheBox>
-          )
-        }
-      />
     </div>
+  );
+  const composer = (
+    <Composer
+      box={box}
+      hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
+      draft={props.draft}
+      onDraft={props.onDraft}
+      files={props.files}
+      onAttach={props.onAttach}
+      onRemove={props.onRemove}
+      onSend={props.onSend}
+      canStop={props.canStop}
+      onStop={props.onStop}
+      seat={props.seat}
+      blocked={blocked}
+      // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
+      waits={waits || (props.resuming && !props.start)}
+      ask={
+        front && (
+          // A file above the line moves it, and so does one more thing that their own app asks.
+          <OnTheBox key={front.id} more={more} moved={`${props.files.length} ${open?.asks.length}`}>
+            {front.prompt ? (
+              <PromptCard
+                prompt={front.prompt}
+                onBox={onBox}
+                state={props.answers[front.id]}
+                onAnswer={(answer) => props.onAnswer(front.id, answer)}
+              />
+            ) : (
+              open && (
+                <Questions
+                  asks={open.asks}
+                  waits={waits}
+                  onBox={onBox}
+                  state={props.answers[open.id]}
+                  onAnswer={(said) => props.onAnswerAsk?.(open.id, open.words(said))}
+                />
+              )
+            )}
+          </OnTheBox>
+        )
+      }
+    />
+  );
+  const title = (
+    <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
+      {isNew ? "What do you need?" : "Chat"}
+    </h1>
   );
   return (
     <section
@@ -2643,9 +2644,7 @@ export function ChatView(props: {
       aria-labelledby="chat-heading"
       {...kept}
     >
-      <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
-        {isNew ? "What do you need?" : "Chat"}
-      </h1>
+      {props.start ? <DeskWords>{title}</DeskWords> : title}
       {props.askedIn && (
         <Link to="/chat/$id" params={{ id: props.askedIn }} className="see-all job-back">
           <Icon name="back" size={12} />
@@ -2765,8 +2764,16 @@ export function ChatView(props: {
           </div>
         </div>
       )}
-      {props.slot ? createPortal(foot, props.slot) : foot}
-      {isNew && props.day}
+      <MessageBox above={notices}>{composer}</MessageBox>
+      {isNew &&
+        props.day &&
+        (props.start ? (
+          <Beside label="Your day" beside="cards">
+            <BesideSheet>{props.day}</BesideSheet>
+          </Beside>
+        ) : (
+          props.day
+        ))}
     </section>
   );
 }

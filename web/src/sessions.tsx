@@ -1,11 +1,13 @@
-// The panel's list of the person's conversations, by the day each was last active.
+// The person's conversations with the open chat's agent, by the day each was last active.
 import { Collapsible } from "@base-ui/react/collapsible";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import type { ChatSummary } from "./data/chats.ts";
+import { useAgent, useAgents } from "./agents.tsx";
+import type { ChatSummary, ReadOlder } from "./data/chats.ts";
 import { datesIn } from "./data/settings.ts";
-import { useFocusKept } from "./panel.tsx";
+import { ToolSheet, useFocusKept } from "./panel.tsx";
 import type { Unseen } from "./seen.ts";
+import { SharedChats } from "./shared.tsx";
 import { Button, Empty, Icon } from "./ui.tsx";
 
 export type Day = "Today" | "Yesterday" | "Earlier";
@@ -130,5 +132,42 @@ export function Sessions(props: {
         </Button>
       )}
     </div>
+  );
+}
+
+/** The tool beside the chat. */
+// The drawn list, of every chat with a search (MainList), is for who builds the tools.
+export function ChatsTool(props: {
+  chats?: readonly ChatSummary[];
+  /** Those of them that ended a turn and were not looked at since. */
+  unseen: Unseen;
+  onOlder?: ReadOlder;
+  /** The conversation that is open. */
+  chatId?: string;
+  timeZone?: string;
+}) {
+  const agent = useAgent();
+  const { all, owner } = useAgents();
+  const { onOlder } = props;
+  const [folded, setFolded] = useState<ReadonlySet<Day>>(new Set());
+  const isTheirs = (chat: ChatSummary) => !all || owner(chat.agent) === agent.id;
+  return (
+    <ToolSheet title="Chats">
+      <Sessions
+        key={agent.id}
+        chats={props.chats?.filter(isTheirs)}
+        unseen={props.unseen}
+        onOlder={onOlder && (() => onOlder(isTheirs))}
+        chatId={props.chatId}
+        timeZone={props.timeZone}
+        folded={folded}
+        onFold={(day, fold) =>
+          setFolded((was) =>
+            fold ? new Set([...was, day]) : new Set([...was].filter((d) => d !== day)),
+          )
+        }
+      />
+      <SharedChats />
+    </ToolSheet>
   );
 }

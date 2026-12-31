@@ -1,34 +1,5 @@
 /* Chats that people share (ORY-430): a beta in the app's look, until the owner designs it. */
 
-/* The list in the sidebar. */
-.side-shared {
-  flex: 0 1 auto;
-  min-height: 62px;
-  margin-bottom: 14px;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.side-heading {
-  padding: 4px 10px;
-  font: var(--type-caption);
-  letter-spacing: normal;
-  color: var(--ink-faint);
-}
-
-.side-shared .side-row {
-  text-decoration: none;
-}
-
-.side-shared .side-row[aria-current] {
-  color: var(--ink);
-  background: var(--wash);
-}
-
-.side-shared .side-says {
-  color: var(--ink);
-}
-
 /* The line over a conversation of the person's own. */
 .shared-bar {
   display: flex;
@@ -38,7 +9,7 @@
   justify-content: flex-end;
   gap: 8px 12px;
   width: 100%;
-  max-width: 740px;
+  max-width: calc(var(--column-w) + 56px);
   margin: 0 auto;
   padding: 10px 28px 0;
 }
@@ -78,7 +49,7 @@
   max-width: 200px;
 }
 
-.shared-people > li[data-away] > .side-face {
+.shared-people > li[data-away] > .person {
   opacity: 0.5;
 }
 
@@ -115,7 +86,7 @@
   font: var(--type-label);
 }
 
-.said-by > :is(.side-face, .mascot) {
+.said-by > .mascot {
   flex-shrink: 0;
   width: 24px;
   height: 24px;

@@ -6,9 +6,14 @@
   flex-direction: column;
   width: 100%;
   min-height: 0;
-  max-width: 740px;
+  max-width: calc(var(--column-w, 720px) + 56px);
   margin: 0 auto;
-  padding: 0 28px 16px;
+  padding: 0 28px;
+}
+
+/* A small live window has the right of the chat, so its column is not in the middle. */
+.app-main > .chat {
+  margin-left: calc(var(--column-x) - 28px);
 }
 
 /* An icon's line is as heavy as what it is in says: the smaller it is drawn, the heavier. */
@@ -27,22 +32,22 @@
   padding-bottom: 46px;
 }
 
-/* A new one is as high as its day, and the page scrolls. */
+/* Nothing has been said: what it is for, in the middle over the box. */
 .chat[data-new] {
-  flex: none;
   align-items: center;
+  justify-content: safe center;
   gap: 20px;
-  padding: 44px 28px 24px;
-}
-
-/* A scrollbar that comes with the day must not move the box, which comes back whole when it is typed in. */
-.app-main:has(> .chat[data-new]) {
-  scroll-padding: 24px;
-  scrollbar-gutter: stable both-edges;
+  overflow: hidden auto;
+  scrollbar-width: none;
 }
 
 .chat[data-new] > h1 {
   text-align: center;
+}
+
+/* The start page is one of the sheets that say something (desk.tsx). */
+.app[data-kind="home"] > .app-main > .chat {
+  display: contents;
 }
 
 /* Wider than the column by its padding, so the mascot has room at the left; it fades at both ends. */
@@ -872,13 +877,6 @@ a.tool-call {
   font: var(--type-body);
 }
 
-/* What went wrong comes under the box here, so that it moves nothing the person writes in. */
-.chat[data-new] > .chat-foot {
-  flex-direction: column-reverse;
-  width: 100%;
-  max-width: 600px;
-}
-
 .composer {
   display: flex;
   flex-direction: column;
@@ -1045,6 +1043,22 @@ a.tool-call {
   flex-shrink: 0;
   align-items: center;
   gap: 6px;
+}
+
+/* ponytail: in the window's own pill, which has the ground and the edge, until the box is the drawn one. */
+.box-in > .composer {
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+
+  &:has(> form:focus-within) {
+    box-shadow: none;
+  }
+
+  & .composer-line {
+    align-items: center;
+    padding: 8px;
+  }
 }
 
 /* Who answers: only in the Mac app. */

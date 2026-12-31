@@ -15,7 +15,7 @@ import { save } from "./data/files.ts";
 import { datesIn } from "./data/settings.ts";
 import { AgentText } from "./markdown.tsx";
 import { Menu } from "./menu.tsx";
-import { useFocusKept, usePanel } from "./panel.tsx";
+import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
 import { field } from "./tool-row.tsx";
 import {
   Button,
@@ -146,11 +146,7 @@ function All(props: {
     if (load.state === "ready" && document.activeElement === place.current) row.current?.focus();
   }, [load.state, place]);
   return (
-    <>
-      <div className="doc-bar">
-        <h2>Documents</h2>
-        <IconButton label="Close" icon="close" onClick={props.onClose} />
-      </div>
+    <ToolSheet title="Files" onClose={props.onClose}>
       <div className="doc-scroll">
         <Loaded load={load} retry={retry}>
           {(all) =>
@@ -184,7 +180,7 @@ function All(props: {
           }
         </Loaded>
       </div>
-    </>
+    </ToolSheet>
   );
 }
 
@@ -244,88 +240,94 @@ function Reader(props: {
       () => setCopied("no"),
     );
   return (
-    <div className="doc-panel" {...kept}>
-      <div className="doc-bar">
-        <IconButton label="All documents" icon="back" onClick={props.onBack} />
-        {newest && (
-          <>
-            <Menu
-              label="Document versions"
-              width={216}
-              trigger={
+    <div {...kept}>
+      <ToolSheet
+        title={title}
+        onClose={props.onClose}
+        bar={
+          <div className="doc-bar">
+            <IconButton label="All documents" icon="back" onClick={props.onBack} />
+            {newest && (
+              <>
+                <Menu
+                  label="Document versions"
+                  width={216}
+                  trigger={
+                    <Button
+                      small
+                      // Grey as one that waits, yet it opens: the person may want another by now.
+                      className={isComing ? "waiting" : undefined}
+                      aria-busy={isComing || undefined}
+                      aria-label={`Version ${n}${older ? ` of ${newest.version}` : ""}. Switch version`}
+                    >
+                      {`Version ${n}`}
+                      <Icon name="chevron" size={12} />
+                    </Button>
+                  }
+                  items={newest.versions.map((version) => ({
+                    id: String(version.n),
+                    name: `Version ${version.n}`,
+                    more: whenIn(props.timeZone, version.at),
+                    picked: version.n === n,
+                    onPick: () => void pick(version.n === newest.version ? undefined : version.n),
+                  }))}
+                />
+                <Button small onClick={copy}>
+                  {copied === "yes" ? "Copied" : "Copy"}
+                </Button>
                 <Button
                   small
-                  // Grey as one that waits, yet it opens: the person may want another by now.
-                  className={isComing ? "waiting" : undefined}
-                  aria-busy={isComing || undefined}
-                  aria-label={`Version ${n}${older ? ` of ${newest.version}` : ""}. Switch version`}
+                  title="Download as Markdown"
+                  onClick={() => save(new Blob([body], { type: "text/markdown" }), fileName(title))}
                 >
-                  {`Version ${n}`}
-                  <Icon name="chevron" size={12} />
+                  Download
                 </Button>
+              </>
+            )}
+          </div>
+        }
+      >
+        <p className="sr-only" role="status">
+          {/* For an older one too: its notice comes with its words in it, which is not read out. */}
+          {newest && `Showing Version ${n}.`}
+        </p>
+        <p className="sr-only" role="status">
+          {copied === "yes" && "Copied to clipboard."}
+        </p>
+        <div className="doc-scroll">
+          <h2>{title}</h2>
+          {copied === "no" && <Notice role="alert">Could not copy.</Notice>}
+          {picked?.no && (
+            <Notice
+              role="alert"
+              loud={
+                picked.no === "failed"
+                  ? { label: "Try again", onPick: () => void pick(picked.n) }
+                  : undefined
               }
-              items={newest.versions.map((version) => ({
-                id: String(version.n),
-                name: `Version ${version.n}`,
-                more: whenIn(props.timeZone, version.at),
-                picked: version.n === n,
-                onPick: () => void pick(version.n === newest.version ? undefined : version.n),
-              }))}
-            />
-            <Button small onClick={copy}>
-              {copied === "yes" ? "Copied" : "Copy"}
-            </Button>
-            <Button
-              small
-              title="Download as Markdown"
-              onClick={() => save(new Blob([body], { type: "text/markdown" }), fileName(title))}
             >
-              Download
-            </Button>
-          </>
-        )}
-        <IconButton label="Close" icon="close" onClick={props.onClose} />
-      </div>
-      <p className="sr-only" role="status">
-        {/* For an older one too: its notice comes with its words in it, which is not read out. */}
-        {newest && `Showing Version ${n}.`}
-      </p>
-      <p className="sr-only" role="status">
-        {copied === "yes" && "Copied to clipboard."}
-      </p>
-      <div className="doc-scroll">
-        <h2>{title}</h2>
-        {copied === "no" && <Notice role="alert">Could not copy.</Notice>}
-        {picked?.no && (
-          <Notice
-            role="alert"
-            loud={
-              picked.no === "failed"
-                ? { label: "Try again", onPick: () => void pick(picked.n) }
-                : undefined
-            }
-          >
-            {picked.no === "failed"
-              ? `Could not load Version ${picked.n}.`
-              : `Version ${picked.n} is no longer available.`}
-          </Notice>
-        )}
-        {older && newest && (
-          <Notice quiet={{ label: "View latest", onPick: () => void pick() }}>
-            {`Viewing Version ${older.n} of ${newest.version}.`}
-          </Notice>
-        )}
-        <Loaded load={load} retry={retry}>
-          {() => (
-            <div className="message-body selectable doc-body">
-              {/* ponytail: read in one go, and the window waits. In node, on a busy server, a report of
+              {picked.no === "failed"
+                ? `Could not load Version ${picked.n}.`
+                : `Version ${picked.n} is no longer available.`}
+            </Notice>
+          )}
+          {older && newest && (
+            <Notice quiet={{ label: "View latest", onPick: () => void pick() }}>
+              {`Viewing Version ${older.n} of ${newest.version}.`}
+            </Notice>
+          )}
+          <Loaded load={load} retry={retry}>
+            {() => (
+              <div className="message-body selectable doc-body">
+                {/* ponytail: read in one go, and the window waits. In node, on a busy server, a report of
                   200,000 characters took 1.2 to 3.4 s, one with no blank line 5 to 7.7 s, and one of
                   20,000 0.1 s. Read it in parts if agents come to write such long ones. */}
-              <AgentText text={body} />
-            </div>
-          )}
-        </Loaded>
-      </div>
+                <AgentText text={body} />
+              </div>
+            )}
+          </Loaded>
+        </div>
+      </ToolSheet>
     </div>
   );
 }

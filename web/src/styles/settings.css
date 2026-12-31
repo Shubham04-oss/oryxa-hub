@@ -270,6 +270,30 @@ header > .settings-line {
   border-radius: 50%;
 }
 
+.settings-face[data-tone] {
+  color: var(--face-ink);
+}
+
+.settings-face[data-tone="0"] {
+  background: var(--tone-coral);
+}
+
+.settings-face[data-tone="1"] {
+  background: var(--tone-mint);
+}
+
+.settings-face[data-tone="2"] {
+  background: var(--tone-lilac);
+}
+
+.settings-face[data-tone="3"] {
+  background: var(--tone-rose);
+}
+
+.settings-face[data-tone="4"] {
+  background: var(--tone-green);
+}
+
 .settings-face:has(svg) {
   background: var(--wash);
   border-radius: var(--radius-box);

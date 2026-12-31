@@ -42,7 +42,7 @@ import {
   useLoad,
 } from "../ui.tsx";
 
-const ROLE_LABELS: Record<Role, string> = {
+export const ROLE_LABELS: Record<Role, string> = {
   owner: "Owner",
   admin: "Admin",
   member: "Member",

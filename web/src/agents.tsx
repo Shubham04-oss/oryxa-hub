@@ -58,16 +58,16 @@ export type Agents = {
   of(chatId?: string): AgentView;
   /** Notes whom a conversation is with, for one the list does not have, and what it is called. */
   learn(chatId: string, agent?: string, title?: string): void;
-  /** What the open conversation is called, where the list does not have it. */
-  title?: string;
+  /** What a conversation is called that the list does not have, once it was open. */
+  titleOf(chatId: string): string | undefined;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** It is the main chat, and shows the start page: nothing that was said in it. */
   isStart: boolean;
   /** Whose a conversation is: the main one goes on with those of an agent that is gone. */
   owner(agent?: string): string | undefined;
-  /** Makes one with no name yet, and gives its id. */
-  add(): Promise<string>;
+  /** Makes one, with no name yet unless it is said, and gives its id. */
+  add(as?: AgentChange): Promise<string>;
   /** The one just made, until it has been asked for its name. */
   justMade: RefObject<string | undefined>;
   remove(id: string): Promise<void>;
@@ -186,10 +186,12 @@ export function AgentsProvider(props: {
   );
   const justMade = useRef<string>(undefined);
   const add = useCallback(
-    () =>
+    (as?: AgentChange) =>
       inTurn(async () => {
         latest.current += 1;
-        const made = await createAgent();
+        const bare = await createAgent();
+        // One that takes no more than its name is there all the same.
+        const made = as ? await saveAgent(bare.id, as).catch(() => bare) : bare;
         justMade.current = made.id;
         setRows((now) => now && [...now.filter((row) => row.id !== made.id), made]);
         return made.id;
@@ -265,9 +267,9 @@ export function AgentsProvider(props: {
         }
       );
     };
-    const title = chatId && told[chatId]?.title;
+    const titleOf = (chatId: string) => told[chatId]?.title;
     const open = of(chatId);
-    return { all, open, of, learn, title, chatId, isStart, owner, add, justMade, remove };
+    return { all, open, of, learn, titleOf, chatId, isStart, owner, add, justMade, remove };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }

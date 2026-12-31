@@ -11,11 +11,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { LIVE, listShared, type SharedChat } from "./data/shared.ts";
+import { LIVE, listShared, type OpenShared, readShared, type SharedChat } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { memberDisplayName, tones } from "./pages/team.tsx";
-import { initial } from "./parts/people.tsx";
-import { Icon, useAgain } from "./ui.tsx";
+import { Face as Person } from "./parts/people.tsx";
+import { useAgain } from "./ui.tsx";
 
 export type Shared = {
   /** Whether the person's organization has them. */
@@ -34,7 +34,14 @@ export type Shared = {
   refresh(): void;
   /** Calls back when that chat changed, or may have; returns the way to stop listening. */
   listen(chat: string, changed: () => void): () => void;
+  /** Notes one as its page has read it. */
+  know(open: OpenShared): void;
+  /** Who is in one, as far as this page knows. */
+  peopleIn(chat: string): readonly Mate[];
+  /** The chat in which this teammate asks the person's agent. */
+  askedBy(person: string): string | undefined;
 };
+export type Mate = { id: string; name: string; tone?: number };
 
 const SharedContext = createContext<Shared>({
   on: false,
@@ -43,6 +50,9 @@ const SharedContext = createContext<Shared>({
   isListed: () => false,
   refresh: () => {},
   listen: () => () => {},
+  know: () => {},
+  peopleIn: () => [],
+  askedBy: () => undefined,
 });
 export const useShared = () => useContext(SharedContext);
 
@@ -133,25 +143,50 @@ export function SharedProvider(props: {
       team?.map((one) => [one.id, { name: memberDisplayName(one), tone: tone.get(one.id) }]),
     );
   }, [team]);
+  const [known, setKnown] = useState<ReadonlyMap<string, OpenShared>>(new Map());
+  const know = useCallback(
+    (open: OpenShared) => setKnown((now) => new Map([...now, [open.chat.id, open]])),
+    [],
+  );
+  // The list says that someone asks, and only the chat itself says who.
+  const asking = chats
+    ?.filter(({ asked }) => asked)
+    .map(({ id, lastActive }) => `${id} ${lastActive}`);
+  const askingNow = asking?.join("\n") ?? "";
+  useEffect(() => {
+    let live = true;
+    for (const line of askingNow.split("\n").filter(Boolean))
+      readShared(line.split(" ")[0]).then(
+        (open) => live && know(open),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [askingNow, know]);
   const value = useMemo<Shared>(
     () => ({
       ...{ on, person, chats, team, faces, refresh, listen },
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
+      know,
+      peopleIn: (chat) =>
+        (known.get(chat)?.people ?? []).map(({ id, name }) => ({ id, name, ...faces.get(id) })),
+      askedBy: (mate) =>
+        chats?.find(
+          ({ id, asked }) =>
+            asked &&
+            known.get(id)?.messages.findLast(({ asks }) => asks?.id === person)?.person === mate,
+        )?.id,
     }),
-    [on, person, chats, team, faces, own, refresh, listen],
+    [on, person, chats, team, faces, own, refresh, listen, know, known],
   );
   return <SharedContext.Provider value={value}>{props.children}</SharedContext.Provider>;
 }
 
 /** Someone's face, in the colour that they have everywhere. */
-export function Face({ id, name }: { id: string; name: string }) {
-  const { faces } = useShared();
-  return (
-    <span className="side-face" data-tone={faces.get(id)?.tone} aria-hidden="true">
-      {initial(name)}
-    </span>
-  );
+export function Face({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
+  return <Person name={name} tone={useShared().faces.get(id)?.tone} size={size} />;
 }
 
 /** Which have something new since they were last on this page. */
@@ -173,34 +208,32 @@ function useNew(chats: readonly SharedChat[] | undefined, open?: string): Readon
   }, [chats, open]);
 }
 
-/** In the sidebar, between the person's agents and their teammates. */
+/** Those that there are, on the page of teammates and under the person's own chats. */
 export function SharedChats() {
   const { on, chats } = useShared();
   const open = sharedAt(useLocation().pathname);
   const fresh = useNew(chats, open);
   if (!on || !chats?.length) return null;
   return (
-    <div className="side-shared">
-      <h2 className="side-heading">Shared chats</h2>
-      <ul className="side-list" aria-label="Shared chats">
+    <section className="sessions side-shared">
+      <h3>Shared chats</h3>
+      <ul aria-label="Shared chats">
         {chats.map(({ id, title, asked }) => (
           <li key={id}>
             <Link
               to="/shared/$id"
               params={{ id }}
-              className="side-row"
-              title={title}
+              className="session"
               aria-current={id === open ? "page" : undefined}
             >
-              <Icon name="chat" />
-              <span className="side-name trunc">{title}</span>
+              <span className="session-title trunc">{title}</span>
               {(asked || fresh.has(id)) && (
-                <span className="side-says"> {asked ? "Asks you" : "New"}</span>
+                <span className="session-at"> {asked ? "Asks you" : "New"}</span>
               )}
             </Link>
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }

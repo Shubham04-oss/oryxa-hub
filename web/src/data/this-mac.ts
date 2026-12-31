@@ -73,6 +73,8 @@ export type ThisMac = {
   browser?: MacBrowserBridge;
   /** Mac app 0.7.0 and later: the window's own frost, controls and menus follow this look. */
   setLook?(look: Appearance): Promise<void>;
+  /** Where the window's three buttons stand, from its corner. In no app yet: 0.7.0 keeps them at 18, 17. */
+  placeButtons?(at: { x: number; y: number }): Promise<void>;
   /** 0.7.0: what the person's own app can answer with, its default first. */
   models?(app: App): Promise<readonly Model[]>;
   /** 0.7.0: what is used of the person's own plan, as their app says it; null when it does not. */
@@ -121,6 +123,12 @@ export function isMacApp(): boolean {
     (typeof document !== "undefined" && document.documentElement.classList.contains("mac-app")) ||
     (typeof window !== "undefined" && window.thisMac !== undefined)
   );
+}
+
+/** A Mac app from before 0.7.0: its window and its menus are those of the look before this one. */
+export function isOldMac(): boolean {
+  const [, minor] = /OryxaHubMac\/0\.(\d+)/.exec(navigator.userAgent) ?? [];
+  return minor !== undefined && Number(minor) < 7;
 }
 
 /** Who answers a message: the person's own Claude or Codex on this Mac, or the hub's own model. */

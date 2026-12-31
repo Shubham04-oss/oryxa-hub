@@ -1,6 +1,7 @@
 // What opens from a button and floats, on frost: a short list of things to do, a long list to find and
 // pick one in, the button that says what is picked, and a pop-over with more in it. Nothing dims.
 import { Combobox } from "@base-ui/react/combobox";
+import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import { Fragment, type ReactElement, type ReactNode, useMemo, useState } from "react";
@@ -20,6 +21,26 @@ export type MenuItem = {
   onPick(): void;
 };
 
+const row = (item: MenuItem) => (
+  <Fragment key={item.id}>
+    {item.ruleAbove && <BaseMenu.Separator className="menu-rule" />}
+    <BaseMenu.Item
+      className="menu-row"
+      label={item.name}
+      onClick={item.onPick}
+      {...(item.picked !== undefined && {
+        role: "menuitemradio",
+        "aria-checked": item.picked,
+      })}
+    >
+      {typeof item.icon === "string" ? <Icon name={item.icon} /> : item.icon}
+      <span className="menu-name">{item.name}</span>
+      {item.more && <span className="menu-more">{item.more}</span>}
+      {item.picked && <Icon name="check" pen={2.6} />}
+    </BaseMenu.Item>
+  </Fragment>
+);
+
 /** `trigger` is the button that opens it: pass a button element, and Base UI adds the rest. */
 export function Menu(props: {
   label: string;
@@ -31,25 +52,6 @@ export function Menu(props: {
   side?: Side;
   align?: "start" | "end";
 }) {
-  const row = (item: MenuItem) => (
-    <Fragment key={item.id}>
-      {item.ruleAbove && <BaseMenu.Separator className="menu-rule" />}
-      <BaseMenu.Item
-        className="menu-row"
-        label={item.name}
-        onClick={item.onPick}
-        {...(item.picked !== undefined && {
-          role: "menuitemradio",
-          "aria-checked": item.picked,
-        })}
-      >
-        {typeof item.icon === "string" ? <Icon name={item.icon} /> : item.icon}
-        <span className="menu-name">{item.name}</span>
-        {item.more && <span className="menu-more">{item.more}</span>}
-        {item.picked && <Icon name="check" pen={2.6} />}
-      </BaseMenu.Item>
-    </Fragment>
-  );
   return (
     <BaseMenu.Root
       modal={false}
@@ -85,6 +87,27 @@ export function Menu(props: {
         </BaseMenu.Positioner>
       </BaseMenu.Portal>
     </BaseMenu.Root>
+  );
+}
+
+/** What can be done with a thing, by the right button on it. `trigger` is the thing itself. */
+export function ContextMenu(props: {
+  label: string;
+  trigger: ReactElement;
+  items: readonly MenuItem[];
+  width: number;
+}) {
+  return (
+    <BaseContextMenu.Root>
+      <BaseContextMenu.Trigger render={props.trigger} />
+      <BaseMenu.Portal>
+        <BaseContextMenu.Positioner className="popup">
+          <BaseMenu.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
+            {props.items.map(row)}
+          </BaseMenu.Popup>
+        </BaseContextMenu.Positioner>
+      </BaseMenu.Portal>
+    </BaseContextMenu.Root>
   );
 }
 

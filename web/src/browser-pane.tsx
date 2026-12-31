@@ -17,7 +17,7 @@ import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { type Control, handBrowser, loadBrowser, turnComputer } from "./data/browser.ts";
 import type { LiveViewProps } from "./live-view.tsx";
-import { type AgentPage, catchFocus, usePanel } from "./panel.tsx";
+import { type AgentPage, catchFocus, usePanel, usePlan } from "./panel.tsx";
 import { SmallWindow } from "./small-window.tsx";
 import { field, isOnScreen } from "./tool-row.tsx";
 import { Button, Icon, Loading, Mascot, Notice } from "./ui.tsx";
@@ -69,7 +69,7 @@ export function AgentBrowser(props: {
 }) {
   const { used, step } = props;
   const panel = usePanel();
-  const { setPage, setSlot } = panel;
+  const { setPage } = panel;
   const [hidden, setHidden] = useState(() => document.hidden);
   useEffect(() => {
     const onVisibility = () => setHidden(document.hidden);
@@ -223,15 +223,16 @@ export function AgentBrowser(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
   useLayoutEffect(() => {
     // The small window has no panel around it, only what says that it wakes.
-    if (slept.current && !asleep) catchFocus(panel.browserSlot ?? smallAsleep.current);
+    if (slept.current && !asleep) catchFocus(panel.slots.browser ?? smallAsleep.current);
     slept.current = asleep;
   }, [asleep]);
   const mine = state !== "closed" && control === "person";
   const waits = mine && used;
   const canStop = state !== "closed" && !busy;
+  const atWork = props.using && used && !mine;
   useEffect(
-    () => setPage({ state, mine: waits, stop: canStop ? stop : undefined }),
-    [setPage, state, waits, canStop, stop],
+    () => setPage({ state, mine: waits, using: atWork, stop: canStop ? stop : undefined }),
+    [setPage, state, waits, atWork, canStop, stop],
   );
   useEffect(() => () => setPage(undefined), [setPage]);
 
@@ -248,7 +249,6 @@ export function AgentBrowser(props: {
     return el;
   });
   const place = useCallback((el: HTMLElement | null) => el?.append(host), [host]);
-  const composer = useCallback((el: HTMLElement | null) => setSlot("composer", el), [setSlot]);
   // It falls asleep when nobody uses it for a while. The agent's next step there woke it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked once per step, not as it closes.
   useEffect(() => {
@@ -265,6 +265,14 @@ export function AgentBrowser(props: {
       ref={ref}
     />
   );
+  const plan = usePlan();
+  // Beside a tool, over the chat, or where the chat makes room for it.
+  const right =
+    plan?.tool && !plan.tool.wide
+      ? plan.room.w - plan.tool.x
+      : plan?.pop
+        ? plan.room.w - plan.pop.x - plan.pop.w - 22
+        : 0;
   return (
     <>
       {view.state === "live" &&
@@ -282,7 +290,7 @@ export function AgentBrowser(props: {
         )}
       {panel.pip && (
         <SmallWindow
-          right={panel.open ? panel.widths[panel.watching ? "browser" : "other"] : 0}
+          right={right}
           working={using && !mine}
           still={state === "live" || state === "loading"}
           onBack={() => panel.setPip(false)}
@@ -291,7 +299,7 @@ export function AgentBrowser(props: {
           {state === "live" ? <div className="browser-place" ref={place} /> : away(smallAsleep)}
         </SmallWindow>
       )}
-      {panel.browserSlot &&
+      {panel.slots.browser &&
         createPortal(
           <BrowserView
             state={state}
@@ -302,11 +310,10 @@ export function AgentBrowser(props: {
             failed={failed}
             onHand={hand}
             away={away()}
-            composer={panel.wide ? <div className="browser-composer" ref={composer} /> : undefined}
           >
             <div className="browser-place" ref={place} />
           </BrowserView>,
-          panel.browserSlot,
+          panel.slots.browser,
         )}
     </>
   );
@@ -367,8 +374,6 @@ export function BrowserView(props: {
   busy?: Busy;
   failed: boolean;
   onHand: (to: Control) => void;
-  /** Where the message box goes while the page fills the window. */
-  composer?: ReactNode;
   /** The live picture, and what is there without one. */
   children: ReactNode;
   away: ReactNode;
@@ -391,8 +396,8 @@ export function BrowserView(props: {
       ) : (
         <div className="browser-page browser-away">{props.away}</div>
       )}
-      {(props.state === "live" || props.state === "closed" || turned || props.composer) && (
-        <div className="browser-foot" data-wide={props.composer ? true : undefined}>
+      {(props.state === "live" || props.state === "closed" || turned) && (
+        <div className="browser-foot">
           <p role="status" className="browser-now">
             <Mascot size={26} className={`mascot ${now === "using" ? "nod" : ""}`} />
             {props.state === "closed" && (
@@ -413,7 +418,6 @@ export function BrowserView(props: {
               <span className="trunc">{turned}</span>
             )}
           </p>
-          {props.composer}
           {props.state === "live" && (
             <Button
               small
