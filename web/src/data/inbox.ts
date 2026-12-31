@@ -52,17 +52,18 @@ export async function answer(
   { id, ask, conversationId, job }: OpenItem,
   given: Answer,
 ): Promise<"ok" | "already"> {
-  // A job answers to whoever runs it, whatever is picked here: only the hub knows who that is.
-  if (job || !ask || !("text" in given))
+  if (!ask || !("text" in given))
     return (await hub<{ status: "ok" | "already" }>("POST", `inbox/${id}`, given)).status;
-  // The next message answers it, as in the chat: to whoever the person picked to answer here.
+  // The next message answers it, as in the chat: to whoever the person picked to answer here. A job's goes
+  // to the one that runs it, whom the hub knows.
   const person = (await authApi.me())?.id ?? "";
   const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
+  const isPicked = !job && seat !== "cloud";
   const headers = {
     "x-oryxa-answers": id,
     ...(conversationId && { "x-oryxa-chat": conversationId }),
-    ...(seat !== "cloud" && { "x-oryxa-seat": seat }),
-    ...(seat !== "cloud" && keptWork(person) === "mac" && { "x-oryxa-work": "mac" }),
+    ...(isPicked && { "x-oryxa-seat": seat }),
+    ...(isPicked && keptWork(person) === "mac" && { "x-oryxa-work": "mac" }),
   };
   try {
     if (conversationId) await touchChat(conversationId, given.text);

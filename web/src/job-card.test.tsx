@@ -10,6 +10,7 @@ import { forgetChats } from "./data/chats.ts";
 import { frameChanged } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Job } from "./data/jobs.ts";
+import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
 import { asMacApp, named, press, type } from "./test-kit.tsx";
@@ -34,7 +35,7 @@ let jobs: Job[] | undefined;
 let waiting: OpenItem[];
 /** Every request, as "GET hub/inbox", and what those that are not reads brought. */
 let asked: string[];
-let sent: { path: string; body: unknown }[];
+let sent: { path: string; body: unknown; headers: Record<string, string> }[];
 /** What the hub says to a request before anything else. */
 let first: (line: string) => Promise<Response | undefined> | undefined;
 
@@ -197,6 +198,7 @@ function answer(line: string): object | undefined {
       return { waiting, brief: null, failed: null, schedule: null, timeZone: "", finished: [] };
   }
   if (line.startsWith("POST hub/inbox/")) return { status: "ok" };
+  if (line === "POST session/of j1") return { ok: true };
   if (/^(PUT|PATCH) /.test(line)) return { ok: true };
 }
 
@@ -215,7 +217,11 @@ beforeEach(() => {
     const line = `${init.method ?? "GET"} ${path}`;
     asked.push(line);
     if (init.method && init.method !== "GET")
-      sent.push({ path, body: init.body && JSON.parse(String(init.body)) });
+      sent.push({
+        path,
+        body: init.body && JSON.parse(String(init.body)),
+        headers: Object.fromEntries(new Headers(init.headers)),
+      });
     const said = await first(line);
     if (said) return said;
     const [, session] = /^session\/(.+)\/stream$/.exec(path) ?? [];
@@ -843,7 +849,31 @@ describe("a job's question", () => {
     expect(lineOf("Flights")).toBe("Needs your answer");
   });
 
-  it("is answered in words through the hub, never by a message of this page's", async () => {
+  /** As their next message in the job's own chat, whose seat the hub knows: not the one picked here. */
+  const isAnswered = () => {
+    const messages = sent.filter(({ path }) => path.startsWith("session"));
+    expect(messages).toMatchObject([
+      {
+        path: "session/of j1",
+        body: { message: "Which month?\nMarch" },
+        headers: { "x-oryxa-answers": "i1", "x-oryxa-chat": "j1" },
+      },
+    ]);
+    expect(Object.keys(messages[0]?.headers ?? {})).not.toContain("x-oryxa-seat");
+    expect(Object.keys(messages[0]?.headers ?? {})).not.toContain("x-oryxa-work");
+    expect(posts("hub/inbox/i1")).toEqual([]);
+  };
+  const pickCodex = () => {
+    window.thisMac = { check: async () => ({ status: "ready" }) } as unknown as ThisMac;
+    keepSeat("u1", "codex", "mac");
+    onTestFinished(() => {
+      window.thisMac = undefined;
+      forgetSeat();
+    });
+  };
+
+  it("is answered in words in the job's own chat, whatever is picked in this one", async () => {
+    pickCodex();
     [jobs, waiting] = [[asks], [macAsks]];
     await open();
     await until(() => expect(above()?.textContent).toContain("Which month?"));
@@ -852,8 +882,7 @@ describe("a job's question", () => {
     await type(field, "March");
     await press("button", "Answer", above() ?? undefined);
     await until(() => expect(above()).toBeNull());
-    expect(posts("hub/inbox/i1")).toEqual([{ text: "Which month?\nMarch" }]);
-    expect(sent.filter(({ path }) => path.startsWith("session"))).toEqual([]);
+    isAnswered();
   });
 
   it("says in both places that an answer did not go, and takes another", async () => {
@@ -891,6 +920,7 @@ describe("a job's question", () => {
   });
 
   it("is answered from the Inbox the same way, which leads back to the chat that asked", async () => {
+    pickCodex();
     waiting = [macAsks];
     await open("/inbox");
     await until(() => expect(document.querySelector(".pick-own")).not.toBeNull());
@@ -902,8 +932,7 @@ describe("a job's question", () => {
     await settles();
     await type(document.querySelector(".pick-own") as HTMLInputElement, "March");
     await press("button", "Answer");
-    await until(() => expect(posts("hub/inbox/i1")).toEqual([{ text: "Which month?\nMarch" }]));
-    expect(sent.filter(({ path }) => path.startsWith("session"))).toEqual([]);
+    await until(isAnswered);
   });
 });
 
