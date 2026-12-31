@@ -113,50 +113,6 @@
   }
 }
 
-.tile {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  height: 62px;
-  padding: 0 14px 0 12px;
-  text-align: left;
-  background: var(--well);
-  border: 0;
-  border-radius: 18px;
-
-  & > .icon {
-    flex: none;
-    color: var(--mute);
-  }
-}
-
-.tile-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  background: var(--disc);
-  border-radius: 50%;
-}
-
-.tile-says,
-.agent-next-says {
-  flex: 1;
-  min-width: 0;
-
-  & > .cut {
-    display: block;
-    font: var(--says, 600) 14px / 20px var(--font-sans);
-  }
-
-  & > .cut + .cut {
-    font: 400 13px / 18px var(--font-sans);
-    color: var(--mute);
-  }
-}
-
 /* Whether it asks first. */
 .rules {
   margin: -6px;
@@ -237,8 +193,6 @@
 
 /* What comes up. */
 .agent-next {
-  --says: 500;
-
   display: flex;
   gap: 12px;
   align-items: center;
@@ -252,6 +206,21 @@
 
   & > .icon {
     flex: none;
+    color: var(--mute);
+  }
+}
+
+.agent-next-says {
+  flex: 1;
+  min-width: 0;
+
+  & > .cut {
+    display: block;
+    font: 500 14px / 20px var(--font-sans);
+  }
+
+  & > .cut + .cut {
+    font: 400 13px / 18px var(--font-sans);
     color: var(--mute);
   }
 }
@@ -378,10 +347,6 @@
 }
 
 @media (hover: hover) {
-  .tile:not(:disabled):hover {
-    background: var(--on);
-  }
-
   .rule:hover,
   .agent-next:hover {
     background: var(--hover);
@@ -397,11 +362,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.tile, .rule, .agent-next, .kit-place) {
+  :is(.rule, .agent-next, .kit-place) {
     transition: background-color 0.16s ease;
-  }
-
-  .tile:not(:disabled):active {
-    scale: 0.985;
   }
 }

@@ -3,14 +3,7 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { useLocation } from "@tanstack/react-router";
-import {
-  type ComponentProps,
-  type ReactElement,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
@@ -21,6 +14,7 @@ import { loadMyUsage } from "./data/usage.ts";
 import { type Draft, useDraft } from "./draft.ts";
 import { Popover } from "./menu.tsx";
 import { catchFocus, type Panel, ToolSheet, usePanel, useSlot } from "./panel.tsx";
+import { Tile } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { TurnStamp } from "./parts/stamp.tsx";
 import { Question } from "./question.tsx";
@@ -413,23 +407,6 @@ function ComputerActs() {
         />
       )}
     </>
-  );
-}
-
-/** One of the two quick settings under its name: what is picked, and more of it once pressed. */
-export function Tile(
-  props: ComponentProps<"button"> & { icon: ReactElement; name: string; line: string },
-) {
-  const { icon, name, line, ...button } = props;
-  return (
-    <button type="button" {...button} className="tile">
-      <span className="tile-icon">{icon}</span>
-      <span className="tile-says">
-        <span className="cut">{name}</span>
-        <span className="cut">{line}</span>
-      </span>
-      <Icon name="up-down" size={13} pen={2} />
-    </button>
   );
 }
 

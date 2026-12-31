@@ -551,7 +551,6 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37") },
     steps: tool("Atlas"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolAgentRule: {
     path: `/chat/${MAIN}`,
@@ -560,20 +559,18 @@ const screens: Record<string, Screen> = {
       page.getByRole("radio", { name: "Do anything" }).click(),
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolAgentSeat: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37") },
-    steps: then(tool("Atlas"), seat),
+    // The one on its page, and not that of the message box.
+    steps: then(tool("Atlas"), press(/^Who answers/, "last"), (page) => page.mouse.move(1, 1)),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimes: {
     path: `/chat/${MAIN}`,
     steps: tool("Reminders and routines"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimesRoutines: {
     path: `/chat/${MAIN}`,
@@ -589,7 +586,6 @@ const screens: Record<string, Screen> = {
       page.getByRole("tab", { name: "Routines" }).click(),
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolTimesAdd: {
     path: `/chat/${MAIN}`,
@@ -605,7 +601,6 @@ const screens: Record<string, Screen> = {
       (page) => page.mouse.move(1, 1),
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolFiles: {
     path: "/chat/notes",

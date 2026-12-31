@@ -507,6 +507,50 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--mute);
 }
 
+/* A quick setting: what is picked and a line about it, in a button that opens more. */
+.tile {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 62px;
+  padding: 0 14px 0 12px;
+  text-align: left;
+  background: var(--well);
+  border: 0;
+  border-radius: 18px;
+
+  & > .icon {
+    flex: none;
+    color: var(--mute);
+  }
+}
+
+.tile-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: var(--disc);
+  border-radius: 50%;
+}
+
+.tile-says {
+  flex: 1;
+  min-width: 0;
+
+  & > .cut {
+    display: block;
+    font: 600 14px / 20px var(--font-sans);
+  }
+
+  & > .cut + .cut {
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
 /* Two views of one page, and what can be added at the end of the row. */
 .tabs-row {
   display: flex;
@@ -588,7 +632,7 @@ button.pick {
 }
 
 @media (hover: hover) {
-  .pick:hover {
+  :is(.pick, .tile:not(:disabled)):hover {
     background: var(--on);
   }
 }
@@ -1163,7 +1207,7 @@ figure.chart :is(td, thead th) {
 
 /* Motion, only for those who have not asked for less. */
 @media (prefers-reduced-motion: no-preference) {
-  :is(.btn, .cap, .icon-button, .segment, .pick, .tabs-tab) {
+  :is(.btn, .cap, .icon-button, .segment, .pick, .tile, .tabs-tab) {
     transition:
       background-color 0.16s ease,
       box-shadow 0.16s ease,
@@ -1173,7 +1217,7 @@ figure.chart :is(td, thead th) {
   }
 
   /* It gives way as it is pressed, not once it is let go. */
-  :is(.btn, .cap, .icon-button, .segment, .pick):not(:disabled, .waiting):active {
+  :is(.btn, .cap, .icon-button, .segment, .pick, .tile):not(:disabled, .waiting):active {
     scale: 0.985;
   }
 

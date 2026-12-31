@@ -368,6 +368,12 @@ export function MessageBox(props: { above?: ReactNode; children: ReactNode }) {
   );
 }
 
+/** Who answers, on the agent's own page, while that is open: the chat draws it, as it knows. */
+export function SeatPlace({ children }: { children: ReactNode }) {
+  const el = usePlace("seat");
+  return el ? createPortal(children, el) : null;
+}
+
 /** What stands at the end of the row of tabs, as the day that is read: on the frost. */
 export const RowEnd = ({ children }: { children: ReactNode }) => <Into slot="end">{children}</Into>;
 

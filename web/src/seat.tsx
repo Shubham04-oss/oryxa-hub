@@ -1,5 +1,5 @@
-// Who answers the next message, from the message box: the person's own Claude or Codex, or our cloud. Of
-// their own one it has the model, how long that thinks, where it works, and what is used of the plan.
+// Who answers the next message, from the message box and from the agent's page beside the chat: the person's
+// own Claude or Codex, or our cloud. Of their own one it has the model, how long that thinks, where it works, and what is used of the plan.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { useNavigate } from "@tanstack/react-router";
@@ -24,7 +24,7 @@ import {
 } from "./data/this-mac.ts";
 import { Popover } from "./menu.tsx";
 import { AppLogo, lineOf, ownApps, useLooks, useOwn } from "./own-app.tsx";
-import { Segments } from "./parts/controls.tsx";
+import { Segments, Tile } from "./parts/controls.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 const seats: Record<Seat, string> = {
@@ -60,10 +60,12 @@ export type SeatPickerProps = {
   onLike(app: App, like: Like): void;
   /** Our cloud answers in the place of one that is used up, until this time. */
   onLend(until: string | undefined): void;
+  /** It stands on the agent's own page, and says in its button how that one answers. */
+  onPage?: boolean;
 };
 
 export function SeatPicker(props: SeatPickerProps) {
-  const { mac, seat, work, likes } = props;
+  const { mac, seat, work, likes, onPage } = props;
   const looks = useLooks(mac);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -80,30 +82,42 @@ export function SeatPicker(props: SeatPickerProps) {
     now?.effort && `${effortName(now.effort)} effort`,
     app && canPickWork() && (work === "mac" ? "on this Mac" : "on the cloud computer"),
   ];
+  const label = `Who answers: ${says.filter(Boolean).join(", ")}`;
+  const name = model ?? seats[seat];
+  const onMac = work === "mac";
+  const how = now?.effort
+    ? `${effortName(now.effort)} effort`
+    : now?.now?.efforts.length && "Picks its effort";
+  const line = how
+    ? `${how}, ${onMac ? "this Mac" : "cloud"}`
+    : `Works ${onMac ? "on this Mac" : "in the cloud"}`;
   const offered = APPS.filter((one) => isOffered(one, shown, looks));
   return (
     <Popover
       label="Who answers"
-      side="top"
-      align="end"
       width={324}
-      anchor={() => wholeBox(button.current)}
-      offset={14}
+      {...(onPage
+        ? { side: "bottom" }
+        : { side: "top", align: "end", anchor: () => wholeBox(button.current), offset: 14 })}
       open={open}
       onOpenChange={(on) => {
         setOpen(on);
         if (on) setSeen(undefined);
       }}
       trigger={
-        <button
-          type="button"
-          ref={button}
-          className="composer-seat"
-          aria-label={`Who answers: ${says.filter(Boolean).join(", ")}`}
-        >
-          <AppLogo app={seat} size={16} />
-          <span className="composer-seat-name cut">{model ?? seats[seat]}</span>
-        </button>
+        onPage ? (
+          <Tile
+            icon={<AppLogo app={seat} size={18} />}
+            name={name}
+            line={seat === "cloud" ? "We pick the model" : line}
+            aria-label={label}
+          />
+        ) : (
+          <button type="button" ref={button} className="composer-seat" aria-label={label}>
+            <AppLogo app={seat} size={16} />
+            <span className="composer-seat-name cut">{name}</span>
+          </button>
+        )
       }
     >
       <Segments

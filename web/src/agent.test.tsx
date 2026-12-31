@@ -8,7 +8,7 @@ import { AgentsProvider, type AgentView } from "./agents.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { Timed } from "./data/schedules.ts";
 import { FrameView } from "./frame.tsx";
-import { PanelProvider } from "./panel.tsx";
+import { PanelProvider, SeatPlace } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 
 afterEach(() => {
@@ -78,7 +78,9 @@ async function open(
             chats={[]}
             onRetry={noop}
           >
-            <p>page</p>
+            <SeatPlace>
+              <button type="button">Who answers</button>
+            </SeatPlace>
           </FrameView>
         </PanelProvider>
       </AgentsProvider>
@@ -134,6 +136,13 @@ describe("its stamp", () => {
     await press("button", "Turn the stamp over");
     expect(back()).toEqual(["Leads Agent 0, Agent 1, Agent 2, Agent 3 and 36 more"]);
   });
+});
+
+it("who answers is drawn by the open chat, on this page alone", async () => {
+  await open();
+  expect(named("button", "Who answers")?.closest("aside")).not.toBeNull();
+  await turn();
+  expect(named("button", "Who answers")).toBeUndefined();
 });
 
 describe("its state, in words", () => {

@@ -124,7 +124,7 @@ import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
 import { NewChat } from "../new-chat.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
-import { Beside, MessageBox, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import { Beside, MessageBox, SeatPlace, useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
 import { bytesIn } from "../parts/file.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
@@ -1451,8 +1451,21 @@ export function Conversation(props: {
     };
   }, [pendingConnectKey]);
 
+  const seatPicker = (onPage: boolean) =>
+    mac && (
+      <SeatPicker
+        {...{ mac, seat, onPage, work: pick.work, likes: pick.likes ?? {} }}
+        onPick={pickSeat}
+        onLike={(app, like) =>
+          keep({ ...pickRef.current, likes: { ...pickRef.current.likes, [app]: like } })
+        }
+        onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
+      />
+    );
+
   return (
     <>
+      <SeatPlace>{seatPicker(true)}</SeatPlace>
       <ChatView
         name={other.name}
         whom={{
@@ -1539,21 +1552,7 @@ export function Conversation(props: {
             },
           );
         }}
-        seat={
-          mac && (
-            <SeatPicker
-              {...{ mac, seat, work: pick.work, likes: pick.likes ?? {} }}
-              onPick={pickSeat}
-              onLike={(app, like) =>
-                keep({
-                  ...pickRef.current,
-                  likes: { ...pickRef.current.likes, [app]: like },
-                })
-              }
-              onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
-            />
-          )
-        }
+        seat={seatPicker(false)}
         onOurCloud={() => {
           pickSeat("cloud");
           goOn(beforeSleep(last));
