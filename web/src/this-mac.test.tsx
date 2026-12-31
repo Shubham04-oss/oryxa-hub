@@ -129,6 +129,12 @@ describe("the quick ask shortcut", () => {
       el.textContent?.trim(),
     );
 
+  it("says what it opens, which is a new chat in an app without the small window", async () => {
+    expect((await show(bridge())).textContent).toContain("Opens a new chat from any app.");
+    const page = await show({ ...bridge(), menuBar: {} as ThisMac["menuBar"] });
+    expect(page.textContent).toContain("Opens a small window to ask in, from any app.");
+  });
+
   it("shows the one they have, and takes another", async () => {
     const mac = bridge();
     const page = await show(mac);
