@@ -197,6 +197,8 @@ export type Desk = {
   beside: Rect;
   /** Each card; while nothing is asked for they wait, unseen, a little further to the right. */
   cards: readonly Rect[];
+  /** The window is too low for all of them, so they go on under the end of their place, which scrolls. */
+  long: boolean;
   /** Not enough room for both: what comes in takes the place of the words. */
   one: boolean;
 };
@@ -238,17 +240,22 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
   );
   // "Hide" stands over a stack of cards.
   const from = top + (wide ? 0 : 38);
-  const until = one ? end : H - 40;
+  const middle = Math.round(H / 2) + 6;
+  // One sheet stands in the middle, as the cards do.
+  const until = one ? end : wide ? 2 * middle - top : H - 40;
   const at = ask.open ?? 0;
   const pic = Math.round((cw - 16) * (wide ? 0.456 : 0.405));
   const live = ask.live ? pic + 115 : 176;
   const first = at === 0 ? live : 176;
-  const strip = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
+  const fits = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
+  // A line and what is said about it need 48, and the gap 6.
+  const long = first > until - from || fits < 54;
+  const strip = long ? 72 : fits;
   const thin = strip >= 60 ? 8 : 6;
   const total = first + Math.max(0, n - 1) * strip;
-  const y0 = clamp(from, Math.round(H / 2) + 6 - total / 2, until - total);
+  const y0 = clamp(from, middle - total / 2, until - total);
   const desk: Desk = {
-    ...{ titleX: x + (size === "tiny" ? 16 : 44) + (x > 8 ? 0 : spare), one },
+    ...{ titleX: x + (size === "tiny" ? 16 : 44) + (x > 8 ? 0 : spare), one, long },
     words: { x: bx + 10, w: hw, bottom: H - end, room: end - top, size: size1 },
     beside: { x: besideX, y: from, w: cw, h: until - from },
     cards: Array.from({ length: n }, (_, i) => ({
