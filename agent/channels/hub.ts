@@ -28,7 +28,7 @@ const shared = sharedChatHandlers(settings, openTo);
  */
 export async function warmScheduleDeliver(
   request: Request,
-  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from">,
+  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from" | "attachSession">,
 ): Promise<Response> {
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (!isValidWarmRequest(request, context.requestIp)) {
@@ -37,7 +37,7 @@ export async function warmScheduleDeliver(
       headers,
     });
   }
-  keepChannel(context.from);
+  keepChannel(context);
   const auth = {
     authenticator: "hub-scheduler-warm",
     principalType: "service" as const,

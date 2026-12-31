@@ -1,13 +1,14 @@
 // A reminder: words that the person chose, posted into a chat of its own by the hub
 // (agent/schedules/reminder.ts). No model runs for it, and nobody's Mac has to be there. A task
 // (agent/schedules/task.ts) has such a chat too.
-import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
+import type { RouteHandlerArgs } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
 import type { Person } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { hasPaused, remindOnMac } from "#lib/mac-link.ts";
+import { sessionAt } from "#lib/main-chat.ts";
 import { isInQuietHours, lateSince, localDateInTimeZone } from "#lib/scheduler.ts";
 import { REMINDER } from "#lib/session-view.ts";
 
@@ -46,16 +47,10 @@ export async function scheduleChat(
     agent: string | null;
   },
 ) {
-  const chatAt = async (address: string) => {
-    const there = from(address);
-    const { session } = await there.create({ auth }).catch(async (error) => {
-      // Its chat is from before eve was upgraded, and takes nothing more: it goes on in a new one.
-      if (!SessionStrandedError.is(error)) throw error;
-      await there.end();
-      return there.create({ auth });
-    });
-    return { there, session };
-  };
+  const chatAt = async (address: string) => ({
+    there: from(address),
+    session: await sessionAt(from, address, auth),
+  });
   const address = `${one.kind}:${one.schedule}`;
   let chat = await chatAt(address);
   const tick = [one.schedule, one.execution];
