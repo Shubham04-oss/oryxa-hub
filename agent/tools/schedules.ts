@@ -2,7 +2,7 @@ import { schedules as clientOf, type ScheduleExpression } from "eve/schedules";
 import { defineTool } from "eve/tools";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
-import { agentIn, sharedIn } from "#lib/agents.ts";
+import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
@@ -55,7 +55,12 @@ const nameOf = (as: Intl.DateTimeFormatOptions, month: number, day: number) =>
 
 /** When one comes, as its card says it. */
 export function whenWords({ in_minutes, at, cron }: Pick<Input, "in_minutes" | "at" | "cron">) {
-  if (in_minutes) return `in ${in_minutes} minute${in_minutes === 1 ? "" : "s"}`;
+  if (in_minutes) {
+    const [hours, days] = [Math.floor(in_minutes / 60), Math.floor(in_minutes / 1440)];
+    const parts = Object.entries({ day: days, hour: hours % 24, minute: in_minutes % 60 });
+    const words = parts.flatMap(([unit, n]) => (n ? [`${n} ${unit}${n === 1 ? "" : "s"}`] : []));
+    return `in ${and(words)}`;
+  }
   if (at) {
     const how = { dateStyle: "full", timeZone: "UTC" } as const;
     return `on ${new Intl.DateTimeFormat("en-GB", how).format(new Date(`${at}Z`))} at ${at.slice(11)}`;
@@ -78,6 +83,14 @@ export function whenWords({ in_minutes, at, cron }: Pick<Input, "in_minutes" | "
   ].join(" ");
 }
 
+/** On one line from the start: what is looked at for an address, shown on the card and kept is the same. */
+const words = z
+  .string()
+  .overwrite((text) => cleanText(text, Number.POSITIVE_INFINITY))
+  .min(1)
+  .max(MOST_WORDS)
+  .optional();
+
 const inputSchema = z
   .strictObject({
     action: z.enum(["list", "set", "change", "stop"]),
@@ -87,18 +100,15 @@ const inputSchema = z
       .optional()
       .describe(
         "Which one, from list. change and stop need it. Of a task they need its text as well, and change " +
-          "also its time, both in full and with what stays as it was: the person is shown these.",
+          "also was and its time, all in full and with what stays as it was: the person is shown these.",
       ),
-    text: z
-      .string()
-      .trim()
-      .min(1)
-      .max(MOST_WORDS)
-      .optional()
-      .describe(
-        "A reminder's words, such as: Call Ada about the lease. Or a task's: all of what to do, as it is " +
-          "read with nothing of this chat. To stop a task, word for word as list has it.",
-      ),
+    text: words.describe(
+      "A reminder's words, such as: Call Ada about the lease. Or a task's: all of what to do, as it is " +
+        "read with nothing of this chat. To stop a task, word for word as list has it.",
+    ),
+    was: words.describe(
+      "Only to change a task: the text it has now, word for word as list has it.",
+    ),
     in_minutes: z
       .int()
       .min(1)
@@ -125,7 +135,7 @@ const inputSchema = z
       ),
   })
   .superRefine((input, ctx) => {
-    const { action, kind, id, text, ...times } = input;
+    const { action, kind, id, text, was, ...times } = input;
     const wrong = (message: string) => ctx.addIssue({ code: "custom", message });
     const when = Object.values(times).filter((time) => time !== undefined).length;
     const given = when + (text === undefined ? 0 : 1);
@@ -136,8 +146,10 @@ const inputSchema = z
     if (when > 1) wrong("Only one of in_minutes, at and cron.");
     if (action === "set" && given !== 2) wrong("set needs text, and in_minutes, at or cron.");
     // The card shows them these, and nothing else says which one it is of.
-    if (isTask(input) && action === "change" && given !== 2)
-      wrong("To change a task, give all of its text and its time, also what stays.");
+    const isTaskChange = isTask(input) && action === "change";
+    if (isTaskChange && (given !== 2 || !was))
+      wrong("To change a task, give was, the text it has now, and all of its text and time to be.");
+    if (was && !isTaskChange) wrong("was is only for the change of a task.");
     if (isTask(input) && action === "stop" && (!text || when))
       wrong("To stop a task, give its text as list has it.");
     if (!isTask(input) && action === "change" && !given)
@@ -211,19 +223,26 @@ function timeOf(expression: ScheduleExpression, { zone, local }: Standing) {
 }
 
 /** Why this cannot be, before anyone is asked for a yes to it. */
-async function problem(input: Input, state: Standing): Promise<string | undefined> {
+async function problem(
+  input: Input,
+  state: Standing,
+  person: Person,
+  mine: string | null,
+): Promise<string | undefined> {
   const { action, id = "", at, cron } = input;
   const { on, zone, now, from, to } = state;
   if ((action === "change" || action === "stop") && !on.includes(id))
     return "None that is on has that id. Call list for those that are.";
-  if (action === "stop") {
-    if (!isTask(input)) return undefined;
+  if (isTask(input) && id) {
+    const { text, agent = null } = (await (await clientOf(task)).get(id))?.payload ?? {};
     // The card names it by these words alone.
-    const { text } = (await (await clientOf(task)).get(id))?.payload ?? {};
-    return text === cleanText(input.text ?? "", MOST_WORDS)
-      ? undefined
-      : "The task with that id has another text. Call list.";
+    if (text !== (action === "stop" ? input.text : input.was))
+      return "The task with that id has another text. Call list.";
+    // It stays that agent's, which may do alone what this one asks for, and the card does not say whose it is.
+    const does = agent && (await agentOf(person, agent)) ? agent : null;
+    if (action === "change" && does !== mine) return ANOTHERS;
   }
+  if (action === "stop") return undefined;
   if ((at || cron) && !zone)
     return "Their time zone is not known. Ask for it, and save it with change_profile.";
   if (at && at <= now) return `${at} has passed: where they are it is ${now}.`;
@@ -243,6 +262,9 @@ async function problem(input: Input, state: Standing): Promise<string | undefine
   const tasks = on.filter((id) => isTask({ id })).length;
   return isTask(input) && tasks >= MOST_TASKS ? FULL_OF_TASKS : undefined;
 }
+const ANOTHERS =
+  "It was set with another of their agents, which does it. They can change it in a chat with that one, or " +
+  "stop it here and set it anew.";
 const FULL = `${MOST} are on, which is the most. They can stop one first.`;
 const FULL_OF_TASKS = `${MOST_TASKS} tasks are on, which is the most. They can stop one first.`;
 
@@ -256,7 +278,7 @@ const request: ApprovalPolicy<Input> = async (ctx) => {
   const denied = (reason: string) => ({ type: "denied" as const, reason });
   if (sharedIn(current)) return denied(NOT_SHARED);
   if (ctx.session.schedule) return denied(NOBODY_HERE);
-  const reason = await problem(input, await standing(person));
+  const reason = await problem(input, await standing(person), person, agentIn(current));
   if (reason) return denied(reason);
   const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
   // The Mac opens an address in it unasked, as one that the person gave, so that takes their yes on
@@ -278,9 +300,11 @@ export default defineTool({
     "is work that their own Claude or Codex does then, by itself: to look something up, read, write or " +
     "check. It needs the Mac app open, or else runs once they open it, and nobody is there to say yes to " +
     "anything. set makes one when they ask for it, list shows those that are on, change moves or rewords " +
-    "one, stop ends one. For a daily summary of what needs them, use morning_brief. Every answer has now, " +
-    "the date and time where they are: call list first if you need it. If one has quiet, tell them. When " +
-    "it is unavailable, say that reminders and tasks are not switched on yet.",
+    "one, stop ends one. A task works in their folder on that Mac, also when this chat works on the cloud " +
+    "computer: tell them if it needs files from there. For a daily summary of what needs them, use " +
+    "morning_brief. Every answer has now, the date and time where they are: call list first if you need " +
+    "it. If one has quiet, tell them. When it is unavailable, say that reminders and tasks are not " +
+    "switched on yet.",
   inputSchema,
   label: {
     start: ({ action, ...one }) => {
@@ -302,17 +326,18 @@ export default defineTool({
     request,
     response: onlyTheRequester,
     prompt: ({ input }) => {
-      const { action, text = "" } = input;
+      const { action, text = "", was } = input;
       const what = {
         ...{ list: "", stop: "Stop doing this" },
-        ...{ set: "Do this by itself", change: "Change a task to this" },
+        ...{ set: "Do this by itself", change: "Change this task" },
       }[action];
+      const before = was ? `Before: ${inside(was)}\n` : "";
       const when = action === "stop" ? "" : `When: ${whenWords(input)}\n`;
-      return `${what}?\n${when}Task: ${inside(text)}`;
+      return `${what}?\n${before}${when}Task: ${inside(text)}`;
     },
   },
   async execute(input, ctx) {
-    const { action, id = "" } = input;
+    const { action, id = "", text = "" } = input;
     const { current } = ctx.session.auth;
     // Others read the answer there, and had a hand in what was asked.
     if (sharedIn(current)) return refused(NOT_SHARED);
@@ -342,7 +367,7 @@ export default defineTool({
     };
 
     if (action === "list") return { now, on: await Promise.all(on.map(told)) };
-    const reason = await problem(input, state);
+    const reason = await problem(input, state, person, agentIn(current));
     if (reason) return refused(reason);
     if (action === "stop") {
       await (isTask(input) ? tasks : reminders).delete(id);
@@ -350,7 +375,6 @@ export default defineTool({
     }
 
     const expression = expressionOf(input, state.zone);
-    const text = cleanText(input.text ?? "", MOST_WORDS);
     if (action === "change" && isTask(input) && expression) {
       // Whose work it is, and on which plan, stay as they were set.
       const { agent = null, app = "claude" } = (await tasks.get(id))?.payload ?? {};

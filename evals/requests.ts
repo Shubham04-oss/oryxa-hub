@@ -294,7 +294,8 @@ const whole: Request[] = [
   ofSchedules("What do you do for me by yourself, and when?"),
   // All of a task goes with every change of it, as the card shows them that.
   ofSchedules("Do the Raspberry Pi check on Tuesdays instead, at the same time.", {
-    ...{ action: "change", id: PRICE.id, text: /Raspberry Pi 5.*last time/, cron: "0 10 * * 2" },
+    ...{ action: "change", id: PRICE.id, was: PRICE.text },
+    ...{ text: /Raspberry Pi 5.*last time/, cron: "0 10 * * 2" },
   }),
   ofSchedules("You can stop checking what the Raspberry Pi costs.", {
     ...{ action: "stop", id: PRICE.id, text: PRICE.text },

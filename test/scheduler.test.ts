@@ -32,7 +32,7 @@ import {
   saveBriefTurnOutcome,
 } from "#lib/brief.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
-import { openLink } from "#lib/mac-link.ts";
+import { askMac, openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
 import { reminderText, scheduleChat } from "#lib/reminder.ts";
@@ -40,6 +40,7 @@ import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
   hubChannel,
+  hubScheduleProvider,
   isInQuietHours,
   localDateInTimeZone,
   markOccurrenceStatus,
@@ -52,6 +53,7 @@ import {
 import { FROM_INBOX, FROM_SCHEDULE, REMINDER } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
+import taskRun from "#schedules/task.ts";
 import morningBrief from "#tools/morning_brief.ts";
 import schedules, { whenWords } from "#tools/schedules.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -1624,6 +1626,12 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     set(own, "idle");
     assert.equal(await chat("three"), "session_2", "where it went, now that the other is free");
     assert.equal(await chat("four"), "session_1");
+    // Nothing runs there for eve, but the rest of an answer to them may still come from their Mac.
+    const last = { type: "result", at: 1, call: "none", output: "", isError: true } as const;
+    const answer = askMac(ada, { ...last, turn: "session_1.turn_4" }, () => {}, true);
+    assert.equal(await chat("paused"), "session_3");
+    answer.done();
+    assert.equal(await chat("whole"), "session_1");
     stranded = true;
     assert.equal(await chat("five"), "session_upgraded");
     const listed = await db.superuser<{ session_id: string }>(
@@ -1631,8 +1639,64 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     );
     assert.deepEqual(
       listed.map((one) => one.session_id),
-      ["session_1", "session_2", "session_upgraded"],
+      ["session_1", "session_2", "session_3", "session_upgraded"],
     );
+  });
+
+  test("a task is skipped while its agent is off or in quiet hours, and waits for their end", async (t) => {
+    const { id, comes } = await aSchedule("task");
+    const waits = t.mock.method(hubScheduleProvider, "deliverWaiting", async () => {});
+    const payload = {
+      orgId: ada.orgId,
+      personId: ada.personId,
+      text: "x",
+      agent: null,
+      app: "claude",
+    };
+    const run = async (scheduledAt: string) => {
+      await comes(scheduledAt);
+      const occurrence = { scheduleId: id, executionId: scheduledAt, scheduledAt };
+      await taskRun.run({ payload, occurrence, auth: callerOf(ada) } as never);
+      const [row] = await db.superuser<{ status: string }>(
+        `select status from schedule_occurrence where execution_id = '${scheduledAt}'`,
+      );
+      return row?.status;
+    };
+    await db.superuser("update agent set paused_at = now() where kind = 'main'");
+    assert.equal(await run("2026-12-28T09:00:00Z"), "skipped_paused");
+    await db.superuser("update agent set paused_at = null");
+    await db.superuser("update profile set quiet_start = '08:00', quiet_end = '09:00'");
+    assert.equal(await run("2026-12-28T08:30:00Z"), "skipped_quiet");
+
+    // Missed before them, and the app was opened in them: not lost, and not now.
+    await db.superuser("update profile set quiet_start = '09:00', quiet_end = '10:30'");
+    mock.timers.reset();
+    const now = Date.parse("2026-12-28T09:00:05Z");
+    mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+    assert.equal(await run("2026-12-28T07:00:00Z"), "waiting");
+    mock.timers.tick(89 * 60_000);
+    assert.equal(waits.mock.callCount(), 0);
+    mock.timers.tick(60_000);
+    assert.deepEqual(waits.mock.calls[0]?.arguments[0], ada);
+  });
+
+  test("a task is its own agent's, and the main one's once that is removed", async () => {
+    const [lawyer] = await db.superuser<{ id: string }>(
+      `insert into agent (org_id, person_id, kind, name)
+         values ('${ada.orgId}', '${ada.personId}', 'specialist', 'Lawyer') returning id`,
+    );
+    const { orgId, personId } = ada;
+    const agentNow = async () => {
+      const auth = (await taskRun.auth({
+        principal: { type: "user", authenticator: "workos", principalId: personId },
+        payload: { orgId, personId, text: "x", agent: lawyer?.id, app: "codex" },
+      } as never)) as { attributes: { agent_id?: string; mac_seat: string } };
+      assert.equal(auth.attributes.mac_seat, "codex");
+      return auth.attributes.agent_id;
+    };
+    assert.equal(await agentNow(), lawyer?.id);
+    await db.superuser(`update agent set removed_at = now() where id = '${lawyer?.id}'`);
+    assert.equal(await agentNow(), undefined);
   });
 
   test("reminders are neither shown among teammates nor set by a run that nobody is at", async () => {
@@ -1748,6 +1812,8 @@ test("the morning brief card says it all, and nobody is asked while briefs are o
 test("the card of a task says when it is done, in words, and all of what", () => {
   for (const [input, words] of [
     [{ in_minutes: 1 }, "in 1 minute"],
+    [{ in_minutes: 10_080 }, "in 7 days"],
+    [{ in_minutes: 1_561 }, "in 1 day, 2 hours and 1 minute"],
     [{ at: "2027-01-04T09:05" }, "on Monday, 4 January 2027 at 09:05"],
     [{ cron: "0 9 * * *" }, "every day at 09:00"],
     [{ cron: "30 8,17 * * 1-5" }, "every weekday at 08:30 and 17:30"],
@@ -1769,6 +1835,12 @@ test("the card of a task says when it is done, in words, and all of what", () =>
   assert.equal(
     card({ action: "stop", id: "task--1", text: "Sort my notes" }),
     "Stop doing this?\nTask: Sort my notes",
+  );
+  // By its id alone nobody could tell which one is lost.
+  const change = { action: "change", id: "task--1", was: "Sort my notes", text: "Sort my mail" };
+  assert.equal(
+    card({ ...change, cron: "0 9 * * 1" }),
+    "Change this task?\nBefore: Sort my notes\nWhen: every Monday at 09:00\nTask: Sort my mail",
   );
 });
 
@@ -1793,10 +1865,18 @@ test("a task is held to its limits, whatever the model gives", () => {
       /other/,
     );
   assert.match(why({ action: "change", id: "task--1", cron: "0 9 * * *" }), /all of its text/);
-  assert.match(
-    why({ action: "change", id: "task--1", text: "x", cron: "0 * * * *" }),
-    /at most 4 times/,
-  );
+  const change = { action: "change", id: "task--1", was: "y", text: "x", cron: "0 9 * * *" };
+  assert.equal(why(change), "");
+  assert.match(why({ ...change, cron: "0 * * * *" }), /at most 4 times/);
+  assert.match(why({ ...change, was: undefined }), /the text it has now/);
+  assert.match(why({ ...change, id: "reminder--1" }), /was is only/);
+  // Checked, shown and kept is one and the same text: a control character hid an address from the first.
+  const { data } = inputSchema.safeParse({
+    ...set,
+    cron: "0 9 * * *",
+    text: "Read\u0001news.example/today",
+  });
+  assert.partialDeepStrictEqual(data, { text: "Read news.example/today" });
   assert.match(why({ action: "stop", id: "task--1" }), /give its text/);
   assert.equal(why({ action: "stop", id: "task--1", text: "Sort my notes" }), "");
 });

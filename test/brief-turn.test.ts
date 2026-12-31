@@ -893,6 +893,19 @@ describe("a morning brief", needsDatabase, () => {
     assert.equal((await schedules({ action: "list" })).on.length, 10);
     assert.match((await schedules(daily)).reason ?? "", /10 tasks are on/);
     assert.equal((await schedules({ ...daily, kind: "reminder" })).status, "on");
+    // A change overwrites one, so that has to be the one meant. Nor does it put words to another agent's work,
+    // which may do alone what this one may not.
+    const moved = { action: "change", id: set.id, was: "Sort my notes", text: "Sort my notes" };
+    const later = { ...moved, cron: "0 13 * * *" };
+    assert.match((await schedules({ ...later, was: "Sort my mail" })).reason ?? "", /another text/);
+    await db.superuser(
+      `update schedule set payload = jsonb_set(payload, '{input,agent}', '"${helper?.id}"')
+        where name = '${set.id}'`,
+    );
+    assert.match((await schedules(later)).reason ?? "", /another of their agents/);
+    // One that is removed leaves its tasks to the main one.
+    await db.superuser(`update agent set removed_at = now() where id = '${helper?.id}'`);
+    assert.partialDeepStrictEqual((await schedules(later)).one, { cron: "0 13 * * *" });
     // To stop one they are shown its words, so those have to be right.
     const stop1 = { action: "stop", id: set.id };
     assert.match(
@@ -900,5 +913,17 @@ describe("a morning brief", needsDatabase, () => {
       /another text/,
     );
     assert.equal((await schedules({ ...stop1, text: "Sort my notes" })).status, "off");
+    // A page may have made up an address, and hidden it from the look for one. Nobody says yes to it here.
+    await db.superuser("delete from inbox_item");
+    const hidden = schedules({ ...daily, text: "Read\u007fnews.example/today" });
+    const opens = await until("a card for the address", async () => {
+      const inbox = await fetch(`${url}/eve/v1/hub/inbox`, { headers });
+      return ((await inbox.json()) as { open: { id: string; prompt: string }[] }).open[0];
+    });
+    assert.match(opens.prompt, /Task: Read news\.example\/today$/);
+    await fetch(`${url}/eve/v1/hub/inbox/${opens.id}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ optionId: "deny" }) },
+    });
+    await hidden;
   });
 });

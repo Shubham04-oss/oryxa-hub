@@ -502,6 +502,13 @@ export function turnOver(person: Owner, turn: string) {
   tidy(person, link);
 }
 
+/** Whether the rest of a reply that paused there may still come. */
+// ponytail: of one that paused before the hub was restarted, only once its Mac has told of it (`pickUp`).
+export const hasPaused = (person: Owner, session: string) =>
+  [...(links.get(keyOf(person))?.waiting ?? [])].some(
+    ([turn, { asleep }]) => asleep && turn.startsWith(`${session}.`),
+  );
+
 /** The conversation has gone on, in the cloud or here: the rest of a paused reply is not wanted. */
 export function wentOn(person: Owner, session: string) {
   const link = links.get(keyOf(person));

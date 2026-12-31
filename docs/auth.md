@@ -319,8 +319,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
-  `send` calls even on `do_anything`), instructing the agent to mention what needs approval in the
-  brief instead **(call)**. It runs on the person's own Claude, while their Mac app is open, and never
+  `send` calls even on `do_anything`), instructing the agent to say in its answer what needs
+  approval instead **(call)**. It runs on the person's own Claude, while their Mac app is open, and never
   on the cloud's model, which nothing reaches without their own click: the schedule's `auth` writes
   `mac_seat: claude`, and it waits while no Mac is on the line ([design.md](design.md), section 8). The
   Mac is told that nobody is there (`alone`), so whatever its agent asks is a no at once. The brief's
@@ -334,7 +334,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - A task is work that later runs as the person's own words, with nobody there, so to set, change or stop one
   follows the level like any change (`request` in `agent/tools/schedules.ts`). As with a brief's focus, one
   with a web address takes their yes on `do_anything` too. The card names a task by its text, which has to be
-  the real one: the hub refuses a stop with another before it asks. The run itself can do no more than a
+  the real one: the hub refuses to stop or change it with another before it asks. Nor does an agent change
+  what another one does, which may do alone what this one asks for. The run itself can do no more than a
   brief's. Its `auth` has the `mac_seat` and the agent that the hub wrote down as it was set, never what the
   model said, and that agent's own level holds. A scheduled run sets, changes and stops none.
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only

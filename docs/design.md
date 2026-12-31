@@ -596,14 +596,21 @@ person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The sam
 - **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. And as the agent it
   was set with. A removed agent's go to the main one, as its chats do; one that is off does none.
 - **It takes a yes** as any change does: on "ask first" to set, change or stop one, and with a web address in
-  it always ([auth.md](auth.md), section 3.4). The card shows all of its text and its time in words, so a
-  change of one brings both, and to stop one the agent has to have its text right.
+  it always ([auth.md](auth.md), section 3.4). The card shows all of its text and its time in words. A
+  change brings both, and the text from before: that has to be right, as for a stop, and the card shows it too.
+- **Only the agent that does it changes it (call).** Another one may ask for a yes where that one asks for
+  none, and the card would not say so. Any of them can stop it.
+- **It works on the Mac,** in the folder the person chose there, also when it was set in a chat that works on
+  the cloud computer. The tool has the agent say so.
 - **The hub holds the limits:** 10 of the 20, and at most 4 times a day.
 - **Not in quiet hours.** One cannot be set for a time in them, and one that comes in them, as they were
   changed later, is `skipped_quiet`.
 - **Missed, it runs once** when the app opens, however many times it was due, and says when that was. Unlike a
   brief it is not only for its own day. Opened in quiet hours, it waits for their end.
 - **Its chat is told as done** however short the turn was, as nobody was there to see it.
+- **Never into a chat with a paused answer (call).** It would cut that answer off, so it comes in a new one.
+- **A known limit:** one that is cut short as the Mac falls asleep goes on when it wakes, for a day. After
+  that its chat ends on "Your Mac is asleep.", with no dot and no notification.
 
 It is sent to the chat's address and not to its session, as eve takes only the first for scheduled work: the
 approvals and `alone` go by that. What the person writes there later is no scheduled work, and they are asked

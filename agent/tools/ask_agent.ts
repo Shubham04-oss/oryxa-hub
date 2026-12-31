@@ -32,7 +32,7 @@ const request: ApprovalPolicy<Work> = async ({ session, toolInput }) => {
     return denied("Only their main agent can do this, in a chat of their own with it.");
   }
   if (session.schedule !== undefined) {
-    return denied("A scheduled run cannot give another agent work; say so in the brief.");
+    return denied("A scheduled run cannot give another agent work; say so in your answer.");
   }
   const agents = await agentsOf(person);
   const one = meantAgent(agents, toolInput ?? {});
