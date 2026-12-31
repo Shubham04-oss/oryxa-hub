@@ -5,7 +5,9 @@ import { refuse } from "#lib/auth-routes.ts";
 import { type BriefItem, briefConversationId } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { openItems } from "#lib/inbox.ts";
+import { isOnLine } from "#lib/mac-link.ts";
 import {
+  isInQuietHours,
   isQuietAt,
   localDateInTimeZone,
   schedulerFromEnv,
@@ -14,22 +16,29 @@ import {
 
 /**
  * When the person's morning brief comes and what it looks at first, as agent/tools/morning_brief.ts
- * set it, and why it would be skipped then, as agent/schedules/brief.ts does; null for never.
+ * set it, why it would be skipped then, as agent/schedules/brief.ts does, and whether today's waits for
+ * their Mac app; null for never.
  */
-async function briefSchedule(query: Query) {
+async function briefSchedule(person: Person, query: Query) {
   const [row] = await query<{
     expression: string;
     focus: string | null;
     off: boolean;
     quiet_start: string | null;
     quiet_end: string | null;
+    time_zone: string;
+    last_at: Date | null;
+    last_status: string | null;
   }>(
     `select s.expression, s.payload #>> '{envelope,payload,focus}' as focus,
+            s.time_zone, o.scheduled_at as last_at, o.status as last_status,
             exists (select 1 from agent where kind = 'main' and removed_at is null
                                           and paused_at is not null) as off,
             to_char(pr.quiet_start, 'HH24:MI') as quiet_start,
             to_char(pr.quiet_end, 'HH24:MI') as quiet_end
        from schedule s left join profile pr on pr.person_id = s.person_id
+            left join lateral (select scheduled_at, status from schedule_occurrence
+                                where schedule_id = s.id order by scheduled_at desc limit 1) o on true
       where s.collection = 'brief' and s.state = 'active' and s.removed_at is null
       order by s.created_at limit 1`,
   );
@@ -39,11 +48,20 @@ async function briefSchedule(query: Query) {
   const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
   const quiet = isQuietAt(time, row.quiet_start, row.quiet_end) && "quiet";
   const skipped = row.off ? "off" : quiet;
+  const day = (at: Date) => localDateInTimeZone(at, row.time_zone);
+  // A Mac that is there gets it within the minute. In their quiet hours one that opens would drop it.
+  const waits =
+    row.last_status === "waiting" &&
+    row.last_at !== null &&
+    day(row.last_at) === day(new Date()) &&
+    !isInQuietHours(new Date(), row.time_zone, row.quiet_start, row.quiet_end) &&
+    !isOnLine(person);
   return {
     time,
     days: days === "*" ? null : days.split(",").map(Number),
     ...(row.focus && { focus: row.focus }),
     ...(skipped && { skipped }),
+    ...(waits && { waits }),
   };
 }
 
@@ -80,7 +98,7 @@ export const todayOf = (person: Person) =>
       "select conversation_id, items from brief where brief_date = $1::date",
       [localDateInTimeZone(new Date(), me?.time_zone)],
     );
-    const schedule = schedulerFromEnv() ? await briefSchedule(query) : "unavailable";
+    const schedule = schedulerFromEnv() ? await briefSchedule(person, query) : "unavailable";
     const finished = await query<{ id: string; title: string; summary: string; at: Date }>(
       `select id, title, last_summary as summary, turn_updated_at as at from conversation
         where kind = 'chat' and last_summary <> '' and turn_updated_at > now() - interval '7 days'
@@ -105,7 +123,7 @@ export async function saveBrief(
   invokeTool: RouteHandlerArgs["invokeTool"],
 ): Promise<void> {
   if (!schedulerFromEnv()) throw refuse(404, "not_configured", "Briefs are not switched on.");
-  const current = await transaction(person, briefSchedule);
+  const current = await transaction(person, (query) => briefSchedule(person, query));
   // The tool takes no days for every day, and only the time was changed here.
   const days = current?.days ? { days: current.days } : {};
   const input = time === null ? { action: "stop" } : { action: "set", time, ...days };

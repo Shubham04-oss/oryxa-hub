@@ -1141,6 +1141,46 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual([ran, await statuses()], [1, ["skipped_missed", "dispatched"]]);
   });
 
+  test("an older brief never comes after the newer one", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    const ran: string[] = [];
+    provider.bindDeliver("brief", async ({ occurrence }) => void ran.push(occurrence.scheduledAt));
+    const at = await briefAtNine(provider);
+    const [older, newer] = [at("2026-12-28T09:00:00Z"), at("2026-12-28T10:00:00Z")];
+    await provider.processTick(older);
+    await provider.processTick(newer);
+    const were = (status: string, ago: string) =>
+      db.superuser(
+        `update schedule_occurrence set status = '${status}', updated_at = now() - interval '${ago}'
+          where execution_id = 'tick:${older.scheduledAt}'`,
+      );
+    ran.length = 0;
+    // It waited, or a hub died with it, and the hour was moved meanwhile.
+    for (const status of ["waiting", "claimed"]) {
+      await were(status, "2 minutes");
+      await provider.deliverWaiting(ada);
+      assert.deepEqual([ran, await statuses()], [[], ["skipped_missed", "dispatched"]], status);
+    }
+    // Another hub is at it right now: that one is left alone.
+    await were("claimed", "1 second");
+    await provider.deliverWaiting(ada, 1);
+    assert.deepEqual([ran, await statuses()], [[], ["claimed", "dispatched"]]);
+  });
+
+  test("a database that is away uses up none of the tries", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null, againMs: 10 });
+    const at = await briefAtNine(provider);
+    provider.bindDeliver("brief", async () => {});
+    await provider.processTick(at("2026-12-28T09:00:00Z"));
+    await db.superuser("update schedule_occurrence set status = 'waiting'");
+    await db.superuser("alter table schedule_occurrence rename to away");
+    await provider.deliverWaiting(ada);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await db.superuser("alter table away rename to schedule_occurrence");
+    await until("dispatched");
+    assert.deepEqual(await statuses(), ["dispatched"]);
+  });
+
   test("a brief whose turn failed at once is not marked as gone out", async () => {
     const provider = new EventBridgeScheduleProvider({ settings: null });
     const name = `morning-brief--${randomUUID()}`;

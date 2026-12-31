@@ -581,6 +581,7 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
     // A blank thought resets the AI SDK's clock, and eve keeps none that is only blank.
     stillHere: () => write("reasoning", " "),
     last: () => last,
+    isSilent: () => empty,
     isRunning: (step: string) => steps.has(step),
     hear(event: Exclude<Up, { type: "end" }>) {
       if (event.type === "text") return write("text", event.text);
@@ -666,14 +667,16 @@ const unspaced = (text: string) => text.replace(/\s+/g, "");
 
 /**
  * Hears the rest of a reply that paused, and posts it once, whole. Out here, so that a day's wait
- * keeps nothing of the turn that is over. `had` is what the chat already has of it, where the Mac
- * tells all of it again: the hub that counted its events is gone.
+ * keeps nothing of the turn that is over. `silent` is whether it had no words yet since its last step, and
+ * `had` what the chat already has of it, where the Mac tells all of it again: the hub that counted its
+ * events is gone.
  */
 function restOf(
   { person, app, session, turn }: Pick<Sitting, "person" | "app" | "session" | "turn">,
   mac: Asking,
   untold: boolean,
   last: keyof typeof LAST,
+  silent: boolean,
   had = "",
 ) {
   let said = "";
@@ -699,7 +702,7 @@ function restOf(
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
     const whole = [text, end || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
-    mac.rest({ session, turn, app, text: whole, broke: words !== "" });
+    mac.rest({ session, turn, app, text: whole, broke: words !== "" || silent });
   };
   // ponytail: its steps are not shown, and its questions are words and no card, since eve's
   // `reply()` posts text alone.
@@ -711,6 +714,7 @@ function restOf(
     if (event.type === "lost") return post(OTHER_MAC);
     if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
     untold = false;
+    silent = event.type === "text" ? silent && !event.text.trim() : event.type !== "ask";
     if (event.type === "text") add(event.text);
     else if (event.type === "ask") add(event.text, `\n\n${event.text}\n\n`);
     // What it did parts what it said before from what it says after.
@@ -762,7 +766,14 @@ export async function pickUp(
   const step = { type: "result", turn: name, at, call: "none", output: "", isError: true } as const;
   const mac = askMac(person, step, () => {}, true);
   const had = told.slice(0, told.lastIndexOf(ASLEEP));
-  restOf({ person, app, session, turn }, mac, told.endsWith(MAY_HAVE_RUN), "done", had);
+  restOf(
+    { person, app, session, turn },
+    mac,
+    told.endsWith(MAY_HAVE_RUN),
+    "done",
+    !had.trim(),
+    had,
+  );
   return true;
 }
 
@@ -859,8 +870,9 @@ export function macModel(seat: Sitting) {
           listen();
           if (event.type === "lost") return close(OTHER_MAC);
           if (event.type === "asleep") {
+            const silent = reply.isSilent();
             close(ASLEEP, true);
-            return restOf(seat, mac, untold, reply.last());
+            return restOf(seat, mac, untold, reply.last(), silent);
           }
           if (event.type === "end") {
             mac.done();

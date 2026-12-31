@@ -25,8 +25,9 @@ resource "aws_sqs_queue" "schedules" {
   fifo_queue                  = true
   content_based_deduplication = true
   visibility_timeout_seconds  = 120
-  # A brief hours late is no use: after an outage the old ones lapse, and `schedules_waiting` has said so.
-  message_retention_seconds = 10800
+  # Longer than a hub that is down over a weekend, which `schedules_waiting` tells of. The hub itself drops
+  # a brief whose day is over; what is due whenever it comes, as a reminder will be, must not be lost here.
+  message_retention_seconds = 345600
   sqs_managed_sse_enabled   = true
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.schedules_dead[0].arn

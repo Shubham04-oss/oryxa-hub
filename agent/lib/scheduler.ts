@@ -1263,7 +1263,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
    */
   async deliverWaiting(person: Person, tries = TRIES): Promise<void> {
     const scope = { orgId: person.orgId, personId: person.personId };
-    let again = false;
+    let [again, left] = [false, tries - 1];
     const failed = (error: unknown, id?: string) => {
       again = true;
       if (error instanceof TickHeld) return;
@@ -1271,13 +1271,18 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       console.error("scheduler: waiting not run", { id, personId, error: errorName(error) });
     };
     const due = await transaction(scope, async (query) => {
-      // Before the newest runs, so that a second Mac that comes meanwhile takes none of them for it.
+      // Before the newest runs, so that a second Mac that comes meanwhile takes none of them for it. One
+      // that a dead hub left goes too, by the same minute as in `processTick`.
       await query(
         `update schedule_occurrence o set status = 'skipped_missed', updated_at = now()
-          where o.execution_id like 'tick:%' and o.status = 'waiting' and exists (
-            select 1 from schedule_occurrence n
-             where n.schedule_id = o.schedule_id and n.execution_id like 'tick:%'
-               and n.status in ('waiting', 'claimed') and n.scheduled_at > o.scheduled_at)`,
+          where o.execution_id like 'tick:%'
+            and (o.status = 'waiting'
+                 or (o.status = 'claimed' and o.updated_at < now() - interval '1 minute'))
+            and exists (
+              select 1 from schedule_occurrence n
+               where n.schedule_id = o.schedule_id and n.execution_id like 'tick:%'
+                 and n.status in ('waiting', 'claimed', 'dispatched')
+                 and n.scheduled_at > o.scheduled_at)`,
       );
       return query<{ id: string; name: string; collection: string; execution_id: string }>(
         `select distinct on (s.id) s.id, s.name, s.collection, o.execution_id
@@ -1287,6 +1292,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       );
     }).catch((error) => {
       failed(error);
+      // No try of anything: whoever waits still waits once the database is back.
+      left = tries;
       return [];
     });
     for (const { id, name, collection, execution_id } of due) {
@@ -1297,9 +1304,9 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         failed(error, id),
       );
     }
-    if (again && tries > 1)
+    if (again && left > 0)
       setTimeout(
-        () => void this.deliverWaiting(person, tries - 1),
+        () => void this.deliverWaiting(person, left),
         this.#options.againMs ?? 60_000,
       ).unref();
   }

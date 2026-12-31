@@ -11,6 +11,8 @@ export type Schedule = {
   focus?: string;
   /** Why it will not come at that time: their quiet hours, or their main agent is off. */
   skipped?: "quiet" | "off";
+  /** Today's is due, and no Mac app of theirs is open to make it. */
+  waits?: true;
 };
 
 export type Today = {
