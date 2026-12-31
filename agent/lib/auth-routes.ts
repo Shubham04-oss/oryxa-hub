@@ -29,6 +29,12 @@ export function answer(status: number, body: object, cookies: string[] = []): Re
   for (const cookie of cookies) headers.append("set-cookie", cookie);
   return new Response(JSON.stringify(body), { status, headers });
 }
+/** The headers of an answer that stays open, as server-sent events. */
+export const EVENT_STREAM = {
+  "content-type": "text/event-stream",
+  "cache-control": "no-store, no-transform",
+  "x-accel-buffering": "no",
+};
 /** A refusal to throw from inside a route: what it answers with. */
 export const refuse = (status: number, code: string, message: string) =>
   new HttpError(status, { code, message });

@@ -9,7 +9,8 @@ import {
   type WorkosSettings,
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
-import { answer, body, refuse } from "#lib/auth-routes.ts";
+import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
+import { openWindow } from "#lib/live.ts";
 import {
   begin,
   letIn,
@@ -19,6 +20,7 @@ import {
   say,
   sendAnswer,
   takeOut,
+  turned,
   workIn,
 } from "#lib/shared-chat.ts";
 
@@ -104,7 +106,7 @@ export function openToFrom(value: string | undefined): ReadonlySet<string> {
   return new Set(ids);
 }
 
-/** The routes of chats that people share, under /eve/v1/hub/shared (docs/design.md, section 8). */
+/** The routes of chats that people share, /eve/v1/hub/shared and /eve/v1/hub/live (docs/design.md, section 8). */
 export function sharedChatHandlers(settings: WorkosSettings | null, openTo: ReadonlySet<string>) {
   const hub = settings && sessions(settings);
   const notConfigured = () => refuse(404, "not_configured", "Shared chats are not configured.");
@@ -132,6 +134,12 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     };
 
   return {
+    /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
+    live: route(async (_request, person) => {
+      const lines = openWindow(person.personId, () => void turned(person));
+      return new Response(lines, { headers: EVENT_STREAM });
+    }),
+
     list: route(async (_request, person) => answer(200, { chats: await list(person) })),
 
     begin: route(async (request, person, { attachSession }) => {

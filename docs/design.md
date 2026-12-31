@@ -304,7 +304,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long }` with the agent's id and name, eve's time of the end and whether it took a minute or longer, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long }` with the agent's id and name, eve's time of the end and whether it took a minute or longer, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -317,9 +317,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
-| `GET shared` | `{ chats: [{ id, title, lastActive }] }`: the shared chats this person is in, the newest message first, at most 100 | |
+| `GET shared` | `{ chats: [{ id, title, lastActive, agent }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id` | |
+| `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed. What changed they ask for with `GET shared/:id` | |
 | `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 already_shared` | |
-| `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null | |
+| `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, text, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null | |
 | `POST shared/:id/messages` | `{ key, text }`, `key` a uuid of the page's, so one sent twice is one: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters) | |
 | `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat) | |
 | `POST shared/:id/answers` | `{ conversation, turn }`, the one it works in and eve's id of a turn there: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written) | |
@@ -373,6 +374,14 @@ of theirs alone. Who is in a shared chat, and who sees it, is the database's to 
 ([schema.md](schema.md), section 4), and who said something is what the hub saved, never what the words claim.
 Only organizations named in `HUB_SHARED_CHAT_ORGS` have these routes; to everyone else they answer
 `404 not_configured`. Anyone not in a chat gets `404 shared_chat_not_found`, whether or not it exists.
+
+Whoever has the app open sees a new message at once: every change of a chat goes to the open windows of
+those who are in it (`agent/lib/live.ts`), as the chat's id and nothing else. So a window learns no more
+than that something changed, and the database decides what it then reads. The one who is taken out is told
+too, once. Nobody is told of a teammate who is taken off the team or let back: their next look shows it. A
+person counts as `here` for as long as one of their windows holds that line and 5 seconds longer, so that a
+reload is no leaving; a Mac that fell asleep goes on counting until the hub finds its line dead. The lines
+are in the hub's memory, as the Mac's are, so the hub runs as one instance.
 
 Each member's agent works for the chat in one private conversation of its person's: the one the chat was
 begun from, or the one named with `PUT shared/:id/agent`. It starts only on a message of that person's

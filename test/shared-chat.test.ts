@@ -79,11 +79,16 @@ describe("who may see a shared chat", needsDatabase, () => {
       messages: await count("shared_chat_message"),
     };
   };
-  /** Until a statement in this database waits for another transaction. */
-  const waiting = async () => {
+  /** Until this is over, or waits in the database for another transaction. */
+  const overOrWaiting = async (work: Promise<unknown>) => {
+    let over = false;
+    const end = () => {
+      over = true;
+    };
+    work.then(end, end);
     const sql = `select 1 from pg_stat_activity
       where datname = current_database() and wait_event_type = 'Lock'`;
-    for (let tries = 0; (await db.superuser(sql)).length === 0; tries++) {
+    for (let tries = 0; !over && (await db.superuser(sql)).length === 0; tries++) {
       assert.ok(tries < 100, "nothing waits");
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -195,7 +200,7 @@ describe("who may see a shared chat", needsDatabase, () => {
       undone = refused(
         by(ben, "update shared_chat_member set left_at = null where chat_id = $1", [chat]),
       );
-      await Promise.race([undone, waiting()]);
+      await overOrWaiting(undone);
     });
     await undone;
     assert.deepEqual(await sees(ben), NOTHING);
