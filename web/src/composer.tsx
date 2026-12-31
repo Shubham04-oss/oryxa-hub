@@ -18,6 +18,7 @@ import { bytesIn, FileChip } from "./parts/file.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { linesIn } from "./room.ts";
 import { wholeBox } from "./seat.tsx";
+import { isOver } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export { SeatPicker } from "./seat.tsx";
@@ -397,9 +398,14 @@ function useDropped(isOn: boolean, onDrop: (files: File[]) => void): number | un
       kind: "dragenter" | "dragover" | "dragleave" | "drop",
       act: (event: DragEvent) => void,
     ) =>
-      addEventListener(kind, (event) => event.dataTransfer?.types.includes("Files") && act(event), {
-        signal,
-      });
+      addEventListener(
+        kind,
+        (event) => {
+          // Under Settings, or a question, nobody would see where they went.
+          if (event.dataTransfer?.types.includes("Files") && !isOver()) act(event);
+        },
+        { signal },
+      );
     const held = (event: DragEvent) => {
       event.preventDefault();
       if (!event.dataTransfer) return;

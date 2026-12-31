@@ -116,6 +116,13 @@ describe("what goes along", () => {
       expect([over.defaultPrevented, at.querySelector(".composer-drop")]).toEqual([false, null]);
     }
     const { at } = await box();
+    // Under a window that dims the page nobody would see where they went.
+    const dim = document.body.appendChild(document.createElement("div"));
+    dim.className = "dim";
+    const under = held("dragover", [file("a.pdf")]);
+    await act(async () => void document.body.dispatchEvent(under));
+    expect([under.defaultPrevented, at.querySelector(".composer-drop")]).toEqual([false, null]);
+    dim.remove();
     const words = giving("dragover", {
       dataTransfer: { types: ["text/plain"], items: [], files: [] },
     });
