@@ -19,7 +19,7 @@ import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { Question } from "../question.tsx";
 import { type AgentState, Button, Icon, Wrong } from "../ui.tsx";
-import { inWords, quoted, Sentence, toWords, upper, WhoRow, type Word } from "../who.tsx";
+import { inWords, quoted, Sentence, short, toWords, upper, WhoRow, type Word } from "../who.tsx";
 import { ToAgent } from "../write-to.tsx";
 
 type Work = NonNullable<Frame["working"]>[number];
@@ -52,7 +52,7 @@ export type AgentFacts = {
 
 export function aboutAgent(agent: AgentView, facts: AgentFacts): Word[] {
   const { main, works, asks } = facts;
-  const { name } = agent;
+  const name = short(agent.name);
   const it: Word = { says: name, onPick: facts.onCards };
   if (agent.off)
     return [
@@ -209,7 +209,7 @@ export function AgentsPage({ id, isNew }: { id?: string; isNew?: boolean }) {
     ? NEW(mainName)
     : isChanging
       ? [
-          { says: `${one.name}, your way. ` },
+          { says: `${short(one.name)}, your way. ` },
           { says: "What you change here counts from the next job on.", quiet: true },
         ]
       : one &&

@@ -77,7 +77,7 @@ export function WhoRow(props: {
           label="All of them"
           width={240}
           value={picked ?? ""}
-          items={all}
+          items={all.map(({ id, name }) => ({ id, name }))}
           onPick={props.onPick}
           align="start"
           trigger={
@@ -127,6 +127,9 @@ const NUMBERS = "no one two three four five six seven eight nine ten eleven twel
 export const inWords = (count: number) => NUMBERS[count] ?? String(count);
 
 export const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** A name as a sentence has it: one longer than a line would push the rest out of sight. */
+export const short = (name: string) => (name.length > 28 ? `${name.slice(0, 26).trim()}…` : name);
 
 /** What a person or an agent wrote, inside a sentence: on one line, not longer than one, and in quotes. */
 export function quoted(words: string, most = 38): string {

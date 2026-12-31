@@ -93,7 +93,7 @@ export function ToMate(props: {
     setBusy(false);
   };
   return (
-    <MessageBox above={failed && <Notice role="alert">{failed}</Notice>}>
+    <MessageBox>
       <form
         className="write-to"
         data-narrow={isNarrow || undefined}
@@ -132,6 +132,11 @@ export function ToMate(props: {
           type="submit"
           aria-disabled={busy || undefined}
         />
+        {failed && (
+          <div className="write-says">
+            <Notice role="alert">{failed}</Notice>
+          </div>
+        )}
       </form>
     </MessageBox>
   );
@@ -189,27 +194,7 @@ export function ToInvite(props: {
   });
   const { to } = failed ?? {};
   return (
-    <MessageBox
-      above={
-        failed && (
-          <Notice
-            role="alert"
-            quiet={
-              failed.settings
-                ? {
-                    label: "Let them back in",
-                    onPick: () => void navigate({ to: "/settings", search: { tab: "team" } }),
-                  }
-                : to
-                  ? { label: "Show it", onPick: () => props.onShow(to) }
-                  : undefined
-            }
-          >
-            {failed.says}
-          </Notice>
-        )
-      }
-    >
+    <MessageBox>
       <form
         className="write-to"
         aria-label="Invite a teammate"
@@ -236,6 +221,25 @@ export function ToInvite(props: {
         <Button kind="do" size={48} type="submit" waiting={busy || !isEmail(email)}>
           Invite
         </Button>
+        {failed && (
+          <div className="write-says">
+            <Notice
+              role="alert"
+              quiet={
+                failed.settings
+                  ? {
+                      label: "Let them back in",
+                      onPick: () => void navigate({ to: "/settings", search: { tab: "team" } }),
+                    }
+                  : to
+                    ? { label: "Show it", onPick: () => props.onShow(to) }
+                    : undefined
+              }
+            >
+              {failed.says}
+            </Notice>
+          </div>
+        )}
       </form>
     </MessageBox>
   );

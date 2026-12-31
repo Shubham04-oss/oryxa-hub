@@ -10,6 +10,7 @@ const LiveView = lazy<(props: LiveViewProps) => ReactNode>(() =>
 
 export function LiveScreen({ on }: { on: boolean }) {
   const [view, setView] = useState<LiveViewInfo>();
+  const [isShown, setIsShown] = useState(false);
   useEffect(() => {
     if (!on) return;
     let live = true;
@@ -21,13 +22,27 @@ export function LiveScreen({ on }: { on: boolean }) {
     return () => {
       live = false;
       setView(undefined);
+      setIsShown(false);
     };
   }, [on]);
   return (
-    <div className="live-screen" role="img" aria-label="The cloud computer, live">
+    <div
+      className="live-screen"
+      data-shown={isShown || undefined}
+      role="img"
+      aria-label="The cloud computer, live"
+    >
       {view && (
         <Suspense fallback={null}>
-          <LiveView {...view} control="agent" onLost={() => setView(undefined)} />
+          <LiveView
+            {...view}
+            control="agent"
+            onConnect={() => setIsShown(true)}
+            onLost={() => {
+              setView(undefined);
+              setIsShown(false);
+            }}
+          />
         </Suspense>
       )}
     </div>

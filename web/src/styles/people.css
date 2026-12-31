@@ -134,6 +134,14 @@
   }
 }
 
+/* What went wrong stands under it: over it are the words of the page. */
+.write-says {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 8px;
+  color: var(--ink);
+}
+
 .write-icon {
   flex: none;
   margin-left: 14px;
@@ -226,7 +234,7 @@
 }
 
 /* Asleep, or on its way. */
-.live-screen:empty {
+.live-screen:not([data-shown]) {
   background: var(--well);
 }
 
@@ -260,12 +268,31 @@
 .pile-card > .postcard h3 {
   display: -webkit-box;
   overflow: hidden;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
 
+.pile-card > .postcard h3:has(+ .postcard-line) {
+  -webkit-line-clamp: 2;
+}
+
+.pile-card > .postcard .postcard-line {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .pile-card > .postcard .postcard-acts {
   flex-wrap: nowrap;
+  padding: 0;
+}
+
+/* An address, on one line. */
+.pile-address {
+  display: block;
 }
 
 .btn.pile-hide {

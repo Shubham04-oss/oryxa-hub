@@ -30,7 +30,17 @@ import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { oneAtATime, useShared } from "../shared.tsx";
 import { LET_IT, lastOf, useAskOwn, useStanding } from "../shared-agent.tsx";
 import { Button, Icon, useLoad, Wrong } from "../ui.tsx";
-import { inWords, quoted, Sentence, toWords, upper, type Who, WhoRow, type Word } from "../who.tsx";
+import {
+  inWords,
+  quoted,
+  Sentence,
+  short,
+  toWords,
+  upper,
+  type Who,
+  WhoRow,
+  type Word,
+} from "../who.tsx";
 import { isEmail, ToInvite, ToMate, useInviting } from "../write-to.tsx";
 import { ROLE_LABELS } from "./team.tsx";
 
@@ -226,7 +236,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
           ]
         : shown
           ? [
-              { says: name, onPick: onCards },
+              { says: short(name), onPick: onCards },
               { says: " has not joined yet. " },
               {
                 says:
@@ -341,14 +351,9 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
                     ? "Sent just now"
                     : isMine
                       ? `Sent on ${dayOf(shown.createdAt, zone, now)}`
-                      : `${sender} sent it on ${dayOf(shown.createdAt, zone, now)}`,
-              title: isMine ? "Your invitation" : "An invitation",
-              line: (
-                <span className="selectable">
-                  {shown.email}
-                  {shown.role === "admin" && ", as an admin"}
-                </span>
-              ),
+                      : `From ${sender}, ${dayOf(shown.createdAt, zone, now)}`,
+              title: `${isMine ? "Your" : "An"} invitation${shown.role === "admin" ? ", as an admin" : ""}`,
+              line: <span className="pile-address selectable cut">{shown.email}</span>,
               acts: (
                 <>
                   <Button kind="quiet" size={34} onClick={() => void again(shown)}>
@@ -435,7 +440,7 @@ export function aboutMate(facts: {
   onCards(): void;
 }): Word[] {
   const { name, mate, main, asked, chats, on, zone, now } = facts;
-  const it: Word = { says: name, onPick: facts.onCards };
+  const it: Word = { says: short(name), onPick: facts.onCards };
   const quiet = (says: string): Word => ({ says, quiet: true });
   if (asked)
     return [
@@ -590,7 +595,7 @@ function MateCards(props: {
   const card: PileCard = {
     ...{ id: "mate", ...drawn("person"), title: mate.title.trim() || ROLE_LABELS[mate.role] },
     from: mate.title.trim() ? `${ROLE_LABELS[mate.role]}, since ${joined}` : `Since ${joined}`,
-    line: mate.email && <span className="selectable">{mate.email}</span>,
+    line: mate.email && <span className="pile-address selectable cut">{mate.email}</span>,
     acts: (
       <>
         {mate.email &&
