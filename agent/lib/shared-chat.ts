@@ -3,7 +3,7 @@ import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
-import { eventId } from "#lib/events.ts";
+import { eventId, type HubEvent } from "#lib/events.ts";
 import { askedOnMac, kept } from "#lib/inbox.ts";
 import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
@@ -127,6 +127,32 @@ async function changing<T>(
   return result;
 }
 
+/** When a row changed, to the microsecond, to tell one time somebody comes or goes from the next. */
+const CHANGED_AT = "(extract(epoch from now()) * 1000000)::bigint::text as changed_at";
+/** That somebody is let in or is out, if this change made them so. */
+function membership(
+  person: Person,
+  type: "shared_chat.joined" | "shared_chat.left",
+  chat: string,
+  target: string,
+  [changed]: { changed_at: string }[],
+): HubEvent | undefined {
+  return (
+    changed && {
+      ...factOf(person),
+      id: eventId(type, chat, target, changed.changed_at),
+      type,
+      data: { chat, target },
+    }
+  );
+}
+const factOf = (person: Person) => ({
+  version: 1 as const,
+  time: new Date().toISOString(),
+  org: person.orgId,
+  person: person.personId,
+});
+
 /** `asks` is whose agent the words ask, if anybody's. */
 type Words = { key: string; text: string; byAgent: boolean; asks?: string };
 /** Adds what this person or their agent said, after the `last` of a chat that is held. */
@@ -150,14 +176,14 @@ async function add(query: Query, person: Person, chat: string, last: number, wor
 
 /**
  * Begins one from a private chat of the person's, with what was said there. Their agent goes on working
- * in that one. Again with the same `id`, it changes nothing.
+ * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed.
  */
 export async function begin(
   person: Person,
   { id, conversation }: { id: string; conversation: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<HubEvent | undefined> {
   const [theirs] = await transaction(person, (query) =>
     query<{ session_id: string | null; kind: string }>(
       "select session_id, kind from conversation where id = $1",
@@ -196,6 +222,12 @@ export async function begin(
       await add(query, person, id, 0, words);
     });
     tell([person.personId], id);
+    return {
+      ...factOf(person),
+      id: eventId("shared_chat.started", id),
+      type: "shared_chat.started",
+      data: { chat: id },
+    };
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "23505") throw error;
     const begun = await transaction(person, (query) =>
@@ -209,22 +241,25 @@ export async function begin(
   }
 }
 
-/** Lets a teammate in, or back in. */
+/** Lets a teammate in, or back in, and gives the event of it if they were not. */
 export const letIn = (person: Person, chat: string, who: string | null) =>
   changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
     if (startedBy !== person.personId) throw notTheirs();
     const [there] = await query("select 1 from person where id = $1 and removed_at is null", [who]);
     if (!who || !there) throw memberNotFound();
-    await query(
+    const changed = await query<{ changed_at: string }>(
       `insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)
-       on conflict (chat_id, person_id) do update set left_at = null`,
+       on conflict (chat_id, person_id) do update set left_at = null
+        where shared_chat_member.left_at is not null
+       returning ${CHANGED_AT}`,
       [person.orgId, chat, who],
     );
-    return { people: await peopleIn(query, chat), result: undefined };
+    const result = membership(person, "shared_chat.joined", chat, who, changed);
+    return { people: await peopleIn(query, chat), result };
   });
 
-/** Takes a teammate out, or the person themselves. */
+/** Takes a teammate out, or the person themselves, and gives the event of it if they were in. */
 export const takeOut = (person: Person, chat: string, who: string | null) =>
   changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
@@ -232,12 +267,12 @@ export const takeOut = (person: Person, chat: string, who: string | null) =>
     if (who !== person.personId && startedBy !== person.personId) throw notTheirs();
     // Before it, so that whoever goes hears of it too, and may still ask who is there.
     const people = await peopleIn(query, chat);
-    await query(
+    const changed = await query<{ changed_at: string }>(
       `update shared_chat_member set left_at = now()
-        where chat_id = $1 and person_id = $2 and left_at is null`,
+        where chat_id = $1 and person_id = $2 and left_at is null returning ${CHANGED_AT}`,
       [chat, who],
     );
-    return { people, result: undefined };
+    return { people, result: membership(person, "shared_chat.left", chat, who, changed) };
   });
 
 /** Says something as the person, or as their agent, once for each `key`, and gives its number. */

@@ -7,6 +7,7 @@ import { datesIn } from "../data/settings.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
 import { SearchMenu } from "../menu.tsx";
 import { useFocusKept } from "../panel.tsx";
+import { useShared } from "../shared.tsx";
 import { describeAppTool } from "../tool-row.tsx";
 import { Button, Empty, Icon, inView, type Load, Loaded, NotAvailable, Notice } from "../ui.tsx";
 import { memberDisplayName, roleLabel } from "./team.tsx";
@@ -44,6 +45,9 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "tool.used", name: "Tool used", more: "Chat" },
   { id: "conversation.started", name: "Chat started", more: "Chat" },
   { id: "conversation.changed", name: "Chat updated", more: "Chat" },
+  { id: "shared_chat.started", name: "Shared chat started", more: "Shared chats" },
+  { id: "shared_chat.joined", name: "Let into a shared chat", more: "Shared chats" },
+  { id: "shared_chat.left", name: "Out of a shared chat", more: "Shared chats" },
   { id: "memory.saved", name: "Memory saved", more: "Memory" },
   { id: "memory.changed", name: "Memory updated", more: "Memory" },
   { id: "memory.deleted", name: "Memory deleted", more: "Memory" },
@@ -195,6 +199,14 @@ export function formatAuditEvent(
       return "Started a chat";
     case "conversation.changed":
       return "Updated a chat";
+    case "shared_chat.started":
+      return "Started a shared chat";
+    case "shared_chat.joined":
+      return `Let ${nameOf(d.target)} into a shared chat`;
+    case "shared_chat.left":
+      return d.target === event.personId
+        ? "Left a shared chat"
+        : `Took ${nameOf(d.target)} out of a shared chat`;
     case "memory.saved":
       return "Saved a memory";
     case "memory.changed":
@@ -424,6 +436,12 @@ export function ActivityView(props: {
 
   const selectedEventLabel =
     AUDIT_EVENT_OPTIONS.find((item) => item.id === props.eventType)?.name ?? "All activity";
+  // Nothing of shared chats is there for an organization that has none.
+  const { on } = useShared();
+  const eventItems = useMemo(
+    () => AUDIT_EVENT_OPTIONS.filter(({ id }) => on || !id.startsWith("shared_chat.")),
+    [on],
+  );
   const selectedPersonLabel =
     teammateItems.find((item) => item.id === props.personFilter)?.name ?? "All teammates";
 
@@ -615,7 +633,7 @@ export function ActivityView(props: {
               width={232}
               side="bottom"
               align="end"
-              items={AUDIT_EVENT_OPTIONS}
+              items={eventItems}
               value={props.eventType}
               onPick={props.onEventTypeChange}
               trigger={

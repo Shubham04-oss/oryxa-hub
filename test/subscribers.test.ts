@@ -256,6 +256,7 @@ describe("the event subscribers", needsDatabase, () => {
   test("all team, invitation, and org events write to audit_log and skip usage_ledger", async () => {
     const INV = "0193c5a2-0000-7000-8000-000000000010";
     const TARGET = "0193c5a2-0000-7000-8000-000000000020";
+    const CHAT = "0193c5a2-0000-7000-8000-000000000021";
     const teamEvents: HubEvent[] = [
       {
         id: eventId("invitation.created", INV),
@@ -328,6 +329,33 @@ describe("the event subscribers", needsDatabase, () => {
         person: PERSON,
         type: "member.reactivated",
         data: { target: TARGET, role: "member" },
+      },
+      {
+        id: eventId("shared_chat.started", CHAT),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "shared_chat.started",
+        data: { chat: CHAT },
+      },
+      {
+        id: eventId("shared_chat.joined", CHAT, TARGET, "1"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "shared_chat.joined",
+        data: { chat: CHAT, target: TARGET },
+      },
+      {
+        id: eventId("shared_chat.left", CHAT, TARGET, "2"),
+        version: 1,
+        time: TIME,
+        org: ORG,
+        person: PERSON,
+        type: "shared_chat.left",
+        data: { chat: CHAT, target: TARGET },
       },
       {
         id: eventId("org.changed", ORG, "1"),

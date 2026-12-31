@@ -10,6 +10,7 @@ import {
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
+import { type HubEvent, publish } from "#lib/events.ts";
 import { openWindow } from "#lib/live.ts";
 import {
   begin,
@@ -25,7 +26,7 @@ import {
   workIn,
 } from "#lib/shared-chat.ts";
 
-type Context = Pick<RouteHandlerArgs, "params" | "attachSession">;
+type Context = Pick<RouteHandlerArgs, "params" | "attachSession" | "waitUntil">;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Line breaks and tabs may be in it; never NUL, which Postgres refuses, or other controls.
@@ -99,6 +100,12 @@ function afterIn(request: Request): number {
   return Number(after);
 }
 
+/** What a change that changed something is told as, without waiting for it. */
+const tellOf = (event: HubEvent | undefined, { waitUntil }: Context) => {
+  if (event) waitUntil(publish(event));
+  return answer(200, { ok: true });
+};
+
 /**
  * `HUB_SHARED_CHAT_ORGS`: the ids of the organizations that have shared chats, separated by commas.
  * Unset, nobody has them.
@@ -148,9 +155,9 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
     list: route(async (_request, person) => answer(200, { chats: await list(person) })),
 
-    begin: route(async (request, person, { attachSession }) => {
-      await begin(person, beginningIn(await body(request)), attachSession, request.signal);
-      return answer(200, { ok: true });
+    begin: route(async (request, person, context) => {
+      const from = beginningIn(await body(request));
+      return tellOf(await begin(person, from, context.attachSession, request.signal), context);
     }),
 
     read: route(async (request, person, context) =>
@@ -185,14 +192,12 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
       return answer(200, { ok: true, conversation });
     }),
 
-    letIn: route(async (_request, person, context) => {
-      await letIn(person, chatId(context), personId(context));
-      return answer(200, { ok: true });
-    }),
+    letIn: route(async (_request, person, context) =>
+      tellOf(await letIn(person, chatId(context), personId(context)), context),
+    ),
 
-    takeOut: route(async (_request, person, context) => {
-      await takeOut(person, chatId(context), personId(context));
-      return answer(200, { ok: true });
-    }),
+    takeOut: route(async (_request, person, context) =>
+      tellOf(await takeOut(person, chatId(context), personId(context)), context),
+    ),
   };
 }
